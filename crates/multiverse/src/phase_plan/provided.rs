@@ -20,11 +20,15 @@
 //! `{ provided = "multiverse/url", need = "dispatcher-http" }`. The need
 //! is a `[needs.<name>]` table of the manifest file that declares the
 //! process, which [`crate::needs`] parsed. Its `repo` chooses the checkout
-//! whose mirror is the origin's, or, for a checkout without a mirror, the
-//! checkout whose folder is the origin's last name. Its `from` names a
+//! whose mirror's key below the mirror directory is the origin's key, or,
+//! for a worktree checkout, which has no mirror, the checkout whose folder
+//! is the origin's last name. That worktree case is the only one where a
+//! folder satisfies a need bind. Its `from` names a
 //! port of that checkout, or a unit whose listen port the bind names. A
 //! required bind to a need whose repository has no checkout is refused
-//! with the repository's origin, and an optional one is left unset.
+//! with the repository's origin, and an optional one is left unset. Every
+//! origin that reaches a message, a field or a recovery is redacted, so a
+//! password in a need's URL never reaches mxv's output.
 //!
 //! The process's starmap file is the one its `starmap` key names, or
 //! `<cwd>/starmap.toml` when the key is absent and that file exists. A
@@ -41,8 +45,8 @@ use starmap_resolve::{
 };
 
 use super::{
-    CheckoutOrigin, Inputs, ProvidedBind, ProxyUrls, RefusedBind, RefusedBinds, Unrunnable,
-    UnrunnableKind, placed,
+    CheckoutMirror, CheckoutOrigin, Inputs, ProvidedBind, ProxyUrls, RefusedBind, RefusedBinds,
+    Unrunnable, UnrunnableKind, placed,
 };
 use crate::manifest::{MANIFEST_FILE, Manifest, Process, ReadyCheck, StarmapFound, Unit};
 use crate::mirror::RepoOrigin;
@@ -196,15 +200,20 @@ impl Place {
     }
 
     /// Returns the folder of the checkout of `origin`: the checkout whose
-    /// mirror lies at the origin's key below the mirror directory, or, for
-    /// a checkout without a mirror, the one whose folder is the origin's
-    /// last name.
+    /// mirror's whole key below the mirror directory is the origin's key,
+    /// or, for a worktree checkout, which has no mirror, the one whose
+    /// folder is the origin's last name. The worktree is the only checkout
+    /// whose folder satisfies a need, because it records no origin. A
+    /// mirror whose key is not known matches no need.
     fn checkout_of(&self, origin: &RepoOrigin) -> Option<&str> {
         self.origins
             .iter()
             .find(|checkout| match &checkout.mirror {
-                Some(mirror) => mirror.ends_with(origin.key()),
-                None => origin.folder().as_deref() == Some(checkout.folder.as_str()),
+                CheckoutMirror::Key(key) => key == origin.key(),
+                CheckoutMirror::Worktree => {
+                    origin.folder().as_deref() == Some(checkout.folder.as_str())
+                }
+                CheckoutMirror::Elsewhere => false,
             })
             .map(|checkout| checkout.folder.as_str())
     }
@@ -215,18 +224,25 @@ impl Place {
     }
 
     /// Returns the clause that names the repository of a need of the
-    /// process's manifest file whose last name is `checkout`, as the
-    /// likely repository of a bind to the missing checkout `checkout`, or
-    /// `None` when no need's repository has that name.
+    /// process's manifest file whose last name is `checkout`, for a bind
+    /// to the missing checkout `checkout`: the likely repository to add,
+    /// or the folder of the checkout that the workspace already has of it,
+    /// or `None` when no need's repository has that name.
     fn likely_repository(&self, checkout: &str) -> Option<String> {
         self.needs.iter().find_map(|need| match &need.provider {
             NeedProvider::Repo(origin) if origin.folder().as_deref() == Some(checkout) => {
-                Some(format!(
-                    "the need `{}` of {} names the repository {}, which is likely the one to add",
+                let named = format!(
+                    "the need `{}` of {} names the repository {}",
                     need.name,
                     self.needs_file.display(),
-                    origin.as_str()
-                ))
+                    shown(origin)
+                );
+                Some(match self.checkout_of(origin) {
+                    Some(folder) => {
+                        format!("{named}, which the workspace has as the checkout `{folder}`")
+                    }
+                    None => format!("{named}, which is likely the one to add"),
+                })
             }
             NeedProvider::Repo(_) | NeedProvider::Contract(_) => None,
         })
@@ -456,7 +472,7 @@ impl NeedNamed {
     fn boxed(name: &str, file: &Path, repo: Option<&RepoOrigin>) -> Option<Box<Self>> {
         Some(Box::new(Self {
             name: name.to_owned(),
-            repo: repo.map(|origin| origin.as_str().to_owned()),
+            repo: repo.map(shown),
             file: file.to_path_buf(),
         }))
     }
@@ -644,7 +660,7 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
             need: NeedNamed::boxed(name, &place.needs_file, Some(origin)),
             ..unknown(format!(
                 "the workspace has no checkout of {}, which the need `{name}` of {file} names",
-                origin.as_str()
+                shown(origin)
             ))
         });
     };
@@ -702,6 +718,12 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
         unit,
         port,
     })
+}
+
+/// Returns `origin` as mxv's output names it, without the user name and
+/// password that a URL can carry.
+fn shown(origin: &RepoOrigin) -> String {
+    crate::mirror::redacted(origin.as_str())
 }
 
 /// Returns the ports that `unit` uses: a process's `ports`, its `listen`,
@@ -977,7 +999,7 @@ fn skipped_need(place: &Place, name: &Name, need: &str) -> Option<Skipped> {
     place.checkout_of(origin).is_none().then(|| Skipped {
         variable: name.as_str().to_owned(),
         checkout: origin.folder().unwrap_or_default(),
-        need: Some((need.to_owned(), origin.as_str().to_owned())),
+        need: Some((need.to_owned(), shown(origin))),
     })
 }
 

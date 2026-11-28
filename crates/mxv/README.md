@@ -893,9 +893,12 @@ repo = "github.com/acme/dispatcher"
 from = "http"
 ```
 
-The need's `repo` chooses the checkout whose mirror is the origin's, so a
-checkout that `--as` gave another folder still matches. A checkout without
-a mirror, which only a workspace of worktrees has, matches by its folder.
+The need's `repo` chooses the checkout whose mirror's key, its path below
+mxv's mirror directory, is the origin's whole key, so a checkout that
+`--as` gave another folder still matches. A worktree checkout, which only
+an old workspace of worktrees has, records no mirror, so it matches when
+its folder is the origin's last name. That is the only case in which a
+folder satisfies a need bind.
 The need's `from` names a port of that checkout, by the name its own
 manifest gives it, or a unit of it, whose listen port the bind then names.
 `need` beside `process`, `app` or `port` is refused, and so is a need that
@@ -924,12 +927,18 @@ the failure lists one bind its message names the unit and the port; when it
 lists several, its message says how many, and the text output prints one
 `cause:` line for each bind. When some binds name needs whose
 repositories the workspace has no checkout of, the recovery runs
-`mxv add -w <workspace> --repo <origin>` for each origin, the last one as
-the command to run and the others as the step before it. Otherwise the
-recovery says how to change the binds. A bind to `<checkout>/<unit>` for a
-missing checkout names no need, but when a need of the process's file
-names a repository whose last name is `<checkout>`, the reason names that
-repository as the likely one to add.
+`mxv add -w <workspace> --repo <origin>` once for each origin, the last one
+as the command to run and the others in the step before it. That step
+also says to change the binds that are wrong for another reason. With no
+such origin the recovery says how to change the binds. mxv removes the
+user name and password of a URL origin wherever it names one, in the
+`repo` field, the reason, the note and the recovery, so the recovery's
+`mxv add` fetches the same mirror and relies on git's credential helper
+for a password. A bind to `<checkout>/<unit>` for a missing checkout names
+no need, but when a need of the process's file names a repository whose
+last name is `<checkout>`, the reason names that repository: as the
+likely one to add, or as the checkout that already holds it under
+another folder.
 `mxv status` lists the units and `mxv show` lists the ports. A variable that
 the file marks `optional` and whose port has no host port yet is left out.
 

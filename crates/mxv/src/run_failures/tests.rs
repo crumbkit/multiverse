@@ -1,6 +1,6 @@
 use crumbkit::{Call, Recovery, Then};
 
-use super::{add_repositories, change_binds, joined};
+use super::{binds_recovery, change_binds, joined};
 
 #[test]
 fn joined_lists_one_two_and_three_names_as_a_person_writes_them() {
@@ -56,27 +56,70 @@ fn add(origin: &str) -> Call {
 
 #[test]
 fn binds_with_no_repository_keep_the_hint() {
-    assert_eq!(add_repositories("drive", &[]), None);
+    let Recovery::Hint(hint) = binds_recovery("drive", &[("AUTH_URL", None)]) else {
+        panic!("not a hint");
+    };
+    assert!(
+        hint.starts_with("change the bind of AUTH_URL in the starmap file"),
+        "{hint}"
+    );
 }
 
 #[test]
 fn one_missing_repository_is_added_with_mxv_add() {
     assert_eq!(
-        add_repositories("drive", &["github.com/acme/dispatcher"]),
-        Some(Recovery::Run(add("github.com/acme/dispatcher")))
+        binds_recovery(
+            "drive",
+            &[("DISPATCHER_URL", Some("github.com/acme/dispatcher"))]
+        ),
+        Recovery::Run(add("github.com/acme/dispatcher"))
+    );
+}
+
+#[test]
+fn two_binds_that_name_one_repository_add_it_once() {
+    assert_eq!(
+        binds_recovery(
+            "drive",
+            &[
+                ("DISPATCHER_URL", Some("github.com/acme/dispatcher")),
+                ("DISPATCHER_PORT", Some("github.com/acme/dispatcher")),
+            ]
+        ),
+        Recovery::Run(add("github.com/acme/dispatcher"))
     );
 }
 
 #[test]
 fn two_missing_repositories_are_added_one_after_the_other() {
     assert_eq!(
-        add_repositories(
+        binds_recovery(
             "drive",
-            &["github.com/acme/dispatcher", "github.com/acme/agent"]
+            &[
+                ("DISPATCHER_URL", Some("github.com/acme/dispatcher")),
+                ("AGENT_PORT", Some("github.com/acme/agent")),
+            ]
         ),
-        Some(Recovery::after(
+        Recovery::after(
             "run `mxv add -w drive --repo github.com/acme/dispatcher`",
             Then::Run(add("github.com/acme/agent"))
-        ))
+        )
+    );
+}
+
+#[test]
+fn a_bind_wrong_for_another_reason_keeps_its_change_beside_mxv_add() {
+    assert_eq!(
+        binds_recovery(
+            "drive",
+            &[
+                ("CATALOGUE_URL", None),
+                ("DISPATCHER_URL", Some("github.com/acme/dispatcher")),
+            ]
+        ),
+        Recovery::after(
+            "change the bind of CATALOGUE_URL in the starmap file, as each cause names",
+            Then::Run(add("github.com/acme/dispatcher"))
+        )
     );
 }

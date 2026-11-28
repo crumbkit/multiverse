@@ -15,12 +15,15 @@ workspace may need to act on.
   checkout or a unit whose listen port is used. A required need bind whose
   repository has no checkout fails with `mxv::manifest::provided_unknown`,
   whose entry in `binds` now has the fields `need`, `repo` and `file`, and
-  whose recovery runs `mxv add -w <workspace> --repo <origin>` for each
-  missing origin. An optional one is left unset with a note. A need that
+  whose recovery runs `mxv add -w <workspace> --repo <origin>` once for
+  each missing origin, after changing any bind wrong for another reason.
+  The user name and password of a URL origin never reach the failure. An optional one is left unset with a note. A need that
   the file does not declare, a need whose table was refused, a `contract`
   need and `need` beside another qualifier are refused. A bind to a
   missing `<checkout>/<unit>` now names, in its reason, the repository of a
-  need whose last name is that checkout's.
+  need whose last name is that checkout's, or the checkout that already
+  holds it. `multiverse::Runs::with_mirrors` names the mirror directory,
+  whose keys need binds match.
 - The multiverse library reads the `[needs.*]` and `[provides.*]` tables
   of `mxv.toml` with one parser, in the public module `multiverse::needs`.
   A need takes exactly one of `repo`, an origin such as

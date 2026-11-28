@@ -12,8 +12,8 @@ use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::needs::Holder;
 use crate::phase_plan::{
-    Built, CallerEnvironment, CheckoutOrigin, Inputs, MAIN, ProxyUrls, Unrunnable, UnrunnableKind,
-    build, permissions,
+    Built, CallerEnvironment, CheckoutMirror, CheckoutOrigin, Inputs, MAIN, ProxyUrls, Unrunnable,
+    UnrunnableKind, build, permissions,
 };
 use crate::testing::write;
 
@@ -1109,18 +1109,17 @@ contract = "acme.pricing"
 from = "http"
 "#;
 
-/// The checkouts of [`MERGED`] with mirrors of their origins below
-/// `/mirrors`: `catalogue` from `github.com/acme/<catalogue>` and `shelf`
+/// The checkouts of [`MERGED`] with the keys of their mirrors: `catalogue` from `github.com/acme/<catalogue>` and `shelf`
 /// from `github.com/acme/shelf`.
 fn origins_with(catalogue: &str) -> Vec<CheckoutOrigin> {
     vec![
         CheckoutOrigin {
             folder: "catalogue".to_owned(),
-            mirror: Some(format!("/mirrors/github.com/acme/{catalogue}.git").into()),
+            mirror: CheckoutMirror::Key(format!("github.com/acme/{catalogue}.git").into()),
         },
         CheckoutOrigin {
             folder: "shelf".to_owned(),
-            mirror: Some("/mirrors/github.com/acme/shelf.git".into()),
+            mirror: CheckoutMirror::Key("github.com/acme/shelf.git".into()),
         },
     ]
 }
@@ -1234,7 +1233,7 @@ fn a_need_bind_matches_its_repository_by_origin_whatever_the_checkouts_folder() 
 #[test]
 fn a_checkout_without_a_mirror_matches_a_need_by_its_folder() {
     let mut origins = origins_with("catalogue");
-    origins[0].mirror = None;
+    origins[0].mirror = CheckoutMirror::Worktree;
     let vars = need_variables(
         &variable(
             "CATALOGUE_URL",
@@ -1437,4 +1436,257 @@ fn a_folder_bind_that_no_needs_repository_names_keeps_the_text_it_had() {
         binds[0].reason,
         "the workspace has no checkout `shop`; its checkouts are `catalogue`, `shelf`"
     );
+}
+
+/// Returns the plan and the permissions check of the process `unit` of
+/// `manifest` in `dir`, whose checkouts are `checkouts` below `dir`, whose
+/// manifest checkout is `dir/<checkouts[0]>` and whose mirrors are
+/// `origins`, with every host port of `ports` given to the plan.
+fn plan_of_unit(
+    manifest: &Manifest,
+    dir: &Path,
+    checkouts: &[&str],
+    unit: &str,
+    origins: Vec<CheckoutOrigin>,
+    ports: &BTreeMap<String, u16>,
+) -> (
+    Result<Built, Unrunnable>,
+    Result<BTreeMap<AppName, phase::Grant>, Unrunnable>,
+) {
+    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
+    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
+    let none = BTreeMap::new();
+    let caller = CallerEnvironment::default();
+    let checkout = dir.join(checkouts[0]);
+    let roots: Vec<std::path::PathBuf> = checkouts
+        .iter()
+        .map(|folder| dir.join(folder))
+        .chain([dir.to_path_buf()])
+        .collect();
+    let inputs = |ports| Inputs {
+        manifest,
+        workspace: &workspace,
+        id: &id,
+        checkout: &checkout,
+        roots: roots.clone(),
+        ports,
+        workspace_dir: None,
+        grace: Duration::from_secs(5),
+        caller: &caller,
+        own_command: None,
+        urls: ProxyUrls::default(),
+        read_starmaps: true,
+        origins: origins.clone(),
+    };
+    (
+        build(&inputs(ports)),
+        permissions(&inputs(&none), &[unit.to_owned()]),
+    )
+}
+
+/// The need of the catalogue's `http` port, as the workspace manifest
+/// declares it.
+const WORKSPACE_NEEDS: &str =
+    "[needs.catalogue-http]\nrepo = \"github.com/acme/catalogue\"\nfrom = \"http\"\n";
+
+/// A required `CATALOGUE_URL` bound to the need `catalogue-http`.
+fn catalogue_need() -> String {
+    variable(
+        "CATALOGUE_URL",
+        r#"{ provided = "multiverse/url", need = "catalogue-http" }"#,
+        false,
+    )
+}
+
+#[test]
+fn a_process_of_the_workspace_directory_reads_the_workspace_manifests_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path().join("starmap.toml"), catalogue_need());
+    let text = format!("{MERGED}\n[processes.hub]\nargv = [\"hub\"]\ncwd = \"hub\"\n");
+    let mut manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+    manifest.processes.get_mut("hub").unwrap().cwd = dir.path().to_path_buf();
+    manifest.needs.insert(
+        Holder::Workspace,
+        crate::needs::parse(WORKSPACE_NEEDS, &|_| false).declared,
+    );
+    let (built, granted) = plan_of_unit(
+        &manifest,
+        dir.path(),
+        &["shelf", "catalogue"],
+        "hub",
+        origins_with("catalogue"),
+        &ports(),
+    );
+    assert!(granted.is_ok(), "{:?}", granted.err());
+    assert_eq!(
+        resolved(&built.unwrap(), "hub")["CATALOGUE_URL"],
+        "http://127.0.0.1:41000"
+    );
+}
+
+#[test]
+fn a_process_of_one_of_several_checkouts_does_not_read_the_workspace_manifests_needs() {
+    let dir = workspace_with(&catalogue_need());
+    let mut manifest = merged();
+    manifest.needs.insert(
+        Holder::Workspace,
+        crate::needs::parse(WORKSPACE_NEEDS, &|_| false).declared,
+    );
+    let (built, granted) = plan_of_unit(
+        &manifest,
+        dir.path(),
+        &["shelf", "catalogue"],
+        "shelf-web",
+        origins_with("catalogue"),
+        &ports(),
+    );
+    for failure in [built.err().unwrap(), granted.err().unwrap()] {
+        let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
+            panic!("{failure:?}");
+        };
+        assert!(
+            binds
+                .first()
+                .reason
+                .contains("declares no need `catalogue-http`"),
+            "{failure:?}"
+        );
+    }
+}
+
+#[test]
+fn a_process_of_the_only_checkout_reads_the_workspace_manifests_needs() {
+    let dir = workspace_with(&variable(
+        "OWN_URL",
+        r#"{ provided = "multiverse/url", need = "own-http" }"#,
+        false,
+    ));
+    let mut manifest = Manifest::parse(
+        "ports = [\"http\"]\n\n[processes.web]\nargv = [\"web\"]\nports = { PORT = \"http\" }\nlisten = \"http\"\n",
+        Path::new("/repo/mxv.toml"),
+    )
+    .unwrap();
+    manifest.needs.insert(
+        Holder::Workspace,
+        crate::needs::parse(
+            "[needs.own-http]\nrepo = \"github.com/acme/shelf\"\nfrom = \"http\"\n",
+            &|_| false,
+        )
+        .declared,
+    );
+    let origins = vec![CheckoutOrigin {
+        folder: "shelf".to_owned(),
+        mirror: CheckoutMirror::Key("github.com/acme/shelf.git".into()),
+    }];
+    let (built, granted) = plan_of_unit(
+        &manifest,
+        dir.path(),
+        &["shelf"],
+        "web",
+        origins,
+        &BTreeMap::from([("http".to_owned(), 42_000)]),
+    );
+    assert!(granted.is_ok(), "{:?}", granted.err());
+    assert_eq!(
+        resolved(&built.unwrap(), "web")["OWN_URL"],
+        "http://127.0.0.1:42000"
+    );
+}
+
+#[test]
+fn a_mirror_matches_a_need_only_by_its_whole_key() {
+    for mirror in [
+        CheckoutMirror::Key("local/srv/github.com/acme/catalogue.git".into()),
+        CheckoutMirror::Elsewhere,
+    ] {
+        let mut origins = origins_with("catalogue");
+        origins[0].mirror = mirror.clone();
+        let (built, granted) = with_needs(&catalogue_need(), SHELF_NEEDS, origins);
+        for failure in [built.err().unwrap(), granted.err().unwrap()] {
+            let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
+                panic!("{mirror:?}: {failure:?}");
+            };
+            assert_eq!(
+                binds.first().repo.as_deref(),
+                Some("github.com/acme/catalogue"),
+                "{mirror:?}"
+            );
+        }
+    }
+}
+
+/// The needs of the shelf, whose ledger origin is a URL with a password.
+const SECRET_NEEDS: &str = "[needs.ledger-http]\nrepo = \"https://someone:s3cret@github.com/acme/ledger\"\nfrom = \"http\"\n";
+
+#[test]
+fn a_password_in_a_needs_repository_url_reaches_no_refusal_or_note() {
+    let binds = need_refusals(
+        &(variable(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+            false,
+        ) + &variable(
+            "LEDGER_API",
+            r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+            false,
+        )),
+        SECRET_NEEDS,
+    );
+    assert_eq!(binds.len(), 2, "{binds:?}");
+    assert!(!format!("{binds:?}").contains("s3cret"), "{binds:?}");
+    let need = binds
+        .iter()
+        .find(|bind| bind.variable == "LEDGER_URL")
+        .unwrap();
+    assert_eq!(need.repo.as_deref(), Some("https://github.com/acme/ledger"));
+    assert!(
+        binds
+            .iter()
+            .find(|bind| bind.variable == "LEDGER_API")
+            .unwrap()
+            .reason
+            .contains("names the repository https://github.com/acme/ledger, which is likely"),
+        "{binds:?}"
+    );
+    let (built, _) = with_needs(
+        &variable(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+            true,
+        ),
+        SECRET_NEEDS,
+        origins_with("catalogue"),
+    );
+    let notes = built.unwrap().notes.get("shelf-web").cloned().unwrap();
+    assert_eq!(
+        notes[0].message(),
+        "left LEDGER_URL unset, because the workspace has no checkout of https://github.com/acme/ledger, which the need `ledger-http` names"
+    );
+}
+
+#[test]
+fn a_folder_bind_names_the_checkout_that_already_holds_a_needs_repository() {
+    let mut origins = origins_with("catalogue");
+    origins[0].mirror = CheckoutMirror::Key("github.com/acme/ledger.git".into());
+    let (built, _) = with_needs(
+        &variable(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+            false,
+        ),
+        SHELF_NEEDS,
+        origins,
+    );
+    let failure = built.err().unwrap();
+    let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
+        panic!("{failure:?}");
+    };
+    let reason = &binds.first().reason;
+    assert!(
+        reason.contains(
+            "names the repository github.com/acme/ledger, which the workspace has as the checkout `catalogue`"
+        ),
+        "{reason}"
+    );
+    assert!(!reason.contains("likely the one to add"), "{reason}");
 }

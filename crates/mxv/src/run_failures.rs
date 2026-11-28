@@ -958,52 +958,65 @@ fn add_words(workspace: &str, origin: &str) -> Vec<String> {
         .collect()
 }
 
-/// Returns the recovery that adds each repository of `origins` to
-/// `workspace`, in order, or `None` when `origins` is empty. `mxv add`
-/// takes one repository, so the recovery runs `mxv add` for the last
-/// origin after the person adds the others.
-fn add_repositories(workspace: &str, origins: &[&str]) -> Option<Recovery> {
-    let (last, rest) = origins.split_last()?;
-    let add = Call::typed(add_words(workspace, last));
-    if rest.is_empty() {
-        return Some(Recovery::Run(add));
+/// Returns the hint that tells the person to change the binds of
+/// `variables`, one per bind, and how a bind names a unit and a port.
+fn change_binds_hint(variables: &[&str], workspace: &str) -> String {
+    format!(
+        "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on; `mxv status -w {workspace}` lists the units and `mxv show {workspace}` lists the checkouts and ports",
+        change_binds(variables)
+    )
+}
+
+/// Returns the recovery of refused binds of `workspace`, each a variable
+/// and the origin of the repository that its need names when the
+/// workspace has no checkout of it. With no origin it is the hint to
+/// change the binds. Otherwise it runs `mxv add` for each origin, once:
+/// `mxv add` takes one repository, so the recovery runs it for the last
+/// origin, after a repair that changes the binds that name no missing
+/// repository and adds the other origins.
+fn binds_recovery(workspace: &str, binds: &[(&str, Option<&str>)]) -> Recovery {
+    let mut origins: Vec<&str> = Vec::new();
+    for origin in binds.iter().filter_map(|(_, repo)| *repo) {
+        if !origins.contains(&origin) {
+            origins.push(origin);
+        }
     }
-    let others: Vec<String> = rest
+    let others: Vec<&str> = binds
         .iter()
-        .map(|origin| format!("`mxv {}`", add_words(workspace, origin).join(" ")))
+        .filter(|(_, repo)| repo.is_none())
+        .map(|(variable, _)| *variable)
         .collect();
-    let others: Vec<&str> = others.iter().map(String::as_str).collect();
-    Some(Recovery::after(
-        format!("run {}", joined(&others)),
-        Then::Run(add),
-    ))
+    let Some((last, rest)) = origins.split_last() else {
+        return Recovery::hint(change_binds_hint(&others, workspace));
+    };
+    let add = Call::typed(add_words(workspace, last));
+    let mut repairs: Vec<String> = Vec::new();
+    if !others.is_empty() {
+        repairs.push(format!("{}, as each cause names", change_binds(&others)));
+    }
+    repairs.extend(
+        rest.iter()
+            .map(|origin| format!("run `mxv {}`", add_words(workspace, origin).join(" "))),
+    );
+    if repairs.is_empty() {
+        Recovery::Run(add)
+    } else {
+        Recovery::after(repairs.join("; then "), Then::Run(add))
+    }
 }
 
 /// Returns the recovery of a plan of `workspace` that phase cannot run, by
 /// its `kind`. A refusal of binds whose needs name repositories that the
 /// workspace has no checkout of adds each repository with `mxv add`.
 fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
-    if let UnrunnableKind::ProvidedUnknown(binds) = kind {
-        let mut origins: Vec<&str> = Vec::new();
-        for origin in binds.iter().filter_map(|bind| bind.repo.as_deref()) {
-            if !origins.contains(&origin) {
-                origins.push(origin);
-            }
-        }
-        if let Some(recovery) = add_repositories(workspace, &origins) {
-            return recovery;
-        }
-    }
     match kind {
-        UnrunnableKind::ProvidedUnknown(binds) => Recovery::hint(format!(
-            "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on; `mxv status -w {workspace}` lists the units and `mxv show {workspace}` lists the checkouts and ports",
-            change_binds(
-                &binds
-                    .iter()
-                    .map(|bind| bind.variable.as_str())
-                    .collect::<Vec<_>>()
-            )
-        )),
+        UnrunnableKind::ProvidedUnknown(binds) => binds_recovery(
+            workspace,
+            &binds
+                .iter()
+                .map(|bind| (bind.variable.as_str(), bind.repo.as_deref()))
+                .collect::<Vec<_>>(),
+        ),
         UnrunnableKind::ProvidedUnassigned(_) => Recovery::hint(format!(
             "run `mxv up -w {workspace}`, which gives each port of the workspace a host port, and the bind then resolves"
         )),

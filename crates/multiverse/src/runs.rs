@@ -561,6 +561,10 @@ pub struct Runs {
     proxy_urls: Option<(PathBuf, std::net::SocketAddr)>,
     /// The stores that [`Runs::up`] reads the units' secrets from.
     stores: SecretStores,
+    /// The directory of the bare mirrors that the checkouts' clones borrow
+    /// from, below which a mirror's path is its origin's key, or `None`
+    /// until [`Runs::with_mirrors`] names it.
+    mirrors: Option<PathBuf>,
 }
 
 impl Runs {
@@ -582,6 +586,7 @@ impl Runs {
             caller: CallerEnvironment::default(),
             own_command: None,
             proxy_urls: None,
+            mirrors: None,
             host: Host::mxv(),
             stores: SecretStores::system(),
         }
@@ -597,6 +602,17 @@ impl Runs {
     pub fn with_host(mut self, host: Host) -> Self {
         self.phase = self.phase.with_labels(host.labels().clone());
         self.host = host;
+        self
+    }
+
+    /// Returns these run files with `dir` as the directory of the bare
+    /// mirrors that the workspaces' clones borrow from. A provided bind
+    /// that names a need finds the checkout of the need's repository by
+    /// the key of its mirror below `dir`, so without it only a worktree
+    /// checkout, matched by its folder, satisfies a need.
+    #[must_use]
+    pub fn with_mirrors(mut self, dir: PathBuf) -> Self {
+        self.mirrors = Some(dir);
         self
     }
 

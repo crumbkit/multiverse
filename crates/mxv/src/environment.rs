@@ -248,6 +248,7 @@ impl Environment {
         let mut runs = Runs::new(&self.state()?)
             .with_host(Host::mxv())
             .with_proxy_urls(self.state()?.join("workspaces"), https)
+            .with_mirrors(self.mirrors()?)
             .with_caller(self.caller.clone())
             .with_protected(vec![self.state()?, self.mirrors()?, self.proxy_data()?]);
         if let Some(program) = &self.program {
