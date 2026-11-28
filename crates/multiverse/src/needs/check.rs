@@ -14,6 +14,14 @@
 //!
 //! A failure names its check, its unit and its variable, and never quotes
 //! a value, because the plan holds none.
+//!
+//! On the plans that mxv builds today only check 1 can fail. Checks 2 to 5
+//! guard the plans that later steps build, such as binds that name a need
+//! and providers that a workspace manifest marks deployed: today the
+//! resolver of provided variables already refuses an unset required
+//! variable and an unknown unit or port, the received secrets come from the
+//! same starmap file as the declared ones, and the manifest already refuses
+//! a missing dependency and a cycle.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

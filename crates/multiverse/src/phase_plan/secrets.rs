@@ -275,6 +275,23 @@ pub(crate) fn of_unit(
     let Some((spec, file)) = provided::spec_of(inputs, name, process)? else {
         return Ok(None);
     };
+    of_spec(inputs, name, process, spec, file)
+}
+
+/// Returns the secret and generated variables of `spec`, the starmap file
+/// `file` of `process`, named `name`, as [`of_unit`] does once it has read
+/// the file.
+///
+/// # Errors
+///
+/// Returns the errors of [`of_unit`] other than those of reading the file.
+fn of_spec(
+    inputs: &Inputs<'_>,
+    name: &str,
+    process: &Process,
+    spec: Spec,
+    file: PathBuf,
+) -> Result<Option<UnitSecrets>, Unrunnable> {
     let declared: Vec<Declared> = spec
         .variables()
         .filter(|(variable, _)| {
@@ -335,11 +352,15 @@ pub(crate) fn of_unit(
     }))
 }
 
-/// What the needs plan records of a unit's secrets: each secret or
-/// generated variable that the unit receives, by name and reference, and
-/// each that its starmap file declares, with its kind.
+/// The secrets of a unit, read from one read of its starmap file: the
+/// names that the plan gives no value, and what the needs plan records,
+/// each secret or generated variable that the unit receives, by name and
+/// reference, and each that its starmap file declares, with its kind.
 #[derive(Debug, Default)]
 pub(crate) struct PlannedSecrets {
+    /// The names of the variables that the unit receives, in the spec's
+    /// order, as [`names`] returns them.
+    pub(crate) names: Vec<String>,
     /// The variables that the unit receives, which [`of_unit`] returns, in
     /// name order.
     pub(crate) received: Vec<SecretVariable>,
@@ -349,8 +370,9 @@ pub(crate) struct PlannedSecrets {
 }
 
 /// Returns the secrets of the starmap file of `process`, named `name`, as
-/// the needs plan records them, or none when the plan reads no starmap
-/// file or the process has none.
+/// the plan and the needs plan record them, or none when the plan reads no
+/// starmap file or the process has none. It reads the file once, so the
+/// names, the received secrets and the declared ones describe one text.
 ///
 /// # Errors
 ///
@@ -360,7 +382,7 @@ pub(crate) fn planned(
     name: &str,
     process: &Process,
 ) -> Result<PlannedSecrets, Unrunnable> {
-    let Some((spec, _)) = provided::spec_of(inputs, name, process)? else {
+    let Some((spec, file)) = provided::spec_of(inputs, name, process)? else {
         return Ok(PlannedSecrets::default());
     };
     let declared = spec
@@ -379,7 +401,12 @@ pub(crate) fn planned(
             Some((variable.as_str().to_owned(), kind))
         })
         .collect();
-    let mut received: Vec<SecretVariable> = of_unit(inputs, name, process)?
+    let secrets = of_spec(inputs, name, process, spec, file)?;
+    let names = secrets
+        .as_ref()
+        .map(|secrets| secrets.names().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut received: Vec<SecretVariable> = secrets
         .map(|secrets| {
             secrets
                 .declared
@@ -393,7 +420,11 @@ pub(crate) fn planned(
         })
         .unwrap_or_default();
     received.sort_by(|left, right| left.variable.cmp(&right.variable));
-    Ok(PlannedSecrets { received, declared })
+    Ok(PlannedSecrets {
+        names,
+        received,
+        declared,
+    })
 }
 
 /// Returns the names of the secret and generated variables of `process`,

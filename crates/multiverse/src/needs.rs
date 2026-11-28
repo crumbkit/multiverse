@@ -209,10 +209,14 @@ pub fn parse(text: &str, declares: &dyn Fn(&str) -> bool) -> Parsed {
     for (key, value) in table.get_ref() {
         let line = Some(reader.line(&key.span()));
         match key.get_ref().as_ref() {
-            "needs" => reader.tables(value, &mut parsed, &|table| {
+            "needs" => reader.tables(value, ("needs", RefusalCode::Invalid), &mut parsed, &|table| {
                 reader.need(table).map(Entry::Need)
             }),
-            "provides" => reader.tables(value, &mut parsed, &|table| {
+            "provides" => reader.tables(
+                value,
+                ("provides", RefusalCode::ProvideInvalid),
+                &mut parsed,
+                &|table| {
                 reader.provide(table).map(Entry::Provide)
             }),
             "wants" => parsed.refusals.push(Refusal {
@@ -298,20 +302,23 @@ impl Reader<'_> {
 
     /// Reads each table of the top-level `value`, `[needs]` or
     /// `[provides]`, with `read`, and adds what it accepts and refuses to
-    /// `parsed`.
+    /// `parsed`. `top` names the top-level key and the code that refuses a
+    /// value of it that is not a table of tables.
     fn tables(
         &self,
         value: &Spanned<DeValue<'_>>,
+        top: (&str, RefusalCode),
         parsed: &mut Parsed,
         read: &dyn Fn(&Table<'_, '_>) -> Result<Entry, Refusal>,
     ) {
         let DeValue::Table(tables) = value.get_ref() else {
             parsed.refusals.push(Refusal {
-                code: RefusalCode::Invalid,
+                code: top.1,
                 line: Some(self.line(&value.span())),
-                message:
-                    "the top-level key holds tables, one for each name, such as [needs.<name>]"
-                        .to_owned(),
+                message: format!(
+                    "the top-level key {key} holds tables, one for each name, such as [{key}.<name>]",
+                    key = top.0
+                ),
             });
             return;
         };
@@ -319,7 +326,7 @@ impl Reader<'_> {
             let line = self.line(&name.span());
             let DeValue::Table(keys) = entry.get_ref() else {
                 parsed.refusals.push(Refusal {
-                    code: RefusalCode::Invalid,
+                    code: top.1,
                     line: Some(line),
                     message: format!("`{}` is a table of keys", name.get_ref()),
                 });

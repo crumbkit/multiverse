@@ -995,7 +995,8 @@ fn host_app(
     // them, and the source that adds them hands them to phase when it
     // starts the process. They replace a passed-through or proxy variable
     // of the same name, and the manifest's own variables replace them.
-    let secret_names = secrets::names(inputs, name, process)?;
+    let planned = secrets::planned(inputs, name, process)?;
+    let secret_names = planned.names.clone();
     for variable in &secret_names {
         vars.remove(variable);
     }
@@ -1079,15 +1080,14 @@ fn host_app(
             .extend(service_connects(inputs.manifest, process));
         granted.secrets.extend(secret_names);
     }
-    let secrets = secrets::planned(inputs, name, process)?;
     Ok(HostApp {
         plan,
         vars: vars.into_iter().collect(),
         notes: skipped.iter().map(provided::Skipped::note).collect(),
         needs: needs::UnitPlan {
             provided: met,
-            secrets: secrets.received,
-            declared_secrets: secrets.declared,
+            secrets: planned.received,
+            declared_secrets: planned.declared,
             literals: process.env.keys().cloned().collect(),
             after: process.depends_on.clone(),
         },

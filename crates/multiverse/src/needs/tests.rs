@@ -338,3 +338,32 @@ fn a_file_without_needs_or_provides_declares_none() {
     assert!(parsed.declared.needs.is_empty());
     assert!(parsed.declared.provides.is_empty());
 }
+
+#[test]
+fn a_top_level_provides_that_is_not_a_table_is_refused_as_a_provide_and_names_its_table() {
+    let parsed = parsed("provides = \"x\"\n");
+    let [refusal] = parsed.refusals.as_slice() else {
+        panic!("{:?}", parsed.refusals);
+    };
+    assert_eq!(refusal.code, RefusalCode::ProvideInvalid);
+    assert_eq!(refusal.line, Some(1));
+    assert!(
+        refusal.message.contains("[provides.<name>]"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn a_top_level_needs_that_is_not_a_table_is_refused_as_a_need_and_names_its_table() {
+    let parsed = parsed("needs = 1\n");
+    let [refusal] = parsed.refusals.as_slice() else {
+        panic!("{:?}", parsed.refusals);
+    };
+    assert_eq!(refusal.code, RefusalCode::Invalid);
+    assert!(
+        refusal.message.contains("[needs.<name>]"),
+        "{}",
+        refusal.message
+    );
+}
