@@ -1385,6 +1385,7 @@ fn check_runnable(
         own_command: Some(crate::phase_plan::checking_own_command()),
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: false,
+        origins: Vec::new(),
     };
     match crate::phase_plan::build(&inputs) {
         Ok(_) => Ok(()),

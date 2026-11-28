@@ -878,6 +878,9 @@ fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
         ("app", FieldValue::from(&bind.app)),
         ("port", FieldValue::from(&bind.port)),
         ("checkout", FieldValue::from(bind.checkout.as_deref())),
+        ("need", FieldValue::from(bind.need.as_deref())),
+        ("repo", FieldValue::from(bind.repo.as_deref())),
+        ("file", FieldValue::from(bind.file.as_deref().map(shown))),
         ("reason", FieldValue::from(&bind.reason)),
     ])
 }
@@ -946,19 +949,96 @@ fn joined(names: &[&str]) -> String {
     }
 }
 
+/// Returns the words of `mxv add` that adds the repository `origin` to
+/// `workspace`.
+fn add_words(workspace: &str, origin: &str) -> Vec<String> {
+    ["add", "-w", workspace, "--repo", origin]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Returns the hint that tells the person to change the binds of
+/// `variables`, one per bind, and how a bind names a unit and a port.
+fn change_binds_hint(variables: &[&str], workspace: &str) -> String {
+    format!(
+        "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on; `mxv status -w {workspace}` lists the units and `mxv show {workspace}` lists the checkouts and ports",
+        change_binds(variables)
+    )
+}
+
+/// A refused bind as its recovery sees it: the variable, the origin of
+/// the repository that its need names when the workspace has no checkout
+/// of it, and whether mxv left a password out of that origin.
+type BindRepo<'a> = (&'a str, Option<&'a str>, bool);
+
+/// Returns the recovery of refused binds of `workspace`. With no origin it
+/// is the hint to change the binds. Otherwise it runs `mxv add` for each
+/// origin, once: `mxv add` takes one repository, so the recovery runs it
+/// for the last origin, after a repair that changes the binds that name no
+/// missing repository and adds the other origins. When mxv left a password
+/// out of an origin, the repair says that git's credential helper
+/// supplies it.
+fn binds_recovery(workspace: &str, binds: &[BindRepo<'_>]) -> Recovery {
+    let mut origins: Vec<&str> = Vec::new();
+    let mut without_password: Vec<&str> = Vec::new();
+    for (_, repo, removed) in binds {
+        let Some(origin) = *repo else { continue };
+        if !origins.contains(&origin) {
+            origins.push(origin);
+        }
+        if *removed && !without_password.contains(&origin) {
+            without_password.push(origin);
+        }
+    }
+    let others: Vec<&str> = binds
+        .iter()
+        .filter(|(_, repo, _)| repo.is_none())
+        .map(|(variable, _, _)| *variable)
+        .collect();
+    let Some((last, rest)) = origins.split_last() else {
+        return Recovery::hint(change_binds_hint(&others, workspace));
+    };
+    let add = Call::typed(add_words(workspace, last));
+    let mut repairs: Vec<String> = Vec::new();
+    if !without_password.is_empty() {
+        repairs.push(format!(
+            "mxv left the password out of {}, so set up git's credential helper to supply it",
+            joined(&without_password)
+        ));
+    }
+    if !others.is_empty() {
+        repairs.push(format!("{}, as each cause names", change_binds(&others)));
+    }
+    repairs.extend(
+        rest.iter()
+            .map(|origin| format!("run `mxv {}`", add_words(workspace, origin).join(" "))),
+    );
+    if repairs.is_empty() {
+        Recovery::Run(add)
+    } else {
+        Recovery::after(repairs.join("; then "), Then::Run(add))
+    }
+}
+
 /// Returns the recovery of a plan of `workspace` that phase cannot run, by
-/// its `kind`.
+/// its `kind`. A refusal of binds whose needs name repositories that the
+/// workspace has no checkout of adds each repository with `mxv add`.
 fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
     match kind {
-        UnrunnableKind::ProvidedUnknown(binds) => Recovery::hint(format!(
-            "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on; `mxv status -w {workspace}` lists the units and `mxv show {workspace}` lists the checkouts and ports",
-            change_binds(
-                &binds
-                    .iter()
-                    .map(|bind| bind.variable.as_str())
-                    .collect::<Vec<_>>()
-            )
-        )),
+        UnrunnableKind::ProvidedUnknown(binds) => binds_recovery(
+            workspace,
+            &binds
+                .iter()
+                .map(|bind| {
+                    (
+                        bind.variable.as_str(),
+                        bind.repo.as_deref(),
+                        bind.credential_removed,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ),
         UnrunnableKind::ProvidedUnassigned(_) => Recovery::hint(format!(
             "run `mxv up -w {workspace}`, which gives each port of the workspace a host port, and the bind then resolves"
         )),

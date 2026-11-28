@@ -7,6 +7,26 @@ workspace may need to act on.
 
 ### Added
 
+- A `multiverse/url` or `multiverse/port` bind of a starmap file can name a
+  need of the `mxv.toml` that declares the process, with
+  `need = "<name>"` in place of `process`, `app` and `port`. The need's
+  `repo` chooses the checkout whose mirror is that origin's, so a checkout
+  renamed with `--as` still matches, and its `from` names a port of that
+  checkout or a unit whose listen port is used. A required need bind whose
+  repository has no checkout fails with `mxv::manifest::provided_unknown`,
+  whose entry in `binds` now has the fields `need`, `repo` and `file`, and
+  whose recovery runs `mxv add -w <workspace> --repo <origin>` once for
+  each missing origin, after changing any bind wrong for another reason.
+  The password of a URL origin never reaches the failure, and neither
+  does the user name of a URL other than SSH; the recovery then says that
+  git's credential helper supplies the password. An optional one is left
+  unset with a note. A need that the file does not declare, a need whose
+  table was refused, a `contract` need and `need` beside another qualifier
+  are refused. A bind to a
+  missing `<checkout>/<unit>` now names, in its reason, the repository of a
+  need whose last name is that checkout's, or the checkout that already
+  holds it. `multiverse::Runs::with_mirrors` names the mirror directory,
+  whose keys need binds match.
 - The multiverse library reads the `[needs.*]` and `[provides.*]` tables
   of `mxv.toml` with one parser, in the public module `multiverse::needs`.
   A need takes exactly one of `repo`, an origin such as

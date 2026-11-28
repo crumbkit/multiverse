@@ -73,6 +73,7 @@ fn plan_with(
         own_command,
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
+        origins: Vec::new(),
     })
 }
 

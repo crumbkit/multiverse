@@ -26,7 +26,13 @@ pub(crate) fn before(state: &Path, args: &[&str]) {
 /// for nothing here, and `mxv up` reports its failure.
 pub(crate) fn grant_all(state: &Path) {
     let store = Store::new(state.join("workspaces"));
-    let runs = Runs::new(state);
+    // A bind that names a need finds its checkout by the key of its
+    // mirror, so the runs know the mirrors that the tests' `mxv` keeps at
+    // `<root>/data/mxv/mirrors` beside `<root>/state/mxv`.
+    let mut runs = Runs::new(state);
+    if let Some(root) = state.parent().and_then(Path::parent) {
+        runs = runs.with_mirrors(root.join("data/mxv/mirrors"));
+    }
     let Ok(records) = store.list() else {
         return;
     };

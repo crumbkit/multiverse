@@ -283,10 +283,24 @@ pub struct RefusedBind {
     /// The checkout folder that the bind names as `<checkout>/<unit>`, or
     /// `None` when it names a unit by its bare name.
     pub checkout: Option<String>,
+    /// The need that the bind names with `need`, or `None` when it names
+    /// a unit.
+    pub need: Option<String>,
+    /// The origin of the repository that the need names, such as
+    /// `github.com/acme/dispatcher`, when the workspace has no checkout of
+    /// it, and `None` otherwise.
+    pub repo: Option<String>,
+    /// Whether mxv left out of `repo` a password that the need's URL
+    /// carries, so the person's git credential helper must supply it.
+    pub credential_removed: bool,
+    /// The manifest file that declares the needs of the process, which
+    /// should hold the need that the bind names, or `None` when the bind
+    /// names no need.
+    pub file: Option<PathBuf>,
     /// What is wrong, in a clause.
     pub reason: String,
     /// The sentence that names the starmap file, the process, the
-    /// variable, the unit and port, and what is wrong.
+    /// variable, the unit and port or the need, and what is wrong.
     pub message: String,
 }
 
@@ -437,6 +451,59 @@ pub(crate) struct Inputs<'a> {
     /// which knows neither the checkout's directory nor the other
     /// checkouts' units, reads none.
     pub(crate) read_starmaps: bool,
+    /// Each checkout of the workspace with the bare mirror that its clone
+    /// borrows from, which a bind that names a need matches against the
+    /// need's repository. It is empty when the plan is built without a
+    /// workspace record.
+    pub(crate) origins: Vec<CheckoutOrigin>,
+}
+
+/// A checkout of a workspace as a plan sees it: its folder and the key of
+/// the bare mirror of its origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CheckoutOrigin {
+    /// The checkout's folder in the workspace.
+    pub(crate) folder: String,
+    /// The mirror that the clone borrows from.
+    pub(crate) mirror: CheckoutMirror,
+}
+
+/// The mirror of a checkout, as a need's repository is matched against it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CheckoutMirror {
+    /// The checkout is a worktree with no mirror, which only an old
+    /// workspace holds.
+    Worktree,
+    /// The clone borrows from the mirror whose path below the mirror
+    /// directory is this key, such as `github.com/acme/app.git`.
+    Key(PathBuf),
+    /// The clone borrows from a mirror outside the mirror directory, or
+    /// the plan does not know the mirror directory, so its key is not
+    /// known.
+    Elsewhere,
+}
+
+/// Returns each checkout of `workspace` with the key of its mirror below
+/// `mirrors`, the mirror directory, from the workspace's record.
+pub(crate) fn origins(workspace: &Workspace, mirrors: Option<&Path>) -> Vec<CheckoutOrigin> {
+    workspace
+        .checkouts
+        .iter()
+        .map(|checkout| CheckoutOrigin {
+            folder: checkout.path.file_name().map_or_else(
+                || checkout.name.clone(),
+                |folder| folder.to_string_lossy().into_owned(),
+            ),
+            mirror: match checkout.mirror() {
+                None => CheckoutMirror::Worktree,
+                Some(mirror) => mirrors
+                    .and_then(|mirrors| mirror.strip_prefix(mirrors).ok())
+                    .map_or(CheckoutMirror::Elsewhere, |key| {
+                        CheckoutMirror::Key(key.to_path_buf())
+                    }),
+            },
+        })
+        .collect()
 }
 
 /// Returns the command that a manifest's check builds its plan with, which
