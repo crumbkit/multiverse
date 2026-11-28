@@ -80,14 +80,14 @@ use mxv::{
     RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING, RESTORE_IGNORED_DAMAGED,
     RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
     RESTORE_ROOT_FILE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RESTORE_UNFINISHED, RUN_CODES,
-    SECRET_NOT_GRANTED, SECRET_UNAVAILABLE, SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED,
-    SSH_HOST_KEY_UNVERIFIED, TASK_AMBIGUOUS, TASK_UNKNOWN, TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID,
-    TOOL, VOLUME_RENAMED, WORKSPACE_ARCHIVE_UNFINISHED, WORKSPACE_BAD_NAME, WORKSPACE_BUSY,
-    WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY, WORKSPACE_EXISTS,
-    WORKSPACE_HOST_MISMATCH, WORKSPACE_IGNORED_FILES, WORKSPACE_MISMATCHED_CHECKOUT,
-    WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND, WORKSPACE_OTHER_HOST, WORKSPACE_RUNNING,
-    WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED, WORKSPACE_VOLUMES,
-    WORKSPACE_WORKTREE_KIND, WORKSPACE_WRONG_LOCK,
+    SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SSH_AUTHENTICATION_FAILED,
+    SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, TASK_AMBIGUOUS, TASK_UNKNOWN,
+    TEMPLATE_AMBIGUOUS, TEMPLATE_INVALID, TOOL, VOLUME_RENAMED, WORKSPACE_ARCHIVE_UNFINISHED,
+    WORKSPACE_BAD_NAME, WORKSPACE_BUSY, WORKSPACE_CHANGED, WORKSPACE_CREATING, WORKSPACE_DIRTY,
+    WORKSPACE_EXISTS, WORKSPACE_HOST_MISMATCH, WORKSPACE_IGNORED_FILES,
+    WORKSPACE_MISMATCHED_CHECKOUT, WORKSPACE_NOT_CURRENT, WORKSPACE_NOT_FOUND,
+    WORKSPACE_OTHER_HOST, WORKSPACE_RUNNING, WORKSPACE_STATE_CHANGED, WORKSPACE_TRANSITION_REFUSED,
+    WORKSPACE_VOLUMES, WORKSPACE_WORKTREE_KIND, WORKSPACE_WRONG_LOCK,
 };
 use tempfile::TempDir;
 
@@ -597,7 +597,7 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     ),
     Unprovoked::new(
         PLAN_CHECK,
-        "Only `mxv up` of a live checkout whose dependency plan fails a check, such as a manifest env value for a secret of its starmap file, provokes it; tests/needs.rs provokes it.",
+        "Only `mxv up` of a live checkout whose dependency plan fails a check provokes it, and no plan that mxv builds today fails one; the library's tests of the checks provoke them with plans built to break each.",
     ),
     Unprovoked::new(
         MANIFEST_NAME_CLASH,
@@ -645,6 +645,10 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(
         SECRET_UNAVAILABLE,
         "Only `mxv up` of a live checkout whose granted secret reference its store cannot read provokes it; tests/secrets.rs provokes it with an `op` that fails.",
+    ),
+    Unprovoked::new(
+        SECRET_SET_IN_MANIFEST,
+        "Only `mxv up` of a live checkout whose manifest env writes a value for a secret of a process's starmap file provokes it; tests/needs.rs provokes it.",
     ),
     Unprovoked::new(
         KEYCHAIN_REFUSED,

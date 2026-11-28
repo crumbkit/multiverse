@@ -1008,6 +1008,14 @@ affects only its unit:
   is the variable's, in any case, or whose `check` names the reference.
   The recovery of `not_granted` is `mxv up` at a terminal, and the
   recovery of `unavailable` is that `sign_in` and then `mxv up`.
+- A manifest `env` value for a variable that the unit's starmap file
+  declares `source = "secret"` keeps the unit from starting too, before
+  any build, so the value never stands in for the secret. The unit is a
+  failure of the document, `mxv::secret::set_in_manifest`, whose fields
+  name the unit, the variable and the file, and whose recovery is to
+  remove the variable from the process's `env` in `mxv.toml` and run
+  `mxv up` again. A generated variable that `env` sets takes the
+  manifest's value.
 - A unit that depends on such a unit does not start either. Its row says
   which unit it needed, in a `warning:` note.
 
@@ -1029,11 +1037,10 @@ Before any build, `up`, `restart` and `run` build the start's dependency
 plan, which lists for each unit the provided variables it receives and the
 unit and port that met each one or that it stays unset, the secret
 variables it receives by name and reference, and the units it starts
-after. The plan holds no value. mxv runs five checks on it:
+after. The plan holds no value. mxv runs four checks on it:
 
 | Check | What it requires |
 | --- | --- |
-| `no-secret-value` | The manifest's `env` writes no value for a variable that the unit's starmap file declares `source = "secret"`. |
 | `required-met` | Every provided variable that the starmap file requires is met. |
 | `known-providers` | Every met variable names a checkout, unit and port that the workspace has. |
 | `secret-reach` | A secret reaches only the units whose starmap file declares it. |

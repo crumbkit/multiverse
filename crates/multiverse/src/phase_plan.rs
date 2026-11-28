@@ -1088,7 +1088,6 @@ fn host_app(
             provided: met,
             secrets: planned.received,
             declared_secrets: planned.declared,
-            literals: process.env.keys().cloned().collect(),
             after: process.depends_on.clone(),
         },
     })

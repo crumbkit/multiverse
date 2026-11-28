@@ -12,10 +12,11 @@ use phase::{
 
 use crate::manifest::{Manifest, ManifestProblem};
 use crate::name::WorkspaceName;
-use crate::needs::{Check, Met, ProvidedVariable, SecretKind, SecretVariable};
+use crate::needs::{Met, ProvidedVariable, SecretKind, SecretVariable};
+use crate::phase_plan::secrets::SecretProblem;
 use crate::phase_plan::{
-    Built, CallerEnvironment, Inputs, MAIN, PASSED_THROUGH, ProxyUrls, TASK_APP, TaskEntry,
-    UnrunnableKind, build, build_with_task, roots,
+    Built, CallerEnvironment, Inputs, MAIN, PASSED_THROUGH, ProxyUrls, TASK_APP, TaskEntry, build,
+    build_with_task, roots, secrets,
 };
 use crate::record::{Checkout, Workspace};
 use crate::testing::{unmade_clone, write};
@@ -1226,7 +1227,7 @@ listen = "shelf-http"
 env = { RUST_LOG = "info" }
 "#;
 
-/// A value of the manifest that a check's failure must never quote.
+/// A value of the manifest that a failure must never quote.
 const LITERAL: &str = "hunter2-literal";
 
 /// The shelf's starmap file: the catalogue's URL, which it requires, a
@@ -1269,6 +1270,13 @@ source = "generated"
 /// `catalogue` and `shelf` in a workspace directory whose
 /// `shelf/starmap.toml` holds [`SHELF_SPEC`].
 fn needs_plan_of(text: &str) -> Result<Built, crate::phase_plan::Unrunnable> {
+    with_needs_inputs(text, build)
+}
+
+/// Calls `then` with the inputs of the merged manifest `text` of the
+/// checkouts `catalogue` and `shelf`, whose `shelf/starmap.toml` is
+/// [`SHELF_SPEC`].
+fn with_needs_inputs<T>(text: &str, then: impl FnOnce(&Inputs<'_>) -> T) -> T {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("catalogue")).unwrap();
     std::fs::create_dir_all(dir.path().join("shelf")).unwrap();
@@ -1281,7 +1289,7 @@ fn needs_plan_of(text: &str) -> Result<Built, crate::phase_plan::Unrunnable> {
     ]);
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
-    build(&Inputs {
+    then(&Inputs {
         manifest: &manifest,
         workspace: &workspace,
         id: &id,
@@ -1352,7 +1360,6 @@ fn the_needs_plan_lists_each_secret_by_name_and_reference_and_holds_no_value() {
             ("SESSION_KEY".to_owned(), SecretKind::Generated),
         ])
     );
-    assert_eq!(web.literals, BTreeSet::from(["RUST_LOG".to_owned()]));
 }
 
 #[test]
@@ -1371,33 +1378,35 @@ fn the_needs_plan_lists_the_units_each_unit_starts_after_and_what_the_workspace_
 }
 
 #[test]
-fn a_manifest_value_for_a_secret_of_the_starmap_file_fails_the_plan_check_without_the_value() {
+fn a_manifest_value_for_a_secret_of_the_starmap_file_fails_only_its_unit_without_the_value() {
     let text = NEEDS_MERGED.replace(
         "env = { RUST_LOG = \"info\" }",
         &format!("env = {{ API_TOKEN = \"{LITERAL}\" }}"),
     );
-    let Err(failure) = needs_plan_of(&text) else {
-        panic!("the plan passed its checks");
-    };
-    let UnrunnableKind::Check(failures) = &failure.kind else {
-        panic!("not a check failure: {failure:?}");
-    };
-    let listed: Vec<(Check, &str, Option<&str>)> = failures
-        .iter()
-        .map(|failure| {
-            (
-                failure.check,
-                failure.unit.as_str(),
-                failure.variable.as_deref(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        listed,
-        [(Check::SecretValue, "shelf-web", Some("API_TOKEN"))]
-    );
-    assert_eq!(failure.unit.as_deref(), Some("shelf-web"));
-    assert!(failure.message.contains("API_TOKEN"), "{}", failure.message);
-    assert!(!failure.message.contains(LITERAL), "{}", failure.message);
+    let (built, failure) = with_needs_inputs(&text, |inputs| {
+        let process = &inputs.manifest.processes["shelf-web"];
+        (
+            build(inputs),
+            secrets::set_in_manifest(inputs, "shelf-web", process, inputs.manifest),
+        )
+    });
+    assert!(built.is_ok(), "the plan of the other units failed");
+    let failure = failure.expect("the unit with the value did not fail");
+    assert_eq!(failure.unit, "shelf-web");
+    assert_eq!(failure.variable, "API_TOKEN");
+    assert_eq!(failure.problem, SecretProblem::SetInManifest);
     assert!(!format!("{failure:?}").contains(LITERAL), "{failure:?}");
+}
+
+#[test]
+fn a_manifest_value_for_a_generated_variable_fails_no_unit() {
+    let text = NEEDS_MERGED.replace(
+        "env = { RUST_LOG = \"info\" }",
+        "env = { SESSION_KEY = \"fixed\" }",
+    );
+    let failure = with_needs_inputs(&text, |inputs| {
+        let process = &inputs.manifest.processes["shelf-web"];
+        secrets::set_in_manifest(inputs, "shelf-web", process, inputs.manifest)
+    });
+    assert_eq!(failure, None);
 }

@@ -39,8 +39,6 @@ pub struct UnitPlan {
     /// a generated value, with which of the two it is, including those
     /// that the manifest sets in their place.
     pub declared_secrets: BTreeMap<String, SecretKind>,
-    /// The variables whose value the manifest's `env` table writes.
-    pub literals: BTreeSet<String>,
     /// The units that the unit starts after, by their merged names.
     pub after: Vec<String>,
 }

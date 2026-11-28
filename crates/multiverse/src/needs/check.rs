@@ -1,42 +1,43 @@
-//! The five checks that the dependency plan of a start must pass before mxv
+//! The four checks that the dependency plan of a start must pass before mxv
 //! builds or starts anything.
 //!
-//! 1. [`Check::SecretValue`]: the manifest's `env` writes no value for a
-//!    variable that the unit's starmap file declares `source = "secret"`.
-//! 2. [`Check::RequiredMet`]: every provided variable that the starmap file
+//! 1. [`Check::RequiredMet`]: every provided variable that the starmap file
 //!    requires is met.
-//! 3. [`Check::KnownProviders`]: every met variable names a checkout, unit
+//! 2. [`Check::KnownProviders`]: every met variable names a checkout, unit
 //!    and port that the workspace has.
-//! 4. [`Check::SecretReach`]: a secret reaches only the units whose starmap
+//! 3. [`Check::SecretReach`]: a secret reaches only the units whose starmap
 //!    file declares it.
-//! 5. [`Check::StartOrder`]: every unit that a unit starts after is in the
+//! 4. [`Check::StartOrder`]: every unit that a unit starts after is in the
 //!    plan, and the start order has no cycle.
 //!
 //! A failure names its check, its unit and its variable, and never quotes
 //! a value, because the plan holds none.
 //!
-//! On the plans that mxv builds today only check 1 can fail. Checks 2 to 5
-//! guard the plans that later steps build, such as binds that name a need
-//! and providers that a workspace manifest marks deployed: today the
-//! resolver of provided variables already refuses an unset required
-//! variable and an unknown unit or port, the received secrets come from the
-//! same starmap file as the declared ones, and the manifest already refuses
-//! a missing dependency and a cycle.
+//! A manifest `env` value for a variable that the unit's starmap file
+//! declares `source = "secret"` is no check of the plan, because it fails
+//! only its unit and the units that depend on it, and every other unit
+//! still starts. The secret delivery in `phase_plan::secrets` refuses it.
+//!
+//! No plan that mxv builds today fails a check. The checks guard the plans
+//! that later steps build, such as binds that name a need and providers
+//! that a workspace manifest marks deployed: today the resolver of provided
+//! variables already refuses an unset required variable and an unknown
+//! unit or port, the received secrets come from the same starmap file as
+//! the declared ones, and the manifest already refuses a missing
+//! dependency and a cycle.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::plan::{Met, Plan, SecretKind};
+use super::plan::{Met, Plan};
 
 #[cfg(test)]
 mod tests;
 
-/// One of the five checks.
+/// One of the four checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Check {
-    /// The manifest writes no value for a secret variable.
-    SecretValue,
     /// Every required provided variable is met.
     RequiredMet,
     /// Every met variable names a checkout, unit and port of the
@@ -52,18 +53,16 @@ pub enum Check {
 impl Check {
     /// Every check, in the order [`check`] runs them.
     pub const ALL: &'static [Self] = &[
-        Self::SecretValue,
         Self::RequiredMet,
         Self::KnownProviders,
         Self::SecretReach,
         Self::StartOrder,
     ];
 
-    /// Returns the check's name, such as `no-secret-value`.
+    /// Returns the check's name, such as `required-met`.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::SecretValue => "no-secret-value",
             Self::RequiredMet => "required-met",
             Self::KnownProviders => "known-providers",
             Self::SecretReach => "secret-reach",
@@ -171,7 +170,6 @@ impl fmt::Display for CheckFailures {
 /// Returns every failure of every check, in the order of [`Check::ALL`].
 pub fn check(plan: &Plan) -> Result<(), CheckFailures> {
     let mut failures = Vec::new();
-    secret_values(plan, &mut failures);
     required_met(plan, &mut failures);
     known_providers(plan, &mut failures);
     secret_reach(plan, &mut failures);
@@ -189,23 +187,7 @@ fn failure(check: Check, unit: &str, variable: Option<&str>, reason: &str) -> Ch
     }
 }
 
-/// Check 1: no `env` value of the manifest for a secret variable.
-fn secret_values(plan: &Plan, failures: &mut Vec<CheckFailure>) {
-    for (name, unit) in &plan.units {
-        for variable in &unit.literals {
-            if unit.declared_secrets.get(variable) == Some(&SecretKind::Secret) {
-                failures.push(failure(
-                    Check::SecretValue,
-                    name,
-                    Some(variable),
-                    "is a secret in its starmap file, and the manifest's env writes a value for it; remove it from env so mxv reads it from its store",
-                ));
-            }
-        }
-    }
-}
-
-/// Check 2: every required provided variable is met.
+/// Check 1: every required provided variable is met.
 fn required_met(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     for (name, unit) in &plan.units {
         for provided in &unit.provided {
@@ -221,7 +203,7 @@ fn required_met(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     }
 }
 
-/// Check 3: every met variable names a checkout, unit and port of the
+/// Check 2: every met variable names a checkout, unit and port of the
 /// workspace.
 fn known_providers(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     for (name, unit) in &plan.units {
@@ -260,7 +242,7 @@ fn known_providers(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     }
 }
 
-/// Check 4: a secret reaches only the units whose starmap file declares
+/// Check 3: a secret reaches only the units whose starmap file declares
 /// it.
 fn secret_reach(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     for (name, unit) in &plan.units {
@@ -277,7 +259,7 @@ fn secret_reach(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     }
 }
 
-/// Check 5: every unit that a unit starts after is in the plan, and the
+/// Check 4: every unit that a unit starts after is in the plan, and the
 /// start order has no cycle.
 fn start_order(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     for (name, unit) in &plan.units {

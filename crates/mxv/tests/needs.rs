@@ -137,11 +137,12 @@ impl Drop for Setup {
 
 /// Writes `text` to the file at `path`, as a person editing a file by hand
 /// would.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test writes a file, and its directory, that a person would write by hand"
+)]
 fn write_text(path: &Path, text: &str) {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test writes a file that a person would write by hand"
-    )]
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
 
@@ -320,23 +321,66 @@ fn a_need_for_a_shared_service_warns_with_service_keys_and_up_still_starts() {
 }
 
 #[test]
-fn up_refuses_a_manifest_value_for_a_secret_of_the_starmap_file_before_any_build() {
+fn a_manifest_value_for_a_secret_fails_only_its_unit_and_its_dependants_and_others_start() {
     let setup = Setup::new();
-    let manifest = "[processes.web]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nbuild = [\"sh\", \"-c\", \"touch built\"]\nenv = { API_TOKEN = \"hunter2-literal\" }\nready = { log = \"^ready$\" }\n";
+    let manifest = r#"[processes.web]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+build = ["sh", "-c", "touch built"]
+env = { API_TOKEN = "hunter2-literal" }
+ready = { log = "^ready$" }
+starmap = "web/starmap.toml"
+
+[processes.front]
+argv = ["sh", "-c", "touch front-started; echo ready; exec sleep 60"]
+ready = { log = "^ready$" }
+depends_on = ["web"]
+
+[processes.notes]
+argv = ["sh", "-c", "touch notes-started; echo ready; exec sleep 60"]
+ready = { log = "^ready$" }
+"#;
     let spec = "[variables.API_TOKEN]\npurpose = \"The token the shelf sends.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n";
-    setup.repository("shelf", &[("mxv.toml", manifest), ("starmap.toml", spec)]);
+    setup.repository(
+        "shelf",
+        &[("mxv.toml", manifest), ("web/starmap.toml", spec)],
+    );
     let workspace = setup.workspace(&["shelf"]);
     let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
-    assert_ne!(exit, 0, "{document}");
-    assert_eq!(document["code"], "mxv::plan::check", "{document}");
-    assert_eq!(document["fields"]["unit"], "web", "{document}");
-    assert_eq!(document["fields"]["check"], "no-secret-value", "{document}");
-    assert_eq!(document["fields"]["variable"], "API_TOKEN", "{document}");
-    let failures = document["fields"]["failures"].as_array().unwrap();
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let failures = document["failures"].as_array().unwrap();
     assert_eq!(failures.len(), 1, "{document}");
+    let failure = &failures[0];
+    assert_eq!(
+        failure["code"], "mxv::secret::set_in_manifest",
+        "{document}"
+    );
+    assert_eq!(failure["key"], "web", "{document}");
+    assert_eq!(failure["fields"]["unit"], "web", "{document}");
+    assert_eq!(failure["fields"]["variable"], "API_TOKEN", "{document}");
+    let said = failure.to_string();
+    assert!(said.contains("remove API_TOKEN from the env"), "{document}");
+    let row = |name: &str| {
+        document["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap_or_else(|| panic!("no row {name} in {document}"))
+            .clone()
+    };
+    assert_eq!(row("notes")["state"], "running", "{document}");
+    let front = row("front");
+    assert_ne!(front["state"], "running", "{document}");
+    assert!(
+        front["notes"].to_string().contains("depends on web"),
+        "{document}"
+    );
     assert!(
         !(document.to_string() + &stderr).contains("hunter2-literal"),
         "{document}{stderr}"
     );
-    assert!(!workspace.join("shelf/built").exists());
+    let checkout = workspace.join("shelf");
+    assert!(checkout.join("notes-started").exists());
+    assert!(!checkout.join("front-started").exists());
+    assert!(!checkout.join("built").exists());
 }

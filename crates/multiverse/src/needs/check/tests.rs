@@ -47,7 +47,6 @@ fn sound() -> Plan {
             reference: Some("op://acme/harness/token".to_owned()),
         }],
         declared_secrets: BTreeMap::from([("API_TOKEN".to_owned(), SecretKind::Secret)]),
-        literals: BTreeSet::from(["RUST_LOG".to_owned()]),
         after: vec!["dispatcher-api".to_owned()],
     };
     let api = UnitPlan::default();
@@ -89,31 +88,6 @@ fn runner(plan: &mut Plan) -> &mut UnitPlan {
 #[test]
 fn a_sound_plan_passes_every_check() {
     assert_eq!(failed(&sound()), []);
-}
-
-#[test]
-fn a_manifest_literal_for_a_variable_that_the_starmap_file_declares_secret_fails_the_secret_value_check()
- {
-    let mut plan = sound();
-    runner(&mut plan).literals.insert("API_TOKEN".to_owned());
-    assert_eq!(
-        failed(&plan),
-        [(
-            Check::SecretValue,
-            "harness-runner".to_owned(),
-            Some("API_TOKEN".to_owned())
-        )]
-    );
-}
-
-#[test]
-fn a_manifest_literal_for_a_generated_variable_passes_the_secret_value_check() {
-    let mut plan = sound();
-    let unit = runner(&mut plan);
-    unit.declared_secrets
-        .insert("SESSION_KEY".to_owned(), SecretKind::Generated);
-    unit.literals.insert("SESSION_KEY".to_owned());
-    assert_eq!(failed(&plan), []);
 }
 
 #[test]
@@ -208,33 +182,36 @@ fn a_cycle_of_the_start_order_fails_the_start_order_check_for_each_unit_in_it() 
 fn every_failure_of_a_plan_is_listed_in_the_order_of_the_checks() {
     let mut plan = sound();
     let unit = runner(&mut plan);
-    unit.literals.insert("API_TOKEN".to_owned());
     unit.provided[0].met = Met::Unset;
+    unit.after.push("auth-server".to_owned());
     let checks: Vec<Check> = failed(&plan)
         .into_iter()
         .map(|(check, _, _)| check)
         .collect();
-    assert_eq!(checks, [Check::SecretValue, Check::RequiredMet]);
+    assert_eq!(checks, [Check::RequiredMet, Check::StartOrder]);
 }
 
 #[test]
 fn a_failure_names_its_check_unit_and_variable_in_its_sentence() {
     let mut plan = sound();
-    runner(&mut plan).literals.insert("API_TOKEN".to_owned());
+    runner(&mut plan).secrets.push(SecretVariable {
+        variable: "SESSION_KEY".to_owned(),
+        store: "keychain".to_owned(),
+        reference: None,
+    });
     let failures = check(&plan).unwrap_err();
     let sentence = failures.first().sentence();
-    assert!(sentence.contains("no-secret-value"), "{sentence}");
+    assert!(sentence.contains("secret-reach"), "{sentence}");
     assert!(sentence.contains("harness-runner"), "{sentence}");
-    assert!(sentence.contains("API_TOKEN"), "{sentence}");
+    assert!(sentence.contains("SESSION_KEY"), "{sentence}");
 }
 
 #[test]
-fn the_checks_have_five_names_in_their_order() {
+fn the_checks_have_four_names_in_their_order() {
     let names: Vec<&str> = Check::ALL.iter().map(|check| check.name()).collect();
     assert_eq!(
         names,
         [
-            "no-secret-value",
             "required-met",
             "known-providers",
             "secret-reach",

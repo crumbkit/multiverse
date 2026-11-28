@@ -20,11 +20,10 @@ workspace may need to act on.
   need and `mxv::provides::invalid` for a refused provide.
 - `mxv up`, `mxv restart` and `mxv run` check the start's dependency plan
   before any build, and fail with `mxv::plan::check` when a check fails:
-  a manifest `env` value for a variable that the unit's starmap file
-  declares a secret, a required provided variable left unset, a variable
-  met by a checkout, unit or port that the workspace lacks, a secret that
-  reaches a unit whose starmap file does not declare it, or a start order
-  with a missing unit or a cycle. The failure lists each check, unit and
+  a required provided variable left unset, a variable met by a checkout,
+  unit or port that the workspace lacks, a secret that reaches a unit
+  whose starmap file does not declare it, or a start order with a missing
+  unit or a cycle. The failure lists each check, unit and
   variable, and quotes no value.
 
 - `mxv new` and `mxv add` take an origin for `--repo` as well as a path: a
@@ -89,8 +88,11 @@ workspace may need to act on.
   phase's table, and a table named close to `needs` or `provides`, such as
   `[need.db]`, gets the near-miss warning.
 - A manifest `env` value for a variable that the process's starmap file
-  declares `source = "secret"` used to replace the secret. It now fails the
-  start with `mxv::plan::check`, so a secret never sits in the manifest.
+  declares `source = "secret"` used to replace the secret. It now fails
+  that unit, and the units that depend on it, with
+  `mxv::secret::set_in_manifest`, as a missing secret does, so a secret
+  never sits in the manifest. Every other unit still starts. The failure
+  names the unit and the variable and says to remove the `env` value.
 
 - `mxv up` and `mxv restart` print a batch: the `mxv/up/v1` and
   `mxv/restart/v1` documents gain a `failures` list beside `data`, which

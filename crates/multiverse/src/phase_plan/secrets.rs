@@ -20,7 +20,9 @@
 //! unit through [`WithSecrets`], the environment source that adds them to
 //! the manifest's own. A value that cannot be read leaves only its unit
 //! out: a variable that is optional stays unset, with a warning, and any
-//! other fails the unit with a [`SecretFailure`]. starmap 0.4.3 refuses a
+//! other fails the unit with a [`SecretFailure`]. A secret that the
+//! manifest's `env` writes a value for fails its unit the same way,
+//! before any build, and the value never reaches the unit. starmap 0.4.3 refuses a
 //! default on a secret or generated variable, so no variable that mxv
 //! reads here takes a default, and the branch of [`Fallback`] that would
 //! give one is not reached.
@@ -137,6 +139,10 @@ pub enum SecretProblem {
         /// Why, in a clause that holds no value.
         reason: String,
     },
+    /// The manifest's `env` writes a value for the variable, which the
+    /// unit's starmap file declares `source = "secret"`, so mxv neither
+    /// reads the secret nor lets the value stand in for it.
+    SetInManifest,
 }
 
 /// A unit that `up` left out because of one of its secret variables, which
@@ -260,8 +266,9 @@ pub(crate) struct UnitSecrets {
 /// Returns the secret and generated variables of the starmap file of
 /// `process`, named `name`, or `None` when the plan reads no starmap file,
 /// the process has none, or it declares no such variable. A variable that
-/// the manifest's `env` or `ports` sets is left out, because the manifest's
-/// value replaces it.
+/// the manifest's `env` or `ports` sets is left out: a secret that `env`
+/// sets fails its unit through [`set_in_manifest`], and any other takes
+/// the manifest's value.
 ///
 /// # Errors
 ///
@@ -299,29 +306,9 @@ fn of_spec(
                 && !process.ports.contains_key(variable.as_str())
         })
         .filter_map(|(variable, declared)| {
-            let source = match declared.source() {
-                Source::Secret { bind: Some(bind) } => match bind.reference() {
-                    SecretRef::OnePassword(reference) => SecretSource::Reference {
-                        store: ONE_PASSWORD.to_owned(),
-                        reference: reference.to_string(),
-                    },
-                    // starmap marks the reference non-exhaustive, so a
-                    // store that a later starmap adds is read by no
-                    // resolver here until mxv learns it.
-                    _ => return None,
-                },
-                Source::Secret { bind: None } => SecretSource::Saved,
-                Source::Generated { .. } => SecretSource::Generated,
-                // starmap marks the source non-exhaustive; a source that a
-                // later starmap adds is no secret of mxv's until it learns
-                // it.
-                Source::Setting { .. } | Source::Inherited | Source::Provided(_) | _ => {
-                    return None;
-                }
-            };
             Some(Declared {
                 name: variable.clone(),
-                source,
+                source: secret_source(declared.source())?,
                 fallback: Fallback::of(declared),
             })
         })
@@ -350,6 +337,67 @@ fn of_spec(
         source,
         declared,
     }))
+}
+
+/// Returns where the value of a variable whose source is `source` comes
+/// from, or `None` when it is neither a secret nor generated.
+fn secret_source(source: &Source) -> Option<SecretSource> {
+    Some(match source {
+        Source::Secret { bind: Some(bind) } => match bind.reference() {
+            SecretRef::OnePassword(reference) => SecretSource::Reference {
+                store: ONE_PASSWORD.to_owned(),
+                reference: reference.to_string(),
+            },
+            // starmap marks the reference non-exhaustive, so a store that a
+            // later starmap adds is read by no resolver here until mxv
+            // learns it.
+            _ => return None,
+        },
+        Source::Secret { bind: None } => SecretSource::Saved,
+        Source::Generated { .. } => SecretSource::Generated,
+        // starmap marks the source non-exhaustive; a source that a later
+        // starmap adds is no secret of mxv's until it learns it.
+        Source::Setting { .. } | Source::Inherited | Source::Provided(_) | _ => return None,
+    })
+}
+
+/// Returns the failure of the unit `name` when the manifest's `env` of
+/// `process` writes a value for a variable that the unit's starmap file
+/// declares `source = "secret"`, for the first such variable in the
+/// file's order, or `None` when it writes none. The unit does not start,
+/// and neither do the units that depend on it, so the value never stands
+/// in for the secret. A generated variable that `env` sets takes the
+/// manifest's value, as it did before. A starmap file that cannot be read
+/// gives `None`, because the plan reports it. `manifest` gives the
+/// sign-in.
+pub(crate) fn set_in_manifest(
+    inputs: &Inputs<'_>,
+    name: &str,
+    process: &Process,
+    manifest: &Manifest,
+) -> Option<SecretFailure> {
+    let (spec, file) = provided::spec_of(inputs, name, process).ok()??;
+    spec.variables()
+        .filter(|(variable, _)| process.env.contains_key(variable.as_str()))
+        .find_map(|(variable, declared)| {
+            if !matches!(declared.source(), Source::Secret { .. }) {
+                return None;
+            }
+            let declared = Declared {
+                name: variable.clone(),
+                source: secret_source(declared.source())?,
+                fallback: Fallback::Required,
+            };
+            Some(SecretFailure {
+                unit: name.to_owned(),
+                variable: variable.as_str().to_owned(),
+                sign_in: sign_in(manifest, &declared),
+                source: declared.source,
+                file: file.clone(),
+                problem: SecretProblem::SetInManifest,
+                keychain: None,
+            })
+        })
 }
 
 /// The secrets of a unit, read from one read of its starmap file: the
@@ -630,6 +678,7 @@ impl UnitSecrets {
         let why = match problem {
             SecretProblem::NotGranted => "no person granted it".to_owned(),
             SecretProblem::Unavailable { reason } => reason.clone(),
+            SecretProblem::SetInManifest => "the manifest's env writes a value for it".to_owned(),
         };
         let from = declared.source.reference().map_or_else(
             || format!("the {}", declared.source.store()),
