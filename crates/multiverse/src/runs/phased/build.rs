@@ -715,9 +715,11 @@ impl Runs {
             .map_err(|error| Error::of_phase(error, PathBuf::new()))
     }
 
-    /// Returns the failure of each host unit of `order` whose required
-    /// secret no person granted, or every unit that reads a reference when
-    /// the secret grant file cannot be read. It writes nothing.
+    /// Returns the failure of each host unit of `order` whose manifest
+    /// `env` writes a value for one of its secrets, then of each other
+    /// unit whose required secret no person granted, or of every other
+    /// unit that reads a reference when the secret grant file cannot be
+    /// read. It writes nothing.
     pub(super) fn secrets_withheld(
         &self,
         workspace: &Workspace,
@@ -725,30 +727,42 @@ impl Runs {
         manifest: &Manifest,
         order: &[String],
     ) -> Vec<SecretFailure> {
-        let units = self.unit_secrets(workspace, id, manifest, order);
+        let inputs = self.inputs(workspace, id, manifest);
+        let mut withheld: Vec<SecretFailure> = order
+            .iter()
+            .filter_map(|name| {
+                let process = manifest.processes.get(name)?;
+                phase_plan::secrets::set_in_manifest(&inputs, name, process, manifest)
+            })
+            .collect();
+        let units: Vec<UnitSecrets> = self
+            .unit_secrets(workspace, id, manifest, order)
+            .into_iter()
+            .filter(|unit| !withheld.iter().any(|failure| failure.unit == unit.unit()))
+            .collect();
         if units.iter().all(|unit| unit.reads().is_empty()) {
-            return Vec::new();
+            return withheld;
         }
         let (scope, _) = grant_scope(workspace, id);
         let granted = match self.phase.secrets_granted(&scope) {
             Ok(granted) => granted.unwrap_or_default(),
             Err(error) => {
                 let reason = format!("the secret grant file cannot be read: {error}");
-                return units
-                    .iter()
-                    .filter_map(|unit| unit.unreadable(&reason, manifest))
-                    .collect();
+                withheld.extend(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.unreadable(&reason, manifest)),
+                );
+                return withheld;
             }
         };
-        units
-            .iter()
-            .filter_map(|unit| {
-                let app = app(unit.unit())?;
-                let requested = BTreeMap::from([(app.clone(), unit.reads())]);
-                let missing = granted.missing(&requested).remove(&app)?;
-                unit.not_granted(&missing, manifest)
-            })
-            .collect()
+        withheld.extend(units.iter().filter_map(|unit| {
+            let app = app(unit.unit())?;
+            let requested = BTreeMap::from([(app.clone(), unit.reads())]);
+            let missing = granted.missing(&requested).remove(&app)?;
+            unit.not_granted(&missing, manifest)
+        }));
+        withheld
     }
 
     /// Reads the secret and generated variables of each host unit of

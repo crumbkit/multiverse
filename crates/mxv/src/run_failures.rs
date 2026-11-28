@@ -55,6 +55,9 @@ pub const MANIFEST_STARMAP_FILE: Code = Code::from_spelling("mxv::manifest::star
 pub const MANIFEST_PROVIDED_UNKNOWN: Code = Code::from_spelling("mxv::manifest::provided_unknown");
 /// The code of a process's starmap file that does not parse.
 pub const MANIFEST_STARMAP_INVALID: Code = Code::from_spelling("mxv::manifest::starmap_invalid");
+/// The code of a start whose dependency plan fails one of its checks, such
+/// as a provided variable that the plan leaves unset.
+pub const PLAN_CHECK: Code = Code::from_spelling("mxv::plan::check");
 /// The code of a process name that the workspace does not know.
 pub const PROCESS_NOT_FOUND: Code = Code::from_spelling("mxv::process::not_found");
 /// The code of a process that exited before it was ready.
@@ -92,6 +95,9 @@ pub const SECRET_NOT_GRANTED: Code = Code::from_spelling("mxv::secret::not_grant
 /// The code of a unit that did not start, because the store of one of its
 /// secrets could not give the value in time.
 pub const SECRET_UNAVAILABLE: Code = Code::from_spelling("mxv::secret::unavailable");
+/// The code of a unit that did not start, because the manifest's `env`
+/// writes a value for a variable that its starmap file declares a secret.
+pub const SECRET_SET_IN_MANIFEST: Code = Code::from_spelling("mxv::secret::set_in_manifest");
 
 /// Every code that a [`RunFailure`] or a `mxv run` failure returns.
 pub(crate) const CODES: &[Code<'static>] = &[
@@ -111,6 +117,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     MANIFEST_STARMAP_FILE,
     MANIFEST_PROVIDED_UNKNOWN,
     MANIFEST_STARMAP_INVALID,
+    PLAN_CHECK,
     PROCESS_NOT_FOUND,
     PROCESS_EXITED,
     PROCESS_NOT_READY,
@@ -128,6 +135,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     PROCESS_STILL_NEEDED,
     SECRET_NOT_GRANTED,
     SECRET_UNAVAILABLE,
+    SECRET_SET_IN_MANIFEST,
 ];
 
 /// A failure of a process verb.
@@ -454,6 +462,7 @@ impl Failure for RunFailure {
             Self::StillNeeded { .. } => PROCESS_STILL_NEEDED,
             Self::Secret { failure, .. } => match failure.problem {
                 SecretProblem::NotGranted => SECRET_NOT_GRANTED,
+                SecretProblem::SetInManifest => SECRET_SET_IN_MANIFEST,
                 // The library marks the problem non-exhaustive, so a
                 // problem that a later version adds reads as unavailable.
                 SecretProblem::Unavailable { .. } | _ => SECRET_UNAVAILABLE,
@@ -792,6 +801,7 @@ fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
         UnrunnableKind::ProvidedUnknown(_) => MANIFEST_PROVIDED_UNKNOWN,
         UnrunnableKind::StarmapInvalid { .. } => MANIFEST_STARMAP_INVALID,
         UnrunnableKind::ProvidedUnassigned(_) => MANIFEST_UNRUNNABLE,
+        UnrunnableKind::Check(_) => PLAN_CHECK,
         // The library marks the kind non-exhaustive, so a kind that a
         // later version adds reads as unrunnable until mxv gives it a code
         // of its own.
@@ -840,6 +850,17 @@ fn unrunnable_fields<'a>(
             Field::new("file", shown(file)),
             Field::new("message", message),
         ]
+    } else if let UnrunnableKind::Check(failures) = kind {
+        let first = failures.first();
+        vec![
+            Field::new("unit", unit),
+            Field::new("check", first.check.name()),
+            Field::new("variable", first.variable.as_deref()),
+            Field::new(
+                "failures",
+                FieldValue::List(failures.iter().map(check_failure).collect()),
+            ),
+        ]
     } else {
         vec![
             Field::new("workspace", workspace),
@@ -861,15 +882,31 @@ fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
     ])
 }
 
+/// Returns the object of the `failures` field that describes `failure`.
+fn check_failure(failure: &multiverse::needs::CheckFailure) -> FieldValue<'_> {
+    FieldValue::object([
+        ("check", FieldValue::from(failure.check.name())),
+        ("unit", FieldValue::from(&failure.unit)),
+        ("variable", FieldValue::from(failure.variable.as_deref())),
+        ("reason", FieldValue::from(&failure.reason)),
+    ])
+}
+
 /// Returns the causes of a plan that phase cannot run, by its `kind`: the
-/// sentence of each bind that names no port when there are several, and
-/// none otherwise, because the message already says the one.
+/// sentence of each bind that names no port, or of each failed check, when
+/// there are several, and none otherwise, because the message already
+/// says the one.
 fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
     match kind {
         UnrunnableKind::ProvidedUnknown(binds) if binds.len() > 1 => {
             binds.iter().map(|bind| bind.message.clone()).collect()
         }
-        UnrunnableKind::ProvidedUnknown(_)
+        UnrunnableKind::Check(failures) if failures.len() > 1 => failures
+            .iter()
+            .map(multiverse::needs::CheckFailure::sentence)
+            .collect(),
+        UnrunnableKind::Check(_)
+        | UnrunnableKind::ProvidedUnknown(_)
         | UnrunnableKind::ProvidedUnassigned(_)
         | UnrunnableKind::StarmapInvalid { .. }
         | UnrunnableKind::Plan => Vec::new(),
@@ -929,6 +966,9 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
             "fix what the message names in {}; `starmap check` in its directory reports each problem",
             shown(file)
         )),
+        UnrunnableKind::Check(_) => Recovery::hint(
+            "fix what each failed check names in the manifest or the unit's starmap file",
+        ),
         UnrunnableKind::Plan => Recovery::hint("fix what the message names in the manifest"),
         _ => Recovery::hint("fix what the message names in the manifest"),
     }
@@ -1228,6 +1268,15 @@ fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
         .value("processes", &failure.unit);
     match (&failure.problem, &failure.sign_in) {
         (SecretProblem::NotGranted, _) => Recovery::Terminal(up),
+        (SecretProblem::SetInManifest, _) => Recovery::after(
+            format!(
+                "remove {} from the env of the process {} in mxv.toml, so mxv reads it from {}",
+                failure.variable,
+                failure.unit,
+                failure.source.store()
+            ),
+            Then::Run(up),
+        ),
         (_, Some(sign_in)) => Recovery::after(format!("sign in with `{sign_in}`"), Then::Run(up)),
         (_, None) if failure.keychain.is_some() => {
             let save = failure
@@ -1306,6 +1355,11 @@ fn fmt_secret(formatter: &mut fmt::Formatter<'_>, failure: &SecretFailure) -> fm
         SecretProblem::Unavailable { reason } => write!(
             formatter,
             "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} declares, because {reason}, so mxv did not start {unit}",
+            shown(file)
+        ),
+        SecretProblem::SetInManifest => write!(
+            formatter,
+            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret, so mxv did not start {unit}; remove {variable} from the env so mxv reads it from {from}",
             shown(file)
         ),
         _ => write!(
@@ -1458,6 +1512,7 @@ impl RunFailure {
                     UnrunnableKind::ProvidedUnknown(_)
                         | UnrunnableKind::ProvidedUnassigned(_)
                         | UnrunnableKind::StarmapInvalid { .. }
+                        | UnrunnableKind::Check(_)
                 ) =>
             {
                 formatter.write_str(message)
