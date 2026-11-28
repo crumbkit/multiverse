@@ -1109,8 +1109,9 @@ contract = "acme.pricing"
 from = "http"
 "#;
 
-/// The checkouts of [`MERGED`] with the keys of their mirrors: `catalogue` from `github.com/acme/<catalogue>` and `shelf`
-/// from `github.com/acme/shelf`.
+/// The checkouts of [`MERGED`] with the keys of their mirrors: `catalogue`
+/// from `github.com/acme/<catalogue>` and `shelf` from
+/// `github.com/acme/shelf`.
 fn origins_with(catalogue: &str) -> Vec<CheckoutOrigin> {
     vec![
         CheckoutOrigin {
@@ -1689,4 +1690,39 @@ fn a_folder_bind_names_the_checkout_that_already_holds_a_needs_repository() {
         "{reason}"
     );
     assert!(!reason.contains("likely the one to add"), "{reason}");
+}
+
+#[test]
+fn an_ssh_origin_keeps_its_user_name_and_loses_only_its_password() {
+    for (repo, shown, removed) in [
+        (
+            "ssh://git@github.com/acme/ledger",
+            "ssh://git@github.com/acme/ledger",
+            false,
+        ),
+        (
+            "ssh://git:s3cret@github.com/acme/ledger",
+            "ssh://git@github.com/acme/ledger",
+            true,
+        ),
+        (
+            "https://someone:s3cret@github.com/acme/ledger",
+            "https://github.com/acme/ledger",
+            true,
+        ),
+    ] {
+        let needs = format!("[needs.ledger-http]\nrepo = \"{repo}\"\nfrom = \"http\"\n");
+        let binds = need_refusals(
+            &variable(
+                "LEDGER_URL",
+                r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+                false,
+            ),
+            &needs,
+        );
+        assert_eq!(binds[0].repo.as_deref(), Some(shown), "{repo}");
+        assert_eq!(binds[0].credential_removed, removed, "{repo}");
+        assert!(binds[0].reason.contains(shown), "{repo}: {binds:?}");
+        assert!(!format!("{binds:?}").contains("s3cret"), "{binds:?}");
+    }
 }

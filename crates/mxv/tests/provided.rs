@@ -887,4 +887,8 @@ fn a_password_in_a_needs_repository_url_never_reaches_the_failure_or_its_recover
         stderr.contains("mxv add -w drive --repo https://github.com/acme/ledger"),
         "{stderr}"
     );
+    assert!(
+        stderr.contains("so set up git's credential helper to supply it"),
+        "{stderr}"
+    );
 }

@@ -931,10 +931,12 @@ repositories the workspace has no checkout of, the recovery runs
 as the command to run and the others in the step before it. That step
 also says to change the binds that are wrong for another reason. With no
 such origin the recovery says how to change the binds. mxv removes the
-user name and password of a URL origin wherever it names one, in the
-`repo` field, the reason, the note and the recovery, so the recovery's
-`mxv add` fetches the same mirror and relies on git's credential helper
-for a password. A bind to `<checkout>/<unit>` for a missing checkout names
+password of a URL origin wherever it names one, in the `repo` field, the
+reason, the note and the recovery, and the user name of every URL but an
+SSH one. An SSH URL keeps its user name, such as `git@`, which selects the
+account on the host and is no secret. The recovery's `mxv add` then
+fetches the same mirror as the same user, and when mxv left a password
+out, the recovery says that git's credential helper supplies it. A bind to `<checkout>/<unit>` for a missing checkout names
 no need, but when a need of the process's file names a repository whose
 last name is `<checkout>`, the reason names that repository: as the
 likely one to add, or as the checkout that already holds it under

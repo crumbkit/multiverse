@@ -461,6 +461,8 @@ pub(crate) struct NeedNamed {
     /// The origin of the need's repository when the workspace has no
     /// checkout of it.
     pub(crate) repo: Option<String>,
+    /// Whether `repo` leaves out a password that the need's URL carries.
+    pub(crate) credential_removed: bool,
     /// The manifest file that should declare the need.
     pub(crate) file: PathBuf,
 }
@@ -473,6 +475,7 @@ impl NeedNamed {
         Some(Box::new(Self {
             name: name.to_owned(),
             repo: repo.map(shown),
+            credential_removed: repo.is_some_and(|origin| shown(origin) != origin.as_str()),
             file: file.to_path_buf(),
         }))
     }
@@ -720,10 +723,13 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
     })
 }
 
-/// Returns `origin` as mxv's output names it, without the user name and
-/// password that a URL can carry.
+/// Returns `origin` as mxv's output names it: without the password, and
+/// the user name of a URL other than SSH, that a URL can carry. An SSH URL
+/// keeps its user name, such as `git@`, which selects the account on the
+/// host and is no secret, so `mxv add --repo` with the shown origin
+/// connects as the same user.
 fn shown(origin: &RepoOrigin) -> String {
-    crate::mirror::redacted(origin.as_str())
+    crate::mirror::recorded_origin(origin.as_str())
 }
 
 /// Returns the ports that `unit` uses: a process's `ports`, its `listen`,
@@ -874,6 +880,10 @@ fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> R
             Some(need.file.clone()),
         )
     });
+    let credential_removed = unknown
+        .need
+        .as_deref()
+        .is_some_and(|need| need.credential_removed);
     RefusedBind {
         message: format!(
             "the starmap file {} of `{name}` binds {} to {}, and {}",
@@ -889,6 +899,7 @@ fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> R
         checkout: unknown.checkout,
         need,
         repo,
+        credential_removed,
         file: needs_file,
         reason: unknown.reason,
     }

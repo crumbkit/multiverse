@@ -17,9 +17,12 @@ workspace may need to act on.
   whose entry in `binds` now has the fields `need`, `repo` and `file`, and
   whose recovery runs `mxv add -w <workspace> --repo <origin>` once for
   each missing origin, after changing any bind wrong for another reason.
-  The user name and password of a URL origin never reach the failure. An optional one is left unset with a note. A need that
-  the file does not declare, a need whose table was refused, a `contract`
-  need and `need` beside another qualifier are refused. A bind to a
+  The password of a URL origin never reaches the failure, and neither
+  does the user name of a URL other than SSH; the recovery then says that
+  git's credential helper supplies the password. An optional one is left
+  unset with a note. A need that the file does not declare, a need whose
+  table was refused, a `contract` need and `need` beside another qualifier
+  are refused. A bind to a
   missing `<checkout>/<unit>` now names, in its reason, the repository of a
   need whose last name is that checkout's, or the checkout that already
   holds it. `multiverse::Runs::with_mirrors` names the mirror directory,

@@ -290,6 +290,9 @@ pub struct RefusedBind {
     /// `github.com/acme/dispatcher`, when the workspace has no checkout of
     /// it, and `None` otherwise.
     pub repo: Option<String>,
+    /// Whether mxv left out of `repo` a password that the need's URL
+    /// carries, so the person's git credential helper must supply it.
+    pub credential_removed: bool,
     /// The manifest file that declares the needs of the process, which
     /// should hold the need that the bind names, or `None` when the bind
     /// names no need.
