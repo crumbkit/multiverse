@@ -878,6 +878,9 @@ fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
         ("app", FieldValue::from(&bind.app)),
         ("port", FieldValue::from(&bind.port)),
         ("checkout", FieldValue::from(bind.checkout.as_deref())),
+        ("need", FieldValue::from(bind.need.as_deref())),
+        ("repo", FieldValue::from(bind.repo.as_deref())),
+        ("file", FieldValue::from(bind.file.as_deref().map(shown))),
         ("reason", FieldValue::from(&bind.reason)),
     ])
 }
@@ -946,9 +949,51 @@ fn joined(names: &[&str]) -> String {
     }
 }
 
+/// Returns the words of `mxv add` that adds the repository `origin` to
+/// `workspace`.
+fn add_words(workspace: &str, origin: &str) -> Vec<String> {
+    ["add", "-w", workspace, "--repo", origin]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Returns the recovery that adds each repository of `origins` to
+/// `workspace`, in order, or `None` when `origins` is empty. `mxv add`
+/// takes one repository, so the recovery runs `mxv add` for the last
+/// origin after the person adds the others.
+fn add_repositories(workspace: &str, origins: &[&str]) -> Option<Recovery> {
+    let (last, rest) = origins.split_last()?;
+    let add = Call::typed(add_words(workspace, last));
+    if rest.is_empty() {
+        return Some(Recovery::Run(add));
+    }
+    let others: Vec<String> = rest
+        .iter()
+        .map(|origin| format!("`mxv {}`", add_words(workspace, origin).join(" ")))
+        .collect();
+    let others: Vec<&str> = others.iter().map(String::as_str).collect();
+    Some(Recovery::after(
+        format!("run {}", joined(&others)),
+        Then::Run(add),
+    ))
+}
+
 /// Returns the recovery of a plan of `workspace` that phase cannot run, by
-/// its `kind`.
+/// its `kind`. A refusal of binds whose needs name repositories that the
+/// workspace has no checkout of adds each repository with `mxv add`.
 fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
+    if let UnrunnableKind::ProvidedUnknown(binds) = kind {
+        let mut origins: Vec<&str> = Vec::new();
+        for origin in binds.iter().filter_map(|bind| bind.repo.as_deref()) {
+            if !origins.contains(&origin) {
+                origins.push(origin);
+            }
+        }
+        if let Some(recovery) = add_repositories(workspace, &origins) {
+            return recovery;
+        }
+    }
     match kind {
         UnrunnableKind::ProvidedUnknown(binds) => Recovery::hint(format!(
             "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on; `mxv status -w {workspace}` lists the units and `mxv show {workspace}` lists the checkouts and ports",

@@ -626,6 +626,7 @@ impl Runs {
             own_command: self.own_command.clone(),
             urls: self.proxy_urls_of(workspace),
             read_starmaps: true,
+            origins: phase_plan::origins(workspace),
         }
     }
 

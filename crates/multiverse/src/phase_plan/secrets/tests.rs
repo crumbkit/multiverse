@@ -106,6 +106,7 @@ fn inputs<'a>(
         own_command: None,
         urls: ProxyUrls::default(),
         read_starmaps: true,
+        origins: Vec::new(),
     }
 }
 

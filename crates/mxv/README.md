@@ -545,9 +545,11 @@ file at a path inside the checkout gets `mxv::provides::invalid`.
 Each warning names the file and the line of the table, and the rest of the
 file still applies. `up` and `restart` print it on standard error,
 `status` puts it in the summary's `warnings`, and `show` puts it in the
-row's `warnings`. No start reads a need yet, so a refused table never
-stops a start. A workspace keeps each file's tables apart: the workspace
+row's `warnings`. A refused table never stops a start by itself, and a
+bind that names its need is refused as an undeclared need is. A workspace keeps each file's tables apart: the workspace
 manifest's under the workspace, and each checkout's under its folder.
+A provided variable's bind can name a need with `need`, as
+[Provided variables](#provided-variables) describes.
 
 ### Tasks
 
@@ -871,11 +873,41 @@ mxv resolves only these two kinds. Every other variable of the file reaches
 the process as it did before, and a provided variable of another kind does
 not reach it.
 
+A bind can name a need of the `mxv.toml` that declares the process in
+place of a unit, with `need` alone. The starmap entry holds the variable
+and whether it is required, and the need holds only its provider:
+
+```toml
+# harness/starmap.toml
+[variables.DISPATCHER_URL]
+purpose = "The base URL of the dispatcher's http port."
+type = "url"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", need = "dispatcher-http" }
+
+# harness/mxv.toml
+[needs.dispatcher-http]
+repo = "github.com/acme/dispatcher"
+from = "http"
+```
+
+The need's `repo` chooses the checkout whose mirror is the origin's, so a
+checkout that `--as` gave another folder still matches. A checkout without
+a mirror, which only a workspace of worktrees has, matches by its folder.
+The need's `from` names a port of that checkout, by the name its own
+manifest gives it, or a unit of it, whose listen port the bind then names.
+`need` beside `process`, `app` or `port` is refused, and so is a need that
+the file does not declare or whose table mxv refused, and a need that names
+a `contract`, because mxv has no catalogue that finds a contract's
+repository.
+
 A bind that names a checkout the workspace does not have, a unit the
 manifest does not have, a port the unit does not have, or no port of a unit
-that listens on none, and a bind with a
-qualifier other than `process`, `app` and `port` or with both `process` and
-`app`, fails with `mxv::manifest::provided_unknown` before any build runs
+that listens on none, a need that cannot be used, and a bind with a
+qualifier other than `process`, `app`, `port` and `need` or with both
+`process` and `app`, fails with `mxv::manifest::provided_unknown` before any build runs
 and before any unit starts. mxv checks the starmap file of every selected
 host process first, and one failure lists every such bind, so a person who
 lacks three checkouts learns of all three from one `up`. The field `binds`
@@ -883,17 +915,31 @@ holds one object per bind, in the order of the process and then the
 variable, each with `unit`, the process whose file holds the bind,
 `variable`, `app`, the unit as the file writes it, `port`, the port as the
 file writes it or `listen`, `checkout`, the checkout folder that
-`<checkout>/<unit>` names or null, and `reason`, what is wrong. The fields
+`<checkout>/<unit>` names or null, `need`, the need that the bind names or
+null, `repo`, the origin of the need's repository when the workspace has
+no checkout of it or null, `file`, the `mxv.toml` that should declare the
+need or null, and `reason`, what is wrong. The fields
 `unit`, `variable`, `app` and `port` repeat the first bind's values. When
 the failure lists one bind its message names the unit and the port; when it
 lists several, its message says how many, and the text output prints one
-`cause:` line for each bind.
+`cause:` line for each bind. When some binds name needs whose
+repositories the workspace has no checkout of, the recovery runs
+`mxv add -w <workspace> --repo <origin>` for each origin, the last one as
+the command to run and the others as the step before it. Otherwise the
+recovery says how to change the binds. A bind to `<checkout>/<unit>` for a
+missing checkout names no need, but when a need of the process's file
+names a repository whose last name is `<checkout>`, the reason names that
+repository as the likely one to add.
 `mxv status` lists the units and `mxv show` lists the ports. A variable that
 the file marks `optional` and whose port has no host port yet is left out.
 
 A variable that the file marks `optional` and whose bind names
 `<checkout>/<unit>` for a checkout the workspace does not have is left
-unset, and the process still starts. Services that use one another when
+unset, and the process still starts. So is an optional variable whose
+bind names a need whose repository the workspace has no checkout of, with
+the note ``left DISPATCHER_URL unset, because the workspace has no
+checkout of github.com/acme/dispatcher, which the need `dispatcher-http`
+names``. Services that use one another when
 they share a workspace can bind each other's URLs this way, and each one
 runs alone too. `up` and `restart` put one `info` note on the process's row
 for each skipped variable, such as ``left CATALOGUE_URL unset, because the

@@ -681,3 +681,180 @@ fn up_lists_the_wrong_binds_of_two_processes_in_two_checkouts_in_one_failure() {
         );
     }
 }
+
+/// Returns the needs table of the harness, which needs the `http` port of
+/// each repository of `repos`, a need name and an origin each.
+fn needs_of(repos: &[(&str, &str)]) -> String {
+    repos
+        .iter()
+        .map(|(need, repo)| format!("\n[needs.{need}]\nrepo = \"{repo}\"\nfrom = \"http\"\n"))
+        .collect()
+}
+
+impl Setup {
+    /// Makes the repository `harness`, whose process `web` writes its
+    /// environment to `seen.txt`, whose `mxv.toml` declares `needs` and
+    /// whose starmap file is `spec`.
+    fn harness(&self, needs: &str, spec: &str) {
+        self.repository(
+            "harness",
+            &[
+                ("mxv.toml", &(neighbour("web") + needs)),
+                ("starmap.toml", spec),
+            ],
+        );
+    }
+
+    /// Returns the host port that the workspace `name` holds for `port`.
+    fn port_of(&self, name: &str, port: &str) -> u64 {
+        let (exit, shown) = self.json(&["show", name]);
+        assert_eq!(exit, 0, "{shown}");
+        shown["data"][0]["ports"][port]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no port {port}: {shown}"))
+    }
+}
+
+#[test]
+fn up_gives_a_need_bind_the_url_of_its_repositorys_port_whatever_the_checkouts_folder() {
+    let setup = Setup::new();
+    let origin = format!("file://{}", setup.root().join("dispatcher.git").display());
+    setup.harness(
+        &needs_of(&[("dispatcher-http", &origin)]),
+        &provided(
+            "DISPATCHER_URL",
+            r#"{ provided = "multiverse/url", need = "dispatcher-http" }"#,
+        ),
+    );
+    setup.repository("dispatcher", &[("mxv.toml", &neighbour("api"))]);
+    for (name, folder, args) in [
+        ("drive", "dispatcher", vec![]),
+        ("renamed", "disp", vec!["--as", "disp"]),
+    ] {
+        let mut new = vec!["new", name, "--repo", "harness", "--repo", "dispatcher"];
+        new.extend(args);
+        let (exit, document) = setup.json(&new);
+        assert_eq!(exit, 0, "{document}");
+        setup.others.borrow_mut().push(name.to_owned());
+        let (exit, document) = setup.json(&["up", "-w", name]);
+        assert_eq!(exit, 0, "{document}");
+        let port = setup.port_of(name, &format!("{folder}-http"));
+        let vars = seen(
+            &setup
+                .root()
+                .join("workspaces")
+                .join(name)
+                .join("harness/seen.txt"),
+        );
+        assert!(
+            vars.contains(&(
+                "DISPATCHER_URL".to_owned(),
+                format!("http://127.0.0.1:{port}")
+            )),
+            "{name}: {vars:?}"
+        );
+    }
+}
+
+#[test]
+fn up_refuses_need_binds_to_missing_repositories_and_adds_them_with_mxv_add() {
+    let setup = Setup::new();
+    setup.harness(
+        &needs_of(&[
+            ("dispatcher-http", "github.com/acme/dispatcher"),
+            ("agent-http", "github.com/acme/agent"),
+        ]),
+        &(provided(
+            "DISPATCHER_URL",
+            r#"{ provided = "multiverse/url", need = "dispatcher-http" }"#,
+        ) + &provided(
+            "AGENT_PORT",
+            r#"{ provided = "multiverse/port", need = "agent-http" }"#,
+        )),
+    );
+    let workspace = setup.workspace_of("drive", &["harness"]);
+    let (exit, document) = setup.json(&["up", "-w", "drive"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(
+        document["code"], "mxv::manifest::provided_unknown",
+        "{document}"
+    );
+    let binds = document["fields"]["binds"].as_array().unwrap();
+    let found: Vec<(&str, &str, &str)> = binds
+        .iter()
+        .map(|bind| {
+            (
+                bind["variable"].as_str().unwrap(),
+                bind["need"].as_str().unwrap(),
+                bind["repo"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("AGENT_PORT", "agent-http", "github.com/acme/agent"),
+            (
+                "DISPATCHER_URL",
+                "dispatcher-http",
+                "github.com/acme/dispatcher"
+            ),
+        ],
+        "{document}"
+    );
+    for bind in binds {
+        assert!(
+            bind["file"]
+                .as_str()
+                .is_some_and(|file| file.ends_with("harness/mxv.toml")),
+            "{document}"
+        );
+    }
+    assert!(!workspace.join("harness/seen.txt").exists());
+    let (exit, stderr) = setup.text(&["up", "-w", "drive"]);
+    assert_ne!(exit, 0, "{stderr}");
+    let help = stderr
+        .lines()
+        .find(|line| line.trim_start().starts_with("help:"))
+        .unwrap_or_else(|| panic!("no help line: {stderr}"));
+    assert!(
+        help.contains("mxv add -w drive --repo github.com/acme/agent")
+            && help.contains("mxv add -w drive --repo github.com/acme/dispatcher"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_folder_bind_to_a_missing_checkout_names_the_likely_repository_and_keeps_the_hint() {
+    let setup = Setup::new();
+    setup.harness(
+        &needs_of(&[("dispatcher-http", "github.com/acme/dispatcher")]),
+        &provided(
+            "DISPATCHER_URL",
+            r#"{ provided = "multiverse/url", app = "dispatcher/api" }"#,
+        ),
+    );
+    setup.workspace_of("drive", &["harness"]);
+    let (exit, document) = setup.json(&["up", "-w", "drive"]);
+    assert_ne!(exit, 0, "{document}");
+    let bind = &document["fields"]["binds"][0];
+    assert!(
+        bind["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains(
+                "names the repository github.com/acme/dispatcher, which is likely the one to add"
+            )),
+        "{document}"
+    );
+    assert_eq!(bind["repo"], Value::Null, "{document}");
+    assert!(
+        !document["recovery"].to_string().contains("mxv add"),
+        "{document}"
+    );
+    assert!(
+        document["recovery"]
+            .to_string()
+            .contains("change the bind of DISPATCHER_URL"),
+        "{document}"
+    );
+}

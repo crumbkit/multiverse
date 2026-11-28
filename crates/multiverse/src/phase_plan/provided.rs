@@ -16,6 +16,16 @@
 //! the proxy's route of that port, or `http://127.0.0.1:<port>` when the
 //! proxy serves no route of it.
 //!
+//! A bind can name a need in place of a unit, with `need` alone, such as
+//! `{ provided = "multiverse/url", need = "dispatcher-http" }`. The need
+//! is a `[needs.<name>]` table of the manifest file that declares the
+//! process, which [`crate::needs`] parsed. Its `repo` chooses the checkout
+//! whose mirror is the origin's, or, for a checkout without a mirror, the
+//! checkout whose folder is the origin's last name. Its `from` names a
+//! port of that checkout, or a unit whose listen port the bind names. A
+//! required bind to a need whose repository has no checkout is refused
+//! with the repository's origin, and an optional one is left unset.
+//!
 //! The process's starmap file is the one its `starmap` key names, or
 //! `<cwd>/starmap.toml` when the key is absent and that file exists. A
 //! process with neither has no provided variables.
@@ -31,10 +41,12 @@ use starmap_resolve::{
 };
 
 use super::{
-    Inputs, ProvidedBind, ProxyUrls, RefusedBind, RefusedBinds, Unrunnable, UnrunnableKind, placed,
+    CheckoutOrigin, Inputs, ProvidedBind, ProxyUrls, RefusedBind, RefusedBinds, Unrunnable,
+    UnrunnableKind, placed,
 };
-use crate::manifest::{Manifest, Process, ReadyCheck, StarmapFound, Unit};
-use crate::needs::{Known, Met, ProvidedVariable};
+use crate::manifest::{MANIFEST_FILE, Manifest, Process, ReadyCheck, StarmapFound, Unit};
+use crate::mirror::RepoOrigin;
+use crate::needs::{Holder, Known, Met, Need, ProvidedVariable, Provider as NeedProvider};
 use crate::runs::ProcessNote;
 
 #[cfg(test)]
@@ -55,7 +67,11 @@ const DEFAULT_FILE: &str = "starmap.toml";
 const RESOLVE_WAIT: Duration = Duration::from_secs(5);
 
 /// The qualifiers that a multiverse bind takes.
-const QUALIFIERS: &[&str] = &["process", "app", "port"];
+const QUALIFIERS: &[&str] = &["process", "app", "port", NEED];
+
+/// The qualifier of a bind that names a need of the process's manifest
+/// file in place of a unit and a port.
+const NEED: &str = "need";
 
 /// The value of `port` in the fields of a bind that names no port, which
 /// asks for the port the unit listens on.
@@ -118,6 +134,14 @@ pub(crate) struct Place {
     /// runs from the workspace's own directory or the checkouts are not
     /// known.
     own: Option<String>,
+    /// The needs of the manifest file that declares the process, which
+    /// [`crate::needs::parse`] accepted.
+    needs: Vec<Need>,
+    /// The manifest file that declares the process's needs.
+    needs_file: PathBuf,
+    /// Each checkout of the workspace with its mirror, which a need's
+    /// repository is matched against.
+    origins: Vec<CheckoutOrigin>,
 }
 
 impl Place {
@@ -132,11 +156,80 @@ impl Place {
         let (source, _) = placed(inputs, name, process)?;
         let roots = checkout_roots(inputs);
         let checkouts: Vec<String> = roots.iter().filter_map(|root| folder(root)).collect();
-        let own = roots
+        let own_root = roots
             .iter()
-            .find(|root| super::lexical(root) == super::lexical(&source))
-            .and_then(|root| folder(root));
-        Ok(Self { checkouts, own })
+            .find(|root| super::lexical(root) == super::lexical(&source));
+        let own = own_root.and_then(|root| folder(root));
+        let file_name = inputs.workspace_dir.map_or(MANIFEST_FILE, |(_, file)| file);
+        let workspace_file = inputs.workspace_dir.map_or_else(
+            || inputs.checkout.join(file_name),
+            |(dir, file)| dir.join(file),
+        );
+        // A checkout's own file holds its needs under its folder, and the
+        // workspace manifest's under the workspace. A workspace of one
+        // checkout reads one of the two files, so a process of its
+        // checkout reads the workspace's needs when its own file has none.
+        let own_needs = own
+            .as_ref()
+            .and_then(|own| inputs.manifest.needs.get(&Holder::Checkout(own.clone())))
+            .zip(own_root.map(|root| root.join(file_name)));
+        let workspace_needs = || {
+            (own.is_none() || checkouts.len() <= 1)
+                .then(|| inputs.manifest.needs.get(&Holder::Workspace))
+                .flatten()
+                .map(|declared| (declared, workspace_file.clone()))
+        };
+        let (needs, needs_file) = match own_needs.or_else(workspace_needs) {
+            Some((declared, file)) => (declared.needs.clone(), file),
+            None => (
+                Vec::new(),
+                own_root.map_or_else(|| workspace_file.clone(), |root| root.join(file_name)),
+            ),
+        };
+        Ok(Self {
+            checkouts,
+            own,
+            needs,
+            needs_file,
+            origins: inputs.origins.clone(),
+        })
+    }
+
+    /// Returns the folder of the checkout of `origin`: the checkout whose
+    /// mirror lies at the origin's key below the mirror directory, or, for
+    /// a checkout without a mirror, the one whose folder is the origin's
+    /// last name.
+    fn checkout_of(&self, origin: &RepoOrigin) -> Option<&str> {
+        self.origins
+            .iter()
+            .find(|checkout| match &checkout.mirror {
+                Some(mirror) => mirror.ends_with(origin.key()),
+                None => origin.folder().as_deref() == Some(checkout.folder.as_str()),
+            })
+            .map(|checkout| checkout.folder.as_str())
+    }
+
+    /// Returns the need `name` of the process's manifest file.
+    fn need(&self, name: &str) -> Option<&Need> {
+        self.needs.iter().find(|need| need.name == name)
+    }
+
+    /// Returns the clause that names the repository of a need of the
+    /// process's manifest file whose last name is `checkout`, as the
+    /// likely repository of a bind to the missing checkout `checkout`, or
+    /// `None` when no need's repository has that name.
+    fn likely_repository(&self, checkout: &str) -> Option<String> {
+        self.needs.iter().find_map(|need| match &need.provider {
+            NeedProvider::Repo(origin) if origin.folder().as_deref() == Some(checkout) => {
+                Some(format!(
+                    "the need `{}` of {} names the repository {}, which is likely the one to add",
+                    need.name,
+                    self.needs_file.display(),
+                    origin.as_str()
+                ))
+            }
+            NeedProvider::Repo(_) | NeedProvider::Contract(_) => None,
+        })
     }
 
     /// Returns the merged name of `name`, which the manifest of `checkout`
@@ -328,8 +421,8 @@ struct Target {
 }
 
 /// A bind that names no port of the workspace: the unit and the port it
-/// asks for, and what is wrong.
-#[derive(Debug, PartialEq, Eq)]
+/// asks for, or the need, and what is wrong.
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unknown {
     /// The unit that the bind names, or empty when it names none.
     pub(crate) app: String,
@@ -338,14 +431,50 @@ pub(crate) struct Unknown {
     /// The checkout that the bind names as `<checkout>/<unit>`, or `None`
     /// when it names a bare unit name or none.
     pub(crate) checkout: Option<String>,
+    /// The need that the bind names, or `None` when it names a unit.
+    pub(crate) need: Option<Box<NeedNamed>>,
     /// What is wrong, in a clause.
     pub(crate) reason: String,
+}
+
+/// The need that a refused bind names.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct NeedNamed {
+    /// The need's name.
+    pub(crate) name: String,
+    /// The origin of the need's repository when the workspace has no
+    /// checkout of it.
+    pub(crate) repo: Option<String>,
+    /// The manifest file that should declare the need.
+    pub(crate) file: PathBuf,
+}
+
+impl NeedNamed {
+    /// Returns the need `name` of the manifest file `file`, whose
+    /// repository the workspace has, or `repo` when it has no checkout of
+    /// it.
+    fn boxed(name: &str, file: &Path, repo: Option<&RepoOrigin>) -> Option<Box<Self>> {
+        Some(Box::new(Self {
+            name: name.to_owned(),
+            repo: repo.map(|origin| origin.as_str().to_owned()),
+            file: file.to_path_buf(),
+        }))
+    }
 }
 
 impl Unknown {
     /// Returns the provider error that states the problem.
     fn error(&self) -> ProviderError {
         ProviderError::new(self.reason.clone())
+    }
+
+    /// Returns how a refusal names what the bind asks for: the need, or
+    /// the port of the unit.
+    fn phrase(&self) -> String {
+        match &self.need {
+            Some(need) => format!("the need `{}`", need.name),
+            None => port_phrase(&self.app, &self.port),
+        }
     }
 }
 
@@ -354,9 +483,10 @@ impl Unknown {
 /// # Errors
 ///
 /// Returns [`Unknown`] when the bind has a qualifier other than `process`,
-/// `app` and `port`, names both `process` and `app` or neither, names a
-/// unit the manifest does not have, names a port the unit does not have,
-/// or names no port and the unit listens on none.
+/// `app`, `port` and `need`, names both `process` and `app` or neither,
+/// names a unit the manifest does not have, names a port the unit does not
+/// have, or names no port and the unit listens on none, and the errors of
+/// [`need_target`] for a bind that names a need.
 fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result<Target, Unknown> {
     let process = reference.qualifier("process");
     let app = reference.qualifier("app");
@@ -370,14 +500,30 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
             .split_once('/')
             .map(|(checkout, _)| checkout.to_owned()),
         reason,
+        ..Unknown::default()
     };
     if let Some((key, _)) = reference
         .qualifiers()
         .find(|(key, _)| !QUALIFIERS.contains(key))
     {
         return Err(unknown(format!(
-            "the bind has the qualifier `{key}`, and a multiverse bind takes only `process` or `app`, and `port`"
+            "the bind has the qualifier `{key}`, and a multiverse bind takes only `process` or `app`, and `port`, or `need` alone"
         )));
+    }
+    if let Some(need) = reference.qualifier(NEED) {
+        if let Some(key) = ["process", "app", "port"]
+            .into_iter()
+            .find(|key| reference.qualifier(key).is_some())
+        {
+            return Err(Unknown {
+                need: NeedNamed::boxed(need, &place.needs_file, None),
+                reason: format!(
+                    "the bind names both the need `{need}` and `{key}`, and a need names the unit and port itself, so `need` takes no `process`, `app` or `port` beside it"
+                ),
+                ..unknown(String::new())
+            });
+        }
+        return need_target(manifest, place, need);
     }
     if let (Some(process), Some(app)) = (process, app) {
         return Err(unknown(format!(
@@ -395,8 +541,11 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
     let candidates: Vec<(Option<&str>, String)> = match named.split_once('/') {
         Some((checkout, bare)) => {
             if !place.checkouts.iter().any(|known| known == checkout) {
+                let likely = place
+                    .likely_repository(checkout)
+                    .map_or_else(String::new, |likely| format!("; {likely}"));
                 return Err(unknown(format!(
-                    "the workspace has no checkout `{checkout}`; its checkouts are {}",
+                    "the workspace has no checkout `{checkout}`; its checkouts are {}{likely}",
                     listed(&place.checkouts.iter().map(String::as_str).collect())
                 )));
             }
@@ -454,6 +603,104 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
         unit: merged,
         port,
         app: named.clone(),
+    })
+}
+
+/// Returns the unit and port that the need `name` of the process's
+/// manifest file names: in the checkout of the need's repository, the port
+/// that `from` names and the unit that listens on it or else uses it, or
+/// else the unit that `from` names and its listen port.
+///
+/// # Errors
+///
+/// Returns [`Unknown`] when the file declares no need `name`, as when
+/// [`crate::needs::parse`] refused its table, when the need names a
+/// contract, when the workspace has no checkout of the need's repository,
+/// with the repository's origin, and when the checkout has no port or unit
+/// that `from` names, or the unit listens on no port.
+fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target, Unknown> {
+    let file = place.needs_file.display();
+    let unknown = |reason: String| Unknown {
+        port: LISTEN.to_owned(),
+        need: NeedNamed::boxed(name, &place.needs_file, None),
+        reason,
+        ..Unknown::default()
+    };
+    let Some(need) = place.need(name) else {
+        return Err(unknown(format!(
+            "{file} declares no need `{name}`, and a [needs.{name}] table that mxv refused, such as one that holds as or optional, declares none"
+        )));
+    };
+    let origin = match &need.provider {
+        NeedProvider::Repo(origin) => origin,
+        NeedProvider::Contract(contract) => {
+            return Err(unknown(format!(
+                "the need `{name}` of {file} names the contract `{contract}`, and mxv has no catalogue that finds a contract's repository, so the need names its repository with repo"
+            )));
+        }
+    };
+    let Some(checkout) = place.checkout_of(origin) else {
+        return Err(Unknown {
+            need: NeedNamed::boxed(name, &place.needs_file, Some(origin)),
+            ..unknown(format!(
+                "the workspace has no checkout of {}, which the need `{name}` of {file} names",
+                origin.as_str()
+            ))
+        });
+    };
+    let from = need.from.as_str();
+    let wanted = place.merged(Some(checkout), from);
+    let units: Vec<(&String, Unit<'_>)> = manifest
+        .processes
+        .keys()
+        .chain(manifest.containers.keys())
+        .filter(|unit| place.merged(Some(checkout), place.own_name(Some(checkout), unit)) == **unit)
+        .filter_map(|unit| Some((unit, manifest.unit(unit)?)))
+        .collect();
+    let listens_on = |unit: &Unit<'_>, port: &str| matches!(unit, Unit::Process(Process { listen: Some(listen), .. }) if listen == port);
+    let found = units
+        .iter()
+        .find(|(_, unit)| listens_on(unit, &wanted))
+        .or_else(|| {
+            units
+                .iter()
+                .find(|(_, unit)| unit_ports(*unit).contains(wanted.as_str()))
+        })
+        .map(|(unit, _)| ((*unit).clone(), wanted.clone()));
+    let found = match found {
+        Some(found) => found,
+        None => match units.iter().find(|(unit, _)| **unit == wanted) {
+            Some((
+                unit,
+                Unit::Process(Process {
+                    listen: Some(listen),
+                    ..
+                }),
+            )) => ((*unit).clone(), listen.clone()),
+            Some(_) => {
+                return Err(unknown(format!(
+                    "the need `{name}` of {file} names `{from}` of the checkout `{checkout}`, which listens on no port"
+                )));
+            }
+            None => {
+                let ports: BTreeSet<&str> = units
+                    .iter()
+                    .flat_map(|(_, unit)| unit_ports(*unit))
+                    .map(|port| place.own_name(Some(checkout), port))
+                    .collect();
+                return Err(unknown(format!(
+                    "the need `{name}` of {file} names `{from}`, and the checkout `{checkout}` has no port or unit `{from}`; its ports are {}",
+                    listed(&ports)
+                )));
+            }
+        },
+    };
+    let (unit, port) = found;
+    Ok(Target {
+        app: format!("{checkout}/{}", place.own_name(Some(checkout), &unit)),
+        shown: place.own_name(Some(checkout), &port).to_owned(),
+        unit,
+        port,
     })
 }
 
@@ -598,12 +845,19 @@ fn unassigned(name: &str, file: &Path, variable: &Name, found: Target, reason: &
 /// Returns the refused bind of the variable `variable` of the starmap file
 /// `file` of `name`, which `unknown` describes.
 fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> RefusedBind {
+    let (need, repo, needs_file) = unknown.need.as_deref().map_or((None, None, None), |need| {
+        (
+            Some(need.name.clone()),
+            need.repo.clone(),
+            Some(need.file.clone()),
+        )
+    });
     RefusedBind {
         message: format!(
             "the starmap file {} of `{name}` binds {} to {}, and {}",
             file.display(),
             variable.as_str(),
-            port_phrase(&unknown.app, &unknown.port),
+            unknown.phrase(),
             unknown.reason
         ),
         unit: name.to_owned(),
@@ -611,6 +865,9 @@ fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> R
         app: unknown.app,
         port: unknown.port,
         checkout: unknown.checkout,
+        need,
+        repo,
+        file: needs_file,
         reason: unknown.reason,
     }
 }
@@ -639,23 +896,34 @@ pub(super) fn refusal(binds: Vec<RefusedBind>) -> Option<Unrunnable> {
 
 /// A provided variable that the plan leaves unset, because the spec marks
 /// it optional in local mode and its bind names a unit of a checkout that
-/// the workspace does not have.
+/// the workspace does not have, or a need whose repository the workspace
+/// has no checkout of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Skipped {
     /// The variable.
     pub(crate) variable: String,
-    /// The checkout that its bind names.
+    /// The checkout that its bind names, or the folder that a checkout of
+    /// the need's repository would have.
     pub(crate) checkout: String,
+    /// The need that the bind names and the origin of its repository, or
+    /// `None` when the bind names a unit.
+    pub(crate) need: Option<(String, String)>,
 }
 
 impl Skipped {
     /// Returns the note that tells the person about the skip.
     pub(crate) fn note(&self) -> ProcessNote {
         ProcessNote::ProvidedSkipped {
-            message: format!(
-                "left {} unset, because the workspace has no checkout `{}`",
-                self.variable, self.checkout
-            ),
+            message: match &self.need {
+                None => format!(
+                    "left {} unset, because the workspace has no checkout `{}`",
+                    self.variable, self.checkout
+                ),
+                Some((need, origin)) => format!(
+                    "left {} unset, because the workspace has no checkout of {origin}, which the need `{need}` names",
+                    self.variable
+                ),
+            },
             variable: self.variable.clone(),
             checkout: self.checkout.clone(),
         }
@@ -665,8 +933,10 @@ impl Skipped {
 /// Returns the provided variables of `spec` that the plan leaves unset at
 /// `place`: each that is optional in local mode and whose bind names
 /// `<checkout>/<unit>` with only one of `process` and `app`, where the
-/// workspace has no checkout `<checkout>`. A required variable is never
-/// skipped, and a bind whose checkout is present gets the usual checks.
+/// workspace has no checkout `<checkout>`, or names with `need` alone a
+/// need whose repository the workspace has no checkout of. A required
+/// variable is never skipped, and a bind whose checkout is present gets
+/// the usual checks.
 fn skipped(spec: &Spec, place: &Place) -> Vec<Skipped> {
     provided_variables(spec)
         .filter(|(name, _)| {
@@ -676,17 +946,39 @@ fn skipped(spec: &Spec, place: &Place) -> Vec<Skipped> {
             })
         })
         .filter_map(|(name, reference)| {
-            let named = match (reference.qualifier("process"), reference.qualifier("app")) {
-                (Some(named), None) | (None, Some(named)) => named,
-                (Some(_), Some(_)) | (None, None) => return None,
+            let named = match (
+                reference.qualifier("process"),
+                reference.qualifier("app"),
+                reference.qualifier(NEED),
+            ) {
+                (Some(named), None, None) | (None, Some(named), None) => named,
+                (None, None, Some(need)) if reference.qualifier("port").is_none() => {
+                    return skipped_need(place, name, need);
+                }
+                _ => return None,
             };
             let (checkout, _) = named.split_once('/')?;
             (!place.checkouts.iter().any(|known| known == checkout)).then(|| Skipped {
                 variable: name.as_str().to_owned(),
                 checkout: checkout.to_owned(),
+                need: None,
             })
         })
         .collect()
+}
+
+/// Returns the skip of the optional variable `name`, whose bind names the
+/// need `need`, when the need names a repository that the workspace has
+/// no checkout of, or `None` otherwise.
+fn skipped_need(place: &Place, name: &Name, need: &str) -> Option<Skipped> {
+    let NeedProvider::Repo(origin) = &place.need(need)?.provider else {
+        return None;
+    };
+    place.checkout_of(origin).is_none().then(|| Skipped {
+        variable: name.as_str().to_owned(),
+        checkout: origin.folder().unwrap_or_default(),
+        need: Some((need.to_owned(), origin.as_str().to_owned())),
+    })
 }
 
 /// Checks the bind of each provided variable of the starmap file of
@@ -748,10 +1040,9 @@ fn check_spec(
                 .find(|(variable, _)| **variable == failure.name)
                 .and_then(|(_, reference)| neighbours.target(reference).err())
                 .unwrap_or_else(|| Unknown {
-                    app: String::new(),
                     port: LISTEN.to_owned(),
-                    checkout: None,
                     reason: failure.error.to_string(),
+                    ..Unknown::default()
                 });
             refused_bind(name, file, &failure.name, unknown)
         })
