@@ -18,6 +18,7 @@ use crumbkit_usage::{
 
 use crate::archive::{ARCHIVE, ArchiveArgs, RESTORE, RestoreArgs};
 use crate::clean::CLEAN;
+use crate::needs::NEEDS;
 use crate::preflight::PREFLIGHT;
 use crate::processes::{DOWN, LOGS, PORTS_RESET, RESTART, STATUS, UP};
 use crate::proxy::{
@@ -60,7 +61,7 @@ const HELP: Help = Help::new()
         &[
             "new", "add", "list", "show", "cd", "preflight", "up", "down", "restart", "status", "logs",
             "exec", "run", "archive", "restore", "repair", "remove", "clean", "sweep", "reclaim", "pin",
-            "unpin",
+            "unpin", "needs",
         ],
         "Workspaces are mxv's everyday resource, and people type these verbs many times a day.",
     )
@@ -69,7 +70,7 @@ const HELP: Help = Help::new()
         &[
             Goal::new(
                 "Work in a workspace",
-                &["new", "add", "list", "show", "cd", "preflight"],
+                &["new", "add", "list", "show", "cd", "preflight", "needs"],
             ),
             Goal::new(
                 "Run a workspace's app",
@@ -125,6 +126,13 @@ const HELP: Help = Help::new()
             )])
             .effects(Effects::read_only())
             .document(CD),
+        Leaf::new(&["needs"])
+            .examples(&[Example::new(
+                &["--repo", "harness", "--repo", "dispatcher"],
+                "Print what the checkouts harness and dispatcher need from other repositories and what each provides",
+            )])
+            .effects(Effects::read_only())
+            .document(NEEDS),
         Leaf::new(&["preflight"])
             .examples(&[Example::new(
                 &["-w", "reading-list"],
@@ -397,6 +405,10 @@ pub(crate) enum Verb {
     ///
     /// A manifest declares a secret as `[secrets.<name>]` with a `check` command and a `sign_in` command line. Preflight runs each check, which should be the real command that uses the credential, such as `aws sts get-caller-identity --profile work` or an `op item list --vault <vault>` of the vault that holds the item, because a status command such as `op whoami` can succeed while a read fails. Avoid an `op read` check, which prints the value, and an `op item get` check, which prints each field that is not of the concealed type, and every field in JSON output or from an `op` older than 2.30. Preflight discards each check's output, so no value of a credential is printed, stored or passed on, and it stops a check that runs longer than 20 seconds. The result names every secret whose check did not work, each by its `[secrets.<name>]` table, in one message, and asks the person to sign in the way they normally do, or to ask the repository's owner. It never quotes a `sign_in` or sends the person to one, because no person approved it and it can print a secret. A check is a command that the repository declares, so mxv runs it only after a person approved that command line: at a terminal `mxv preflight` lists the unapproved commands and asks, and an approval covers every workspace of the same repositories that declares the same command. `mxv new`, `mxv restore` and `mxv up` run only approved checks and print the same message as one warning, and it also names each check that was not run for want of approval.
     Preflight(PreflightArgs),
+    /// Print what each checkout needs from other repositories, and what it provides to them.
+    ///
+    /// For each --repo, mxv finds the git checkout that holds the directory and reads the origin key of its `origin` remote, such as github.com/acme/harness, which is the remote URL's host and path without a scheme, user name, password or `.git`. A checkout whose origin is a path on this machine has no origin key and fails with mxv::needs::no_origin. mxv then reads the `[needs.<name>]` and `[provides.<name>]` tables of the checkout's mxv.toml and the starmap file of each of its processes. Each need comes with each provided variable whose bind names it, such as `bind = { provided = "multiverse/url", need = "dispatcher-http" }`, with the process, the file and whether local mode requires it. The provides list each port, route and unit of the manifest and each socket of a `[provides.*]` table, which is everything that another checkout's need can name with `from`. Each table that the parser refused is a warning with its code, file and line. A checkout without an mxv.toml has a row with empty lists. A directory that mxv cannot read fails alone, and the others still print. The command reads no workspace record, starts nothing, writes nothing and reads no value of any variable, so no secret, secret reference or password of an origin reaches its output.
+    Needs(NeedsArgs),
     /// Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
     ///
     /// Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. At a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, or with --no-input, it fails with mxv::permissions::not_granted and builds, stops and starts nothing. No flag or variable approves a grant.
@@ -503,7 +515,7 @@ pub(crate) enum Verb {
         #[command(subcommand)]
         command: SelfCommand,
     },
-    /// Give coding agents mxv's skill.
+    /// Give agents mxv's skill.
     Skills {
         /// What to do with the skill.
         #[command(subcommand)]
@@ -957,6 +969,19 @@ pub(crate) struct ProcessesArgs {
     /// The units, which default to every unit
     #[arg(value_name = "UNIT")]
     pub(crate) processes: Vec<String>,
+}
+
+/// The arguments of `mxv needs`.
+#[derive(Debug, Args)]
+pub(crate) struct NeedsArgs {
+    /// A directory inside a git checkout to read, given once for each checkout, which defaults to the current directory
+    #[arg(
+        long = "repo",
+        value_name = "DIR",
+        default_value = ".",
+        action = clap::ArgAction::Append
+    )]
+    pub(crate) repos: Vec<String>,
 }
 
 /// The arguments of `mxv preflight`.

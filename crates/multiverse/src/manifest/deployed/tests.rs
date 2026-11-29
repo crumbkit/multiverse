@@ -15,7 +15,7 @@ fn refused(text: &str) -> (Option<usize>, String) {
     let message = if let ManifestProblem::Invalid { message } = &error.problem {
         message.clone()
     } else if let ManifestProblem::UnknownKey { key } = &error.problem {
-        format!("unknown key {key}")
+        format!("unknown key {}", key.as_deref().unwrap_or_default())
     } else {
         panic!("not invalid: {:?}", error.problem)
     };
@@ -166,12 +166,20 @@ fn an_unknown_key_a_bad_consumer_or_a_bad_reference_is_refused() {
     assert!(message.contains("one of `url` and `secret`"), "{message}");
     let (_, message) =
         refused("[deployed.auth.consumers.\"a/b/c\"]\nKEY = { secret = \"op://a/b/c\" }\n");
-    assert!(message.contains("a/b/c"), "{message}");
+    assert!(message.contains("the consumer (not quoted)"), "{message}");
+    assert!(!message.contains("a/b/c"), "{message}");
     let (_, message) =
         refused("[deployed.auth.consumers.\"agent/worker\"]\nKEY = { secret = \"plain\" }\n");
     assert!(message.contains("1Password reference"), "{message}");
-    let (_, message) = refused("[deployed.\"a/b\"]\nurl = \"https://auth.example\"\n");
-    assert!(message.contains("folder"), "{message}");
+    for folder in ["a/b", "op://Vault/FAKEDF1", "u:FAKEDF2@host", "op:FAKEDF3"] {
+        let (_, message) = refused(&format!(
+            "[deployed.\"{folder}\"]\nurl = \"https://auth.example\"\n"
+        ));
+        assert!(message.contains("folder"), "{message}");
+        for leaked in [folder, "FAKEDF"] {
+            assert!(!message.contains(leaked), "{leaked} in {message}");
+        }
+    }
 }
 
 #[test]

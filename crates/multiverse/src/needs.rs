@@ -32,6 +32,9 @@
 //! process and reads no file. A refused table leaves the other tables of
 //! the file, and the manifest reports each refusal as a warning.
 //!
+//! [`need_variables`] reads the provided variables of a manifest's
+//! starmap files whose bind names a need.
+//!
 //! [`Plan`] is the dependency plan of one start, and [`check`] runs its
 //! checks.
 
@@ -43,11 +46,13 @@ use toml::de::{DeTable, DeValue};
 
 use crate::mirror::RepoOrigin;
 
+mod binds;
 mod check;
 mod plan;
 #[cfg(test)]
 mod tests;
 
+pub use binds::{NeedVariable, need_variables};
 pub use check::{Check, CheckFailure, CheckFailures, check};
 pub use plan::{Known, Met, Plan, ProvidedVariable, SecretKind, SecretVariable, UnitPlan};
 
@@ -90,7 +95,9 @@ impl RefusalCode {
 }
 
 /// One table that [`parse`] refused, with the line of its name. The
-/// message never quotes a value of the file.
+/// message never quotes a value of the file, and quotes a table's name or
+/// a key only when it is a name of 1 to 64 lowercase letters, digits, '-'
+/// and '_', because a name or a key can be a secret written by mistake.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Refusal {
@@ -194,6 +201,11 @@ const PROVIDE_KEYS: &[&str] = &["kind", "unit", "path"];
 /// The most bytes of a need's, provide's or contract's name.
 const MOST_NAME_BYTES: usize = 64;
 
+/// The most bytes of a provide's path. A Unix socket's whole path holds at
+/// most 104 bytes on macOS, so a longer relative path is no socket mxv can
+/// bind.
+const MOST_PATH_BYTES: usize = 104;
+
 /// Returns the needs and provides of the manifest `text`, and each table
 /// that it refuses. `declares` reports whether the file declares the
 /// process or container of a name, which a provide's `unit` must name. A
@@ -277,15 +289,38 @@ impl Table<'_, '_> {
         self.get(key).is_some()
     }
 
+    /// Returns the clause that names the first key of the table that
+    /// `known` does not hold, or `None` when it holds none. A key that is
+    /// a name is quoted, and any other key is named by its line alone,
+    /// because it can be a secret written where a key belongs.
+    fn unknown_key(&self, reader: &Reader<'_>, known: &[&str]) -> Option<String> {
+        let (key, _) = self
+            .keys
+            .iter()
+            .find(|(key, _)| !known.contains(&key.get_ref().as_ref()))?;
+        let key_name = key.get_ref().as_ref();
+        Some(if crate::name::is_quotable(key_name) {
+            format!("holds the key {key_name}")
+        } else {
+            format!(
+                "holds a key on line {} that is not a name",
+                reader.line(&key.span())
+            )
+        })
+    }
+
     /// Returns the string value of `key`, or the clause that says it is
     /// missing or not a string, in the words of `what`, such as `need`.
     fn string(&self, key: &str, what: &str) -> Result<&str, String> {
         match self.get(key) {
-            None => Err(format!("the {what} `{}` has no key {key}", self.name)),
+            None => Err(format!(
+                "the {what} {} has no key {key}",
+                crate::name::quoted(self.name)
+            )),
             Some(DeValue::String(text)) => Ok(text.as_ref()),
             Some(_) => Err(format!(
-                "the key {key} of the {what} `{}` is a string",
-                self.name
+                "the key {key} of the {what} {} is a string",
+                crate::name::quoted(self.name)
             )),
         }
     }
@@ -325,10 +360,20 @@ impl Reader<'_> {
         for (name, entry) in tables {
             let line = self.line(&name.span());
             let DeValue::Table(keys) = entry.get_ref() else {
+                // A name that is not a name is never quoted, because it can
+                // be a secret written where a name belongs.
+                let message = if is_name(name.get_ref()) {
+                    format!("{} is a table of keys", crate::name::quoted(name.get_ref()))
+                } else {
+                    format!(
+                        "each entry of [{key}] is a table of keys, such as [{key}.<name>]",
+                        key = top.0
+                    )
+                };
                 parsed.refusals.push(Refusal {
                     code: top.1,
                     line: Some(line),
-                    message: format!("`{}` is a table of keys", name.get_ref()),
+                    message,
                 });
                 continue;
             };
@@ -354,26 +399,54 @@ impl Reader<'_> {
         };
         let invalid = |message: String| refuse(RefusalCode::Invalid, message);
         let name = table.name;
+        // The name is checked first, so every later message quotes only a
+        // name, and a name that can be a secret is never quoted.
+        if !is_name(name) {
+            return Err(invalid(format!(
+                "the name of a need is 1 to {MOST_NAME_BYTES} lowercase letters, digits, '-' and '_'"
+            )));
+        }
         if MOVED_KEYS.iter().any(|key| table.has(key)) {
             return Err(refuse(
                 RefusalCode::Moved,
                 format!(
-                    "the need `{name}` holds as or optional, which moved to the starmap entry whose bind names the need: that entry names the variable, and its unset says whether the process can start without it; remove both keys from the need"
+                    "the need {name_q} holds as or optional, which moved to the starmap entry whose bind names the need: that entry names the variable, and its unset says whether the process can start without it; remove both keys from the need",
+                    name_q = crate::name::quoted(name)
                 ),
             ));
+        }
+        let unknown_key = || {
+            table.unknown_key(self, NEED_KEYS).map(|holds| {
+                invalid(format!(
+                    "the need {name_q} {holds}, and a need holds only repo or contract, and from",
+                    name_q = crate::name::quoted(name)
+                ))
+            })
+        };
+        // A need that holds `from` and an unknown key, such as `repoo`,
+        // but neither repo nor contract most likely misspells one of them,
+        // so the refusal names that key and not a shared service.
+        if !table.has("repo")
+            && !table.has("contract")
+            && table.has("from")
+            && let Some(refusal) = unknown_key()
+        {
+            return Err(refusal);
         }
         let provider = match (table.has("repo"), table.has("contract")) {
             (false, false) => {
                 return Err(refuse(
                     RefusalCode::ServiceKeys,
                     format!(
-                        "the need `{name}` holds neither repo nor contract, and a need names a provider; a process lists a shared service that it uses in its `needs` key, with the service declared under [service.<name>]"
+                        "the need {name_q} holds neither repo nor contract, and a need names a provider; a process lists a shared service that it uses in its `needs` key, with the service declared under [service.<name>]",
+                        name_q = crate::name::quoted(name)
                     ),
                 ));
             }
             (true, true) => {
                 return Err(invalid(format!(
-                    "the need `{name}` holds both repo and contract, and names its provider with exactly one"
+                    "the need {name_q} holds both repo and contract, and names its provider with exactly one",
+                    name_q = crate::name::quoted(name)
                 )));
             }
             (true, false) => {
@@ -384,12 +457,14 @@ impl Reader<'_> {
                 // refused in words that quote no part of it.
                 if text.contains(['?', '#']) {
                     return Err(invalid(format!(
-                        "the key repo of the need `{name}` holds a query or a fragment, which can carry a credential, and an origin holds neither"
+                        "the key repo of the need {name_q} holds a query or a fragment, which can carry a credential, and an origin holds neither",
+                        name_q = crate::name::quoted(name)
                     )));
                 }
                 Provider::Repo(RepoOrigin::parse(text).ok_or_else(|| {
                     invalid(format!(
-                        "the key repo of the need `{name}` is an origin, such as github.com/acme/dispatcher or a git URL"
+                        "the key repo of the need {name_q} is an origin, such as github.com/acme/dispatcher or a git URL",
+                    name_q = crate::name::quoted(name)
                     ))
                 })?)
             }
@@ -397,31 +472,21 @@ impl Reader<'_> {
                 let text = table.string("contract", "need").map_err(invalid)?;
                 if !is_contract(text) {
                     return Err(invalid(format!(
-                        "the key contract of the need `{name}` is 1 to {MOST_NAME_BYTES} letters, digits, '.', '-' and '_'"
+                        "the key contract of the need {name_q} is 1 to {MOST_NAME_BYTES} letters, digits, '.', '-' and '_'",
+                        name_q = crate::name::quoted(name)
                     )));
                 }
                 Provider::Contract(text.to_owned())
             }
         };
-        if let Some((key, _)) = table
-            .keys
-            .iter()
-            .find(|(key, _)| !NEED_KEYS.contains(&key.get_ref().as_ref()))
-        {
-            return Err(invalid(format!(
-                "the need `{name}` holds the key {}, and a need holds only repo or contract, and from",
-                key.get_ref()
-            )));
+        if let Some(refusal) = unknown_key() {
+            return Err(refusal);
         }
         let from = table.string("from", "need").map_err(invalid)?;
         if !is_name(from) {
             return Err(invalid(format!(
-                "the key from of the need `{name}` names a port, route, unit or socket of the provider, in 1 to {MOST_NAME_BYTES} lowercase letters, digits, '-' and '_'"
-            )));
-        }
-        if !is_name(name) {
-            return Err(invalid(format!(
-                "the name of a need is 1 to {MOST_NAME_BYTES} lowercase letters, digits, '-' and '_'"
+                "the key from of the need {name_q} names a port, route, unit or socket of the provider, in 1 to {MOST_NAME_BYTES} lowercase letters, digits, '-' and '_'",
+                name_q = crate::name::quoted(name)
             )));
         }
         Ok(Need {
@@ -440,38 +505,41 @@ impl Reader<'_> {
             message,
         };
         let name = table.name;
-        if let Some((key, _)) = table
-            .keys
-            .iter()
-            .find(|(key, _)| !PROVIDE_KEYS.contains(&key.get_ref().as_ref()))
-        {
-            return Err(invalid(format!(
-                "the provide `{name}` holds the key {}, and a provide holds only kind, unit and path",
-                key.get_ref()
-            )));
-        }
-        if table.string("kind", "provide").map_err(invalid)? != "socket" {
-            return Err(invalid(format!(
-                "the key kind of the provide `{name}` is socket, the only kind so far"
-            )));
-        }
-        let unit = table.string("unit", "provide").map_err(invalid)?;
-        if !(self.declares)(unit) {
-            return Err(invalid(format!(
-                "the key unit of the provide `{name}` names a process or container that the file does not declare"
-            )));
-        }
-        let path = Path::new(table.string("path", "provide").map_err(invalid)?);
-        if !inside(path) {
-            return Err(invalid(format!(
-                "the key path of the provide `{name}` is a path inside the checkout, with no '..' name and no leading '/'"
-            )));
-        }
         if !is_name(name) {
             return Err(invalid(format!(
                 "the name of a provide is 1 to {MOST_NAME_BYTES} lowercase letters, digits, '-' and '_'"
             )));
         }
+        if let Some(holds) = table.unknown_key(self, PROVIDE_KEYS) {
+            return Err(invalid(format!(
+                "the provide {name_q} {holds}, and a provide holds only kind, unit and path",
+                name_q = crate::name::quoted(name)
+            )));
+        }
+        if table.string("kind", "provide").map_err(invalid)? != "socket" {
+            return Err(invalid(format!(
+                "the key kind of the provide {name_q} is socket, the only kind so far",
+                name_q = crate::name::quoted(name)
+            )));
+        }
+        let unit = table.string("unit", "provide").map_err(invalid)?;
+        if !(self.declares)(unit) {
+            return Err(invalid(format!(
+                "the key unit of the provide {name_q} names a process or container that the file does not declare",
+                name_q = crate::name::quoted(name)
+            )));
+        }
+        let path = table.string("path", "provide").map_err(invalid)?;
+        // The path is printed in `mxv needs`, so a URL or a secret
+        // reference typed where the path belongs is refused in words that
+        // quote none of it.
+        if !is_socket_path(path) || !inside(Path::new(path)) {
+            return Err(invalid(format!(
+                "the key path of the provide {name_q} is a relative path inside the checkout of 1 to {MOST_PATH_BYTES} letters, digits, '.', '-', '_' and '/', with no '..' name and no leading '/'",
+                name_q = crate::name::quoted(name)
+            )));
+        }
+        let path = Path::new(path);
         Ok(Provide {
             name: name.to_owned(),
             unit: unit.to_owned(),
@@ -500,6 +568,17 @@ fn is_contract(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// Reports whether `text` is 1 to [`MOST_PATH_BYTES`] ASCII letters,
+/// digits, '.', '-', '_' and '/', so it holds no scheme, user name,
+/// password, query or fragment of a URL and no secret reference.
+fn is_socket_path(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MOST_PATH_BYTES
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'/'))
 }
 
 /// Reports whether `path` is a relative path with at least one name and

@@ -70,6 +70,25 @@
       "budget": null
     },
     {
+      "rule": "filters/repeats-and-commas",
+      "applies_to": "mxv needs --repo",
+      "reason": "A directory's name can hold a comma, so each --repo names one directory and the option is repeated for each checkout.",
+      "costs": [
+        "An agent that writes the form the option does not accept gets a refusal or a wrong value."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
+      "applies_to": "mxv needs",
+      "reason": "The example reads checkouts whose origins are hosted URLs, and the fixture's repositories have origins that are paths on this machine, which have no origin key; tests/needs.rs runs the verb.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
       "rule": "examples/run",
       "applies_to": "mxv archive",
       "reason": "The example archives a live workspace, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/archive.rs runs the verb.",
@@ -252,9 +271,14 @@
   "declarations": [
     {
       "declaration": "root-verbs",
-      "applies_to": "mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin",
+      "applies_to": "mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs",
       "declares": "Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.",
       "reason": "Workspaces are mxv's everyday resource, and people type these verbs many times a day."
+    },
+    {
+      "declaration": "children",
+      "applies_to": "mxv needs",
+      "declares": "The text prints lines under each row for its warnings, and help describes them as: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code."
     },
     {
       "declaration": "children",

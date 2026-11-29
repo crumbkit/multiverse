@@ -245,6 +245,30 @@ fn a_need_with_neither_a_repository_nor_a_contract_is_refused_with_its_line() {
 }
 
 #[test]
+fn a_need_with_from_and_a_misspelt_repo_key_is_refused_as_invalid_naming_the_key() {
+    let parsed = parsed(
+        "[needs.dispatcher-http]\nrepoo = \"github.com/acme/dispatcher\"\nfrom = \"http\"\n",
+    );
+    let [refusal] = parsed.refusals.as_slice() else {
+        panic!("{:?}", parsed.refusals);
+    };
+    assert_eq!(refusal.code, RefusalCode::Invalid);
+    assert_eq!(refusal.line, Some(1));
+    assert!(
+        refusal
+            .message
+            .contains("the need `dispatcher-http` holds the key repoo"),
+        "{}",
+        refusal.message
+    );
+    assert!(
+        !refusal.message.contains("github.com/acme/dispatcher"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
 fn a_need_for_a_shared_service_warns_that_a_process_lists_the_service_in_its_needs_key() {
     let parsed = parsed("[needs.db]\nkind = \"postgres\"\n");
     let [refusal] = parsed.refusals.as_slice() else {
@@ -408,4 +432,341 @@ fn a_top_level_needs_that_is_not_a_table_is_refused_as_a_need_and_names_its_tabl
         "{}",
         refusal.message
     );
+}
+
+/// Writes `files`, each a path below `dir` and its text, as a person
+/// editing a checkout by hand would.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test writes the files of a checkout that a person would write by hand"
+)]
+fn write_files(dir: &std::path::Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// Returns the manifest of the checkout at `dir`, which holds `files`.
+fn checkout(dir: &std::path::Path, files: &[(&str, &str)]) -> crate::Manifest {
+    write_files(dir, files);
+    crate::Manifest::read(dir).unwrap().unwrap()
+}
+
+/// A harness manifest whose process `runner` reads its default starmap
+/// file and whose process `jobs` names its own.
+const BINDING_HARNESS: &str = r#"version = 1
+ports = ["http"]
+
+[processes.runner]
+argv = ["true"]
+ports = { HARNESS_PORT = "http" }
+listen = "http"
+
+[processes.jobs]
+argv = ["true"]
+starmap = "jobs/starmap.toml"
+
+[needs.dispatcher-http]
+repo = "github.com/acme/dispatcher"
+from = "http"
+"#;
+
+/// A starmap file whose provided variables bind the need
+/// `dispatcher-http`, one required and one optional, beside a variable
+/// that binds a unit, a secret and a variable of another provider.
+const BINDING_SPEC: &str = r#"[variables.DISPATCHER_URL]
+purpose = "The dispatcher's URL."
+type = "string"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", need = "dispatcher-http" }
+
+[variables.DISPATCHER_PORT]
+purpose = "The dispatcher's port."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/port", need = "dispatcher-http" }
+
+[variables.HARNESS_PORT]
+purpose = "The harness's own port."
+type = "string"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/port", process = "runner" }
+
+[variables.API_TOKEN]
+purpose = "The token the harness sends."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+"#;
+
+#[test]
+fn the_variables_whose_bind_names_a_need_come_with_their_unit_file_and_whether_local_mode_requires_them()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            ("mxv.toml", BINDING_HARNESS),
+            ("starmap.toml", BINDING_SPEC),
+            ("jobs/starmap.toml", BINDING_SPEC),
+        ],
+    );
+    let found = crate::needs::need_variables(&manifest, dir.path()).unwrap();
+    let rows: Vec<(String, String, String, PathBuf, bool)> = found
+        .iter()
+        .map(|bound| {
+            (
+                bound.need.clone(),
+                bound.variable.clone(),
+                bound.unit.clone(),
+                bound.file.clone(),
+                bound.required,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_PORT".to_owned(),
+                "jobs".to_owned(),
+                PathBuf::from("jobs/starmap.toml"),
+                false
+            ),
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_URL".to_owned(),
+                "jobs".to_owned(),
+                PathBuf::from("jobs/starmap.toml"),
+                true
+            ),
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_PORT".to_owned(),
+                "runner".to_owned(),
+                PathBuf::from("starmap.toml"),
+                false
+            ),
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_URL".to_owned(),
+                "runner".to_owned(),
+                PathBuf::from("starmap.toml"),
+                true
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_process_without_a_starmap_file_binds_no_need() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[("mxv.toml", "[processes.web]\nargv = [\"true\"]\n")],
+    );
+    assert!(
+        crate::needs::need_variables(&manifest, dir.path())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            ("mxv.toml", "[processes.web]\nargv = [\"true\"]\n"),
+            ("starmap.toml", "[variables.X]\nsource = 7\n"),
+        ],
+    );
+    let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
+    assert!(
+        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file } if file.ends_with("starmap.toml")),
+        "{failure:?}"
+    );
+    assert_eq!(failure.unit.as_deref(), Some("web"));
+}
+
+/// A starmap file whose secret's 1Password reference names a vault and an
+/// item but no field, so the file does not parse at line 7.
+const MALFORMED_SECRET_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the web process signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-client" }
+"#;
+
+#[test]
+fn a_starmap_file_with_a_malformed_secret_reference_is_named_by_line_and_code_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            ("mxv.toml", "[processes.web]\nargv = [\"true\"]\n"),
+            ("starmap.toml", MALFORMED_SECRET_SPEC),
+        ],
+    );
+    let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
+    assert!(
+        failure
+            .message
+            .contains("does not parse: line 7 (starmap::spec::bad_value)"),
+        "{}",
+        failure.message
+    );
+    for leaked in ["op://", "acme-staging/harness-client", "CLIENT_SECRET"] {
+        assert!(
+            !failure.message.contains(leaked),
+            "{leaked} in {}",
+            failure.message
+        );
+    }
+}
+
+#[test]
+fn the_default_starmap_file_of_a_process_in_the_checkout_s_top_is_named_without_a_dot() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            (
+                "mxv.toml",
+                "[processes.web]\nargv = [\"true\"]\ncwd = \".\"\n",
+            ),
+            ("starmap.toml", "[variables.X]\nsource = 7\n"),
+        ],
+    );
+    let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
+    let file = dir.path().join("starmap.toml");
+    assert!(
+        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file: named } if *named == file),
+        "{failure:?}"
+    );
+    assert!(
+        failure
+            .message
+            .contains(&format!("the starmap file {} of `web`", file.display())),
+        "{}",
+        failure.message
+    );
+}
+
+/// Returns every refusal message of `text`, joined, for a check that none
+/// of them quotes a sentinel.
+fn messages(text: &str) -> String {
+    parsed(text)
+        .refusals
+        .iter()
+        .map(|refusal| refusal.message.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_provide_whose_path_holds_a_url_or_a_secret_reference_is_refused_without_quoting_it() {
+    for path in [
+        "https://deploy:FAKEPASS43@api.example.com/v1?access_token=FAKESECRET43",
+        "op://Vault/Item/FAKESECRET44",
+        "run/FAKESECRET45@host",
+        "run/a b FAKESECRET46.sock",
+    ] {
+        let text = format!(
+            "[provides.api-socket]\nkind = \"socket\"\nunit = \"api\"\npath = \"{path}\"\n"
+        );
+        assert_eq!(
+            refused(&text),
+            [(RefusalCode::ProvideInvalid, Some(1))],
+            "{text}"
+        );
+        assert!(parsed(&text).declared.provides.is_empty(), "{text}");
+        let said = messages(&text);
+        assert!(!said.contains("FAKE"), "{said}");
+        assert!(!said.contains("://"), "{said}");
+    }
+}
+
+#[test]
+fn a_provide_whose_path_is_a_plain_relative_path_is_accepted() {
+    let text = "[provides.api-socket]\nkind = \"socket\"\nunit = \"api\"\npath = \"./run/api_v2-x.sock\"\n";
+    assert_eq!(refused(text), []);
+    assert_eq!(parsed(text).declared.provides.len(), 1);
+}
+
+#[test]
+fn a_need_or_provide_whose_name_is_not_a_name_is_refused_on_its_line_without_quoting_it() {
+    for text in [
+        "[needs.\"op://Vault/Item/FAKESECRET1\"]\nfrom = \"http\"\n",
+        "[needs.\"op://Vault/Item/FAKESECRET1\"]\nkind = \"postgres\"\n",
+        "[needs.\"op://Vault/Item/FAKESECRET1\"]\nrepo = \"github.com/acme/a\"\nas = \"X\"\n",
+        "[needs.\"ghp_FAKESECRET2\"]\nrepo = \"github.com/acme/a\"\ncontract = \"c\"\nfrom = \"http\"\n",
+        "[provides.\"https://u:FAKESECRET3@h.example/x\"]\nkind = \"pipe\"\n",
+        "[provides.\"op://Vault/FAKESECRET4\"]\nkind = \"socket\"\nunit = \"nope\"\npath = \"a.sock\"\n",
+    ] {
+        let refusals = refused(text);
+        assert_eq!(refusals.len(), 1, "{text}");
+        assert_eq!(refusals[0].1, Some(1), "{text}");
+        let said = messages(text);
+        assert!(!said.contains("FAKESECRET"), "{said}");
+        assert!(!said.contains("://"), "{said}");
+    }
+}
+
+#[test]
+fn an_entry_of_needs_that_is_not_a_table_and_not_a_name_is_refused_without_quoting_it() {
+    let text = "[needs]\n\"op://Vault/FAKESECRET18\" = \"x\"\n";
+    assert_eq!(refused(text), [(RefusalCode::Invalid, Some(2))]);
+    let said = messages(text);
+    assert!(!said.contains("FAKESECRET"), "{said}");
+}
+
+#[test]
+fn an_entry_of_needs_that_is_not_a_table_but_is_a_name_is_named() {
+    let text = "[needs]\ndb = \"x\"\n";
+    assert!(messages(text).contains("`db`"), "{}", messages(text));
+}
+
+#[test]
+fn an_unknown_key_that_is_not_a_name_is_refused_by_its_line_without_quoting_it() {
+    let long = format!(
+        "[needs.auth]\nrepo = \"github.com/acme/auth\"\nfrom = \"http\"\n{} = 1\n",
+        "x".repeat(24_000)
+    );
+    for (text, line) in [
+        (
+            "[needs.auth]\nrepo = \"github.com/acme/auth\"\nfrom = \"http\"\n\"op://Vault/Item/FAKESECRET3b\" = 1\n",
+            4,
+        ),
+        (
+            "[needs.auth]\nfrom = \"http\"\n\"ghp_FAKESECRET2\" = \"x\"\n",
+            3,
+        ),
+        (
+            "[provides.api-socket]\nkind = \"socket\"\nunit = \"api\"\npath = \"a.sock\"\n\"sign_in FAKESECRET5k\" = 1\n",
+            5,
+        ),
+        (long.as_str(), 4),
+    ] {
+        let refusals = refused(text);
+        assert_eq!(refusals.len(), 1, "{text}");
+        let said = messages(text);
+        assert!(!said.contains("FAKESECRET"), "{said}");
+        assert!(!said.contains("://"), "{said}");
+        assert!(!said.contains("xxxx"), "{said}");
+        assert!(said.contains(&format!("line {line}")), "{said}");
+    }
 }

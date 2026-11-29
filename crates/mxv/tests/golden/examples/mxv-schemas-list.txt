@@ -5,6 +5,7 @@ mxv/add/v1            output  document  The workspace with the checkout that the
 mxv/list/v1           output  document  One page of the workspaces, in name order, and the number of workspaces.
 mxv/show/v1           output  document  The workspaces with the given names and their sizes on disk, and a failure for each name that no workspace has.
 mxv/cd/v1             output  document  The directory of the workspace or of one of its checkouts, for `cd "$(mxv cd <NAME>)"`.
+mxv/needs/v1          output  document  Each checkout's origin key, its needs with the starmap variables that bind each one, what a need's from can name in it, and each table that the parser refused, and a failure for each directory that mxv cannot read.
 mxv/preflight/v2      output  document  Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, and why when it did not.
 mxv/up/v1             output  document  The selected units and their dependencies, in the order they started, each running, then each unit that did not start because a unit it depends on lacks a secret, and a failure for each unit that lacks a secret.
 mxv/down/v1           output  document  The units that the run stopped, in the order it stopped them, and a failure for each process group that outlived SIGKILL.
@@ -23,4 +24,3 @@ mxv/archive/v2        output  document  What the archive kept and where each che
 mxv/restore/v1        output  document  The workspace that the restore rebuilt and each port that changed, or what it would do on a dry run.
 mxv/repair/v1         output  document  What the repair of one name's broken records, or the sweep of what no record names, did, or would do on a dry run.
 mxv/remove/v1         output  document  What the run removed, deleted and kept, or would on a dry run.
-mxv/clean/v1          output  document  Each workspace that the run considered, with the disposable directories it deleted, or would delete on a dry run, and the bytes they took, or why it kept them, and a failure for each workspace whose directories could not be deleted.

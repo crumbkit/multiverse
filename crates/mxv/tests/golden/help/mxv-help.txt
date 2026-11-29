@@ -9,6 +9,7 @@ Work in a workspace
   show        Show workspaces by name, in the order given
   cd          Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
   preflight   Check that each secret the manifest declares works, and list every sign-in that is needed
+  needs       Print what each checkout needs from other repositories, and what it provides to them
 
 Run a workspace's app
   up          Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready
@@ -46,7 +47,7 @@ Review how mxv is used
   self        Review mxv's own use
 
 Install mxv's skill
-  skills      Give coding agents mxv's skill
+  skills      Give agents mxv's skill
 
 Set up shell completion
   completion  Set up mxv's completion in a shell

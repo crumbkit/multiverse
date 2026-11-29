@@ -144,6 +144,17 @@ const ALLOW: &[Allow] = &[
         "add",
         "The example adds a checkout to a workspace of clones, and the fixture's only workspace holds a git worktree under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
     ),
+    Allow::option(
+        Rule::RepeatsAndCommas,
+        "needs",
+        "--repo",
+        "A directory's name can hold a comma, so each --repo names one directory and the option is repeated for each checkout.",
+    ),
+    Allow::new(
+        Rule::Examples,
+        "needs",
+        "The example reads checkouts whose origins are hosted URLs, and the fixture's repositories have origins that are paths on this machine, which have no origin key; tests/needs.rs runs the verb.",
+    ),
     Allow::new(
         Rule::Examples,
         "archive",

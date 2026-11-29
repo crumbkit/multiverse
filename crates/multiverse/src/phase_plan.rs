@@ -59,7 +59,7 @@ use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
 use crate::service::Service;
 
-mod provided;
+pub(crate) mod provided;
 pub(crate) mod secrets;
 mod services;
 #[cfg(test)]

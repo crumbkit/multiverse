@@ -171,7 +171,7 @@ fn an_unknown_key_of_a_service_or_a_table_fails_and_names_the_key() {
         assert_eq!(
             error.problem,
             ManifestProblem::UnknownKey {
-                key: key.to_owned()
+                key: Some(key.to_owned())
             },
             "{text}"
         );

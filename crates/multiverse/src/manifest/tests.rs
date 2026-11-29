@@ -6,6 +6,7 @@ use crate::manifest::{
     DEFAULT_READY_TIMEOUT, EnvValue, Joined, Manifest, ManifestError, ManifestProblem, Permissions,
     Published, ReadyCheck, StarmapFound, TaskName, Unit,
 };
+use crate::name::{is_quotable, quoted};
 use crate::needs::Holder;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
@@ -72,7 +73,7 @@ fn an_unknown_top_level_key_fails_and_names_the_key_and_its_line() {
     assert_eq!(
         problem,
         ManifestProblem::UnknownKey {
-            key: "process".to_owned()
+            key: Some("process".to_owned())
         }
     );
 }
@@ -94,7 +95,7 @@ fn an_unknown_top_level_key_that_is_not_a_table_fails_and_names_the_key_and_its_
     assert_eq!(
         problem,
         ManifestProblem::UnknownKey {
-            key: "port".to_owned()
+            key: Some("port".to_owned())
         }
     );
 }
@@ -246,7 +247,7 @@ fn an_unknown_key_of_a_process_fails_and_names_the_key_and_its_line() {
     assert_eq!(
         problem,
         ManifestProblem::UnknownKey {
-            key: "command".to_owned()
+            key: Some("command".to_owned())
         }
     );
 }
@@ -260,7 +261,7 @@ fn an_unknown_key_of_a_readiness_check_fails_and_names_the_key_and_its_line() {
     assert_eq!(
         problem,
         ManifestProblem::UnknownKey {
-            key: "http".to_owned()
+            key: Some("http".to_owned())
         }
     );
 }
@@ -330,7 +331,7 @@ fn a_bare_reference_where_an_argv_belongs_is_named_without_the_reference() {
     assert_eq!(line, Some(2));
     assert_eq!(
         message,
-        "`processes.\"harness/runner\".argv` holds a value of the wrong type (toml::invalid_type)"
+        "`processes.<a key that is not a name>.argv` holds a value of the wrong type (toml::invalid_type)"
     );
     for leaked in ["op://", "acme-staging", "harness-client", "CLIENT_SECRET"] {
         assert!(!message.contains(leaked), "{leaked} in {message}");
@@ -792,7 +793,8 @@ fn a_container_owner_that_names_a_user_or_a_group_fails_as_invalid_on_its_line()
         let ManifestProblem::Invalid { message } = problem else {
             panic!("{owner}: expected an invalid manifest, got {problem:?}");
         };
-        assert!(message.contains(owner), "{message}");
+        assert!(message.contains(&quoted(owner).to_string()), "{message}");
+        assert_eq!(message.contains(owner), is_quotable(owner), "{message}");
         assert!(message.contains("`db`"), "{message}");
         assert!(message.contains("keep"), "{message}");
     }
@@ -888,7 +890,7 @@ fn an_unknown_key_of_a_container_fails_and_names_the_key() {
     assert_eq!(
         problem,
         ManifestProblem::UnknownKey {
-            key: "binds".to_owned()
+            key: Some("binds".to_owned())
         }
     );
 }
@@ -1030,7 +1032,7 @@ fn an_env_variable_name_is_an_ascii_letter_or_underscore_then_letters_digits_and
         ));
         assert_eq!(line, Some(3), "{name}");
         assert!(
-            matches!(&problem, ManifestProblem::Invalid { message } if *message == format!("`{name}` of `a` is not an environment variable name")),
+            matches!(&problem, ManifestProblem::Invalid { message } if *message == format!("{} of `a` is not an environment variable name", quoted(name))),
             "{name}: {problem:?}"
         );
     }
@@ -1406,7 +1408,7 @@ fn secrets_in_a_processs_permissions_fails_as_an_unknown_key() {
     assert_eq!(
         problem,
         ManifestProblem::UnknownKey {
-            key: "secrets".to_owned()
+            key: Some("secrets".to_owned())
         }
     );
 }
@@ -1652,7 +1654,7 @@ fn a_task_with_an_unknown_key_fails_with_that_key() {
     let (_, problem) = problem("[tasks.test]\nargv = [\"true\"]\nshell = true\n");
     assert!(matches!(
         problem,
-        ManifestProblem::UnknownKey { key } if key == "shell"
+        ManifestProblem::UnknownKey { key } if key.as_deref() == Some("shell")
     ));
 }
 
@@ -1862,7 +1864,15 @@ fn a_host_that_is_an_ip_address_localhost_or_below_mxv_localhost_fails() {
     ] {
         let (line, message) = invalid_hosts(&with_host(host));
         assert_eq!(line, Some(8), "{host:?}");
-        assert!(message.contains(host), "{host:?}: {message}");
+        assert!(
+            message.contains(&quoted(host).to_string()),
+            "{host:?}: {message}"
+        );
+        assert_eq!(
+            message.contains(host),
+            is_quotable(host),
+            "{host:?}: {message}"
+        );
     }
 }
 
@@ -1939,7 +1949,9 @@ fn a_secret_with_an_empty_check_fails_and_names_the_secret() {
 fn a_secret_with_an_unknown_key_fails_with_that_key() {
     let (_, problem) =
         problem("[secrets.aws]\ncheck = [\"true\"]\nsign_in = \"x\"\nvalue = \"hunter2\"\n");
-    assert!(matches!(problem, ManifestProblem::UnknownKey { key } if key == "value"));
+    assert!(
+        matches!(problem, ManifestProblem::UnknownKey { key } if key.as_deref() == Some("value"))
+    );
 }
 
 #[test]
@@ -2015,14 +2027,14 @@ fn a_starmap_key_on_a_container_or_a_task_fails_as_an_unknown_key_with_its_line(
         problem("[containers.db]\nimage = \"postgres:16.4\"\nstarmap = \"starmap.toml\"\n");
     assert_eq!(line, Some(3));
     assert!(
-        matches!(&problem, ManifestProblem::UnknownKey { key } if key == "starmap"),
+        matches!(&problem, ManifestProblem::UnknownKey { key } if key.as_deref() == Some("starmap")),
         "{problem:?}"
     );
     let (line, problem) =
         self::problem("[tasks.test]\nargv = [\"true\"]\nstarmap = \"starmap.toml\"\n");
     assert_eq!(line, Some(3));
     assert!(
-        matches!(&problem, ManifestProblem::UnknownKey { key } if key == "starmap"),
+        matches!(&problem, ManifestProblem::UnknownKey { key } if key.as_deref() == Some("starmap")),
         "{problem:?}"
     );
 }
@@ -2087,7 +2099,7 @@ fn reading_a_checkout_refuses_a_starmap_file_that_does_not_exist() {
     assert!(
         error
             .to_string()
-            .ends_with(":3: the starmap file cli/starmap.toml of `cli` does not exist"),
+            .ends_with(":3: the starmap file `cli/starmap.toml` of `cli` does not exist"),
         "{error}"
     );
 }
@@ -2129,4 +2141,71 @@ fn reading_a_checkout_accepts_a_starmap_file_below_a_linked_directory_inside_the
         manifest.processes["cli"].starmap.as_deref(),
         Some(Path::new("cli/shared/starmap.toml"))
     );
+}
+
+#[test]
+fn an_unknown_key_that_is_not_a_plain_name_fails_on_its_line_without_naming_it() {
+    for (text, line) in [
+        ("ports = []\n\"op://Vault/Item/FAKESECRET7\" = 1\n", 2),
+        (
+            "[processes.a]\nargv = [\"true\"]\n\"ghp_FAKESECRET8\" = 1\n",
+            3,
+        ),
+    ] {
+        let error = parse(text).unwrap_err();
+        assert_eq!(error.line, Some(line), "{text}");
+        assert_eq!(
+            error.problem,
+            ManifestProblem::UnknownKey { key: None },
+            "{text}"
+        );
+        let said = error.to_string();
+        assert!(!said.contains("FAKESECRET"), "{said}");
+        assert!(!said.contains("://"), "{said}");
+    }
+}
+
+#[test]
+fn an_unknown_key_that_is_a_plain_name_is_named() {
+    let error = parse("[processes.a]\nargv = [\"true\"]\ncommand = 1\n").unwrap_err();
+    assert!(error.to_string().contains("`command`"), "{error}");
+}
+
+#[test]
+fn a_key_path_through_a_key_that_is_not_a_plain_name_quotes_none_of_that_key() {
+    for text in [
+        "[processes.\"op://Vault/Item/FAKESECRET7c\"]\ncwd = \".\"\n",
+        "[processes.a]\nargv = [\"true\"]\nenv = { \"op://Vault/Item/FAKESECRET9\" = 7 }\n",
+        &format!(
+            "[processes.a]\nargv = [\"true\"]\nenv = {{ {} = 7 }}\n",
+            "X".repeat(300)
+        ),
+    ] {
+        let (_, message) = line_and_message(text);
+        assert!(!message.contains("FAKESECRET"), "{message}");
+        assert!(!message.contains("://"), "{message}");
+        assert!(!message.contains("XXXX"), "{message}");
+        assert!(message.contains("processes."), "{message}");
+    }
+}
+
+#[test]
+fn the_ignored_tables_of_a_manifest_text_are_its_near_misses_and_phase_s_process_with_their_lines()
+{
+    let ignored = crate::manifest::ignored_tables(
+        "version = 1\n\n[need.x]\nrepo = \"github.com/acme/a\"\n\n[process.web]\ncmd = \"x\"\n\n[app]\nname = \"a\"\n",
+    );
+    let lines: Vec<usize> = ignored.iter().map(|table| table.line).collect();
+    assert_eq!(lines, [3, 6], "{ignored:?}");
+    assert!(ignored[0].message.contains("`[need]`"), "{ignored:?}");
+    assert!(ignored[0].message.contains("`needs`"), "{ignored:?}");
+}
+
+#[test]
+fn an_ignored_table_whose_name_is_not_a_plain_name_is_not_quoted() {
+    let ignored = crate::manifest::ignored_tables("[\"nee:s\"]\nx = 1\n");
+    let [table] = ignored.as_slice() else {
+        panic!("{ignored:?}");
+    };
+    assert!(!table.message.contains("nee:s"), "{ignored:?}");
 }

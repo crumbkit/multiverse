@@ -7,7 +7,7 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use super::{Errors, ManifestError, ManifestProblem, check_variable};
-use crate::name::is_unit_name;
+use crate::name::{is_unit_name, quoted};
 use crate::phase_plan::PHASE_SETS;
 use crate::service::{
     AWS_PREFIX, Index, KeyAttribute, MOST_VISIBILITY_SECONDS, Queue, Service, ServiceKind,
@@ -93,10 +93,10 @@ pub(super) fn check_services(
             ManifestProblem::ServiceClash {
                 name: clash.name.clone(),
                 message: format!(
-                    "the services `{}` and `{}` declare the {what} `{}` differently, and a workspace's backend holds one {what} of each name",
-                    clash.first,
-                    clash.second,
-                    clash.name,
+                    "the services {} and {} declare the {what} {} differently, and a workspace's backend holds one {what} of each name",
+                    quoted(&clash.first),
+                    quoted(&clash.second),
+                    quoted(&clash.name),
                     what = clash.what
                 ),
             },
@@ -116,7 +116,8 @@ fn check_service(
         return Err(errors.invalid(
             &name.span(),
             format!(
-                "`{service}` is not a service name, which holds 1 to 64 letters, digits, '-' and '_'"
+                "{service_q} is not a service name, which holds 1 to 64 letters, digits, '-' and '_'",
+            service_q = quoted(service)
             ),
         ));
     }
@@ -124,8 +125,9 @@ fn check_service(
         errors.invalid(
             &raw.kind.span(),
             format!(
-                "the kind `{}` of the service `{service}` is not one of dynamodb, s3, sqs and kms",
-                raw.kind.get_ref()
+                "the kind {} of the service {service_q} is not one of dynamodb, s3, sqs and kms",
+                quoted(raw.kind.get_ref()),
+                service_q = quoted(service)
             ),
         )
     })?;
@@ -142,8 +144,8 @@ fn check_service(
             return Err(errors.invalid(
                 &span,
                 format!(
-                    "the service `{service}` of kind {kind} declares `{key}`, and a {kind} service declares only `{}`",
-                    kind.resources_key()
+                    "the service {service_q} of kind {kind} declares {key_q}, and a {kind} service declares only {}",
+                    quoted(kind.resources_key()), service_q = quoted(service), key_q = quoted(key)
                 ),
             ));
         }
@@ -201,8 +203,8 @@ fn names(
             return Err(errors.invalid(
                 &name.span(),
                 format!(
-                    "the {what} `{}` of the service `{service}` is not a {what} name, which holds {rule}",
-                    name.get_ref()
+                    "the {what} {} of the service {service_q} is not a {what} name, which holds {rule}",
+                    quoted(name.get_ref()), service_q = quoted(service)
                 ),
             ));
         }
@@ -210,8 +212,9 @@ fn names(
             return Err(errors.invalid(
                 &name.span(),
                 format!(
-                    "the service `{service}` declares the {what} `{}` twice",
-                    name.get_ref()
+                    "the service {service_q} declares the {what} {} twice",
+                    quoted(name.get_ref()),
+                    service_q = quoted(service)
                 ),
             ));
         }
@@ -231,8 +234,8 @@ fn attribute(
         errors.invalid(
             &raw.span(),
             format!(
-                "the key `{}` of `{owner}` in the service `{service}` is not `<attribute>:<type>`, whose type is S, N or B, such as `pk:S`",
-                raw.get_ref()
+                "the key {} of {owner_q} in the service {service_q} is not `<attribute>:<type>`, whose type is S, N or B, such as `pk:S`",
+                quoted(raw.get_ref()), owner_q = quoted(owner), service_q = quoted(service)
             ),
         )
     })
@@ -250,7 +253,8 @@ fn check_table(
         return Err(errors.invalid(
             &name.span(),
             format!(
-                "the table `{table}` of the service `{service}` is not a table name, which holds 3 to 255 letters, digits, '_', '-' and '.'"
+                "the table {table_q} of the service {service_q} is not a table name, which holds 3 to 255 letters, digits, '_', '-' and '.'",
+            table_q = quoted(table), service_q = quoted(service)
             ),
         ));
     }
@@ -261,8 +265,10 @@ fn check_table(
         Some(other) if other != key.kind => Err(errors.invalid(
             &span.span(),
             format!(
-                "the table `{table}` of the service `{service}` gives the attribute `{}` two types",
-                key.name
+                "the table {table_q} of the service {service_q} gives the attribute {} two types",
+                quoted(&key.name),
+                table_q = quoted(table),
+                service_q = quoted(service)
             ),
         )),
         _ => Ok(key),
@@ -278,8 +284,8 @@ fn check_table(
             return Err(errors.invalid(
                 &index.span(),
                 format!(
-                    "the index `{}` of the table `{table}` is not an index name, which holds 3 to 255 letters, digits, '_', '-' and '.'",
-                    index.get_ref()
+                    "the index {} of the table {table_q} is not an index name, which holds 3 to 255 letters, digits, '_', '-' and '.'",
+                    quoted(index.get_ref()), table_q = quoted(table)
                 ),
             ));
         }
@@ -300,7 +306,10 @@ fn check_table(
         Some(ttl) if ttl.get_ref().is_empty() || ttl.get_ref().len() > 255 => {
             return Err(errors.invalid(
                 &ttl.span(),
-                format!("the ttl attribute of the table `{table}` holds 1 to 255 bytes"),
+                format!(
+                    "the ttl attribute of the table {table_q} holds 1 to 255 bytes",
+                    table_q = quoted(table)
+                ),
             ));
         }
         Some(ttl) => Some(ttl.get_ref().clone()),
@@ -325,8 +334,8 @@ fn check_queue(
         return Err(errors.invalid(
             &name.span(),
             format!(
-                "the queue `{}` of the service `{service}` is not a queue name, which holds 1 to 80 letters, digits, '-' and '_'",
-                name.get_ref()
+                "the queue {} of the service {service_q} is not a queue name, which holds 1 to 80 letters, digits, '-' and '_'",
+                quoted(name.get_ref()), service_q = quoted(service)
             ),
         ));
     }
@@ -339,8 +348,8 @@ fn check_queue(
                     errors.invalid(
                         &seconds.span(),
                         format!(
-                            "visibility_timeout_seconds of the queue `{}` is not between 0 and {MOST_VISIBILITY_SECONDS}",
-                            name.get_ref()
+                            "visibility_timeout_seconds of the queue {} is not between 0 and {MOST_VISIBILITY_SECONDS}",
+                            quoted(name.get_ref())
                         ),
                     )
                 })?,
@@ -369,7 +378,8 @@ fn check_service_env(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the service `{service}` sets {name}, which mxv sets itself for every process that needs a service"
+                    "the service {service_q} sets {name}, which mxv sets itself for every process that needs a service",
+                service_q = quoted(service)
                 ),
             ));
         }
@@ -379,7 +389,8 @@ fn check_service_env(
             errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of `{name}` in the service `{service}` has a brace that is not part of a placeholder such as `{{endpoint}}`, `{{port}}`, `{{host_port}}` or `{{table.<name>}}`; write `{{{{` or `}}}}` for a literal brace"
+                    "the value of {name_q} in the service {service_q} has a brace that is not part of a placeholder such as `{{endpoint}}`, `{{port}}`, `{{host_port}}` or `{{table.<name>}}`; write `{{{{` or `}}}}` for a literal brace",
+                name_q = quoted(name), service_q = quoted(service)
                 ),
             )
         })?;
@@ -392,7 +403,8 @@ fn check_service_env(
             return Err(errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of `{name}` in the service `{service}` has a placeholder, such as `{{table.<name>}}`, that names a resource the service does not declare"
+                    "the value of {name_q} in the service {service_q} has a placeholder, such as `{{table.<name>}}`, that names a resource the service does not declare",
+                name_q = quoted(name), service_q = quoted(service)
                 ),
             ));
         }
@@ -421,14 +433,20 @@ pub(super) fn check_needs(
             return Err(errors.invalid(
                 &service.span(),
                 format!(
-                    "`{process}` needs the service `{name}`, which the manifest does not declare"
+                    "{process_q} needs the service {name_q}, which the manifest does not declare",
+                    process_q = quoted(process),
+                    name_q = quoted(name)
                 ),
             ));
         }
         if needs.contains(name) {
             return Err(errors.invalid(
                 &service.span(),
-                format!("`{process}` needs the service `{name}` twice"),
+                format!(
+                    "{process_q} needs the service {name_q} twice",
+                    process_q = quoted(process),
+                    name_q = quoted(name)
+                ),
             ));
         }
         needs.push(name.clone());
@@ -450,7 +468,8 @@ pub(super) fn check_needs(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process `{process}` sets {name}, and a process that needs a service receives only the AWS_ variables that mxv sets"
+                    "the process {process_q} sets {name}, and a process that needs a service receives only the AWS_ variables that mxv sets",
+                process_q = quoted(process)
                 ),
             ));
         }
@@ -461,7 +480,8 @@ pub(super) fn check_needs(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process `{process}` sets {name}, which the service `{service}` that it needs also sets"
+                    "the process {process_q} sets {name}, which the service {service_q} that it needs also sets",
+                process_q = quoted(process), service_q = quoted(service)
                 ),
             ));
         }
@@ -472,8 +492,9 @@ pub(super) fn check_needs(
             ManifestProblem::ServiceClash {
                 name: clash.name.clone(),
                 message: format!(
-                    "`{process}` needs the services `{}` and `{}`, which set the variable {} to different values",
-                    clash.first, clash.second, clash.name
+                    "{process_q} needs the services {} and {}, which set the variable {} to different values",
+                    quoted(&clash.first), quoted(&clash.second), clash.name,
+                process_q = quoted(process)
                 ),
             },
         )

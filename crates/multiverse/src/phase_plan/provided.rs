@@ -90,7 +90,7 @@ const QUALIFIERS: &[&str] = &["process", "app", "port", NEED];
 
 /// The qualifier of a bind that names a need of the process's manifest
 /// file in place of a unit and a port.
-const NEED: &str = "need";
+pub(crate) const NEED: &str = "need";
 
 /// The value of `port` in the fields of a bind that names no port, which
 /// asks for the port the unit listens on.
@@ -962,9 +962,16 @@ fn listed(ports: &BTreeSet<&str>) -> String {
 /// Returns the starmap file of `process`, as an absolute path when the
 /// plan's checkout is one, and whether its `starmap` key names it.
 fn file_of(inputs: &Inputs<'_>, process: &Process) -> (PathBuf, bool) {
+    starmap_file(inputs.checkout, process)
+}
+
+/// Returns the starmap file of `process`, below `checkout`, the directory
+/// that its manifest's paths are relative to: the file that its `starmap`
+/// key names, or else `<cwd>/starmap.toml`, and whether the key names it.
+pub(crate) fn starmap_file(checkout: &Path, process: &Process) -> (PathBuf, bool) {
     match &process.starmap {
-        Some(starmap) => (inputs.checkout.join(starmap), true),
-        None => (inputs.checkout.join(&process.cwd).join(DEFAULT_FILE), false),
+        Some(starmap) => (checkout.join(starmap), true),
+        None => (checkout.join(&process.cwd).join(DEFAULT_FILE), false),
     }
 }
 
@@ -1000,10 +1007,28 @@ pub(super) fn spec_of(
             Err(found) => return Err(invalid(found_reason(found).to_owned())),
         }
     }
-    let text = crate::store::read_to_string(&file)
-        .map_err(|error| invalid(format!("cannot be read: {error}")))?;
-    let spec = Spec::parse(&text).map_err(|error| invalid(not_parsed(&text, &error)))?;
+    let spec = read_spec(&file, name)?;
     Ok(Some((spec, file)))
+}
+
+/// Returns the spec of the starmap file `file` of the process `name`.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] when the
+/// file cannot be read or does not parse. A file that does not parse is
+/// named by [`not_parsed`], so the message quotes no value of the file.
+pub(crate) fn read_spec(file: &Path, name: &str) -> Result<Spec, Unrunnable> {
+    let invalid = |reason: String| Unrunnable {
+        kind: UnrunnableKind::StarmapInvalid {
+            file: file.to_path_buf(),
+        },
+        unit: Some(name.to_owned()),
+        message: format!("the starmap file {} of `{name}` {reason}", file.display()),
+    };
+    let text = crate::store::read_to_string(file)
+        .map_err(|error| invalid(format!("cannot be read: {error}")))?;
+    Spec::parse(&text).map_err(|error| invalid(not_parsed(&text, &error)))
 }
 
 /// Returns why the starmap file `text` does not parse, as `error` says,
@@ -1041,7 +1066,7 @@ fn line_of(text: &str, at: usize) -> usize {
 }
 
 /// Returns why a default starmap file that `found` describes is refused.
-fn found_reason(found: StarmapFound) -> &'static str {
+pub(crate) fn found_reason(found: StarmapFound) -> &'static str {
     match found {
         StarmapFound::Link => {
             "is a symbolic link or reaches outside the checkout through a linked directory, and a starmap file is a regular file inside the checkout"

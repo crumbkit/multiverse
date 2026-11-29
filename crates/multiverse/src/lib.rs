@@ -81,15 +81,17 @@ pub use crate::lifecycle::{
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};
 pub use crate::manifest::{
-    Command, Container, DEFAULT_READY_TIMEOUT, EnvValue, Joined, LogPattern, MANIFEST_FILE,
-    MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
-    ManifestProblem, Permissions, Process, Published, Ready, ReadyCheck, Secret, StarmapFound,
-    Task, TaskName, Unit,
+    Command, Container, DEFAULT_READY_TIMEOUT, EnvValue, IgnoredTable, Joined, LogPattern,
+    MANIFEST_FILE, MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest,
+    ManifestError, ManifestProblem, Permissions, Process, Published, Ready, ReadyCheck, Secret,
+    StarmapFound, Task, TaskName, Unit, ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{GitHub, HELPER_DEADLINE, PullRequests, Verdict, update_board_mount};
 pub use crate::mirror::RepoOrigin;
-pub use crate::name::{BadName, MOST_NAME_BYTES, WorkspaceName};
+pub use crate::name::{
+    BadName, MOST_NAME_BYTES, Quoted, QuotedPath, WorkspaceName, is_quotable, quoted, quoted_path,
+};
 pub use crate::phase_plan::secrets::{
     AskedSecret, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT, SecretFailure,
     SecretProblem, SecretSource, forget_keychain, keychain_service,
