@@ -114,9 +114,12 @@ workspace may need to act on.
   `run`.
 - `mxv::secret::unavailable`, and the warning for an optional secret that
   fell back, say that the 1Password CLI failed, in mxv's own words, when
-  `op` fails for a reason mxv does not recognise. They used to quote the
-  last line `op` printed, which for `op inject` can name another
-  variable's reference.
+  `op` fails for a reason mxv does not recognise, and ask the reader to
+  check the vault and item that each reference names. They used to quote
+  the last line `op` printed, which for `op inject` can name another
+  variable's reference. Any other failure of a secret store is named in
+  mxv's own words too, so no text of a store or a program reaches the
+  output.
 - A `[needs.*]` table names only its provider. `as` and `optional` moved to
   the starmap entry whose bind names the need, and a need that holds either
   now gets the warning `mxv::needs::moved`. multiverse's own `mxv.toml`

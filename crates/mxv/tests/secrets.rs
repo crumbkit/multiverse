@@ -229,8 +229,15 @@ impl Setup {
     }
 
     /// Grants every secret reference that the workspace's units read, as a
-    /// person at a terminal would by answering yes to `mxv up`.
+    /// person at a terminal would by answering yes to `mxv up`, when they
+    /// read one.
     fn grant_secrets(&self) {
+        self.grant_references(1);
+    }
+
+    /// Grants the `count` secret references that the workspace's units
+    /// read, as a person at a terminal would by answering yes to `mxv up`.
+    fn grant_references(&self, count: usize) {
         let state = self.root().join("state/mxv");
         let store = Store::new(state.join("workspaces"));
         let runs = Runs::new(&state);
@@ -248,7 +255,7 @@ impl Setup {
         let ask = runs
             .secret_granting(&id, &workspace, &manifest, &[])
             .expect("the dispatcher reads a reference that no person granted");
-        assert_eq!(ask.secrets().len(), 1, "{:?}", ask.secrets());
+        assert_eq!(ask.secrets().len(), count, "{:?}", ask.secrets());
         runs.grant_secrets(&ask).unwrap();
         assert!(
             runs.secret_granting(&id, &workspace, &manifest, &[])
@@ -587,14 +594,15 @@ fn a_failing_op_s_own_message_reaches_no_output_of_up() {
     assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
     assert!(
         failure["message"]
-            .to_string()
-            .contains("the 1Password CLI failed"),
+            .as_str()
+            .unwrap()
+            .contains(ONE_PASSWORD_FAILED),
         "{document}"
     );
     let mut found = Vec::new();
     strings(&document, &mut found);
     for text in found {
-        for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]"] {
+        for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]", "op read"] {
             assert!(!text.contains(leaked), "{leaked} in {document}");
         }
     }
@@ -605,11 +613,95 @@ fn a_failing_op_s_own_message_reaches_no_output_of_up() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stdout.contains("the 1Password CLI failed") || stderr.contains("the 1Password CLI failed"),
+        stdout.contains(ONE_PASSWORD_FAILED) || stderr.contains(ONE_PASSWORD_FAILED),
         "{stdout}{stderr}"
     );
-    for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]"] {
+    for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]", "op read"] {
         assert!(!stdout.contains(leaked), "{leaked} in {stdout}");
         assert!(!stderr.contains(leaked), "{leaked} in {stderr}");
     }
+}
+
+/// The reference of the dispatcher's second secret in [`TWO_SECRETS_SPEC`].
+const PARTNER_REFERENCE: &str = "op://acme-staging/harness-partner/credential";
+
+/// The dispatcher's starmap file with two required secrets from
+/// 1Password, so that starmap-resolve reads both with one `op inject`.
+const TWO_SECRETS_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/auth-client-dispatcher/credential" }
+
+[variables.PARTNER_TOKEN]
+purpose = "The token that the dispatcher calls a partner with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-partner/credential" }
+"#;
+
+/// The reason mxv gives when the 1Password CLI fails for a reason it does
+/// not recognise.
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them";
+
+/// Asserts that `text` holds no reference other than the from clause
+/// `from REFERENCE` of the client secret, nothing that the fake `op`
+/// printed, and no `op read`.
+fn holds_only_the_from_clause(text: &str, shown: &str) {
+    let rest = text.replace(REFERENCE, "");
+    for leaked in [
+        "op://",
+        PARTNER_REFERENCE,
+        "harness-partner",
+        SIBLING_REFERENCE,
+        "harness-sibling",
+        "[ERROR]",
+        "op read",
+        FAKE_VALUE,
+    ] {
+        assert!(!rest.contains(leaked), "{leaked} in {shown}");
+    }
+}
+
+#[test]
+fn a_failing_op_inject_of_two_references_names_neither_beyond_its_from_clause() {
+    let setup = Setup::with_spec(true, TWO_SECRETS_SPEC);
+    setup.grant_references(2);
+    // An `op` that fails with a message that names no known problem, and
+    // quotes another variable's reference, as `op inject` can.
+    setup.fake_op_script(&format!(
+        "echo '[ERROR] 2026/11/29 07:00:00 could not resolve \"{SIBLING_REFERENCE}\": invalid secret reference' >&2\nexit 1\n"
+    ));
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let ran = fs::read_to_string(setup.op_log()).unwrap();
+    assert!(ran.lines().any(|line| line == "inject"), "{ran}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains(ONE_PASSWORD_FAILED),
+        "{document}"
+    );
+    let mut found = Vec::new();
+    strings(&document, &mut found);
+    for text in found {
+        holds_only_the_from_clause(text, &document.to_string());
+    }
+
+    let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let both = format!("{stdout}{stderr}");
+    assert!(both.contains(ONE_PASSWORD_FAILED), "{both}");
+    holds_only_the_from_clause(&both, &both);
 }

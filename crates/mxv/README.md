@@ -1074,8 +1074,11 @@ affects only its unit:
   recovery of `unavailable` is that `sign_in` and then `mxv up`. When the
   1Password CLI fails for a reason mxv does not recognise, the message
   says so in mxv's own words and does not quote what `op` printed, which
-  can name another variable's reference; `op read` on the reference shows
-  the CLI's own message.
+  can name another variable's reference. One failure of `op inject` fails
+  every reference read with it, so the message asks the reader to check
+  that the vault and item each reference names exist and can be opened.
+  It names no command, because `op read` on a good reference prints its
+  value.
 - A manifest `env` value for a variable that the unit's starmap file
   declares `source = "secret"` keeps the unit from starting too, before
   any build, so the value never stands in for the secret. The unit is a
