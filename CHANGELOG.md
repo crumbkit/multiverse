@@ -143,8 +143,10 @@ workspace may need to act on.
   fell back, say that the 1Password CLI failed, in mxv's own words, when
   `op` fails for a reason mxv does not recognise, and ask the reader to
   check the vault and item that each reference names with commands that
-  print no field of an item, such as `op vault list` and
-  `op item list --vault <vault>`. An `op` that is not on PATH or cannot
+  print no field of an item in their default output, such as
+  `op vault list` and `op item list --vault <vault>`. With `--format json`,
+  or with `OP_FORMAT=json` set, `op item list` also prints each item's
+  additional information, which for a Login item is its username. An `op` that is not on PATH or cannot
   start, and `op` output that is not UTF-8 text, is over 64 KiB or cannot
   be split into one value for each reference, each have their own words. They used to quote the
   last line `op` printed, which for `op inject` can name another
@@ -162,19 +164,54 @@ workspace may need to act on.
   such as a secret reference written as one string reached the output of
   every command that reads the manifest, such as `mxv new`, `add`, `show`,
   `preflight`, `up`, `restart`, `status`, `logs`, `exec`, `run`,
-  `ports reset`, `proxy status` and `clean`. The checks that run after
-  the parse still quote the text they refuse, such as an `image`, a
-  `starmap` path, a `ports` item, an `env` name, an unknown key, a `cwd`,
-  a glob, a write path, a `[secrets.*]` name or a host.
+  `ports reset`, `proxy status` and `clean`. The key path quotes each key
+  on the path as the file writes it, so a reference written as a key,
+  such as `env = { "op://vault/item/field" = 5 }`, is printed.
+- Some manifest messages still quote a key, or a value that is not meant
+  to hold a secret, from the file. This list names each such message of
+  the manifest checks that run after the parse. They quote these values:
+  a container's `image`, `owner`, port items, volume names and mount
+  paths; a `starmap` path; a `ports` item; a port name that a process's
+  `listen`, readiness check, permissions or `env` placeholder such as
+  `{port.<name>}` names; a host name that a process's permissions name;
+  an `env` name; an unknown key; a `cwd` and a task's `dir`; a disposable
+  glob; a permissions write path; a host; a `depends_on` item; a service's
+  `kind`; and a service's bucket, table, index, queue and key names and
+  its dynamodb key attributes, such as `pk:S`. They quote these keys too:
+  the names of processes, containers, tasks, `[secrets.*]` tables, ports,
+  routes and services, and a `[deployed.*]` folder, consumer and
+  variable. A reference reaches one of these messages only when it is
+  pasted into the wrong place.
 - `mxv::manifest::invalid` for a `[service.*]` `env` value with a brace
-  that is not part of a placeholder names the variable and the service
-  and no part of the value, as the same check of a process's `env` does.
-  It used to quote the value from the brace to its end.
+  that is not part of a placeholder, or with a placeholder such as
+  `{table.<name>}` that names a resource the service does not declare,
+  names the variable and the service and no part of the value, as the
+  same check of a process's `env` does. It used to quote the value from
+  the brace to its end, or the whole placeholder.
+- A `[deployed.*]` `repo` with a query or a fragment, such as
+  `?token=...`, is refused with `mxv::manifest::invalid`, whose message
+  names only the key path, as the `url` key already was. `mxv status`
+  used to print the whole `repo`, query included, in text and in
+  `--json`.
+- mxv no longer quotes a `[secrets.*]` `sign_in`. `mxv preflight` and the
+  warning of `mxv new`, `restore` and `up` name each table whose `sign_in`
+  the person must run, such as `` `[secrets.aws]` ``, and the `mxv/preflight/v1`
+  document's `secrets` rows lose their `sign_in` property. The recovery of
+  `mxv::secret::unavailable` names the table, and its `sign_in` field is
+  replaced by `sign_in_table`, the table's name. mxv matches that table
+  to a variable by its name only, in any case, so a table whose `check`
+  names the variable's reference but which belongs to another variable no
+  longer gives it a sign-in. A repository can write a `sign_in` that
+  prints a secret, and no person approves a `sign_in`, so mxv never offers
+  one as the next step.
 - The approval prompt of `mxv preflight` warns that a check command can
   print the credential it uses and must not be run by hand. The README's
   example 1Password check, and the check that `mxv preflight --help`
-  names, is `op item list --vault <vault>`, which prints item titles and
-  no field of an item, in place of `op read`, which prints the value. The
+  names, is `op item list --vault <vault>`, which in its default table
+  output prints item titles and no field of an item, in place of
+  `op read`, which prints the value. The README's example names the
+  table after the variable it signs in, `[secrets.client_secret]` for
+  `CLIENT_SECRET`, because mxv matches a table by its name. The
   README and the help say to avoid `op item get` too, which prints each
   field that is not of the concealed type, and every field in JSON output
   or from an `op` older than 2.30.
