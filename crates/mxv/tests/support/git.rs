@@ -2,13 +2,30 @@
 //! directories, and the variables that each run of `mxv` gets.
 
 use std::path::{Path, PathBuf};
+
+// mxv keeps saved secrets in the scratch directory that `MXV_TEST_KEYCHAIN`
+// names only when it is built with debug assertions, as
+// `Environment::read` in `src/environment.rs` checks. Without them every
+// run of mxv here would read and delete items of the person's login
+// Keychain, so a test build without them does not compile.
+#[cfg(not(debug_assertions))]
+compile_error!(
+    "mxv's tests need debug assertions: without them mxv ignores MXV_TEST_KEYCHAIN \
+     and its tests would read and delete items of the login Keychain. \
+     Run the tests in a debug build, without --release."
+);
 use std::process::Command;
 
-/// The `PATH` of each run, which finds git on Linux and macOS.
-pub(crate) const PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
+/// The `PATH` of each run, which finds git on Linux and macOS. It leaves
+/// out `/opt/homebrew/bin` and `/usr/local/bin`, where the real 1Password
+/// CLI is installed, so a test reaches `op` only through a fake that it
+/// puts first on `PATH`.
+pub(crate) const PATH: &str = "/usr/bin:/bin";
 
 /// The variables that keep git from reading the person's own configuration
-/// and give commits an author.
+/// and give commits an author, and that keep mxv's saved secrets in a
+/// directory under the test's state directory in place of the person's
+/// login Keychain.
 pub(crate) const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -16,6 +33,7 @@ pub(crate) const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
     ("GIT_COMMITTER_NAME", "Test"),
     ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+    ("MXV_TEST_KEYCHAIN", "1"),
 ];
 
 /// Runs git in `dir` with `args` and returns its standard output.

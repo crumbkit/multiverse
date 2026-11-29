@@ -13,6 +13,10 @@
 //! keeps both under the service `starmap.mxv-<workspace id>` and the
 //! account `<unit>/<NAME>`, so two workspaces of one repository hold
 //! separate values, and `mxv remove` deletes them with [`forget_keychain`].
+//! A caller that names a [`KeychainPlace::Scratch`] directory, which only
+//! mxv's tests do, keeps both in that directory in place of the login
+//! Keychain, so that no test reads or deletes an item of the person's
+//! Keychain.
 //!
 //! [`UnitSecrets::resolve`] reads a unit's values through starmap-resolve
 //! under one deadline of [`SECRET_WAIT`], before phase starts anything.
@@ -60,8 +64,12 @@ use crate::needs::{SecretKind, SecretVariable};
 use crate::phase_plan::CallerEnvironment;
 use crate::runs::ProcessNote;
 
+mod scratch;
 #[cfg(test)]
 mod tests;
+
+pub use scratch::KeychainPlace;
+use scratch::ScratchKeychain;
 
 /// How long the secrets of one unit may take to resolve, from the first
 /// store's read to the last one's answer. A 1Password prompt that waits
@@ -171,10 +179,12 @@ pub struct SecretFailure {
     pub file: PathBuf,
     /// What is wrong.
     pub problem: SecretProblem,
-    /// The `sign_in` of the manifest's `[secrets.*]` table that matches the
-    /// variable, by its name or by a check command that names the
-    /// reference, or `None` when no table matches.
-    pub sign_in: Option<String>,
+    /// The name of the manifest's `[secrets.*]` table that is named after
+    /// the variable, in any case, or `None` when no table is. It holds the
+    /// name and not the `sign_in`, because mxv never quotes a `sign_in` or
+    /// sends the reader to one: a repository can write one that prints a
+    /// secret, and no person approved it.
+    pub sign_in_table: Option<String>,
     /// The Keychain item that holds the value of a secret without a bind,
     /// where a person saves it, or `None` for any other variable.
     pub keychain: Option<KeychainItem>,
@@ -533,7 +543,7 @@ pub(crate) fn set_in_manifest(
             Some(SecretFailure {
                 unit: name.to_owned(),
                 variable: variable.as_str().to_owned(),
-                sign_in: sign_in(manifest, &declared),
+                sign_in_table: sign_in_table(manifest, variable.as_str()),
                 source: declared.source,
                 file: file.clone(),
                 problem: SecretProblem::SetInManifest,
@@ -734,7 +744,7 @@ impl UnitSecrets {
             source: declared.source.clone(),
             file: declared.chosen_by.clone(),
             problem,
-            sign_in: sign_in(manifest, declared),
+            sign_in_table: sign_in_table(manifest, declared.name.as_str()),
             keychain: None,
         }
     }
@@ -908,13 +918,7 @@ fn describe_secret(error: &SecretError, keychain: bool) -> &'static str {
         // still names it in words of its own, so that a later
         // starmap-resolve cannot print more.
         SecretError::Program(_) if keychain => "the login Keychain could not return it",
-        // `op inject` copies one failure to every reference of its batch,
-        // and its error can quote another variable's reference. The words
-        // name no command, because `op read` on another variable's good
-        // reference prints that secret's value.
-        SecretError::Program(_) => {
-            "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them"
-        }
+        SecretError::Program(error) => describe_one_password(error),
         // This arm exists only because SecretError is #[non_exhaustive],
         // so mxv must match variants that a later starmap-resolve adds. Such
         // a variant may hold any text, so mxv never prints it.
@@ -922,25 +926,88 @@ fn describe_secret(error: &SecretError, keychain: bool) -> &'static str {
     }
 }
 
-/// Returns the `sign_in` of the `[secrets.*]` table of `manifest` that
-/// matches `declared`: one named after the variable, in any case, or one
-/// whose check command names the variable's reference.
-fn sign_in(manifest: &Manifest, declared: &Declared) -> Option<String> {
-    let variable = declared.name.as_str();
+/// Returns why the 1Password CLI left a variable without a value, as
+/// `error` from starmap-resolve says, in words of mxv's own.
+///
+/// The words are chosen by the kind of `error` and, for output that `op`
+/// should not have printed, by the fixed words that starmap-resolve starts
+/// its own message with. Nothing of the message reaches the words, because
+/// `op inject` copies one failure to every reference of its batch, and the
+/// last line that `op` printed can quote another variable's reference. The
+/// words name only commands that print no secret value, because `op read`
+/// on another variable's good reference prints that secret's value.
+fn describe_one_password(error: &io::Error) -> &'static str {
+    // The spawn of `op` failed, which starmap-resolve passes on as the
+    // error of the spawn.
+    if error.kind() == io::ErrorKind::NotFound {
+        return "mxv found no 1Password CLI, `op`, on PATH; install it and sign in to it";
+    }
+    if error.kind() == io::ErrorKind::PermissionDenied {
+        return "mxv could not start the 1Password CLI, `op`; check that the `op` on PATH is a program you can run";
+    }
+    if error.kind() != io::ErrorKind::InvalidData {
+        return ONE_PASSWORD_FAILED;
+    }
+    let message = error.to_string();
+    let says = |starts: &[&str]| starts.iter().any(|start| message.starts_with(start));
+    if says(&[
+        "op read printed text that is not UTF-8",
+        "op inject printed text that is not UTF-8",
+    ]) {
+        "the 1Password CLI printed a value that is not UTF-8 text for this reference or another one read with it; check that each reference names a text field"
+    } else if says(&["op read printed more than ", "op inject printed more than "]) {
+        "the 1Password CLI printed more than mxv reads for one secret, 64 KiB, for this reference or another one read with it"
+    } else if says(&["op inject printed output that does not hold each of its markers"]) {
+        "the 1Password CLI printed output that mxv could not split into one value for each reference; update the 1Password CLI"
+    } else {
+        ONE_PASSWORD_FAILED
+    }
+}
+
+/// The reason mxv gives when the 1Password CLI fails for a reason it does
+/// not recognise. The checks it names print no field of an item in their
+/// default table output: `op vault list` prints vault names, and `op item
+/// list` prints item titles. With `--format json`, or with `OP_FORMAT=json`
+/// set, `op item list` also prints each item's additional information,
+/// which for a Login item is its username. It names no `op item get`,
+/// because that command prints each field that is not of the concealed
+/// type, and every field in JSON output or from an `op` older than 2.30.
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item in their default output, such as `op vault list` and `op item list --vault <vault>`";
+
+/// Returns why the login Keychain refused to delete a workspace's items,
+/// as `error` says, in words of mxv's own that hold no text of the
+/// Keychain.
+fn describe_forget(error: &SecretError) -> &'static str {
+    match error {
+        SecretError::Locked | SecretError::Denied | SecretError::Deadline => {
+            describe_secret(error, true)
+        }
+        // This arm also takes the variants that a later starmap-resolve
+        // adds, whose text mxv never prints.
+        SecretError::NotFound | SecretError::Unsupported | SecretError::Program(_) | _ => {
+            "the login Keychain could not delete them"
+        }
+    }
+}
+
+/// Returns the refusal of the Keychain to delete the items of the
+/// workspace whose stable id is `id`, for `error`.
+fn keychain_refused(id: &WorkspaceId, error: &SecretError) -> Error {
+    Error::KeychainRefused {
+        service: keychain_service(id),
+        reason: describe_forget(error).to_owned(),
+    }
+}
+
+/// Returns the name of the `[secrets.*]` table of `manifest` that is named
+/// after `variable`, in any case. It matches by name only, so a table that
+/// belongs to another variable never names this one's sign-in.
+fn sign_in_table(manifest: &Manifest, variable: &str) -> Option<String> {
     manifest
         .secrets
-        .iter()
-        .find(|(name, secret)| {
-            name.eq_ignore_ascii_case(variable)
-                || declared.source.reference().is_some_and(|reference| {
-                    secret
-                        .check
-                        .words()
-                        .iter()
-                        .any(|word| word.contains(reference))
-                })
-        })
-        .map(|(_, secret)| secret.sign_in.clone())
+        .keys()
+        .find(|name| name.eq_ignore_ascii_case(variable))
+        .cloned()
 }
 
 /// A resolver that hands each lookup to `inner`, except a reference that
@@ -1035,27 +1102,40 @@ pub fn keychain_service(id: &WorkspaceId) -> String {
 /// Deletes the Keychain items of the workspace whose stable id is `id`,
 /// which `mxv remove` calls before it deletes the workspace's record and
 /// `mxv remove --archived` calls before it deletes the archive's record,
-/// and returns how many it deleted. A platform without a Keychain holds none.
+/// and returns how many it deleted. `place` says which Keychain holds them:
+/// the login Keychain, or the directory that a test names in its place. A
+/// platform without a Keychain holds none.
 ///
 /// # Errors
 ///
 /// Returns [`Error::KeychainRefused`] when the Keychain refuses, such as
 /// when it is locked or the person refuses its prompt. Some items may then
 /// be gone, and a second call deletes the rest.
-pub fn forget_keychain(id: &WorkspaceId) -> Result<usize, Error> {
-    match Keychain::new().forget(&keychain_workspace(id)) {
+pub fn forget_keychain(place: &KeychainPlace, id: &WorkspaceId) -> Result<usize, Error> {
+    let workspace = keychain_workspace(id);
+    let forgotten = match place {
+        KeychainPlace::Scratch(dir) => ScratchKeychain::new(dir).forget(&workspace),
+        KeychainPlace::Login => Keychain::new().forget(&workspace),
+    };
+    match forgotten {
         Ok(count) => Ok(count),
         Err(SecretError::Unsupported) => Ok(0),
-        Err(error) => Err(Error::KeychainRefused {
-            service: keychain_service(id),
-            reason: error.to_string(),
-        }),
+        Err(error) => Err(keychain_refused(id, &error)),
+    }
+}
+
+/// Returns the resolver of generated values and saved secrets at `place`.
+fn keychain_at(place: &KeychainPlace) -> Box<dyn Resolver> {
+    match place {
+        KeychainPlace::Scratch(dir) => Box::new(ScratchKeychain::new(dir)),
+        KeychainPlace::Login => Box::new(Keychain::new()),
     }
 }
 
 /// The stores that `up` reads secrets from, built for each `up` from mxv's
 /// environment. [`SecretStores::system`] reads 1Password through
-/// starmap's agent and `op`, and keeps generated values in the Keychain.
+/// starmap's agent and `op`, and keeps generated values in the Keychain
+/// that its [`KeychainPlace`] names.
 #[derive(Clone)]
 pub(crate) struct SecretStores(std::sync::Arc<MakeResolvers>);
 
@@ -1071,17 +1151,17 @@ impl std::fmt::Debug for SecretStores {
 
 impl Default for SecretStores {
     fn default() -> Self {
-        Self::system()
+        Self::system(KeychainPlace::Login)
     }
 }
 
 impl SecretStores {
     /// Returns the stores of the machine: 1Password, read through
     /// starmap's agent when one runs and through `op` otherwise, and the
-    /// Keychain.
-    pub(crate) fn system() -> Self {
-        Self(std::sync::Arc::new(|caller| {
-            vec![one_password(caller), Box::new(Keychain::new())]
+    /// Keychain at `place`.
+    pub(crate) fn system(place: KeychainPlace) -> Self {
+        Self(std::sync::Arc::new(move |caller| {
+            vec![one_password(caller), keychain_at(&place)]
         }))
     }
 

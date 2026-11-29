@@ -11,11 +11,14 @@ use crate::support::{PATH, git, repository};
 
 /// The variables of every run: a `PATH` that finds git, and git without
 /// the person's configuration. `MXV_ROOT` is unset, so the workspace root
-/// comes from the config file of `tests/fixtures/xdg`.
+/// comes from the config file of `tests/fixtures/xdg`. The saved secrets go
+/// to a directory under the state directory in place of the login
+/// Keychain.
 pub(crate) const ENV: &[(&str, &str)] = &[
     ("PATH", PATH),
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("MXV_TEST_KEYCHAIN", "1"),
 ];
 
 /// The directory of repositories that each run starts in a fresh copy of,

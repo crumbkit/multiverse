@@ -285,9 +285,90 @@ fn text_that_is_not_toml_fails_as_invalid_with_its_line() {
 }
 
 #[test]
+fn text_that_is_not_toml_is_named_by_its_line_and_the_syntax_code_alone() {
+    let (line, problem) = problem("ports = []\n[processes.a\n");
+    assert_eq!(line, Some(2));
+    assert_eq!(
+        problem,
+        ManifestProblem::Invalid {
+            message: "is not valid TOML (toml::syntax)".to_owned()
+        }
+    );
+}
+
+/// The message of the manifest error that `text` fails with.
+fn line_and_message(text: &str) -> (Option<usize>, String) {
+    match problem(text) {
+        (line, ManifestProblem::Invalid { message }) => (line, message),
+        (_, other) => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_check_string_where_an_array_belongs_is_named_by_its_line_key_path_and_code_without_its_value()
+{
+    let (line, message) = line_and_message(
+        "[secrets.op]\ncheck = \"op read op://acme-vault/acme-item/SENTINEL\"\nsign_in = \"op signin\"\n",
+    );
+
+    assert_eq!(line, Some(2));
+    assert_eq!(
+        message,
+        "`secrets.op.check` holds a value of the wrong type (toml::invalid_type)"
+    );
+    for leaked in ["op read", "op://", "acme-vault", "acme-item", "SENTINEL"] {
+        assert!(!message.contains(leaked), "{leaked} in {message}");
+    }
+}
+
+#[test]
+fn a_bare_reference_where_an_argv_belongs_is_named_without_the_reference() {
+    let (line, message) = line_and_message(
+        "[processes.\"harness/runner\"]\nargv = \"op://acme-staging/harness-client/CLIENT_SECRET\"\n",
+    );
+
+    assert_eq!(line, Some(2));
+    assert_eq!(
+        message,
+        "`processes.\"harness/runner\".argv` holds a value of the wrong type (toml::invalid_type)"
+    );
+    for leaked in ["op://", "acme-staging", "harness-client", "CLIENT_SECRET"] {
+        assert!(!message.contains(leaked), "{leaked} in {message}");
+    }
+}
+
+#[test]
+fn an_env_literal_of_the_wrong_type_is_named_without_its_value() {
+    let (line, message) =
+        line_and_message("[processes.a]\nargv = [\"true\"]\nenv = { API_TOKEN = 9876543210 }\n");
+
+    assert_eq!(line, Some(3));
+    assert_eq!(
+        message,
+        "`processes.a.env.API_TOKEN` holds a value of the wrong type (toml::invalid_type)"
+    );
+    assert!(!message.contains("9876543210"), "{message}");
+}
+
+#[test]
+fn a_wrong_item_of_an_array_is_named_by_its_index() {
+    let (line, message) = line_and_message("[processes.a]\nargv = [\"true\", 4242]\n");
+
+    assert_eq!(line, Some(2));
+    assert_eq!(
+        message,
+        "`processes.a.argv[1]` holds a value of the wrong type (toml::invalid_type)"
+    );
+    assert!(!message.contains("4242"), "{message}");
+}
+
+#[test]
 fn a_process_without_argv_fails_as_invalid() {
-    let (_, problem) = problem("[processes.a]\ncwd = \".\"\n");
-    assert!(matches!(problem, ManifestProblem::Invalid { message } if message.contains("argv")));
+    let (_, message) = line_and_message("[processes.a]\ncwd = \".\"\n");
+    assert_eq!(
+        message,
+        "`processes.a` lacks the key `argv` (toml::missing_field)"
+    );
 }
 
 #[test]

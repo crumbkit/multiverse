@@ -37,6 +37,10 @@ const ALSO_READ: &[&str] = &[
     "BASH_COMPLETION_USER_DIR",
     // crumbkit-skills, from `mxv skills`.
     "CODEX_HOME",
+    // `Environment::read` in a debug build, which only the tests set, so
+    // that the saved secrets go to a directory in place of the login
+    // Keychain.
+    "MXV_TEST_KEYCHAIN",
 ];
 
 #[test]

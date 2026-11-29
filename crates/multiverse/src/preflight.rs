@@ -3,11 +3,14 @@
 //! command that signs in.
 //!
 //! A check runs the real command that uses the credential, such as `aws
-//! sts get-caller-identity` or an `op read` of one item, because a status
-//! command such as `op whoami` can say yes while a read fails. The check's
-//! standard streams go to nowhere, so the value a read command prints
-//! never reaches mxv, and the report holds only names, outcomes and the
-//! sign-in command lines that the manifest declares.
+//! sts get-caller-identity` or an `op item list` of the vault that holds
+//! the item, because a status command such as `op whoami` can say yes
+//! while a read fails. An `op read` check prints the value and an `op item
+//! get` check prints each field that is not of the concealed type, so a
+//! manifest should use neither. The check's standard streams go to
+//! nowhere, so a value that a check prints never reaches mxv, and the
+//! report holds only names, outcomes and the sign-in command lines that
+//! the manifest declares.
 //!
 //! A check is a command that a repository's manifest declares, so mxv runs
 //! it only after a person approved that exact command line at a terminal.
@@ -153,8 +156,6 @@ impl Approvals {
 pub struct Checked {
     /// The secret's name.
     pub name: String,
-    /// The command line that signs in.
-    pub sign_in: String,
     /// What the check showed.
     pub outcome: Outcome,
 }
@@ -180,7 +181,6 @@ impl Preflight {
             .iter()
             .map(|(name, secret, dir)| Checked {
                 name: name.clone(),
-                sign_in: secret.sign_in.clone(),
                 outcome: if approvals.covers(secret) {
                     check(secret, dir, timeout)
                 } else {
@@ -210,27 +210,35 @@ impl Preflight {
     }
 
     /// Returns one message that names every sign-in the person must do,
-    /// each with its exact command, and every check that needs approval,
-    /// or `None` when every check worked.
+    /// each by its `[secrets.*]` table, and every check that needs
+    /// approval, or `None` when every check worked. It asks the person to
+    /// sign in the way they normally do, or to ask the repository's owner,
+    /// and never sends them to a table's `sign_in`, because a repository
+    /// can write one that prints a secret and no person approved it.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         let missing = self.missing();
         let unapproved = self.unapproved();
         let mut parts: Vec<String> = Vec::new();
         if !missing.is_empty() {
-            let plural = if missing.len() == 1 {
-                "sign-in is"
+            let (plural, whose) = if missing.len() == 1 {
+                ("sign-in is", "its")
             } else {
-                "sign-ins are"
+                ("sign-ins are", "each one's")
             };
-            let commands: Vec<String> = missing
+            let tables: Vec<String> = missing
                 .iter()
-                .map(|checked| format!("{}: `{}`", checked.name, checked.sign_in))
+                .map(|checked| format!("`[secrets.{}]`", checked.name))
                 .collect();
+            let tables = match tables.split_last() {
+                Some((last, rest)) if !rest.is_empty() => {
+                    format!("{} and {last}", rest.join(", "))
+                }
+                _ => tables.concat(),
+            };
             parts.push(format!(
-                "{} {plural} needed before work starts. Run {}, then run `mxv preflight` to check again",
+                "{} {plural} needed before work starts, for {tables}. Sign in to {whose} secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again",
                 missing.len(),
-                commands.join("; and ")
             ));
         }
         if !unapproved.is_empty() {

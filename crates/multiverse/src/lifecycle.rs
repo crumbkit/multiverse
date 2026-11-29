@@ -11,6 +11,7 @@ use crate::disk::DisposablePath;
 use crate::error::Error;
 use crate::health::{Rebuilt, Repaired, rebuilt};
 use crate::name::WorkspaceName;
+use crate::phase_plan::secrets::KeychainPlace;
 use crate::record::Workspace;
 use crate::runs::{DownOutcome, DownResult, Needed, Runs, Unstoppable, Volumes, WorkspaceLock};
 use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
@@ -35,13 +36,14 @@ pub struct Lifecycle<'a, B> {
 }
 
 /// Deletes the Keychain items of the workspace whose stable id it is
-/// given, such as [`crate::forget_keychain`], and returns how many it
-/// deleted.
-pub type Forget = fn(&phase::WorkspaceId) -> Result<usize, Error>;
+/// given, from the Keychain that the run files name with
+/// [`Runs::with_keychain`], such as [`crate::forget_keychain`], and returns
+/// how many it deleted.
+pub type Forget = fn(&KeychainPlace, &phase::WorkspaceId) -> Result<usize, Error>;
 
 /// The deletion of a [`Lifecycle`] that its caller gave none: no secret is
 /// deleted.
-const fn keep(_id: &phase::WorkspaceId) -> Result<usize, Error> {
+const fn keep(_place: &KeychainPlace, _id: &phase::WorkspaceId) -> Result<usize, Error> {
     Ok(0)
 }
 
@@ -376,7 +378,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         // The secrets go before the record, so a Keychain that refuses
         // keeps the record, and the removal can run again.
         if let Some(id) = &record.id {
-            (self.forget)(id)?;
+            (self.forget)(self.runs.keychain(), id)?;
         }
         let removal = match self.workspaces.remove(confirmed)? {
             RemovalOutcome::Done(removal) => removal,
@@ -515,7 +517,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if let Some(id) = &archive.workspace_id
             && self.volumes_in_use(&archive)?.is_none()
         {
-            (self.forget)(id)?;
+            (self.forget)(self.runs.keychain(), id)?;
         }
         // A restore that died leaves what its mark lists, and the mark goes
         // with the record, so it is undone first. A workspace that holds the

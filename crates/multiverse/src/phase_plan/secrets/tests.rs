@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use super::{
     KeychainItem, ProcessNote, Resolved, SecretProblem, SecretSource, SecretValues, UnitSecrets,
-    WithSecrets, keychain_app, keychain_service, of_unit,
+    WithSecrets, keychain_app, keychain_refused, keychain_service, of_unit, sign_in_table,
 };
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
@@ -420,6 +420,25 @@ fn an_optional_secret_without_a_grant_stays_unset_with_a_warning_that_names_it()
 }
 
 #[test]
+fn only_the_table_named_after_the_variable_gives_its_sign_in() {
+    let other = Manifest::parse(
+        r#"
+[secrets.acme]
+check = ["op", "read", "op://acme-staging/auth-client-dispatcher/credential"]
+sign_in = "op read op://acme-other/acme-item/SENTINEL4"
+"#,
+        Path::new("/repo/mxv.toml"),
+    )
+    .unwrap();
+
+    assert_eq!(sign_in_table(&other, "CLIENT_SECRET"), None);
+    assert_eq!(
+        sign_in_table(&manifest(), "CLIENT_SECRET").as_deref(),
+        Some("client_secret")
+    );
+}
+
+#[test]
 fn an_unreadable_secret_fails_as_unavailable_with_the_sign_in_of_the_matching_table() {
     let (unit, _dir) = dispatcher(&dispatcher_spec());
     let fake = Fake {
@@ -438,10 +457,7 @@ fn an_unreadable_secret_fails_as_unavailable_with_the_sign_in_of_the_matching_ta
             reason: "the secret store is locked".to_owned()
         }
     );
-    assert_eq!(
-        failure.sign_in.as_deref(),
-        Some("op signin --account acme.1password.com")
-    );
+    assert_eq!(failure.sign_in_table.as_deref(), Some("client_secret"));
 }
 
 #[test]
@@ -618,7 +634,7 @@ fn described(spec: &str, name: &str, error: SecretError) -> String {
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
 /// not recognise.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them";
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item in their default output, such as `op vault list` and `op item list --vault <vault>`";
 
 #[test]
 fn a_failing_1password_cli_is_named_in_words_that_lead_to_no_command_that_prints_a_value() {
@@ -631,6 +647,8 @@ fn a_failing_1password_cli_is_named_in_words_that_lead_to_no_command_that_prints
     assert_eq!(reason, ONE_PASSWORD_FAILED);
     for leaked in [
         "op read",
+        "op item get",
+        "--reveal",
         "op://",
         "harness-sibling",
         "[ERROR]",
@@ -676,5 +694,127 @@ fn each_known_store_problem_is_named_in_words_of_mxv_own() {
         ),
     ] {
         assert_eq!(described(&dispatcher_spec(), "CLIENT_SECRET", error), words);
+    }
+}
+
+/// The text that no reason may hold: what a fake `op` or Keychain printed,
+/// a reference, and a command that prints a value.
+const NEVER_IN_A_REASON: &[&str] = &[
+    "op read",
+    "op item get",
+    "op inject",
+    "op://",
+    "acme-staging",
+    "harness-sibling",
+    "[ERROR]",
+    "fake-secret-0042",
+];
+
+#[test]
+fn each_kind_of_1password_cli_failure_has_its_own_words_that_quote_nothing_it_printed() {
+    let io = std::io::Error::new;
+    let invalid = std::io::ErrorKind::InvalidData;
+    for (error, words) in [
+        (
+            io(
+                std::io::ErrorKind::NotFound,
+                "No such file or directory (os error 2) op://acme-staging/harness-sibling/credential",
+            ),
+            "mxv found no 1Password CLI, `op`, on PATH; install it and sign in to it",
+        ),
+        (
+            io(
+                std::io::ErrorKind::PermissionDenied,
+                "Permission denied (os error 13) fake-secret-0042",
+            ),
+            "mxv could not start the 1Password CLI, `op`; check that the `op` on PATH is a program you can run",
+        ),
+        (
+            io(invalid, "op inject printed text that is not UTF-8"),
+            "the 1Password CLI printed a value that is not UTF-8 text for this reference or another one read with it; check that each reference names a text field",
+        ),
+        (
+            io(invalid, "op read printed text that is not UTF-8"),
+            "the 1Password CLI printed a value that is not UTF-8 text for this reference or another one read with it; check that each reference names a text field",
+        ),
+        (
+            io(invalid, "op read printed more than 64 KiB"),
+            "the 1Password CLI printed more than mxv reads for one secret, 64 KiB, for this reference or another one read with it",
+        ),
+        (
+            io(
+                invalid,
+                "op inject printed more than 64 KiB for each reference",
+            ),
+            "the 1Password CLI printed more than mxv reads for one secret, 64 KiB, for this reference or another one read with it",
+        ),
+        (
+            io(
+                invalid,
+                "op inject printed output that does not hold each of its markers once and in order",
+            ),
+            "the 1Password CLI printed output that mxv could not split into one value for each reference; update the 1Password CLI",
+        ),
+        (
+            io(
+                invalid,
+                "op inject exited with exit status: 1: [ERROR] op://acme-staging/harness-sibling/credential printed more than 64 KiB",
+            ),
+            ONE_PASSWORD_FAILED,
+        ),
+        (
+            std::io::Error::other("op read exited with exit status: 1: [ERROR] fake-secret-0042"),
+            ONE_PASSWORD_FAILED,
+        ),
+    ] {
+        let shown = error.to_string();
+
+        let reason = described(
+            &dispatcher_spec(),
+            "CLIENT_SECRET",
+            SecretError::Program(error),
+        );
+
+        assert_eq!(reason, words, "{shown}");
+        for leaked in NEVER_IN_A_REASON {
+            assert!(!reason.contains(leaked), "{leaked} in {reason}");
+        }
+    }
+}
+
+#[test]
+fn a_keychain_refusal_to_forget_holds_only_words_of_mxv_own() {
+    for (error, words) in [
+        (SecretError::Locked, "the secret store is locked"),
+        (
+            SecretError::Denied,
+            "access to the secret store was refused",
+        ),
+        (
+            SecretError::Deadline,
+            "the secret store did not answer in time",
+        ),
+        (
+            SecretError::Program(std::io::Error::other(
+                "SecKeychainItemDelete: fake-secret-0042 op://acme-staging/harness-sibling/credential",
+            )),
+            "the login Keychain could not delete them",
+        ),
+        (
+            SecretError::NotFound,
+            "the login Keychain could not delete them",
+        ),
+    ] {
+        let refused = keychain_refused(&id(), &error);
+
+        let crate::Error::KeychainRefused { service, reason } = &refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(service, &keychain_service(&id()));
+        assert_eq!(reason, words);
+        let text = refused.to_string();
+        for leaked in NEVER_IN_A_REASON {
+            assert!(!text.contains(leaked), "{leaked} in {text}");
+        }
     }
 }

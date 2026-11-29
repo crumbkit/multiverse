@@ -221,3 +221,11 @@ type = { path = { absolute = true } }
 unset = "optional"
 show = "shown"
 source = "inherited"
+
+[variables.MXV_TEST_KEYCHAIN]
+purpose = "Only mxv's own tests set it. When it holds any value, a debug build of mxv keeps the workspaces' saved secrets in `$XDG_STATE_HOME/mxv/test-keychain` in place of the login Keychain, so that no test reads or deletes an item of the person's Keychain. A release build never reads it."
+effect = "mxv keeps the saved secrets in the login Keychain."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "setting"

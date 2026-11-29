@@ -156,6 +156,14 @@ pub struct Environment {
     /// How the proxy looks up the extra host names that units list, or
     /// `None` for the system's resolver.
     resolver: Option<std::sync::Arc<dyn multiverse::Resolver>>,
+    /// Whether a debug build keeps the workspaces' saved secrets in a
+    /// directory under mxv's state directory in place of the login
+    /// Keychain, because its environment sets `MXV_TEST_KEYCHAIN`. Only
+    /// the tests set it, so that no test reads or deletes an item of the
+    /// person's own Keychain. A release build never reads the variable.
+    /// The `compile_error!` of `src/lib.rs` and `tests/support/git.rs`
+    /// keys on the same `debug_assertions`, so no test builds without it.
+    test_keychain: bool,
 }
 
 /// The variables that deadband reads to find its daemon and to tell
@@ -186,6 +194,7 @@ impl Environment {
                 .filter_map(|name| Some(((*name).to_owned(), read(name)?)))
                 .collect(),
             resolver: None,
+            test_keychain: cfg!(debug_assertions) && read("MXV_TEST_KEYCHAIN").is_some(),
         }
     }
 
@@ -251,6 +260,11 @@ impl Environment {
             .with_mirrors(self.mirrors()?)
             .with_caller(self.caller.clone())
             .with_protected(vec![self.state()?, self.mirrors()?, self.proxy_data()?]);
+        if self.test_keychain {
+            runs = runs.with_keychain(multiverse::KeychainPlace::Scratch(
+                self.state()?.join("test-keychain"),
+            ));
+        }
         if let Some(program) = &self.program {
             runs = runs
                 .with_keeper(
