@@ -1429,12 +1429,12 @@ fn fmt_secret(formatter: &mut fmt::Formatter<'_>, failure: &SecretFailure) -> fm
     match problem {
         SecretProblem::NotGranted => write!(
             formatter,
-            "no person granted the unit {unit} the secret {variable} from {from}, which {} declares, so mxv did not start {unit}",
+            "no person granted the unit {unit} the secret {variable} from {from}, which {} names, so mxv did not start {unit}",
             shown(file)
         ),
         SecretProblem::Unavailable { reason } => write!(
             formatter,
-            "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} declares, because {reason}, so mxv did not start {unit}",
+            "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {reason}, so mxv did not start {unit}",
             shown(file)
         ),
         SecretProblem::SetInManifest => write!(

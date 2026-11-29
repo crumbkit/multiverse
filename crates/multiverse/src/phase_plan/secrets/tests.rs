@@ -572,6 +572,38 @@ fn an_app_whose_secrets_mxv_did_not_read_is_refused_an_environment() {
     assert!(why.contains("run `mxv up` again"), "{why}");
 }
 
+#[test]
+fn a_chosen_reference_keeps_every_other_key_of_the_starmap_files_bind() {
+    let spec = starmap::Spec::parse(
+        r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/old/credential", cache = false }
+"#,
+    )
+    .unwrap();
+    let chosen = [super::Chosen {
+        variable: "CLIENT_SECRET".parse().unwrap(),
+        reference: "op://acme-staging/new/credential".to_owned(),
+        file: "/work/triage/mxv.toml".into(),
+    }];
+    let rewritten = super::with_chosen("dispatcher", spec, &chosen).unwrap();
+    let variable = rewritten
+        .variable(&"CLIENT_SECRET".parse().unwrap())
+        .unwrap();
+    let starmap::Source::Secret { bind: Some(bind) } = variable.source() else {
+        panic!("no secret bind: {:?}", variable.source());
+    };
+    assert_eq!(bind.cache(), starmap::Cache::Never);
+    let starmap::SecretRef::OnePassword(reference) = bind.reference() else {
+        panic!("not a 1Password reference");
+    };
+    assert_eq!(reference.as_str(), "op://acme-staging/new/credential");
+}
+
 /// The reason that [`super::describe`] gives when `error` left the
 /// variable `name` of the starmap file `spec` without a value.
 fn described(spec: &str, name: &str, error: SecretError) -> String {

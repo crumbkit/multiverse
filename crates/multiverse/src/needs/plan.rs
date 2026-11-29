@@ -4,6 +4,7 @@
 //! value of any variable, so a check can name everything in it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// The dependency plan of one start of a workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,6 +25,10 @@ pub struct Known {
     /// Each unit of the merged manifest, with the ports it listens on or
     /// publishes and those its variables name, by their merged names.
     pub ports: BTreeMap<String, BTreeSet<String>>,
+    /// The folders that the workspace manifest's `[deployed.<folder>]`
+    /// tables mark as deployed, which a variable met by a deployed
+    /// provider must name.
+    pub deployed: BTreeSet<String>,
 }
 
 /// What one unit receives and what it starts after.
@@ -69,6 +74,16 @@ pub enum Met {
         /// The port, by its merged name.
         port: String,
     },
+    /// A provider that the workspace manifest marks as deployed gives its
+    /// value, a literal URL, and the workspace has no checkout of it.
+    Deployed {
+        /// The folder of the `[deployed.<folder>]` table.
+        folder: String,
+        /// The origin of the table's `repo`, or `None` when it has none.
+        repo: Option<String>,
+        /// The URL that the variable receives.
+        url: String,
+    },
     /// The plan leaves it unset, which only an optional variable allows.
     Unset,
 }
@@ -84,6 +99,9 @@ pub struct SecretVariable {
     /// The reference that the store reads, such as a 1Password reference,
     /// or `None` for a value that the Keychain keeps under the workspace.
     pub reference: Option<String>,
+    /// The file that chose the reference: the unit's starmap file, or the
+    /// workspace manifest for a `secret` entry of a `[deployed.*]` table.
+    pub chosen_by: PathBuf,
 }
 
 /// What a starmap file declares a variable's source as.

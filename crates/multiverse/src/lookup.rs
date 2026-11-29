@@ -401,6 +401,9 @@ fn absorb(into: &mut Manifest, from: Manifest, root: &Path) {
     into.warnings.extend(from.warnings);
     // Each file's needs are held by their own file, so no two collide.
     into.needs.extend(from.needs);
+    // Only the workspace manifest keeps its deployed tables, because
+    // `held_by` drops a checkout's.
+    into.deployed.extend(from.deployed);
 }
 
 /// Returns the holder of the needs of `checkout`'s own `mxv.toml`: the
@@ -546,12 +549,52 @@ impl Workspace {
         let manifest = Manifest::read_file_as(path, root, &Joined::default(), &self.names)?;
         // The checkout's own file holds its needs under the checkout's
         // folder, and the workspace manifest's stay under the workspace.
-        Ok(match (manifest, checkout) {
+        let manifest = match (manifest, checkout) {
             (Some(manifest), Some(checkout)) if inputs.workspace.as_deref() != Some(path) => {
                 Some(manifest.held_by(holder_of(checkout)))
             }
             (manifest, _) => manifest,
-        })
+        };
+        // A linked workspace manifest may be a repository's, so it marks
+        // no provider deployed.
+        let manifest = match manifest {
+            Some(mut manifest)
+                if inputs.workspace.as_deref() == Some(path) && !self.manifest_trusted() =>
+            {
+                crate::manifest::deployed::drop_untrusted(&mut manifest, path);
+                Some(manifest)
+            }
+            manifest => manifest,
+        };
+        self.check_deployed(manifest)
+    }
+
+    /// Returns `manifest` once no deployed table of it names the folder of
+    /// one of the workspace's checkouts, with a warning for each consumer
+    /// key of a table that names no process.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`crate::manifest::deployed::check_folders`].
+    fn check_deployed(
+        &self,
+        mut manifest: Option<Manifest>,
+    ) -> Result<Option<Manifest>, ManifestError> {
+        if let Some(manifest) = &mut manifest {
+            let checkouts: Vec<(String, std::path::PathBuf)> = self
+                .checkouts
+                .iter()
+                .filter_map(|checkout| {
+                    checkout.path.file_name().map(|folder| {
+                        (folder.to_string_lossy().into_owned(), checkout.path.clone())
+                    })
+                })
+                .collect();
+            let folders: Vec<String> = checkouts.iter().map(|(folder, _)| folder.clone()).collect();
+            crate::manifest::deployed::check_folders(manifest, &folders)?;
+            crate::manifest::deployed::warn_unknown_consumers(manifest, &checkouts);
+        }
+        Ok(manifest)
     }
 
     /// Returns the places that hold the workspace's tasks, one for each
@@ -763,7 +806,14 @@ impl Workspace {
                 Some((path, manifest))
             }
             (None, Some(path)) => Manifest::read_file_as(&path, &self.path, &joined, &self.names)?
-                .map(|manifest| (path, manifest)),
+                .map(|mut manifest| {
+                    // A linked workspace manifest may be a repository's,
+                    // so it marks no provider deployed.
+                    if !self.manifest_trusted() {
+                        crate::manifest::deployed::drop_untrusted(&mut manifest, &path);
+                    }
+                    (path, manifest)
+                }),
             (None, None) => None,
         };
         let mut declared = Declared {
@@ -792,7 +842,7 @@ impl Workspace {
                 problem: ManifestProblem::Invalid { message },
             })?;
         }
-        Ok(merged)
+        self.check_deployed(merged)
     }
 }
 
@@ -809,6 +859,7 @@ fn emptied(manifest: &Manifest) -> Manifest {
     empty.secrets.clear();
     empty.warnings.clear();
     empty.needs.clear();
+    empty.deployed.clear();
     empty.disposable.clear();
     empty.clone_on_new.clear();
     empty

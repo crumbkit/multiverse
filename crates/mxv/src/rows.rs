@@ -7,9 +7,10 @@ use std::path::Path;
 use crumbkit::{Age, Children, Line, Row};
 use multiverse::health::{Broken, Problem, Repair};
 use multiverse::{
-    Allow, Archive, Backend, BranchFate, Checkout, CheckoutRemoval, Cloned, DiskUsage,
-    DisposableSource, Fate, IgnoredEntry, Kind, MANIFEST_FILE, Manifest, ManifestSource,
-    ProcessNote, ProcessState, ProcessStatus, Removal, Workspace, WorkspaceKind, WorkspaceName,
+    Allow, Archive, Backend, BranchFate, Checkout, CheckoutRemoval, Cloned, ConsumerValue,
+    Deployed, DiskUsage, DisposableSource, Fate, IgnoredEntry, Kind, MANIFEST_FILE, Manifest,
+    ManifestSource, ProcessNote, ProcessState, ProcessStatus, Removal, Workspace, WorkspaceKind,
+    WorkspaceName,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -1561,6 +1562,110 @@ pub(crate) struct StatusSummary {
     /// when reclaim has not stopped the workspace since the last `up` or
     /// `down`.
     reclaimed: Option<ReclaimedRow>,
+    /// Each provider that the workspace manifest's `[deployed.<folder>]`
+    /// tables mark as deployed, which the workspace reaches at a URL in
+    /// place of a checkout.
+    deployed: Vec<DeployedRow>,
+}
+
+/// A provider that the workspace manifest marks as deployed, as
+/// `mxv status` reports it. It names each secret by its reference and
+/// holds no value.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(crate) struct DeployedRow {
+    /// The checkout folder that binds name, such as `auth`.
+    folder: String,
+    /// The origin of the provider's repository that a need's `repo` is
+    /// matched against, or null when a need matches by the folder.
+    repo: Option<String>,
+    /// The URL that every bind to the folder receives, or null when only
+    /// consumers' entries give URLs.
+    url: Option<String>,
+    /// Each consumer variable that an entry gives its own URL or secret
+    /// reference.
+    consumers: Vec<DeployedConsumerRow>,
+}
+
+/// One consumer variable of a deployed provider.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(crate) struct DeployedConsumerRow {
+    /// The consumer, as `<checkout>/<unit>` or a unit of the workspace
+    /// manifest.
+    consumer: String,
+    /// The variable.
+    variable: String,
+    /// The URL that the variable receives, or null for a secret.
+    url: Option<String>,
+    /// The 1Password reference that the secret is read from, or null for
+    /// a URL. It is the reference's text, never the value.
+    secret: Option<String>,
+}
+
+impl DeployedRow {
+    /// Returns the row of `deployed`.
+    fn of(deployed: &Deployed) -> Self {
+        Self {
+            folder: deployed.folder.clone(),
+            repo: deployed
+                .repo
+                .as_ref()
+                // The manifest refuses a `repo` with a credential.
+                .map(|repo| repo.as_str().to_owned()),
+            url: deployed.url.as_ref().map(ToString::to_string),
+            consumers: deployed
+                .consumers
+                .iter()
+                .flat_map(|(consumer, variables)| {
+                    variables.iter().map(|(variable, value)| {
+                        let (url, secret) = match value {
+                            ConsumerValue::Url(url) => (Some(url.to_string()), None),
+                            ConsumerValue::Secret(reference) => (None, Some(reference.clone())),
+                            _ => (None, None),
+                        };
+                        DeployedConsumerRow {
+                            consumer: consumer.clone(),
+                            variable: variable.clone(),
+                            url,
+                            secret,
+                        }
+                    })
+                })
+                .collect(),
+        }
+    }
+}
+
+impl fmt::Display for DeployedRow {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let repo = self
+            .repo
+            .as_ref()
+            .map_or_else(String::new, |repo| format!(" ({repo})"));
+        match &self.url {
+            Some(url) => write!(
+                formatter,
+                "The provider {}{repo} is deployed at {url}.",
+                self.folder
+            )?,
+            None => write!(formatter, "The provider {}{repo} is deployed.", self.folder)?,
+        }
+        for consumer in &self.consumers {
+            match (&consumer.url, &consumer.secret) {
+                (Some(url), _) => write!(
+                    formatter,
+                    " {} of {} receives {url}.",
+                    consumer.variable, consumer.consumer
+                )?,
+                (None, Some(secret)) => write!(
+                    formatter,
+                    " {} of {} is read from {secret}.",
+                    consumer.variable, consumer.consumer
+                )?,
+                (None, None) => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What `mxv reclaim` stopped in a workspace, as `mxv status` reports it.
@@ -1697,6 +1802,9 @@ impl StatusSummary {
             reclaimed: workspace.reclaimed.as_ref().map(|reclaimed| ReclaimedRow {
                 processes: reclaimed.processes.clone(),
             }),
+            deployed: manifest
+                .map(|manifest| manifest.deployed.values().map(DeployedRow::of).collect())
+                .unwrap_or_default(),
         }
     }
 }
@@ -1743,6 +1851,9 @@ impl fmt::Display for StatusSummary {
         }
         for checkout in &self.checkouts {
             write!(formatter, "\n{checkout}")?;
+        }
+        for deployed in &self.deployed {
+            write!(formatter, "\n{deployed}")?;
         }
         Ok(())
     }
