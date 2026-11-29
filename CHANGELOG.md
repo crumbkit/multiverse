@@ -227,6 +227,14 @@ workspace may need to act on.
   `MXV_TEST_KEYCHAIN` is set, which only mxv's tests set, so no test reads
   or deletes an item of the login Keychain. A release build never reads
   the variable.
+- `KeychainPlace::Scratch` and `Runs::with_keychain` are hidden from the
+  multiverse documentation and outside the semver promise, because only
+  tests may name them. A build of mxv's tests without debug assertions,
+  such as `cargo test --release`, fails to compile with a message that
+  says why, because mxv ignores `MXV_TEST_KEYCHAIN` in such a build and
+  its tests would read and delete items of the login Keychain. Every mxv
+  test that runs the binary sets the variable, and the tests that build
+  the run files through `Environment::read` pass it through the reader.
 - The approval prompt of `mxv preflight` warns that a check command can
   print the credential it uses and must not be run by hand. The README's
   example 1Password check, and the check that `mxv preflight --help`

@@ -613,7 +613,11 @@ impl Runs {
     /// Returns these run files with `place` as the Keychain that keeps the
     /// workspaces' generated values and saved secrets: the login Keychain,
     /// which is the default, or a directory that a test names in its place
-    /// so that it never touches the login Keychain.
+    /// so that it never touches the login Keychain. Only tests may call it:
+    /// mxv calls it only in a debug build whose environment sets
+    /// `MXV_TEST_KEYCHAIN`. It is hidden from the documentation and outside
+    /// the semver promise.
+    #[doc(hidden)]
     #[must_use]
     pub fn with_keychain(mut self, place: KeychainPlace) -> Self {
         self.stores = SecretStores::system(place.clone());

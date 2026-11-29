@@ -2518,8 +2518,10 @@ fn check_secret(
             format!("the secret `{secret}` has an empty sign_in, which needs the command line to sign in"),
         ));
     }
-    // mxv prints the line on a terminal, so a control character such as an
-    // escape could rewrite what a person reads.
+    // mxv never prints a sign_in: its messages name the `[secrets.*]` table,
+    // and the person runs the line from the manifest. The check keeps the
+    // line safe for a person who reads the manifest in a terminal, where a
+    // control character such as an escape could rewrite what they read.
     if raw.sign_in.get_ref().chars().any(char::is_control) {
         return Err(errors.invalid(
             &raw.sign_in.span(),

@@ -2651,8 +2651,14 @@ fn a_build_that_outlives_the_deadline_leaves_a_running_process_alone() {
     let before = pid_of(&setup, "triage", "api");
     write(&checkout.join("broken"), "");
     let root = setup.root();
+    // The reader returns MXV_TEST_KEYCHAIN, so the run files keep saved
+    // secrets in the scratch directory in place of the login Keychain.
     let environment = mxv::Environment::read(
-        |name| (name == "MXV_ROOT").then(|| root.join("workspaces").into_os_string()),
+        |name| match name {
+            "MXV_ROOT" => Some(root.join("workspaces").into_os_string()),
+            "MXV_TEST_KEYCHAIN" => Some(std::ffi::OsString::from("1")),
+            _ => None,
+        },
         Some(mxv::Bases {
             home: root.clone(),
             config: root.join("config"),
@@ -2664,6 +2670,11 @@ fn a_build_that_outlives_the_deadline_leaves_a_running_process_alone() {
         .runs_for_tests()
         .unwrap()
         .with_build_wait(Duration::from_millis(200));
+    assert!(
+        matches!(runs.keychain(), multiverse::KeychainPlace::Scratch(_)),
+        "{:?}",
+        runs.keychain()
+    );
     let store = multiverse::Store::new(root.join("state/mxv/workspaces"));
     let name: multiverse::WorkspaceName = "triage".parse().unwrap();
     let mut workspace = store.read(&name).unwrap().unwrap();

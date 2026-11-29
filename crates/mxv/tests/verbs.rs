@@ -3,6 +3,13 @@
 
 #![cfg(test)]
 
+#[path = "support/git.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests take only the variables of each run from the helper, and make no repository"
+)]
+mod support;
+
 use serde_json::Value;
 use snapbox::cmd::Command;
 
@@ -15,6 +22,7 @@ fn run_json(args: &[&str]) -> (i32, Value) {
         .arg("--json")
         .current_dir(dir.path())
         .env_clear()
+        .envs(support::GIT_ENV.iter().copied())
         .env("XDG_STATE_HOME", dir.path())
         .output()
         .unwrap();
@@ -30,6 +38,7 @@ fn run_raw(args: &[&str]) -> (i32, String, String) {
         .args(args)
         .current_dir(dir.path())
         .env_clear()
+        .envs(support::GIT_ENV.iter().copied())
         .env("XDG_STATE_HOME", dir.path())
         .output()
         .unwrap();

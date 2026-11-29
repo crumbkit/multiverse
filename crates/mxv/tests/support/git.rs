@@ -2,6 +2,18 @@
 //! directories, and the variables that each run of `mxv` gets.
 
 use std::path::{Path, PathBuf};
+
+// mxv keeps saved secrets in the scratch directory that `MXV_TEST_KEYCHAIN`
+// names only when it is built with debug assertions, as
+// `Environment::read` in `src/environment.rs` checks. Without them every
+// run of mxv here would read and delete items of the person's login
+// Keychain, so a test build without them does not compile.
+#[cfg(not(debug_assertions))]
+compile_error!(
+    "mxv's tests need debug assertions: without them mxv ignores MXV_TEST_KEYCHAIN \
+     and its tests would read and delete items of the login Keychain. \
+     Run the tests in a debug build, without --release."
+);
 use std::process::Command;
 
 /// The `PATH` of each run, which finds git on Linux and macOS. It leaves

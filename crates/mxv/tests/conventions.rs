@@ -1040,3 +1040,51 @@ impl Fixtures {
 }
 
 crumbkit_test::conventions!(fixtures().suite());
+
+/// The words by which a test file sets `MXV_TEST_KEYCHAIN` on each run of
+/// mxv: the variable itself, `GIT_ENV` of `support/git.rs`, or `ENV` of
+/// `support/fixture.rs`, which a file names by mounting that file.
+const TEST_KEYCHAIN_WORDS: &[&str] = &[
+    "MXV_TEST_KEYCHAIN",
+    "GIT_ENV",
+    "#[path = \"support/fixture.rs\"]",
+];
+
+#[test]
+fn every_test_file_that_runs_mxv_mounts_the_release_guard_and_keeps_secrets_off_the_login_keychain()
+{
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for support in ["support/git.rs", "support/fixture.rs"] {
+        let text = std::fs::read_to_string(tests.join(support)).unwrap();
+        assert!(
+            text.contains("(\"MXV_TEST_KEYCHAIN\", \"1\")"),
+            "{support} no longer sets MXV_TEST_KEYCHAIN"
+        );
+    }
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(&tests).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        if !text.contains("CARGO_BIN_EXE_mxv") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !text.contains("#[path = \"support/git.rs\"]") {
+            missing.push(format!("{name} does not mount support/git.rs"));
+        }
+        if !TEST_KEYCHAIN_WORDS.iter().any(|word| text.contains(word)) {
+            missing.push(format!("{name} does not set MXV_TEST_KEYCHAIN"));
+        }
+    }
+    missing.sort();
+    assert!(
+        missing.is_empty(),
+        "each test file that runs mxv mounts support/git.rs, whose compile_error! \
+         refuses a build without debug assertions, and sets MXV_TEST_KEYCHAIN, so \
+         that no run reads or deletes an item of the login Keychain:\n{}",
+        missing.join("\n")
+    );
+}
