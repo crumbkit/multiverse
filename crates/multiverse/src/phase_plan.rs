@@ -1147,10 +1147,14 @@ fn host_app(
             .extend(service_connects(inputs.manifest, process));
         granted.secrets.extend(secret_names);
     }
+    let mut notes: Vec<ProcessNote> = skipped.iter().map(provided::Skipped::note).collect();
+    if process.permissions.is_some() {
+        notes.extend(provided::unreachable(name, &met));
+    }
     Ok(HostApp {
         plan,
         vars: vars.into_iter().collect(),
-        notes: skipped.iter().map(provided::Skipped::note).collect(),
+        notes,
         needs: needs::UnitPlan {
             provided: met,
             secrets: planned.received,

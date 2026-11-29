@@ -234,6 +234,17 @@ pub enum ProcessNote {
         /// reference, and why, and holds no value.
         message: String,
     },
+    /// `up` or `restart` started a sandboxed process whose starmap file
+    /// binds a provider that the workspace manifest marks as deployed,
+    /// and the sandbox lets it reach no host off the machine, so its calls
+    /// to the provider fail until phase's allowlist proxy exists.
+    DeployedUnreachable {
+        /// The host of the deployed provider's URL, such as
+        /// `auth.staging.acme.example`.
+        host: String,
+        /// mxv's sentence, which names the unit and the host.
+        message: String,
+    },
     /// `up` or `restart` did not start the unit, because a unit it
     /// depends on did not start for want of a secret.
     NotStarted {
@@ -246,7 +257,8 @@ pub enum ProcessNote {
 
 impl ProcessNote {
     /// Returns the note's sentence, which phase writes for each note but
-    /// [`ProcessNote::ProvidedSkipped`], whose sentence mxv writes.
+    /// [`ProcessNote::ProvidedSkipped`] and
+    /// [`ProcessNote::DeployedUnreachable`], whose sentences mxv writes.
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
@@ -256,6 +268,7 @@ impl ProcessNote {
             | Self::VolumeOwnerUnchecked { message }
             | Self::ProvidedSkipped { message, .. }
             | Self::SecretDefaulted { message, .. }
+            | Self::DeployedUnreachable { message, .. }
             | Self::NotStarted { message, .. } => message,
         }
     }
@@ -269,6 +282,7 @@ impl ProcessNote {
             Self::SecretsKept { .. }
                 | Self::VolumeOwnerUnchecked { .. }
                 | Self::SecretDefaulted { .. }
+                | Self::DeployedUnreachable { .. }
                 | Self::NotStarted { .. }
         )
     }

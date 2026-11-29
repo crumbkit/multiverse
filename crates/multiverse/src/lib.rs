@@ -79,6 +79,7 @@ pub use crate::lifecycle::{
     RemoveAsked, Removed, RepairDone, Repairing, Restoration, RetireDone, VolumesAsked,
 };
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
+pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};
 pub use crate::manifest::{
     Command, Container, DEFAULT_READY_TIMEOUT, EnvValue, Joined, LogPattern, MANIFEST_FILE,
     MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,

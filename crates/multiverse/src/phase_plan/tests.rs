@@ -1349,7 +1349,9 @@ fn the_needs_plan_lists_each_provided_variable_and_how_it_was_met() {
 
 #[test]
 fn the_needs_plan_lists_each_secret_by_name_and_reference_and_holds_no_value() {
-    let built = needs_plan_of(NEEDS_MERGED).unwrap();
+    let (built, shelf_spec) = with_needs_inputs(NEEDS_MERGED, |inputs| {
+        (build(inputs).unwrap(), inputs.checkout.join("starmap.toml"))
+    });
     let web = &built.needs.units["shelf-web"];
     assert_eq!(
         web.secrets,
@@ -1358,11 +1360,13 @@ fn the_needs_plan_lists_each_secret_by_name_and_reference_and_holds_no_value() {
                 variable: "API_TOKEN".to_owned(),
                 store: "1password".to_owned(),
                 reference: Some("op://acme-staging/shelf/token".to_owned()),
+                chosen_by: shelf_spec.clone(),
             },
             SecretVariable {
                 variable: "SESSION_KEY".to_owned(),
                 store: "keychain".to_owned(),
                 reference: None,
+                chosen_by: shelf_spec.clone(),
             },
         ]
     );
@@ -1422,4 +1426,105 @@ fn a_manifest_value_for_a_generated_variable_fails_no_unit() {
         secrets::set_in_manifest(inputs, "shelf-web", process, inputs.manifest)
     });
     assert_eq!(failure, None);
+}
+
+/// [`NEEDS_MERGED`] with a workspace manifest's `[deployed.ledger]` table
+/// whose `url` every bind to the ledger receives, and `extra` after it.
+fn deployed_ledger(extra: &str) -> String {
+    format!(
+        "{NEEDS_MERGED}\n[deployed.ledger]\nrepo = \"github.com/acme/ledger\"\nurl = \"https://ledger.staging.acme.example\"\n{extra}"
+    )
+}
+
+#[test]
+fn a_bind_to_a_deployed_provider_is_met_by_its_url_without_the_checkout() {
+    let text = deployed_ledger("");
+    let built = needs_plan_of(&text).unwrap();
+    let web = &built.needs.units["shelf-web"];
+    assert_eq!(
+        web.provided[1],
+        ProvidedVariable {
+            variable: "LEDGER_URL".to_owned(),
+            required: false,
+            met: Met::Deployed {
+                folder: "ledger".to_owned(),
+                repo: Some("github.com/acme/ledger".to_owned()),
+                url: "https://ledger.staging.acme.example".to_owned(),
+            },
+        }
+    );
+    assert_eq!(
+        built.needs.known.deployed,
+        BTreeSet::from(["ledger".to_owned()])
+    );
+    assert!(!built.notes.contains_key("shelf-web"), "{:?}", built.notes);
+    assert_eq!(
+        crate::needs::check(&built.needs),
+        Ok(()),
+        "the plan fails a check"
+    );
+}
+
+#[test]
+fn a_deployed_secret_entry_chooses_the_reference_and_names_the_workspace_manifest() {
+    let text = deployed_ledger(
+        "\n[deployed.ledger.consumers.\"shelf/web\"]\nAPI_TOKEN = { secret = \"op://acme-staging/ledger-client-shelf/credential\" }\n",
+    );
+    let built = needs_plan_of(&text).unwrap();
+    let token = &built.needs.units["shelf-web"].secrets[0];
+    assert_eq!(token.variable, "API_TOKEN");
+    assert_eq!(
+        token.reference.as_deref(),
+        Some("op://acme-staging/ledger-client-shelf/credential")
+    );
+    assert_eq!(token.chosen_by, Path::new("/repo/mxv.toml"));
+    let asked = with_needs_inputs(&text, |inputs| {
+        let process = &inputs.manifest.processes["shelf-web"];
+        let unit = secrets::of_unit(inputs, "shelf-web", process)
+            .unwrap()
+            .unwrap();
+        unit.asked(&unit.reads())
+    });
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].reference,
+        "op://acme-staging/ledger-client-shelf/credential"
+    );
+    assert_eq!(asked[0].file, Path::new("/repo/mxv.toml"));
+}
+
+#[test]
+fn a_deployed_secret_entry_for_a_variable_the_starmap_file_does_not_declare_a_secret_is_refused() {
+    for variable in ["CATALOGUE_URL", "NOT_DECLARED", "SESSION_KEY"] {
+        let text = deployed_ledger(&format!(
+            "\n[deployed.ledger.consumers.\"shelf/web\"]\n{variable} = {{ secret = \"op://acme-staging/ledger/credential\" }}\n"
+        ));
+        let Err(failure) = needs_plan_of(&text) else {
+            panic!("the entry for {variable} was accepted");
+        };
+        assert_eq!(failure.unit.as_deref(), Some("shelf-web"));
+        assert!(failure.message.contains(variable), "{}", failure.message);
+        assert!(
+            failure.message.contains("source = \"secret\""),
+            "{}",
+            failure.message
+        );
+    }
+}
+
+#[test]
+fn a_sandboxed_unit_that_binds_a_deployed_provider_starts_with_a_warning_naming_its_host() {
+    let text = deployed_ledger("").replace(
+        "env = { RUST_LOG = \"info\" }",
+        "env = { RUST_LOG = \"info\" }\npermissions = { write = [\"$STATE\"], listen = [\"shelf-http\"] }",
+    );
+    let built = needs_plan_of(&text).unwrap();
+    let notes = &built.notes["shelf-web"];
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let crate::runs::ProcessNote::DeployedUnreachable { host, message } = &notes[0] else {
+        panic!("not a deployed warning: {notes:?}");
+    };
+    assert_eq!(host, "ledger.staging.acme.example");
+    assert!(message.contains("`shelf-web`"), "{message}");
+    assert!(notes[0].is_warning());
 }

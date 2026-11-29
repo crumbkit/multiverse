@@ -4,7 +4,8 @@
 //! 1. [`Check::RequiredMet`]: every provided variable that the starmap file
 //!    requires is met.
 //! 2. [`Check::KnownProviders`]: every met variable names a checkout, unit
-//!    and port that the workspace has.
+//!    and port that the workspace has, or a deployed provider that the
+//!    workspace manifest declares.
 //! 3. [`Check::SecretReach`]: a secret reaches only the units whose starmap
 //!    file declares it.
 //! 4. [`Check::StartOrder`]: every unit that a unit starts after is in the
@@ -19,12 +20,13 @@
 //! still starts. The secret delivery in `phase_plan::secrets` refuses it.
 //!
 //! No plan that mxv builds today fails a check. The checks guard the plans
-//! that later steps build, such as binds that name a need and providers
-//! that a workspace manifest marks deployed: today the resolver of provided
-//! variables already refuses an unset required variable and an unknown
-//! unit or port, the received secrets come from the same starmap file as
-//! the declared ones, and the manifest already refuses a missing
-//! dependency and a cycle.
+//! that later steps build: today the resolver of provided variables
+//! already refuses an unset required variable, an unknown unit or port and
+//! a bind to a deployed provider that gives it no URL, the received
+//! secrets come from the same starmap file as the declared ones, a
+//! deployed table's `secret` entry for a variable that the starmap file
+//! does not declare a secret is refused before the plan is checked, and
+//! the manifest already refuses a missing dependency and a cycle.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -204,17 +206,29 @@ fn required_met(plan: &Plan, failures: &mut Vec<CheckFailure>) {
 }
 
 /// Check 2: every met variable names a checkout, unit and port of the
-/// workspace.
+/// workspace, or a deployed provider that the workspace manifest
+/// declares.
 fn known_providers(plan: &Plan, failures: &mut Vec<CheckFailure>) {
     for (name, unit) in &plan.units {
         for provided in &unit.provided {
-            let Met::Port {
-                checkout,
-                unit: provider,
-                port,
-            } = &provided.met
-            else {
-                continue;
+            let (checkout, provider, port) = match &provided.met {
+                Met::Port {
+                    checkout,
+                    unit,
+                    port,
+                } => (checkout, unit, port),
+                Met::Deployed { folder, .. } => {
+                    if !plan.known.deployed.contains(folder) {
+                        failures.push(failure(
+                            Check::KnownProviders,
+                            name,
+                            Some(&provided.variable),
+                            "names a deployed provider that the workspace manifest does not declare",
+                        ));
+                    }
+                    continue;
+                }
+                Met::Unset => continue,
             };
             let reason = if checkout
                 .as_ref()

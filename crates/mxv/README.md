@@ -1042,8 +1042,10 @@ bind and a generated variable are unavailable.
 
 mxv reads a 1Password reference for a unit only after a person granted it.
 At a terminal, `up` and `restart` ask after the permission question, naming
-each unit, variable, store, reference and the starmap file that names it,
-and end with `Grant them? [y/N]`. A yes records the grant for the
+each unit, variable, store, reference and the file that chose the
+reference, which is the starmap file or, for a
+[deployed provider](#deployed-providers)'s `secret` entry, the workspace
+manifest, and end with `Grant them? [y/N]`. A yes records the grant for the
 repository, the unit and the reference in
 `$XDG_STATE_HOME/mxv/phase/grants/<repository>-<hash>.secrets.json`, beside
 the permission grant. The file holds the references and the time of each
@@ -1099,7 +1101,7 @@ after. The plan holds no value. mxv runs four checks on it:
 | Check | What it requires |
 | --- | --- |
 | `required-met` | Every provided variable that the starmap file requires is met. |
-| `known-providers` | Every met variable names a checkout, unit and port that the workspace has. |
+| `known-providers` | Every met variable names a checkout, unit and port that the workspace has, or a deployed provider that the workspace manifest declares. |
 | `secret-reach` | A secret reaches only the units whose starmap file declares it. |
 | `start-order` | Every unit that a unit starts after is in the plan, and the start order has no cycle. |
 
@@ -1735,6 +1737,65 @@ where it leads. `status` reports the same error and its code in
 `mxv remove` deletes the workspace manifest with the workspace. A person
 may have edited it by hand, so the question, the dry run and the text
 result name it, and the JSON result gives its path in `manifest_deleted`.
+
+### Deployed providers
+
+A workspace manifest can mark a provider as deployed, so its consumers
+reach it at a literal URL and the workspace needs no checkout of it. A
+`[deployed.<folder>]` table is keyed by the checkout folder that binds
+name:
+
+```toml
+[deployed.auth]
+repo = "github.com/acme/auth"
+url = "https://auth.staging.acme.example"
+
+[deployed.auth.consumers."dispatcher/api"]
+AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-dispatcher/credential" }
+
+[deployed.auth.consumers."agent/worker"]
+AUTH_API_URL = { url = "https://auth.staging.acme.example/v2" }
+AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential" }
+```
+
+- `url` is the URL that every `multiverse/url` bind to a unit of `auth`,
+  such as `app = "auth/api"`, receives. An entry under
+  `consumers."<checkout>/<unit>"` gives one variable of that consumer its
+  own `url`, which wins over the table's. A unit of the workspace
+  manifest itself is named by its bare name.
+- A bind that names a need matches the table when the need's `repo` has
+  the same origin as the table's `repo`, so `github.com/acme/auth` and
+  `https://github.com/acme/auth.git` match, or, when the table has no
+  `repo`, when the need's repository's last name is the folder.
+- A required bind to `auth` is then met without the checkout. A bind to a
+  deployed provider that gives no URL for its variable fails with
+  `mxv::manifest::provided_unknown`, whose reason says so, and so does a
+  `multiverse/port` bind, because a deployed provider has no local port.
+- A `secret` entry gives the 1Password reference of a variable that the
+  consumer's starmap file declares with `source = "secret"`, in place of
+  the file's own bind. mxv reads it as any reference, after a person
+  grants it for the repository, the unit and the reference, and the
+  question names the workspace manifest. An entry for a variable that the
+  file does not declare as a secret fails the start before any build.
+- A URL with a user name, a password or a query, or whose scheme is not
+  `http` or `https`, fails with `mxv::manifest::invalid`, so no URL
+  carries a credential. So do two tables that give one consumer's
+  variable a value, and a table whose folder the workspace has a checkout
+  of.
+- A checkout's own `mxv.toml` that holds `[deployed.*]` gets a warning,
+  and mxv ignores its tables, because the choice belongs to the
+  workspace.
+- `mxv status` lists each deployed provider in the summary's `deployed`,
+  with its `folder`, `repo`, `url` and each consumer entry's `url` or
+  `secret` reference. It never holds a secret's value.
+- A sandboxed process can reach no host off the machine until phase's
+  allowlist proxy exists, so `up` starts a sandboxed process that binds a
+  deployed provider with a `warning:` line that names the process and the
+  host, and its calls to the host fail.
+
+mxv reads the tables each time it reads the manifest and stores nothing of
+them. A process that runs keeps the values it started with until
+`mxv restart`.
 
 ### Manifests of several checkouts
 

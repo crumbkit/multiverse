@@ -401,6 +401,9 @@ fn absorb(into: &mut Manifest, from: Manifest, root: &Path) {
     into.warnings.extend(from.warnings);
     // Each file's needs are held by their own file, so no two collide.
     into.needs.extend(from.needs);
+    // Only the workspace manifest keeps its deployed tables, because
+    // `held_by` drops a checkout's.
+    into.deployed.extend(from.deployed);
 }
 
 /// Returns the holder of the needs of `checkout`'s own `mxv.toml`: the
@@ -546,12 +549,35 @@ impl Workspace {
         let manifest = Manifest::read_file_as(path, root, &Joined::default(), &self.names)?;
         // The checkout's own file holds its needs under the checkout's
         // folder, and the workspace manifest's stay under the workspace.
-        Ok(match (manifest, checkout) {
+        let manifest = match (manifest, checkout) {
             (Some(manifest), Some(checkout)) if inputs.workspace.as_deref() != Some(path) => {
                 Some(manifest.held_by(holder_of(checkout)))
             }
             (manifest, _) => manifest,
-        })
+        };
+        self.check_deployed(manifest)
+    }
+
+    /// Returns `manifest` once no deployed table of it names the folder of
+    /// one of the workspace's checkouts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`crate::manifest::deployed::check_folders`].
+    fn check_deployed(
+        &self,
+        manifest: Option<Manifest>,
+    ) -> Result<Option<Manifest>, ManifestError> {
+        if let Some(manifest) = &manifest {
+            let folders: Vec<String> = self
+                .checkouts
+                .iter()
+                .filter_map(|checkout| checkout.path.file_name())
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .collect();
+            crate::manifest::deployed::check_folders(manifest, &folders)?;
+        }
+        Ok(manifest)
     }
 
     /// Returns the places that hold the workspace's tasks, one for each
@@ -792,7 +818,7 @@ impl Workspace {
                 problem: ManifestProblem::Invalid { message },
             })?;
         }
-        Ok(merged)
+        self.check_deployed(merged)
     }
 }
 
@@ -809,6 +835,7 @@ fn emptied(manifest: &Manifest) -> Manifest {
     empty.secrets.clear();
     empty.warnings.clear();
     empty.needs.clear();
+    empty.deployed.clear();
     empty.disposable.clear();
     empty.clone_on_new.clear();
     empty

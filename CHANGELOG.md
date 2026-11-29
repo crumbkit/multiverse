@@ -7,6 +7,27 @@ workspace may need to act on.
 
 ### Added
 
+- A workspace manifest can mark a provider as deployed with a
+  `[deployed.<folder>]` table, keyed by the checkout folder that binds
+  name. Its `url` is the URL that every `multiverse/url` bind to that
+  folder receives, and `consumers."<checkout>/<unit>"` entries give one
+  consumer's variable its own `url` or the `secret` reference of a
+  variable that its starmap file declares `source = "secret"`. A need
+  bind reaches the table when the need's `repo` has the origin of the
+  table's `repo`, or the folder's name when the table has none. A
+  required bind to the folder is then met without its checkout, and the
+  dependency plan records it as met by the deployed provider. A
+  `multiverse/port` bind to it, or a bind for which it gives no URL,
+  fails with `mxv::manifest::provided_unknown`. A secret entry is read
+  with the same grant per repository, unit and reference, and the
+  question names the workspace manifest; an entry for a variable that is
+  not a declared secret fails the start. A URL with a user name, password
+  or query, or another scheme than `http` and `https`, and a table beside
+  a checkout of its folder, fail with `mxv::manifest::invalid`. A
+  checkout's own `[deployed.*]` gets a warning and is ignored. `mxv
+  status` lists each deployed provider in the summary's `deployed`, and
+  `up` warns when it starts a sandboxed process that binds one, because
+  the sandbox lets it reach no host off the machine.
 - A `multiverse/url` or `multiverse/port` bind of a starmap file can name a
   need of the `mxv.toml` that declares the process, with
   `need = "<name>"` in place of `process`, `app` and `port`. The need's

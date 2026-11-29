@@ -892,3 +892,113 @@ fn a_password_in_a_needs_repository_url_never_reaches_the_failure_or_its_recover
         "{stderr}"
     );
 }
+
+/// The workspace manifest of the example company's case C: the shared
+/// staging auth service is deployed, so the workspace needs no checkout
+/// `auth`, and the shelf's own entry gives it a URL of its own.
+const DEPLOYED_AUTH: &str = r#"[deployed.auth]
+repo = "github.com/acme/auth"
+url = "https://auth.staging.acme.example"
+
+[deployed.auth.consumers."shelf/web"]
+AUTH_ADMIN_URL = { url = "https://auth.staging.acme.example/admin" }
+"#;
+
+#[test]
+fn up_starts_a_process_whose_required_bind_names_a_deployed_provider_without_its_checkout() {
+    let setup = Setup::new();
+    let spec = provided(
+        "AUTH_API_URL",
+        r#"{ provided = "multiverse/url", app = "auth/api" }"#,
+    ) + &provided(
+        "AUTH_ADMIN_URL",
+        r#"{ provided = "multiverse/url", app = "auth/api" }"#,
+    );
+    let workspace = setup.workspace(&spec);
+    write_text(&workspace.join("mxv.toml"), DEPLOYED_AUTH);
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    let vars = seen(&workspace.join("shelf/seen.txt"));
+    let value = |name: &str| {
+        vars.iter()
+            .find(|(variable, _)| variable == name)
+            .map(|(_, value)| value.clone())
+            .unwrap_or_else(|| panic!("no {name}: {vars:?}"))
+    };
+    assert_eq!(value("AUTH_API_URL"), "https://auth.staging.acme.example");
+    assert_eq!(
+        value("AUTH_ADMIN_URL"),
+        "https://auth.staging.acme.example/admin"
+    );
+    let (exit, status) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    let deployed = &status["summary"]["deployed"];
+    assert_eq!(deployed[0]["folder"], "auth", "{status}");
+    assert_eq!(deployed[0]["repo"], "github.com/acme/auth", "{status}");
+    assert_eq!(
+        deployed[0]["url"], "https://auth.staging.acme.example",
+        "{status}"
+    );
+    assert_eq!(deployed[0]["consumers"][0]["consumer"], "shelf/web");
+    assert_eq!(deployed[0]["consumers"][0]["variable"], "AUTH_ADMIN_URL");
+    let (exit, text) = setup.text(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{text}");
+}
+
+#[test]
+fn up_refuses_a_deployed_table_beside_a_checkout_of_the_same_folder() {
+    let setup = Setup::new();
+    let workspace = setup.workspace(&provided(
+        "CATALOGUE_URL",
+        r#"{ provided = "multiverse/url", app = "catalogue/api" }"#,
+    ));
+    write_text(
+        &workspace.join("mxv.toml"),
+        "[deployed.catalogue]\nurl = \"https://catalogue.staging.acme.example\"\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(document["code"], "mxv::manifest::invalid", "{document}");
+    let message = document["message"].as_str().unwrap();
+    assert!(message.contains("checkout `catalogue`"), "{document}");
+    assert!(!workspace.join("shelf/seen.txt").exists());
+}
+
+#[test]
+fn a_checkouts_own_deployed_table_marks_nothing_deployed_and_status_warns() {
+    let setup = Setup::new();
+    setup.repository("catalogue", &[("mxv.toml", CATALOGUE)]);
+    setup.repository(
+        "shelf",
+        &[
+            (
+                "mxv.toml",
+                &format!("{SHELF}\n[deployed.auth]\nurl = \"https://auth.staging.acme.example\"\n"),
+            ),
+            (
+                "starmap.toml",
+                &provided(
+                    "AUTH_API_URL",
+                    r#"{ provided = "multiverse/url", app = "auth/api" }"#,
+                ),
+            ),
+        ],
+    );
+    let (exit, document) = setup.json(&["new", "triage", "--repo", "catalogue", "--repo", "shelf"]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, status) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    assert_eq!(status["summary"]["deployed"], serde_json::json!([]));
+    assert!(
+        status["summary"]["warnings"]
+            .to_string()
+            .contains("only the workspace manifest marks a provider as deployed"),
+        "{status}"
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(
+        document["code"], "mxv::manifest::provided_unknown",
+        "{document}"
+    );
+}

@@ -366,6 +366,13 @@
               "type": "null"
             }
           ]
+        },
+        "deployed": {
+          "description": "Each provider that the workspace manifest's `[deployed.<folder>]`\ntables mark as deployed, which the workspace reaches at a URL in\nplace of a checkout.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeployedRow"
+          }
         }
       },
       "required": [
@@ -377,7 +384,8 @@
         "warnings",
         "checkouts",
         "pinned",
-        "reclaimed"
+        "reclaimed",
+        "deployed"
       ]
     },
     "ManifestRow": {
@@ -471,6 +479,77 @@
       },
       "required": [
         "processes"
+      ]
+    },
+    "DeployedRow": {
+      "description": "A provider that the workspace manifest marks as deployed, as\n`mxv status` reports it. It names each secret by its reference and\nholds no value.",
+      "type": "object",
+      "properties": {
+        "folder": {
+          "description": "The checkout folder that binds name, such as `auth`.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The origin of the provider's repository that a need's `repo` is\nmatched against, or null when a need matches by the folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The URL that every bind to the folder receives, or null when only\nconsumers' entries give URLs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consumers": {
+          "description": "Each consumer variable that an entry gives its own URL or secret\nreference.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeployedConsumerRow"
+          }
+        }
+      },
+      "required": [
+        "folder",
+        "repo",
+        "url",
+        "consumers"
+      ]
+    },
+    "DeployedConsumerRow": {
+      "description": "One consumer variable of a deployed provider.",
+      "type": "object",
+      "properties": {
+        "consumer": {
+          "description": "The consumer, as `<checkout>/<unit>` or a unit of the workspace\nmanifest.",
+          "type": "string"
+        },
+        "variable": {
+          "description": "The variable.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The URL that the variable receives, or null for a secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret": {
+          "description": "The 1Password reference that the secret is read from, or null for\na URL. It is the reference's text, never the value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "consumer",
+        "variable",
+        "url",
+        "secret"
       ]
     }
   }
