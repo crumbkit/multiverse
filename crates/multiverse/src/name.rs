@@ -25,30 +25,91 @@ pub(crate) fn is_unit_name(name: &str) -> bool {
     phase::is_unit_name(name)
 }
 
-/// The most bytes of a key that a message quotes.
-const MOST_QUOTED_KEY_BYTES: usize = 64;
+/// The most bytes of a name or a value that a message quotes.
+const MOST_QUOTED_BYTES: usize = 32;
 
-/// Reports whether `text` is a plain key that a message may quote: 1 to
-/// 64 lowercase ASCII letters, digits, `-` and `_`. mxv's own keys and the
-/// names of needs and provides are such keys. Any other key of a file is
-/// named by its line alone, because a secret, such as a 1Password
-/// reference or a token, can be written where a key belongs.
-pub(crate) fn is_plain_key(text: &str) -> bool {
+/// Reports whether a message may quote `text`, a name or a value of a
+/// file: 1 to 32 bytes that are all lowercase ASCII letters, digits, '-',
+/// '_' and '.', such as `api-server` or `postgres.16`, or all uppercase
+/// ASCII letters, digits and '_', such as `RUST_LOG`.
+///
+/// Any other text is left out of a message, because a secret can be
+/// written where a name or a value belongs. The check refuses every text
+/// with a ':', '/', '@', '?', '#' or a space, so no secret reference and
+/// no URL with a password is quoted, and it refuses text that mixes upper
+/// and lower case or is longer than 32 bytes, which most tokens do, such
+/// as `ghp_` tokens. A character check cannot tell every token from a
+/// name: a token of at most 32 bytes in one case, such as a 32-digit
+/// lowercase hex key or an uppercase access key id, is still quoted.
+#[must_use]
+pub fn is_quotable(text: &str) -> bool {
+    let lower = |byte: u8| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
+    };
+    let upper = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_';
     !text.is_empty()
-        && text.len() <= MOST_QUOTED_KEY_BYTES
-        && text.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
-        })
+        && text.len() <= MOST_QUOTED_BYTES
+        && (text.bytes().all(lower) || text.bytes().all(upper))
 }
 
-/// Reports whether `text` is a bare TOML key that a key path may quote: 1
-/// to 64 ASCII letters, digits, `-` and `_`, such as the variable name
-/// `RUST_LOG` of an `env` table. A longer key, or one that TOML writes in
-/// quotes, is left out of a message.
-pub(crate) fn is_bare_key(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= MOST_QUOTED_KEY_BYTES
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+/// A name or a value of a file as a message quotes it, which [`quoted`]
+/// returns.
+#[derive(Clone, Copy, Debug)]
+#[must_use]
+pub struct Quoted<'a>(&'a str);
+
+/// Returns `text` as a message quotes it: in backticks when
+/// [`is_quotable`] holds, and otherwise as the words `(not quoted)`, so
+/// the message's file and line say where the text is without printing it.
+pub const fn quoted(text: &str) -> Quoted<'_> {
+    Quoted(text)
+}
+
+impl std::fmt::Display for Quoted<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if is_quotable(self.0) {
+            write!(formatter, "`{}`", self.0)
+        } else {
+            formatter.write_str("(not quoted)")
+        }
+    }
+}
+
+/// A path of a file as a message quotes it, which [`quoted_path`]
+/// returns.
+#[derive(Clone, Copy, Debug)]
+#[must_use]
+pub struct QuotedPath<'a>(&'a std::path::Path);
+
+/// Returns `path` as a message quotes it: in backticks when each of its
+/// names is [`is_quotable`], such as `cli/starmap.toml` or `/data`, and
+/// otherwise as the words `(not quoted)`. A path with a ':', an '@', a
+/// space or a name of more than 32 bytes is never printed, so a URL or a
+/// secret reference written where a path belongs stays out of a message.
+pub const fn quoted_path(path: &std::path::Path) -> QuotedPath<'_> {
+    QuotedPath(path)
+}
+
+impl QuotedPath<'_> {
+    /// Reports whether the path is printed.
+    #[must_use]
+    pub fn is_quotable(&self) -> bool {
+        use std::path::Component;
+        self.0.components().next().is_some()
+            && self.0.components().all(|component| match component {
+                Component::Normal(name) => name.to_str().is_some_and(is_quotable),
+                Component::RootDir | Component::CurDir | Component::ParentDir => true,
+                Component::Prefix(_) => false,
+            })
+    }
+}
+
+impl std::fmt::Display for QuotedPath<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_quotable() {
+            write!(formatter, "`{}`", self.0.display())
+        } else {
+            formatter.write_str("(not quoted)")
+        }
+    }
 }

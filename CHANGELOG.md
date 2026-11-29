@@ -37,13 +37,35 @@ workspace may need to act on.
   or `[provides.*]` table checks the table's name first and quotes a name
   or key only when it is 1 to 64 lowercase letters, digits, `-` and `_`;
   any other key is named by its line. A manifest error names an unknown
-  key only when it is such a name, and a key path writes
-  `<a key that is not a name>` for a key that holds more than 64 bytes or
-  a character other than a letter, a digit, `.`, `-`, `_` and `/`.
+  key only when it is quotable, and a key path writes
+  `<a key that is not a name>` for a key that is not.
   `ManifestProblem::UnknownKey`'s
-  `key` is an `Option<String>`, `None` for a key that is not a plain
-  name. `multiverse::ignored_tables` returns the top-level tables that mxv
+  `key` is an `Option<String>`, `None` for a key that is not quotable.
+  `multiverse::ignored_tables` returns the top-level tables that mxv
   ignores although their names are close to one of mxv's own.
+- A manifest error, a warning, a recovery hint and a failure's fields
+  quote a name or a value of `mxv.toml` only when it is quotable: 1 to 32
+  bytes that are all lowercase letters, digits, `-`, `_` and `.`, or all
+  uppercase letters, digits and `_`. A path is quoted only when each of
+  its names is. Any other name or value is written `(not quoted)`, and
+  the error's file and line say where it is. This covers the names of
+  processes, containers, tasks, secrets, ports, routes, volumes, container
+  ports, environment variables and deployed consumers and variables, the
+  values of `image`, `depends_on`, `listen`, port references, `cwd`, a
+  task's `dir`, volume mounts, `owner`, readiness ports, permission write
+  paths and the `disposable` and `clone_on_new` globs, the starmap file
+  in the message, the hint and the `file` field, and the unit of
+  `mxv::manifest::unit_name` in the message, the hint and the `unit`
+  field. It also covers the names and kinds of `[service.*]` tables, their
+  bucket, key, table, index, attribute and queue names, and the services
+  that a process or a task needs. A container image that phase cannot
+  run, such as one with a user name and a password, is refused by the
+  manifest check.
+  `multiverse::quoted`, `quoted_path` and `is_quotable` apply the rule.
+- A `[deployed.<folder>]` table's folder holds 1 to 100 letters, digits,
+  `.`, `-` and `_`, and is not `.` or `..`. Any other folder, such as one
+  with a `:` or an `@`, is refused on its line without being printed, and
+  a message names a folder that is not quotable as `a [deployed.*] table`.
 - `KeychainPlace::Scratch` and `Runs::with_keychain` are hidden from the
   multiverse documentation and outside the semver promise, because only
   tests may name them. A build of mxv's tests without debug assertions,

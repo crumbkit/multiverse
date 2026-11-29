@@ -118,7 +118,7 @@ use self::not_parsed::Stage;
 use crate::braces::{self, Piece};
 use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
-use crate::name::{WorkspaceName, is_plain_key, is_unit_name};
+use crate::name::{WorkspaceName, is_quotable, is_unit_name, quoted, quoted_path};
 use crate::needs::{Declared, Holder};
 use crate::redacted::Redacted;
 use crate::service::{Backend, PROVISION_APP, RESERVED_PREFIX, Service};
@@ -661,10 +661,10 @@ pub struct ManifestError {
 pub enum ManifestProblem {
     /// The manifest holds a key that the schema does not declare.
     UnknownKey {
-        /// The key, when it is a plain name: 1 to 64 lowercase letters,
-        /// digits, '-' and '_'. Any other key is `None`, because a key of
-        /// the file can be a secret, such as a 1Password reference written
-        /// where a name belongs, and a consumer quotes what it holds.
+        /// The key, when [`crate::is_quotable`] holds for it. Any other
+        /// key is `None`, because a key of the file can be a secret, such
+        /// as a 1Password reference or a token written where a name
+        /// belongs, and a consumer quotes what it holds.
         key: Option<String>,
     },
     /// The manifest states a version that a later version of mxv reads.
@@ -776,7 +776,8 @@ impl fmt::Display for ManifestError {
             ManifestProblem::UnknownKey { key } => match key {
                 Some(key) => write!(
                     formatter,
-                    "{place}: the manifest has the unknown key `{key}`"
+                    "{place}: the manifest has the unknown key {key_q}",
+                    key_q = quoted(key)
                 ),
                 None => write!(formatter, "{place}: the manifest has an unknown key"),
             },
@@ -786,7 +787,8 @@ impl fmt::Display for ManifestError {
             ),
             ManifestProblem::Reserved { section } => write!(
                 formatter,
-                "{place}: the section `{section}` is reserved for a later version of mxv"
+                "{place}: the section {section_q} is reserved for a later version of mxv",
+                section_q = quoted(section)
             ),
             ManifestProblem::Invalid { message }
             | ManifestProblem::Unrunnable { message }
@@ -795,15 +797,17 @@ impl fmt::Display for ManifestError {
             }
             ManifestProblem::UnitName { name } => write!(
                 formatter,
-                "{place}: `{name}` is not a name mxv can run, which holds 1 to 64 lowercase letters, digits, '-' and '_' and starts with a letter or a digit"
+                "{place}: {name_q} is not a name mxv can run, which holds 1 to 64 lowercase letters, digits, '-' and '_' and starts with a letter or a digit",
+                name_q = quoted(name)
             ),
             ManifestProblem::Unreadable { message } => {
                 write!(formatter, "cannot read {place}: {message}")
             }
             ManifestProblem::NameClash { name, other } => write!(
                 formatter,
-                "{place}: the workspace's merged manifest has two units or two ports named `{name}`, one from this file and one from {}",
-                other.display()
+                "{place}: the workspace's merged manifest has two units or two ports named {name_q}, one from this file and one from {}",
+                other.display(),
+                name_q = quoted(name)
             ),
             ManifestProblem::StarmapFile { unit, file, found } => {
                 let what = match found {
@@ -818,8 +822,9 @@ impl fmt::Display for ManifestError {
                 };
                 write!(
                     formatter,
-                    "{place}: the starmap file {} of `{unit}` {what}",
-                    file.display()
+                    "{place}: the starmap file {} of {unit_q} {what}",
+                    quoted_path(file),
+                    unit_q = quoted(unit)
                 )
             }
         }
@@ -1053,7 +1058,7 @@ impl Errors<'_> {
         let span = error.span();
         let problem = match (stage, unknown_field(message)) {
             (Stage::Schema, Some(key)) => ManifestProblem::UnknownKey {
-                key: is_plain_key(&key).then_some(key),
+                key: is_quotable(&key).then_some(key),
             },
             _ => ManifestProblem::Invalid {
                 message: not_parsed::sentence(self.text, stage, message, span.as_ref()),
@@ -1158,7 +1163,7 @@ fn check_top_level(errors: &Errors<'_>, text: &str) -> Result<Vec<String>, Manif
             return Err(errors.at(
                 Some(&key.span()),
                 ManifestProblem::UnknownKey {
-                    key: is_plain_key(name).then(|| name.to_owned()),
+                    key: is_quotable(name).then(|| name.to_owned()),
                 },
             ));
         }
@@ -1236,7 +1241,9 @@ fn unknown_field(message: &str) -> Option<String> {
 /// names.
 pub(crate) fn reserved_message(name: &str, prefix: &str) -> String {
     format!(
-        "`{name}` starts with `{prefix}`, which mxv keeps for the apps and ports of the services' backends"
+        "{name_q} starts with {prefix_q}, which mxv keeps for the apps and ports of the services' backends",
+        name_q = quoted(name),
+        prefix_q = quoted(prefix)
     )
 }
 
@@ -1288,7 +1295,10 @@ fn check_cycle(
     Err(errors.at(
         span.as_ref(),
         ManifestProblem::Invalid {
-            message: format!("`{name}` depends on itself through a dependency cycle"),
+            message: format!(
+                "{name_q} depends on itself through a dependency cycle",
+                name_q = quoted(&name)
+            ),
         },
     ))
 }
@@ -1631,9 +1641,10 @@ impl Manifest {
                     line: None,
                     problem: ManifestProblem::Invalid {
                         message: format!(
-                            "the cwd `{}` of `{name}` leaves the repository through a symbolic link to {}",
-                            process.cwd.display(),
-                            resolved.display()
+                            "the cwd {} of {name_q} leaves the repository through a symbolic link to {}",
+                            quoted_path(&process.cwd),
+                            resolved.display(),
+                            name_q = quoted(name)
                         ),
                     },
                 });
@@ -1648,9 +1659,10 @@ impl Manifest {
                     line: None,
                     problem: ManifestProblem::Invalid {
                         message: format!(
-                            "the dir `{}` of the task `{name}` leaves the repository through a symbolic link to {}",
-                            task.dir.display(),
-                            resolved.display()
+                            "the dir {} of the task {name_q} leaves the repository through a symbolic link to {}",
+                            quoted_path(&task.dir),
+                            resolved.display(),
+                            name_q = quoted(name.as_str())
                         ),
                     },
                 });
@@ -1722,8 +1734,8 @@ impl Manifest {
             return Err(errors.invalid(
                 &name.span(),
                 format!(
-                    "`{}` is both a process and a container, and they share one set of names",
-                    name.get_ref()
+                    "{} is both a process and a container, and they share one set of names",
+                    quoted(name.get_ref())
                 ),
             ));
         }
@@ -1760,8 +1772,8 @@ impl Manifest {
                     return Err(errors.invalid(
                         &listen.span(),
                         format!(
-                            "the processes `{other}` and `{}` both listen on the port `{port}`, which has at most one listener",
-                            name.get_ref()
+                            "the processes {other_q} and {} both listen on the port {port_q}, which has at most one listener",
+                            quoted(name.get_ref()), other_q = quoted(other), port_q = quoted(port)
                         ),
                     ));
                 }
@@ -1817,8 +1829,8 @@ impl Manifest {
                             errors.invalid(
                                 &glob.span(),
                                 format!(
-                                    "the {key} glob {:?} is refused: {reason}{elsewhere}",
-                                    glob.get_ref()
+                                    "the {key} glob {} is refused: {reason}{elsewhere}",
+                                    quoted_path(Path::new(glob.get_ref()))
                                 ),
                             )
                         })
@@ -2171,15 +2183,15 @@ fn check_ports(errors: &Errors<'_>, raw: &[Spanned<String>]) -> Result<Vec<Strin
             return Err(errors.invalid(
                 &port.span(),
                 format!(
-                    "`{}` is not a port name, which holds 1 to 64 letters, digits, '-' and '_'",
-                    port.get_ref()
+                    "{} is not a port name, which holds 1 to 64 letters, digits, '-' and '_'",
+                    quoted(port.get_ref())
                 ),
             ));
         }
         if ports.contains(port.get_ref()) {
             return Err(errors.invalid(
                 &port.span(),
-                format!("the port `{}` is declared twice", port.get_ref()),
+                format!("the port {} is declared twice", quoted(port.get_ref())),
             ));
         }
         ports.push(port.get_ref().clone());
@@ -2201,13 +2213,19 @@ fn check_routes(
         if !ports.contains(name) && !joined.ports.contains(name) {
             return Err(errors.invalid(
                 &route.span(),
-                format!("the route `{name}` is not a name in `ports`"),
+                format!(
+                    "the route {name_q} is not a name in `ports`",
+                    name_q = quoted(name)
+                ),
             ));
         }
         if routes.contains(name) {
             return Err(errors.invalid(
                 &route.span(),
-                format!("the route `{name}` is declared twice"),
+                format!(
+                    "the route {name_q} is declared twice",
+                    name_q = quoted(name)
+                ),
             ));
         }
         routes.push(name.clone());
@@ -2277,9 +2295,9 @@ fn check_containers(
                 return Err(errors.invalid(
                         &key.span(),
                         format!(
-                            "`{other}` and `{}` both listen on the port `{}`, which has at most one listener",
-                            name.get_ref(),
-                            published.port
+                            "{other_q} and {} both listen on the port {}, which has at most one listener",
+                            quoted(name.get_ref()),
+                            quoted(&published.port), other_q = quoted(other)
                         ),
                     ));
             }
@@ -2318,7 +2336,8 @@ fn check_hosts(
         return Err(errors.invalid(
             &first.span(),
             format!(
-                "the {kind} `{name}` lists `hosts` but listens on no port that `routes` names, so no route can serve them"
+                "the {kind} {name_q} lists `hosts` but listens on no port that `routes` names, so no route can serve them",
+            name_q = quoted(name)
             ),
         ));
     }
@@ -2326,7 +2345,8 @@ fn check_hosts(
         return Err(errors.invalid(
             &first.span(),
             format!(
-                "the {kind} `{name}` lists `hosts` but publishes more than one port that `routes` names, so mxv cannot tell which route serves them"
+                "the {kind} {name_q} lists `hosts` but publishes more than one port that `routes` names, so mxv cannot tell which route serves them",
+            name_q = quoted(name)
             ),
         ));
     }
@@ -2336,13 +2356,20 @@ fn check_hosts(
         if let Some(reason) = host_problem(text, &errors.names.domain) {
             return Err(errors.invalid(
                 &host.span(),
-                format!("the host `{text}` of the {kind} `{name}` {reason}"),
+                format!(
+                    "the host {text_q} of the {kind} {name_q} {reason}",
+                    text_q = quoted(text),
+                    name_q = quoted(name)
+                ),
             ));
         }
         if !seen.insert(text.clone()) {
             return Err(errors.invalid(
                 &host.span(),
-                format!("the host `{text}` is listed twice in this manifest"),
+                format!(
+                    "the host {text_q} is listed twice in this manifest",
+                    text_q = quoted(text)
+                ),
             ));
         }
         hosts.push(text.clone());
@@ -2357,7 +2384,8 @@ fn host_problem(host: &str, own_domain: &str) -> Option<String> {
     }
     if host == "localhost" || host == own_domain || host.ends_with(&format!(".{own_domain}")) {
         return Some(format!(
-            "is `localhost` or below `{own_domain}`, which mxv serves itself"
+            "is `localhost` or below {own_domain_q}, which mxv serves itself",
+            own_domain_q = quoted(own_domain)
         ));
     }
     let label = |label: &str| {
@@ -2399,13 +2427,17 @@ pub(crate) fn check_labels(routes: &[String]) -> Result<(), String> {
         let label = host_label(route);
         if label.len() > MOST_LABEL_BYTES {
             return Err(format!(
-                "the route `{route}` makes a host label of {} bytes, and a label holds at most {MOST_LABEL_BYTES}",
-                label.len()
+                "the route {route_q} makes a host label of {} bytes, and a label holds at most {MOST_LABEL_BYTES}",
+                label.len(),
+                route_q = quoted(route)
             ));
         }
         if let Some(other) = seen.insert(label.clone(), route) {
             return Err(format!(
-                "the routes `{other}` and `{route}` both make the host label `{label}`"
+                "the routes {other_q} and {route_q} both make the host label {label_q}",
+                other_q = quoted(other),
+                route_q = quoted(route),
+                label_q = quoted(&label)
             ));
         }
     }
@@ -2426,14 +2458,18 @@ fn check_task(
         errors.invalid(
             &name.span(),
             format!(
-                "`{task}` is not a task name, which holds 1 to 64 letters, digits, '-' and '_'"
+                "{task_q} is not a task name, which holds 1 to 64 letters, digits, '-' and '_'",
+                task_q = quoted(task)
             ),
         )
     })?;
     let argv = Command::new(raw.argv.get_ref().clone()).ok_or_else(|| {
         errors.invalid(
             &raw.argv.span(),
-            format!("the task `{task}` has an empty argv, which needs at least the program"),
+            format!(
+                "the task {task_q} has an empty argv, which needs at least the program",
+                task_q = quoted(task)
+            ),
         )
     })?;
     let dir = match &raw.dir {
@@ -2443,8 +2479,8 @@ fn check_task(
                 return Err(errors.invalid(
                     &dir.span(),
                     format!(
-                        "the dir `{}` of the task `{task}` is not a relative path inside the repository",
-                        dir.get_ref()
+                        "the dir {} of the task {task_q} is not a relative path inside the repository",
+                        quoted_path(Path::new(dir.get_ref())), task_q = quoted(task)
                     ),
                 ));
             }
@@ -2490,20 +2526,24 @@ fn check_secret(
         return Err(errors.invalid(
             &name.span(),
             format!(
-                "`{secret}` is not a secret name, which holds 1 to 64 letters, digits, '-' and '_'"
+                "{secret_q} is not a secret name, which holds 1 to 64 letters, digits, '-' and '_'",
+                secret_q = quoted(secret)
             ),
         ));
     }
     let check = Command::new(raw.check.get_ref().clone()).ok_or_else(|| {
         errors.invalid(
             &raw.check.span(),
-            format!("the secret `{secret}` has an empty check, which needs at least the program"),
+            format!(
+                "the secret {secret_q} has an empty check, which needs at least the program",
+                secret_q = quoted(secret)
+            ),
         )
     })?;
     if raw.sign_in.get_ref().trim().is_empty() {
         return Err(errors.invalid(
             &raw.sign_in.span(),
-            format!("the secret `{secret}` has an empty sign_in, which needs the command line to sign in"),
+            format!("the secret {secret_q} has an empty sign_in, which needs the command line to sign in", secret_q = quoted(secret)),
         ));
     }
     // mxv never prints a sign_in: its messages name the `[secrets.*]` table,
@@ -2513,7 +2553,10 @@ fn check_secret(
     if raw.sign_in.get_ref().chars().any(char::is_control) {
         return Err(errors.invalid(
             &raw.sign_in.span(),
-            format!("the sign_in of the secret `{secret}` holds a control character"),
+            format!(
+                "the sign_in of the secret {secret_q} holds a control character",
+                secret_q = quoted(secret)
+            ),
         ));
     }
     Ok(Secret {
@@ -2548,13 +2591,16 @@ fn check_process(
     if !is_unit_name(process) {
         return Err(errors.invalid(
             &name.span(),
-            format!("`{process}` is not a process name, which holds 1 to 64 letters, digits, '-' and '_'"),
+            format!("{process_q} is not a process name, which holds 1 to 64 letters, digits, '-' and '_'", process_q = quoted(process)),
         ));
     }
     if raw.argv.get_ref().is_empty() {
         return Err(errors.invalid(
             &raw.argv.span(),
-            format!("the process `{process}` has an empty argv, which needs at least the program"),
+            format!(
+                "the process {process_q} has an empty argv, which needs at least the program",
+                process_q = quoted(process)
+            ),
         ));
     }
     let build = raw
@@ -2565,7 +2611,8 @@ fn check_process(
                 errors.invalid(
                     &build.span(),
                     format!(
-                        "the process `{process}` has an empty build, which needs at least the program"
+                        "the process {process_q} has an empty build, which needs at least the program",
+                    process_q = quoted(process)
                     ),
                 )
             })
@@ -2578,8 +2625,9 @@ fn check_process(
                 return Err(errors.invalid(
                     &cwd.span(),
                     format!(
-                        "the cwd `{}` of `{process}` is not a relative path inside the repository",
-                        cwd.get_ref()
+                        "the cwd {} of {process_q} is not a relative path inside the repository",
+                        quoted_path(Path::new(cwd.get_ref())),
+                        process_q = quoted(process)
                     ),
                 ));
             }
@@ -2599,8 +2647,9 @@ fn check_process(
             Err(errors.invalid(
                 &port.span(),
                 format!(
-                    "the process `{process}` names the port `{}`, which `ports` does not declare",
-                    port.get_ref()
+                    "the process {process_q} names the port {}, which `ports` does not declare",
+                    quoted(port.get_ref()),
+                    process_q = quoted(process)
                 ),
             ))
         }
@@ -2618,8 +2667,9 @@ fn check_process(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process `{process}` sets {} both in `env` and in `ports`",
-                    variable.get_ref()
+                    "the process {process_q} sets {} both in `env` and in `ports`",
+                    quoted(variable.get_ref()),
+                    process_q = quoted(process)
                 ),
             ));
         }
@@ -2634,7 +2684,8 @@ fn check_process(
                 return Err(errors.invalid(
                     &listen.span(),
                     format!(
-                        "the process `{process}` listens on `{port}`, which it does not receive; add a variable for it to `ports`, or name it in an `env` value as `{{port.{port}}}`"
+                        "the process {process_q} listens on {port_q}, which it does not receive; add a variable for it to `ports`, or name it in an `env` value as `{{port.{port}}}`",
+                    process_q = quoted(process), port_q = quoted(&port)
                     ),
                 ));
             }
@@ -2709,8 +2760,9 @@ fn check_starmap(
             return Err(errors.invalid(
                 &raw.span(),
                 format!(
-                    "the starmap file {:?} of `{process}` {reason}; a starmap file is {rule}",
-                    raw.get_ref()
+                    "the starmap file {} of {process_q} {reason}; a starmap file is {rule}",
+                    quoted_path(Path::new(raw.get_ref())),
+                    process_q = quoted(process)
                 ),
             ));
         }
@@ -2845,8 +2897,9 @@ fn check_permissions(
             return Err(errors.invalid(
                 &path.span(),
                 format!(
-                    "the write path {:?} of `{process}` {reason}; a write path is `$STATE` or {rule}",
-                    path.get_ref()
+                    "the write path {} of {process_q} {reason}; a write path is `$STATE` or {rule}",
+                    quoted_path(Path::new(path.get_ref())),
+                    process_q = quoted(process)
                 ),
             ));
         }
@@ -2858,7 +2911,8 @@ fn check_permissions(
             return Err(errors.invalid(
                 &port.span(),
                 format!(
-                    "the permissions of `{process}` let it listen on `{name}`, which `ports` does not declare"
+                    "the permissions of {process_q} let it listen on {name_q}, which `ports` does not declare",
+                process_q = quoted(process), name_q = quoted(name)
                 ),
             ));
         }
@@ -2866,7 +2920,8 @@ fn check_permissions(
             return Err(errors.invalid(
                 &port.span(),
                 format!(
-                    "the permissions of `{process}` let it listen on `{name}`, which it neither listens on nor receives; add a variable for it to `ports`"
+                    "the permissions of {process_q} let it listen on {name_q}, which it neither listens on nor receives; add a variable for it to `ports`",
+                process_q = quoted(process), name_q = quoted(name)
                 ),
             ));
         }
@@ -2878,7 +2933,8 @@ fn check_permissions(
         return Err(errors.invalid(
             &raw.span(),
             format!(
-                "the process `{process}` listens on `{listen}`, which its permissions do not let it listen on; add `listen = [\"{listen}\"]` to its permissions"
+                "the process {process_q} listens on {listen_q}, which its permissions do not let it listen on; add `listen = [\"{listen}\"]` to its permissions",
+            process_q = quoted(process), listen_q = quoted(listen)
             ),
         ));
     }
@@ -2888,7 +2944,8 @@ fn check_permissions(
             return Err(errors.invalid(
                 &unit.span(),
                 format!(
-                    "the permissions of `{process}` let it connect to `{name}`, which the manifest does not declare as a unit; a sandboxed process cannot reach an external host until phase's allowlist proxy is built"
+                    "the permissions of {process_q} let it connect to {name_q}, which the manifest does not declare as a unit; a sandboxed process cannot reach an external host until phase's allowlist proxy is built",
+                process_q = quoted(process), name_q = quoted(name)
                 ),
             ));
         }
@@ -2896,7 +2953,8 @@ fn check_permissions(
             return Err(errors.invalid(
                 &unit.span(),
                 format!(
-                    "the permissions of `{process}` let it connect to `{name}`, which it does not depend on; add `{name}` to its `depends_on`, because a sandboxed process may connect only to units it depends on"
+                    "the permissions of {process_q} let it connect to {name_q}, which it does not depend on; add {name_q} to its `depends_on`, because a sandboxed process may connect only to units it depends on",
+                process_q = quoted(process), name_q = quoted(name)
                 ),
             ));
         }
@@ -2932,9 +2990,9 @@ fn check_listen_grants(
                 return Err(errors.invalid(
                     &port.span(),
                     format!(
-                        "the permissions of `{}` let it listen on `{}`, which `{other}` listens on or publishes; a process may listen only on its own ports",
-                        name.get_ref(),
-                        port.get_ref()
+                        "the permissions of {} let it listen on {}, which {other_q} listens on or publishes; a process may listen only on its own ports",
+                        quoted(name.get_ref()),
+                        quoted(port.get_ref()), other_q = quoted(other)
                     ),
                 ));
             }
@@ -3003,7 +3061,8 @@ fn write_problem(path: &str, checkouts: &[String]) -> Option<String> {
     let Some(top) = in_checkout.first() else {
         return Some(match checkout {
             Some(folder) => format!(
-                "names the whole checkout `{folder}`, whose `.git` a sandboxed process may only read"
+                "names the whole checkout {folder_q}, whose `.git` a sandboxed process may only read",
+                folder_q = quoted(folder)
             ),
             None => "names the whole checkout, whose `.git` a sandboxed process may only read"
                 .to_owned(),
@@ -3032,8 +3091,8 @@ fn check_env(
             errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of `{}` in `{process}` has a brace that is not part of a port placeholder such as `{{port.api}}`; write `{{{{` or `}}}}` for a literal brace",
-                    variable.get_ref()
+                    "the value of {} in {process_q} has a brace that is not part of a port placeholder such as `{{port.api}}`; write `{{{{` or `}}}}` for a literal brace",
+                    quoted(variable.get_ref()), process_q = quoted(process)
                 ),
             )
         })?;
@@ -3044,8 +3103,8 @@ fn check_env(
             return Err(errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of `{}` in `{process}` names the port `{port}`, which `ports` does not declare",
-                    variable.get_ref()
+                    "the value of {} in {process_q} names the port {port_q}, which `ports` does not declare",
+                    quoted(variable.get_ref()), process_q = quoted(process), port_q = quoted(port)
                 ),
             ));
         }
@@ -3074,7 +3133,8 @@ fn check_ready(
                     return Err(errors.invalid(
                         &spanned.span(),
                         format!(
-                            "the `ready` table of `{process}` sets both `port` and `log`, and a readiness check waits for one of them"
+                            "the `ready` table of {process_q} sets both `port` and `log`, and a readiness check waits for one of them",
+                        process_q = quoted(process)
                         ),
                     ));
                 }
@@ -3082,10 +3142,11 @@ fn check_ready(
                     let pattern = LogPattern::new(log.get_ref()).map_err(|bad| {
                         let message = match &bad {
                             BadLogPattern::Empty => {
-                                format!("the `log` pattern of `{process}` is empty")
+                                format!("the `log` pattern of {process_q} is empty", process_q = quoted(process))
                             }
                             BadLogPattern::Invalid(problem) => format!(
-                                "the `log` pattern of `{process}` is not a regular expression: {problem}"
+                                "the `log` pattern of {process_q} is not a regular expression: {problem}",
+                            process_q = quoted(process)
                             ),
                         };
                         errors.invalid(&log.span(), message)
@@ -3098,7 +3159,8 @@ fn check_ready(
                         return Err(errors.invalid(
                             &port.span(),
                             format!(
-                                "the readiness port `{port_name}` of `{process}` is neither its listen port nor a port it receives"
+                                "the readiness port {port_name_q} of {process_q} is neither its listen port nor a port it receives",
+                            port_name_q = quoted(&port_name), process_q = quoted(process)
                             ),
                         ));
                     }
@@ -3108,7 +3170,8 @@ fn check_ready(
                     errors.invalid(
                         &raw.argv.span(),
                         format!(
-                            "the `ready` table of `{process}` names no port or log pattern, and the process has no `listen` port to default to"
+                            "the `ready` table of {process_q} names no port or log pattern, and the process has no `listen` port to default to",
+                        process_q = quoted(process)
                         ),
                     )
                 })?),
@@ -3134,8 +3197,9 @@ fn check_variable(
         Err(errors.invalid(
             &variable.span(),
             format!(
-                "`{}` of `{process}` is not an environment variable name",
-                variable.get_ref()
+                "{} of {process_q} is not an environment variable name",
+                quoted(variable.get_ref()),
+                process_q = quoted(process)
             ),
         ))
     }
@@ -3153,7 +3217,10 @@ fn ready_timeout(
         }
         Some(seconds) => Err(errors.invalid(
             &seconds.span(),
-            format!("timeout_seconds of `{unit}` is not between 1 and {MOST_READY_SECONDS}"),
+            format!(
+                "timeout_seconds of {unit_q} is not between 1 and {MOST_READY_SECONDS}",
+                unit_q = quoted(unit)
+            ),
         )),
         None => Ok(DEFAULT_READY_TIMEOUT),
     }
@@ -3173,8 +3240,9 @@ fn check_dependencies(
             return Err(errors.invalid(
                 &dependency.span(),
                 format!(
-                    "`{unit}` depends on `{}`, which the manifest does not declare",
-                    dependency.get_ref()
+                    "{unit_q} depends on {}, which the manifest does not declare",
+                    quoted(dependency.get_ref()),
+                    unit_q = quoted(unit)
                 ),
             ));
         }
@@ -3224,7 +3292,8 @@ fn container_owner(
         return Err(errors.invalid(
             &owner.span(),
             format!(
-                "the container `{container}` sets `owner` and mounts no volume, and `owner` sets only the owner of a container's volumes"
+                "the container {container_q} sets `owner` and mounts no volume, and `owner` sets only the owner of a container's volumes",
+            container_q = quoted(container)
             ),
         ));
     }
@@ -3232,12 +3301,46 @@ fn container_owner(
         return Err(errors.invalid(
             &owner.span(),
             format!(
-                "the owner `{}` of `{container}` is not `keep` or a numeric uid or uid:gid such as 999:999, whose ids are below 4294967295",
-                owner.get_ref()
+                "the owner {} of {container_q} is not `keep` or a numeric uid or uid:gid such as 999:999, whose ids are below 4294967295",
+                quoted(owner.get_ref()), container_q = quoted(container)
             ),
         ));
     }
     Ok(Some(owner.get_ref().clone()))
+}
+
+/// Checks the image `raw` of the container `container`: an image reference
+/// that is pinned and that phase can run. Returns the image.
+fn check_image(
+    errors: &Errors<'_>,
+    container: &str,
+    raw: &Spanned<String>,
+) -> Result<String, ManifestError> {
+    let image = raw.get_ref();
+    if !is_image(image) {
+        return Err(errors.invalid(
+            &raw.span(),
+            format!(
+                "the image {image_q} of {container_q} is not an image reference",
+                image_q = quoted(image),
+                container_q = quoted(container)
+            ),
+        ));
+    }
+    // phase refuses some images that pass both checks, such as one with a
+    // user name and a password before an '@'. Its refusal quotes the
+    // image, so the manifest refuses such an image itself, in words that
+    // quote it only when it is quotable.
+    if !is_pinned(image) || phase::ImageReference::try_from(image.clone()).is_err() {
+        return Err(errors.invalid(
+            &raw.span(),
+            format!(
+                "the image {image_q} of {container_q} is not pinned; pin it with a tag other than `latest`, or with a digest",
+            image_q = quoted(image), container_q = quoted(container)
+            ),
+        ));
+    }
+    Ok(image.clone())
 }
 
 /// Checks one raw container against the declared `ports` and the `names`
@@ -3253,24 +3356,10 @@ fn check_container(
     if !is_unit_name(container) {
         return Err(errors.invalid(
             &name.span(),
-            format!("`{container}` is not a container name, which holds 1 to 64 letters, digits, '-' and '_'"),
+            format!("{container_q} is not a container name, which holds 1 to 64 letters, digits, '-' and '_'", container_q = quoted(container)),
         ));
     }
-    let image = raw.image.get_ref();
-    if !is_image(image) {
-        return Err(errors.invalid(
-            &raw.image.span(),
-            format!("the image `{image}` of `{container}` is not an image reference"),
-        ));
-    }
-    if !is_pinned(image) {
-        return Err(errors.invalid(
-            &raw.image.span(),
-            format!(
-                "the image `{image}` of `{container}` is not pinned; pin it with a tag other than `latest`, or with a digest"
-            ),
-        ));
-    }
+    let image = check_image(errors, container, &raw.image)?;
     let mut env = BTreeMap::new();
     for (variable, value) in &raw.env {
         check_variable(errors, container, variable)?;
@@ -3287,8 +3376,8 @@ fn check_container(
                 errors.invalid(
                     &key.span(),
                     format!(
-                        "`{}` of `{container}` is not a container port, which is a number from 1 to 65535",
-                        key.get_ref()
+                        "{} of {container_q} is not a container port, which is a number from 1 to 65535",
+                        quoted(key.get_ref()), container_q = quoted(container)
                     ),
                 )
             })?;
@@ -3296,8 +3385,8 @@ fn check_container(
             return Err(errors.invalid(
                 &port.span(),
                 format!(
-                    "the container `{container}` publishes the port `{}`, which `ports` does not declare",
-                    port.get_ref()
+                    "the container {container_q} publishes the port {}, which `ports` does not declare",
+                    quoted(port.get_ref()), container_q = quoted(container)
                 ),
             ));
         }
@@ -3313,8 +3402,8 @@ fn check_container(
             return Err(errors.invalid(
                 &volume.span(),
                 format!(
-                    "`{}` of `{container}` is not a volume name, which holds 1 to 64 letters, digits, '-' and '_'",
-                    volume.get_ref()
+                    "{} of {container_q} is not a volume name, which holds 1 to 64 letters, digits, '-' and '_'",
+                    quoted(volume.get_ref()), container_q = quoted(container)
                 ),
             ));
         }
@@ -3323,8 +3412,8 @@ fn check_container(
             return Err(errors.invalid(
                 &path.span(),
                 format!(
-                    "the volume `{}` of `{container}` mounts at `{mount}`, which is not an absolute path without ':' or ','",
-                    volume.get_ref()
+                    "the volume {} of {container_q} mounts at {mount_q}, which is not an absolute path without ':' or ','",
+                    quoted(volume.get_ref()), container_q = quoted(container), mount_q = quoted_path(Path::new(mount))
                 ),
             ));
         }
@@ -3342,7 +3431,8 @@ fn check_container(
                 return Err(errors.invalid(
                     &log.span(),
                     format!(
-                        "the `ready` table of `{container}` sets `log`, and a container's readiness check waits only for a port"
+                        "the `ready` table of {container_q} sets `log`, and a container's readiness check waits only for a port",
+                    container_q = quoted(container)
                     ),
                 ));
             }
@@ -3352,8 +3442,8 @@ fn check_container(
                         return Err(errors.invalid(
                             &port.span(),
                             format!(
-                                "the readiness port `{}` of `{container}` is not a port it publishes",
-                                port.get_ref()
+                                "the readiness port {} of {container_q} is not a port it publishes",
+                                quoted(port.get_ref()), container_q = quoted(container)
                             ),
                         ));
                     }
@@ -3363,7 +3453,8 @@ fn check_container(
                     errors.invalid(
                         &raw.image.span(),
                         format!(
-                            "the `ready` table of `{container}` names no port, and the container does not publish exactly one port to default to"
+                            "the `ready` table of {container_q} names no port, and the container does not publish exactly one port to default to",
+                        container_q = quoted(container)
                         ),
                     )
                 })?,
@@ -3382,7 +3473,8 @@ fn check_container(
         return Err(errors.invalid(
             &permissions.span(),
             format!(
-                "the container `{container}` has permissions, which only a host process takes, because phase's sandbox holds host processes and Docker runs a container"
+                "the container {container_q} has permissions, which only a host process takes, because phase's sandbox holds host processes and Docker runs a container",
+            container_q = quoted(container)
             ),
         ));
     }
