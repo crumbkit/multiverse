@@ -5,10 +5,12 @@
 //!
 //! The tests read no real store. A fake `op` program, first on `PATH`,
 //! answers each 1Password read with a fake value or fails, and logs each
-//! run, so a test can tell that mxv never ran it. No test declares a
-//! generated variable, which would write to the login Keychain. One test
-//! declares a secret without a bind, which mxv only reads from the
-//! Keychain, under the service of a new workspace that holds no item.
+//! run, so a test can tell that mxv never ran it. Every run sets
+//! `MXV_TEST_KEYCHAIN`, so the debug build of mxv keeps the saved secrets
+//! in `state/mxv/test-keychain` under the test's temporary directory and
+//! never reads or deletes an item of the login Keychain. One test declares
+//! a secret without a bind, which mxv reads from that directory, and saves
+//! a fake value there to show that mxv reads it from there.
 
 #![cfg(test)]
 #![expect(
@@ -429,12 +431,13 @@ fn a_store_that_cannot_read_a_granted_secret_fails_its_unit_with_the_sign_in_of_
         !document.to_string().contains("op signin"),
         "mxv quoted the sign_in command: {document}"
     );
+    let recovery = failure["recovery"].to_string();
+    assert!(recovery.contains("`[secrets.client_secret]`"), "{document}");
     assert!(
-        failure["recovery"]
-            .to_string()
-            .contains("`[secrets.client_secret]`"),
+        recovery.contains("the way you normally do, or ask the repository's owner how"),
         "{document}"
     );
+    assert!(!recovery.contains("sign_in"), "{document}");
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
     assert!(setup.op_log().exists(), "mxv did not run op");
 }
@@ -469,7 +472,8 @@ fn a_repeat_up_reads_no_secret_of_a_unit_that_runs_and_reports_it_running() {
 }
 
 /// A dispatcher's starmap file whose one variable is a required secret
-/// without a bind, which only the login Keychain can hold.
+/// without a bind, which only the Keychain can hold: in these tests, the
+/// directory that stands in for it.
 const SAVED_SPEC: &str = r#"[variables.API_TOKEN]
 purpose = "The token that the dispatcher calls its partner with."
 type = "string"
@@ -480,8 +484,8 @@ source = "secret"
 
 #[test]
 fn a_saved_secret_that_the_keychain_lacks_names_the_security_command_that_saves_it() {
-    // The workspace's stable id is new, so the Keychain holds no item of
-    // its service, and the test only reads.
+    // The workspace's stable id is new, so the directory that stands in
+    // for the Keychain holds no item of its service.
     let setup = Setup::with_spec(true, SAVED_SPEC);
 
     let (exit, document) = setup.json(&["up", "-w", "triage"]);
@@ -507,6 +511,29 @@ fn a_saved_secret_that_the_keychain_lacks_names_the_security_command_that_saves_
     );
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
     assert!(!setup.op_log().exists(), "mxv ran op for a saved secret");
+
+    // A value saved in the directory that stands in for the Keychain is
+    // the one that mxv reads, so no run read the login Keychain.
+    let saved = setup
+        .root()
+        .join("state/mxv/test-keychain")
+        .join(service)
+        .join("dispatcher/API_TOKEN");
+    fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    fs::write(&saved, "acme-saved-token").unwrap();
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        row(&document, "dispatcher")["state"],
+        "running",
+        "{document}"
+    );
+    assert!(
+        !document.to_string().contains("acme-saved-token"),
+        "{document}"
+    );
 }
 
 /// The dispatcher's starmap file: a required client secret with no bind

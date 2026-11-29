@@ -721,6 +721,7 @@ const LIVE_ENV: &[(&str, &str)] = &[
     ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
     ("GIT_COMMITTER_NAME", "Test"),
     ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+    ("MXV_TEST_KEYCHAIN", "1"),
 ];
 
 /// Real workspaces of the clone `app` in a temporary directory, which

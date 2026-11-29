@@ -24,7 +24,7 @@ use crate::host::Host;
 use crate::manifest::{Manifest, Process};
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
-use crate::phase_plan::secrets::{SecretFailure, SecretStores};
+use crate::phase_plan::secrets::{KeychainPlace, SecretFailure, SecretStores};
 use crate::ports::{self, DEFAULT_PORT_RANGE};
 use crate::record::Workspace;
 use crate::store::{self, LOCK_WAIT, Lock, Store};
@@ -575,6 +575,9 @@ pub struct Runs {
     proxy_urls: Option<(PathBuf, std::net::SocketAddr)>,
     /// The stores that [`Runs::up`] reads the units' secrets from.
     stores: SecretStores,
+    /// The Keychain that keeps the workspaces' generated values and saved
+    /// secrets, which [`Runs::with_keychain`] names.
+    keychain: KeychainPlace,
     /// The directory of the bare mirrors that the checkouts' clones borrow
     /// from, below which a mirror's path is its origin's key, or `None`
     /// until [`Runs::with_mirrors`] names it.
@@ -602,8 +605,27 @@ impl Runs {
             proxy_urls: None,
             mirrors: None,
             host: Host::mxv(),
-            stores: SecretStores::system(),
+            stores: SecretStores::system(KeychainPlace::Login),
+            keychain: KeychainPlace::Login,
         }
+    }
+
+    /// Returns these run files with `place` as the Keychain that keeps the
+    /// workspaces' generated values and saved secrets: the login Keychain,
+    /// which is the default, or a directory that a test names in its place
+    /// so that it never touches the login Keychain.
+    #[must_use]
+    pub fn with_keychain(mut self, place: KeychainPlace) -> Self {
+        self.stores = SecretStores::system(place.clone());
+        self.keychain = place;
+        self
+    }
+
+    /// Returns the Keychain that keeps the workspaces' generated values and
+    /// saved secrets.
+    #[must_use]
+    pub const fn keychain(&self) -> &KeychainPlace {
+        &self.keychain
     }
 
     /// Returns these run files with `host`'s names: each workspace's

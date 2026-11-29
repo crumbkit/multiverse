@@ -217,7 +217,7 @@ thread_local! {
 }
 
 /// Notes the id it is given and whether the record still exists.
-fn note_forget(id: &phase::WorkspaceId) -> Result<usize, Error> {
+fn note_forget(_: &KeychainPlace, id: &phase::WorkspaceId) -> Result<usize, Error> {
     let exists = FORGET_STORE.with(|store| {
         store
             .borrow()
@@ -229,7 +229,7 @@ fn note_forget(id: &phase::WorkspaceId) -> Result<usize, Error> {
 }
 
 /// Refuses as a locked Keychain would.
-fn refuse_forget(_: &phase::WorkspaceId) -> Result<usize, Error> {
+fn refuse_forget(_: &KeychainPlace, _: &phase::WorkspaceId) -> Result<usize, Error> {
     Err(Error::KeychainRefused {
         service: "starmap.mxv-test".to_owned(),
         reason: "the keychain is locked".to_owned(),
@@ -591,7 +591,7 @@ thread_local! {
 }
 
 /// Notes the id it is given and whether the archive's record still exists.
-fn note_archive_forget(id: &phase::WorkspaceId) -> Result<usize, Error> {
+fn note_archive_forget(_: &KeychainPlace, id: &phase::WorkspaceId) -> Result<usize, Error> {
     let exists = FORGET_ARCHIVES.with(|archives| {
         archives
             .borrow()

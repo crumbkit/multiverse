@@ -13,6 +13,10 @@
 //! keeps both under the service `starmap.mxv-<workspace id>` and the
 //! account `<unit>/<NAME>`, so two workspaces of one repository hold
 //! separate values, and `mxv remove` deletes them with [`forget_keychain`].
+//! A caller that names a [`KeychainPlace::Scratch`] directory, which only
+//! mxv's tests do, keeps both in that directory in place of the login
+//! Keychain, so that no test reads or deletes an item of the person's
+//! Keychain.
 //!
 //! [`UnitSecrets::resolve`] reads a unit's values through starmap-resolve
 //! under one deadline of [`SECRET_WAIT`], before phase starts anything.
@@ -60,8 +64,12 @@ use crate::needs::{SecretKind, SecretVariable};
 use crate::phase_plan::CallerEnvironment;
 use crate::runs::ProcessNote;
 
+mod scratch;
 #[cfg(test)]
 mod tests;
+
+pub use scratch::KeychainPlace;
+use scratch::ScratchKeychain;
 
 /// How long the secrets of one unit may take to resolve, from the first
 /// store's read to the last one's answer. A 1Password prompt that waits
@@ -172,10 +180,10 @@ pub struct SecretFailure {
     /// What is wrong.
     pub problem: SecretProblem,
     /// The name of the manifest's `[secrets.*]` table that is named after
-    /// the variable, in any case, whose `sign_in` signs in to the store, or
-    /// `None` when no table is. It holds the name and not the `sign_in`,
-    /// because mxv never quotes a `sign_in`: a repository can write one
-    /// that prints a secret.
+    /// the variable, in any case, or `None` when no table is. It holds the
+    /// name and not the `sign_in`, because mxv never quotes a `sign_in` or
+    /// sends the reader to one: a repository can write one that prints a
+    /// secret, and no person approved it.
     pub sign_in_table: Option<String>,
     /// The Keychain item that holds the value of a secret without a bind,
     /// where a person saves it, or `None` for any other variable.
@@ -1094,24 +1102,40 @@ pub fn keychain_service(id: &WorkspaceId) -> String {
 /// Deletes the Keychain items of the workspace whose stable id is `id`,
 /// which `mxv remove` calls before it deletes the workspace's record and
 /// `mxv remove --archived` calls before it deletes the archive's record,
-/// and returns how many it deleted. A platform without a Keychain holds none.
+/// and returns how many it deleted. `place` says which Keychain holds them:
+/// the login Keychain, or the directory that a test names in its place. A
+/// platform without a Keychain holds none.
 ///
 /// # Errors
 ///
 /// Returns [`Error::KeychainRefused`] when the Keychain refuses, such as
 /// when it is locked or the person refuses its prompt. Some items may then
 /// be gone, and a second call deletes the rest.
-pub fn forget_keychain(id: &WorkspaceId) -> Result<usize, Error> {
-    match Keychain::new().forget(&keychain_workspace(id)) {
+pub fn forget_keychain(place: &KeychainPlace, id: &WorkspaceId) -> Result<usize, Error> {
+    let workspace = keychain_workspace(id);
+    let forgotten = match place {
+        KeychainPlace::Scratch(dir) => ScratchKeychain::new(dir).forget(&workspace),
+        KeychainPlace::Login => Keychain::new().forget(&workspace),
+    };
+    match forgotten {
         Ok(count) => Ok(count),
         Err(SecretError::Unsupported) => Ok(0),
         Err(error) => Err(keychain_refused(id, &error)),
     }
 }
 
+/// Returns the resolver of generated values and saved secrets at `place`.
+fn keychain_at(place: &KeychainPlace) -> Box<dyn Resolver> {
+    match place {
+        KeychainPlace::Scratch(dir) => Box::new(ScratchKeychain::new(dir)),
+        KeychainPlace::Login => Box::new(Keychain::new()),
+    }
+}
+
 /// The stores that `up` reads secrets from, built for each `up` from mxv's
 /// environment. [`SecretStores::system`] reads 1Password through
-/// starmap's agent and `op`, and keeps generated values in the Keychain.
+/// starmap's agent and `op`, and keeps generated values in the Keychain
+/// that its [`KeychainPlace`] names.
 #[derive(Clone)]
 pub(crate) struct SecretStores(std::sync::Arc<MakeResolvers>);
 
@@ -1127,17 +1151,17 @@ impl std::fmt::Debug for SecretStores {
 
 impl Default for SecretStores {
     fn default() -> Self {
-        Self::system()
+        Self::system(KeychainPlace::Login)
     }
 }
 
 impl SecretStores {
     /// Returns the stores of the machine: 1Password, read through
     /// starmap's agent when one runs and through `op` otherwise, and the
-    /// Keychain.
-    pub(crate) fn system() -> Self {
-        Self(std::sync::Arc::new(|caller| {
-            vec![one_password(caller), Box::new(Keychain::new())]
+    /// Keychain at `place`.
+    pub(crate) fn system(place: KeychainPlace) -> Self {
+        Self(std::sync::Arc::new(move |caller| {
+            vec![one_password(caller), keychain_at(&place)]
         }))
     }
 
