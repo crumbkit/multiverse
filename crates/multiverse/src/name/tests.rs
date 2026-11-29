@@ -109,7 +109,7 @@ fn a_reference_a_url_a_mixed_case_token_or_a_long_name_is_not_quoted() {
         "op:FAKESECRET2",
         "https://u:FAKEPASS3@h.example.com",
         "u:FAKEPASS4@host",
-        "ghp_FAKESECRETabcdefABCDEF0123456789abcd",
+        "tok_FAKESECRETabcdefABCDEF0123456789abcd",
         "GHP_FAKEUNITNAME5abc",
         "fakesecret0123456789abcdef0123456789abcdef",
         "a b",

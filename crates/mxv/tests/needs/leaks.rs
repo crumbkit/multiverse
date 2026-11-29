@@ -447,7 +447,7 @@ fn no_token_shaped_key_reaches_a_key_path_an_unknown_key_or_a_needs_warning() {
         &[
             Case::new(
                 "mixed-case env key in a key path",
-                &single("[processes.web.env]\nghp_FAKESECRETabcdefABCDEF0123456789abcd = 5\n"),
+                &single("[processes.web.env]\ntok_FAKESECRETabcdefABCDEF0123456789abcd = 5\n"),
                 "toml::invalid_type",
                 "FAKESECRETabcdef",
             ),
