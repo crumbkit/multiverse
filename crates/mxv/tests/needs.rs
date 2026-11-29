@@ -567,9 +567,12 @@ fn a_missing_directory_a_directory_outside_git_and_a_checkout_without_an_origin_
     fs::create_dir_all(root.join("plain")).unwrap();
     git(&root.join("plain"), &["init", "--quiet"]);
     setup.repository("local", &[("mxv.toml", NEEDS_DISPATCHER)]);
+    setup.repository("filed", &[("mxv.toml", NEEDS_DISPATCHER)]);
+    let filed = format!("file://{}", root.join("filed.git").display());
+    setup.origin("filed", &filed);
     let (exit, document, stderr) = setup.json(&[
         "needs", "--repo", "missing", "--repo", "harness", "--repo", "loose", "--repo", "plain",
-        "--repo", "local",
+        "--repo", "local", "--repo", "filed",
     ]);
     assert_eq!(exit, 1, "{document}{stderr}");
     let rows = document["data"].as_array().unwrap();
@@ -587,24 +590,21 @@ fn a_missing_directory_a_directory_outside_git_and_a_checkout_without_an_origin_
             )
         })
         .collect();
+    // Each failure's key is the directory made absolute, as each row's
+    // dir is.
+    let key = |name: &str| root.join(name).display().to_string();
     assert_eq!(
         failures,
         [
-            (
-                "missing".to_owned(),
-                0,
-                "mxv::needs::not_a_checkout".to_owned()
-            ),
-            (
-                "loose".to_owned(),
-                2,
-                "mxv::needs::not_a_checkout".to_owned()
-            ),
-            ("plain".to_owned(), 3, "mxv::needs::no_origin".to_owned()),
-            ("local".to_owned(), 4, "mxv::needs::no_origin".to_owned()),
+            (key("missing"), 0, "mxv::needs::not_a_checkout".to_owned()),
+            (key("loose"), 2, "mxv::needs::not_a_checkout".to_owned()),
+            (key("plain"), 3, "mxv::needs::no_origin".to_owned()),
+            (key("local"), 4, "mxv::needs::no_origin".to_owned()),
+            (key("filed"), 5, "mxv::needs::no_origin".to_owned()),
         ],
         "{document}"
     );
+    assert!(!document.to_string().contains("file://"), "{document}");
 }
 
 #[test]
@@ -624,7 +624,11 @@ fn an_invalid_starmap_file_fails_its_checkout_with_starmap_invalid() {
     assert_eq!(exit, 1, "{document}{stderr}");
     setup.row(&document, "dispatcher");
     let failure = &document["failures"][0];
-    assert_eq!(failure["key"], "broken", "{document}");
+    assert_eq!(
+        failure["key"],
+        setup.root().join("broken").display().to_string(),
+        "{document}"
+    );
     assert_eq!(
         failure["code"], "mxv::manifest::starmap_invalid",
         "{document}"
@@ -648,6 +652,144 @@ fn no_secret_reference_and_no_password_of_an_origin_reach_the_output() {
     for secret in ["hunter2-token", "someone", "op://", "CLIENT_SECRET"] {
         assert!(!said.contains(secret), "{secret} in {said}");
     }
+}
+
+/// A harness's starmap file whose secret's 1Password reference names a
+/// vault and an item but no field, so the file does not parse at line 7.
+const MALFORMED_HARNESS_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the harness signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-client" }
+"#;
+
+#[test]
+fn a_malformed_secret_reference_fails_its_checkout_by_line_and_code_without_printing_it() {
+    let setup = Setup::new();
+    setup.repository(
+        "harness",
+        &[
+            ("mxv.toml", NEEDS_HARNESS),
+            ("starmap.toml", MALFORMED_HARNESS_SPEC),
+        ],
+    );
+    setup.origin("harness", "https://github.com/acme/harness");
+    let (exit, document, json_stderr) = setup.json(&["needs", "--repo", "harness"]);
+    assert_eq!(exit, 1, "{document}{json_stderr}");
+    let failure = &document["failures"][0];
+    assert_eq!(
+        failure["code"], "mxv::manifest::starmap_invalid",
+        "{document}"
+    );
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 7 (starmap::spec::bad_value)"),
+        "{document}"
+    );
+    let text = setup
+        .command(&["needs", "--repo", "harness"])
+        .output()
+        .unwrap();
+    assert_eq!(text.status.code(), Some(1));
+    let text_stdout = String::from_utf8_lossy(&text.stdout);
+    let text_stderr = String::from_utf8_lossy(&text.stderr);
+    assert!(
+        text_stderr.contains("starmap::spec::bad_value"),
+        "{text_stdout}{text_stderr}"
+    );
+    for (stream, said) in [
+        ("--json stdout", document.to_string()),
+        ("--json stderr", json_stderr.clone()),
+        ("text stdout", text_stdout.into_owned()),
+        ("text stderr", text_stderr.into_owned()),
+    ] {
+        for leaked in ["op://", "acme-staging/harness-client", "CLIENT_SECRET"] {
+            assert!(!said.contains(leaked), "{leaked} in {stream}: {said}");
+        }
+    }
+}
+
+#[test]
+fn a_starmap_file_of_a_process_in_the_checkout_s_top_is_named_without_a_dot() {
+    let setup = Setup::new();
+    setup.repository(
+        "shelf",
+        &[
+            (
+                "mxv.toml",
+                &single("").replace("[processes.web]\n", "[processes.web]\ncwd = \".\"\n"),
+            ),
+            ("starmap.toml", "[variables.X]\nsource = 7\n"),
+        ],
+    );
+    setup.origin("shelf", "https://github.com/acme/shelf");
+    let (exit, document, stderr) = setup.json(&["needs", "--repo", "shelf"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let failure = &document["failures"][0];
+    assert_eq!(
+        failure["code"], "mxv::manifest::starmap_invalid",
+        "{document}"
+    );
+    assert_eq!(
+        failure["fields"]["file"],
+        setup
+            .root()
+            .join("shelf/starmap.toml")
+            .display()
+            .to_string(),
+        "{document}"
+    );
+    assert!(!document.to_string().contains("/./"), "{document}");
+}
+
+#[test]
+fn a_need_whose_repo_is_a_path_on_this_machine_is_a_warning_and_not_a_need() {
+    let setup = Setup::new();
+    setup.repository(
+        "shelf",
+        &[(
+            "mxv.toml",
+            &single(
+                "[needs.dispatcher-http]\nrepo = \"file:///srv/git/dispatcher.git\"\nfrom = \"http\"\n",
+            ),
+        )],
+    );
+    setup.origin("shelf", "https://github.com/acme/shelf");
+    let (exit, document, stderr) = setup.json(&["needs", "--repo", "shelf"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let row = setup.row(&document, "shelf");
+    assert_eq!(row["needs"], serde_json::json!([]), "{document}");
+    let warnings = row["warnings"].as_array().unwrap();
+    let [warning] = warnings.as_slice() else {
+        panic!("{document}");
+    };
+    assert_eq!(warning["code"], "mxv::needs::invalid", "{document}");
+    assert_eq!(warning["line"], 5, "{document}");
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains("`dispatcher-http`"),
+        "{document}"
+    );
+    assert!(!document.to_string().contains("/srv/git"), "{document}");
+}
+
+#[test]
+fn a_repo_whose_directory_holds_a_comma_is_read_as_one_directory() {
+    let setup = Setup::new();
+    setup.repository("shelf,notes", &[("README.md", "Notes.\n")]);
+    setup.origin("shelf,notes", "https://github.com/acme/notes");
+    let (exit, document, stderr) = setup.json(&["needs", "--repo", "shelf,notes"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let [row] = document["data"].as_array().unwrap().as_slice() else {
+        panic!("{document}");
+    };
+    assert_eq!(row["origin"], "github.com/acme/notes", "{document}");
 }
 
 #[test]

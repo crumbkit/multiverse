@@ -1,4 +1,4 @@
-mxv has 27 opt-outs from the conventions and sets 1 budget.
+mxv has 28 opt-outs from the conventions.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -32,6 +32,10 @@ examples/run: mxv add
   Reason: The example adds a checkout to a workspace of clones, and the fixture's only workspace holds a git worktree under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.
   Cost: The examples are not run, so help can show an example that fails.
   Cost: The command's output weight counts 0 bytes, so its path weight is too low.
+
+filters/repeats-and-commas: mxv needs --repo
+  Reason: A directory's name can hold a comma, so each --repo names one directory and the option is repeated for each checkout.
+  Cost: An agent that writes the form the option does not accept gets a refusal or a wrong value.
 
 examples/run: mxv needs
   Reason: The example reads checkouts whose origins are hosted URLs, and the fixture's repositories have origins that are paths on this machine, which have no origin key; tests/needs.rs runs the verb.
@@ -121,11 +125,6 @@ twins/no-twin: mxv new triage --repo app --dry-run
 twins/no-twin: mxv new triage --repo app --dry-run
   Reason: The directory at the config file's path causes the failure, and no word of the command line names the config file.
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
-
-path-budget/command: mxv skills print
-  Budget: 8100 bytes, where the default is 8000 bytes.
-  Reason: The output is the whole skill, 6,340 bytes, so the root's list of verbs leaves the path less than 1,700 bytes of help.
-  Cost: An agent that finds and runs the command can read 100 bytes more than the default, about 25 tokens.
 
 mxv has 13 declarations.
 

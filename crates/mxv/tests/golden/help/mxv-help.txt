@@ -47,7 +47,7 @@ Review how mxv is used
   self        Review mxv's own use
 
 Install mxv's skill
-  skills      Give coding agents mxv's skill
+  skills      Give agents mxv's skill
 
 Set up shell completion
   completion  Set up mxv's completion in a shell

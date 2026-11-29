@@ -13,7 +13,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use crumbkit::{Batch, Children, Code, Document, Failure, Row};
-use multiverse::needs::{self, Holder, NeedVariable, Provider, Refusal};
+use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, Unrunnable};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -224,18 +224,25 @@ pub(crate) fn needs(
     environment: &Environment,
     args: &NeedsArgs,
 ) -> Batch<NeedsRow, crumbkit::Error> {
-    let mut batch = Batch::new(&["needs"], "repos", &args.repos);
-    for given in &args.repos {
-        batch.push(row(environment.current_dir(), given));
+    // Each failure's key is the directory made absolute, as each row's dir
+    // is, so a reader joins failures and rows by the same text.
+    let dirs: Vec<PathBuf> = args
+        .repos
+        .iter()
+        .map(|given| absolute(environment.current_dir(), Path::new(given)))
+        .collect();
+    let keys: Vec<String> = dirs.iter().map(|dir| dir.display().to_string()).collect();
+    let mut batch = Batch::new(&["needs"], "repos", &keys);
+    for dir in &dirs {
+        batch.push(row(dir));
     }
     batch
 }
 
-/// Returns the row of the directory `given`, relative to `current`.
-fn row(current: Option<&Path>, given: &str) -> Result<NeedsRow, crumbkit::Error> {
-    let dir = absolute(current, Path::new(given));
+/// Returns the row of the directory `dir`, which is absolute.
+fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
     let shown = dir.display().to_string();
-    let repository = match Git.repository(&dir) {
+    let repository = match Git.repository(dir) {
         Ok(repository) => repository,
         Err(Error::RepositoryNotFound { .. }) => {
             return Err(NeedsFailure::NotACheckout { dir: shown }.into());
@@ -253,10 +260,12 @@ fn row(current: Option<&Path>, given: &str) -> Result<NeedsRow, crumbkit::Error>
         dir: root.display().to_string(),
     };
     let url = Git.origin_url(&root).map_err(MxvFailure::from)?;
-    let origin = RepoOrigin::parse(&url).ok_or_else(no_origin)?;
+    let origin = RepoOrigin::parse(&url)
+        .and_then(|origin| origin.origin_key())
+        .ok_or_else(no_origin)?;
     let mut row = NeedsRow {
         dir: shown.clone(),
-        origin: origin.origin_key(),
+        origin,
         needs: Vec::new(),
         provides: Vec::new(),
         warnings: Vec::new(),
@@ -270,30 +279,56 @@ fn row(current: Option<&Path>, given: &str) -> Result<NeedsRow, crumbkit::Error>
     let parsed = needs::parse(&text, &|unit| manifest.unit(unit).is_some());
     let bound = needs::need_variables(&manifest, &root)
         .map_err(|unrunnable| starmap_invalid(&shown, unrunnable))?;
-    row.needs = parsed
-        .declared
-        .needs
-        .iter()
-        .map(|need| {
-            let (repo, contract) = match &need.provider {
-                Provider::Repo(origin) => (Some(origin.origin_key()), None),
-                Provider::Contract(contract) => (None, Some(contract.clone())),
-                _ => (None, None),
-            };
-            NeedRow {
-                name: need.name.clone(),
-                repo,
-                contract,
-                from: need.from.clone(),
-                file: MANIFEST_FILE.to_owned(),
-                line: need.line,
-                variables: variables_of(&bound, &need.name),
-            }
-        })
-        .collect();
-    row.provides = provides_of(&manifest);
     row.warnings = parsed.refusals.iter().map(warning).collect();
+    for need in &parsed.declared.needs {
+        match need_row(need, &bound) {
+            Ok(need) => row.needs.push(need),
+            Err(refused) => row.warnings.push(refused),
+        }
+    }
+    row.warnings.sort_by_key(|warning| warning.line);
+    row.provides = provides_of(&manifest);
     Ok(row)
+}
+
+/// Returns the row of `need`, with the variables of `bound` whose bind
+/// names it, or the warning that leaves it out of the document when its
+/// provider has no origin key or contract to print, so each need of the
+/// document names its provider with exactly one of repo and contract.
+fn need_row(need: &Need, bound: &[NeedVariable]) -> Result<NeedRow, WarningRow> {
+    let refused = |message: String| WarningRow {
+        code: RefusalCode::Invalid.as_str().to_owned(),
+        file: MANIFEST_FILE.to_owned(),
+        line: Some(need.line),
+        message,
+    };
+    let (repo, contract) = match &need.provider {
+        Provider::Repo(origin) => {
+            let key = origin.origin_key().ok_or_else(|| {
+                refused(format!(
+                    "the key repo of the need `{}` names a path on this machine, which has no origin key; name the provider's hosted repository, such as github.com/acme/dispatcher",
+                    need.name
+                ))
+            })?;
+            (Some(key), None)
+        }
+        Provider::Contract(contract) => (None, Some(contract.clone())),
+        _ => {
+            return Err(refused(format!(
+                "the need `{}` names its provider in a way that this mxv cannot print; update mxv",
+                need.name
+            )));
+        }
+    };
+    Ok(NeedRow {
+        name: need.name.clone(),
+        repo,
+        contract,
+        from: need.from.clone(),
+        file: MANIFEST_FILE.to_owned(),
+        line: need.line,
+        variables: variables_of(bound, &need.name),
+    })
 }
 
 /// Returns the failure of a starmap file that `need_variables` refused,

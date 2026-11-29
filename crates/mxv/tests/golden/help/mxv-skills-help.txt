@@ -1,4 +1,4 @@
-Give coding agents mxv's skill
+Give agents mxv's skill
 
 Usage: mxv skills [OPTIONS] <COMMAND>
 

@@ -70,6 +70,15 @@
       "budget": null
     },
     {
+      "rule": "filters/repeats-and-commas",
+      "applies_to": "mxv needs --repo",
+      "reason": "A directory's name can hold a comma, so each --repo names one directory and the option is repeated for each checkout.",
+      "costs": [
+        "An agent that writes the form the option does not accept gets a refusal or a wrong value."
+      ],
+      "budget": null
+    },
+    {
       "rule": "examples/run",
       "applies_to": "mxv needs",
       "reason": "The example reads checkouts whose origins are hosted URLs, and the fixture's repositories have origins that are paths on this machine, which have no origin key; tests/needs.rs runs the verb.",
@@ -257,20 +266,6 @@
         "No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason."
       ],
       "budget": null
-    },
-    {
-      "rule": "path-budget/command",
-      "applies_to": "mxv skills print",
-      "reason": "The output is the whole skill, 6,340 bytes, so the root's list of verbs leaves the path less than 1,700 bytes of help.",
-      "costs": [
-        "An agent that finds and runs the command can read 100 bytes more than the default, about 25 tokens."
-      ],
-      "budget": {
-        "bytes": 8100,
-        "default": 8000,
-        "extra_bytes": 100,
-        "extra_tokens": 25
-      }
     }
   ],
   "declarations": [

@@ -36,7 +36,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv commands`](#mxv-commands): Explore mxv's commands
 - [`mxv schemas`](#mxv-schemas): Explore the JSON documents that mxv prints
 - [`mxv self`](#mxv-self): Review mxv's own use
-- [`mxv skills`](#mxv-skills): Give coding agents mxv's skill
+- [`mxv skills`](#mxv-skills): Give agents mxv's skill
 - [`mxv completion`](#mxv-completion): Set up mxv's completion in a shell
 
 ### Arguments
@@ -1243,7 +1243,7 @@ Effects: read-only, closed-world.
 
 ## `mxv skills`
 
-Give coding agents mxv's skill
+Give agents mxv's skill
 
 ### Commands
 

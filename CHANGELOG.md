@@ -15,11 +15,13 @@ workspace may need to act on.
   file and line. `--json` prints the document `mxv/needs/v1`. A directory
   that is missing or outside any git checkout fails with
   `mxv::needs::not_a_checkout`, and a checkout whose `origin` is missing or
-  is a path on this machine fails with `mxv::needs::no_origin`; the other
-  directories still print. The command reads no workspace record and no
+  is a path on this machine, including a `file://` URL, fails with
+  `mxv::needs::no_origin`; the other directories still print. A starmap
+  file that does not parse is named by each problem's line and code, with
+  no value of the file. The command reads no workspace record and no
   value of any variable. `multiverse::needs::need_variables` returns the
   variables whose bind names a need, and `RepoOrigin::origin_key` returns
-  an origin's key.
+  an origin's key, or `None` for a `file://` URL.
 - A workspace manifest can mark a provider as deployed with a
   `[deployed.<folder>]` table, keyed by the checkout folder that binds
   name. Its `url` is the URL that every `multiverse/url` bind to that

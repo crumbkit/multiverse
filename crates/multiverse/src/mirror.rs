@@ -197,11 +197,19 @@ impl RepoOrigin {
     /// last `.git`, such as `github.com/acme/dispatcher` for
     /// `https://someone:token@github.com/acme/dispatcher.git` and for
     /// `git@github.com:acme/dispatcher.git`. It holds no scheme, user name
-    /// or password.
+    /// or password. A `file://` URL names a path on this machine and no
+    /// hosted repository, so it has no origin key and this returns `None`.
     #[must_use]
-    pub fn origin_key(&self) -> String {
+    pub fn origin_key(&self) -> Option<String> {
+        let local = self
+            .default_url
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"));
+        if local {
+            return None;
+        }
         let key = self.key.to_string_lossy();
-        key.strip_suffix(".git").unwrap_or(&key).to_owned()
+        Some(key.strip_suffix(".git").unwrap_or(&key).to_owned())
     }
 
     /// Returns the URL to fetch: the URL that the person gave, or, for the

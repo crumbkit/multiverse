@@ -580,7 +580,13 @@ and line. With `--json` the result is the document `mxv/needs/v1`:
 A directory that is missing or outside any git checkout fails with
 `mxv::needs::not_a_checkout`, and an invalid manifest or starmap file
 fails with the manifest's own code; the other directories still print.
-The command reads no value of any variable, so no secret, secret
+Each failure's key is the directory made absolute, as each row's `dir`
+is. A starmap file that does not parse is named by the line and code of
+each problem, such as `line 7 (starmap::spec::bad_value)`, and `starmap
+check` in its directory names the problem in full. A need whose `repo` is
+a `file://` URL is a warning with the code `mxv::needs::invalid`, and the
+document leaves it out. Each `--repo` names one directory, which can hold
+a comma. The command reads no value of any variable, so no secret, secret
 reference or password of an origin reaches its output.
 
 ### Tasks

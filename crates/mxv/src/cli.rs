@@ -515,7 +515,7 @@ pub(crate) enum Verb {
         #[command(subcommand)]
         command: SelfCommand,
     },
-    /// Give coding agents mxv's skill.
+    /// Give agents mxv's skill.
     Skills {
         /// What to do with the skill.
         #[command(subcommand)]
@@ -979,8 +979,7 @@ pub(crate) struct NeedsArgs {
         long = "repo",
         value_name = "DIR",
         default_value = ".",
-        action = clap::ArgAction::Append,
-        value_delimiter = ','
+        action = clap::ArgAction::Append
     )]
     pub(crate) repos: Vec<String>,
 }

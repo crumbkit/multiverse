@@ -239,6 +239,24 @@ fn an_origin_key_names_the_host_and_path_without_a_user_a_password_or_git() {
         "github.com/acme/dispatcher",
     ] {
         let origin = RepoOrigin::parse(url).unwrap();
-        assert_eq!(origin.origin_key(), "github.com/acme/dispatcher", "{url}");
+        assert_eq!(
+            origin.origin_key().as_deref(),
+            Some("github.com/acme/dispatcher"),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn a_file_url_has_no_origin_key_because_it_names_no_hosted_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let bare = dir.path().join("dispatcher.git");
+    std::fs::create_dir_all(&bare).unwrap();
+    for url in [
+        format!("file://{}", bare.display()),
+        format!("FILE://{}", bare.display()),
+    ] {
+        let origin = RepoOrigin::parse(&url).unwrap();
+        assert_eq!(origin.origin_key(), None, "{url}");
     }
 }
