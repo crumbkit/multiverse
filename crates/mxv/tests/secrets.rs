@@ -526,13 +526,15 @@ fn a_malformed_secret_reference_fails_up_without_printing_the_reference_or_the_v
         message.contains("line 7 (starmap::spec::bad_value)"),
         "{document}"
     );
-    // The recovery points to `starmap check`, and the message does not
-    // repeat it.
+    // The recovery sends the reader to the lines the message names, and
+    // names no `starmap check`, which quotes the reference it reports.
     assert!(!message.contains("starmap check"), "{document}");
+    let recovery = failure["recovery"].to_string();
     assert!(
-        failure["recovery"].to_string().contains("`starmap check`"),
+        recovery.contains("at each line that the message names"),
         "{document}"
     );
+    assert!(!recovery.contains("starmap check"), "{document}");
     let mut found = Vec::new();
     strings(&document, &mut found);
     for text in found {
@@ -646,7 +648,7 @@ bind = { one-password = "op://acme-staging/harness-partner/credential" }
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
 /// not recognise.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them";
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check, without printing a value, that the vault and item each reference names exist and that you can open them, such as with `op vault list` and with `op item get <item> --vault <vault>` without `--reveal`";
 
 /// Asserts that `text` holds no reference other than the from clause
 /// `from REFERENCE` of the client secret, nothing that the fake `op`
@@ -682,6 +684,9 @@ fn a_failing_op_inject_of_two_references_names_neither_beyond_its_from_clause() 
     assert_eq!(exit, 1, "{document}");
     let ran = fs::read_to_string(setup.op_log()).unwrap();
     assert!(ran.lines().any(|line| line == "inject"), "{ran}");
+    // The failure of `op inject` is final, so mxv never falls back to an
+    // `op read` of each reference, which could show another prompt.
+    assert!(!ran.lines().any(|line| line == "read"), "{ran}");
     let failure = failure(&document);
     assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
     assert!(
@@ -704,4 +709,81 @@ fn a_failing_op_inject_of_two_references_names_neither_beyond_its_from_clause() 
     let both = format!("{stdout}{stderr}");
     assert!(both.contains(ONE_PASSWORD_FAILED), "{both}");
     holds_only_the_from_clause(&both, &both);
+    let ran = fs::read_to_string(setup.op_log()).unwrap();
+    assert!(!ran.lines().any(|line| line == "read"), "{ran}");
+}
+
+/// A manifest whose `[secrets.client_secret]` table gives `check` as one
+/// string where a list of words belongs, and whose string names a fake
+/// reference, so serde's message would quote it.
+const MISTYPED_MANIFEST: &str = r#"[processes.dispatcher]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+ready = { log = "^ready$" }
+
+[secrets.client_secret]
+check = "op read op://acme-vault/acme-item/SENTINEL"
+sign_in = "op signin --account acme.1password.com"
+"#;
+
+/// The text of [`MISTYPED_MANIFEST`] that no output may hold.
+const MISTYPED_NEVER_PRINTED: &[&str] =
+    &["op read", "op://", "acme-vault", "acme-item", "SENTINEL"];
+
+#[test]
+fn a_mistyped_manifest_value_reaches_no_output_of_the_commands_that_read_the_manifest() {
+    let setup = Setup::new(true);
+    write_text(&setup.checkout().join("mxv.toml"), MISTYPED_MANIFEST);
+    let copied = setup.root().join("mistyped.toml");
+    write_text(&copied, MISTYPED_MANIFEST);
+    let copied = copied.display().to_string();
+
+    for args in [
+        &[
+            "new",
+            "spare",
+            "--repo",
+            "dispatch",
+            "--manifest",
+            copied.as_str(),
+            "--dry-run",
+        ][..],
+        &["show", "triage"],
+        &["preflight", "-w", "triage"],
+        &["up", "-w", "triage"],
+        &["restart", "-w", "triage"],
+        &["status", "-w", "triage"],
+        &["exec", "-w", "triage", "--", "true"],
+        &["run", "-w", "triage"],
+        &["proxy", "status"],
+    ] {
+        for json in [false, true] {
+            let mut command = setup.command(args);
+            command = command.arg("--no-input");
+            if json {
+                command = command.arg("--json");
+            }
+            let output = command.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let both = format!("{stdout}{stderr}");
+            assert!(
+                both.contains("`secrets.client_secret.check` holds a value of the wrong type (toml::invalid_type)"),
+                "{args:?} json={json}: {both}"
+            );
+            for leaked in MISTYPED_NEVER_PRINTED {
+                assert!(
+                    !stdout.contains(leaked),
+                    "{leaked} in {args:?} json={json}: {stdout}"
+                );
+                assert!(
+                    !stderr.contains(leaked),
+                    "{leaked} in {args:?} json={json}: {stderr}"
+                );
+            }
+        }
+    }
+    assert!(
+        !setup.op_log().exists(),
+        "mxv ran op for a manifest it could not read"
+    );
 }

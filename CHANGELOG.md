@@ -108,18 +108,38 @@ workspace may need to act on.
   lists each problem by its line and its kind's code, such as
   `line 7 (starmap::spec::bad_value)` or `line 2 (starmap::spec::syntax)`,
   once for each line and code, in its message and its `message` field, and
-  its recovery points to `starmap check`. It used to quote starmap's own
+  its recovery asks the reader to open the file at each line that the
+  message names. It names no command, because `starmap check` quotes the
+  value of each problem it reports. It used to quote starmap's own
   text, which holds the offending value, so a malformed secret reference
   and its variable's name reached the output of `mxv up`, `restart` and
   `run`.
 - `mxv::secret::unavailable`, and the warning for an optional secret that
   fell back, say that the 1Password CLI failed, in mxv's own words, when
   `op` fails for a reason mxv does not recognise, and ask the reader to
-  check the vault and item that each reference names. They used to quote
-  the last line `op` printed, which for `op inject` can name another
+  check, without printing a value, the vault and item that each reference
+  names, such as with `op vault list` and `op item get` without
+  `--reveal`. An `op` that is not on PATH or cannot start, and `op` output
+  that is not UTF-8 text, is over 64 KiB or cannot be split into one value
+  for each reference, each have their own words. They used to quote the
+  last line `op` printed, which for `op inject` can name another
   variable's reference. Any other failure of a secret store is named in
-  mxv's own words too, so no text of a store or a program reaches the
-  output.
+  mxv's own words too, and so is the reason of `mxv::keychain::refused`
+  when `mxv remove` cannot delete a workspace's Keychain items, so no text
+  of a store or a program reaches the output.
+- `mxv::manifest::invalid` for an `mxv.toml` that does not parse names the
+  line, the key path of the value at fault and a fixed code, such as
+  `` `secrets.op.check` holds a value of the wrong type (toml::invalid_type) ``,
+  or `is not valid TOML (toml::syntax)` for text that is not TOML. It used
+  to quote serde's message, which holds the value, so a mistyped value
+  such as a secret reference written as one string reached the output of
+  every command that reads the manifest, such as `mxv new`, `add`, `show`,
+  `preflight`, `up`, `restart`, `status`, `logs`, `exec`, `run`,
+  `ports reset`, `proxy status` and `clean`.
+- The approval prompt of `mxv preflight` warns that a check command can
+  print the credential it uses and must not be run by hand. The README's
+  example 1Password check is `op item get` of the item, which prints no
+  concealed field, in place of `op read`, which prints the value.
 - A `[needs.*]` table names only its provider. `as` and `optional` moved to
   the starmap entry whose bind names the need, and a need that holds either
   now gets the warning `mxv::needs::moved`. multiverse's own `mxv.toml`

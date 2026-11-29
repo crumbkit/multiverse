@@ -968,9 +968,10 @@ or `line 2 (starmap::spec::syntax)`, once for each line and code. A
 problem that starmap gives no position, such as a file over starmap's size
 limit, is named by its code alone, such as `starmap::spec::too_large`.
 The message quotes no value of the file, so a malformed secret reference
-and its variable's name are never printed; the recovery points to
-`starmap check` in the file's directory, which names each problem in
-full. That failure is reported alone, and lists no bind.
+and its variable's name are never printed. The recovery asks the reader to
+open the file at each line that the message names, and names no command,
+because `starmap check` quotes the value of each problem it reports. That
+failure is reported alone, and lists no bind.
 
 A provided bind adds no start ordering: the process can start before the
 unit it names listens. A process that needs that unit up first still names
@@ -1072,13 +1073,17 @@ affects only its unit:
   is the variable's, in any case, or whose `check` names the reference.
   The recovery of `not_granted` is `mxv up` at a terminal, and the
   recovery of `unavailable` is that `sign_in` and then `mxv up`. When the
-  1Password CLI fails for a reason mxv does not recognise, the message
-  says so in mxv's own words and does not quote what `op` printed, which
-  can name another variable's reference. One failure of `op inject` fails
-  every reference read with it, so the message asks the reader to check
-  that the vault and item each reference names exist and can be opened.
-  It names no command, because `op read` on a good reference prints its
-  value.
+  1Password CLI fails, the message says so in mxv's own words and does not
+  quote what `op` printed, which can name another variable's reference.
+  An `op` that is not on PATH, an `op` that cannot start, and output that
+  is not UTF-8 text, is over 64 KiB or cannot be split into one value for
+  each reference each have their own words. For any other failure, one
+  failure of `op inject` fails every reference read with it, so the
+  message asks the reader to check, without printing a value, that the
+  vault and item each reference names exist and can be opened, and names
+  `op vault list` and `op item get <item> --vault <vault>` without
+  `--reveal` as checks that print no secret field. It never names `op
+  read`, because `op read` on a good reference prints its value.
 - A manifest `env` value for a variable that the unit's starmap file
   declares `source = "secret"` keeps the unit from starting too, before
   any build, so the value never stands in for the secret. The unit is a
@@ -1654,15 +1659,19 @@ check = ["aws", "sts", "get-caller-identity", "--profile", "work"]
 sign_in = "aws sso login --profile work"
 
 [secrets.op]
-check = ["op", "read", "op://Private/deploy-token/credential"]
+check = ["op", "item", "get", "deploy-token", "--vault", "Private"]
 sign_in = "op signin --account my.1password.com"
 ```
 
 `check` is a program and its arguments, run without a shell, and it should be
 the real command that uses the credential. A status command such as `op
-whoami` can succeed while a read fails, so the check of a 1Password secret is
-an `op read` of one item. mxv discards the check's output, so the value that
-a read prints is never printed, stored or passed on. A check that exits with 0
+whoami` can succeed while a read fails, so the check of a 1Password secret
+gets the item that holds it. `op item get` without `--reveal` prints the
+item's fields with each concealed field hidden, so a person who runs the
+check by hand sees no secret value. Avoid an `op read` check, which prints
+the value. mxv discards the check's output, so a value that a check prints
+is never printed, stored or passed on, and the approval prompt warns that a
+check command must not be run by hand. A check that exits with 0
 works. A check that exits with another code, cannot start, or runs for more
 than 20 seconds does not work, and mxv stops it at 20 seconds.
 

@@ -755,17 +755,80 @@ fn describe_secret(error: &SecretError, keychain: bool) -> &'static str {
         // still names it in words of its own, so that a later
         // starmap-resolve cannot print more.
         SecretError::Program(_) if keychain => "the login Keychain could not return it",
-        // `op inject` copies one failure to every reference of its batch,
-        // and its error can quote another variable's reference. The words
-        // name no command, because `op read` on another variable's good
-        // reference prints that secret's value.
-        SecretError::Program(_) => {
-            "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them"
-        }
+        SecretError::Program(error) => describe_one_password(error),
         // This arm exists only because SecretError is #[non_exhaustive],
         // so mxv must match variants that a later starmap-resolve adds. Such
         // a variant may hold any text, so mxv never prints it.
         _ => "the secret store could not return it",
+    }
+}
+
+/// Returns why the 1Password CLI left a variable without a value, as
+/// `error` from starmap-resolve says, in words of mxv's own.
+///
+/// The words are chosen by the kind of `error` and, for output that `op`
+/// should not have printed, by the fixed words that starmap-resolve starts
+/// its own message with. Nothing of the message reaches the words, because
+/// `op inject` copies one failure to every reference of its batch, and the
+/// last line that `op` printed can quote another variable's reference. The
+/// words name only commands that print no secret value, because `op read`
+/// on another variable's good reference prints that secret's value.
+fn describe_one_password(error: &io::Error) -> &'static str {
+    // The spawn of `op` failed, which starmap-resolve passes on as the
+    // error of the spawn.
+    if error.kind() == io::ErrorKind::NotFound {
+        return "mxv found no 1Password CLI, `op`, on PATH; install it and sign in to it";
+    }
+    if error.kind() == io::ErrorKind::PermissionDenied {
+        return "mxv could not start the 1Password CLI, `op`; check that the `op` on PATH is a program you can run";
+    }
+    if error.kind() != io::ErrorKind::InvalidData {
+        return ONE_PASSWORD_FAILED;
+    }
+    let message = error.to_string();
+    let says = |starts: &[&str]| starts.iter().any(|start| message.starts_with(start));
+    if says(&[
+        "op read printed text that is not UTF-8",
+        "op inject printed text that is not UTF-8",
+    ]) {
+        "the 1Password CLI printed a value that is not UTF-8 text for this reference or another one read with it; check that each reference names a text field"
+    } else if says(&["op read printed more than ", "op inject printed more than "]) {
+        "the 1Password CLI printed more than mxv reads for one secret, 64 KiB, for this reference or another one read with it"
+    } else if says(&["op inject printed output that does not hold each of its markers"]) {
+        "the 1Password CLI printed output that mxv could not split into one value for each reference; update the 1Password CLI"
+    } else {
+        ONE_PASSWORD_FAILED
+    }
+}
+
+/// The reason mxv gives when the 1Password CLI fails for a reason it does
+/// not recognise. The checks it names print no secret field: `op vault
+/// list` prints vault names, and `op item get` conceals each secret field
+/// unless it is given `--reveal`.
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check, without printing a value, that the vault and item each reference names exist and that you can open them, such as with `op vault list` and with `op item get <item> --vault <vault>` without `--reveal`";
+
+/// Returns why the login Keychain refused to delete a workspace's items,
+/// as `error` says, in words of mxv's own that hold no text of the
+/// Keychain.
+fn describe_forget(error: &SecretError) -> &'static str {
+    match error {
+        SecretError::Locked | SecretError::Denied | SecretError::Deadline => {
+            describe_secret(error, true)
+        }
+        // This arm also takes the variants that a later starmap-resolve
+        // adds, whose text mxv never prints.
+        SecretError::NotFound | SecretError::Unsupported | SecretError::Program(_) | _ => {
+            "the login Keychain could not delete them"
+        }
+    }
+}
+
+/// Returns the refusal of the Keychain to delete the items of the
+/// workspace whose stable id is `id`, for `error`.
+fn keychain_refused(id: &WorkspaceId, error: &SecretError) -> Error {
+    Error::KeychainRefused {
+        service: keychain_service(id),
+        reason: describe_forget(error).to_owned(),
     }
 }
 
@@ -893,10 +956,7 @@ pub fn forget_keychain(id: &WorkspaceId) -> Result<usize, Error> {
     match Keychain::new().forget(&keychain_workspace(id)) {
         Ok(count) => Ok(count),
         Err(SecretError::Unsupported) => Ok(0),
-        Err(error) => Err(Error::KeychainRefused {
-            service: keychain_service(id),
-            reason: error.to_string(),
-        }),
+        Err(error) => Err(keychain_refused(id, &error)),
     }
 }
 

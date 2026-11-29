@@ -1043,7 +1043,7 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
             "run `mxv up -w {workspace}`, which gives each port of the workspace a host port, and the bind then resolves"
         )),
         UnrunnableKind::StarmapInvalid { file } => Recovery::hint(format!(
-            "fix what the message names in {}; `starmap check` in its directory reports each problem",
+            "open {} at each line that the message names and fix the problem that its code names, such as a malformed secret reference",
             shown(file)
         )),
         UnrunnableKind::Check(_) => Recovery::hint(

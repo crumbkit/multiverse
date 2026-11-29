@@ -192,13 +192,10 @@ fn approve_first(
     if new.is_empty() {
         return Ok(());
     }
-    let mut text = String::from(
-        "The manifest declares these check commands, which mxv runs on this machine:\n",
+    let text = approval_prompt(
+        new.iter()
+            .map(|(name, secret, _)| (name.as_str(), secret.check.words())),
     );
-    for (name, secret, _) in &new {
-        text.push_str(&format!("  {name}: {:?}\n", secret.check.words()));
-    }
-    text.push_str("Run them now and in any workspace of these repositories that declares the same commands? [y/N] ");
     if processes::answer(
         &text,
         &mut crate::stderr_writer(),
@@ -209,6 +206,26 @@ fn approve_first(
     }
     Ok(())
 }
+
+/// Returns the question that asks a person to approve each check command
+/// of `commands`, given by its secret's name and its words. It warns that a
+/// check can print the credential it uses, which mxv discards, so a person
+/// does not run one by hand.
+fn approval_prompt<'a>(commands: impl IntoIterator<Item = (&'a str, &'a [String])>) -> String {
+    let mut text = String::from(
+        "The manifest declares these check commands, which mxv runs on this machine:\n",
+    );
+    for (name, words) in commands {
+        text.push_str(&format!("  {name}: {words:?}\n"));
+    }
+    text.push_str(APPROVAL_WARNING);
+    text.push_str("Run them now and in any workspace of these repositories that declares the same commands? [y/N] ");
+    text
+}
+
+/// The warning of the approval prompt, which `approval_prompt` prints
+/// after the commands.
+const APPROVAL_WARNING: &str = "A check command can print the credential it uses, such as `op read` does. mxv discards what a check prints, so do not run one by hand.\n";
 
 /// Checks the secrets of the workspace that `args` names, or of the one
 /// that holds the current directory. At a terminal, unless `--no-input` is set, it first asks the person
@@ -241,5 +258,27 @@ pub(crate) fn announce(environment: &Environment, workspace: &Workspace) {
         && let Some(message) = check(environment, workspace, &secrets).message()
     {
         crate::warn(&[message]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{APPROVAL_WARNING, approval_prompt};
+
+    #[test]
+    fn the_approval_prompt_warns_that_a_check_prints_its_credential_and_must_not_be_run_by_hand() {
+        let words = vec![
+            "op".to_owned(),
+            "read".to_owned(),
+            "op://acme-vault/acme-item/credential".to_owned(),
+        ];
+
+        let prompt = approval_prompt([("acme", words.as_slice())]);
+
+        assert!(prompt.contains(APPROVAL_WARNING), "{prompt}");
+        assert!(prompt.contains("do not run one by hand"), "{prompt}");
+        let warning = prompt.find(APPROVAL_WARNING).unwrap();
+        let question = prompt.find("[y/N]").unwrap();
+        assert!(warning < question, "{prompt}");
     }
 }
