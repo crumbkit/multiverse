@@ -475,7 +475,42 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid() {
             .contains("line 2 (starmap::spec::bad_value)"),
         "{failure:?}"
     );
-    assert!(failure.message.contains("`starmap check`"), "{failure:?}");
+    assert!(!failure.message.contains("`starmap check`"), "{failure:?}");
+}
+
+#[test]
+fn a_starmap_file_with_a_toml_syntax_error_names_the_line_of_the_error() {
+    let failure = shelf_failure("[variables.BROKEN]\npurpose = \"unclosed\ntype = \"string\"\n");
+    assert!(
+        matches!(&failure.kind, UnrunnableKind::StarmapInvalid { .. }),
+        "{failure:?}"
+    );
+    assert!(
+        failure.message.contains("line 2 (starmap::spec::syntax)"),
+        "{failure:?}"
+    );
+    assert!(!failure.message.contains("unclosed"), "{failure:?}");
+}
+
+#[test]
+fn problems_of_one_kind_on_one_line_are_named_once_when_other_problems_come_between() {
+    let failure = shelf_failure(
+        "variables = { A = { purpose = 1 }, B = { purpose = 2 }, C = { purpose = 3 } }\n",
+    );
+    assert!(
+        matches!(&failure.kind, UnrunnableKind::StarmapInvalid { .. }),
+        "{failure:?}"
+    );
+    for named in [
+        "line 1 (starmap::spec::bad_value)",
+        "line 1 (starmap::spec::missing_field)",
+    ] {
+        assert_eq!(
+            failure.message.matches(named).count(),
+            1,
+            "{named} in {failure:?}"
+        );
+    }
 }
 
 #[test]
@@ -508,7 +543,7 @@ fn a_starmap_file_over_the_size_limit_lists_its_code_without_a_line() {
     assert!(
         failure
             .message
-            .contains("does not parse: starmap::spec::too_large;"),
+            .ends_with("does not parse: starmap::spec::too_large"),
         "{failure:?}"
     );
     assert!(!failure.message.contains("line "), "{failure:?}");

@@ -40,7 +40,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use starmap::{
-    Bindings, Bound, Mode, Name, ProvidedRef, ProviderKind, Source, Spec, SpecError, Unset,
+    Bindings, Bound, Mode, Name, ProvidedRef, ProviderKind, Source, Spec, SpecError,
+    SpecProblemKind, Unset,
 };
 use starmap_resolve::{
     Context, Places, Provider, ProviderError, ResolveProblem, check_binds, resolve,
@@ -816,31 +817,31 @@ pub(super) fn spec_of(
 }
 
 /// Returns why the starmap file `text` does not parse, as `error` says,
-/// with each problem named by its line and its kind's code, and a problem
-/// without a place, such as a file that is too large, by its code alone.
-/// Two problems of one kind on one line are named once.
+/// with each problem named by its line and its kind's code. A problem that
+/// starmap gives no position, which it reports at the span `0..0`, and a
+/// file that is too large are named by their code alone. Each line and
+/// code is named once, in the order of its first problem.
 ///
 /// The text holds no problem's own message, because starmap quotes the
 /// value that a problem is about, which may be a secret's reference.
 pub(crate) fn not_parsed(text: &str, error: &SpecError) -> String {
-    let mut problems: Vec<String> = error
+    let mut seen = BTreeSet::new();
+    let problems: Vec<String> = error
         .problems()
         .iter()
         .map(|problem| {
             let span = problem.span();
-            let code = problem.kind().code();
-            if span.is_empty() {
+            let kind = problem.kind();
+            let code = kind.code();
+            if kind == SpecProblemKind::TooLarge || span == (0..0) {
                 code.to_owned()
             } else {
                 format!("line {} ({code})", line_of(text, span.start))
             }
         })
+        .filter(|named| seen.insert(named.clone()))
         .collect();
-    problems.dedup();
-    format!(
-        "does not parse: {}; `starmap check` in its directory names each problem",
-        problems.join(", ")
-    )
+    format!("does not parse: {}", problems.join(", "))
 }
 
 /// Returns the line, counted from 1, that holds the byte `at` of `text`.

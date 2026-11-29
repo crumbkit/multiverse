@@ -719,6 +719,15 @@ fn describe(problem: &ResolveProblem, declared: &Declared) -> String {
         {
             "the Keychain, which keeps generated and saved secrets, exists only on macOS".to_owned()
         }
+        // A failed program's error ends with the last line the program
+        // printed, and `op inject` can quote another variable's reference
+        // there, so mxv names the failure in words of its own.
+        ResolveProblem::Secret(SecretError::Program(_)) if keychain => {
+            "the program that reads the login Keychain failed".to_owned()
+        }
+        ResolveProblem::Secret(SecretError::Program(_)) => {
+            "the 1Password CLI failed; run `op read` on the reference to see why".to_owned()
+        }
         ResolveProblem::Secret(error) => error.to_string(),
         ResolveProblem::Deadline => format!(
             "the stores did not answer within {} seconds",

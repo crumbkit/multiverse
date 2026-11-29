@@ -137,7 +137,6 @@ impl Setup {
     /// read` prints it; a failing `op` prints that it is not signed in and
     /// exits 1.
     fn fake_op(&self, works: bool) {
-        let log = self.op_log();
         let body = if works {
             format!(
                 "case \"$1\" in\n  inject) sed -e 's#{{{{ {REFERENCE} }}}}#{FAKE_VALUE}#g' ;;\n  read) printf '%s' '{FAKE_VALUE}' ;;\n  *) exit 2 ;;\nesac\n"
@@ -145,6 +144,13 @@ impl Setup {
         } else {
             "echo '[ERROR] you are not currently signed in' >&2\nexit 1\n".to_owned()
         };
+        self.fake_op_script(&body);
+    }
+
+    /// Writes a fake `op` that appends its first argument to
+    /// [`Setup::op_log`] and then runs the shell text `body`.
+    fn fake_op_script(&self, body: &str) {
+        let log = self.op_log();
         let script = format!("#!/bin/sh\necho \"$1\" >> '{}'\n{body}", log.display());
         let op = self.bin().join("op");
         fs::create_dir_all(op.parent().unwrap()).unwrap();
@@ -513,12 +519,29 @@ fn a_malformed_secret_reference_fails_up_without_printing_the_reference_or_the_v
         message.contains("line 7 (starmap::spec::bad_value)"),
         "{document}"
     );
+    // The recovery points to `starmap check`, and the message does not
+    // repeat it.
+    assert!(!message.contains("starmap check"), "{document}");
+    assert!(
+        failure["recovery"].to_string().contains("`starmap check`"),
+        "{document}"
+    );
     let mut found = Vec::new();
     strings(&document, &mut found);
     for text in found {
         for leaked in NEVER_PRINTED {
             assert!(!text.contains(leaked), "{leaked} in {document}");
         }
+    }
+    let json_run = setup
+        .command(&["up", "-w", "triage", "--no-input"])
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(json_run.status.code(), Some(1));
+    let json_stderr = String::from_utf8_lossy(&json_run.stderr);
+    for leaked in NEVER_PRINTED {
+        assert!(!json_stderr.contains(leaked), "{leaked} in {json_stderr}");
     }
 
     let output = setup
@@ -540,4 +563,53 @@ fn a_malformed_secret_reference_fails_up_without_printing_the_reference_or_the_v
         !setup.op_log().exists(),
         "mxv ran op for a malformed reference"
     );
+}
+
+/// A reference of another variable, which the fake `op` of
+/// [`a_failing_op_s_own_message_reaches_no_output_of_up`] quotes on its
+/// standard error.
+const SIBLING_REFERENCE: &str = "op://acme-staging/harness-sibling/credential";
+
+#[test]
+fn a_failing_op_s_own_message_reaches_no_output_of_up() {
+    let setup = Setup::new(true);
+    setup.grant_secrets();
+    // An `op` that fails with a message that names no known problem, and
+    // quotes another variable's reference, as `op inject` can.
+    setup.fake_op_script(&format!(
+        "echo '[ERROR] 2026/11/29 07:00:00 could not resolve \"{SIBLING_REFERENCE}\": invalid secret reference' >&2\nexit 1\n"
+    ));
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert!(
+        failure["message"]
+            .to_string()
+            .contains("the 1Password CLI failed"),
+        "{document}"
+    );
+    let mut found = Vec::new();
+    strings(&document, &mut found);
+    for text in found {
+        for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]"] {
+            assert!(!text.contains(leaked), "{leaked} in {document}");
+        }
+    }
+    assert!(setup.op_log().exists(), "mxv did not run op");
+
+    let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("the 1Password CLI failed") || stderr.contains("the 1Password CLI failed"),
+        "{stdout}{stderr}"
+    );
+    for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]"] {
+        assert!(!stdout.contains(leaked), "{leaked} in {stdout}");
+        assert!(!stderr.contains(leaked), "{leaked} in {stderr}");
+    }
 }
