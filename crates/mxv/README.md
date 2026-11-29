@@ -1762,7 +1762,11 @@ AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential"
   such as `app = "auth/api"`, receives. An entry under
   `consumers."<checkout>/<unit>"` gives one variable of that consumer its
   own `url`, which wins over the table's. A unit of the workspace
-  manifest itself is named by its bare name.
+  manifest itself is named by its bare name. A `port` on a bind to a
+  deployed provider is ignored, so a consumer entry is the way to give
+  one variable, such as an admin URL, a URL of its own. A consumer key
+  that names no unit of the workspace gets a warning, because mxv never
+  uses its entries.
 - A bind that names a need matches the table when the need's `repo` has
   the same origin as the table's `repo`, so `github.com/acme/auth` and
   `https://github.com/acme/auth.git` match, or, when the table has no
@@ -1777,14 +1781,20 @@ AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential"
   grants it for the repository, the unit and the reference, and the
   question names the workspace manifest. An entry for a variable that the
   file does not declare as a secret fails the start before any build.
-- A URL with a user name, a password or a query, or whose scheme is not
-  `http` or `https`, fails with `mxv::manifest::invalid`, so no URL
-  carries a credential. So do two tables that give one consumer's
+- A URL with a user name, a password, a query or a fragment, or whose
+  scheme is not `http` or `https`, fails with `mxv::manifest::invalid`,
+  so no URL carries a credential. So do two tables that give one consumer's
   variable a value, and a table whose folder the workspace has a checkout
   of.
 - A checkout's own `mxv.toml` that holds `[deployed.*]` gets a warning,
   and mxv ignores its tables, because the choice belongs to the
-  workspace.
+  workspace. So does a workspace manifest that is a symbolic link or a
+  hard link of another file, which mxv does not trust, as
+  [Trusting the workspace manifest](#trusting-the-workspace-manifest)
+  describes.
+- A secret entry changes only the reference of the variable's bind, so a
+  `cache = false` that the starmap file writes still keeps the value out
+  of starmap's agent.
 - `mxv status` lists each deployed provider in the summary's `deployed`,
   with its `folder`, `repo`, `url` and each consumer entry's `url` or
   `secret` reference. It never holds a secret's value.

@@ -555,20 +555,32 @@ impl Workspace {
             }
             (manifest, _) => manifest,
         };
+        // A linked workspace manifest may be a repository's, so it marks
+        // no provider deployed.
+        let manifest = match manifest {
+            Some(mut manifest)
+                if inputs.workspace.as_deref() == Some(path) && !self.manifest_trusted() =>
+            {
+                crate::manifest::deployed::drop_untrusted(&mut manifest, path);
+                Some(manifest)
+            }
+            manifest => manifest,
+        };
         self.check_deployed(manifest)
     }
 
     /// Returns `manifest` once no deployed table of it names the folder of
-    /// one of the workspace's checkouts.
+    /// one of the workspace's checkouts, with a warning for each consumer
+    /// key of a table that names no unit.
     ///
     /// # Errors
     ///
     /// Returns the error of [`crate::manifest::deployed::check_folders`].
     fn check_deployed(
         &self,
-        manifest: Option<Manifest>,
+        mut manifest: Option<Manifest>,
     ) -> Result<Option<Manifest>, ManifestError> {
-        if let Some(manifest) = &manifest {
+        if let Some(manifest) = &mut manifest {
             let folders: Vec<String> = self
                 .checkouts
                 .iter()
@@ -576,6 +588,7 @@ impl Workspace {
                 .map(|folder| folder.to_string_lossy().into_owned())
                 .collect();
             crate::manifest::deployed::check_folders(manifest, &folders)?;
+            crate::manifest::deployed::warn_unknown_consumers(manifest, &folders);
         }
         Ok(manifest)
     }
@@ -789,7 +802,14 @@ impl Workspace {
                 Some((path, manifest))
             }
             (None, Some(path)) => Manifest::read_file_as(&path, &self.path, &joined, &self.names)?
-                .map(|manifest| (path, manifest)),
+                .map(|mut manifest| {
+                    // A linked workspace manifest may be a repository's,
+                    // so it marks no provider deployed.
+                    if !self.manifest_trusted() {
+                        crate::manifest::deployed::drop_untrusted(&mut manifest, &path);
+                    }
+                    (path, manifest)
+                }),
             (None, None) => None,
         };
         let mut declared = Declared {

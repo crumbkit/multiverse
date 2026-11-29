@@ -21,10 +21,13 @@ workspace may need to act on.
   fails with `mxv::manifest::provided_unknown`. A secret entry is read
   with the same grant per repository, unit and reference, and the
   question names the workspace manifest; an entry for a variable that is
-  not a declared secret fails the start. A URL with a user name, password
-  or query, or another scheme than `http` and `https`, and a table beside
-  a checkout of its folder, fail with `mxv::manifest::invalid`. A
-  checkout's own `[deployed.*]` gets a warning and is ignored. `mxv
+  not a declared secret fails the start. A URL with a user name, password,
+  query or fragment, or another scheme than `http` and `https`, and a
+  table beside a checkout of its folder, fail with
+  `mxv::manifest::invalid`. A checkout's own `[deployed.*]`, and that of
+  a workspace manifest that is a symbolic or hard link, get a warning and
+  are ignored, and so does a consumer key that names no unit. A secret
+  entry keeps the bind's `cache = false`. `mxv
   status` lists each deployed provider in the summary's `deployed`, and
   `up` warns when it starts a sandboxed process that binds one, because
   the sandbox lets it reach no host off the machine.

@@ -1002,3 +1002,31 @@ fn a_checkouts_own_deployed_table_marks_nothing_deployed_and_status_warns() {
         "{document}"
     );
 }
+
+#[test]
+fn a_linked_workspace_manifests_deployed_tables_are_dropped_with_a_warning() {
+    let setup = Setup::new();
+    let workspace = setup.workspace(&provided(
+        "AUTH_API_URL",
+        r#"{ provided = "multiverse/url", app = "auth/api" }"#,
+    ));
+    let elsewhere = setup.root().join("elsewhere.toml");
+    write_text(&elsewhere, DEPLOYED_AUTH);
+    std::os::unix::fs::symlink(&elsewhere, workspace.join("mxv.toml")).unwrap();
+    let (exit, status) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    assert_eq!(status["summary"]["deployed"], serde_json::json!([]));
+    assert!(
+        status["summary"]["warnings"]
+            .to_string()
+            .contains("symbolic link or a hard link"),
+        "{status}"
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(
+        document["code"], "mxv::manifest::provided_unknown",
+        "{document}"
+    );
+    assert!(!workspace.join("shelf/seen.txt").exists());
+}

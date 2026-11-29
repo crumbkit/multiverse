@@ -499,9 +499,10 @@ A deployed provider has no state of its own. mxv reads the `[deployed.*]` tables
 | A person adds or edits a table | Not mxv | Not applicable. | The file. | The next `up` reads it. Running units keep the values they started with until `mxv restart`. | None |
 | `up` gives a variable a deployed URL | `UrlProvider` (`multiverse/src/phase_plan/provided.rs`) | None. It writes nothing. | Nothing. | Not applicable. | `up_starts_a_process_whose_required_bind_names_a_deployed_provider_without_its_checkout` in `mxv/tests/provided.rs` kills nothing. |
 | `up` reads a deployed secret | `secrets::of_unit` (`multiverse/src/phase_plan/secrets.rs`) chooses the reference, and the states of [Secret grants](#secret-grants) follow. | As there. | As there. A changed reference asks for a new grant. | As there. | `a_deployed_tables_secret_entry_chooses_the_reference_that_the_dispatcher_reads_once_granted` in `mxv/tests/secrets.rs` kills nothing. |
+| `up` starts a sandboxed unit that binds a deployed provider | `provided::unreachable` (`multiverse/src/phase_plan/provided.rs`) adds a warning note | None. It writes nothing. | The unit runs and cannot reach the host. | Not applicable until phase's allowlist proxy exists. | `a_sandboxed_unit_that_binds_a_deployed_provider_starts_with_a_warning_naming_its_host` in `multiverse/src/phase_plan/tests.rs` kills nothing. |
 | `mxv status` lists the tables | `StatusSummary` (`mxv/src/rows.rs`) | None. It writes nothing. | Nothing. | Not applicable. | None |
 
-No record, run record or status row holds a secret value.
+A workspace manifest that is a symbolic link or a hard link of another file is not trusted, so mxv drops its tables with a warning each time it reads it, and stores nothing. No record, run record or status row holds a secret value.
 
 ## Clean
 

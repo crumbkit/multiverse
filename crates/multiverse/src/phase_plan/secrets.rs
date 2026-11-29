@@ -369,8 +369,9 @@ fn chosen(
     Ok(chosen)
 }
 
-/// Returns `spec` with the bind of each variable of `chosen` replaced by
-/// its chosen 1Password reference.
+/// Returns `spec` with the reference of the bind of each variable of
+/// `chosen` replaced by its chosen 1Password reference. Every other key of
+/// the bind, such as `cache`, stays.
 ///
 /// # Errors
 ///
@@ -398,12 +399,22 @@ fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunn
             .and_then(|variables| variables.get_mut(chosen.variable.as_str()))
             .and_then(toml::Value::as_table_mut)
             .ok_or_else(|| failed(format!("it has no entry {}", chosen.variable.as_str())))?;
-        let mut bind = toml::Table::new();
+        // Only the reference changes, so a `cache = false` that the file
+        // wrote on its bind still keeps the value out of every cache.
+        let bind = entry
+            .entry("bind")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| {
+                failed(format!(
+                    "the bind of {} is not a table",
+                    chosen.variable.as_str()
+                ))
+            })?;
         bind.insert(
             "one-password".to_owned(),
             toml::Value::String(chosen.reference.clone()),
         );
-        entry.insert("bind".to_owned(), toml::Value::Table(bind));
     }
     let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
     Spec::parse(&text).map_err(|error| failed(error.to_string()))

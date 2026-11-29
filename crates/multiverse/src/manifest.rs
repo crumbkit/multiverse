@@ -1188,18 +1188,17 @@ fn check_top_level(errors: &Errors<'_>, text: &str) -> Result<Vec<String>, Manif
 /// at most two inserted, deleted or replaced characters.
 fn near_miss(name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
-    // Other tools keep a `[deploy]` table in the same file, so `deployed`
-    // is no key that a near name is taken to misspell.
-    OWN_KEYS
-        .iter()
-        .copied()
-        .filter(|own| *own != deployed::KEY)
-        .find(|own| {
-            lower == *own
-                || format!("{lower}s") == *own
-                || lower == format!("{own}s")
-                || edit_distance(&lower, own) <= 2
-        })
+    // Other tools keep a `[deploy]` table in the same file, so that one
+    // name is not taken to misspell `deployed`.
+    if lower == "deploy" {
+        return None;
+    }
+    OWN_KEYS.iter().copied().find(|own| {
+        lower == *own
+            || format!("{lower}s") == *own
+            || lower == format!("{own}s")
+            || edit_distance(&lower, own) <= 2
+    })
 }
 
 /// Returns the number of characters that must be inserted, deleted or

@@ -123,6 +123,7 @@ fn a_url_with_a_user_name_password_query_or_other_scheme_is_refused() {
         "https://dana@auth.staging.acme.example",
         "https://dana:hunter2@auth.staging.acme.example",
         "https://auth.staging.acme.example/?token=abc",
+        "https://auth.staging.acme.example/#access_token=abc",
         "ftp://auth.staging.acme.example",
         "auth.staging.acme.example",
         "https://",
@@ -199,4 +200,29 @@ fn the_host_of_a_deployed_url_leaves_out_its_port_and_path() {
     let url: crate::manifest::deployed::DeployedUrl =
         "https://auth.staging.acme.example:8443/v2".parse().unwrap();
     assert_eq!(url.host(), "auth.staging.acme.example");
+}
+
+#[test]
+fn a_misspelt_deployed_table_warns_and_another_tools_deploy_table_does_not() {
+    let manifest = parse("[deployd.auth]\nurl = \"https://auth.example\"\n").unwrap();
+    assert!(manifest.deployed.is_empty());
+    assert_eq!(manifest.warnings.len(), 1, "{:?}", manifest.warnings);
+    assert!(
+        manifest.warnings[0].contains("`deployed`"),
+        "{:?}",
+        manifest.warnings
+    );
+    assert!(parse("[deploy]\na = 1\n").unwrap().warnings.is_empty());
+}
+
+#[test]
+fn a_consumer_key_that_names_no_unit_gets_a_warning() {
+    let mut manifest = parse(&format!(
+        "[processes.api]\nargv = [\"api\"]\n{CASE_C}\n[deployed.auth.consumers.api]\nKEY = {{ url = \"https://auth.example\" }}\n"
+    ))
+    .unwrap();
+    crate::manifest::deployed::warn_unknown_consumers(&mut manifest, &["dispatcher".to_owned()]);
+    let joined = manifest.warnings.join("\n");
+    assert!(joined.contains("`agent/worker`"), "{joined}");
+    assert_eq!(manifest.warnings.len(), 1, "{joined}");
 }

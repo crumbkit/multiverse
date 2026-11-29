@@ -25,8 +25,8 @@
 //! `source = "secret"`. A unit of the workspace manifest itself is named
 //! by its bare name.
 //!
-//! No URL may carry a credential: a URL with a user name, a password or a
-//! query is refused, and so is one whose scheme is not `http` or `https`.
+//! No URL may carry a credential: a URL with a user name, a password, a
+//! query or a fragment is refused, and so is one whose scheme is not `http` or `https`.
 //! Only the workspace manifest marks a provider deployed. A checkout's own
 //! `mxv.toml` that holds `[deployed.*]` gets a warning, and its tables are
 //! dropped, through [`super::Manifest::held_by`]. A workspace that has a
@@ -131,7 +131,8 @@ pub enum ConsumerValue {
 }
 
 /// A URL of a deployed provider: `http` or `https`, with a host, and with
-/// no user name, password or query, so it never carries a credential.
+/// no user name, password, query or fragment, so it never carries a
+/// credential.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeployedUrl {
     /// The URL as the manifest writes it.
@@ -190,9 +191,9 @@ impl FromStr for DeployedUrl {
                     .to_owned(),
             );
         }
-        if text.contains('?') {
+        if text.contains('?') || text.contains('#') {
             return Err(
-                "holds a query, which can carry a credential, and a credential goes in a `secret` entry"
+                "holds a query or a fragment, which can carry a credential, and a credential goes in a `secret` entry"
                     .to_owned(),
             );
         }
@@ -420,6 +421,60 @@ pub(crate) fn check_folders(
         }),
         None => Ok(()),
     }
+}
+
+/// Adds a warning to `manifest`, a workspace's manifest whose checkouts
+/// are in the folders `checkouts`, for each `consumers` key of a deployed
+/// table that names no unit, because mxv never matches such an entry. A
+/// `<checkout>/<unit>` key names a unit of that checkout, and a bare key
+/// a unit of the workspace manifest.
+pub(crate) fn warn_unknown_consumers(manifest: &mut Manifest, checkouts: &[String]) {
+    let several = checkouts.len() > 1;
+    let mut warnings = Vec::new();
+    for deployed in manifest.deployed.values() {
+        for consumer in deployed.consumers.keys() {
+            let known = match consumer.split_once('/') {
+                Some((checkout, unit)) => {
+                    checkouts.iter().any(|known| known == checkout)
+                        && manifest
+                            .unit(&if several {
+                                crate::lookup::prefixed(
+                                    &crate::lookup::checkout_prefix(checkout),
+                                    unit,
+                                )
+                            } else {
+                                unit.to_owned()
+                            })
+                            .is_some()
+                }
+                None => manifest.unit(consumer).is_some(),
+            };
+            if !known {
+                warnings.push(format!(
+                    "{}:{}: the consumer `{consumer}` of [deployed.{}] names no unit of the workspace, so mxv uses none of its entries",
+                    deployed.file.display(),
+                    deployed.line,
+                    deployed.folder
+                ));
+            }
+        }
+    }
+    manifest.warnings.extend(warnings);
+}
+
+/// Drops the deployed tables of `manifest`, the workspace manifest at
+/// `path`, which is a symbolic link or a hard link of another file, with a
+/// warning: a repository may have written such a file, and only the
+/// person's own workspace manifest marks a provider as deployed.
+pub(crate) fn drop_untrusted(manifest: &mut Manifest, path: &std::path::Path) {
+    if manifest.deployed.is_empty() {
+        return;
+    }
+    manifest.deployed.clear();
+    manifest.warnings.push(format!(
+        "the workspace manifest {} is a symbolic link or a hard link of another file, so mxv ignores its [deployed.*] tables, as it ignores a repository's own",
+        path.display()
+    ));
 }
 
 /// Returns the warning that the checkout's own manifest `manifest` holds
