@@ -104,6 +104,22 @@ workspace may need to act on.
 
 ### Changed
 
+- `mxv::manifest::starmap_invalid` for a starmap file that does not parse
+  lists each problem by its line and its kind's code, such as
+  `line 7 (starmap::spec::bad_value)` or `line 2 (starmap::spec::syntax)`,
+  once for each line and code, in its message and its `message` field, and
+  its recovery points to `starmap check`. It used to quote starmap's own
+  text, which holds the offending value, so a malformed secret reference
+  and its variable's name reached the output of `mxv up`, `restart` and
+  `run`.
+- `mxv::secret::unavailable`, and the warning for an optional secret that
+  fell back, say that the 1Password CLI failed, in mxv's own words, when
+  `op` fails for a reason mxv does not recognise, and ask the reader to
+  check the vault and item that each reference names. They used to quote
+  the last line `op` printed, which for `op inject` can name another
+  variable's reference. Any other failure of a secret store is named in
+  mxv's own words too, so no text of a store or a program reaches the
+  output.
 - A `[needs.*]` table names only its provider. `as` and `optional` moved to
   the starmap entry whose bind names the need, and a need that holds either
   now gets the warning `mxv::needs::moved`. multiverse's own `mxv.toml`

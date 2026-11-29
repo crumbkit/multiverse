@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use phase::{AppName, EnvironmentSource as _, ProcessName, SecretRead, WorkspaceId};
 use starmap::Secret;
-use starmap_resolve::{Lookup, Resolver, SecretError};
+use starmap_resolve::{Lookup, ResolveProblem, Resolver, SecretError};
 use tempfile::TempDir;
 
 use super::{
@@ -570,4 +570,79 @@ fn an_app_whose_secrets_mxv_did_not_read_is_refused_an_environment() {
     assert_eq!(error.variable(), "CLIENT_SECRET");
     let why = std::error::Error::source(&error).unwrap().to_string();
     assert!(why.contains("run `mxv up` again"), "{why}");
+}
+
+/// The reason that [`super::describe`] gives when `error` left the
+/// variable `name` of the starmap file `spec` without a value.
+fn described(spec: &str, name: &str, error: SecretError) -> String {
+    let (unit, _dir) = dispatcher(spec);
+    let declared = unit
+        .declared
+        .iter()
+        .find(|declared| declared.name.as_str() == name)
+        .unwrap();
+    super::describe(&ResolveProblem::Secret(error), declared)
+}
+
+/// The reason mxv gives when the 1Password CLI fails for a reason it does
+/// not recognise.
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them";
+
+#[test]
+fn a_failing_1password_cli_is_named_in_words_that_lead_to_no_command_that_prints_a_value() {
+    let error = SecretError::Program(std::io::Error::other(
+        "op inject exited with 1: [ERROR] could not resolve \"op://acme-staging/harness-sibling/credential\"",
+    ));
+
+    let reason = described(&dispatcher_spec(), "CLIENT_SECRET", error);
+
+    assert_eq!(reason, ONE_PASSWORD_FAILED);
+    for leaked in [
+        "op read",
+        "op://",
+        "harness-sibling",
+        "[ERROR]",
+        "op inject",
+    ] {
+        assert!(!reason.contains(leaked), "{leaked} in {reason}");
+    }
+}
+
+#[test]
+fn a_keychain_failure_is_named_in_words_of_mxv_own() {
+    let saved = variable("API_TOKEN", "source = \"secret\"", "\"required\"");
+    for (spec, name) in [
+        (saved.as_str(), "API_TOKEN"),
+        (dispatcher_spec().as_str(), "SIGNING_KEY"),
+    ] {
+        let error = SecretError::Program(std::io::Error::other(
+            "the Keychain item does not hold UTF-8 text",
+        ));
+
+        let reason = described(spec, name, error);
+
+        assert_eq!(reason, "the login Keychain could not return it", "{name}");
+    }
+}
+
+#[test]
+fn each_known_store_problem_is_named_in_words_of_mxv_own() {
+    for (error, words) in [
+        (SecretError::Locked, "the secret store is locked"),
+        (
+            SecretError::NotFound,
+            "the secret store has no such item or field",
+        ),
+        (
+            SecretError::Denied,
+            "access to the secret store was refused",
+        ),
+        (SecretError::Unsupported, "no resolver handles this secret"),
+        (
+            SecretError::Deadline,
+            "the secret store did not answer in time",
+        ),
+    ] {
+        assert_eq!(described(&dispatcher_spec(), "CLIENT_SECRET", error), words);
+    }
 }
