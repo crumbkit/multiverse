@@ -665,3 +665,108 @@ fn the_default_starmap_file_of_a_process_in_the_checkout_s_top_is_named_without_
         failure.message
     );
 }
+
+/// Returns every refusal message of `text`, joined, for a check that none
+/// of them quotes a sentinel.
+fn messages(text: &str) -> String {
+    parsed(text)
+        .refusals
+        .iter()
+        .map(|refusal| refusal.message.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_provide_whose_path_holds_a_url_or_a_secret_reference_is_refused_without_quoting_it() {
+    for path in [
+        "https://deploy:FAKEPASS43@api.example.com/v1?access_token=FAKESECRET43",
+        "op://Vault/Item/FAKESECRET44",
+        "run/FAKESECRET45@host",
+        "run/a b FAKESECRET46.sock",
+    ] {
+        let text = format!(
+            "[provides.api-socket]\nkind = \"socket\"\nunit = \"api\"\npath = \"{path}\"\n"
+        );
+        assert_eq!(
+            refused(&text),
+            [(RefusalCode::ProvideInvalid, Some(1))],
+            "{text}"
+        );
+        assert!(parsed(&text).declared.provides.is_empty(), "{text}");
+        let said = messages(&text);
+        assert!(!said.contains("FAKE"), "{said}");
+        assert!(!said.contains("://"), "{said}");
+    }
+}
+
+#[test]
+fn a_provide_whose_path_is_a_plain_relative_path_is_accepted() {
+    let text = "[provides.api-socket]\nkind = \"socket\"\nunit = \"api\"\npath = \"./run/api_v2-x.sock\"\n";
+    assert_eq!(refused(text), []);
+    assert_eq!(parsed(text).declared.provides.len(), 1);
+}
+
+#[test]
+fn a_need_or_provide_whose_name_is_not_a_name_is_refused_on_its_line_without_quoting_it() {
+    for text in [
+        "[needs.\"op://Vault/Item/FAKESECRET1\"]\nfrom = \"http\"\n",
+        "[needs.\"op://Vault/Item/FAKESECRET1\"]\nkind = \"postgres\"\n",
+        "[needs.\"op://Vault/Item/FAKESECRET1\"]\nrepo = \"github.com/acme/a\"\nas = \"X\"\n",
+        "[needs.\"ghp_FAKESECRET2\"]\nrepo = \"github.com/acme/a\"\ncontract = \"c\"\nfrom = \"http\"\n",
+        "[provides.\"https://u:FAKESECRET3@h.example/x\"]\nkind = \"pipe\"\n",
+        "[provides.\"op://Vault/FAKESECRET4\"]\nkind = \"socket\"\nunit = \"nope\"\npath = \"a.sock\"\n",
+    ] {
+        let refusals = refused(text);
+        assert_eq!(refusals.len(), 1, "{text}");
+        assert_eq!(refusals[0].1, Some(1), "{text}");
+        let said = messages(text);
+        assert!(!said.contains("FAKESECRET"), "{said}");
+        assert!(!said.contains("://"), "{said}");
+    }
+}
+
+#[test]
+fn an_entry_of_needs_that_is_not_a_table_and_not_a_name_is_refused_without_quoting_it() {
+    let text = "[needs]\n\"op://Vault/FAKESECRET18\" = \"x\"\n";
+    assert_eq!(refused(text), [(RefusalCode::Invalid, Some(2))]);
+    let said = messages(text);
+    assert!(!said.contains("FAKESECRET"), "{said}");
+}
+
+#[test]
+fn an_entry_of_needs_that_is_not_a_table_but_is_a_name_is_named() {
+    let text = "[needs]\ndb = \"x\"\n";
+    assert!(messages(text).contains("`db`"), "{}", messages(text));
+}
+
+#[test]
+fn an_unknown_key_that_is_not_a_name_is_refused_by_its_line_without_quoting_it() {
+    let long = format!(
+        "[needs.auth]\nrepo = \"github.com/acme/auth\"\nfrom = \"http\"\n{} = 1\n",
+        "x".repeat(24_000)
+    );
+    for (text, line) in [
+        (
+            "[needs.auth]\nrepo = \"github.com/acme/auth\"\nfrom = \"http\"\n\"op://Vault/Item/FAKESECRET3b\" = 1\n",
+            4,
+        ),
+        (
+            "[needs.auth]\nfrom = \"http\"\n\"ghp_FAKESECRET2\" = \"x\"\n",
+            3,
+        ),
+        (
+            "[provides.api-socket]\nkind = \"socket\"\nunit = \"api\"\npath = \"a.sock\"\n\"sign_in FAKESECRET5k\" = 1\n",
+            5,
+        ),
+        (long.as_str(), 4),
+    ] {
+        let refusals = refused(text);
+        assert_eq!(refusals.len(), 1, "{text}");
+        let said = messages(text);
+        assert!(!said.contains("FAKESECRET"), "{said}");
+        assert!(!said.contains("://"), "{said}");
+        assert!(!said.contains("xxxx"), "{said}");
+        assert!(said.contains(&format!("line {line}")), "{said}");
+    }
+}

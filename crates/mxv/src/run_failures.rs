@@ -1057,10 +1057,18 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
 /// Returns the recovery of a manifest that cannot be used.
 fn manifest_recovery(error: &ManifestError) -> Recovery {
     match &error.problem {
-        ManifestProblem::UnknownKey { key } => Recovery::hint(format!(
-            "remove or rename `{key}` in {}, because the manifest schema does not declare it",
-            shown(&error.path)
-        )),
+        ManifestProblem::UnknownKey { key } => Recovery::hint(match key {
+            Some(key) => format!(
+                "remove or rename `{key}` in {}, because the manifest schema does not declare it",
+                shown(&error.path)
+            ),
+            // A key that is not a plain name can be a secret, so the hint
+            // names its line in place of the key.
+            None => format!(
+                "remove or rename the unknown key on the line that the error names in {}, because the manifest schema does not declare it",
+                shown(&error.path)
+            ),
+        }),
         ManifestProblem::Newer { .. } => {
             Recovery::hint("upgrade mxv to a version that reads this manifest version")
         }
@@ -1114,7 +1122,9 @@ fn manifest_fields(error: &ManifestError) -> Vec<Field<'_>> {
         fields.push(Field::new("line", line));
     }
     match &error.problem {
-        ManifestProblem::UnknownKey { key } => fields.push(Field::new("key", key)),
+        ManifestProblem::UnknownKey { key } => {
+            fields.extend(key.as_ref().map(|key| Field::new("key", key)));
+        }
         ManifestProblem::Reserved { section } => fields.push(Field::new("section", section)),
         ManifestProblem::Newer { version } => fields.push(Field::new("version", *version)),
         ManifestProblem::UnitName { name } => fields.push(Field::new("unit", name)),

@@ -10,6 +10,6 @@ Examples:
   mxv needs --repo harness --repo dispatcher
 
 Effects: read-only, closed-world.
-Children: one indented line under a checkout for each table of its mxv.toml that the parser refused, which starts with `warning:` and names the file, line and code.
+Children: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.
 Global flags: --json, --fields <FIELD>, --full, --no-input. `mxv needs --help` describes them.
 Next: mxv needs --help explains each column.

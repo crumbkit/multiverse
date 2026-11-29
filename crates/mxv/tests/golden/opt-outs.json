@@ -278,7 +278,7 @@
     {
       "declaration": "children",
       "applies_to": "mxv needs",
-      "declares": "The text prints lines under each row for its warnings, and help describes them as: one indented line under a checkout for each table of its mxv.toml that the parser refused, which starts with `warning:` and names the file, line and code."
+      "declares": "The text prints lines under each row for its warnings, and help describes them as: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code."
     },
     {
       "declaration": "children",

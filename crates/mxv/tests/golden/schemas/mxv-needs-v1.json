@@ -662,7 +662,7 @@
           }
         },
         "warnings": {
-          "description": "Each `[needs.*]` or `[provides.*]` table that the parser refused,\nin the order of their lines.",
+          "description": "Each `[needs.*]` or `[provides.*]` table that the parser refused,\neach top-level table that mxv ignores although its name is close to\none of mxv's own, and the checkout's own `[deployed.*]` tables,\nwhich mxv ignores, in the order of their lines.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/WarningRow"
@@ -831,11 +831,11 @@
       ]
     },
     "WarningRow": {
-      "description": "A table that the parser refused.",
+      "description": "A table that the parser refused or that mxv ignores.",
       "type": "object",
       "properties": {
         "code": {
-          "description": "Why it was refused, such as `mxv::needs::service_keys`.",
+          "description": "Why it was refused or ignored, such as `mxv::needs::service_keys`\nor `mxv::manifest::ignored_table`.",
           "type": "string"
         },
         "file": {

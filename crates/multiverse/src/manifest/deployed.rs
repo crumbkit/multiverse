@@ -279,11 +279,11 @@ fn check_table(
 ) -> Result<Deployed, ManifestError> {
     let name = folder.get_ref();
     if !is_folder(name) {
+        // The name is left out, because a name that holds a `/` can be a
+        // URL or a secret reference written where a folder belongs.
         return Err(errors.invalid(
             &folder.span(),
-            format!(
-                "[deployed.{name}] does not name a checkout folder, which holds no `/` and is not `.` or `..`"
-            ),
+            "the [deployed.*] table on this line does not name a checkout folder, which holds no `/` and is not `.` or `..`".to_owned(),
         ));
     }
     let repo = table

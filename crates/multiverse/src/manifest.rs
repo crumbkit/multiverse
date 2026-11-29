@@ -3,8 +3,8 @@
 //! `mxv up` starts.
 //!
 //! The manifest is parsed strictly: a key that the schema does not declare
-//! fails with [`ManifestProblem::UnknownKey`], which names the key and its
-//! line. The top-level section `actions` is reserved for a later version
+//! fails with [`ManifestProblem::UnknownKey`], which names its line, and
+//! the key when it is a plain name. The top-level section `actions` is reserved for a later version
 //! and fails with [`ManifestProblem::Reserved`]. A `[secrets.<name>]` table
 //! declares a credential with the `check` command that uses it and the
 //! `sign_in` command line that obtains it.
@@ -112,18 +112,20 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use toml::Spanned;
 
+pub use self::ignored::{IgnoredTable, ignored_tables};
 use self::not_parsed::Stage;
 
 use crate::braces::{self, Piece};
 use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
-use crate::name::{WorkspaceName, is_unit_name};
+use crate::name::{WorkspaceName, is_plain_key, is_unit_name};
 use crate::needs::{Declared, Holder};
 use crate::redacted::Redacted;
 use crate::service::{Backend, PROVISION_APP, RESERVED_PREFIX, Service};
 use crate::store;
 
 pub(crate) mod deployed;
+mod ignored;
 mod not_parsed;
 mod services;
 #[cfg(test)]
@@ -659,8 +661,11 @@ pub struct ManifestError {
 pub enum ManifestProblem {
     /// The manifest holds a key that the schema does not declare.
     UnknownKey {
-        /// The key.
-        key: String,
+        /// The key, when it is a plain name: 1 to 64 lowercase letters,
+        /// digits, '-' and '_'. Any other key is `None`, because a key of
+        /// the file can be a secret, such as a 1Password reference written
+        /// where a name belongs, and a consumer quotes what it holds.
+        key: Option<String>,
     },
     /// The manifest states a version that a later version of mxv reads.
     Newer {
@@ -768,12 +773,13 @@ impl fmt::Display for ManifestError {
             None => path.to_string(),
         };
         match &self.problem {
-            ManifestProblem::UnknownKey { key } => {
-                write!(
+            ManifestProblem::UnknownKey { key } => match key {
+                Some(key) => write!(
                     formatter,
                     "{place}: the manifest has the unknown key `{key}`"
-                )
-            }
+                ),
+                None => write!(formatter, "{place}: the manifest has an unknown key"),
+            },
             ManifestProblem::Newer { version } => write!(
                 formatter,
                 "{place}: the manifest is version {version}, and this mxv reads version {MANIFEST_VERSION}"
@@ -1046,7 +1052,9 @@ impl Errors<'_> {
         let message = error.message();
         let span = error.span();
         let problem = match (stage, unknown_field(message)) {
-            (Stage::Schema, Some(key)) => ManifestProblem::UnknownKey { key },
+            (Stage::Schema, Some(key)) => ManifestProblem::UnknownKey {
+                key: is_plain_key(&key).then_some(key),
+            },
             _ => ManifestProblem::Invalid {
                 message: not_parsed::sentence(self.text, stage, message, span.as_ref()),
             },
@@ -1146,25 +1154,11 @@ fn check_top_level(errors: &Errors<'_>, text: &str) -> Result<Vec<String>, Manif
         if OWN_KEYS.contains(&name) {
             continue;
         }
-        let tables = match value.get_ref() {
-            toml::de::DeValue::Table(_) => true,
-            toml::de::DeValue::Array(items) => {
-                !items.is_empty()
-                    && items
-                        .iter()
-                        .all(|item| matches!(item.get_ref(), toml::de::DeValue::Table(_)))
-            }
-            toml::de::DeValue::String(_)
-            | toml::de::DeValue::Integer(_)
-            | toml::de::DeValue::Float(_)
-            | toml::de::DeValue::Boolean(_)
-            | toml::de::DeValue::Datetime(_) => false,
-        };
-        if !tables {
+        if !ignored::holds_tables(value.get_ref()) {
             return Err(errors.at(
                 Some(&key.span()),
                 ManifestProblem::UnknownKey {
-                    key: name.to_owned(),
+                    key: is_plain_key(name).then(|| name.to_owned()),
                 },
             ));
         }
@@ -1174,17 +1168,11 @@ fn check_top_level(errors: &Errors<'_>, text: &str) -> Result<Vec<String>, Manif
                 "the top-level table `[permissions]` sandboxes nothing, because mxv sandboxes each process on its own; move its keys to `[processes.<name>.permissions]` of each process that should run sandboxed".to_owned(),
             ));
         }
-        let place = format!("{}:{}", errors.path.display(), errors.line(&key.span()));
-        if name == "process" {
+        if let Some(message) = ignored::message(name) {
             warnings.push(format!(
-                "{place}: mxv ignores the table `[process.*]`, which is phase's, and runs only the processes of `[processes.*]`"
-            ));
-        } else if !PHASE_TABLES.contains(&name)
-            && !RENAMED_TABLES.contains(&name)
-            && let Some(meant) = near_miss(name)
-        {
-            warnings.push(format!(
-                "{place}: mxv ignores the table `[{name}]`, whose name is close to mxv's `{meant}`, and reads nothing from it"
+                "{}:{}: {message}",
+                errors.path.display(),
+                errors.line(&key.span())
             ));
         }
     }

@@ -36,4 +36,4 @@ Columns:
   provides  Each port, route, unit and socket that a need's `from` can name in this checkout.
 
 Effects: read-only, closed-world.
-Children: one indented line under a checkout for each table of its mxv.toml that the parser refused, which starts with `warning:` and names the file, line and code.
+Children: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.

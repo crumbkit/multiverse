@@ -31,6 +31,12 @@ pub const NEEDS_NOT_A_CHECKOUT: Code = Code::from_spelling("mxv::needs::not_a_ch
 /// The code of a checkout whose `origin` remote is missing or names no
 /// hosted repository.
 pub const NEEDS_NO_ORIGIN: Code = Code::from_spelling("mxv::needs::no_origin");
+/// The code of the warning of a top-level table that mxv ignores although
+/// its name is close to one of mxv's own, such as `[need.x]`.
+const IGNORED_TABLE: &str = "mxv::manifest::ignored_table";
+/// The code of the warning of the `[deployed.*]` tables of a checkout's
+/// own `mxv.toml`, which mxv ignores.
+const DEPLOYED_IGNORED: &str = "mxv::deployed::ignored";
 
 /// The document that `mxv needs` prints.
 pub(crate) const NEEDS: Document<Batch<NeedsRow, crumbkit::Error>> = Document::new(
@@ -99,7 +105,9 @@ pub(crate) struct NeedsRow {
     /// this checkout.
     provides: Vec<ProvideRow>,
     /// Each `[needs.*]` or `[provides.*]` table that the parser refused,
-    /// in the order of their lines.
+    /// each top-level table that mxv ignores although its name is close to
+    /// one of mxv's own, and the checkout's own `[deployed.*]` tables,
+    /// which mxv ignores, in the order of their lines.
     warnings: Vec<WarningRow>,
 }
 
@@ -176,10 +184,11 @@ struct ProvideRow {
     line: Option<usize>,
 }
 
-/// A table that the parser refused.
+/// A table that the parser refused or that mxv ignores.
 #[derive(Debug, Serialize, JsonSchema)]
 struct WarningRow {
-    /// Why it was refused, such as `mxv::needs::service_keys`.
+    /// Why it was refused or ignored, such as `mxv::needs::service_keys`
+    /// or `mxv::manifest::ignored_table`.
     code: String,
     /// The file of the table, relative to the checkout.
     file: String,
@@ -211,7 +220,7 @@ impl Row for NeedsRow {
     const COLUMNS: &'static [&'static str] = &["dir", "origin", "needs", "provides"];
     const CHILDREN: Option<Children<Self>> = Some(
         Children::field("warnings").lines(Self::child_lines).help(
-            "one indented line under a checkout for each table of its mxv.toml that the parser refused, which starts with `warning:` and names the file, line and code.",
+            "one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.",
         ),
     );
     // A person copies the directory into the next command.
@@ -280,6 +289,31 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
     let bound = needs::need_variables(&manifest, &root)
         .map_err(|unrunnable| starmap_invalid(&shown, unrunnable))?;
     row.warnings = parsed.refusals.iter().map(warning).collect();
+    row.warnings.extend(
+        multiverse::ignored_tables(&text)
+            .into_iter()
+            .map(|table| WarningRow {
+                code: IGNORED_TABLE.to_owned(),
+                file: MANIFEST_FILE.to_owned(),
+                line: Some(table.line),
+                message: table.message,
+            }),
+    );
+    // Only the workspace manifest marks a provider as deployed, so mxv up
+    // ignores these tables of a checkout's own file. The warning names no
+    // folder, because a folder can hold any text but a `/`.
+    if let Some(first) = manifest
+        .deployed
+        .values()
+        .min_by_key(|deployed| deployed.line)
+    {
+        row.warnings.push(WarningRow {
+            code: DEPLOYED_IGNORED.to_owned(),
+            file: MANIFEST_FILE.to_owned(),
+            line: Some(first.line),
+            message: "mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed".to_owned(),
+        });
+    }
     for need in &parsed.declared.needs {
         match need_row(need, &bound) {
             Ok(need) => row.needs.push(need),
@@ -306,7 +340,7 @@ fn need_row(need: &Need, bound: &[NeedVariable]) -> Result<NeedRow, WarningRow> 
         Provider::Repo(origin) => {
             let key = origin.origin_key().ok_or_else(|| {
                 refused(format!(
-                    "the key repo of the need `{}` names no hosted repository's origin key, because it is a path on this machine, has a scheme other than ssh, git, http or https, or has a query, a fragment or a credential in its path; name the provider's hosted repository, such as github.com/acme/dispatcher",
+                    "the key repo of the need `{}` names no hosted repository's origin key, because it is a path on this machine, has a scheme other than ssh, git, http or https, or has a query, a fragment, a credential, a ';' or a '%' in its path; name the provider's hosted repository, such as github.com/acme/dispatcher",
                     need.name
                 ))
             })?;

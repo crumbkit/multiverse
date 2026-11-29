@@ -636,7 +636,7 @@ fn an_invalid_starmap_file_fails_its_checkout_with_starmap_invalid() {
 }
 
 #[test]
-fn no_secret_reference_and_no_password_of_an_origin_reach_the_output() {
+fn no_user_name_and_no_password_of_an_origin_reach_the_output() {
     let setup = Setup::new();
     setup.needs_case();
     let (exit, document, stderr) = setup.json(&["needs", "--repo", "harness"]);
@@ -649,7 +649,10 @@ fn no_secret_reference_and_no_password_of_an_origin_reach_the_output() {
         + &stderr
         + &String::from_utf8_lossy(&text.stdout)
         + &String::from_utf8_lossy(&text.stderr);
-    for secret in ["hunter2-token", "someone", "op://", "CLIENT_SECRET"] {
+    assert!(said.contains("github.com/acme/harness"), "{said}");
+    // The origin is https://someone:hunter2-token@github.com/acme/harness.git,
+    // so each of these is printed if origin_key keeps the user part.
+    for secret in ["hunter2-token", "someone"] {
         assert!(!said.contains(secret), "{secret} in {said}");
     }
 }
@@ -1272,4 +1275,167 @@ fn conforms(root: &Value, schema: &Value, value: &Value, path: &str) -> Result<(
         }
     }
     Ok(())
+}
+
+/// A harness's `mxv.toml` with a fake secret in the places where a parser
+/// could echo the file's own text: the name of a need, a key of a need,
+/// the name and a key of a provide, a provide's path, and an entry of
+/// `[needs]` that is not a table.
+const SENTINEL_NAMES: &str = r#"version = 1
+
+[processes.runner]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+
+[needs."op://acme-vault/acme-item/SENTINEL51"]
+from = "http"
+
+[needs.auth-api]
+repo = "github.com/acme/auth"
+from = "api"
+"op://acme-vault/acme-item/SENTINEL52" = 1
+
+[provides."https://u:SENTINEL53@h.example/x"]
+kind = "pipe"
+
+[provides.runner-socket]
+kind = "socket"
+unit = "runner"
+path = "run/runner.sock"
+"sign_in SENTINEL54" = 1
+
+[provides.runner-api]
+kind = "socket"
+unit = "runner"
+path = "https://deploy:SENTINEL55@api.example.com/v1?access_token=SENTINEL56"
+
+[provides.runner-vault]
+kind = "socket"
+unit = "runner"
+path = "op://acme-vault/acme-item/SENTINEL57"
+"#;
+
+#[test]
+fn a_name_a_key_or_a_provide_path_that_is_not_plain_is_a_warning_on_its_line_that_quotes_none_of_it()
+ {
+    let setup = Setup::new();
+    let manifest = format!("{SENTINEL_NAMES}\n[needs.more]\n\"ghp_SENTINEL58\" = \"x\"\n");
+    setup.repository("harness", &[("mxv.toml", &manifest)]);
+    setup.origin("harness", "https://github.com/acme/harness");
+    let (exit, document, said) = streams(&setup, &["needs", "--repo", "harness"]);
+    assert_eq!(exit, 0, "{document}");
+    let harness = setup.row(&document, "harness");
+    assert_eq!(harness["needs"], serde_json::json!([]), "{document}");
+    assert!(
+        !harness["provides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|provide| provide["kind"] == "socket"),
+        "{document}"
+    );
+    let lines: Vec<u64> = harness["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| warning["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [6, 9, 14, 17, 23, 28, 33], "{document}");
+    for (stream, text) in &said {
+        for leaked in ["SENTINEL5", "op://", "acme-vault", "h.example", "sign_in"] {
+            assert!(!text.contains(leaked), "{leaked} in {stream}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_manifest_key_that_is_not_plain_fails_its_checkout_by_line_and_quotes_none_of_it() {
+    let setup = Setup::new();
+    setup.needs_case();
+    let unknown = format!("\"op://acme-vault/acme-item/SENTINEL61\" = 1\n{NEEDS_HARNESS}");
+    setup.repository("unknown", &[("mxv.toml", &unknown)]);
+    setup.origin("unknown", "https://github.com/acme/unknown");
+    let missing = format!(
+        "{NEEDS_HARNESS}\n[processes.\"op://acme-vault/acme-item/SENTINEL62\"]\ncwd = \".\"\n"
+    );
+    setup.repository("missing", &[("mxv.toml", &missing)]);
+    setup.origin("missing", "https://github.com/acme/missing");
+    let (exit, document, said) = streams(
+        &setup,
+        &[
+            "needs",
+            "--repo",
+            "unknown",
+            "--repo",
+            "missing",
+            "--repo",
+            "dispatcher",
+        ],
+    );
+    assert_eq!(exit, 1, "{document}");
+    setup.row(&document, "dispatcher");
+    let codes: Vec<&str> = document["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["mxv::manifest::unknown_key", "mxv::manifest::invalid"],
+        "{document}"
+    );
+    assert_eq!(document["failures"][0]["fields"]["line"], 1, "{document}");
+    for (stream, text) in &said {
+        for leaked in ["SENTINEL6", "op://", "acme-vault"] {
+            assert!(!text.contains(leaked), "{leaked} in {stream}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_misspelt_top_level_table_and_a_checkout_s_own_deployed_table_are_warnings_of_needs() {
+    let setup = Setup::new();
+    let manifest = single(
+        "[need.dispatcher-http]\nrepo = \"github.com/acme/dispatcher\"\nfrom = \"http\"\n\n[deployed.auth]\nurl = \"https://auth.acme.example\"\n",
+    );
+    setup.repository("shelf", &[("mxv.toml", &manifest)]);
+    setup.origin("shelf", "https://github.com/acme/shelf");
+    let (exit, document, said) = streams(&setup, &["needs", "--repo", "shelf"]);
+    assert_eq!(exit, 0, "{document}");
+    let row = setup.row(&document, "shelf");
+    assert_eq!(row["needs"], serde_json::json!([]), "{document}");
+    let warnings: Vec<(String, u64)> = row["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| {
+            (
+                warning["code"].as_str().unwrap().to_owned(),
+                warning["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            ("mxv::manifest::ignored_table".to_owned(), 5),
+            ("mxv::deployed::ignored".to_owned(), 9),
+        ],
+        "{document}"
+    );
+    assert!(
+        row["warnings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`[need]`"),
+        "{document}"
+    );
+    let (_, text_stdout) = &said[2];
+    assert!(
+        text_stdout.contains("warning: mxv.toml:5: mxv::manifest::ignored_table"),
+        "{text_stdout}"
+    );
+    for (_, text) in &said {
+        assert!(!text.contains("auth.acme.example"), "{text}");
+    }
 }

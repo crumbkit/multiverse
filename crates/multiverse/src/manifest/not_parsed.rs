@@ -11,6 +11,8 @@ use std::ops::Range;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
+use crate::name::is_bare_key;
+
 /// The step of the parse that failed.
 #[derive(Clone, Copy)]
 pub(super) enum Stage {
@@ -170,17 +172,31 @@ fn walk_value(
     }
 }
 
+/// The part of a key path that stands for a key that the sentence leaves
+/// out.
+const UNNAMED_KEY: &str = "<a key that is not a name>";
+
+/// The most bytes of a key that a key path quotes.
+const MOST_KEY_BYTES: usize = 64;
+
 /// Returns `key` as a part of a key path: bare when TOML would write it
-/// bare, and in double quotes otherwise.
+/// bare, in double quotes when it holds only letters, digits, '.', '-',
+/// '_' and '/', as a `<checkout>/<unit>` key does, and [`UNNAMED_KEY`]
+/// when it holds any other character or more than 64 bytes. A key with a
+/// ':', an '@' or a space can be a URL, a 1Password reference or a token
+/// written where a name belongs, so it is never quoted.
 fn key_part(key: &str) -> String {
-    let bare = !key.is_empty()
+    let named = !key.is_empty()
+        && key.len() <= MOST_KEY_BYTES
         && key
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
-    if bare {
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'/'));
+    if !named {
+        UNNAMED_KEY.to_owned()
+    } else if is_bare_key(key) {
         key.to_owned()
     } else {
-        format!("\"{}\"", key.escape_debug())
+        format!("\"{key}\"")
     }
 }
 

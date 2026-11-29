@@ -16,10 +16,14 @@ workspace may need to act on.
   that is missing or outside any git checkout fails with
   `mxv::needs::not_a_checkout`, and a checkout whose `origin` is missing or
   is a path on this machine, including a `file://` URL, or has another
-  scheme than ssh, git, http and https, a query, a fragment or an `@` or
-  `:` in its path, fails with `mxv::needs::no_origin`; the other
-  directories still print. A starmap file that does not parse is named by
-  each problem's line and code, with no value of the file. The command
+  scheme than ssh, git, http and https, a query, a fragment or an `@`,
+  `:`, `;` or `%` in its path, fails with `mxv::needs::no_origin`; the
+  other directories still print. A starmap file that does not parse is
+  named by each problem's line and code, with no value of the file. The
+  warnings also hold each top-level table that mxv ignores although its
+  name is close to one of mxv's own, such as `[need.x]`, with the code
+  `mxv::manifest::ignored_table`, and the checkout's own `[deployed.*]`
+  tables, which mxv ignores, with `mxv::deployed::ignored`. The command
   reads no workspace record and no value of any variable.
   `multiverse::needs::need_variables` returns the variables whose bind
   names a need, and `RepoOrigin::origin_key` returns an origin's key, or
@@ -27,6 +31,19 @@ workspace may need to act on.
 
 ### Changed
 
+- A provide's `path` holds 1 to 104 letters, digits, `.`, `-`, `_` and
+  `/`, so a URL or a secret reference typed in its place is refused with
+  `mxv::provides::invalid` and never printed. A refusal of a `[needs.*]`
+  or `[provides.*]` table checks the table's name first and quotes a name
+  or key only when it is 1 to 64 lowercase letters, digits, `-` and `_`;
+  any other key is named by its line. A manifest error names an unknown
+  key only when it is such a name, and a key path writes
+  `<a key that is not a name>` for a key that holds more than 64 bytes or
+  a character other than a letter, a digit, `.`, `-`, `_` and `/`.
+  `ManifestProblem::UnknownKey`'s
+  `key` is an `Option<String>`, `None` for a key that is not a plain
+  name. `multiverse::ignored_tables` returns the top-level tables that mxv
+  ignores although their names are close to one of mxv's own.
 - `KeychainPlace::Scratch` and `Runs::with_keychain` are hidden from the
   multiverse documentation and outside the semver promise, because only
   tests may name them. A build of mxv's tests without debug assertions,

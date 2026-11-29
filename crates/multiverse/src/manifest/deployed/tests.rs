@@ -15,7 +15,7 @@ fn refused(text: &str) -> (Option<usize>, String) {
     let message = if let ManifestProblem::Invalid { message } = &error.problem {
         message.clone()
     } else if let ManifestProblem::UnknownKey { key } = &error.problem {
-        format!("unknown key {key}")
+        format!("unknown key {}", key.as_deref().unwrap_or_default())
     } else {
         panic!("not invalid: {:?}", error.problem)
     };
