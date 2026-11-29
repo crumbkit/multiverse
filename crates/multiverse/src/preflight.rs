@@ -3,11 +3,14 @@
 //! command that signs in.
 //!
 //! A check runs the real command that uses the credential, such as `aws
-//! sts get-caller-identity` or an `op read` of one item, because a status
-//! command such as `op whoami` can say yes while a read fails. The check's
-//! standard streams go to nowhere, so the value a read command prints
-//! never reaches mxv, and the report holds only names, outcomes and the
-//! sign-in command lines that the manifest declares.
+//! sts get-caller-identity` or an `op item list` of the vault that holds
+//! the item, because a status command such as `op whoami` can say yes
+//! while a read fails. An `op read` check prints the value and an `op item
+//! get` check prints each field that is not of the concealed type, so a
+//! manifest should use neither. The check's standard streams go to
+//! nowhere, so a value that a check prints never reaches mxv, and the
+//! report holds only names, outcomes and the sign-in command lines that
+//! the manifest declares.
 //!
 //! A check is a command that a repository's manifest declares, so mxv runs
 //! it only after a person approved that exact command line at a terminal.

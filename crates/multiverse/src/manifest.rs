@@ -238,9 +238,9 @@ impl fmt::Display for TaskName {
 #[non_exhaustive]
 pub struct Secret {
     /// A command that uses the credential for real, such as `aws sts
-    /// get-caller-identity` or `op read` of one item. It succeeds when the
-    /// credential works. mxv discards its output, because a read command
-    /// prints the value.
+    /// get-caller-identity` or `op item list` of the vault that holds the
+    /// item. It succeeds when the credential works. mxv discards its
+    /// output, because a check such as `op read` prints the value.
     pub check: Command,
     /// The full command line the person runs to sign in, such as
     /// `aws sso login --profile work`.

@@ -1081,9 +1081,11 @@ affects only its unit:
   failure of `op inject` fails every reference read with it, so the
   message asks the reader to check, without printing a value, that the
   vault and item each reference names exist and can be opened, and names
-  `op vault list` and `op item get <item> --vault <vault>` without
-  `--reveal` as checks that print no secret field. It never names `op
-  read`, because `op read` on a good reference prints its value.
+  `op vault list` and `op item list --vault <vault>` as checks that print
+  no field of an item. It never names `op read`, because `op read` on a
+  good reference prints its value, and it never names `op item get`,
+  because `op item get` prints each field that is not of the concealed
+  type, and every field in JSON output or from an `op` older than 2.30.
 - A manifest `env` value for a variable that the unit's starmap file
   declares `source = "secret"` keeps the unit from starting too, before
   any build, so the value never stands in for the secret. The unit is a
@@ -1659,21 +1661,23 @@ check = ["aws", "sts", "get-caller-identity", "--profile", "work"]
 sign_in = "aws sso login --profile work"
 
 [secrets.op]
-check = ["op", "item", "get", "deploy-token", "--vault", "Private"]
+check = ["op", "item", "list", "--vault", "Private"]
 sign_in = "op signin --account my.1password.com"
 ```
 
 `check` is a program and its arguments, run without a shell, and it should be
 the real command that uses the credential. A status command such as `op
 whoami` can succeed while a read fails, so the check of a 1Password secret
-gets the item that holds it. `op item get` without `--reveal` prints the
-item's fields with each concealed field hidden, so a person who runs the
-check by hand sees no secret value. Avoid an `op read` check, which prints
-the value. mxv discards the check's output, so a value that a check prints
-is never printed, stored or passed on, and the approval prompt warns that a
-check command must not be run by hand. A check that exits with 0
-works. A check that exits with another code, cannot start, or runs for more
-than 20 seconds does not work, and mxv stops it at 20 seconds.
+lists the items of the vault that holds it. `op item list` prints item
+titles and no field of an item. Avoid an `op read` check, which prints the
+value, and an `op item get` check, which prints each field that is not of
+the concealed type, and every field in JSON output or from an `op` older
+than 2.30. mxv discards the check's output, so a value that a check prints
+is never printed, stored or passed on. A check can be any command, so the
+approval prompt warns that a check command must not be run by hand. A
+check that exits with 0 works. A check that exits with another code, cannot
+start, or runs for more than 20 seconds does not work, and mxv stops it at
+20 seconds.
 
 `mxv preflight` runs each check of the workspace's manifest files and prints
 every secret with its result. It lists each sign-in that is needed in one

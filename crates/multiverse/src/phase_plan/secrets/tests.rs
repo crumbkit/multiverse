@@ -586,7 +586,7 @@ fn described(spec: &str, name: &str, error: SecretError) -> String {
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
 /// not recognise.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check, without printing a value, that the vault and item each reference names exist and that you can open them, such as with `op vault list` and with `op item get <item> --vault <vault>` without `--reveal`";
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item, such as `op vault list` and `op item list --vault <vault>`";
 
 #[test]
 fn a_failing_1password_cli_is_named_in_words_that_lead_to_no_command_that_prints_a_value() {
@@ -599,6 +599,8 @@ fn a_failing_1password_cli_is_named_in_words_that_lead_to_no_command_that_prints
     assert_eq!(reason, ONE_PASSWORD_FAILED);
     for leaked in [
         "op read",
+        "op item get",
+        "--reveal",
         "op://",
         "harness-sibling",
         "[ERROR]",
@@ -651,6 +653,7 @@ fn each_known_store_problem_is_named_in_words_of_mxv_own() {
 /// a reference, and a command that prints a value.
 const NEVER_IN_A_REASON: &[&str] = &[
     "op read",
+    "op item get",
     "op inject",
     "op://",
     "acme-staging",

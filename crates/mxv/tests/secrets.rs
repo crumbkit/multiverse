@@ -648,7 +648,7 @@ bind = { one-password = "op://acme-staging/harness-partner/credential" }
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
 /// not recognise.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check, without printing a value, that the vault and item each reference names exist and that you can open them, such as with `op vault list` and with `op item get <item> --vault <vault>` without `--reveal`";
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item, such as `op vault list` and `op item list --vault <vault>`";
 
 /// Asserts that `text` holds no reference other than the from clause
 /// `from REFERENCE` of the client secret, nothing that the fake `op`

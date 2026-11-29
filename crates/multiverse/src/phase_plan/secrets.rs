@@ -802,10 +802,12 @@ fn describe_one_password(error: &io::Error) -> &'static str {
 }
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
-/// not recognise. The checks it names print no secret field: `op vault
-/// list` prints vault names, and `op item get` conceals each secret field
-/// unless it is given `--reveal`.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check, without printing a value, that the vault and item each reference names exist and that you can open them, such as with `op vault list` and with `op item get <item> --vault <vault>` without `--reveal`";
+/// not recognise. The checks it names print no field of an item: `op vault
+/// list` prints vault names, and `op item list` prints item titles. It
+/// names no `op item get`, because that command prints each field that is
+/// not of the concealed type, and every field in JSON output or from an
+/// `op` older than 2.30.
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item, such as `op vault list` and `op item list --vault <vault>`";
 
 /// Returns why the login Keychain refused to delete a workspace's items,
 /// as `error` says, in words of mxv's own that hold no text of the
