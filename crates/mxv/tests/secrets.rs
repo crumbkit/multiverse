@@ -200,6 +200,7 @@ impl Setup {
     /// on `PATH`.
     fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
+        assert_only_the_fake_op_is_on_path(&self.bin());
         grants::before(&root.join("state/mxv"), args);
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
@@ -330,6 +331,33 @@ fn failure(document: &Value) -> &Value {
     let failures = document["failures"].as_array().unwrap();
     assert_eq!(failures.len(), 1, "{document}");
     &failures[0]
+}
+
+/// Panics unless the fake `op` in `bin` is an executable file and no
+/// directory of [`PATH`] holds an `op`, so `mxv` can never run the real
+/// 1Password CLI in a test.
+fn assert_only_the_fake_op_is_on_path(bin: &Path) {
+    let fake = bin.join("op");
+    let mode = fs::metadata(&fake).map(|metadata| metadata.permissions().mode());
+    assert!(
+        mode.is_ok_and(|mode| mode & 0o111 != 0),
+        "the fake op at {} is missing or not executable, so a test could run the real op",
+        fake.display()
+    );
+    for dir in PATH.split(':') {
+        let real = Path::new(dir).join("op");
+        assert!(
+            !real.exists(),
+            "{} lies on the test PATH, so a test could run the real op",
+            real.display()
+        );
+    }
+}
+
+#[test]
+fn the_test_path_holds_no_op_but_the_fake() {
+    let setup = Setup::new(true);
+    assert_only_the_fake_op_is_on_path(&setup.bin());
 }
 
 #[test]

@@ -4,8 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The `PATH` of each run, which finds git on Linux and macOS.
-pub(crate) const PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
+/// The `PATH` of each run, which finds git on Linux and macOS. It leaves
+/// out `/opt/homebrew/bin` and `/usr/local/bin`, where the real 1Password
+/// CLI is installed, so a test reaches `op` only through a fake that it
+/// puts first on `PATH`.
+pub(crate) const PATH: &str = "/usr/bin:/bin";
 
 /// The variables that keep git from reading the person's own configuration
 /// and give commits an author.
