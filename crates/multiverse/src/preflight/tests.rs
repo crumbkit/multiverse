@@ -45,24 +45,30 @@ fn a_check_that_fails_needs_its_sign_in_command() {
     let missing = report.missing();
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0].name, "aws");
-    assert_eq!(missing[0].sign_in, "aws sso login --profile work");
 }
 
 #[test]
-fn one_message_lists_every_sign_in_with_its_exact_command() {
+fn one_message_names_the_table_of_every_sign_in_without_quoting_its_command() {
     let report = run(concat!(
         "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login --profile work\"\n",
         "[secrets.good]\ncheck = [\"true\"]\nsign_in = \"never shown\"\n",
         "[secrets.op]\ncheck = [\"false\"]\nsign_in = \"op signin --account my\"\n",
     ));
     let message = report.message().unwrap();
-    assert!(message.contains("2 sign-ins"), "{message}");
-    assert!(
-        message.contains("aws sso login --profile work"),
-        "{message}"
+    assert_eq!(
+        message,
+        "2 sign-ins are needed before work starts, for `[secrets.aws]` and `[secrets.op]`. Sign in to each one's secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again"
     );
-    assert!(message.contains("op signin --account my"), "{message}");
-    assert!(!message.contains("never shown"), "{message}");
+}
+
+#[test]
+fn the_message_never_sends_the_reader_to_a_sign_in_that_no_person_approved() {
+    let report =
+        run("[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login --profile work\"\n");
+    let message = report.message().unwrap();
+    for sent in ["sign_in", "aws sso login", "mxv.toml"] {
+        assert!(!message.contains(sent), "{sent} in {message}");
+    }
 }
 
 #[test]
@@ -83,9 +89,18 @@ fn a_check_that_hangs_is_stopped_and_counts_as_missing() {
 }
 
 #[test]
-fn the_message_wraps_each_sign_in_command_in_backticks() {
-    let report = run("[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login\"\n");
-    assert!(report.message().unwrap().contains("aws: `aws sso login`"));
+fn the_message_quotes_no_sign_in_command_which_can_print_a_secret() {
+    let report = run(
+        "[secrets.acme]\ncheck = [\"false\"]\nsign_in = \"op read op://acme-other/acme-item/SENTINEL4\"\n",
+    );
+    let message = report.message().unwrap();
+    assert_eq!(
+        message,
+        "1 sign-in is needed before work starts, for `[secrets.acme]`. Sign in to its secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again"
+    );
+    for leaked in ["op read", "op://", "SENTINEL4"] {
+        assert!(!message.contains(leaked), "{leaked} in {message}");
+    }
 }
 
 #[test]

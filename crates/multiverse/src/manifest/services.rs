@@ -373,23 +373,26 @@ fn check_service_env(
                 ),
             ));
         }
-        let parsed = ServiceValue::parse(value.get_ref()).map_err(|bad| {
+        // The message names the variable and the service and no part of
+        // the value, because a value can hold a secret.
+        let parsed = ServiceValue::parse(value.get_ref()).map_err(|_| {
             errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of `{name}` in the service `{service}` has a brace at `{bad}` that is not a placeholder such as `{{endpoint}}`, `{{port}}`, `{{host_port}}` or `{{table.<name>}}`; write `{{{{` or `}}}}` for a literal brace"
+                    "the value of `{name}` in the service `{service}` has a brace that is not part of a placeholder such as `{{endpoint}}`, `{{port}}`, `{{host_port}}` or `{{table.<name>}}`; write `{{{{` or `}}}}` for a literal brace"
                 ),
             )
         })?;
-        if let Some(placeholder) = parsed
+        // As above, the message quotes no part of the value, because a
+        // placeholder's resource name can be a pasted secret.
+        if parsed
             .placeholders()
-            .find(|placeholder| !checked.declares(placeholder))
+            .any(|placeholder| !checked.declares(placeholder))
         {
             return Err(errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of `{name}` in the service `{service}` names {}, which the service does not declare",
-                    placeholder.text()
+                    "the value of `{name}` in the service `{service}` has a placeholder, such as `{{table.<name>}}`, that names a resource the service does not declare"
                 ),
             ));
         }

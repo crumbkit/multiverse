@@ -191,6 +191,48 @@ fn the_moved_refusal_says_that_the_starmap_entry_names_the_variable_and_its_unse
 }
 
 #[test]
+fn a_need_whose_repo_holds_a_query_or_a_fragment_is_refused_without_quoting_it() {
+    for repo in [
+        "https://h.example/acme/auth.git?access_token=SENTINEL41",
+        "https://h.example/acme/auth.git#frag-SENTINEL42",
+        "https://h.example/acme/auth.git?access_token=SENTINEL41#frag-SENTINEL42",
+        "github.com/acme/auth?access_token=SENTINEL41",
+    ] {
+        let text = format!("ports = []\n[needs.auth-api]\nrepo = \"{repo}\"\nfrom = \"api\"\n");
+        let parsed = parsed(&text);
+        let [refusal] = parsed.refusals.as_slice() else {
+            panic!("{repo}: {:?}", parsed.refusals);
+        };
+        assert_eq!(refusal.code, RefusalCode::Invalid, "{repo}");
+        assert_eq!(refusal.line, Some(2), "{repo}");
+        assert!(
+            refusal.message.contains("repo of the need `auth-api`"),
+            "{}",
+            refusal.message
+        );
+        assert!(
+            refusal.message.contains("query or a fragment"),
+            "{}",
+            refusal.message
+        );
+        for leaked in [
+            "SENTINEL41",
+            "SENTINEL42",
+            "access_token",
+            "frag-",
+            "h.example",
+        ] {
+            assert!(
+                !refusal.message.contains(leaked),
+                "{leaked} in {}",
+                refusal.message
+            );
+        }
+        assert!(parsed.declared.needs.is_empty(), "{repo}");
+    }
+}
+
+#[test]
 fn a_need_with_both_a_repository_and_a_contract_is_refused_with_its_line() {
     let text = "ports = []\n[needs.auth-api]\nrepo = \"github.com/acme/auth\"\ncontract = \"acme.auth.v1\"\nfrom = \"api\"\n";
     assert_eq!(refused(text), [(RefusalCode::Invalid, Some(2))]);

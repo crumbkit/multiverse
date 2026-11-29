@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "mxv/preflight/v1",
-  "description": "Each secret that the workspace's manifest declares, whether its check command worked, and for each one that did not, the command line that signs in.",
+  "title": "mxv/preflight/v2",
+  "description": "Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, and why when it did not.",
   "type": "object",
   "properties": {
     "schema": {
       "description": "The id of this document.",
-      "const": "mxv/preflight/v1"
+      "const": "mxv/preflight/v2"
     },
     "dry_run": {
       "description": "Present, and true, when the run was a dry run that changed nothing.",
@@ -651,7 +651,7 @@
           }
         },
         "message": {
-          "description": "One message that names every sign-in the person must do, each with\nits exact command, or null when none is needed.",
+          "description": "One message that names every sign-in the person must do, each by\nits `[secrets.*]` table, and asks the person to sign in the way they\nnormally do or to ask the repository's owner, or null when none is\nneeded. It never sends the person to a table's `sign_in`, which a\nrepository can write as a command that prints a secret.",
           "type": [
             "string",
             "null"
@@ -702,17 +702,12 @@
               "type": "null"
             }
           ]
-        },
-        "sign_in": {
-          "description": "The command line that signs in, which the manifest declares.",
-          "type": "string"
         }
       },
       "required": [
         "name",
         "works",
-        "reason",
-        "sign_in"
+        "reason"
       ]
     },
     "Reason": {

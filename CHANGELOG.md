@@ -133,18 +133,111 @@ workspace may need to act on.
   lists each problem by its line and its kind's code, such as
   `line 7 (starmap::spec::bad_value)` or `line 2 (starmap::spec::syntax)`,
   once for each line and code, in its message and its `message` field, and
-  its recovery points to `starmap check`. It used to quote starmap's own
+  its recovery asks the reader to open the file at each line that the
+  message names. It names no command, because `starmap check` quotes the
+  value of each problem it reports. It used to quote starmap's own
   text, which holds the offending value, so a malformed secret reference
   and its variable's name reached the output of `mxv up`, `restart` and
   `run`.
 - `mxv::secret::unavailable`, and the warning for an optional secret that
   fell back, say that the 1Password CLI failed, in mxv's own words, when
   `op` fails for a reason mxv does not recognise, and ask the reader to
-  check the vault and item that each reference names. They used to quote
-  the last line `op` printed, which for `op inject` can name another
+  check the vault and item that each reference names with commands that
+  print no field of an item in their default output, such as
+  `op vault list` and `op item list --vault <vault>`. With `--format json`,
+  or with `OP_FORMAT=json` set, `op item list` also prints each item's
+  additional information, which for a Login item is its username. An `op` that is not on PATH or cannot
+  start, and `op` output that is not UTF-8 text, is over 64 KiB or cannot
+  be split into one value for each reference, each have their own words. They used to quote the
+  last line `op` printed, which for `op inject` can name another
   variable's reference. Any other failure of a secret store is named in
-  mxv's own words too, so no text of a store or a program reaches the
-  output.
+  mxv's own words too, and so is the reason of `mxv::keychain::refused`
+  when `mxv remove` cannot delete a workspace's Keychain items, so no text
+  of a store or a program reaches the output. The message still names the
+  variable's own reference in its `from <reference>` clause and its
+  `reference` field, as the grant prompt does.
+- `mxv::manifest::invalid` for an `mxv.toml` that does not parse names the
+  line, the key path of the value at fault and a fixed code, such as
+  `` `secrets.op.check` holds a value of the wrong type (toml::invalid_type) ``,
+  or `is not valid TOML (toml::syntax)` for text that is not TOML. It used
+  to quote serde's message, which holds the value, so a mistyped value
+  such as a secret reference written as one string reached the output of
+  every command that reads the manifest, such as `mxv new`, `add`, `show`,
+  `preflight`, `up`, `restart`, `status`, `logs`, `exec`, `run`,
+  `ports reset`, `proxy status` and `clean`. The key path quotes each key
+  on the path as the file writes it, so a reference written as a key,
+  such as `env = { "op://vault/item/field" = 5 }`, is printed.
+- Some manifest messages still quote a key, or a value that is not meant
+  to hold a secret, from the file. This list names each such message of
+  the manifest checks that run after the parse. They quote these values:
+  a container's `image`, `owner`, port items, volume names and mount
+  paths; a `starmap` path; a `ports` item; a port name that a process's
+  `listen`, readiness check, permissions or `env` placeholder such as
+  `{port.<name>}` names; a host name that a process's permissions name;
+  an `env` name; an unknown key; a `cwd` and a task's `dir`, and the
+  target of the symbolic link through which either leaves the repository;
+  a disposable glob; a permissions write path; a host; a `depends_on`
+  item; a process's `needs` item; a service's `kind`; and a service's
+  bucket, table, index, queue and key names and its dynamodb key
+  attributes, such as `pk:S`. They quote these keys too: the names of
+  processes, containers, tasks, `[secrets.*]` tables, ports, routes and
+  services; the names of `[needs.*]` and `[provides.*]` tables and an
+  unknown key in one; the name of a reserved section and of a table whose
+  name is close to one of mxv's; and a `[deployed.*]` folder, consumer
+  and variable. A reference reaches one of these messages only when it is
+  pasted into the wrong place.
+- `mxv::manifest::invalid` for a `[service.*]` `env` value with a brace
+  that is not part of a placeholder, or with a placeholder such as
+  `{table.<name>}` that names a resource the service does not declare,
+  names the variable and the service and no part of the value, as the
+  same check of a process's `env` does. It used to quote the value from
+  the brace to its end, or the whole placeholder.
+- A `[deployed.*]` `repo` with a query or a fragment, such as
+  `?token=...`, is refused with `mxv::manifest::invalid`, whose message
+  names only the key path, as the `url` key already was. `mxv status`
+  used to print the whole `repo`, query included, in text and in
+  `--json`.
+- A `[needs.*]` `repo` with a query or a fragment is refused with the
+  warning `mxv::needs::invalid`, whose message names only the need and the
+  key, so no part of it reaches a bind's `repo` or reason in
+  `mxv::manifest::provided_unknown`, its `mxv add --repo` recovery, or the
+  note of an optional bind that was left unset.
+- Breaking: mxv never prints a `[secrets.*]` `sign_in` and never tells
+  anyone to run one, because a repository can write a `sign_in` that
+  prints a secret and no person approves it. `mxv preflight` and the
+  warning of `mxv new`, `restore` and `up` name each `[secrets.*]` table
+  whose check failed, such as `` `[secrets.aws]` ``, and ask the person to
+  sign in to that secret store the way they normally do, or to ask the
+  repository's owner how. The preflight document is now
+  `mxv/preflight/v2`, whose `secrets` rows have no `sign_in` property. The
+  recovery of `mxv::secret::unavailable` names the table the same way,
+  and its `sign_in` field is replaced by `sign_in_table`, the table's
+  name. mxv matches that table to a variable by its name only, in any
+  case, so a table whose `check` names the variable's reference but which
+  belongs to another variable no longer matches it. The multiverse
+  library drops the public fields `Checked::sign_in` and
+  `SecretFailure::sign_in`; `SecretFailure::sign_in_table` names the
+  table.
+- Breaking: `multiverse::forget_keychain` and the `Forget` function that
+  `Lifecycle::with_forget` takes have a new first argument, the
+  `KeychainPlace` that keeps the workspace's saved secrets.
+  `Runs::with_keychain` names a `KeychainPlace::Scratch` directory in
+  place of the login Keychain, and `Runs::keychain` returns the place. A
+  debug build of mxv uses a directory under its state directory when
+  `MXV_TEST_KEYCHAIN` is set, which only mxv's tests set, so no test reads
+  or deletes an item of the login Keychain. A release build never reads
+  the variable.
+- The approval prompt of `mxv preflight` warns that a check command can
+  print the credential it uses and must not be run by hand. The README's
+  example 1Password check, and the check that `mxv preflight --help`
+  names, is `op item list --vault <vault>`, which in its default table
+  output prints item titles and no field of an item, in place of
+  `op read`, which prints the value. The README's example names the
+  table after the variable it signs in, `[secrets.client_secret]` for
+  `CLIENT_SECRET`, because mxv matches a table by its name. The
+  README and the help say to avoid `op item get` too, which prints each
+  field that is not of the concealed type, and every field in JSON output
+  or from an `op` older than 2.30.
 - A `[needs.*]` table names only its provider. `as` and `optional` moved to
   the starmap entry whose bind names the need, and a need that holds either
   now gets the warning `mxv::needs::moved`. multiverse's own `mxv.toml`

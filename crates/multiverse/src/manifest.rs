@@ -112,6 +112,8 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use toml::Spanned;
 
+use self::not_parsed::Stage;
+
 use crate::braces::{self, Piece};
 use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
@@ -122,6 +124,7 @@ use crate::service::{Backend, PROVISION_APP, RESERVED_PREFIX, Service};
 use crate::store;
 
 pub(crate) mod deployed;
+mod not_parsed;
 mod services;
 #[cfg(test)]
 mod tests;
@@ -241,9 +244,9 @@ impl fmt::Display for TaskName {
 #[non_exhaustive]
 pub struct Secret {
     /// A command that uses the credential for real, such as `aws sts
-    /// get-caller-identity` or `op read` of one item. It succeeds when the
-    /// credential works. mxv discards its output, because a read command
-    /// prints the value.
+    /// get-caller-identity` or `op item list` of the vault that holds the
+    /// item. It succeeds when the credential works. mxv discards its
+    /// output, because a check such as `op read` prints the value.
     pub check: Command,
     /// The full command line the person runs to sign in, such as
     /// `aws sso login --profile work`.
@@ -1035,16 +1038,20 @@ impl Errors<'_> {
         self.at(Some(span), ManifestProblem::Invalid { message })
     }
 
-    /// Returns the error of a TOML or schema error.
-    fn of_toml(&self, error: &toml::de::Error) -> ManifestError {
+    /// Returns the error of a TOML or schema error that `stage` of the
+    /// parse found. Its message names the key path and a fixed code, and
+    /// never holds toml's or serde's own message, which can quote the
+    /// value, such as a secret reference.
+    fn of_toml(&self, stage: Stage, error: &toml::de::Error) -> ManifestError {
         let message = error.message();
-        let problem = match unknown_field(message) {
-            Some(key) => ManifestProblem::UnknownKey { key },
-            None => ManifestProblem::Invalid {
-                message: message.trim().to_owned(),
+        let span = error.span();
+        let problem = match (stage, unknown_field(message)) {
+            (Stage::Schema, Some(key)) => ManifestProblem::UnknownKey { key },
+            _ => ManifestProblem::Invalid {
+                message: not_parsed::sentence(self.text, stage, message, span.as_ref()),
             },
         };
-        self.at(error.span().as_ref(), problem)
+        self.at(span.as_ref(), problem)
     }
 }
 
@@ -1131,7 +1138,8 @@ fn check_version_and_reserved(errors: &Errors<'_>, raw: &RawManifest) -> Result<
 /// mxv's own, which [`near_miss`] decides, and for phase's `[process.*]`,
 /// so a misspelt table never silently declares nothing.
 fn check_top_level(errors: &Errors<'_>, text: &str) -> Result<Vec<String>, ManifestError> {
-    let table = toml::de::DeTable::parse(text).map_err(|error| errors.of_toml(&error))?;
+    let table =
+        toml::de::DeTable::parse(text).map_err(|error| errors.of_toml(Stage::Syntax, &error))?;
     let mut warnings = Vec::new();
     for (key, value) in table.get_ref() {
         let name = key.get_ref().as_ref();
@@ -1699,7 +1707,8 @@ impl Manifest {
     ) -> Result<Self, ManifestError> {
         let errors = Errors { path, text, names };
         let mut warnings = check_top_level(&errors, text)?;
-        let raw: RawManifest = toml::from_str(text).map_err(|error| errors.of_toml(&error))?;
+        let raw: RawManifest =
+            toml::from_str(text).map_err(|error| errors.of_toml(Stage::Schema, &error))?;
         check_version_and_reserved(&errors, &raw)?;
         let ports = check_ports(&errors, &raw.ports)?;
         let routes = check_routes(&errors, &raw.routes, &ports, joined)?;

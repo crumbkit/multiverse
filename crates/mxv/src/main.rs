@@ -44,7 +44,8 @@ fn main() -> ExitCode {
     let _log = crumbkit_usage::start();
     // BASE-6: main is the one place that reads the environment, and it
     // reads only the variables of `mxv::VARIABLES`: MXV_ROOT here, and HOME
-    // and the XDG base directories through etcetera.
+    // and the XDG base directories through etcetera. A debug build also
+    // reads MXV_TEST_KEYCHAIN, which only the tests set.
     #[expect(
         clippy::disallowed_methods,
         reason = "crates/mxv/src/main.rs reads the environment once, into a snapshot"

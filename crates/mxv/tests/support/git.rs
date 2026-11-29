@@ -4,11 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The `PATH` of each run, which finds git on Linux and macOS.
-pub(crate) const PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
+/// The `PATH` of each run, which finds git on Linux and macOS. It leaves
+/// out `/opt/homebrew/bin` and `/usr/local/bin`, where the real 1Password
+/// CLI is installed, so a test reaches `op` only through a fake that it
+/// puts first on `PATH`.
+pub(crate) const PATH: &str = "/usr/bin:/bin";
 
 /// The variables that keep git from reading the person's own configuration
-/// and give commits an author.
+/// and give commits an author, and that keep mxv's saved secrets in a
+/// directory under the test's state directory in place of the person's
+/// login Keychain.
 pub(crate) const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -16,6 +21,7 @@ pub(crate) const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
     ("GIT_COMMITTER_NAME", "Test"),
     ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+    ("MXV_TEST_KEYCHAIN", "1"),
 ];
 
 /// Runs git in `dir` with `args` and returns its standard output.
