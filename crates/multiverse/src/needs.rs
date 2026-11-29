@@ -378,6 +378,15 @@ impl Reader<'_> {
             }
             (true, false) => {
                 let text = table.string("repo", "need").map_err(invalid)?;
+                // A query or a fragment can carry a token, and the origin
+                // reaches the binds of provided_unknown, its `mxv add`
+                // recovery and the note of a skipped bind, so the need is
+                // refused in words that quote no part of it.
+                if text.contains(['?', '#']) {
+                    return Err(invalid(format!(
+                        "the key repo of the need `{name}` holds a query or a fragment, which can carry a credential, and an origin holds neither"
+                    )));
+                }
                 Provider::Repo(RepoOrigin::parse(text).ok_or_else(|| {
                     invalid(format!(
                         "the key repo of the need `{name}` is an origin, such as github.com/acme/dispatcher or a git URL"

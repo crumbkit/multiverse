@@ -716,6 +716,51 @@ impl Setup {
 }
 
 #[test]
+fn a_need_whose_repo_holds_a_query_or_a_fragment_is_refused_and_no_output_quotes_either() {
+    let repo = "https://h.example/acme/auth.git?access_token=SENTINEL41#frag-SENTINEL42";
+    for (name, spec) in [
+        (
+            "required",
+            provided(
+                "AUTH_URL",
+                r#"{ provided = "multiverse/url", need = "auth-http" }"#,
+            ),
+        ),
+        (
+            "optional",
+            optional(
+                "AUTH_URL",
+                r#"{ provided = "multiverse/url", need = "auth-http" }"#,
+            ),
+        ),
+    ] {
+        let setup = Setup::new();
+        setup.harness(&needs_of(&[("auth-http", repo)]), &spec);
+        setup.workspace_of("drive", &["harness"]);
+        let (_, document) = setup.json(&["up", "-w", "drive"]);
+        let (_, text) = setup.text(&["up", "-w", "drive"]);
+        let (_, status) = setup.json(&["status", "-w", "drive"]);
+        let (_, added) = setup.json(&["add", "-w", "drive", "--repo", "harness", "--dry-run"]);
+        for output in [
+            document.to_string(),
+            text,
+            status.to_string(),
+            added.to_string(),
+        ] {
+            for leaked in [
+                "SENTINEL41",
+                "SENTINEL42",
+                "access_token",
+                "frag-",
+                "h.example",
+            ] {
+                assert!(!output.contains(leaked), "{name}: {leaked} in {output}");
+            }
+        }
+    }
+}
+
+#[test]
 fn up_gives_a_need_bind_the_url_of_its_repositorys_port_whatever_the_checkouts_folder() {
     let setup = Setup::new();
     let origin = format!("file://{}", setup.root().join("dispatcher.git").display());
