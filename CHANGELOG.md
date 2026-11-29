@@ -117,16 +117,18 @@ workspace may need to act on.
 - `mxv::secret::unavailable`, and the warning for an optional secret that
   fell back, say that the 1Password CLI failed, in mxv's own words, when
   `op` fails for a reason mxv does not recognise, and ask the reader to
-  check, without printing a value, the vault and item that each reference
-  names, such as with `op vault list` and `op item get` without
-  `--reveal`. An `op` that is not on PATH or cannot start, and `op` output
-  that is not UTF-8 text, is over 64 KiB or cannot be split into one value
-  for each reference, each have their own words. They used to quote the
+  check the vault and item that each reference names with commands that
+  print no field of an item, such as `op vault list` and
+  `op item list --vault <vault>`. An `op` that is not on PATH or cannot
+  start, and `op` output that is not UTF-8 text, is over 64 KiB or cannot
+  be split into one value for each reference, each have their own words. They used to quote the
   last line `op` printed, which for `op inject` can name another
   variable's reference. Any other failure of a secret store is named in
   mxv's own words too, and so is the reason of `mxv::keychain::refused`
   when `mxv remove` cannot delete a workspace's Keychain items, so no text
-  of a store or a program reaches the output.
+  of a store or a program reaches the output. The message still names the
+  variable's own reference in its `from <reference>` clause and its
+  `reference` field, as the grant prompt does.
 - `mxv::manifest::invalid` for an `mxv.toml` that does not parse names the
   line, the key path of the value at fault and a fixed code, such as
   `` `secrets.op.check` holds a value of the wrong type (toml::invalid_type) ``,
@@ -135,11 +137,22 @@ workspace may need to act on.
   such as a secret reference written as one string reached the output of
   every command that reads the manifest, such as `mxv new`, `add`, `show`,
   `preflight`, `up`, `restart`, `status`, `logs`, `exec`, `run`,
-  `ports reset`, `proxy status` and `clean`.
+  `ports reset`, `proxy status` and `clean`. The checks that run after
+  the parse still quote the text they refuse, such as an `image`, a
+  `starmap` path, a `ports` item, an `env` name, an unknown key, a `cwd`,
+  a glob, a write path, a `[secrets.*]` name or a host.
+- `mxv::manifest::invalid` for a `[service.*]` `env` value with a brace
+  that is not part of a placeholder names the variable and the service
+  and no part of the value, as the same check of a process's `env` does.
+  It used to quote the value from the brace to its end.
 - The approval prompt of `mxv preflight` warns that a check command can
   print the credential it uses and must not be run by hand. The README's
-  example 1Password check is `op item get` of the item, which prints no
-  concealed field, in place of `op read`, which prints the value.
+  example 1Password check, and the check that `mxv preflight --help`
+  names, is `op item list --vault <vault>`, which prints item titles and
+  no field of an item, in place of `op read`, which prints the value. The
+  README and the help say to avoid `op item get` too, which prints each
+  field that is not of the concealed type, and every field in JSON output
+  or from an `op` older than 2.30.
 - A `[needs.*]` table names only its provider. `as` and `optional` moved to
   the starmap entry whose bind names the need, and a need that holds either
   now gets the warning `mxv::needs::moved`. multiverse's own `mxv.toml`
