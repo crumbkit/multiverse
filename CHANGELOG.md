@@ -104,6 +104,13 @@ workspace may need to act on.
 
 ### Changed
 
+- `mxv::manifest::starmap_invalid` for a starmap file that does not parse
+  lists each problem by its line and its kind's code, such as
+  `line 7 (starmap::spec::bad_value)`, in its message and its `message`
+  field, followed by a pointer to `starmap check`. It used to quote
+  starmap's own text, which holds the offending value, so a malformed
+  secret reference and its variable's name reached the output of `mxv up`,
+  `restart` and `run`.
 - A `[needs.*]` table names only its provider. `as` and `optional` moved to
   the starmap entry whose bind names the need, and a need that holds either
   now gets the warning `mxv::needs::moved`. multiverse's own `mxv.toml`

@@ -39,7 +39,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use starmap::{Bindings, Bound, Mode, Name, ProvidedRef, ProviderKind, Source, Spec, Unset};
+use starmap::{
+    Bindings, Bound, Mode, Name, ProvidedRef, ProviderKind, Source, Spec, SpecError, Unset,
+};
 use starmap_resolve::{
     Context, Places, Provider, ProviderError, ResolveProblem, check_binds, resolve,
 };
@@ -809,8 +811,42 @@ pub(super) fn spec_of(
     }
     let text = crate::store::read_to_string(&file)
         .map_err(|error| invalid(format!("cannot be read: {error}")))?;
-    let spec = Spec::parse(&text).map_err(|error| invalid(format!("does not parse: {error}")))?;
+    let spec = Spec::parse(&text).map_err(|error| invalid(not_parsed(&text, &error)))?;
     Ok(Some((spec, file)))
+}
+
+/// Returns why the starmap file `text` does not parse, as `error` says,
+/// with each problem named by its line and its kind's code, and a problem
+/// without a place, such as a file that is too large, by its code alone.
+/// Two problems of one kind on one line are named once.
+///
+/// The text holds no problem's own message, because starmap quotes the
+/// value that a problem is about, which may be a secret's reference.
+pub(crate) fn not_parsed(text: &str, error: &SpecError) -> String {
+    let mut problems: Vec<String> = error
+        .problems()
+        .iter()
+        .map(|problem| {
+            let span = problem.span();
+            let code = problem.kind().code();
+            if span.is_empty() {
+                code.to_owned()
+            } else {
+                format!("line {} ({code})", line_of(text, span.start))
+            }
+        })
+        .collect();
+    problems.dedup();
+    format!(
+        "does not parse: {}; `starmap check` in its directory names each problem",
+        problems.join(", ")
+    )
+}
+
+/// Returns the line, counted from 1, that holds the byte `at` of `text`.
+fn line_of(text: &str, at: usize) -> usize {
+    let before = text.as_bytes().get(..at).unwrap_or(text.as_bytes());
+    before.iter().filter(|byte| **byte == b'\n').count() + 1
 }
 
 /// Returns why a default starmap file that `found` describes is refused.

@@ -963,7 +963,12 @@ each `up`, `restart` and `run`, so a process gets the variable from the
 `restart` after the checkout joins the workspace.
 A starmap file that does not parse fails with
 `mxv::manifest::starmap_invalid`, whose fields name the unit, the file and
-starmap's message. That failure is reported alone, and lists no bind.
+each problem's line and code, such as `line 7 (starmap::spec::bad_value)`,
+and a file over starmap's size limit by `starmap::spec::too_large` alone.
+The message quotes no value of the file, so a malformed secret reference
+and its variable's name are never printed; `starmap check` in the file's
+directory names each problem in full. That failure is reported alone, and
+lists no bind.
 
 A provided bind adds no start ordering: the process can start before the
 unit it names listens. A process that needs that unit up first still names

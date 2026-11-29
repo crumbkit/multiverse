@@ -469,6 +469,49 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid() {
         "{failure:?}"
     );
     assert!(failure.message.contains("does not parse"), "{failure:?}");
+    assert!(
+        failure
+            .message
+            .contains("line 2 (starmap::spec::bad_value)"),
+        "{failure:?}"
+    );
+    assert!(failure.message.contains("`starmap check`"), "{failure:?}");
+}
+
+#[test]
+fn a_malformed_secret_reference_fails_without_its_value_or_its_variable_in_the_message() {
+    let failure = shelf_failure(
+        "[variables.CLIENT_SECRET]\npurpose = \"The client secret.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://acme-staging/harness-client\" }\n",
+    );
+    assert!(
+        matches!(&failure.kind, UnrunnableKind::StarmapInvalid { .. }),
+        "{failure:?}"
+    );
+    assert!(
+        failure
+            .message
+            .contains("line 7 (starmap::spec::bad_value)"),
+        "{failure:?}"
+    );
+    for leaked in ["op://", "acme-staging/harness-client", "CLIENT_SECRET"] {
+        assert!(!failure.message.contains(leaked), "{failure:?}");
+    }
+}
+
+#[test]
+fn a_starmap_file_over_the_size_limit_lists_its_code_without_a_line() {
+    let failure = shelf_failure(&"#".repeat(starmap::Spec::MAX_BYTES + 1));
+    assert!(
+        matches!(&failure.kind, UnrunnableKind::StarmapInvalid { .. }),
+        "{failure:?}"
+    );
+    assert!(
+        failure
+            .message
+            .contains("does not parse: starmap::spec::too_large;"),
+        "{failure:?}"
+    );
+    assert!(!failure.message.contains("line "), "{failure:?}");
 }
 
 #[test]

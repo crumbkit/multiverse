@@ -462,3 +462,82 @@ fn a_saved_secret_that_the_keychain_lacks_names_the_security_command_that_saves_
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
     assert!(!setup.op_log().exists(), "mxv ran op for a saved secret");
 }
+
+/// A dispatcher's starmap file whose secret's 1Password reference names a
+/// vault and an item but no field, so the file does not parse.
+const MALFORMED_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-client" }
+"#;
+
+/// The text that no output of `mxv up` may hold when the dispatcher's
+/// starmap file is [`MALFORMED_SPEC`]: the reference, its parts, the
+/// variable's name and the fake value.
+const NEVER_PRINTED: [&str; 4] = [
+    "op://",
+    "acme-staging/harness-client",
+    "CLIENT_SECRET",
+    FAKE_VALUE,
+];
+
+/// Collects every string in `value`, at any depth, into `found`.
+fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) => found.push(text),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, found)),
+        Value::Object(map) => map.values().for_each(|item| strings(item, found)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+#[test]
+fn a_malformed_secret_reference_fails_up_without_printing_the_reference_or_the_variable() {
+    let setup = Setup::with_spec(true, MALFORMED_SPEC);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 1, "{document}");
+    // The plan fails before any unit starts, so the document is the
+    // failure itself.
+    let failure = &document;
+    assert_eq!(
+        failure["code"], "mxv::manifest::starmap_invalid",
+        "{document}"
+    );
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.contains("line 7 (starmap::spec::bad_value)"),
+        "{document}"
+    );
+    let mut found = Vec::new();
+    strings(&document, &mut found);
+    for text in found {
+        for leaked in NEVER_PRINTED {
+            assert!(!text.contains(leaked), "{leaked} in {document}");
+        }
+    }
+
+    let output = setup
+        .command(&["up", "-w", "triage", "--no-input"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("starmap::spec::bad_value") || stdout.contains("starmap::spec::bad_value"),
+        "{stdout}{stderr}"
+    );
+    for leaked in NEVER_PRINTED {
+        assert!(!stdout.contains(leaked), "{leaked} in {stdout}");
+        assert!(!stderr.contains(leaked), "{leaked} in {stderr}");
+    }
+    assert!(
+        !setup.op_log().exists(),
+        "mxv ran op for a malformed reference"
+    );
+}
