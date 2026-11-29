@@ -779,6 +779,112 @@ fn a_need_whose_repo_is_a_path_on_this_machine_is_a_warning_and_not_a_need() {
     assert!(!document.to_string().contains("/srv/git"), "{document}");
 }
 
+/// Origins that name no hosted repository's origin key, each with a fake
+/// token that no output may hold: a query, a fragment, a password with a
+/// `/` or in an scp-like origin, a `:` in a path component, and schemes
+/// other than ssh, git, http and https.
+const UNKEYED_ORIGINS: [(&str, &str); 8] = [
+    (
+        "https://github.com/acme/harness.git?access_token=FAKETOKEN123",
+        "FAKETOKEN123",
+    ),
+    (
+        "https://github.com/acme/harness.git#FAKEFRAG111",
+        "FAKEFRAG111",
+    ),
+    (
+        "https://github.com/acme/dispatcher?private_token=FAKETOKEN789",
+        "FAKETOKEN789",
+    ),
+    ("git:FAKEPASS456@github.com:acme/harness.git", "FAKEPASS456"),
+    (
+        "https://bob:ab/FAKESLASH@github.com/acme/harness.git",
+        "FAKESLASH",
+    ),
+    (
+        "https://github.com/acme/FAKECOLON:333/harness.git",
+        "FAKECOLON",
+    ),
+    ("op://acme-vault/acme-item/field", "acme-item"),
+    (
+        "ftp://files.acme.example/acme/FAKEFTP/harness.git",
+        "FAKEFTP",
+    ),
+];
+
+impl Setup {
+    /// Runs `mxv needs` with `args` in text and in `--json` mode, and
+    /// returns the JSON document and everything that both runs printed on
+    /// standard output and standard error.
+    fn needs_said(&self, args: &[&str]) -> (Value, String) {
+        let (_, document, json_stderr) = self.json(args);
+        let text = self.command(args).output().unwrap();
+        let said = document.to_string()
+            + &json_stderr
+            + &String::from_utf8_lossy(&text.stdout)
+            + &String::from_utf8_lossy(&text.stderr);
+        (document, said)
+    }
+}
+
+#[test]
+fn a_checkout_whose_origin_carries_a_query_a_credential_in_its_path_or_another_scheme_fails_with_no_origin_and_prints_no_token()
+ {
+    let setup = Setup::new();
+    let mut args = vec!["needs".to_owned()];
+    for (index, (url, _)) in UNKEYED_ORIGINS.iter().enumerate() {
+        let name = format!("shelf-{index}");
+        setup.repository(&name, &[("README.md", "Notes.\n")]);
+        setup.origin(&name, url);
+        args.extend(["--repo".to_owned(), name]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (document, said) = setup.needs_said(&args);
+    assert_eq!(document["data"], serde_json::json!([]), "{document}");
+    let failures = document["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), UNKEYED_ORIGINS.len(), "{document}");
+    for failure in failures {
+        assert_eq!(failure["code"], "mxv::needs::no_origin", "{document}");
+    }
+    for (url, token) in UNKEYED_ORIGINS {
+        assert!(!said.contains(token), "{token} of {url} in {said}");
+    }
+}
+
+#[test]
+fn a_need_whose_repo_carries_a_query_a_credential_in_its_path_or_another_scheme_is_a_warning_that_names_only_the_need()
+ {
+    let setup = Setup::new();
+    let needs: String = UNKEYED_ORIGINS
+        .iter()
+        .enumerate()
+        .map(|(index, (url, _))| {
+            format!("[needs.need-{index}]\nrepo = \"{url}\"\nfrom = \"http\"\n\n")
+        })
+        .collect();
+    setup.repository("shelf", &[("mxv.toml", &single(&needs))]);
+    setup.origin("shelf", "https://github.com/acme/shelf");
+    let (document, said) = setup.needs_said(&["needs", "--repo", "shelf"]);
+    let row = setup.row(&document, "shelf");
+    assert_eq!(row["needs"], serde_json::json!([]), "{document}");
+    let warnings = row["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), UNKEYED_ORIGINS.len(), "{document}");
+    for (index, warning) in warnings.iter().enumerate() {
+        assert_eq!(warning["code"], "mxv::needs::invalid", "{document}");
+        assert!(
+            warning["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("`need-{index}`")),
+            "{document}"
+        );
+    }
+    assert!(said.contains("mxv::needs::invalid"), "{said}");
+    for (url, token) in UNKEYED_ORIGINS {
+        assert!(!said.contains(token), "{token} of {url} in {said}");
+    }
+}
+
 #[test]
 fn a_repo_whose_directory_holds_a_comma_is_read_as_one_directory() {
     let setup = Setup::new();

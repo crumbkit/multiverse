@@ -306,7 +306,7 @@ fn need_row(need: &Need, bound: &[NeedVariable]) -> Result<NeedRow, WarningRow> 
         Provider::Repo(origin) => {
             let key = origin.origin_key().ok_or_else(|| {
                 refused(format!(
-                    "the key repo of the need `{}` names a path on this machine, which has no origin key; name the provider's hosted repository, such as github.com/acme/dispatcher",
+                    "the key repo of the need `{}` names no hosted repository's origin key, because it is a path on this machine, has a scheme other than ssh, git, http or https, or has a query, a fragment or a credential in its path; name the provider's hosted repository, such as github.com/acme/dispatcher",
                     need.name
                 ))
             })?;

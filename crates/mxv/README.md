@@ -556,7 +556,9 @@ or for the current one, its origin key, its needs and what it provides,
 and reads no workspace record. The origin key is the host and path of the
 checkout's `origin` remote, such as `github.com/acme/harness`, with no
 scheme, user name, password or `.git`; a checkout whose origin is a path on
-this machine has none, and fails with `mxv::needs::no_origin`. Each need
+this machine has none, and fails with `mxv::needs::no_origin`, as does an
+origin whose scheme is not ssh, git, http or https, or whose URL has a
+query, a fragment or an `@` or `:` in its path. Each need
 lists the provided variables of the checkout's starmap files whose bind
 names it, each with its process, its file and whether local mode requires
 it. The provides list each port, route and unit of the manifest and each
@@ -583,9 +585,10 @@ fails with the manifest's own code; the other directories still print.
 Each failure's key is the directory made absolute, as each row's `dir`
 is. A starmap file that does not parse is named by the line and code of
 each problem, such as `line 7 (starmap::spec::bad_value)`, and `starmap
-check` in its directory names the problem in full. A need whose `repo` is
-a `file://` URL is a warning with the code `mxv::needs::invalid`, and the
-document leaves it out. Each `--repo` names one directory, which can hold
+check` in its directory names the problem in full. A need whose `repo` has
+no origin key for the same reasons is a warning with the code
+`mxv::needs::invalid` that names only the need, and the document leaves
+it out. Each `--repo` names one directory, which can hold
 a comma. The command reads no value of any variable, so no secret, secret
 reference or password of an origin reaches its output.
 

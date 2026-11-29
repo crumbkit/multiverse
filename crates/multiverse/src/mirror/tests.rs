@@ -260,3 +260,47 @@ fn a_file_url_has_no_origin_key_because_it_names_no_hosted_repository() {
         assert_eq!(origin.origin_key(), None, "{url}");
     }
 }
+
+#[test]
+fn an_origin_with_a_query_a_fragment_or_a_credential_in_its_path_has_no_origin_key() {
+    for url in [
+        "https://github.com/acme/harness.git?access_token=FAKETOKEN123",
+        "https://github.com/acme/harness.git#FAKEFRAG111",
+        "https://github.com/acme/dispatcher?private_token=FAKETOKEN789",
+        "ssh://git@github.com/acme/harness.git?FAKEQUERY222",
+        "git:FAKEPASS456@github.com:acme/harness.git",
+        "https://bob:ab/FAKESLASH@github.com/acme/harness.git",
+        "https://github.com/acme/FAKECOLON:333/harness.git",
+    ] {
+        let key = RepoOrigin::parse(url).and_then(|origin| origin.origin_key());
+        assert_eq!(key, None, "{url}");
+    }
+}
+
+#[test]
+fn an_origin_whose_scheme_is_not_ssh_git_http_or_https_has_no_origin_key() {
+    for url in [
+        "op://acme-vault/acme-item/field",
+        "ftp://files.acme.example/acme/harness.git",
+    ] {
+        let key = RepoOrigin::parse(url).and_then(|origin| origin.origin_key());
+        assert_eq!(key, None, "{url}");
+    }
+}
+
+#[test]
+fn an_origin_of_each_hosted_scheme_has_its_origin_key() {
+    for url in [
+        "http://github.com/acme/dispatcher.git",
+        "git://github.com/acme/dispatcher.git",
+        "HTTPS://github.com/acme/dispatcher",
+        "ssh://github.com/acme/dispatcher",
+    ] {
+        let origin = RepoOrigin::parse(url).unwrap();
+        assert_eq!(
+            origin.origin_key().as_deref(),
+            Some("github.com/acme/dispatcher"),
+            "{url}"
+        );
+    }
+}

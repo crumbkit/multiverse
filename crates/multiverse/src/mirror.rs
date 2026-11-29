@@ -107,6 +107,10 @@ impl Origin {
     }
 }
 
+/// The schemes of a URL whose origin has a key, because it names a hosted
+/// repository: see [`RepoOrigin::origin_key`].
+const HOSTED_SCHEMES: [&str; 4] = ["ssh", "git", "http", "https"];
+
 /// An origin that a person names in place of a repository on this
 /// machine, such as `--repo https://github.com/acme/dispatcher`, which mxv
 /// fetches into its mirror and clones from there.
@@ -197,15 +201,33 @@ impl RepoOrigin {
     /// last `.git`, such as `github.com/acme/dispatcher` for
     /// `https://someone:token@github.com/acme/dispatcher.git` and for
     /// `git@github.com:acme/dispatcher.git`. It holds no scheme, user name
-    /// or password. A `file://` URL names a path on this machine and no
-    /// hosted repository, so it has no origin key and this returns `None`.
+    /// or password.
+    ///
+    /// The origin has no key, and this returns `None`, when its URL names
+    /// no hosted repository or could carry a credential that the key would
+    /// keep: a scheme other than ssh, git, http and https, such as
+    /// `file://` or `op://`; a query or a fragment, such as
+    /// `?access_token=...`; or a path that holds `@` or `:`, as a password
+    /// with a `/` in it or an scp-like origin with a password gives.
     #[must_use]
     pub fn origin_key(&self) -> Option<String> {
-        let local = self
-            .default_url
-            .split_once("://")
-            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"));
-        if local {
+        let url = self.default_url.as_str();
+        if url.contains(['?', '#']) {
+            return None;
+        }
+        let path = match url.split_once("://") {
+            Some((scheme, rest)) => {
+                if !HOSTED_SCHEMES
+                    .iter()
+                    .any(|hosted| scheme.eq_ignore_ascii_case(hosted))
+                {
+                    return None;
+                }
+                rest.split_once('/').map_or("", |(_, path)| path)
+            }
+            None => scp_like(url).map_or("", |(_, path)| path),
+        };
+        if path.contains(['@', ':']) {
             return None;
         }
         let key = self.key.to_string_lossy();
