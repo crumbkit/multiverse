@@ -867,12 +867,10 @@ pub(crate) enum Resolved {
 fn describe(problem: &ResolveProblem, declared: &Declared) -> String {
     let keychain = !matches!(declared.source, SecretSource::Reference { .. });
     match problem {
-        ResolveProblem::Secret(SecretError::Unsupported) | ResolveProblem::NoResolver
-            if keychain && !cfg!(target_os = "macos") =>
-        {
-            "the Keychain, which keeps generated and saved secrets, exists only on macOS".to_owned()
+        ResolveProblem::NoResolver if keychain && !cfg!(target_os = "macos") => {
+            KEYCHAIN_ONLY_ON_MACOS.to_owned()
         }
-        ResolveProblem::Secret(error) => error.to_string(),
+        ResolveProblem::Secret(error) => describe_secret(error, keychain).to_owned(),
         ResolveProblem::Deadline => format!(
             "the stores did not answer within {} seconds",
             SECRET_WAIT.as_secs()
@@ -885,6 +883,42 @@ fn describe(problem: &ResolveProblem, declared: &Declared) -> String {
         | ResolveProblem::Provider(_)
         | ResolveProblem::NoPlace(_)
         | _ => "starmap could not resolve it".to_owned(),
+    }
+}
+
+/// The reason mxv gives for a generated or saved variable off macOS.
+const KEYCHAIN_ONLY_ON_MACOS: &str =
+    "the Keychain, which keeps generated and saved secrets, exists only on macOS";
+
+/// Returns why `error` left a variable without a value, in words of mxv's
+/// own that hold no value, no reference and no text of a store or a
+/// program. `keychain` says whether the login Keychain keeps the variable.
+fn describe_secret(error: &SecretError, keychain: bool) -> &'static str {
+    match error {
+        SecretError::Unsupported if keychain && !cfg!(target_os = "macos") => {
+            KEYCHAIN_ONLY_ON_MACOS
+        }
+        SecretError::Locked => "the secret store is locked",
+        SecretError::NotFound => "the secret store has no such item or field",
+        SecretError::Denied => "access to the secret store was refused",
+        SecretError::Unsupported => "no resolver handles this secret",
+        SecretError::Deadline => "the secret store did not answer in time",
+        // starmap-resolve reads the Keychain in-process, and its error
+        // holds only the Security framework's text or fixed words. mxv
+        // still names it in words of its own, so that a later
+        // starmap-resolve cannot print more.
+        SecretError::Program(_) if keychain => "the login Keychain could not return it",
+        // `op inject` copies one failure to every reference of its batch,
+        // and its error can quote another variable's reference. The words
+        // name no command, because `op read` on another variable's good
+        // reference prints that secret's value.
+        SecretError::Program(_) => {
+            "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them"
+        }
+        // This arm exists only because SecretError is #[non_exhaustive],
+        // so mxv must match variants that a later starmap-resolve adds. Such
+        // a variant may hold any text, so mxv never prints it.
+        _ => "the secret store could not return it",
     }
 }
 

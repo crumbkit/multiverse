@@ -995,7 +995,14 @@ each `up`, `restart` and `run`, so a process gets the variable from the
 `restart` after the checkout joins the workspace.
 A starmap file that does not parse fails with
 `mxv::manifest::starmap_invalid`, whose fields name the unit, the file and
-starmap's message. That failure is reported alone, and lists no bind.
+each problem's line and code, such as `line 7 (starmap::spec::bad_value)`
+or `line 2 (starmap::spec::syntax)`, once for each line and code. A
+problem that starmap gives no position, such as a file over starmap's size
+limit, is named by its code alone, such as `starmap::spec::too_large`.
+The message quotes no value of the file, so a malformed secret reference
+and its variable's name are never printed; the recovery points to
+`starmap check` in the file's directory, which names each problem in
+full. That failure is reported alone, and lists no bind.
 
 A provided bind adds no start ordering: the process can start before the
 unit it names listens. A process that needs that unit up first still names
@@ -1098,7 +1105,14 @@ affects only its unit:
   file and the `sign_in` of the manifest's `[secrets.*]` table whose name
   is the variable's, in any case, or whose `check` names the reference.
   The recovery of `not_granted` is `mxv up` at a terminal, and the
-  recovery of `unavailable` is that `sign_in` and then `mxv up`.
+  recovery of `unavailable` is that `sign_in` and then `mxv up`. When the
+  1Password CLI fails for a reason mxv does not recognise, the message
+  says so in mxv's own words and does not quote what `op` printed, which
+  can name another variable's reference. One failure of `op inject` fails
+  every reference read with it, so the message asks the reader to check
+  that the vault and item each reference names exist and can be opened.
+  It names no command, because `op read` on a good reference prints its
+  value.
 - A manifest `env` value for a variable that the unit's starmap file
   declares `source = "secret"` keeps the unit from starting too, before
   any build, so the value never stands in for the secret. The unit is a
