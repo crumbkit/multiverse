@@ -240,7 +240,24 @@ fn a_placeholder_of_an_undeclared_resource_fails_with_its_line() {
 fn a_brace_that_opens_no_placeholder_fails_with_its_line() {
     let (line, message) = invalid("[service.s]\nkind = \"s3\"\n\nenv = { T = \"{endpont}\" }\n");
     assert_eq!(line, Some(4));
-    assert!(message.contains("{endpont}"), "{message}");
+    assert!(message.contains("`T` in the service `s`"), "{message}");
+}
+
+#[test]
+fn a_stray_brace_in_a_service_env_value_names_the_variable_and_service_without_any_part_of_the_value()
+ {
+    let (line, message) = invalid(
+        "[service.db]\nkind = \"dynamodb\"\nenv = { TOKEN = \"Bearer {SENTINEL-fake-secret-0042\" }\n",
+    );
+
+    assert_eq!(line, Some(3));
+    assert_eq!(
+        message,
+        "the value of `TOKEN` in the service `db` has a brace that is not part of a placeholder such as `{endpoint}`, `{port}`, `{host_port}` or `{table.<name>}`; write `{{` or `}}` for a literal brace"
+    );
+    for leaked in ["Bearer", "SENTINEL", "fake-secret-0042"] {
+        assert!(!message.contains(leaked), "{leaked} in {message}");
+    }
 }
 
 #[test]
