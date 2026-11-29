@@ -174,13 +174,17 @@ workspace may need to act on.
   paths; a `starmap` path; a `ports` item; a port name that a process's
   `listen`, readiness check, permissions or `env` placeholder such as
   `{port.<name>}` names; a host name that a process's permissions name;
-  an `env` name; an unknown key; a `cwd` and a task's `dir`; a disposable
-  glob; a permissions write path; a host; a `depends_on` item; a service's
-  `kind`; and a service's bucket, table, index, queue and key names and
-  its dynamodb key attributes, such as `pk:S`. They quote these keys too:
-  the names of processes, containers, tasks, `[secrets.*]` tables, ports,
-  routes and services, and a `[deployed.*]` folder, consumer and
-  variable. A reference reaches one of these messages only when it is
+  an `env` name; an unknown key; a `cwd` and a task's `dir`, and the
+  target of the symbolic link through which either leaves the repository;
+  a disposable glob; a permissions write path; a host; a `depends_on`
+  item; a process's `needs` item; a service's `kind`; and a service's
+  bucket, table, index, queue and key names and its dynamodb key
+  attributes, such as `pk:S`. They quote these keys too: the names of
+  processes, containers, tasks, `[secrets.*]` tables, ports, routes and
+  services; the names of `[needs.*]` and `[provides.*]` tables and an
+  unknown key in one; the name of a reserved section and of a table whose
+  name is close to one of mxv's; and a `[deployed.*]` folder, consumer
+  and variable. A reference reaches one of these messages only when it is
   pasted into the wrong place.
 - `mxv::manifest::invalid` for a `[service.*]` `env` value with a brace
   that is not part of a placeholder, or with a placeholder such as
@@ -193,17 +197,36 @@ workspace may need to act on.
   names only the key path, as the `url` key already was. `mxv status`
   used to print the whole `repo`, query included, in text and in
   `--json`.
-- mxv no longer quotes a `[secrets.*]` `sign_in`. `mxv preflight` and the
-  warning of `mxv new`, `restore` and `up` name each table whose `sign_in`
-  the person must run, such as `` `[secrets.aws]` ``, and the `mxv/preflight/v1`
-  document's `secrets` rows lose their `sign_in` property. The recovery of
-  `mxv::secret::unavailable` names the table, and its `sign_in` field is
-  replaced by `sign_in_table`, the table's name. mxv matches that table
-  to a variable by its name only, in any case, so a table whose `check`
-  names the variable's reference but which belongs to another variable no
-  longer gives it a sign-in. A repository can write a `sign_in` that
-  prints a secret, and no person approves a `sign_in`, so mxv never offers
-  one as the next step.
+- A `[needs.*]` `repo` with a query or a fragment is refused with the
+  warning `mxv::needs::invalid`, whose message names only the need and the
+  key, so no part of it reaches a bind's `repo` or reason in
+  `mxv::manifest::provided_unknown`, its `mxv add --repo` recovery, or the
+  note of an optional bind that was left unset.
+- Breaking: mxv never prints a `[secrets.*]` `sign_in` and never tells
+  anyone to run one, because a repository can write a `sign_in` that
+  prints a secret and no person approves it. `mxv preflight` and the
+  warning of `mxv new`, `restore` and `up` name each `[secrets.*]` table
+  whose check failed, such as `` `[secrets.aws]` ``, and ask the person to
+  sign in to that secret store the way they normally do, or to ask the
+  repository's owner how. The preflight document is now
+  `mxv/preflight/v2`, whose `secrets` rows have no `sign_in` property. The
+  recovery of `mxv::secret::unavailable` names the table the same way,
+  and its `sign_in` field is replaced by `sign_in_table`, the table's
+  name. mxv matches that table to a variable by its name only, in any
+  case, so a table whose `check` names the variable's reference but which
+  belongs to another variable no longer matches it. The multiverse
+  library drops the public fields `Checked::sign_in` and
+  `SecretFailure::sign_in`; `SecretFailure::sign_in_table` names the
+  table.
+- Breaking: `multiverse::forget_keychain` and the `Forget` function that
+  `Lifecycle::with_forget` takes have a new first argument, the
+  `KeychainPlace` that keeps the workspace's saved secrets.
+  `Runs::with_keychain` names a `KeychainPlace::Scratch` directory in
+  place of the login Keychain, and `Runs::keychain` returns the place. A
+  debug build of mxv uses a directory under its state directory when
+  `MXV_TEST_KEYCHAIN` is set, which only mxv's tests set, so no test reads
+  or deletes an item of the login Keychain. A release build never reads
+  the variable.
 - The approval prompt of `mxv preflight` warns that a check command can
   print the credential it uses and must not be run by hand. The README's
   example 1Password check, and the check that `mxv preflight --help`
