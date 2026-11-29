@@ -208,7 +208,8 @@ impl RepoOrigin {
     /// keep: a scheme other than ssh, git, http and https, such as
     /// `file://` or `op://`; a query or a fragment, such as
     /// `?access_token=...`; or a path that holds `@` or `:`, as a password
-    /// with a `/` in it or an scp-like origin with a password gives.
+    /// with a `/` in it or an scp-like origin with a password gives, or
+    /// `;` or `%`, as a path parameter or an escaped character gives.
     #[must_use]
     pub fn origin_key(&self) -> Option<String> {
         let url = self.default_url.as_str();
@@ -227,7 +228,7 @@ impl RepoOrigin {
             }
             None => scp_like(url).map_or("", |(_, path)| path),
         };
-        if path.contains(['@', ':']) {
+        if path.contains(['@', ':', ';', '%']) {
             return None;
         }
         let key = self.key.to_string_lossy();

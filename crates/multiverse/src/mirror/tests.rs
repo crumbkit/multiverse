@@ -304,3 +304,15 @@ fn an_origin_of_each_hosted_scheme_has_its_origin_key() {
         );
     }
 }
+
+#[test]
+fn an_origin_whose_path_holds_a_path_parameter_or_a_percent_escape_has_no_origin_key() {
+    for url in [
+        "https://github.com/acme/h12;FAKESECRET12",
+        "https://github.com/acme/h12%3BFAKESECRET13",
+        "git@github.com:acme/h12;FAKESECRET14.git",
+    ] {
+        let key = RepoOrigin::parse(url).and_then(|origin| origin.origin_key());
+        assert_eq!(key, None, "{url}");
+    }
+}
