@@ -393,13 +393,18 @@ fn a_store_that_cannot_read_a_granted_secret_fails_its_unit_with_the_sign_in_of_
     assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
     assert_eq!(failure["fields"]["unit"], "dispatcher", "{document}");
     assert_eq!(
-        failure["fields"]["sign_in"], "op signin --account acme.1password.com",
+        failure["fields"]["sign_in_table"], "client_secret",
         "{document}"
+    );
+    assert!(failure["fields"].get("sign_in").is_none(), "{document}");
+    assert!(
+        !document.to_string().contains("op signin"),
+        "mxv quoted the sign_in command: {document}"
     );
     assert!(
         failure["recovery"]
             .to_string()
-            .contains("op signin --account acme.1password.com"),
+            .contains("`[secrets.client_secret]`"),
         "{document}"
     );
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
@@ -772,7 +777,7 @@ bind = { one-password = "op://acme-staging/harness-partner/credential" }
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
 /// not recognise.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item, such as `op vault list` and `op item list --vault <vault>`";
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item in their default output, such as `op vault list` and `op item list --vault <vault>`";
 
 /// Asserts that `text` holds no reference other than the from clause
 /// `from REFERENCE` of the client secret, nothing that the fake `op`

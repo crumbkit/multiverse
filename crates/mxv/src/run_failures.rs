@@ -1338,15 +1338,17 @@ fn fmt_not_granted(
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
 /// workspace `workspace`. Only a person at a terminal can grant a
 /// reference, because `up` asks there. A store that could not give the
-/// value is signed in to with the `sign_in` of the matching `[secrets.*]`
-/// table when there is one. A secret without a bind is saved in the login
+/// value is signed in to with the `sign_in` of the `[secrets.*]` table
+/// named after the variable when there is one. The recovery names the
+/// table and does not quote its `sign_in`, which a repository can write as
+/// a command that prints a secret. A secret without a bind is saved in the login
 /// Keychain with the `security` command that names its service and
 /// account, which asks for the value.
 fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
     let up = Call::new(&["up"])
         .value("workspace", workspace)
         .value("processes", &failure.unit);
-    match (&failure.problem, &failure.sign_in) {
+    match (&failure.problem, &failure.sign_in_table) {
         (SecretProblem::NotGranted, _) => Recovery::Terminal(up),
         (SecretProblem::SetInManifest, _) => Recovery::after(
             format!(
@@ -1357,7 +1359,10 @@ fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
             ),
             Then::Run(up),
         ),
-        (_, Some(sign_in)) => Recovery::after(format!("sign in with `{sign_in}`"), Then::Run(up)),
+        (_, Some(table)) => Recovery::after(
+            format!("sign in with the `sign_in` command of `[secrets.{table}]` in mxv.toml"),
+            Then::Run(up),
+        ),
         (_, None) if failure.keychain.is_some() => {
             let save = failure
                 .keychain
@@ -1385,8 +1390,9 @@ fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
 
 /// Returns the fields of [`RunFailure::Secret`]: the workspace, the unit,
 /// the variable, its store and reference, the file that declares it, and
-/// the matching `sign_in` when there is one, and the Keychain service and
-/// account of a secret without a bind. None holds a value.
+/// the name of the `[secrets.*]` table whose `sign_in` signs in to the
+/// store when there is one, and the Keychain service and account of a
+/// secret without a bind. None holds a value or a `sign_in`.
 fn secret_fields<'a>(workspace: &'a str, failure: &'a SecretFailure) -> Vec<Field<'a>> {
     let mut fields = vec![
         Field::new("workspace", workspace),
@@ -1398,8 +1404,8 @@ fn secret_fields<'a>(workspace: &'a str, failure: &'a SecretFailure) -> Vec<Fiel
         fields.push(Field::new("reference", reference));
     }
     fields.push(Field::new("file", shown(&failure.file)));
-    if let Some(sign_in) = &failure.sign_in {
-        fields.push(Field::new("sign_in", sign_in));
+    if let Some(table) = &failure.sign_in_table {
+        fields.push(Field::new("sign_in_table", table));
     }
     if let Some(item) = &failure.keychain {
         fields.push(Field::new("keychain_service", &item.service));

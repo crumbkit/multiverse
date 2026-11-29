@@ -651,7 +651,7 @@
           }
         },
         "message": {
-          "description": "One message that names every sign-in the person must do, each with\nits exact command, or null when none is needed.",
+          "description": "One message that names every sign-in the person must do, each by\nthe `[secrets.*]` table whose `sign_in` does it, or null when none\nis needed. It quotes no `sign_in`, which a repository can write as a\ncommand that prints a secret.",
           "type": [
             "string",
             "null"
@@ -702,17 +702,12 @@
               "type": "null"
             }
           ]
-        },
-        "sign_in": {
-          "description": "The command line that signs in, which the manifest declares.",
-          "type": "string"
         }
       },
       "required": [
         "name",
         "works",
-        "reason",
-        "sign_in"
+        "reason"
       ]
     },
     "Reason": {

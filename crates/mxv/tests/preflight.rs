@@ -137,15 +137,17 @@ impl Setup {
 }
 
 #[test]
-fn mxv_new_prints_one_message_naming_every_missing_sign_in_with_its_command() {
+fn mxv_new_prints_one_message_naming_the_table_of_every_missing_sign_in() {
     let setup = Setup::new();
     let (exit, _, stderr) = setup.new_workspace(MISSING_AND_PRESENT);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(stderr.matches("sign-ins are needed").count(), 1, "{stderr}");
     assert!(stderr.contains("2 sign-ins are needed"), "{stderr}");
-    assert!(stderr.contains("aws sso login --profile work"), "{stderr}");
-    assert!(stderr.contains("op signin --account my"), "{stderr}");
-    assert!(!stderr.contains("never needed"), "{stderr}");
+    assert!(stderr.contains("`[secrets.aws]`"), "{stderr}");
+    assert!(stderr.contains("`[secrets.op]`"), "{stderr}");
+    for quoted in ["aws sso login", "op signin", "never needed"] {
+        assert!(!stderr.contains(quoted), "{quoted} in {stderr}");
+    }
 }
 
 #[test]
@@ -199,7 +201,8 @@ fn mxv_up_prints_the_list_once_and_does_not_change_its_result() {
     setup.new_workspace(manifest);
     let (exit, _, stderr) = setup.text(&["up", "-w", "triage"]);
     assert_eq!(stderr.matches("sign-in is needed").count(), 1, "{stderr}");
-    assert!(stderr.contains("`aws sso login`"), "{stderr}");
+    assert!(stderr.contains("`[secrets.aws]`"), "{stderr}");
+    assert!(!stderr.contains("aws sso login"), "{stderr}");
     let working = "[secrets.vault]\ncheck = [\"true\"]\nsign_in = \"never needed\"\n";
     setup.approve(working);
     let path = setup.manifest(working);
@@ -226,7 +229,7 @@ fn mxv_restore_prints_the_list_once() {
     let (exit, _, stderr) = setup.text(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(stderr.matches("sign-ins are needed").count(), 1, "{stderr}");
-    assert!(stderr.contains("aws sso login --profile work"), "{stderr}");
+    assert!(stderr.contains("`[secrets.aws]`"), "{stderr}");
 }
 
 #[test]
@@ -242,11 +245,16 @@ fn mxv_preflight_lists_each_secret_and_every_sign_in_needed() {
     let needing: Vec<&str> = secrets
         .iter()
         .filter(|secret| secret["works"] == false)
-        .map(|secret| secret["sign_in"].as_str().unwrap())
+        .map(|secret| secret["name"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        needing,
-        ["aws sso login --profile work", "op signin --account my"]
+    assert_eq!(needing, ["aws", "op"]);
+    assert!(
+        secrets.iter().all(|secret| secret.get("sign_in").is_none()),
+        "{document}"
+    );
+    assert!(
+        !document.to_string().contains("aws sso login"),
+        "{document}"
     );
 }
 
@@ -271,13 +279,17 @@ fn mxv_preflight_of_a_workspace_without_secrets_is_ready_and_lists_none() {
 }
 
 #[test]
-fn the_text_of_mxv_preflight_prints_each_command_and_no_value() {
+fn the_text_of_mxv_preflight_names_each_table_and_no_value_or_sign_in_command() {
     let setup = Setup::new();
     setup.new_workspace(
-        "[secrets.leaky]\ncheck = [\"sh\", \"-c\", \"echo hunter2; exit 1\"]\nsign_in = \"op signin\"\n",
+        "[secrets.leaky]\ncheck = [\"sh\", \"-c\", \"echo hunter2; exit 1\"]\nsign_in = \"op read op://acme-other/acme-item/SENTINEL4\"\n",
     );
     let (exit, stdout, stderr) = setup.text(&["preflight", "-w", "triage"]);
     assert_eq!(exit, 0, "{stderr}");
-    assert!(stdout.contains("op signin"), "{stdout}");
+    assert!(stdout.contains("`[secrets.leaky]`"), "{stdout}");
+    assert!(
+        !stdout.contains("SENTINEL4") && !stderr.contains("SENTINEL4"),
+        "{stdout}{stderr}"
+    );
     assert!(!stdout.contains("hunter2") && !stderr.contains("hunter2"));
 }

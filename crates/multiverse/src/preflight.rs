@@ -156,8 +156,6 @@ impl Approvals {
 pub struct Checked {
     /// The secret's name.
     pub name: String,
-    /// The command line that signs in.
-    pub sign_in: String,
     /// What the check showed.
     pub outcome: Outcome,
 }
@@ -183,7 +181,6 @@ impl Preflight {
             .iter()
             .map(|(name, secret, dir)| Checked {
                 name: name.clone(),
-                sign_in: secret.sign_in.clone(),
                 outcome: if approvals.covers(secret) {
                     check(secret, dir, timeout)
                 } else {
@@ -213,8 +210,10 @@ impl Preflight {
     }
 
     /// Returns one message that names every sign-in the person must do,
-    /// each with its exact command, and every check that needs approval,
-    /// or `None` when every check worked.
+    /// each by the `[secrets.*]` table whose `sign_in` does it, and every
+    /// check that needs approval, or `None` when every check worked. It
+    /// quotes no `sign_in`, because a repository can write one that prints
+    /// a secret, and no person approved it.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         let missing = self.missing();
@@ -226,14 +225,19 @@ impl Preflight {
             } else {
                 "sign-ins are"
             };
-            let commands: Vec<String> = missing
+            let tables: Vec<String> = missing
                 .iter()
-                .map(|checked| format!("{}: `{}`", checked.name, checked.sign_in))
+                .map(|checked| format!("`[secrets.{}]`", checked.name))
                 .collect();
+            let tables = match tables.split_last() {
+                Some((last, rest)) if !rest.is_empty() => {
+                    format!("{} and of {last}", rest.join(", of "))
+                }
+                _ => tables.concat(),
+            };
             parts.push(format!(
-                "{} {plural} needed before work starts. Run {}, then run `mxv preflight` to check again",
+                "{} {plural} needed before work starts. Run the `sign_in` command of {tables} in the manifest that declares it, then run `mxv preflight` to check again",
                 missing.len(),
-                commands.join("; and ")
             ));
         }
         if !unapproved.is_empty() {

@@ -1071,10 +1071,14 @@ affects only its unit:
 - Any other variable keeps the unit from starting. The unit is a failure of
   the document, `mxv::secret::not_granted` or `mxv::secret::unavailable`,
   whose fields name the unit, the variable, the store, the reference, the
-  file and the `sign_in` of the manifest's `[secrets.*]` table whose name
-  is the variable's, in any case, or whose `check` names the reference.
-  The recovery of `not_granted` is `mxv up` at a terminal, and the
-  recovery of `unavailable` is that `sign_in` and then `mxv up`. When the
+  file and, as `sign_in_table`, the name of the manifest's `[secrets.*]`
+  table whose name is the variable's, in any case. mxv matches the table
+  by its name only, so a table of another variable never gives this one
+  its sign-in. The recovery of `not_granted` is `mxv up` at a terminal,
+  and the recovery of `unavailable` is the `sign_in` of that table and
+  then `mxv up`. The recovery names the table and does not quote its
+  `sign_in`, because a repository can write a `sign_in` that prints a
+  secret, and no person approves a `sign_in`. When the
   1Password CLI fails, the message says so in mxv's own words and does not
   quote what `op` printed, which can name another variable's reference.
   An `op` that is not on PATH, an `op` that cannot start, and output that
@@ -1083,8 +1087,11 @@ affects only its unit:
   failure of `op inject` fails every reference read with it, so the
   message asks the reader to check, without printing a value, that the
   vault and item each reference names exist and can be opened, and names
-  `op vault list` and `op item list --vault <vault>` as checks that print
-  no field of an item. It never names `op read`, because `op read` on a
+  `op vault list` and `op item list --vault <vault>`, which in their
+  default table output print vault names and item titles and no field of
+  an item. With `--format json`, or with `OP_FORMAT=json` set, `op item
+  list` also prints each item's additional information, which for a Login
+  item is its username. It never names `op read`, because `op read` on a
   good reference prints its value, and it never names `op item get`,
   because `op item get` prints each field that is not of the concealed
   type, and every field in JSON output or from an `op` older than 2.30.
@@ -1662,16 +1669,24 @@ and the command line that obtains it:
 check = ["aws", "sts", "get-caller-identity", "--profile", "work"]
 sign_in = "aws sso login --profile work"
 
-[secrets.op]
+[secrets.client_secret]
 check = ["op", "item", "list", "--vault", "Private"]
 sign_in = "op signin --account my.1password.com"
 ```
 
+A table named after a secret variable of a starmap file, in any case, such
+as `client_secret` for `CLIENT_SECRET`, also gives that variable its
+sign-in: when mxv cannot read the variable, the recovery of
+`mxv::secret::unavailable` names the table. mxv matches a table to a
+variable by its name only.
+
 `check` is a program and its arguments, run without a shell, and it should be
 the real command that uses the credential. A status command such as `op
 whoami` can succeed while a read fails, so the check of a 1Password secret
-lists the items of the vault that holds it. `op item list` prints item
-titles and no field of an item. Avoid an `op read` check, which prints the
+lists the items of the vault that holds it. In its default table output,
+`op item list` prints item titles and no field of an item. With `--format
+json`, or with `OP_FORMAT=json` set, it also prints each item's additional
+information, which for a Login item is its username. Avoid an `op read` check, which prints the
 value, and an `op item get` check, which prints each field that is not of
 the concealed type, and every field in JSON output or from an `op` older
 than 2.30. mxv discards the check's output, so a value that a check prints
@@ -1683,7 +1698,10 @@ start, or runs for more than 20 seconds does not work, and mxv stops it at
 
 `mxv preflight` runs each check of the workspace's manifest files and prints
 every secret with its result. It lists each sign-in that is needed in one
-message with the exact `sign_in` command line. It exits with 0 whether or not
+message, each by its `[secrets.<name>]` table, and the person runs the
+`sign_in` of each table that it names. It does not quote a `sign_in`,
+because a repository can write one that prints a secret, and no person
+approves a `sign_in`. It exits with 0 whether or not
 a sign-in is needed, and its `state` is `ready` or `sign_in_needed`. `mxv new`,
 `mxv restore` and `mxv up` run the same checks and print the same message as
 one warning, so a person signs in before the work stalls. `mxv new --dry-run` runs no check.

@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use super::{
     KeychainItem, ProcessNote, Resolved, SecretProblem, SecretSource, SecretValues, UnitSecrets,
-    WithSecrets, keychain_app, keychain_refused, keychain_service, of_unit,
+    WithSecrets, keychain_app, keychain_refused, keychain_service, of_unit, sign_in_table,
 };
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
@@ -420,6 +420,25 @@ fn an_optional_secret_without_a_grant_stays_unset_with_a_warning_that_names_it()
 }
 
 #[test]
+fn only_the_table_named_after_the_variable_gives_its_sign_in() {
+    let other = Manifest::parse(
+        r#"
+[secrets.acme]
+check = ["op", "read", "op://acme-staging/auth-client-dispatcher/credential"]
+sign_in = "op read op://acme-other/acme-item/SENTINEL4"
+"#,
+        Path::new("/repo/mxv.toml"),
+    )
+    .unwrap();
+
+    assert_eq!(sign_in_table(&other, "CLIENT_SECRET"), None);
+    assert_eq!(
+        sign_in_table(&manifest(), "CLIENT_SECRET").as_deref(),
+        Some("client_secret")
+    );
+}
+
+#[test]
 fn an_unreadable_secret_fails_as_unavailable_with_the_sign_in_of_the_matching_table() {
     let (unit, _dir) = dispatcher(&dispatcher_spec());
     let fake = Fake {
@@ -438,10 +457,7 @@ fn an_unreadable_secret_fails_as_unavailable_with_the_sign_in_of_the_matching_ta
             reason: "the secret store is locked".to_owned()
         }
     );
-    assert_eq!(
-        failure.sign_in.as_deref(),
-        Some("op signin --account acme.1password.com")
-    );
+    assert_eq!(failure.sign_in_table.as_deref(), Some("client_secret"));
 }
 
 #[test]
@@ -618,7 +634,7 @@ fn described(spec: &str, name: &str, error: SecretError) -> String {
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
 /// not recognise.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item, such as `op vault list` and `op item list --vault <vault>`";
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item in their default output, such as `op vault list` and `op item list --vault <vault>`";
 
 #[test]
 fn a_failing_1password_cli_is_named_in_words_that_lead_to_no_command_that_prints_a_value() {

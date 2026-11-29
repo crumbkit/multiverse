@@ -171,10 +171,12 @@ pub struct SecretFailure {
     pub file: PathBuf,
     /// What is wrong.
     pub problem: SecretProblem,
-    /// The `sign_in` of the manifest's `[secrets.*]` table that matches the
-    /// variable, by its name or by a check command that names the
-    /// reference, or `None` when no table matches.
-    pub sign_in: Option<String>,
+    /// The name of the manifest's `[secrets.*]` table that is named after
+    /// the variable, in any case, whose `sign_in` signs in to the store, or
+    /// `None` when no table is. It holds the name and not the `sign_in`,
+    /// because mxv never quotes a `sign_in`: a repository can write one
+    /// that prints a secret.
+    pub sign_in_table: Option<String>,
     /// The Keychain item that holds the value of a secret without a bind,
     /// where a person saves it, or `None` for any other variable.
     pub keychain: Option<KeychainItem>,
@@ -533,7 +535,7 @@ pub(crate) fn set_in_manifest(
             Some(SecretFailure {
                 unit: name.to_owned(),
                 variable: variable.as_str().to_owned(),
-                sign_in: sign_in(manifest, &declared),
+                sign_in_table: sign_in_table(manifest, variable.as_str()),
                 source: declared.source,
                 file: file.clone(),
                 problem: SecretProblem::SetInManifest,
@@ -734,7 +736,7 @@ impl UnitSecrets {
             source: declared.source.clone(),
             file: declared.chosen_by.clone(),
             problem,
-            sign_in: sign_in(manifest, declared),
+            sign_in_table: sign_in_table(manifest, declared.name.as_str()),
             keychain: None,
         }
     }
@@ -955,12 +957,14 @@ fn describe_one_password(error: &io::Error) -> &'static str {
 }
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does
-/// not recognise. The checks it names print no field of an item: `op vault
-/// list` prints vault names, and `op item list` prints item titles. It
-/// names no `op item get`, because that command prints each field that is
-/// not of the concealed type, and every field in JSON output or from an
-/// `op` older than 2.30.
-const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item, such as `op vault list` and `op item list --vault <vault>`";
+/// not recognise. The checks it names print no field of an item in their
+/// default table output: `op vault list` prints vault names, and `op item
+/// list` prints item titles. With `--format json`, or with `OP_FORMAT=json`
+/// set, `op item list` also prints each item's additional information,
+/// which for a Login item is its username. It names no `op item get`,
+/// because that command prints each field that is not of the concealed
+/// type, and every field in JSON output or from an `op` older than 2.30.
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them, with commands that print no field of an item in their default output, such as `op vault list` and `op item list --vault <vault>`";
 
 /// Returns why the login Keychain refused to delete a workspace's items,
 /// as `error` says, in words of mxv's own that hold no text of the
@@ -987,25 +991,15 @@ fn keychain_refused(id: &WorkspaceId, error: &SecretError) -> Error {
     }
 }
 
-/// Returns the `sign_in` of the `[secrets.*]` table of `manifest` that
-/// matches `declared`: one named after the variable, in any case, or one
-/// whose check command names the variable's reference.
-fn sign_in(manifest: &Manifest, declared: &Declared) -> Option<String> {
-    let variable = declared.name.as_str();
+/// Returns the name of the `[secrets.*]` table of `manifest` that is named
+/// after `variable`, in any case. It matches by name only, so a table that
+/// belongs to another variable never names this one's sign-in.
+fn sign_in_table(manifest: &Manifest, variable: &str) -> Option<String> {
     manifest
         .secrets
-        .iter()
-        .find(|(name, secret)| {
-            name.eq_ignore_ascii_case(variable)
-                || declared.source.reference().is_some_and(|reference| {
-                    secret
-                        .check
-                        .words()
-                        .iter()
-                        .any(|word| word.contains(reference))
-                })
-        })
-        .map(|(_, secret)| secret.sign_in.clone())
+        .keys()
+        .find(|name| name.eq_ignore_ascii_case(variable))
+        .cloned()
 }
 
 /// A resolver that hands each lookup to `inner`, except a reference that

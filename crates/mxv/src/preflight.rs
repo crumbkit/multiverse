@@ -65,8 +65,6 @@ pub(crate) struct SecretRow {
     /// `not_approved` when no one approved the command and mxv did not run
     /// it.
     reason: Option<Reason>,
-    /// The command line that signs in, which the manifest declares.
-    sign_in: String,
 }
 
 /// What `mxv preflight` found.
@@ -78,8 +76,10 @@ pub(crate) struct PreflightResult {
     state: PreflightState,
     /// Each secret, in name order.
     secrets: Vec<SecretRow>,
-    /// One message that names every sign-in the person must do, each with
-    /// its exact command, or null when none is needed.
+    /// One message that names every sign-in the person must do, each by
+    /// the `[secrets.*]` table whose `sign_in` does it, or null when none
+    /// is needed. It quotes no `sign_in`, which a repository can write as a
+    /// command that prints a secret.
     message: Option<String>,
 }
 
@@ -106,7 +106,6 @@ impl From<(&str, &Preflight)> for PreflightResult {
                         Outcome::TimedOut => Some(Reason::TimedOut),
                         Outcome::NotApproved => Some(Reason::NotApproved),
                     },
-                    sign_in: checked.sign_in.clone(),
                 })
                 .collect(),
             message,
@@ -133,9 +132,9 @@ impl fmt::Display for PreflightResult {
                 )?,
                 Some(reason) => writeln!(
                     formatter,
-                    "{}: sign in with `{}` (the check {})",
+                    "{}: sign in with the `sign_in` command of `[secrets.{}]` (the check {})",
                     secret.name,
-                    secret.sign_in,
+                    secret.name,
                     match reason {
                         Reason::Unrunnable => "could not start",
                         Reason::TimedOut => "did not finish in time",
