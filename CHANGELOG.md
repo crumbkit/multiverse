@@ -7,6 +7,9 @@ workspace may need to act on.
 
 ### Added
 
+- `mxv ls` runs `mxv list`, and prints `note: mxv ls runs mxv list` on
+  standard error. `ls` is hidden, as `rm` is, so help, `Next:` lines and
+  `mxv commands list` name only `list`.
 - A `multiverse/url` or `multiverse/port` bind of a starmap file can name a
   need of the `mxv.toml` that declares the process, with
   `need = "<name>"` in place of `process`, `app` and `port`. The need's
