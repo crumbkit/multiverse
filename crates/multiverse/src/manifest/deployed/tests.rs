@@ -1,0 +1,238 @@
+use std::path::Path;
+
+use crate::manifest::deployed::{ConsumerValue, Deployed, check_folders};
+use crate::manifest::{Manifest, ManifestError, ManifestProblem};
+use crate::mirror::RepoOrigin;
+use crate::needs::Holder;
+
+fn parse(text: &str) -> Result<Manifest, ManifestError> {
+    Manifest::parse(text, Path::new("/work/triage/mxv.toml"))
+}
+
+/// Returns the message and line of the manifest error of `text`.
+fn refused(text: &str) -> (Option<usize>, String) {
+    let error = parse(text).unwrap_err();
+    let message = if let ManifestProblem::Invalid { message } = &error.problem {
+        message.clone()
+    } else if let ManifestProblem::UnknownKey { key } = &error.problem {
+        format!("unknown key {key}")
+    } else {
+        panic!("not invalid: {:?}", error.problem)
+    };
+    (error.line, message)
+}
+
+/// The deployed table of the example company's case C: the shared staging
+/// auth service, with one URL for every consumer, a client secret for the
+/// dispatcher and a URL and client secret of its own for the agent.
+const CASE_C: &str = r#"
+[deployed.auth]
+repo = "github.com/acme/auth"
+url = "https://auth.staging.acme.example"
+
+[deployed.auth.consumers."dispatcher/api"]
+AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-dispatcher/credential" }
+
+[deployed.auth.consumers."agent/worker"]
+AUTH_API_URL = { url = "https://auth.staging.acme.example/v2" }
+AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential" }
+"#;
+
+fn auth() -> Deployed {
+    parse(CASE_C).unwrap().deployed.remove("auth").unwrap()
+}
+
+#[test]
+fn a_deployed_table_parses_its_repository_url_and_consumer_entries() {
+    let auth = auth();
+    assert_eq!(auth.folder, "auth");
+    assert_eq!(
+        auth.repo.as_ref().map(RepoOrigin::as_str),
+        Some("github.com/acme/auth")
+    );
+    assert_eq!(
+        auth.url.as_ref().map(|url| url.as_str()),
+        Some("https://auth.staging.acme.example")
+    );
+    assert_eq!(auth.file, Path::new("/work/triage/mxv.toml"));
+    assert_eq!(auth.line, 2);
+    assert_eq!(
+        auth.consumers["agent/worker"]["AUTH_API_URL"],
+        ConsumerValue::Url("https://auth.staging.acme.example/v2".parse().unwrap())
+    );
+    assert_eq!(
+        auth.consumers["dispatcher/api"]["AUTH_CLIENT_SECRET"],
+        ConsumerValue::Secret("op://acme-staging/auth-client-dispatcher/credential".to_owned())
+    );
+}
+
+#[test]
+fn a_consumers_own_url_wins_over_the_tables_url() {
+    let auth = auth();
+    let url = |consumers: &[&str], variable: &str| {
+        let consumers: Vec<String> = consumers.iter().map(|key| (*key).to_owned()).collect();
+        auth.url_for(&consumers, variable)
+            .map(|url| url.as_str().to_owned())
+    };
+    assert_eq!(
+        url(&["agent/worker"], "AUTH_API_URL").as_deref(),
+        Some("https://auth.staging.acme.example/v2")
+    );
+    assert_eq!(
+        url(&["dispatcher/api"], "AUTH_API_URL").as_deref(),
+        Some("https://auth.staging.acme.example")
+    );
+}
+
+#[test]
+fn a_table_without_a_url_gives_only_its_consumers_urls() {
+    let manifest = parse(
+        "[deployed.auth.consumers.\"agent/worker\"]\nAUTH_API_URL = { url = \"https://auth.staging.acme.example\" }\n",
+    )
+    .unwrap();
+    let auth = &manifest.deployed["auth"];
+    assert!(
+        auth.url_for(&["dispatcher/api".to_owned()], "AUTH_API_URL")
+            .is_none()
+    );
+    assert!(
+        auth.url_for(&["agent/worker".to_owned()], "AUTH_API_URL")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_table_matches_a_needs_repository_by_origin_key_or_by_folder_when_it_names_no_repository() {
+    let origin = |text: &str| RepoOrigin::parse(text).unwrap();
+    let auth = auth();
+    assert!(auth.matches(&origin("github.com/acme/auth")));
+    assert!(auth.matches(&origin("https://github.com/acme/auth.git")));
+    assert!(!auth.matches(&origin("github.com/other/auth")));
+    let bare = parse("[deployed.auth]\nurl = \"https://auth.staging.acme.example\"\n")
+        .unwrap()
+        .deployed
+        .remove("auth")
+        .unwrap();
+    assert!(bare.matches(&origin("github.com/other/auth")));
+    assert!(!bare.matches(&origin("github.com/acme/ledger")));
+}
+
+#[test]
+fn a_url_with_a_user_name_password_query_or_other_scheme_is_refused() {
+    for url in [
+        "https://dana@auth.staging.acme.example",
+        "https://dana:hunter2@auth.staging.acme.example",
+        "https://auth.staging.acme.example/?token=abc",
+        "https://auth.staging.acme.example/#access_token=abc",
+        "ftp://auth.staging.acme.example",
+        "auth.staging.acme.example",
+        "https://",
+    ] {
+        let (line, message) = refused(&format!("\n[deployed.auth]\nurl = \"{url}\"\n"));
+        assert_eq!(line, Some(3), "{url}");
+        assert!(message.contains("[deployed.auth]"), "{message}");
+        assert!(!message.contains("hunter2"), "{message}");
+    }
+    let (line, message) = refused(
+        "[deployed.auth.consumers.\"agent/worker\"]\nAUTH_API_URL = { url = \"https://a:b@auth.example\" }\n",
+    );
+    assert_eq!(line, Some(2));
+    assert!(message.contains("AUTH_API_URL"), "{message}");
+}
+
+#[test]
+fn an_unknown_key_a_bad_consumer_or_a_bad_reference_is_refused() {
+    let (_, message) = refused("[deployed.auth]\nurl = \"https://auth.example\"\nport = 443\n");
+    assert!(message.contains("port"), "{message}");
+    let (_, message) = refused(
+        "[deployed.auth.consumers.\"agent/worker\"]\nAUTH_API_URL = { url = \"https://auth.example\", secret = \"op://a/b/c\" }\n",
+    );
+    assert!(message.contains("one of `url` and `secret`"), "{message}");
+    let (_, message) =
+        refused("[deployed.auth.consumers.\"a/b/c\"]\nKEY = { secret = \"op://a/b/c\" }\n");
+    assert!(message.contains("a/b/c"), "{message}");
+    let (_, message) =
+        refused("[deployed.auth.consumers.\"agent/worker\"]\nKEY = { secret = \"plain\" }\n");
+    assert!(message.contains("1Password reference"), "{message}");
+    let (_, message) = refused("[deployed.\"a/b\"]\nurl = \"https://auth.example\"\n");
+    assert!(message.contains("folder"), "{message}");
+}
+
+#[test]
+fn two_tables_that_set_one_consumers_variable_are_refused() {
+    let (_, message) = refused(
+        "[deployed.auth.consumers.\"agent/worker\"]\nKEY = { secret = \"op://a/b/c\" }\n\n[deployed.ledger.consumers.\"agent/worker\"]\nKEY = { secret = \"op://a/b/d\" }\n",
+    );
+    assert!(message.contains("KEY"), "{message}");
+    assert!(message.contains("auth"), "{message}");
+}
+
+#[test]
+fn a_deployed_table_beside_a_checkout_of_the_same_folder_is_refused() {
+    let manifest = parse(CASE_C).unwrap();
+    let error =
+        check_folders(&manifest, &["auth".to_owned(), "dispatcher".to_owned()]).unwrap_err();
+    assert_eq!(error.line, Some(2));
+    let ManifestProblem::Invalid { message } = &error.problem else {
+        panic!("not invalid: {error:?}");
+    };
+    assert!(message.contains("checkout `auth`"), "{message}");
+    assert!(check_folders(&manifest, &["dispatcher".to_owned()]).is_ok());
+}
+
+#[test]
+fn a_checkouts_own_deployed_tables_are_dropped_with_a_warning() {
+    let manifest = parse(CASE_C)
+        .unwrap()
+        .held_by(Holder::Checkout("dispatcher".to_owned()));
+    assert!(manifest.deployed.is_empty());
+    assert_eq!(manifest.warnings.len(), 1, "{:?}", manifest.warnings);
+    assert!(
+        manifest.warnings[0].contains("[deployed.auth]")
+            && manifest.warnings[0].contains("workspace manifest"),
+        "{:?}",
+        manifest.warnings
+    );
+}
+
+#[test]
+fn the_host_of_a_deployed_url_leaves_out_its_port_and_path() {
+    let url: crate::manifest::deployed::DeployedUrl =
+        "https://auth.staging.acme.example:8443/v2".parse().unwrap();
+    assert_eq!(url.host(), "auth.staging.acme.example");
+}
+
+#[test]
+fn a_misspelt_deployed_table_warns_and_another_tools_deploy_table_does_not() {
+    let manifest = parse("[deployd.auth]\nurl = \"https://auth.example\"\n").unwrap();
+    assert!(manifest.deployed.is_empty());
+    assert_eq!(manifest.warnings.len(), 1, "{:?}", manifest.warnings);
+    assert!(
+        manifest.warnings[0].contains("`deployed`"),
+        "{:?}",
+        manifest.warnings
+    );
+    assert!(parse("[deploy]\na = 1\n").unwrap().warnings.is_empty());
+}
+
+#[test]
+fn a_consumer_key_that_names_no_unit_gets_a_warning() {
+    let mut manifest = parse(&format!(
+        "[processes.api]\nargv = [\"api\"]\n{CASE_C}\n[deployed.auth.consumers.api]\nKEY = {{ url = \"https://auth.example\" }}\n"
+    ))
+    .unwrap();
+    // In a workspace of one checkout, the workspace manifest's units run
+    // in the checkout, so only `dispatcher/api` names `api`.
+    crate::manifest::deployed::warn_unknown_consumers(
+        &mut manifest,
+        &[("dispatcher".to_owned(), "/work/triage/dispatcher".into())],
+    );
+    let joined = manifest.warnings.join("\n");
+    assert_eq!(manifest.warnings.len(), 2, "{joined}");
+    assert!(joined.contains("`agent/worker`"), "{joined}");
+    assert!(
+        joined.contains("the consumer `api` of [deployed.auth] names no process")
+            && joined.contains("write it `dispatcher/api`"),
+        "{joined}"
+    );
+}

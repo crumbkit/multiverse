@@ -24,8 +24,10 @@ wait-timeout = { workspace = true }
 # `caddy version`, `security verify-cert` and `mise tasks ls`.
 crumbkit-process = { workspace = true }
 # `parse` and `serde` read the manifest `mxv.toml` into typed structs with
-# the spans that name a bad key's line.
-toml = { workspace = true, features = ["std", "parse", "serde"] }
+# the spans that name a bad key's line. `display` writes a starmap file's
+# canonical form back with the secret reference that a workspace
+# manifest's `[deployed.*]` table chose for one of its variables.
+toml = { workspace = true, features = ["std", "parse", "serde", "display"] }
 rustix = { workspace = true }
 # crumbkit-durable replaces each record and file that `store::replace_file`
 # writes, and takes every lock of `store::lock`.

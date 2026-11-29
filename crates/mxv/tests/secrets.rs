@@ -476,6 +476,130 @@ fn a_saved_secret_that_the_keychain_lacks_names_the_security_command_that_saves_
     assert!(!setup.op_log().exists(), "mxv ran op for a saved secret");
 }
 
+/// The dispatcher's starmap file: a required client secret with no bind
+/// of its own, whose reference a workspace manifest chooses.
+const UNBOUND_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+"#;
+
+#[test]
+fn a_deployed_tables_secret_entry_chooses_the_reference_that_the_dispatcher_reads_once_granted() {
+    let setup = Setup::with_spec(true, UNBOUND_SPEC);
+    let workspace_manifest = setup.root().join("workspaces/triage/mxv.toml");
+    write_text(
+        &workspace_manifest,
+        &format!(
+            "{MANIFEST}\n[deployed.auth]\nurl = \"https://auth.staging.acme.example\"\n\n[deployed.auth.consumers.\"dispatch/dispatcher\"]\nCLIENT_SECRET = {{ secret = \"{REFERENCE}\" }}\n"
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
+    assert_eq!(failure["fields"]["reference"], REFERENCE, "{document}");
+    assert_eq!(
+        failure["fields"]["file"],
+        workspace_manifest.display().to_string(),
+        "{document}"
+    );
+    assert!(!setup.op_log().exists(), "mxv ran op before the grant");
+
+    let state = setup.root().join("state/mxv");
+    let store = Store::new(state.join("workspaces"));
+    let runs = Runs::new(&state);
+    let name = multiverse::WorkspaceName::try_from("triage".to_owned()).unwrap();
+    let workspace = store.read(&name).unwrap().unwrap();
+    let id = workspace.id.clone().unwrap();
+    let manifest = workspace.manifest().unwrap().unwrap();
+    let ask = runs
+        .secret_granting(&id, &workspace, &manifest, &[])
+        .expect("the dispatcher reads the chosen reference");
+    assert_eq!(ask.secrets().len(), 1, "{:?}", ask.secrets());
+    assert_eq!(ask.secrets()[0].reference, REFERENCE);
+    assert_eq!(ask.secrets()[0].file, workspace_manifest);
+    runs.grant_secrets(&ask).unwrap();
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    let seen = fs::read_to_string(setup.checkout().join("seen.txt")).unwrap();
+    assert!(
+        seen.lines()
+            .any(|line| line == format!("CLIENT_SECRET={FAKE_VALUE}")),
+        "the dispatcher did not receive the secret"
+    );
+    assert_eq!(setup.files_holding_the_value(), Vec::<PathBuf>::new());
+    let (exit, status) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    assert_eq!(
+        status["summary"]["deployed"][0]["consumers"][0]["secret"], REFERENCE,
+        "{status}"
+    );
+    assert!(!status.to_string().contains(FAKE_VALUE), "{status}");
+}
+
+#[test]
+fn a_linked_workspace_manifest_of_one_checkout_has_its_deployed_tables_dropped_with_a_warning() {
+    // A workspace of one checkout reads its workspace manifest in place of
+    // the checkout's file, so this covers the other path from the
+    // several-checkout case in `provided.rs`.
+    let links: [(&str, Link); 2] = [
+        ("symbolic link", |from, to| {
+            std::os::unix::fs::symlink(from, to)
+        }),
+        ("hard link", |from, to| fs::hard_link(from, to)),
+    ];
+    for (kind, link) in links {
+        let setup = Setup::with_spec(true, UNBOUND_SPEC);
+        let elsewhere = setup.root().join("elsewhere.toml");
+        write_text(
+            &elsewhere,
+            &format!(
+                "{MANIFEST}\n[deployed.auth]\nurl = \"https://auth.staging.acme.example\"\n\n[deployed.auth.consumers.\"dispatch/dispatcher\"]\nCLIENT_SECRET = {{ secret = \"{REFERENCE}\" }}\n"
+            ),
+        );
+        link(&elsewhere, &setup.root().join("workspaces/triage/mxv.toml")).unwrap();
+        let (exit, status) = setup.json(&["status", "-w", "triage"]);
+        assert_eq!(exit, 0, "{kind}: {status}");
+        assert_eq!(
+            status["summary"]["deployed"],
+            serde_json::json!([]),
+            "{kind}"
+        );
+        let warnings = status["summary"]["warnings"].to_string();
+        assert!(
+            warnings.contains("symbolic link or a hard link")
+                && warnings.contains("replace the link with a regular file"),
+            "{kind}: {status}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_consumer_key_in_a_workspace_of_one_checkout_gets_a_warning_naming_the_checkout_key() {
+    let setup = Setup::with_spec(true, UNBOUND_SPEC);
+    write_text(
+        &setup.root().join("workspaces/triage/mxv.toml"),
+        &format!(
+            "{MANIFEST}\n[deployed.auth]\nurl = \"https://auth.staging.acme.example\"\n\n[deployed.auth.consumers.dispatcher]\nCLIENT_SECRET = {{ secret = \"{REFERENCE}\" }}\n"
+        ),
+    );
+    let (exit, status) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    let warnings = status["summary"]["warnings"].to_string();
+    assert!(
+        warnings.contains("the consumer `dispatcher` of [deployed.auth] names no process")
+            && warnings.contains("write it `dispatch/dispatcher`"),
+        "{status}"
+    );
+}
+
+/// Makes the file at its second path a link of the file at its first.
+type Link = fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>;
+
 /// A dispatcher's starmap file whose secret's 1Password reference names a
 /// vault and an item but no field, so the file does not parse.
 const MALFORMED_SPEC: &str = r#"[variables.CLIENT_SECRET]

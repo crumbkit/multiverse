@@ -30,6 +30,17 @@
 //! origin that reaches a message, a field or a recovery is redacted, so a
 //! password in a need's URL never reaches mxv's output.
 //!
+//! A bind to a provider that the workspace manifest marks as deployed,
+//! with a `[deployed.<folder>]` table that [`crate::manifest::deployed`]
+//! describes, is met without a checkout: a bind that names
+//! `<folder>/<unit>`, where the workspace has no checkout `<folder>`, and
+//! a need bind whose repository the workspace has no checkout of and that
+//! the table's `repo`, or else its folder, matches. [`UrlProvider`] gives
+//! the URL of the consumer's own entry, or else the table's `url`. A bind
+//! that reaches a deployed table that gives no URL for it is refused, and
+//! so is a [`PortProvider`] bind to one, because a deployed provider has no
+//! local port.
+//!
 //! The process's starmap file is the one its `starmap` key names, or
 //! `<cwd>/starmap.toml` when the key is absent and that file exists. A
 //! process with neither has no provided variables.
@@ -51,6 +62,7 @@ use super::{
     CheckoutMirror, CheckoutOrigin, Inputs, ProvidedBind, ProxyUrls, RefusedBind, RefusedBinds,
     Unrunnable, UnrunnableKind, placed,
 };
+use crate::manifest::deployed::Deployed;
 use crate::manifest::{MANIFEST_FILE, Manifest, Process, ReadyCheck, StarmapFound, Unit};
 use crate::mirror::RepoOrigin;
 use crate::needs::{Holder, Known, Met, Need, ProvidedVariable, Provider as NeedProvider};
@@ -110,14 +122,17 @@ impl<'a> Neighbours<'a> {
         }
     }
 
-    /// Returns the unit and port that `reference` names.
-    fn target(&self, reference: &ProvidedRef) -> Result<Target, Unknown> {
-        target(self.manifest, self.place, reference)
+    /// Returns the deployed provider or the unit and port that the bind
+    /// `reference` of the variable `variable` names.
+    fn found(&self, variable: &Name, reference: &ProvidedRef) -> Result<Found, Unknown> {
+        match deployed_target(self.place, variable, reference) {
+            Some(deployed) => deployed.map(Found::Deployed),
+            None => target(self.manifest, self.place, reference).map(Found::Local),
+        }
     }
 
-    /// Returns the host port that `reference` names.
-    fn number(&self, reference: &ProvidedRef) -> Result<u16, ProviderError> {
-        let target = self.target(reference).map_err(|unknown| unknown.error())?;
+    /// Returns the host port of `target`.
+    fn number(&self, target: &Target) -> Result<u16, ProviderError> {
         self.ports.get(&target.port).copied().ok_or_else(|| {
             ProviderError::new(format!(
                 "the workspace holds no host port yet for {}; `mxv up` gives it one",
@@ -149,6 +164,12 @@ pub(crate) struct Place {
     /// Each checkout of the workspace with its mirror, which a need's
     /// repository is matched against.
     origins: Vec<CheckoutOrigin>,
+    /// The workspace manifest's deployed providers, by folder.
+    deployed: BTreeMap<String, Deployed>,
+    /// The keys that a deployed table's `consumers` name the process by:
+    /// `<checkout>/<unit>` for a unit of a checkout, and its bare name for
+    /// a unit of the workspace manifest.
+    consumers: Vec<String>,
 }
 
 impl Place {
@@ -193,13 +214,40 @@ impl Place {
                 own_root.map_or_else(|| workspace_file.clone(), |root| root.join(file_name)),
             ),
         };
-        Ok(Self {
+        let mut place = Self {
             checkouts,
             own,
             needs,
             needs_file,
             origins: inputs.origins.clone(),
-        })
+            deployed: inputs.manifest.deployed.clone(),
+            consumers: Vec::new(),
+        };
+        place.consumers = vec![match place.own.as_deref() {
+            Some(own) => format!("{own}/{}", place.own_name(Some(own), name)),
+            None => name.to_owned(),
+        }];
+        Ok(place)
+    }
+
+    /// Returns the deployed table that a need whose repository is
+    /// `origin` reaches, when the workspace has no checkout of it.
+    fn deployed_of(&self, origin: &RepoOrigin) -> Option<&Deployed> {
+        if self.checkout_of(origin).is_some() {
+            return None;
+        }
+        self.deployed
+            .values()
+            .find(|deployed| deployed.matches(origin))
+    }
+
+    /// Returns the deployed table of the folder `checkout`, when the
+    /// workspace has no checkout of that folder.
+    fn deployed_folder(&self, checkout: &str) -> Option<&Deployed> {
+        if self.checkouts.iter().any(|known| known == checkout) {
+            return None;
+        }
+        self.deployed.get(checkout)
     }
 
     /// Returns the folder of the checkout of `origin`: the checkout whose
@@ -319,7 +367,22 @@ pub(super) fn known(inputs: &Inputs<'_>) -> Known {
                 Some((name.clone(), ports))
             })
             .collect(),
+        deployed: manifest.deployed.keys().cloned().collect(),
     }
+}
+
+/// Returns the consumer keys of the process `name` of `inputs`, by which
+/// the deployed tables' `consumers` name it, as [`Place`] holds them.
+///
+/// # Errors
+///
+/// Returns the errors of [`placed`].
+pub(super) fn consumers(
+    inputs: &Inputs<'_>,
+    name: &str,
+    process: &Process,
+) -> Result<Vec<String>, Unrunnable> {
+    Place::of(inputs, name, process).map(|place| place.consumers)
 }
 
 /// The provider of `multiverse/port`, whose value is a host port.
@@ -377,18 +440,31 @@ impl Provider for PortProvider<'_> {
 
     fn provide(
         &self,
-        _name: &Name,
+        name: &Name,
         reference: &ProvidedRef,
         _deadline: Instant,
     ) -> Result<OsString, ProviderError> {
-        self.neighbours
-            .number(reference)
-            .map(|number| OsString::from(number.to_string()))
+        match self
+            .neighbours
+            .found(name, reference)
+            .map_err(|unknown| unknown.error())?
+        {
+            Found::Local(target) => self
+                .neighbours
+                .number(&target)
+                .map(|number| OsString::from(number.to_string())),
+            // `deployed_target` refuses a port bind to a deployed
+            // provider, so this is not reached.
+            Found::Deployed(deployed) => Err(ProviderError::new(format!(
+                "`{}` is deployed, and a deployed provider has no local port",
+                deployed.folder
+            ))),
+        }
     }
 
-    fn check(&self, _name: &Name, reference: &ProvidedRef) -> Result<(), ProviderError> {
+    fn check(&self, name: &Name, reference: &ProvidedRef) -> Result<(), ProviderError> {
         self.neighbours
-            .target(reference)
+            .found(name, reference)
             .map(drop)
             .map_err(|unknown| unknown.error())
     }
@@ -401,15 +477,19 @@ impl Provider for UrlProvider<'_> {
 
     fn provide(
         &self,
-        _name: &Name,
+        name: &Name,
         reference: &ProvidedRef,
         _deadline: Instant,
     ) -> Result<OsString, ProviderError> {
-        let number = self.neighbours.number(reference)?;
-        let target = self
+        let target = match self
             .neighbours
-            .target(reference)
-            .map_err(|unknown| unknown.error())?;
+            .found(name, reference)
+            .map_err(|unknown| unknown.error())?
+        {
+            Found::Local(target) => target,
+            Found::Deployed(deployed) => return Ok(OsString::from(deployed.url)),
+        };
+        let number = self.neighbours.number(&target)?;
         Ok(OsString::from(
             self.neighbours
                 .urls
@@ -418,12 +498,122 @@ impl Provider for UrlProvider<'_> {
         ))
     }
 
-    fn check(&self, _name: &Name, reference: &ProvidedRef) -> Result<(), ProviderError> {
+    fn check(&self, name: &Name, reference: &ProvidedRef) -> Result<(), ProviderError> {
         self.neighbours
-            .target(reference)
+            .found(name, reference)
             .map(drop)
             .map_err(|unknown| unknown.error())
     }
+}
+
+/// What a bind names: a unit and port of the workspace, or a provider
+/// that the workspace manifest marks as deployed.
+#[derive(Debug, PartialEq, Eq)]
+enum Found {
+    /// A unit and port of the workspace.
+    Local(Target),
+    /// A deployed provider.
+    Deployed(DeployedTarget),
+}
+
+/// The deployed provider that a bind names, and the URL it gives the
+/// bind's variable.
+#[derive(Debug, PartialEq, Eq)]
+struct DeployedTarget {
+    /// The folder of the `[deployed.<folder>]` table.
+    folder: String,
+    /// The origin of the table's `repo`, as mxv's output names it.
+    repo: Option<String>,
+    /// The URL that the variable receives.
+    url: String,
+}
+
+/// Returns the deployed provider that the bind `reference` of `variable`
+/// reaches, or `None` when it reaches none: a bind with `process` or
+/// `app` alone that names `<folder>/<unit>` of a deployed folder the
+/// workspace has no checkout of, or a need bind whose repository the
+/// workspace has no checkout of and a deployed table matches.
+///
+/// # Errors
+///
+/// Returns [`Unknown`] for a `multiverse/port` bind to a deployed
+/// provider, and for a bind to one that gives no URL for `variable`.
+fn deployed_target(
+    place: &Place,
+    variable: &Name,
+    reference: &ProvidedRef,
+) -> Option<Result<DeployedTarget, Unknown>> {
+    let process = reference.qualifier("process");
+    let app = reference.qualifier("app");
+    let need = reference.qualifier(NEED);
+    let port = reference.qualifier("port");
+    if reference
+        .qualifiers()
+        .any(|(key, _)| !QUALIFIERS.contains(&key))
+    {
+        return None;
+    }
+    let (deployed, unknown) = match (process, app, need) {
+        (Some(named), None, None) | (None, Some(named), None) => {
+            let (checkout, _) = named.split_once('/')?;
+            let deployed = place.deployed_folder(checkout)?;
+            (
+                deployed,
+                Unknown {
+                    app: named.to_owned(),
+                    port: port.unwrap_or(LISTEN).to_owned(),
+                    checkout: Some(checkout.to_owned()),
+                    ..Unknown::default()
+                },
+            )
+        }
+        (None, None, Some(need)) if port.is_none() => {
+            let NeedProvider::Repo(origin) = &place.need(need)?.provider else {
+                return None;
+            };
+            let deployed = place.deployed_of(origin)?;
+            (
+                deployed,
+                Unknown {
+                    port: LISTEN.to_owned(),
+                    checkout: Some(deployed.folder.clone()),
+                    need: NeedNamed::boxed(need, &place.needs_file, None),
+                    ..Unknown::default()
+                },
+            )
+        }
+        _ => return None,
+    };
+    let table = format!(
+        "[deployed.{}] of {}",
+        deployed.folder,
+        deployed.file.display()
+    );
+    if reference.kind().as_str() == PORT_KIND {
+        return Some(Err(Unknown {
+            reason: format!(
+                "{table} marks `{}` as deployed, and a deployed provider has no local port, so a `{PORT_KIND}` bind cannot name it",
+                deployed.folder
+            ),
+            ..unknown
+        }));
+    }
+    let Some(url) = deployed.url_for(&place.consumers, variable.as_str()) else {
+        let consumer = place.consumers.first().map_or("", String::as_str);
+        return Some(Err(Unknown {
+            reason: format!(
+                "{table} gives no URL for {} of `{consumer}`; give the table a `url`, or the consumer an entry such as {} = {{ url = \"https://...\" }} under consumers.\"{consumer}\"",
+                variable.as_str(),
+                variable.as_str(),
+            ),
+            ..unknown
+        }));
+    };
+    Some(Ok(DeployedTarget {
+        folder: deployed.folder.clone(),
+        repo: deployed.repo.as_ref().map(shown),
+        url: url.as_str().to_owned(),
+    }))
 }
 
 /// The unit and port that a bind names.
@@ -978,18 +1168,26 @@ pub(crate) struct Skipped {
     /// The need that the bind names and the origin of its repository, or
     /// `None` when the bind names a unit.
     pub(crate) need: Option<(String, String)>,
+    /// The deployed table that the bind reaches and that gives no URL for
+    /// the variable, as `[deployed.<folder>] of <file>`, or `None` when
+    /// the bind reaches no deployed table.
+    pub(crate) deployed: Option<String>,
 }
 
 impl Skipped {
     /// Returns the note that tells the person about the skip.
     pub(crate) fn note(&self) -> ProcessNote {
         ProcessNote::ProvidedSkipped {
-            message: match &self.need {
-                None => format!(
+            message: match (&self.deployed, &self.need) {
+                (Some(table), _) => format!(
+                    "left {} unset, because {table} gives no URL for it",
+                    self.variable
+                ),
+                (None, None) => format!(
                     "left {} unset, because the workspace has no checkout `{}`",
                     self.variable, self.checkout
                 ),
-                Some((need, origin)) => format!(
+                (None, Some((need, origin))) => format!(
                     "left {} unset, because the workspace has no checkout of {origin}, which the need `{need}` names",
                     self.variable
                 ),
@@ -1004,9 +1202,10 @@ impl Skipped {
 /// `place`: each that is optional in local mode and whose bind names
 /// `<checkout>/<unit>` with only one of `process` and `app`, where the
 /// workspace has no checkout `<checkout>`, or names with `need` alone a
-/// need whose repository the workspace has no checkout of. A required
-/// variable is never skipped, and a bind whose checkout is present gets
-/// the usual checks.
+/// need whose repository the workspace has no checkout of. A
+/// `multiverse/url` bind that reaches a deployed table that gives no URL
+/// for its variable is skipped too. A required variable is never skipped,
+/// and a bind whose checkout is present gets the usual checks.
 fn skipped(spec: &Spec, place: &Place) -> Vec<Skipped> {
     provided_variables(spec)
         .filter(|(name, _)| {
@@ -1023,15 +1222,24 @@ fn skipped(spec: &Spec, place: &Place) -> Vec<Skipped> {
             ) {
                 (Some(named), None, None) | (None, Some(named), None) => named,
                 (None, None, Some(need)) if reference.qualifier("port").is_none() => {
-                    return skipped_need(place, name, need);
+                    return skipped_need(place, name, reference, need);
                 }
                 _ => return None,
             };
             let (checkout, _) = named.split_once('/')?;
+            if let Some(deployed) = place.deployed_folder(checkout) {
+                return without_url(place, name, reference, deployed).map(|table| Skipped {
+                    variable: name.as_str().to_owned(),
+                    checkout: checkout.to_owned(),
+                    need: None,
+                    deployed: Some(table),
+                });
+            }
             (!place.checkouts.iter().any(|known| known == checkout)).then(|| Skipped {
                 variable: name.as_str().to_owned(),
                 checkout: checkout.to_owned(),
                 need: None,
+                deployed: None,
             })
         })
         .collect()
@@ -1040,14 +1248,49 @@ fn skipped(spec: &Spec, place: &Place) -> Vec<Skipped> {
 /// Returns the skip of the optional variable `name`, whose bind names the
 /// need `need`, when the need names a repository that the workspace has
 /// no checkout of, or `None` otherwise.
-fn skipped_need(place: &Place, name: &Name, need: &str) -> Option<Skipped> {
+fn skipped_need(
+    place: &Place,
+    name: &Name,
+    reference: &ProvidedRef,
+    need: &str,
+) -> Option<Skipped> {
     let NeedProvider::Repo(origin) = &place.need(need)?.provider else {
         return None;
     };
+    if let Some(deployed) = place.deployed_of(origin) {
+        return without_url(place, name, reference, deployed).map(|table| Skipped {
+            variable: name.as_str().to_owned(),
+            checkout: deployed.folder.clone(),
+            need: Some((need.to_owned(), shown(origin))),
+            deployed: Some(table),
+        });
+    }
     place.checkout_of(origin).is_none().then(|| Skipped {
         variable: name.as_str().to_owned(),
         checkout: origin.folder().unwrap_or_default(),
         need: Some((need.to_owned(), shown(origin))),
+        deployed: None,
+    })
+}
+
+/// Returns `[deployed.<folder>] of <file>` for `deployed`, the table that
+/// the `multiverse/url` bind `reference` of `name` reaches, when it gives
+/// no URL for `name`, or `None` when it gives one or the bind is of
+/// another kind, which the plan checks as usual.
+fn without_url(
+    place: &Place,
+    name: &Name,
+    reference: &ProvidedRef,
+    deployed: &Deployed,
+) -> Option<String> {
+    (reference.kind().as_str() == URL_KIND
+        && deployed.url_for(&place.consumers, name.as_str()).is_none())
+    .then(|| {
+        format!(
+            "[deployed.{}] of {}",
+            deployed.folder,
+            deployed.file.display()
+        )
     })
 }
 
@@ -1108,7 +1351,7 @@ fn check_spec(
         .map(|failure| {
             let unknown = provided_variables(spec)
                 .find(|(variable, _)| **variable == failure.name)
-                .and_then(|(_, reference)| neighbours.target(reference).err())
+                .and_then(|(variable, reference)| neighbours.found(variable, reference).err())
                 .unwrap_or_else(|| Unknown {
                     port: LISTEN.to_owned(),
                     reason: failure.error.to_string(),
@@ -1191,14 +1434,27 @@ pub(super) fn values(
         } else {
             "starmap could not resolve it".to_owned()
         };
-        match neighbours.target(reference) {
+        match neighbours.found(&failure.name, reference) {
             Err(unknown) => wrong.push(refused_bind(name, &file, &failure.name, unknown)),
             // The bind names a unit and a port of the manifest, and the
             // workspace holds no host port for that port yet.
-            Ok(found) => {
+            Ok(Found::Local(found)) => {
                 unassigned_first
                     .get_or_insert_with(|| unassigned(name, &file, &failure.name, found, &reason));
             }
+            // A deployed provider gives its URL without waiting on
+            // anything, so starmap failed it for a reason of its own.
+            Ok(Found::Deployed(deployed)) => wrong.push(refused_bind(
+                name,
+                &file,
+                &failure.name,
+                Unknown {
+                    port: LISTEN.to_owned(),
+                    checkout: Some(deployed.folder),
+                    reason,
+                    ..Unknown::default()
+                },
+            )),
         }
     }
     if let Some(failure) = refusal(wrong).or(unassigned_first) {
@@ -1222,8 +1478,8 @@ pub(super) fn values(
     let met = wanted
         .iter()
         .map(|(variable, reference)| {
-            let met = match neighbours.target(reference) {
-                Ok(found) if values.contains_key(variable.as_str()) => Met::Port {
+            let met = match neighbours.found(variable, reference) {
+                Ok(Found::Local(found)) if values.contains_key(variable.as_str()) => Met::Port {
                     checkout: found
                         .app
                         .split_once('/')
@@ -1231,6 +1487,13 @@ pub(super) fn values(
                     unit: found.unit,
                     port: found.port,
                 },
+                Ok(Found::Deployed(deployed)) if values.contains_key(variable.as_str()) => {
+                    Met::Deployed {
+                        folder: deployed.folder,
+                        repo: deployed.repo,
+                        url: deployed.url,
+                    }
+                }
                 Ok(_) | Err(_) => Met::Unset,
             };
             ProvidedVariable {
@@ -1245,6 +1508,33 @@ pub(super) fn values(
         skipped,
         met,
     })
+}
+
+/// Returns one warning for each host of a deployed provider that `met`,
+/// the provided variables of the sandboxed process `name`, binds: the
+/// sandbox lets the process reach no host off the machine until phase's
+/// allowlist proxy exists, so its calls to the host fail, and `up` starts
+/// it anyway.
+pub(super) fn unreachable(name: &str, met: &[ProvidedVariable]) -> Vec<ProcessNote> {
+    let hosts: BTreeSet<String> = met
+        .iter()
+        .filter_map(|provided| match &provided.met {
+            Met::Deployed { url, .. } => url
+                .parse::<crate::manifest::deployed::DeployedUrl>()
+                .ok()
+                .map(|url| url.host().to_owned()),
+            Met::Port { .. } | Met::Unset => None,
+        })
+        .collect();
+    hosts
+        .into_iter()
+        .map(|host| ProcessNote::DeployedUnreachable {
+            message: format!(
+                "started `{name}`, which is sandboxed and binds the deployed host {host}, and the sandbox lets it reach no host off the machine until phase's allowlist proxy exists, so its calls to {host} fail"
+            ),
+            host,
+        })
+        .collect()
 }
 
 /// Reports whether `spec` requires the variable `name` in local mode.

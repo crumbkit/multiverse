@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use crate::needs::{
     Check, Known, Met, Plan, ProvidedVariable, SecretKind, SecretVariable, UnitPlan, check,
@@ -23,6 +24,7 @@ fn sound() -> Plan {
                 BTreeSet::from(["dispatcher-http".to_owned()]),
             ),
         ]),
+        deployed: BTreeSet::from(["auth".to_owned()]),
     };
     let runner = UnitPlan {
         provided: vec![
@@ -36,6 +38,15 @@ fn sound() -> Plan {
                 },
             },
             ProvidedVariable {
+                variable: "AUTH_API_URL".to_owned(),
+                required: true,
+                met: Met::Deployed {
+                    folder: "auth".to_owned(),
+                    repo: Some("github.com/acme/auth".to_owned()),
+                    url: "https://auth.staging.acme.example".to_owned(),
+                },
+            },
+            ProvidedVariable {
                 variable: "BILLING_URL".to_owned(),
                 required: false,
                 met: Met::Unset,
@@ -45,6 +56,7 @@ fn sound() -> Plan {
             variable: "API_TOKEN".to_owned(),
             store: "1password".to_owned(),
             reference: Some("op://acme/harness/token".to_owned()),
+            chosen_by: PathBuf::from("/work/triage/harness/starmap.toml"),
         }],
         declared_secrets: BTreeMap::from([("API_TOKEN".to_owned(), SecretKind::Secret)]),
         after: vec!["dispatcher-api".to_owned()],
@@ -130,6 +142,45 @@ fn a_variable_met_by_a_checkout_unit_or_port_the_workspace_lacks_fails_the_known
 }
 
 #[test]
+fn a_variable_met_by_a_deployed_provider_that_the_workspace_manifest_does_not_declare_fails_the_known_check()
+ {
+    let mut plan = sound();
+    plan.known.deployed.clear();
+    assert_eq!(
+        failed(&plan),
+        [(
+            Check::KnownProviders,
+            "harness-runner".to_owned(),
+            Some("AUTH_API_URL".to_owned())
+        )]
+    );
+}
+
+#[test]
+fn a_deployed_secret_entry_that_reaches_a_unit_whose_starmap_file_does_not_declare_it_fails_the_reach_check()
+ {
+    let mut plan = sound();
+    plan.units
+        .get_mut("dispatcher-api")
+        .unwrap()
+        .secrets
+        .push(SecretVariable {
+            variable: "AUTH_CLIENT_SECRET".to_owned(),
+            store: "1password".to_owned(),
+            reference: Some("op://acme-staging/auth-client-dispatcher/credential".to_owned()),
+            chosen_by: PathBuf::from("/work/triage/mxv.toml"),
+        });
+    assert_eq!(
+        failed(&plan),
+        [(
+            Check::SecretReach,
+            "dispatcher-api".to_owned(),
+            Some("AUTH_CLIENT_SECRET".to_owned())
+        )]
+    );
+}
+
+#[test]
 fn a_secret_that_reaches_a_unit_whose_starmap_file_does_not_declare_it_fails_the_reach_check() {
     let mut plan = sound();
     plan.units
@@ -140,6 +191,7 @@ fn a_secret_that_reaches_a_unit_whose_starmap_file_does_not_declare_it_fails_the
             variable: "API_TOKEN".to_owned(),
             store: "1password".to_owned(),
             reference: Some("op://acme/harness/token".to_owned()),
+            chosen_by: PathBuf::from("/work/triage/harness/starmap.toml"),
         });
     assert_eq!(
         failed(&plan),
@@ -198,6 +250,7 @@ fn a_failure_names_its_check_unit_and_variable_in_its_sentence() {
         variable: "SESSION_KEY".to_owned(),
         store: "keychain".to_owned(),
         reference: None,
+        chosen_by: PathBuf::from("/work/triage/harness/starmap.toml"),
     });
     let failures = check(&plan).unwrap_err();
     let sentence = failures.first().sentence();

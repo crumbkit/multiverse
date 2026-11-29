@@ -1804,3 +1804,204 @@ fn an_ssh_origin_keeps_its_user_name_and_loses_only_its_password() {
         assert!(!format!("{binds:?}").contains("s3cret"), "{binds:?}");
     }
 }
+
+/// The shelf's needs: the ledger's `http` port, from
+/// `github.com/acme/ledger`, which the workspace has no checkout of.
+const LEDGER_NEED: &str =
+    "[needs.ledger-http]\nrepo = \"github.com/acme/ledger\"\nfrom = \"http\"\n";
+
+/// Builds the plan of [`MERGED`], whose shelf needs [`LEDGER_NEED`], and
+/// whose workspace manifest holds the deployed table `deployed`, and runs
+/// the permissions check of `shelf-web`, when the shelf's starmap file
+/// holds `spec`.
+fn with_deployed(
+    spec: &str,
+    deployed: &str,
+) -> (
+    Result<Built, Unrunnable>,
+    Result<BTreeMap<AppName, phase::Grant>, Unrunnable>,
+) {
+    let dir = workspace_with(spec);
+    let mut manifest = merged_with_needs(LEDGER_NEED);
+    manifest.deployed = Manifest::parse(deployed, Path::new("/work/triage/mxv.toml"))
+        .unwrap()
+        .deployed;
+    let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
+    let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
+    let ports = ports();
+    let none = BTreeMap::new();
+    let caller = CallerEnvironment::default();
+    let shelf = dir.path().join("shelf");
+    let inputs = |ports| Inputs {
+        manifest: &manifest,
+        workspace: &workspace,
+        id: &id,
+        checkout: &shelf,
+        roots: roots_of(dir.path()),
+        ports,
+        workspace_dir: None,
+        grace: Duration::from_secs(5),
+        caller: &caller,
+        own_command: None,
+        urls: ProxyUrls::default(),
+        read_starmaps: true,
+        origins: origins_with("catalogue"),
+    };
+    (
+        build(&inputs(&ports)),
+        permissions(&inputs(&none), &["shelf-web".to_owned()]),
+    )
+}
+
+/// Returns the shelf's variables when its starmap file holds `spec` and
+/// the workspace manifest holds `deployed`.
+fn deployed_variables(spec: &str, deployed: &str) -> BTreeMap<String, String> {
+    let (built, granted) = with_deployed(spec, deployed);
+    assert!(granted.is_ok(), "{:?}", granted.err());
+    resolved(&built.unwrap(), "shelf-web")
+}
+
+/// Returns the binds that both the plan and the permissions check refuse
+/// when the shelf's starmap file holds `spec` and the workspace manifest
+/// holds `deployed`.
+fn deployed_refusals(spec: &str, deployed: &str) -> Vec<crate::phase_plan::RefusedBind> {
+    let (built, granted) = with_deployed(spec, deployed);
+    let (Err(built), Err(granted)) = (built, granted) else {
+        panic!("the bind was not refused");
+    };
+    let listed = |failure: &Unrunnable| {
+        let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
+            panic!("not provided_unknown: {failure:?}");
+        };
+        binds.iter().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&built), listed(&granted));
+    listed(&built)
+}
+
+/// A deployed ledger with its repository and URL.
+const LEDGER: &str = "[deployed.ledger]\nrepo = \"github.com/acme/ledger\"\nurl = \"https://ledger.staging.acme.example\"\n";
+
+#[test]
+fn a_folder_bind_to_a_deployed_provider_receives_its_url_without_the_checkout() {
+    let vars = deployed_variables(
+        &variable(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+            false,
+        ),
+        LEDGER,
+    );
+    assert_eq!(vars["LEDGER_URL"], "https://ledger.staging.acme.example");
+}
+
+#[test]
+fn a_need_bind_reaches_a_deployed_table_by_origin_key_or_by_folder_when_it_names_no_repository() {
+    let spec = variable(
+        "LEDGER_URL",
+        r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+        false,
+    );
+    for deployed in [
+        LEDGER.to_owned(),
+        LEDGER.replace(
+            "github.com/acme/ledger",
+            "https://github.com/acme/ledger.git",
+        ),
+        "[deployed.ledger]\nurl = \"https://ledger.staging.acme.example\"\n".to_owned(),
+    ] {
+        let vars = deployed_variables(&spec, &deployed);
+        assert_eq!(
+            vars["LEDGER_URL"], "https://ledger.staging.acme.example",
+            "{deployed}"
+        );
+    }
+    let binds = deployed_refusals(
+        &spec,
+        &LEDGER.replace("github.com/acme/ledger", "github.com/other/ledger"),
+    );
+    assert_eq!(binds.len(), 1);
+    assert_eq!(binds[0].repo.as_deref(), Some("github.com/acme/ledger"));
+}
+
+#[test]
+fn a_consumers_own_url_wins_over_the_deployed_tables_url() {
+    let vars = deployed_variables(
+        &variable(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+            false,
+        ),
+        &format!(
+            "{LEDGER}\n[deployed.ledger.consumers.\"shelf/web\"]\nLEDGER_URL = {{ url = \"https://ledger.staging.acme.example/v2\" }}\n"
+        ),
+    );
+    assert_eq!(vars["LEDGER_URL"], "https://ledger.staging.acme.example/v2");
+}
+
+#[test]
+fn a_port_bind_and_a_required_bind_with_no_url_to_a_deployed_provider_are_refused() {
+    let spec = variable(
+        "LEDGER_PORT",
+        r#"{ provided = "multiverse/port", app = "ledger/api" }"#,
+        false,
+    ) + &variable(
+        "LEDGER_URL",
+        r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+        false,
+    );
+    let binds = deployed_refusals(
+        &spec,
+        "[deployed.ledger.consumers.\"shelf/other\"]\nLEDGER_URL = { url = \"https://ledger.example\" }\n",
+    );
+    let reasons: Vec<(&str, &str)> = binds
+        .iter()
+        .map(|bind| (bind.variable.as_str(), bind.reason.as_str()))
+        .collect();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    assert_eq!(reasons[0].0, "LEDGER_PORT");
+    assert!(reasons[0].1.contains("no local port"), "{reasons:?}");
+    assert_eq!(reasons[1].0, "LEDGER_URL");
+    assert!(
+        reasons[1]
+            .1
+            .contains("gives no URL for LEDGER_URL of `shelf/web`"),
+        "{reasons:?}"
+    );
+    assert!(
+        binds
+            .iter()
+            .all(|bind| bind.checkout.as_deref() == Some("ledger"))
+    );
+}
+
+#[test]
+fn an_optional_bind_to_a_deployed_provider_with_no_url_is_left_unset_with_one_note() {
+    for bind in [
+        r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+        r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+    ] {
+        let spec = variable("LEDGER_URL", bind, true);
+        let (built, granted) = with_deployed(
+            &spec,
+            "[deployed.ledger]\nrepo = \"github.com/acme/ledger\"\n\n[deployed.ledger.consumers.\"shelf/other\"]\nLEDGER_URL = { url = \"https://ledger.example\" }\n",
+        );
+        assert!(granted.is_ok(), "{bind}: {:?}", granted.err());
+        let built = built.unwrap();
+        assert!(
+            !resolved(&built, "shelf-web").contains_key("LEDGER_URL"),
+            "{bind}"
+        );
+        let notes = &built.notes["shelf-web"];
+        assert_eq!(notes.len(), 1, "{bind}: {notes:?}");
+        let crate::runs::ProcessNote::ProvidedSkipped {
+            variable, message, ..
+        } = &notes[0]
+        else {
+            panic!("not a skip: {notes:?}");
+        };
+        assert_eq!(variable, "LEDGER_URL");
+        assert!(message.contains("[deployed.ledger]"), "{message}");
+        assert!(message.contains("no URL"), "{message}");
+    }
+}

@@ -26,6 +26,15 @@
 //! default on a secret or generated variable, so no variable that mxv
 //! reads here takes a default, and the branch of [`Fallback`] that would
 //! give one is not reached.
+//!
+//! A `secret` entry of a workspace manifest's `[deployed.<folder>]` table,
+//! under the consumer's `<checkout>/<unit>`, chooses the reference of a
+//! variable that the consumer's starmap file declares `source = "secret"`,
+//! in place of the file's own bind. mxv reads it as it reads the file's
+//! own reference, with the same grant, and names the workspace manifest as
+//! the file that chose it when it asks a person for the grant. An entry
+//! for a variable that the file does not declare as a secret fails the
+//! unit's plan before any build.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -45,6 +54,7 @@ use starmap_resolve::{
 
 use super::{Inputs, ManifestEnvironment, Unrunnable, UnrunnableKind, placed, provided};
 use crate::error::Error;
+use crate::manifest::deployed::ConsumerValue;
 use crate::manifest::{Manifest, Process};
 use crate::needs::{SecretKind, SecretVariable};
 use crate::phase_plan::CallerEnvironment;
@@ -156,7 +166,8 @@ pub struct SecretFailure {
     pub variable: String,
     /// Where its value comes from.
     pub source: SecretSource,
-    /// The starmap file that declares it.
+    /// The file that chose its reference: the starmap file that declares
+    /// it, or the workspace manifest whose `[deployed.*]` table gives it.
     pub file: PathBuf,
     /// What is wrong.
     pub problem: SecretProblem,
@@ -209,7 +220,8 @@ pub struct AskedSecret {
     pub store: String,
     /// The reference.
     pub reference: String,
-    /// The starmap file that names it.
+    /// The file that chose the reference: the starmap file that names it,
+    /// or the workspace manifest whose `[deployed.*]` table gives it.
     pub file: PathBuf,
 }
 
@@ -246,6 +258,21 @@ struct Declared {
     source: SecretSource,
     /// What it falls back to.
     fallback: Fallback,
+    /// The file that chose its reference: the starmap file, or the
+    /// workspace manifest for a deployed table's `secret` entry.
+    chosen_by: PathBuf,
+}
+
+/// A reference that a deployed table's `secret` entry chooses for a
+/// variable of a unit's starmap file.
+#[derive(Debug)]
+struct Chosen {
+    /// The variable.
+    variable: Name,
+    /// The 1Password reference.
+    reference: String,
+    /// The workspace manifest that holds the entry.
+    file: PathBuf,
 }
 
 /// The secret and generated variables of one host process's starmap file.
@@ -285,6 +312,114 @@ pub(crate) fn of_unit(
     of_spec(inputs, name, process, spec, file)
 }
 
+/// Returns the references that the deployed tables of the workspace
+/// manifest choose for the variables of `spec`, the starmap file `file` of
+/// `process`, named `name`.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] for an entry whose
+/// variable `spec` does not declare `source = "secret"`.
+fn chosen(
+    inputs: &Inputs<'_>,
+    name: &str,
+    process: &Process,
+    spec: &Spec,
+    file: &Path,
+) -> Result<Vec<Chosen>, Unrunnable> {
+    if inputs.manifest.deployed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let consumers = provided::consumers(inputs, name, process)?;
+    let mut chosen = Vec::new();
+    for deployed in inputs.manifest.deployed.values() {
+        for consumer in &consumers {
+            let Some(variables) = deployed.consumers.get(consumer) else {
+                continue;
+            };
+            for (variable, value) in variables {
+                let ConsumerValue::Secret(reference) = value else {
+                    continue;
+                };
+                let declared = spec
+                    .variables()
+                    .find(|(declared, _)| declared.as_str() == variable);
+                let Some((declared, Source::Secret { .. })) =
+                    declared.map(|(declared, entry)| (declared, entry.source()))
+                else {
+                    return Err(Unrunnable {
+                        kind: UnrunnableKind::Plan,
+                        unit: Some(name.to_owned()),
+                        message: format!(
+                            "[deployed.{}] of {} gives {variable} of `{consumer}` a secret reference, and the starmap file {} does not declare {variable} with source = \"secret\"",
+                            deployed.folder,
+                            deployed.file.display(),
+                            file.display()
+                        ),
+                    });
+                };
+                chosen.push(Chosen {
+                    variable: declared.clone(),
+                    reference: reference.clone(),
+                    file: deployed.file.clone(),
+                });
+            }
+        }
+    }
+    Ok(chosen)
+}
+
+/// Returns `spec` with the reference of the bind of each variable of
+/// `chosen` replaced by its chosen 1Password reference. Every other key of
+/// the bind, such as `cache`, stays.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] when the spec with
+/// the references does not parse, which a reference that the manifest
+/// accepted never causes.
+fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunnable> {
+    if chosen.is_empty() {
+        return Ok(spec);
+    }
+    let failed = |reason: String| Unrunnable {
+        kind: UnrunnableKind::Plan,
+        unit: Some(name.to_owned()),
+        message: format!(
+            "the secret references that the workspace manifest chooses for `{name}` cannot be applied to its starmap file: {reason}"
+        ),
+    };
+    let mut table: toml::Table = spec
+        .to_toml()
+        .parse()
+        .map_err(|error: toml::de::Error| failed(error.message().to_owned()))?;
+    for chosen in chosen {
+        let entry = table
+            .get_mut("variables")
+            .and_then(|variables| variables.get_mut(chosen.variable.as_str()))
+            .and_then(toml::Value::as_table_mut)
+            .ok_or_else(|| failed(format!("it has no entry {}", chosen.variable.as_str())))?;
+        // Only the reference changes, so a `cache = false` that the file
+        // wrote on its bind still keeps the value out of every cache.
+        let bind = entry
+            .entry("bind")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| {
+                failed(format!(
+                    "the bind of {} is not a table",
+                    chosen.variable.as_str()
+                ))
+            })?;
+        bind.insert(
+            "one-password".to_owned(),
+            toml::Value::String(chosen.reference.clone()),
+        );
+    }
+    let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
+    Spec::parse(&text).map_err(|error| failed(error.to_string()))
+}
+
 /// Returns the secret and generated variables of `spec`, the starmap file
 /// `file` of `process`, named `name`, as [`of_unit`] does once it has read
 /// the file.
@@ -299,6 +434,8 @@ fn of_spec(
     spec: Spec,
     file: PathBuf,
 ) -> Result<Option<UnitSecrets>, Unrunnable> {
+    let chosen = chosen(inputs, name, process, &spec, &file)?;
+    let spec = with_chosen(name, spec, &chosen)?;
     let declared: Vec<Declared> = spec
         .variables()
         .filter(|(variable, _)| {
@@ -310,6 +447,10 @@ fn of_spec(
                 name: variable.clone(),
                 source: secret_source(declared.source())?,
                 fallback: Fallback::of(declared),
+                chosen_by: chosen
+                    .iter()
+                    .find(|chosen| chosen.variable == *variable)
+                    .map_or_else(|| file.clone(), |chosen| chosen.file.clone()),
             })
         })
         .collect();
@@ -387,6 +528,7 @@ pub(crate) fn set_in_manifest(
                 name: variable.clone(),
                 source: secret_source(declared.source())?,
                 fallback: Fallback::Required,
+                chosen_by: file.clone(),
             };
             Some(SecretFailure {
                 unit: name.to_owned(),
@@ -463,6 +605,7 @@ pub(crate) fn planned(
                     variable: declared.name.as_str().to_owned(),
                     store: declared.source.store().to_owned(),
                     reference: declared.source.reference().map(str::to_owned),
+                    chosen_by: declared.chosen_by.clone(),
                 })
                 .collect()
         })
@@ -525,9 +668,19 @@ impl UnitSecrets {
                 variable: read.variable().to_owned(),
                 store: read.store().to_owned(),
                 reference: read.reference().to_owned(),
-                file: self.file.clone(),
+                file: self.chosen_by(read.variable()).to_path_buf(),
             })
             .collect()
+    }
+
+    /// Returns the file that chose the reference of `variable`: the
+    /// workspace manifest for a deployed table's entry, and otherwise the
+    /// starmap file.
+    fn chosen_by(&self, variable: &str) -> &Path {
+        self.declared
+            .iter()
+            .find(|declared| declared.name.as_str() == variable)
+            .map_or(self.file.as_path(), |declared| declared.chosen_by.as_path())
     }
 
     /// Returns the failure of the first required variable of `missing`,
@@ -579,7 +732,7 @@ impl UnitSecrets {
             unit: self.unit.clone(),
             variable: declared.name.as_str().to_owned(),
             source: declared.source.clone(),
-            file: self.file.clone(),
+            file: declared.chosen_by.clone(),
             problem,
             sign_in: sign_in(manifest, declared),
             keychain: None,

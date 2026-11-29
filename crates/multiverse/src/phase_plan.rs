@@ -567,7 +567,7 @@ pub(crate) fn placed(
 /// Returns `path` with each `.` dropped and each `..` removing the name
 /// before it, without reading the file system. A `..` at the root stays at
 /// the root.
-fn lexical(path: &Path) -> PathBuf {
+pub(crate) fn lexical(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in path.components() {
         match component {
@@ -1147,10 +1147,14 @@ fn host_app(
             .extend(service_connects(inputs.manifest, process));
         granted.secrets.extend(secret_names);
     }
+    let mut notes: Vec<ProcessNote> = skipped.iter().map(provided::Skipped::note).collect();
+    if process.permissions.is_some() {
+        notes.extend(provided::unreachable(name, &met));
+    }
     Ok(HostApp {
         plan,
         vars: vars.into_iter().collect(),
-        notes: skipped.iter().map(provided::Skipped::note).collect(),
+        notes,
         needs: needs::UnitPlan {
             provided: met,
             secrets: planned.received,

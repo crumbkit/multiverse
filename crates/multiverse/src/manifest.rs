@@ -123,6 +123,7 @@ use crate::redacted::Redacted;
 use crate::service::{Backend, PROVISION_APP, RESERVED_PREFIX, Service};
 use crate::store;
 
+pub(crate) mod deployed;
 mod not_parsed;
 mod services;
 #[cfg(test)]
@@ -204,6 +205,11 @@ pub struct Manifest {
     /// file that declares none adds no entry. The tables name units by
     /// their names in their own file.
     pub needs: BTreeMap<Holder, Declared>,
+    /// The `[deployed.<folder>]` tables of the workspace manifest, by
+    /// folder. A workspace's checkout's own file holds none, because mxv
+    /// drops its tables with a warning: only the workspace manifest marks
+    /// a provider as deployed.
+    pub deployed: BTreeMap<String, deployed::Deployed>,
 }
 
 /// The name of a task of a manifest, which follows the rule of a unit's
@@ -832,6 +838,7 @@ const OWN_KEYS: &[&str] = &[
     "actions",
     "needs",
     "provides",
+    deployed::KEY,
 ];
 
 /// The manifest as TOML holds it, with the spans that errors cite. It
@@ -871,6 +878,9 @@ struct RawManifest {
     secrets: BTreeMap<Spanned<String>, RawSecret>,
     /// Reserved for actions.
     actions: Option<Spanned<IgnoredAny>>,
+    /// The providers that the workspace marks as deployed.
+    #[serde(default)]
+    deployed: BTreeMap<Spanned<String>, deployed::RawDeployed>,
 }
 
 /// One secret as TOML holds it.
@@ -1186,6 +1196,11 @@ fn check_top_level(errors: &Errors<'_>, text: &str) -> Result<Vec<String>, Manif
 /// at most two inserted, deleted or replaced characters.
 fn near_miss(name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
+    // Other tools keep a `[deploy]` table in the same file, so that one
+    // name is not taken to misspell `deployed`.
+    if lower == "deploy" {
+        return None;
+    }
     OWN_KEYS.iter().copied().find(|own| {
         lower == *own
             || format!("{lower}s") == *own
@@ -1795,6 +1810,7 @@ impl Manifest {
             tasks.insert(task_name, task);
         }
         let secrets = check_secrets(&errors, &raw.secrets)?;
+        let deployed = deployed::check_deployed(&errors, &raw.deployed)?;
         let globs = |raw: &[Spanned<String>],
                      parse: fn(&str) -> Result<PathGlob, BadGlob>,
                      key: &str| {
@@ -1833,6 +1849,7 @@ impl Manifest {
             secrets,
             needs: needs_of(text, path, &names, &mut warnings),
             warnings,
+            deployed,
         };
         check_cycle(&errors, &raw, &manifest)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
@@ -1841,11 +1858,20 @@ impl Manifest {
 
     /// Returns the manifest with the needs and provides of its own file,
     /// which a manifest read from one file holds under
-    /// [`Holder::Workspace`], held by `holder` in their place.
+    /// [`Holder::Workspace`], held by `holder` in their place. A
+    /// checkout's own file marks no provider deployed, because the choice
+    /// belongs to the workspace, so its `[deployed.*]` tables are dropped
+    /// with a warning.
     #[must_use]
     pub(crate) fn held_by(mut self, holder: Holder) -> Self {
         if let Some(declared) = self.needs.remove(&Holder::Workspace) {
-            self.needs.insert(holder, declared);
+            self.needs.insert(holder.clone(), declared);
+        }
+        if matches!(holder, Holder::Checkout(_))
+            && let Some(warning) = deployed::dropped_warning(&self)
+        {
+            self.warnings.push(warning);
+            self.deployed.clear();
         }
         self
     }
@@ -1949,6 +1975,7 @@ impl Manifest {
             secrets: self.secrets.clone(),
             warnings: self.warnings.clone(),
             needs: self.needs.clone(),
+            deployed: self.deployed.clone(),
         }
     }
 
