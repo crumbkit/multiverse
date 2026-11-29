@@ -137,6 +137,25 @@ pub const RUN_CODES: &[Code<'static>] = run_failures::CODES;
 #[doc(hidden)]
 pub const EXEC_CODES: &[Code<'static>] = exec::ExecFailure::CODES;
 
+/// The hidden alias of `mxv list`, which mxv runs as `list` with a note that
+/// names `list`.
+const LIST_ALIAS: &str = "ls";
+
+/// Returns the command word of `args`, the whole command line: the first
+/// argument after the program's name that is neither a flag nor the value
+/// of `--fields`, the one global flag that takes a value.
+fn command_word(args: &[OsString]) -> Option<&str> {
+    let mut words = args.iter().skip(1).filter_map(|arg| arg.to_str());
+    while let Some(word) = words.next() {
+        if word == "--fields" {
+            words.next();
+        } else if word == "--" || !word.starts_with('-') {
+            return (word != "--").then_some(word);
+        }
+    }
+    None
+}
+
 /// Parses `args`, runs the command with the variables of `environment` and
 /// returns the process's exit code. The first argument is the program's
 /// name.
@@ -151,10 +170,15 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let word = command_word(&args).map(ToOwned::to_owned);
     let (cli, mut output) = match crumbkit::parse_from::<Cli>(&TOOL, args) {
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit_code(),
     };
+    if matches!(cli.verb, Verb::List(_)) && word.as_deref() == Some(LIST_ALIAS) {
+        say(&[format!("note: mxv {LIST_ALIAS} runs mxv list")]);
+    }
     match cli.verb {
         Verb::New(args) => sweep::new(output, environment, &args),
         Verb::Sweep(args) => sweep::run(output, environment, &args),

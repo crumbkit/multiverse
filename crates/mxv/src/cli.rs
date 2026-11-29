@@ -392,6 +392,10 @@ pub(crate) enum Verb {
     /// The clone lives in <ROOT>/<NAME>/<FOLDER>, where the folder is the repository's name or the one that --as gives, and is made as `mxv new` makes each clone, so --repo may also name an origin, such as github.com/acme/dispatcher or a git URL. The workspace's AGENTS.md and record name it afterwards. A workspace with two or more checkouts merges each checkout's mxv.toml with the workspace manifest and puts the checkout's folder in front of each name that the checkout's mxv.toml declares, so adding a second repository renames the first repository's units and ports, such as `server` to `app-server`. The command therefore refuses while the workspace's units run, and moves the host ports that the workspace holds to the new names.
     Add(AddArgs),
     /// List the workspaces.
+    // `ls` is a hidden alias, so a person can type it, and help, `Next:`
+    // lines and `commands list` name only `list`. mxv prints a note that
+    // names `list` when `ls` runs.
+    #[command(alias = "ls")]
     List(ListArgs),
     /// Show workspaces by name, in the order given.
     Show(ShowArgs),

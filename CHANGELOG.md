@@ -45,6 +45,9 @@ workspace may need to act on.
   status` lists each deployed provider in the summary's `deployed`, and
   `up` warns when it starts a sandboxed process that binds one, because
   the sandbox lets it reach no host off the machine.
+- `mxv ls` runs `mxv list`, and prints `note: mxv ls runs mxv list` on
+  standard error. `ls` is hidden, as `rm` is, so help, `Next:` lines and
+  `mxv commands list` name only `list`.
 - A `multiverse/url` or `multiverse/port` bind of a starmap file can name a
   need of the `mxv.toml` that declares the process, with
   `need = "<name>"` in place of `process`, `app` and `port`. The need's
