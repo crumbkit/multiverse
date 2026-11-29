@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use starmap::{Mode, Source, Spec, Unset};
 
 use crate::manifest::{Manifest, StarmapFound};
-use crate::phase_plan::provided::{NEED, PORT_KIND, URL_KIND, found_reason, starmap_file};
+use crate::phase_plan::lexical;
+use crate::phase_plan::provided::{
+    NEED, PORT_KIND, URL_KIND, found_reason, read_spec, starmap_file,
+};
 use crate::phase_plan::{Unrunnable, UnrunnableKind};
 
 /// A provided variable of a process's starmap file whose bind names a
@@ -42,7 +45,9 @@ pub struct NeedVariable {
 /// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] for the
 /// first starmap file that cannot be read or does not parse, or that is a
 /// default `<cwd>/starmap.toml` that is a symbolic link, is not a regular
-/// file or reaches outside the checkout.
+/// file or reaches outside the checkout. A file that does not parse is
+/// named by each problem's line and code, and the message quotes no value
+/// of the file, such as a secret's reference or a variable's name.
 pub fn need_variables(
     manifest: &Manifest,
     checkout: &Path,
@@ -50,6 +55,9 @@ pub fn need_variables(
     let mut found = Vec::new();
     for (name, process) in &manifest.processes {
         let (file, named) = starmap_file(checkout, process);
+        // A process whose cwd is `.` would name its default file
+        // `<checkout>/./starmap.toml`.
+        let file = lexical(&file);
         let invalid = |reason: String| Unrunnable {
             kind: UnrunnableKind::StarmapInvalid { file: file.clone() },
             unit: Some(name.clone()),
@@ -62,10 +70,7 @@ pub fn need_variables(
                 Err(other) => return Err(invalid(found_reason(other).to_owned())),
             }
         }
-        let text = crate::store::read_to_string(&file)
-            .map_err(|error| invalid(format!("cannot be read: {error}")))?;
-        let spec =
-            Spec::parse(&text).map_err(|error| invalid(format!("does not parse: {error}")))?;
+        let spec = read_spec(&file, name)?;
         let relative = file.strip_prefix(checkout).unwrap_or(&file).to_path_buf();
         let mut variables: Vec<NeedVariable> = bound(&spec)
             .map(|(need, variable, required)| NeedVariable {

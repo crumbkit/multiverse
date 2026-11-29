@@ -533,3 +533,69 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_u
     );
     assert_eq!(failure.unit.as_deref(), Some("web"));
 }
+
+/// A starmap file whose secret's 1Password reference names a vault and an
+/// item but no field, so the file does not parse at line 7.
+const MALFORMED_SECRET_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the web process signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-client" }
+"#;
+
+#[test]
+fn a_starmap_file_with_a_malformed_secret_reference_is_named_by_line_and_code_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            ("mxv.toml", "[processes.web]\nargv = [\"true\"]\n"),
+            ("starmap.toml", MALFORMED_SECRET_SPEC),
+        ],
+    );
+    let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
+    assert!(
+        failure
+            .message
+            .contains("does not parse: line 7 (starmap::spec::bad_value)"),
+        "{}",
+        failure.message
+    );
+    for leaked in ["op://", "acme-staging/harness-client", "CLIENT_SECRET"] {
+        assert!(
+            !failure.message.contains(leaked),
+            "{leaked} in {}",
+            failure.message
+        );
+    }
+}
+
+#[test]
+fn the_default_starmap_file_of_a_process_in_the_checkout_s_top_is_named_without_a_dot() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            (
+                "mxv.toml",
+                "[processes.web]\nargv = [\"true\"]\ncwd = \".\"\n",
+            ),
+            ("starmap.toml", "[variables.X]\nsource = 7\n"),
+        ],
+    );
+    let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
+    let file = dir.path().join("starmap.toml");
+    assert!(
+        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file: named } if *named == file),
+        "{failure:?}"
+    );
+    assert!(
+        failure
+            .message
+            .contains(&format!("the starmap file {} of `web`", file.display())),
+        "{}",
+        failure.message
+    );
+}

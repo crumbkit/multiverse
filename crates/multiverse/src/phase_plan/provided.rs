@@ -1007,10 +1007,28 @@ pub(super) fn spec_of(
             Err(found) => return Err(invalid(found_reason(found).to_owned())),
         }
     }
-    let text = crate::store::read_to_string(&file)
-        .map_err(|error| invalid(format!("cannot be read: {error}")))?;
-    let spec = Spec::parse(&text).map_err(|error| invalid(not_parsed(&text, &error)))?;
+    let spec = read_spec(&file, name)?;
     Ok(Some((spec, file)))
+}
+
+/// Returns the spec of the starmap file `file` of the process `name`.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] when the
+/// file cannot be read or does not parse. A file that does not parse is
+/// named by [`not_parsed`], so the message quotes no value of the file.
+pub(crate) fn read_spec(file: &Path, name: &str) -> Result<Spec, Unrunnable> {
+    let invalid = |reason: String| Unrunnable {
+        kind: UnrunnableKind::StarmapInvalid {
+            file: file.to_path_buf(),
+        },
+        unit: Some(name.to_owned()),
+        message: format!("the starmap file {} of `{name}` {reason}", file.display()),
+    };
+    let text = crate::store::read_to_string(file)
+        .map_err(|error| invalid(format!("cannot be read: {error}")))?;
+    Spec::parse(&text).map_err(|error| invalid(not_parsed(&text, &error)))
 }
 
 /// Returns why the starmap file `text` does not parse, as `error` says,
