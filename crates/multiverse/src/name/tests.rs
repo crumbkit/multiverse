@@ -86,3 +86,62 @@ fn a_unit_name_holds_letters_digits_dashes_and_underscores_and_starts_with_a_let
         assert!(!super::is_unit_name(bad), "{bad:?}");
     }
 }
+
+#[test]
+fn a_name_in_one_case_of_at_most_32_bytes_is_quoted_in_backticks() {
+    for name in [
+        "api-server",
+        "postgres.16",
+        "RUST_LOG",
+        "a",
+        &"b".repeat(32),
+    ] {
+        assert!(super::is_quotable(name), "{name}");
+        assert_eq!(super::quoted(name).to_string(), format!("`{name}`"));
+    }
+}
+
+#[test]
+fn a_reference_a_url_a_mixed_case_token_or_a_long_name_is_not_quoted() {
+    for text in [
+        "",
+        "op://Vault/Item/FAKESECRET1",
+        "op:FAKESECRET2",
+        "https://u:FAKEPASS3@h.example.com",
+        "u:FAKEPASS4@host",
+        "tok_FAKESECRETabcdefABCDEF0123456789abcd",
+        "GHP_FAKEUNITNAME5abc",
+        "fakesecret0123456789abcdef0123456789abcdef",
+        "a b",
+        "a/b",
+        &"b".repeat(33),
+    ] {
+        assert!(!super::is_quotable(text), "{text}");
+        assert_eq!(super::quoted(text).to_string(), "(not quoted)", "{text}");
+    }
+}
+
+#[test]
+fn a_path_is_quoted_only_when_each_of_its_names_is_quotable() {
+    use std::path::Path;
+    for path in ["cli/starmap.toml", "/data", "./web/", "../api"] {
+        assert_eq!(
+            super::quoted_path(Path::new(path)).to_string(),
+            format!("`{path}`"),
+            "{path}"
+        );
+    }
+    for path in [
+        "",
+        "op:/Vault/FAKESTAR6",
+        "https:/u:FAKEPASS100@h/starmap.toml",
+        "/u:FAKEPASS80@h/x",
+        "target/**",
+    ] {
+        assert_eq!(
+            super::quoted_path(Path::new(path)).to_string(),
+            "(not quoted)",
+            "{path}"
+        );
+    }
+}

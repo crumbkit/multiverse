@@ -18,6 +18,9 @@ mod support;
 #[path = "support/ports.rs"]
 mod test_ports;
 
+#[path = "needs/leaks.rs"]
+mod leaks;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

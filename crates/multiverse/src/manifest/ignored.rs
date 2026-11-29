@@ -5,7 +5,7 @@
 use toml::de::{DeTable, DeValue};
 
 use super::{OWN_KEYS, PHASE_TABLES, RENAMED_TABLES, near_miss};
-use crate::name::is_bare_key;
+use crate::name::is_quotable;
 
 /// A top-level table of a manifest that mxv ignores although its name is
 /// close to one of mxv's own, or that is phase's `[process.*]`.
@@ -79,9 +79,12 @@ pub(super) fn message(name: &str) -> Option<String> {
         return None;
     }
     let meant = near_miss(name)?;
-    // A name that TOML quotes is left out, because it can be a secret
-    // written where a name belongs.
-    Some(if is_bare_key(name) {
+    // The name is close to one of mxv's own, so it is never a token, and
+    // the check of its lowercase form lets `Processes` be quoted. A name
+    // whose lowercase form is not quotable, such as one with a ':' or a
+    // '/', is still left out, because it can be a secret written where a
+    // name belongs.
+    Some(if is_quotable(&name.to_ascii_lowercase()) {
         format!(
             "mxv ignores the table `[{name}]`, whose name is close to mxv's `{meant}`, and reads nothing from it"
         )

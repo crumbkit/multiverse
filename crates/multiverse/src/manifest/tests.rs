@@ -6,6 +6,7 @@ use crate::manifest::{
     DEFAULT_READY_TIMEOUT, EnvValue, Joined, Manifest, ManifestError, ManifestProblem, Permissions,
     Published, ReadyCheck, StarmapFound, TaskName, Unit,
 };
+use crate::name::{is_quotable, quoted};
 use crate::needs::Holder;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
@@ -330,7 +331,7 @@ fn a_bare_reference_where_an_argv_belongs_is_named_without_the_reference() {
     assert_eq!(line, Some(2));
     assert_eq!(
         message,
-        "`processes.\"harness/runner\".argv` holds a value of the wrong type (toml::invalid_type)"
+        "`processes.<a key that is not a name>.argv` holds a value of the wrong type (toml::invalid_type)"
     );
     for leaked in ["op://", "acme-staging", "harness-client", "CLIENT_SECRET"] {
         assert!(!message.contains(leaked), "{leaked} in {message}");
@@ -792,7 +793,8 @@ fn a_container_owner_that_names_a_user_or_a_group_fails_as_invalid_on_its_line()
         let ManifestProblem::Invalid { message } = problem else {
             panic!("{owner}: expected an invalid manifest, got {problem:?}");
         };
-        assert!(message.contains(owner), "{message}");
+        assert!(message.contains(&quoted(owner).to_string()), "{message}");
+        assert_eq!(message.contains(owner), is_quotable(owner), "{message}");
         assert!(message.contains("`db`"), "{message}");
         assert!(message.contains("keep"), "{message}");
     }
@@ -1030,7 +1032,7 @@ fn an_env_variable_name_is_an_ascii_letter_or_underscore_then_letters_digits_and
         ));
         assert_eq!(line, Some(3), "{name}");
         assert!(
-            matches!(&problem, ManifestProblem::Invalid { message } if *message == format!("`{name}` of `a` is not an environment variable name")),
+            matches!(&problem, ManifestProblem::Invalid { message } if *message == format!("{} of `a` is not an environment variable name", quoted(name))),
             "{name}: {problem:?}"
         );
     }
@@ -1862,7 +1864,15 @@ fn a_host_that_is_an_ip_address_localhost_or_below_mxv_localhost_fails() {
     ] {
         let (line, message) = invalid_hosts(&with_host(host));
         assert_eq!(line, Some(8), "{host:?}");
-        assert!(message.contains(host), "{host:?}: {message}");
+        assert!(
+            message.contains(&quoted(host).to_string()),
+            "{host:?}: {message}"
+        );
+        assert_eq!(
+            message.contains(host),
+            is_quotable(host),
+            "{host:?}: {message}"
+        );
     }
 }
 
@@ -2089,7 +2099,7 @@ fn reading_a_checkout_refuses_a_starmap_file_that_does_not_exist() {
     assert!(
         error
             .to_string()
-            .ends_with(":3: the starmap file cli/starmap.toml of `cli` does not exist"),
+            .ends_with(":3: the starmap file `cli/starmap.toml` of `cli` does not exist"),
         "{error}"
     );
 }

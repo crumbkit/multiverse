@@ -11,7 +11,7 @@ use std::ops::Range;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::name::is_bare_key;
+use crate::name::is_quotable;
 
 /// The step of the parse that failed.
 #[derive(Clone, Copy)]
@@ -176,27 +176,19 @@ fn walk_value(
 /// out.
 const UNNAMED_KEY: &str = "<a key that is not a name>";
 
-/// The most bytes of a key that a key path quotes.
-const MOST_KEY_BYTES: usize = 64;
-
-/// Returns `key` as a part of a key path: bare when TOML would write it
-/// bare, in double quotes when it holds only letters, digits, '.', '-',
-/// '_' and '/', as a `<checkout>/<unit>` key does, and [`UNNAMED_KEY`]
-/// when it holds any other character or more than 64 bytes. A key with a
-/// ':', an '@' or a space can be a URL, a 1Password reference or a token
-/// written where a name belongs, so it is never quoted.
+/// Returns `key` as a part of a key path: bare when [`is_quotable`]
+/// holds and the key holds no '.', in double quotes when it holds a '.',
+/// and [`UNNAMED_KEY`] otherwise. A key with a ':', an '@', a '/' or a
+/// space can be a URL, a 1Password reference or a token written where a
+/// name belongs, and so can a key of more than 32 bytes or one that mixes
+/// upper and lower case, so none of them is quoted.
 fn key_part(key: &str) -> String {
-    let named = !key.is_empty()
-        && key.len() <= MOST_KEY_BYTES
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'/'));
-    if !named {
+    if !is_quotable(key) {
         UNNAMED_KEY.to_owned()
-    } else if is_bare_key(key) {
-        key.to_owned()
-    } else {
+    } else if key.contains('.') {
         format!("\"{key}\"")
+    } else {
+        key.to_owned()
     }
 }
 

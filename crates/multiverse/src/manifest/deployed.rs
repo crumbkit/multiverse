@@ -45,7 +45,7 @@ use toml::Spanned;
 
 use super::{Errors, Manifest, ManifestError, ManifestProblem, Process};
 use crate::mirror::RepoOrigin;
-use crate::name::is_unit_name;
+use crate::name::{is_quotable, is_unit_name, quoted};
 
 #[cfg(test)]
 mod tests;
@@ -259,8 +259,11 @@ pub(super) fn check_deployed(
                     return Err(errors.invalid(
                         &folder.span(),
                         format!(
-                            "[deployed.{other}] and [deployed.{}] both give {variable} of `{consumer}` a value, and one table gives it",
-                            deployed.folder
+                            "{} and {} both give {} of {consumer_q} a value, and one table gives it",
+                            table_name(&other),
+                            table_name(&deployed.folder),
+                            quoted(variable),
+                        consumer_q = consumer_shown(consumer)
                         ),
                     ));
                 }
@@ -279,11 +282,12 @@ fn check_table(
 ) -> Result<Deployed, ManifestError> {
     let name = folder.get_ref();
     if !is_folder(name) {
-        // The name is left out, because a name that holds a `/` can be a
-        // URL or a secret reference written where a folder belongs.
+        // The name is left out, because a name that holds a ':', an '@'
+        // or a '/' can be a URL or a secret reference written where a
+        // folder belongs.
         return Err(errors.invalid(
             &folder.span(),
-            "the [deployed.*] table on this line does not name a checkout folder, which holds no `/` and is not `.` or `..`".to_owned(),
+            "the [deployed.*] table on this line does not name a checkout folder, which holds 1 to 100 letters, digits, '.', '-' and '_' and is not `.` or `..`".to_owned(),
         ));
     }
     let repo = table
@@ -293,7 +297,7 @@ fn check_table(
             let refuse = |reason: &str| {
                 errors.invalid(
                     &repo.span(),
-                    format!("the repo of [deployed.{name}] {reason}"),
+                    format!("the repo of {} {reason}", table_name(name)),
                 )
             };
             if repo.get_ref().contains(['?', '#']) {
@@ -318,7 +322,7 @@ fn check_table(
             url.get_ref().parse::<DeployedUrl>().map_err(|reason| {
                 errors.invalid(
                     &url.span(),
-                    format!("the url of [deployed.{name}] {reason}"),
+                    format!("the url of {} {reason}", table_name(name)),
                 )
             })
         })
@@ -330,7 +334,9 @@ fn check_table(
             return Err(errors.invalid(
                 &consumer.span(),
                 format!(
-                    "the consumer `{key}` of [deployed.{name}] is not `<checkout>/<unit>` or a unit name"
+                    "the consumer {key_q} of {} is not `<checkout>/<unit>` or a unit name",
+                    table_name(name),
+                    key_q = consumer_shown(key)
                 ),
             ));
         }
@@ -340,8 +346,10 @@ fn check_table(
                 errors.invalid(
                     &value.span(),
                     format!(
-                        "{} of `{key}` in [deployed.{name}] {reason}",
-                        variable.get_ref()
+                        "{} of {key_q} in {} {reason}",
+                        quoted(variable.get_ref()),
+                        table_name(name),
+                        key_q = consumer_shown(key)
                     ),
                 )
             };
@@ -380,13 +388,49 @@ fn check_table(
     })
 }
 
-/// Reports whether `name` can be a checkout's folder.
+/// The most bytes of a checkout's folder.
+const MOST_FOLDER_BYTES: usize = 100;
+
+/// Reports whether `name` can be a checkout's folder: 1 to 100 ASCII
+/// letters, digits, '.', '-' and '_', and not `.` or `..`, the names that
+/// mxv gives the checkouts of a repository. A folder with any other
+/// character, such as a ':' or an '@', can be a secret reference or a URL
+/// with a password written where a folder belongs, so it is refused before
+/// a message, a warning or `mxv status` could print it.
 fn is_folder(name: &str) -> bool {
     !name.is_empty()
+        && name.len() <= MOST_FOLDER_BYTES
         && name != "."
         && name != ".."
-        && !name.contains('/')
-        && !name.chars().any(char::is_control)
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// Returns the table of the folder `folder` as a message names it:
+/// `[deployed.<folder>]` when [`is_quotable`] holds for the folder, and
+/// otherwise `a [deployed.*] table`, which the message's line locates.
+fn table_name(folder: &str) -> String {
+    if is_quotable(folder) {
+        format!("[deployed.{folder}]")
+    } else {
+        "a [deployed.*] table".to_owned()
+    }
+}
+
+/// Returns the consumer key `key` as a message quotes it: in backticks
+/// when it is a unit name or `<checkout>/<unit>` whose checkout and unit
+/// are each [`is_quotable`], and otherwise as `(not quoted)`.
+fn consumer_shown(key: &str) -> String {
+    let plain = key.split_once('/').map_or_else(
+        || is_quotable(key),
+        |(checkout, unit)| is_quotable(checkout) && is_quotable(unit),
+    );
+    if plain {
+        format!("`{key}`")
+    } else {
+        quoted(key).to_string()
+    }
 }
 
 /// Reports whether `key` names a consumer: `<checkout>/<unit>` or a unit
@@ -419,8 +463,9 @@ pub(crate) fn check_folders(
             line: Some(deployed.line),
             problem: ManifestProblem::Invalid {
                 message: format!(
-                    "[deployed.{folder}] marks `{folder}` as deployed, and the workspace has the checkout `{folder}`; remove the table to use the checkout, or remove the checkout to use the deployed provider",
-                    folder = deployed.folder
+                    "{} marks the folder {folder} as deployed, and the workspace has the checkout {folder}; remove the table to use the checkout, or remove the checkout to use the deployed provider",
+                    table_name(&deployed.folder),
+                    folder = quoted(&deployed.folder)
                 ),
             },
         }),
@@ -455,13 +500,17 @@ pub(crate) fn warn_unknown_consumers(manifest: &mut Manifest, checkouts: &[(Stri
                 .iter()
                 .find(|key| key.rsplit_once('/').map_or(key.as_str(), |(_, own)| own) == unit)
                 .map_or_else(String::new, |key| {
-                    format!("; write it `{key}` to name that process")
+                    format!(
+                        "; write it {key_q} to name that process",
+                        key_q = consumer_shown(key)
+                    )
                 });
             warnings.push(format!(
-                "{}:{}: the consumer `{consumer}` of [deployed.{}] names no process of the workspace, so mxv uses none of its entries{hint}",
+                "{}:{}: the consumer {consumer_q} of {} names no process of the workspace, so mxv uses none of its entries{hint}",
                 deployed.file.display(),
                 deployed.line,
-                deployed.folder
+                table_name(&deployed.folder),
+            consumer_q = consumer_shown(consumer)
             ));
         }
     }
@@ -513,7 +562,7 @@ pub(super) fn dropped_warning(manifest: &Manifest) -> Option<String> {
     let names: Vec<String> = manifest
         .deployed
         .keys()
-        .map(|folder| format!("[deployed.{folder}]"))
+        .map(|folder| table_name(folder))
         .collect();
     Some(format!(
         "{}:{}: mxv ignores {}, because only the workspace manifest marks a provider as deployed",
