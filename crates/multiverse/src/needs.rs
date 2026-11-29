@@ -367,6 +367,28 @@ impl Reader<'_> {
                 ),
             ));
         }
+        let unknown_key = || {
+            table
+                .keys
+                .iter()
+                .find(|(key, _)| !NEED_KEYS.contains(&key.get_ref().as_ref()))
+                .map(|(key, _)| {
+                    invalid(format!(
+                        "the need `{name}` holds the key {}, and a need holds only repo or contract, and from",
+                        key.get_ref()
+                    ))
+                })
+        };
+        // A need that holds `from` and an unknown key, such as `repoo`,
+        // but neither repo nor contract most likely misspells one of them,
+        // so the refusal names that key and not a shared service.
+        if !table.has("repo")
+            && !table.has("contract")
+            && table.has("from")
+            && let Some(refusal) = unknown_key()
+        {
+            return Err(refusal);
+        }
         let provider = match (table.has("repo"), table.has("contract")) {
             (false, false) => {
                 return Err(refuse(
@@ -408,15 +430,8 @@ impl Reader<'_> {
                 Provider::Contract(text.to_owned())
             }
         };
-        if let Some((key, _)) = table
-            .keys
-            .iter()
-            .find(|(key, _)| !NEED_KEYS.contains(&key.get_ref().as_ref()))
-        {
-            return Err(invalid(format!(
-                "the need `{name}` holds the key {}, and a need holds only repo or contract, and from",
-                key.get_ref()
-            )));
+        if let Some(refusal) = unknown_key() {
+            return Err(refusal);
         }
         let from = table.string("from", "need").map_err(invalid)?;
         if !is_name(from) {

@@ -915,6 +915,225 @@ fn needs_reads_the_current_checkout_when_no_repo_is_given() {
     assert_eq!(row["origin"], "github.com/acme/dispatcher", "{document}");
 }
 
+/// A harness's `mxv.toml` whose need misspells `repo` and whose provide
+/// misspells `path`, each with a fake 1Password reference as the value, so
+/// a test sees whether the refusal names the key and quotes no value.
+const MISTYPED_TABLES: &str = r#"version = 1
+ports = ["http"]
+
+[processes.runner]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+ports = { HARNESS_PORT = "http" }
+listen = "http"
+
+[needs.dispatcher-http]
+repoo = "op://acme-vault/acme-item/SENTINEL31"
+from = "http"
+
+[needs.auth-api]
+repo = "github.com/acme/auth"
+from = "api"
+frum = "op://acme-vault/acme-item/SENTINEL32"
+
+[provides.runner-socket]
+kind = "socket"
+unit = "runner"
+pathh = "op://acme-vault/acme-item/SENTINEL33"
+"#;
+
+/// Returns what `mxv needs` printed on its four streams, named, for the
+/// arguments `args`: standard output and standard error of `--json` and of
+/// the text mode.
+fn streams(setup: &Setup, args: &[&str]) -> (i32, Value, Vec<(&'static str, String)>) {
+    let (exit, document, json_stderr) = setup.json(args);
+    let text = setup.command(args).output().unwrap();
+    assert_eq!(text.status.code(), Some(exit), "{document}{json_stderr}");
+    let said = vec![
+        ("--json stdout", document.to_string()),
+        ("--json stderr", json_stderr),
+        (
+            "text stdout",
+            String::from_utf8_lossy(&text.stdout).into_owned(),
+        ),
+        (
+            "text stderr",
+            String::from_utf8_lossy(&text.stderr).into_owned(),
+        ),
+    ];
+    (exit, document, said)
+}
+
+#[test]
+fn a_misspelt_key_of_a_need_or_a_provide_is_a_warning_that_names_the_file_line_and_key_and_quotes_no_value()
+ {
+    let setup = Setup::new();
+    setup.repository("harness", &[("mxv.toml", MISTYPED_TABLES)]);
+    setup.origin("harness", "https://github.com/acme/harness");
+    let (exit, document, said) = streams(&setup, &["needs", "--repo", "harness"]);
+    assert_eq!(exit, 0, "{document}");
+    let harness = setup.row(&document, "harness");
+    assert_eq!(harness["needs"], serde_json::json!([]), "{document}");
+    assert!(
+        !harness["provides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|provide| provide["kind"] == "socket"),
+        "{document}"
+    );
+    let warnings: Vec<(String, String, u64, String)> = harness["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| {
+            (
+                warning["code"].as_str().unwrap().to_owned(),
+                warning["file"].as_str().unwrap().to_owned(),
+                warning["line"].as_u64().unwrap(),
+                warning["message"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            (
+                "mxv::needs::invalid".to_owned(),
+                "mxv.toml".to_owned(),
+                9,
+                "the need `dispatcher-http` holds the key repoo, and a need holds only repo or contract, and from".to_owned(),
+            ),
+            (
+                "mxv::needs::invalid".to_owned(),
+                "mxv.toml".to_owned(),
+                13,
+                "the need `auth-api` holds the key frum, and a need holds only repo or contract, and from".to_owned(),
+            ),
+            (
+                "mxv::provides::invalid".to_owned(),
+                "mxv.toml".to_owned(),
+                18,
+                "the provide `runner-socket` holds the key pathh, and a provide holds only kind, unit and path".to_owned(),
+            ),
+        ],
+        "{document}"
+    );
+    let (_, text_stdout) = &said[2];
+    assert!(
+        text_stdout.contains("warning: mxv.toml:9: mxv::needs::invalid: the need `dispatcher-http` holds the key repoo"),
+        "{text_stdout}"
+    );
+    for (stream, text) in &said {
+        for leaked in ["op://", "acme-vault", "SENTINEL3"] {
+            assert!(!text.contains(leaked), "{leaked} in {stream}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_mistyped_value_elsewhere_in_mxv_toml_fails_its_checkout_naming_the_file_and_key_and_quotes_no_value()
+ {
+    let setup = Setup::new();
+    setup.needs_case();
+    let manifest = format!(
+        "{NEEDS_HARNESS}\n[secrets.op]\ncheck = \"op read op://acme-vault/acme-item/SENTINEL34\"\n"
+    );
+    setup.repository("broken", &[("mxv.toml", &manifest)]);
+    setup.origin("broken", "https://github.com/acme/broken");
+    let (exit, document, said) = streams(
+        &setup,
+        &["needs", "--repo", "broken", "--repo", "dispatcher"],
+    );
+    assert_eq!(exit, 1, "{document}");
+    setup.row(&document, "dispatcher");
+    let [failure] = document["failures"].as_array().unwrap().as_slice() else {
+        panic!("{document}");
+    };
+    let broken = setup.root().join("broken");
+    assert_eq!(failure["key"], broken.display().to_string(), "{document}");
+    assert_eq!(failure["code"], "mxv::manifest::invalid", "{document}");
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!("{}:17: ", broken.join("mxv.toml").display())),
+        "{document}"
+    );
+    assert!(message.contains("`secrets.op.check`"), "{document}");
+    assert!(
+        said[3].1.contains("mxv::manifest::invalid"),
+        "{}",
+        said[3].1
+    );
+    for (stream, text) in &said {
+        for leaked in ["op://", "acme-vault", "SENTINEL34", "op read"] {
+            assert!(!text.contains(leaked), "{leaked} in {stream}: {text}");
+        }
+    }
+}
+
+#[test]
+fn no_sign_in_no_check_reference_and_no_url_query_of_a_manifest_reach_the_output_or_a_failure() {
+    let setup = Setup::new();
+    let secret = "\n[secrets.op]\ncheck = [\"op\", \"read\", \"op://acme-vault/acme-item/SENTINEL41\"]\nsign_in = \"op signin --account SENTINEL42\"\n";
+    setup.repository(
+        "signed",
+        &[("mxv.toml", &format!("{NEEDS_HARNESS}{secret}"))],
+    );
+    setup.origin("signed", "https://github.com/acme/signed");
+    let mistyped =
+        "\n[secrets.op]\ncheck = [\"true\"]\nsign_in = [\"op signin --account SENTINEL43\"]\n";
+    setup.repository(
+        "unsigned",
+        &[("mxv.toml", &format!("{NEEDS_HARNESS}{mistyped}"))],
+    );
+    setup.origin("unsigned", "https://github.com/acme/unsigned");
+    let deployed = "\n[deployed.auth]\nurl = \"https://auth.acme.example/?token=SENTINEL44\"\n";
+    setup.repository(
+        "deployed",
+        &[("mxv.toml", &format!("{NEEDS_HARNESS}{deployed}"))],
+    );
+    setup.origin("deployed", "https://github.com/acme/deployed");
+    let (exit, document, said) = streams(
+        &setup,
+        &[
+            "needs", "--repo", "signed", "--repo", "unsigned", "--repo", "deployed",
+        ],
+    );
+    assert_eq!(exit, 1, "{document}");
+    let signed = setup.row(&document, "signed");
+    assert_eq!(signed["needs"][0]["name"], "dispatcher-http", "{document}");
+    let codes: Vec<&str> = document["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["mxv::manifest::invalid", "mxv::manifest::invalid"],
+        "{document}"
+    );
+    let messages: Vec<&str> = document["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["message"].as_str().unwrap())
+        .collect();
+    assert!(messages[0].contains("`secrets.op.sign_in`"), "{document}");
+    assert!(messages[1].contains("query"), "{document}");
+    for (stream, text) in &said {
+        for leaked in [
+            "SENTINEL4",
+            "op://",
+            "acme-vault",
+            "op signin",
+            "token=",
+            "auth.acme.example",
+        ] {
+            assert!(!text.contains(leaked), "{leaked} in {stream}: {text}");
+        }
+    }
+}
+
 #[test]
 fn the_document_of_needs_matches_its_committed_schema() {
     let setup = Setup::new();

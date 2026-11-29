@@ -245,6 +245,30 @@ fn a_need_with_neither_a_repository_nor_a_contract_is_refused_with_its_line() {
 }
 
 #[test]
+fn a_need_with_from_and_a_misspelt_repo_key_is_refused_as_invalid_naming_the_key() {
+    let parsed = parsed(
+        "[needs.dispatcher-http]\nrepoo = \"github.com/acme/dispatcher\"\nfrom = \"http\"\n",
+    );
+    let [refusal] = parsed.refusals.as_slice() else {
+        panic!("{:?}", parsed.refusals);
+    };
+    assert_eq!(refusal.code, RefusalCode::Invalid);
+    assert_eq!(refusal.line, Some(1));
+    assert!(
+        refusal
+            .message
+            .contains("the need `dispatcher-http` holds the key repoo"),
+        "{}",
+        refusal.message
+    );
+    assert!(
+        !refusal.message.contains("github.com/acme/dispatcher"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
 fn a_need_for_a_shared_service_warns_that_a_process_lists_the_service_in_its_needs_key() {
     let parsed = parsed("[needs.db]\nkind = \"postgres\"\n");
     let [refusal] = parsed.refusals.as_slice() else {
