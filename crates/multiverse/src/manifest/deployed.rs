@@ -296,6 +296,11 @@ fn check_table(
                     format!("the repo of [deployed.{name}] {reason}"),
                 )
             };
+            if repo.get_ref().contains(['?', '#']) {
+                return Err(refuse(
+                    "holds a query or a fragment, which can carry a credential, and a credential goes in a `secret` entry",
+                ));
+            }
             let origin = RepoOrigin::parse(repo.get_ref())
                 .ok_or_else(|| refuse("is not a repository origin"))?;
             if crate::mirror::recorded_origin(origin.as_str()) != origin.as_str() {

@@ -141,6 +141,22 @@ fn a_url_with_a_user_name_password_query_or_other_scheme_is_refused() {
 }
 
 #[test]
+fn a_repo_with_a_query_or_a_fragment_is_refused_without_quoting_it() {
+    for repo in [
+        "https://h.example/acme/auth.git?token=SENTINEL28",
+        "https://h.example/acme/auth.git#SENTINEL28",
+        "github.com/acme/auth?token=SENTINEL28",
+    ] {
+        let (line, message) = refused(&format!("\n[deployed.auth]\nrepo = \"{repo}\"\n"));
+        assert_eq!(line, Some(3), "{repo}");
+        assert!(message.contains("the repo of [deployed.auth]"), "{message}");
+        assert!(message.contains("query or a fragment"), "{message}");
+        assert!(!message.contains("SENTINEL28"), "{message}");
+        assert!(!message.contains("h.example"), "{message}");
+    }
+}
+
+#[test]
 fn an_unknown_key_a_bad_consumer_or_a_bad_reference_is_refused() {
     let (_, message) = refused("[deployed.auth]\nurl = \"https://auth.example\"\nport = 443\n");
     assert!(message.contains("port"), "{message}");
