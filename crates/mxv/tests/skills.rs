@@ -10,6 +10,13 @@
 // test's helper functions are not under it without this attribute.
 #![cfg(test)]
 
+#[path = "support/git.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests take only the variables of each run from the helper, and make no repository"
+)]
+mod support;
+
 use std::fs;
 use std::path::Path;
 
@@ -32,6 +39,7 @@ fn mxv(home: &Path, args: &[&str]) -> OutputAssert {
         .args(args)
         .current_dir(home)
         .env_clear()
+        .envs(support::GIT_ENV.iter().copied())
         .env("HOME", home)
         .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CONFIG_HOME", home.join("config"))

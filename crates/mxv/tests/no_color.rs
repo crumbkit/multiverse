@@ -15,6 +15,13 @@
 #![cfg(test)]
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "support/git.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests take only the variables of each run from the helper, and make no repository"
+)]
+mod support;
+
 use std::fs::File;
 use std::io::{self, ErrorKind, Read as _};
 use std::os::fd::OwnedFd;
@@ -150,6 +157,7 @@ fn mxv(args: &[&str], env: &[(&str, &str)]) -> io::Result<Run> {
         .args(args)
         .current_dir(home.path())
         .env_clear()
+        .envs(support::GIT_ENV.iter().copied())
         .env("TERM", TERM)
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))

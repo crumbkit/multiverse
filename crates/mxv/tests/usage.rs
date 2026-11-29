@@ -8,6 +8,13 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "support/git.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests take only the variables of each run from the helper, and make no repository"
+)]
+mod support;
+
 use std::fs;
 
 use serde_json::Value;
@@ -21,6 +28,7 @@ fn each_run_appends_one_line_that_names_its_command_and_exit_code() {
             .args(args)
             .current_dir(state.path())
             .env_clear()
+            .envs(support::GIT_ENV.iter().copied())
             .env("XDG_STATE_HOME", state.path())
             .output()
             .unwrap();
@@ -50,6 +58,7 @@ fn self_runs_list_prints_each_run_in_the_usage_log_grouped_by_session() {
             .args(args)
             .current_dir(state.path())
             .env_clear()
+            .envs(support::GIT_ENV.iter().copied())
             .env("XDG_STATE_HOME", state.path())
             .output()
             .unwrap()

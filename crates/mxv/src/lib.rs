@@ -32,6 +32,17 @@ mod tests;
 mod units;
 mod verbs;
 
+// mxv keeps saved secrets in the scratch directory that `MXV_TEST_KEYCHAIN`
+// names only when it is built with debug assertions, as
+// `Environment::read` checks. A unit test built without them would reach
+// the person's login Keychain, so such a build does not compile.
+#[cfg(all(test, not(debug_assertions)))]
+compile_error!(
+    "mxv's tests need debug assertions: without them mxv ignores MXV_TEST_KEYCHAIN \
+     and its tests would read and delete items of the login Keychain. \
+     Run the tests in a debug build, without --release."
+);
+
 use std::ffi::OsString;
 use std::process::ExitCode;
 

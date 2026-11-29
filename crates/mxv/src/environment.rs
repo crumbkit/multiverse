@@ -161,6 +161,8 @@ pub struct Environment {
     /// Keychain, because its environment sets `MXV_TEST_KEYCHAIN`. Only
     /// the tests set it, so that no test reads or deletes an item of the
     /// person's own Keychain. A release build never reads the variable.
+    /// The `compile_error!` of `src/lib.rs` and `tests/support/git.rs`
+    /// keys on the same `debug_assertions`, so no test builds without it.
     test_keychain: bool,
 }
 

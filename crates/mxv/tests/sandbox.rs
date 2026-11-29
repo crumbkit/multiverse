@@ -84,9 +84,19 @@ fn a_sandboxed_app_starts_under_mxvs_own_layout_and_writes_its_own_state() {
         (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
         (OsString::from("HOME"), home.clone().into_os_string()),
     ]);
-    let environment = Environment::read(|_| None, Some(bases.clone()))
-        .with_caller(caller, Some(PathBuf::from(env!("CARGO_BIN_EXE_mxv"))));
+    // The reader returns MXV_TEST_KEYCHAIN, so the run files keep saved
+    // secrets in the scratch directory in place of the login Keychain.
+    let environment = Environment::read(
+        |name| (name == "MXV_TEST_KEYCHAIN").then(|| OsString::from("1")),
+        Some(bases.clone()),
+    )
+    .with_caller(caller, Some(PathBuf::from(env!("CARGO_BIN_EXE_mxv"))));
     let runs = environment.runs_for_tests().unwrap();
+    assert!(
+        matches!(runs.keychain(), multiverse::KeychainPlace::Scratch(_)),
+        "{:?}",
+        runs.keychain()
+    );
     let phase = runs.phase();
     let mxv_state = bases.state.join("mxv");
     let mut api = AppPlan::new(

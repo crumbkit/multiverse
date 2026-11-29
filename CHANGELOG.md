@@ -5,6 +5,17 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- `KeychainPlace::Scratch` and `Runs::with_keychain` are hidden from the
+  multiverse documentation and outside the semver promise, because only
+  tests may name them. A build of mxv's tests without debug assertions,
+  such as `cargo test --release`, fails to compile with a message that
+  says why, because mxv ignores `MXV_TEST_KEYCHAIN` in such a build and
+  its tests would read and delete items of the login Keychain. Every mxv
+  test that runs the binary sets the variable, and the tests that build
+  the run files through `Environment::read` pass it through the reader.
+
 ## [0.9.0] - 2026-11-29
 
 ### Added

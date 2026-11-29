@@ -31,8 +31,12 @@ pub enum KeychainPlace {
     /// The person's login Keychain.
     #[default]
     Login,
-    /// A directory that stands in for the login Keychain, which only a
-    /// test names.
+    /// A directory that stands in for the login Keychain. Only tests may
+    /// name it: mxv names it only in a debug build whose environment sets
+    /// `MXV_TEST_KEYCHAIN`, so that no test reads or deletes an item of the
+    /// person's login Keychain. It is hidden from the documentation and
+    /// outside the semver promise.
+    #[doc(hidden)]
     Scratch(PathBuf),
 }
 
