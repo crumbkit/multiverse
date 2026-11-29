@@ -210,20 +210,21 @@ impl Preflight {
     }
 
     /// Returns one message that names every sign-in the person must do,
-    /// each by the `[secrets.*]` table whose `sign_in` does it, and every
-    /// check that needs approval, or `None` when every check worked. It
-    /// quotes no `sign_in`, because a repository can write one that prints
-    /// a secret, and no person approved it.
+    /// each by its `[secrets.*]` table, and every check that needs
+    /// approval, or `None` when every check worked. It asks the person to
+    /// sign in the way they normally do, or to ask the repository's owner,
+    /// and never sends them to a table's `sign_in`, because a repository
+    /// can write one that prints a secret and no person approved it.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         let missing = self.missing();
         let unapproved = self.unapproved();
         let mut parts: Vec<String> = Vec::new();
         if !missing.is_empty() {
-            let plural = if missing.len() == 1 {
-                "sign-in is"
+            let (plural, whose) = if missing.len() == 1 {
+                ("sign-in is", "its")
             } else {
-                "sign-ins are"
+                ("sign-ins are", "each one's")
             };
             let tables: Vec<String> = missing
                 .iter()
@@ -231,12 +232,12 @@ impl Preflight {
                 .collect();
             let tables = match tables.split_last() {
                 Some((last, rest)) if !rest.is_empty() => {
-                    format!("{} and of {last}", rest.join(", of "))
+                    format!("{} and {last}", rest.join(", "))
                 }
                 _ => tables.concat(),
             };
             parts.push(format!(
-                "{} {plural} needed before work starts. Run the `sign_in` command of {tables} in the manifest that declares it, then run `mxv preflight` to check again",
+                "{} {plural} needed before work starts, for {tables}. Sign in to {whose} secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again",
                 missing.len(),
             ));
         }

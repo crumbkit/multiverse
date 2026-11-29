@@ -1338,10 +1338,11 @@ fn fmt_not_granted(
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
 /// workspace `workspace`. Only a person at a terminal can grant a
 /// reference, because `up` asks there. A store that could not give the
-/// value is signed in to with the `sign_in` of the `[secrets.*]` table
-/// named after the variable when there is one. The recovery names the
-/// table and does not quote its `sign_in`, which a repository can write as
-/// a command that prints a secret. A secret without a bind is saved in the login
+/// value, when a `[secrets.*]` table is named after the variable, is signed
+/// in to the way the person normally does, or as the repository's owner
+/// says. The recovery names the table and never sends the reader to its
+/// `sign_in`, which a repository can write as a command that prints a
+/// secret and no person approved. A secret without a bind is saved in the login
 /// Keychain with the `security` command that names its service and
 /// account, which asks for the value.
 fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
@@ -1360,7 +1361,10 @@ fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
             Then::Run(up),
         ),
         (_, Some(table)) => Recovery::after(
-            format!("sign in with the `sign_in` command of `[secrets.{table}]` in mxv.toml"),
+            format!(
+                "sign in to {}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how",
+                failure.source.store()
+            ),
             Then::Run(up),
         ),
         (_, None) if failure.keychain.is_some() => {

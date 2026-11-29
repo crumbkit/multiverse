@@ -1075,10 +1075,12 @@ affects only its unit:
   table whose name is the variable's, in any case. mxv matches the table
   by its name only, so a table of another variable never gives this one
   its sign-in. The recovery of `not_granted` is `mxv up` at a terminal,
-  and the recovery of `unavailable` is the `sign_in` of that table and
-  then `mxv up`. The recovery names the table and does not quote its
-  `sign_in`, because a repository can write a `sign_in` that prints a
-  secret, and no person approves a `sign_in`. When the
+  and the recovery of `unavailable` asks the reader to sign in to the
+  secret store of that table the way they normally do, or to ask the
+  repository's owner how, and then to run `mxv up`. The recovery never
+  quotes the table's `sign_in` or sends the reader to it, because a
+  repository can write a `sign_in` that prints a secret, and no person
+  approves a `sign_in`. When the
   1Password CLI fails, the message says so in mxv's own words and does not
   quote what `op` printed, which can name another variable's reference.
   An `op` that is not on PATH, an `op` that cannot start, and output that
@@ -1674,11 +1676,13 @@ check = ["op", "item", "list", "--vault", "Private"]
 sign_in = "op signin --account my.1password.com"
 ```
 
-A table named after a secret variable of a starmap file, in any case, such
-as `client_secret` for `CLIENT_SECRET`, also gives that variable its
-sign-in: when mxv cannot read the variable, the recovery of
-`mxv::secret::unavailable` names the table. mxv matches a table to a
-variable by its name only.
+`sign_in` is for the people who read the manifest. mxv never prints it
+and never asks anyone to run it, because no person approves it and a
+repository can write one that prints a secret. Read a `sign_in` before you
+run it. A table named after a secret variable of a starmap file, in any
+case, such as `client_secret` for `CLIENT_SECRET`, is the one that the
+recovery of `mxv::secret::unavailable` names when mxv cannot read that
+variable. mxv matches a table to a variable by its name only.
 
 `check` is a program and its arguments, run without a shell, and it should be
 the real command that uses the credential. A status command such as `op
@@ -1698,10 +1702,11 @@ start, or runs for more than 20 seconds does not work, and mxv stops it at
 
 `mxv preflight` runs each check of the workspace's manifest files and prints
 every secret with its result. It lists each sign-in that is needed in one
-message, each by its `[secrets.<name>]` table, and the person runs the
-`sign_in` of each table that it names. It does not quote a `sign_in`,
-because a repository can write one that prints a secret, and no person
-approves a `sign_in`. It exits with 0 whether or not
+message, each by its `[secrets.<name>]` table, and asks the person to sign
+in to each one's secret store the way they normally do, or to ask the
+repository's owner how. It never quotes a `sign_in` or sends the person to
+one. Its document is `mxv/preflight/v2`, whose `secrets` rows hold each
+table's name, whether its check worked and why not. It exits with 0 whether or not
 a sign-in is needed, and its `state` is `ready` or `sign_in_needed`. `mxv new`,
 `mxv restore` and `mxv up` run the same checks and print the same message as
 one warning, so a person signs in before the work stalls. `mxv new --dry-run` runs no check.

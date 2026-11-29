@@ -57,8 +57,18 @@ fn one_message_names_the_table_of_every_sign_in_without_quoting_its_command() {
     let message = report.message().unwrap();
     assert_eq!(
         message,
-        "2 sign-ins are needed before work starts. Run the `sign_in` command of `[secrets.aws]` and of `[secrets.op]` in the manifest that declares it, then run `mxv preflight` to check again"
+        "2 sign-ins are needed before work starts, for `[secrets.aws]` and `[secrets.op]`. Sign in to each one's secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again"
     );
+}
+
+#[test]
+fn the_message_never_sends_the_reader_to_a_sign_in_that_no_person_approved() {
+    let report =
+        run("[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login --profile work\"\n");
+    let message = report.message().unwrap();
+    for sent in ["sign_in", "aws sso login", "mxv.toml"] {
+        assert!(!message.contains(sent), "{sent} in {message}");
+    }
 }
 
 #[test]
@@ -86,7 +96,7 @@ fn the_message_quotes_no_sign_in_command_which_can_print_a_secret() {
     let message = report.message().unwrap();
     assert_eq!(
         message,
-        "1 sign-in is needed before work starts. Run the `sign_in` command of `[secrets.acme]` in the manifest that declares it, then run `mxv preflight` to check again"
+        "1 sign-in is needed before work starts, for `[secrets.acme]`. Sign in to its secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again"
     );
     for leaked in ["op read", "op://", "SENTINEL4"] {
         assert!(!message.contains(leaked), "{leaked} in {message}");

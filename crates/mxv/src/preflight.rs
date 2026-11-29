@@ -23,8 +23,8 @@ use crate::run_failures::RunFailure;
 pub(crate) const PREFLIGHT: Document<Prose<PreflightResult>> = Document::new(
     "mxv",
     "preflight",
-    1,
-    "Each secret that the workspace's manifest declares, whether its check command worked, and for each one that did not, the command line that signs in.",
+    2,
+    "Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, and why when it did not.",
 );
 
 /// Whether the workspace can start work.
@@ -77,9 +77,10 @@ pub(crate) struct PreflightResult {
     /// Each secret, in name order.
     secrets: Vec<SecretRow>,
     /// One message that names every sign-in the person must do, each by
-    /// the `[secrets.*]` table whose `sign_in` does it, or null when none
-    /// is needed. It quotes no `sign_in`, which a repository can write as a
-    /// command that prints a secret.
+    /// its `[secrets.*]` table, and asks the person to sign in the way they
+    /// normally do or to ask the repository's owner, or null when none is
+    /// needed. It never sends the person to a table's `sign_in`, which a
+    /// repository can write as a command that prints a secret.
     message: Option<String>,
 }
 
@@ -132,7 +133,7 @@ impl fmt::Display for PreflightResult {
                 )?,
                 Some(reason) => writeln!(
                     formatter,
-                    "{}: sign in with the `sign_in` command of `[secrets.{}]` (the check {})",
+                    "{}: sign in to the secret store of `[secrets.{}]` the way you normally do, or ask the repository's owner how (the check {})",
                     secret.name,
                     secret.name,
                     match reason {

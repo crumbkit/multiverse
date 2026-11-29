@@ -238,6 +238,7 @@ fn mxv_preflight_lists_each_secret_and_every_sign_in_needed() {
     setup.new_workspace(MISSING_AND_PRESENT);
     let (exit, document) = setup.json(&["preflight", "-w", "triage"]);
     assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["schema"], "mxv/preflight/v2", "{document}");
     let data = &document["data"];
     assert_eq!(data["state"], "sign_in_needed", "{document}");
     let secrets = data["secrets"].as_array().unwrap();
@@ -287,6 +288,11 @@ fn the_text_of_mxv_preflight_names_each_table_and_no_value_or_sign_in_command() 
     let (exit, stdout, stderr) = setup.text(&["preflight", "-w", "triage"]);
     assert_eq!(exit, 0, "{stderr}");
     assert!(stdout.contains("`[secrets.leaky]`"), "{stdout}");
+    assert!(
+        stdout.contains("the way you normally do, or ask the repository's owner how"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("sign_in"), "{stdout}");
     assert!(
         !stdout.contains("SENTINEL4") && !stderr.contains("SENTINEL4"),
         "{stdout}{stderr}"
