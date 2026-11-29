@@ -1051,6 +1051,10 @@ const TEST_KEYCHAIN_WORDS: &[&str] = &[
 ];
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the source files of mxv's tests, which no store module holds"
+)]
 fn every_test_file_that_runs_mxv_mounts_the_release_guard_and_keeps_secrets_off_the_login_keychain()
 {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
