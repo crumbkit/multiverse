@@ -137,7 +137,6 @@ impl Setup {
     /// read` prints it; a failing `op` prints that it is not signed in and
     /// exits 1.
     fn fake_op(&self, works: bool) {
-        let log = self.op_log();
         let body = if works {
             format!(
                 "case \"$1\" in\n  inject) sed -e 's#{{{{ {REFERENCE} }}}}#{FAKE_VALUE}#g' ;;\n  read) printf '%s' '{FAKE_VALUE}' ;;\n  *) exit 2 ;;\nesac\n"
@@ -145,6 +144,13 @@ impl Setup {
         } else {
             "echo '[ERROR] you are not currently signed in' >&2\nexit 1\n".to_owned()
         };
+        self.fake_op_script(&body);
+    }
+
+    /// Writes a fake `op` that appends its first argument to
+    /// [`Setup::op_log`] and then runs the shell text `body`.
+    fn fake_op_script(&self, body: &str) {
+        let log = self.op_log();
         let script = format!("#!/bin/sh\necho \"$1\" >> '{}'\n{body}", log.display());
         let op = self.bin().join("op");
         fs::create_dir_all(op.parent().unwrap()).unwrap();
@@ -223,8 +229,15 @@ impl Setup {
     }
 
     /// Grants every secret reference that the workspace's units read, as a
-    /// person at a terminal would by answering yes to `mxv up`.
+    /// person at a terminal would by answering yes to `mxv up`, when they
+    /// read one.
     fn grant_secrets(&self) {
+        self.grant_references(1);
+    }
+
+    /// Grants the `count` secret references that the workspace's units
+    /// read, as a person at a terminal would by answering yes to `mxv up`.
+    fn grant_references(&self, count: usize) {
         let state = self.root().join("state/mxv");
         let store = Store::new(state.join("workspaces"));
         let runs = Runs::new(&state);
@@ -242,7 +255,7 @@ impl Setup {
         let ask = runs
             .secret_granting(&id, &workspace, &manifest, &[])
             .expect("the dispatcher reads a reference that no person granted");
-        assert_eq!(ask.secrets().len(), 1, "{:?}", ask.secrets());
+        assert_eq!(ask.secrets().len(), count, "{:?}", ask.secrets());
         runs.grant_secrets(&ask).unwrap();
         assert!(
             runs.secret_granting(&id, &workspace, &manifest, &[])
@@ -586,3 +599,233 @@ fn a_bare_consumer_key_in_a_workspace_of_one_checkout_gets_a_warning_naming_the_
 
 /// Makes the file at its second path a link of the file at its first.
 type Link = fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>;
+
+/// A dispatcher's starmap file whose secret's 1Password reference names a
+/// vault and an item but no field, so the file does not parse.
+const MALFORMED_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-client" }
+"#;
+
+/// The text that no output of `mxv up` may hold when the dispatcher's
+/// starmap file is [`MALFORMED_SPEC`]: the reference, its parts, the
+/// variable's name and the fake value.
+const NEVER_PRINTED: [&str; 4] = [
+    "op://",
+    "acme-staging/harness-client",
+    "CLIENT_SECRET",
+    FAKE_VALUE,
+];
+
+/// Collects every string in `value`, at any depth, into `found`.
+fn strings<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) => found.push(text),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, found)),
+        Value::Object(map) => map.values().for_each(|item| strings(item, found)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+#[test]
+fn a_malformed_secret_reference_fails_up_without_printing_the_reference_or_the_variable() {
+    let setup = Setup::with_spec(true, MALFORMED_SPEC);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 1, "{document}");
+    // The plan fails before any unit starts, so the document is the
+    // failure itself.
+    let failure = &document;
+    assert_eq!(
+        failure["code"], "mxv::manifest::starmap_invalid",
+        "{document}"
+    );
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.contains("line 7 (starmap::spec::bad_value)"),
+        "{document}"
+    );
+    // The recovery points to `starmap check`, and the message does not
+    // repeat it.
+    assert!(!message.contains("starmap check"), "{document}");
+    assert!(
+        failure["recovery"].to_string().contains("`starmap check`"),
+        "{document}"
+    );
+    let mut found = Vec::new();
+    strings(&document, &mut found);
+    for text in found {
+        for leaked in NEVER_PRINTED {
+            assert!(!text.contains(leaked), "{leaked} in {document}");
+        }
+    }
+    let json_run = setup
+        .command(&["up", "-w", "triage", "--no-input"])
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(json_run.status.code(), Some(1));
+    let json_stderr = String::from_utf8_lossy(&json_run.stderr);
+    for leaked in NEVER_PRINTED {
+        assert!(!json_stderr.contains(leaked), "{leaked} in {json_stderr}");
+    }
+
+    let output = setup
+        .command(&["up", "-w", "triage", "--no-input"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("starmap::spec::bad_value") || stdout.contains("starmap::spec::bad_value"),
+        "{stdout}{stderr}"
+    );
+    for leaked in NEVER_PRINTED {
+        assert!(!stdout.contains(leaked), "{leaked} in {stdout}");
+        assert!(!stderr.contains(leaked), "{leaked} in {stderr}");
+    }
+    assert!(
+        !setup.op_log().exists(),
+        "mxv ran op for a malformed reference"
+    );
+}
+
+/// A reference of another variable, which the fake `op` of
+/// [`a_failing_op_s_own_message_reaches_no_output_of_up`] quotes on its
+/// standard error.
+const SIBLING_REFERENCE: &str = "op://acme-staging/harness-sibling/credential";
+
+#[test]
+fn a_failing_op_s_own_message_reaches_no_output_of_up() {
+    let setup = Setup::new(true);
+    setup.grant_secrets();
+    // An `op` that fails with a message that names no known problem, and
+    // quotes another variable's reference, as `op inject` can.
+    setup.fake_op_script(&format!(
+        "echo '[ERROR] 2026/11/29 07:00:00 could not resolve \"{SIBLING_REFERENCE}\": invalid secret reference' >&2\nexit 1\n"
+    ));
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains(ONE_PASSWORD_FAILED),
+        "{document}"
+    );
+    let mut found = Vec::new();
+    strings(&document, &mut found);
+    for text in found {
+        for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]", "op read"] {
+            assert!(!text.contains(leaked), "{leaked} in {document}");
+        }
+    }
+    assert!(setup.op_log().exists(), "mxv did not run op");
+
+    let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains(ONE_PASSWORD_FAILED) || stderr.contains(ONE_PASSWORD_FAILED),
+        "{stdout}{stderr}"
+    );
+    for leaked in [SIBLING_REFERENCE, "harness-sibling", "[ERROR]", "op read"] {
+        assert!(!stdout.contains(leaked), "{leaked} in {stdout}");
+        assert!(!stderr.contains(leaked), "{leaked} in {stderr}");
+    }
+}
+
+/// The reference of the dispatcher's second secret in [`TWO_SECRETS_SPEC`].
+const PARTNER_REFERENCE: &str = "op://acme-staging/harness-partner/credential";
+
+/// The dispatcher's starmap file with two required secrets from
+/// 1Password, so that starmap-resolve reads both with one `op inject`.
+const TWO_SECRETS_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/auth-client-dispatcher/credential" }
+
+[variables.PARTNER_TOKEN]
+purpose = "The token that the dispatcher calls a partner with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-partner/credential" }
+"#;
+
+/// The reason mxv gives when the 1Password CLI fails for a reason it does
+/// not recognise.
+const ONE_PASSWORD_FAILED: &str = "the 1Password CLI failed for this reference or another one read with it; check that the vault and item each reference names exist and that you can open them";
+
+/// Asserts that `text` holds no reference other than the from clause
+/// `from REFERENCE` of the client secret, nothing that the fake `op`
+/// printed, and no `op read`.
+fn holds_only_the_from_clause(text: &str, shown: &str) {
+    let rest = text.replace(REFERENCE, "");
+    for leaked in [
+        "op://",
+        PARTNER_REFERENCE,
+        "harness-partner",
+        SIBLING_REFERENCE,
+        "harness-sibling",
+        "[ERROR]",
+        "op read",
+        FAKE_VALUE,
+    ] {
+        assert!(!rest.contains(leaked), "{leaked} in {shown}");
+    }
+}
+
+#[test]
+fn a_failing_op_inject_of_two_references_names_neither_beyond_its_from_clause() {
+    let setup = Setup::with_spec(true, TWO_SECRETS_SPEC);
+    setup.grant_references(2);
+    // An `op` that fails with a message that names no known problem, and
+    // quotes another variable's reference, as `op inject` can.
+    setup.fake_op_script(&format!(
+        "echo '[ERROR] 2026/11/29 07:00:00 could not resolve \"{SIBLING_REFERENCE}\": invalid secret reference' >&2\nexit 1\n"
+    ));
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let ran = fs::read_to_string(setup.op_log()).unwrap();
+    assert!(ran.lines().any(|line| line == "inject"), "{ran}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains(ONE_PASSWORD_FAILED),
+        "{document}"
+    );
+    let mut found = Vec::new();
+    strings(&document, &mut found);
+    for text in found {
+        holds_only_the_from_clause(text, &document.to_string());
+    }
+
+    let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let both = format!("{stdout}{stderr}");
+    assert!(both.contains(ONE_PASSWORD_FAILED), "{both}");
+    holds_only_the_from_clause(&both, &both);
+}
