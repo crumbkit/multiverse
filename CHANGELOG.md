@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.9.0] - 2026-11-29
+
 ### Added
 
 - A workspace manifest can mark a provider as deployed with a
