@@ -1862,7 +1862,7 @@ fn a_consumers_own_url_wins_over_the_deployed_tables_url() {
 }
 
 #[test]
-fn a_port_bind_and_a_bind_with_no_url_to_a_deployed_provider_are_refused() {
+fn a_port_bind_and_a_required_bind_with_no_url_to_a_deployed_provider_are_refused() {
     let spec = variable(
         "LEDGER_PORT",
         r#"{ provided = "multiverse/port", app = "ledger/api" }"#,
@@ -1870,7 +1870,7 @@ fn a_port_bind_and_a_bind_with_no_url_to_a_deployed_provider_are_refused() {
     ) + &variable(
         "LEDGER_URL",
         r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
-        true,
+        false,
     );
     let binds = deployed_refusals(
         &spec,
@@ -1895,4 +1895,35 @@ fn a_port_bind_and_a_bind_with_no_url_to_a_deployed_provider_are_refused() {
             .iter()
             .all(|bind| bind.checkout.as_deref() == Some("ledger"))
     );
+}
+
+#[test]
+fn an_optional_bind_to_a_deployed_provider_with_no_url_is_left_unset_with_one_note() {
+    for bind in [
+        r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+        r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+    ] {
+        let spec = variable("LEDGER_URL", bind, true);
+        let (built, granted) = with_deployed(
+            &spec,
+            "[deployed.ledger]\nrepo = \"github.com/acme/ledger\"\n\n[deployed.ledger.consumers.\"shelf/other\"]\nLEDGER_URL = { url = \"https://ledger.example\" }\n",
+        );
+        assert!(granted.is_ok(), "{bind}: {:?}", granted.err());
+        let built = built.unwrap();
+        assert!(
+            !resolved(&built, "shelf-web").contains_key("LEDGER_URL"),
+            "{bind}"
+        );
+        let notes = &built.notes["shelf-web"];
+        assert_eq!(notes.len(), 1, "{bind}: {notes:?}");
+        let crate::runs::ProcessNote::ProvidedSkipped {
+            variable, message, ..
+        } = &notes[0]
+        else {
+            panic!("not a skip: {notes:?}");
+        };
+        assert_eq!(variable, "LEDGER_URL");
+        assert!(message.contains("[deployed.ledger]"), "{message}");
+        assert!(message.contains("no URL"), "{message}");
+    }
 }

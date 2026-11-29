@@ -17,8 +17,9 @@ workspace may need to act on.
   table's `repo`, or the folder's name when the table has none. A
   required bind to the folder is then met without its checkout, and the
   dependency plan records it as met by the deployed provider. A
-  `multiverse/port` bind to it, or a bind for which it gives no URL,
-  fails with `mxv::manifest::provided_unknown`. A secret entry is read
+  `multiverse/port` bind to it, or a required bind for which it gives no
+  URL, fails with `mxv::manifest::provided_unknown`, and an optional one
+  leaves the variable unset with a note. A secret entry is read
   with the same grant per repository, unit and reference, and the
   question names the workspace manifest; an entry for a variable that is
   not a declared secret fails the start. A URL with a user name, password,
@@ -26,7 +27,7 @@ workspace may need to act on.
   table beside a checkout of its folder, fail with
   `mxv::manifest::invalid`. A checkout's own `[deployed.*]`, and that of
   a workspace manifest that is a symbolic or hard link, get a warning and
-  are ignored, and so does a consumer key that names no unit. A secret
+  are ignored, and so does a consumer key that names no process. A secret
   entry keeps the bind's `cache = false`. `mxv
   status` lists each deployed provider in the summary's `deployed`, and
   `up` warns when it starts a sandboxed process that binds one, because

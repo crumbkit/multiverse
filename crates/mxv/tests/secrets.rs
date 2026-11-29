@@ -527,3 +527,62 @@ fn a_deployed_tables_secret_entry_chooses_the_reference_that_the_dispatcher_read
     );
     assert!(!status.to_string().contains(FAKE_VALUE), "{status}");
 }
+
+#[test]
+fn a_linked_workspace_manifest_of_one_checkout_has_its_deployed_tables_dropped_with_a_warning() {
+    // A workspace of one checkout reads its workspace manifest in place of
+    // the checkout's file, so this covers the other path from the
+    // several-checkout case in `provided.rs`.
+    let links: [(&str, Link); 2] = [
+        ("symbolic link", |from, to| {
+            std::os::unix::fs::symlink(from, to)
+        }),
+        ("hard link", |from, to| fs::hard_link(from, to)),
+    ];
+    for (kind, link) in links {
+        let setup = Setup::with_spec(true, UNBOUND_SPEC);
+        let elsewhere = setup.root().join("elsewhere.toml");
+        write_text(
+            &elsewhere,
+            &format!(
+                "{MANIFEST}\n[deployed.auth]\nurl = \"https://auth.staging.acme.example\"\n\n[deployed.auth.consumers.\"dispatch/dispatcher\"]\nCLIENT_SECRET = {{ secret = \"{REFERENCE}\" }}\n"
+            ),
+        );
+        link(&elsewhere, &setup.root().join("workspaces/triage/mxv.toml")).unwrap();
+        let (exit, status) = setup.json(&["status", "-w", "triage"]);
+        assert_eq!(exit, 0, "{kind}: {status}");
+        assert_eq!(
+            status["summary"]["deployed"],
+            serde_json::json!([]),
+            "{kind}"
+        );
+        let warnings = status["summary"]["warnings"].to_string();
+        assert!(
+            warnings.contains("symbolic link or a hard link")
+                && warnings.contains("replace the link with a regular file"),
+            "{kind}: {status}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_consumer_key_in_a_workspace_of_one_checkout_gets_a_warning_naming_the_checkout_key() {
+    let setup = Setup::with_spec(true, UNBOUND_SPEC);
+    write_text(
+        &setup.root().join("workspaces/triage/mxv.toml"),
+        &format!(
+            "{MANIFEST}\n[deployed.auth]\nurl = \"https://auth.staging.acme.example\"\n\n[deployed.auth.consumers.dispatcher]\nCLIENT_SECRET = {{ secret = \"{REFERENCE}\" }}\n"
+        ),
+    );
+    let (exit, status) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    let warnings = status["summary"]["warnings"].to_string();
+    assert!(
+        warnings.contains("the consumer `dispatcher` of [deployed.auth] names no process")
+            && warnings.contains("write it `dispatch/dispatcher`"),
+        "{status}"
+    );
+}
+
+/// Makes the file at its second path a link of the file at its first.
+type Link = fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>;

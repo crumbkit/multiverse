@@ -1761,20 +1761,27 @@ AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential"
 - `url` is the URL that every `multiverse/url` bind to a unit of `auth`,
   such as `app = "auth/api"`, receives. An entry under
   `consumers."<checkout>/<unit>"` gives one variable of that consumer its
-  own `url`, which wins over the table's. A unit of the workspace
-  manifest itself is named by its bare name. A `port` on a bind to a
-  deployed provider is ignored, so a consumer entry is the way to give
-  one variable, such as an admin URL, a URL of its own. A consumer key
-  that names no unit of the workspace gets a warning, because mxv never
-  uses its entries.
+  own `url`, which wins over the table's. A process that runs in a
+  checkout is named `<checkout>/<process>`, and a process of the
+  workspace manifest whose `cwd` lies in no checkout by its bare name. In
+  a workspace of one checkout a relative `cwd` runs in the checkout, so
+  every process there is named `<checkout>/<process>`, such as
+  `dispatcher/api`. A `port` on a bind to a deployed provider is ignored,
+  so a consumer entry is the way to give one variable, such as an admin
+  URL, a URL of its own. A consumer key that names no process of the
+  workspace gets a warning that names the key mxv would match, because
+  mxv never uses its entries.
 - A bind that names a need matches the table when the need's `repo` has
   the same origin as the table's `repo`, so `github.com/acme/auth` and
   `https://github.com/acme/auth.git` match, or, when the table has no
   `repo`, when the need's repository's last name is the folder.
-- A required bind to `auth` is then met without the checkout. A bind to a
-  deployed provider that gives no URL for its variable fails with
-  `mxv::manifest::provided_unknown`, whose reason says so, and so does a
-  `multiverse/port` bind, because a deployed provider has no local port.
+- A required bind to `auth` is then met without the checkout. A required
+  bind to a deployed provider that gives no URL for its variable fails
+  with `mxv::manifest::provided_unknown`, whose reason says so, and so
+  does a `multiverse/port` bind, because a deployed provider has no local
+  port. An optional bind for which the table gives no URL leaves the
+  variable unset, and `up` starts the process with one note that names
+  the table.
 - A `secret` entry gives the 1Password reference of a variable that the
   consumer's starmap file declares with `source = "secret"`, in place of
   the file's own bind. mxv reads it as any reference, after a person
@@ -1791,7 +1798,7 @@ AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential"
   workspace. So does a workspace manifest that is a symbolic link or a
   hard link of another file, which mxv does not trust, as
   [Trusting the workspace manifest](#trusting-the-workspace-manifest)
-  describes.
+  describes; the warning says to replace the link with a regular file.
 - A secret entry changes only the reference of the variable's bind, so a
   `cache = false` that the starmap file writes still keeps the value out
   of starmap's agent.

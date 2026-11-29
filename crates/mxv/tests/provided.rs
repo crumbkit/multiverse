@@ -1005,28 +1005,45 @@ fn a_checkouts_own_deployed_table_marks_nothing_deployed_and_status_warns() {
 
 #[test]
 fn a_linked_workspace_manifests_deployed_tables_are_dropped_with_a_warning() {
-    let setup = Setup::new();
-    let workspace = setup.workspace(&provided(
-        "AUTH_API_URL",
-        r#"{ provided = "multiverse/url", app = "auth/api" }"#,
-    ));
-    let elsewhere = setup.root().join("elsewhere.toml");
-    write_text(&elsewhere, DEPLOYED_AUTH);
-    std::os::unix::fs::symlink(&elsewhere, workspace.join("mxv.toml")).unwrap();
-    let (exit, status) = setup.json(&["status", "-w", "triage"]);
-    assert_eq!(exit, 0, "{status}");
-    assert_eq!(status["summary"]["deployed"], serde_json::json!([]));
-    assert!(
-        status["summary"]["warnings"]
-            .to_string()
-            .contains("symbolic link or a hard link"),
-        "{status}"
-    );
-    let (exit, document) = setup.json(&["up", "-w", "triage"]);
-    assert_ne!(exit, 0, "{document}");
-    assert_eq!(
-        document["code"], "mxv::manifest::provided_unknown",
-        "{document}"
-    );
-    assert!(!workspace.join("shelf/seen.txt").exists());
+    // The workspace has two checkouts, so the merged manifest reads the
+    // workspace manifest as one of several files.
+    let links: [(&str, Link); 2] = [
+        ("symbolic link", |from, to| {
+            std::os::unix::fs::symlink(from, to)
+        }),
+        ("hard link", |from, to| std::fs::hard_link(from, to)),
+    ];
+    for (kind, link) in links {
+        let setup = Setup::new();
+        let workspace = setup.workspace(&provided(
+            "AUTH_API_URL",
+            r#"{ provided = "multiverse/url", app = "auth/api" }"#,
+        ));
+        let elsewhere = setup.root().join("elsewhere.toml");
+        write_text(&elsewhere, DEPLOYED_AUTH);
+        link(&elsewhere, &workspace.join("mxv.toml")).unwrap();
+        let (exit, status) = setup.json(&["status", "-w", "triage"]);
+        assert_eq!(exit, 0, "{kind}: {status}");
+        assert_eq!(
+            status["summary"]["deployed"],
+            serde_json::json!([]),
+            "{kind}"
+        );
+        let warnings = status["summary"]["warnings"].to_string();
+        assert!(
+            warnings.contains("symbolic link or a hard link")
+                && warnings.contains("replace the link with a regular file"),
+            "{kind}: {status}"
+        );
+        let (exit, document) = setup.json(&["up", "-w", "triage"]);
+        assert_ne!(exit, 0, "{kind}: {document}");
+        assert_eq!(
+            document["code"], "mxv::manifest::provided_unknown",
+            "{kind}: {document}"
+        );
+        assert!(!workspace.join("shelf/seen.txt").exists(), "{kind}");
+    }
 }
+
+/// Makes the file at its second path a link of the file at its first.
+type Link = fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>;

@@ -221,8 +221,18 @@ fn a_consumer_key_that_names_no_unit_gets_a_warning() {
         "[processes.api]\nargv = [\"api\"]\n{CASE_C}\n[deployed.auth.consumers.api]\nKEY = {{ url = \"https://auth.example\" }}\n"
     ))
     .unwrap();
-    crate::manifest::deployed::warn_unknown_consumers(&mut manifest, &["dispatcher".to_owned()]);
+    // In a workspace of one checkout, the workspace manifest's units run
+    // in the checkout, so only `dispatcher/api` names `api`.
+    crate::manifest::deployed::warn_unknown_consumers(
+        &mut manifest,
+        &[("dispatcher".to_owned(), "/work/triage/dispatcher".into())],
+    );
     let joined = manifest.warnings.join("\n");
+    assert_eq!(manifest.warnings.len(), 2, "{joined}");
     assert!(joined.contains("`agent/worker`"), "{joined}");
-    assert_eq!(manifest.warnings.len(), 1, "{joined}");
+    assert!(
+        joined.contains("the consumer `api` of [deployed.auth] names no process")
+            && joined.contains("write it `dispatcher/api`"),
+        "{joined}"
+    );
 }

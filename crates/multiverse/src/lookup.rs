@@ -571,7 +571,7 @@ impl Workspace {
 
     /// Returns `manifest` once no deployed table of it names the folder of
     /// one of the workspace's checkouts, with a warning for each consumer
-    /// key of a table that names no unit.
+    /// key of a table that names no process.
     ///
     /// # Errors
     ///
@@ -581,14 +581,18 @@ impl Workspace {
         mut manifest: Option<Manifest>,
     ) -> Result<Option<Manifest>, ManifestError> {
         if let Some(manifest) = &mut manifest {
-            let folders: Vec<String> = self
+            let checkouts: Vec<(String, std::path::PathBuf)> = self
                 .checkouts
                 .iter()
-                .filter_map(|checkout| checkout.path.file_name())
-                .map(|folder| folder.to_string_lossy().into_owned())
+                .filter_map(|checkout| {
+                    checkout.path.file_name().map(|folder| {
+                        (folder.to_string_lossy().into_owned(), checkout.path.clone())
+                    })
+                })
                 .collect();
+            let folders: Vec<String> = checkouts.iter().map(|(folder, _)| folder.clone()).collect();
             crate::manifest::deployed::check_folders(manifest, &folders)?;
-            crate::manifest::deployed::warn_unknown_consumers(manifest, &folders);
+            crate::manifest::deployed::warn_unknown_consumers(manifest, &checkouts);
         }
         Ok(manifest)
     }

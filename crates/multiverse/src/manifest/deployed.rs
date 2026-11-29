@@ -43,7 +43,7 @@ use std::str::FromStr;
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::{Errors, Manifest, ManifestError, ManifestProblem};
+use super::{Errors, Manifest, ManifestError, ManifestProblem, Process};
 use crate::mirror::RepoOrigin;
 use crate::name::is_unit_name;
 
@@ -424,42 +424,66 @@ pub(crate) fn check_folders(
 }
 
 /// Adds a warning to `manifest`, a workspace's manifest whose checkouts
-/// are in the folders `checkouts`, for each `consumers` key of a deployed
-/// table that names no unit, because mxv never matches such an entry. A
-/// `<checkout>/<unit>` key names a unit of that checkout, and a bare key
-/// a unit of the workspace manifest.
-pub(crate) fn warn_unknown_consumers(manifest: &mut Manifest, checkouts: &[String]) {
-    let several = checkouts.len() > 1;
+/// are the `(folder, path)` pairs `checkouts`, for each `consumers` key of
+/// a deployed table that names no process, because mxv never matches such
+/// an entry. A process that runs in a checkout is named
+/// `<checkout>/<process>`, and any other process by its bare name, as
+/// [`crate::phase_plan`] names a consumer. In a workspace of one checkout
+/// a relative `cwd` runs in the checkout, so every process of the
+/// workspace manifest is named `<checkout>/<process>` there.
+pub(crate) fn warn_unknown_consumers(manifest: &mut Manifest, checkouts: &[(String, PathBuf)]) {
+    let keys: Vec<String> = manifest
+        .processes
+        .iter()
+        .map(|(name, process)| consumer_key(name, process, checkouts))
+        .collect();
     let mut warnings = Vec::new();
     for deployed in manifest.deployed.values() {
         for consumer in deployed.consumers.keys() {
-            let known = match consumer.split_once('/') {
-                Some((checkout, unit)) => {
-                    checkouts.iter().any(|known| known == checkout)
-                        && manifest
-                            .unit(&if several {
-                                crate::lookup::prefixed(
-                                    &crate::lookup::checkout_prefix(checkout),
-                                    unit,
-                                )
-                            } else {
-                                unit.to_owned()
-                            })
-                            .is_some()
-                }
-                None => manifest.unit(consumer).is_some(),
-            };
-            if !known {
-                warnings.push(format!(
-                    "{}:{}: the consumer `{consumer}` of [deployed.{}] names no unit of the workspace, so mxv uses none of its entries",
-                    deployed.file.display(),
-                    deployed.line,
-                    deployed.folder
-                ));
+            if keys.contains(consumer) {
+                continue;
             }
+            let unit = consumer
+                .rsplit_once('/')
+                .map_or(consumer.as_str(), |(_, unit)| unit);
+            let hint = keys
+                .iter()
+                .find(|key| key.rsplit_once('/').map_or(key.as_str(), |(_, own)| own) == unit)
+                .map_or_else(String::new, |key| {
+                    format!("; write it `{key}` to name that process")
+                });
+            warnings.push(format!(
+                "{}:{}: the consumer `{consumer}` of [deployed.{}] names no process of the workspace, so mxv uses none of its entries{hint}",
+                deployed.file.display(),
+                deployed.line,
+                deployed.folder
+            ));
         }
     }
     manifest.warnings.extend(warnings);
+}
+
+/// Returns the consumer key of the process `name`: `<checkout>/<name>`,
+/// without the checkout's prefix when there are several, when its `cwd`
+/// lies in one of `checkouts`, and otherwise `name`.
+fn consumer_key(name: &str, process: &Process, checkouts: &[(String, PathBuf)]) -> String {
+    let own = if process.cwd.is_absolute() {
+        let cwd = crate::phase_plan::lexical(&process.cwd);
+        checkouts
+            .iter()
+            .find(|(_, path)| cwd.starts_with(crate::phase_plan::lexical(path)))
+    } else {
+        checkouts.first()
+    };
+    match own {
+        Some((folder, _)) if checkouts.len() > 1 => format!(
+            "{folder}/{}",
+            name.strip_prefix(&format!("{}-", crate::lookup::checkout_prefix(folder)))
+                .unwrap_or(name)
+        ),
+        Some((folder, _)) => format!("{folder}/{name}"),
+        None => name.to_owned(),
+    }
 }
 
 /// Drops the deployed tables of `manifest`, the workspace manifest at
@@ -472,7 +496,7 @@ pub(crate) fn drop_untrusted(manifest: &mut Manifest, path: &std::path::Path) {
     }
     manifest.deployed.clear();
     manifest.warnings.push(format!(
-        "the workspace manifest {} is a symbolic link or a hard link of another file, so mxv ignores its [deployed.*] tables, as it ignores a repository's own",
+        "the workspace manifest {} is a symbolic link or a hard link of another file, so mxv ignores its [deployed.*] tables, as it ignores a repository's own; replace the link with a regular file to use them",
         path.display()
     ));
 }

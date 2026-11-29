@@ -567,7 +567,7 @@ pub(crate) fn placed(
 /// Returns `path` with each `.` dropped and each `..` removing the name
 /// before it, without reading the file system. A `..` at the root stays at
 /// the root.
-fn lexical(path: &Path) -> PathBuf {
+pub(crate) fn lexical(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in path.components() {
         match component {
