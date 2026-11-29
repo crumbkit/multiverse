@@ -508,21 +508,6 @@ So a `repo` that reaches `DeployedRow::of` (`mxv/src/rows.rs`), a bind's `repo` 
 
 A workspace manifest that is a symbolic link or a hard link of another file is not trusted, so mxv drops its tables with a warning each time it reads it, and stores nothing. No record, run record or status row holds a secret value.
 
-## Deployed providers
-
-A deployed provider has no state of its own. mxv reads the `[deployed.*]` tables of the workspace manifest (`multiverse/src/manifest/deployed.rs`) each time it reads the manifest, for `up`, `restart`, `status` and `show`, and writes nothing. Removing a table makes the next `up` require the checkout again. A secret entry's reference is granted and read as any reference, through the states of [Secret grants](#secret-grants).
-
-| Event | Owner | Crash point | State left | Recovery | Fault test |
-| --- | --- | --- | --- | --- | --- |
-| A person adds or edits a table | Not mxv | Not applicable. | The file. | The next `up` reads it. Running units keep the values they started with until `mxv restart`. | None |
-| `up` gives a variable a deployed URL | `UrlProvider` (`multiverse/src/phase_plan/provided.rs`) | None. It writes nothing. | Nothing. | Not applicable. | `up_starts_a_process_whose_required_bind_names_a_deployed_provider_without_its_checkout` in `mxv/tests/provided.rs` kills nothing. |
-| `up` reads a deployed secret | `secrets::of_unit` (`multiverse/src/phase_plan/secrets.rs`) chooses the reference, and the states of [Secret grants](#secret-grants) follow. | As there. | As there. A changed reference asks for a new grant. | As there. | `a_deployed_tables_secret_entry_chooses_the_reference_that_the_dispatcher_reads_once_granted` in `mxv/tests/secrets.rs` kills nothing. |
-| `up` leaves an optional variable unset because its table gives no URL | `provided::skipped` (`multiverse/src/phase_plan/provided.rs`) adds a note | None. It writes nothing. | The unit runs without the variable. | Not applicable. | `an_optional_bind_to_a_deployed_provider_with_no_url_is_left_unset_with_one_note` in `multiverse/src/phase_plan/provided/tests.rs` kills nothing. |
-| `up` starts a sandboxed unit that binds a deployed provider | `provided::unreachable` (`multiverse/src/phase_plan/provided.rs`) adds a warning note | None. It writes nothing. | The unit runs and cannot reach the host. | Not applicable until phase's allowlist proxy exists. | `a_sandboxed_unit_that_binds_a_deployed_provider_starts_with_a_warning_naming_its_host` in `multiverse/src/phase_plan/tests.rs` kills nothing. |
-| `mxv status` lists the tables | `StatusSummary` (`mxv/src/rows.rs`) | None. It writes nothing. | Nothing. | Not applicable. | None |
-
-A workspace manifest that is a symbolic link or a hard link of another file is not trusted, so mxv drops its tables with a warning each time it reads it, and stores nothing. No record, run record or status row holds a secret value.
-
 ## Clean
 
 `mxv clean` keeps no state, and `mxv reclaim --need disk` runs the same clean through `clean::run`. `clean_one` (`mxv/src/clean.rs`) holds the workspace lock, and `Workspaces::clean` (`multiverse/src/disk.rs`) measures again and calls `undeletable`. Before the pick, `hold_manifest_paths` keeps each path that only a repository's `mxv.toml` declares disposable, unless `clean --yes --disposable`, `reclaim --disposable` or a confirmed prompt lets the run delete it.
