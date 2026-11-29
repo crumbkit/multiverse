@@ -383,15 +383,16 @@ fn check_service_env(
                 ),
             )
         })?;
-        if let Some(placeholder) = parsed
+        // As above, the message quotes no part of the value, because a
+        // placeholder's resource name can be a pasted secret.
+        if parsed
             .placeholders()
-            .find(|placeholder| !checked.declares(placeholder))
+            .any(|placeholder| !checked.declares(placeholder))
         {
             return Err(errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of `{name}` in the service `{service}` names {}, which the service does not declare",
-                    placeholder.text()
+                    "the value of `{name}` in the service `{service}` has a placeholder, such as `{{table.<name>}}`, that names a resource the service does not declare"
                 ),
             ));
         }

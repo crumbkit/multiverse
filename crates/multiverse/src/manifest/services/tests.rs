@@ -230,10 +230,28 @@ fn a_placeholder_of_an_undeclared_resource_fails_with_its_line() {
         "[service.s]\nkind = \"dynamodb\"\ntables.inbox = { hash = \"pk:S\" }\nenv = { T = \"{table.other}\" }\n",
     );
     assert_eq!(line, Some(4));
-    assert!(message.contains("{table.other}"), "{message}");
+    assert!(message.contains("`T` in the service `s`"), "{message}");
+    assert!(!message.contains("other"), "{message}");
     let (_, message) =
         invalid("[service.s]\nkind = \"s3\"\nbuckets = [\"abc\"]\nenv = { T = \"{table.abc}\" }\n");
-    assert!(message.contains("{table.abc}"), "{message}");
+    assert!(message.contains("`T` in the service `s`"), "{message}");
+}
+
+#[test]
+fn an_undeclared_placeholder_in_a_service_env_value_names_the_variable_and_service_without_any_part_of_the_value()
+ {
+    let (line, message) = invalid(
+        "[service.acme]\nkind = \"dynamodb\"\nenv = { TOKEN = \"Bearer {table.SENTINEL3-fake-token}\" }\n",
+    );
+
+    assert_eq!(line, Some(3));
+    assert_eq!(
+        message,
+        "the value of `TOKEN` in the service `acme` has a placeholder, such as `{table.<name>}`, that names a resource the service does not declare"
+    );
+    for leaked in ["Bearer", "SENTINEL3", "fake-token"] {
+        assert!(!message.contains(leaked), "{leaked} in {message}");
+    }
 }
 
 #[test]
