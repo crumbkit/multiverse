@@ -384,3 +384,425 @@ ready = { log = "^ready$" }
     assert!(!checkout.join("front-started").exists());
     assert!(!checkout.join("built").exists());
 }
+
+/// The harness of case A for `mxv needs`: its process `runner` binds the
+/// need `dispatcher-http` by name, and it declares a need for a shared
+/// service, which the parser refuses.
+const NEEDS_HARNESS: &str = r#"version = 1
+ports = ["http"]
+
+[processes.runner]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+ports = { HARNESS_PORT = "http" }
+listen = "http"
+
+[needs.dispatcher-http]
+repo = "github.com/acme/dispatcher"
+from = "http"
+
+[needs.db]
+kind = "postgres"
+"#;
+
+/// The harness's starmap file: the dispatcher's URL through the need, and
+/// a secret whose reference must never be printed.
+const NEEDS_HARNESS_SPEC: &str = r#"[variables.DISPATCHER_URL]
+purpose = "The dispatcher's URL."
+type = "string"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", need = "dispatcher-http" }
+
+[variables.CLIENT_SECRET]
+purpose = "The client secret that the harness signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-client/credential" }
+"#;
+
+/// The dispatcher of case A for `mxv needs`: a routed port that its `api`
+/// listens on, and a socket that its `daemon` serves.
+const NEEDS_DISPATCHER: &str = r#"version = 1
+ports = ["http"]
+routes = ["http"]
+
+[processes.api]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+ports = { DISPATCHER_PORT = "http" }
+listen = "http"
+
+[processes.daemon]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+
+[provides.deadband-socket]
+kind = "socket"
+unit = "daemon"
+path = "run/deadband.sock"
+"#;
+
+impl Setup {
+    /// Makes the harness and the dispatcher of case A for `mxv needs`,
+    /// with hosted origins, the harness's with a password in its URL.
+    fn needs_case(&self) {
+        self.repository(
+            "harness",
+            &[
+                ("mxv.toml", NEEDS_HARNESS),
+                ("starmap.toml", NEEDS_HARNESS_SPEC),
+            ],
+        );
+        self.origin(
+            "harness",
+            "https://someone:hunter2-token@github.com/acme/harness.git",
+        );
+        self.repository("dispatcher", &[("mxv.toml", NEEDS_DISPATCHER)]);
+        self.origin("dispatcher", "git@github.com:acme/dispatcher.git");
+    }
+
+    /// Sets the URL of the `origin` of the clone `name` to `url`.
+    fn origin(&self, name: &str, url: &str) {
+        git(
+            &self.root().join(name),
+            &["remote", "set-url", "origin", url],
+        );
+    }
+
+    /// Returns the row of `document` whose `dir` is the clone `name`.
+    fn row(&self, document: &Value, name: &str) -> Value {
+        let dir = self.root().join(name).display().to_string();
+        document["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["dir"] == dir.as_str())
+            .unwrap_or_else(|| panic!("no row {dir} in {document}"))
+            .clone()
+    }
+}
+
+#[test]
+fn needs_of_the_harness_and_the_dispatcher_prints_the_need_with_its_variable_and_each_provide() {
+    let setup = Setup::new();
+    setup.needs_case();
+    let (exit, document, stderr) =
+        setup.json(&["needs", "--repo", "harness", "--repo", "dispatcher"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(document["schema"], "mxv/needs/v1", "{document}");
+    let harness = setup.row(&document, "harness");
+    assert_eq!(harness["origin"], "github.com/acme/harness", "{document}");
+    assert_eq!(
+        harness["needs"],
+        serde_json::json!([{
+            "name": "dispatcher-http",
+            "repo": "github.com/acme/dispatcher",
+            "from": "http",
+            "file": "mxv.toml",
+            "line": 9,
+            "variables": [{
+                "name": "DISPATCHER_URL",
+                "unit": "runner",
+                "file": "starmap.toml",
+                "required": true
+            }]
+        }]),
+        "{document}"
+    );
+    let dispatcher = setup.row(&document, "dispatcher");
+    assert_eq!(
+        dispatcher["origin"], "github.com/acme/dispatcher",
+        "{document}"
+    );
+    assert_eq!(dispatcher["needs"], serde_json::json!([]), "{document}");
+    assert_eq!(
+        dispatcher["provides"],
+        serde_json::json!([
+            {"name": "http", "kind": "port", "unit": "api"},
+            {"name": "http", "kind": "route", "unit": "api"},
+            {"name": "api", "kind": "unit", "unit": "api"},
+            {"name": "daemon", "kind": "unit", "unit": "daemon"},
+            {"name": "deadband-socket", "kind": "socket", "unit": "daemon",
+             "path": "run/deadband.sock", "file": "mxv.toml", "line": 13}
+        ]),
+        "{document}"
+    );
+}
+
+#[test]
+fn a_refused_table_is_a_warning_with_its_code_and_a_checkout_without_a_manifest_prints_empty_lists()
+{
+    let setup = Setup::new();
+    setup.needs_case();
+    setup.repository("notes", &[("README.md", "Notes.\n")]);
+    setup.origin("notes", "https://github.com/acme/notes");
+    let (exit, document, stderr) = setup.json(&["needs", "--repo", "harness", "--repo", "notes"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let warnings = setup.row(&document, "harness")["warnings"].clone();
+    let [warning] = warnings.as_array().unwrap().as_slice() else {
+        panic!("{document}");
+    };
+    assert_eq!(warning["code"], "mxv::needs::service_keys", "{document}");
+    assert_eq!(warning["file"], "mxv.toml", "{document}");
+    assert_eq!(warning["line"], 13, "{document}");
+    assert!(
+        warning["message"].as_str().unwrap().contains("`db`"),
+        "{document}"
+    );
+    let notes = setup.row(&document, "notes");
+    assert_eq!(notes["origin"], "github.com/acme/notes", "{document}");
+    for field in ["needs", "provides", "warnings"] {
+        assert_eq!(notes[field], serde_json::json!([]), "{field} of {document}");
+    }
+}
+
+#[test]
+fn a_missing_directory_a_directory_outside_git_and_a_checkout_without_an_origin_each_fail_and_the_others_print()
+ {
+    let setup = Setup::new();
+    setup.needs_case();
+    let root = setup.root();
+    write_text(&root.join("loose/mxv.toml"), NEEDS_HARNESS);
+    fs::create_dir_all(root.join("plain")).unwrap();
+    git(&root.join("plain"), &["init", "--quiet"]);
+    setup.repository("local", &[("mxv.toml", NEEDS_DISPATCHER)]);
+    let (exit, document, stderr) = setup.json(&[
+        "needs", "--repo", "missing", "--repo", "harness", "--repo", "loose", "--repo", "plain",
+        "--repo", "local",
+    ]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    let rows = document["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{document}");
+    setup.row(&document, "harness");
+    let failures: Vec<(String, u64, String)> = document["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| {
+            (
+                failure["key"].as_str().unwrap().to_owned(),
+                failure["index"].as_u64().unwrap(),
+                failure["code"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            (
+                "missing".to_owned(),
+                0,
+                "mxv::needs::not_a_checkout".to_owned()
+            ),
+            (
+                "loose".to_owned(),
+                2,
+                "mxv::needs::not_a_checkout".to_owned()
+            ),
+            ("plain".to_owned(), 3, "mxv::needs::no_origin".to_owned()),
+            ("local".to_owned(), 4, "mxv::needs::no_origin".to_owned()),
+        ],
+        "{document}"
+    );
+}
+
+#[test]
+fn an_invalid_starmap_file_fails_its_checkout_with_starmap_invalid() {
+    let setup = Setup::new();
+    setup.needs_case();
+    setup.repository(
+        "broken",
+        &[
+            ("mxv.toml", NEEDS_HARNESS),
+            ("starmap.toml", "[variables.X]\nsource = 7\n"),
+        ],
+    );
+    setup.origin("broken", "https://github.com/acme/broken");
+    let (exit, document, stderr) =
+        setup.json(&["needs", "--repo", "broken", "--repo", "dispatcher"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    setup.row(&document, "dispatcher");
+    let failure = &document["failures"][0];
+    assert_eq!(failure["key"], "broken", "{document}");
+    assert_eq!(
+        failure["code"], "mxv::manifest::starmap_invalid",
+        "{document}"
+    );
+}
+
+#[test]
+fn no_secret_reference_and_no_password_of_an_origin_reach_the_output() {
+    let setup = Setup::new();
+    setup.needs_case();
+    let (exit, document, stderr) = setup.json(&["needs", "--repo", "harness"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let text = setup
+        .command(&["needs", "--repo", "harness", "--long"])
+        .output()
+        .unwrap();
+    let said = document.to_string()
+        + &stderr
+        + &String::from_utf8_lossy(&text.stdout)
+        + &String::from_utf8_lossy(&text.stderr);
+    for secret in ["hunter2-token", "someone", "op://", "CLIENT_SECRET"] {
+        assert!(!said.contains(secret), "{secret} in {said}");
+    }
+}
+
+#[test]
+fn needs_reads_the_current_checkout_when_no_repo_is_given() {
+    let setup = Setup::new();
+    setup.needs_case();
+    let output = setup
+        .command(&["needs", "--json"])
+        .current_dir(setup.root().join("dispatcher"))
+        .output()
+        .unwrap();
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{document}");
+    let [row] = document["data"].as_array().unwrap().as_slice() else {
+        panic!("{document}");
+    };
+    assert_eq!(row["origin"], "github.com/acme/dispatcher", "{document}");
+}
+
+#[test]
+fn the_document_of_needs_matches_its_committed_schema() {
+    let setup = Setup::new();
+    setup.needs_case();
+    let (_, document, stderr) = setup.json(&[
+        "needs",
+        "--repo",
+        "harness",
+        "--repo",
+        "dispatcher",
+        "--repo",
+        "missing",
+    ]);
+    let schema: Value = serde_json::from_str(include_str!("golden/schemas/mxv-needs-v1.json"))
+        .unwrap_or_else(|error| panic!("the committed schema does not parse: {error}"));
+    if let Err(error) = conforms(&schema, &schema, &document, "$") {
+        panic!("{error}: {document}{stderr}");
+    }
+}
+
+/// Checks `value` at `path` against `schema`, with each `$ref` resolved in
+/// the `$defs` of `root`. It handles the keywords of the schemas that
+/// crumbkit writes, and fails on any other, so no keyword passes
+/// unchecked.
+fn conforms(root: &Value, schema: &Value, value: &Value, path: &str) -> Result<(), String> {
+    let Some(object) = schema.as_object() else {
+        return if schema == &Value::Bool(true) {
+            Ok(())
+        } else {
+            Err(format!("{path}: the schema admits nothing"))
+        };
+    };
+    for (keyword, rule) in object {
+        match keyword.as_str() {
+            "$ref" => {
+                let name = rule.as_str().unwrap().trim_start_matches("#/$defs/");
+                conforms(root, &root["$defs"][name], value, path)?;
+            }
+            "type" => {
+                let names: Vec<&str> = match (rule.as_str(), rule.as_array()) {
+                    (Some(name), _) => vec![name],
+                    (None, Some(names)) => names.iter().filter_map(Value::as_str).collect(),
+                    (None, None) => return Err(format!("{path}: type {rule}")),
+                };
+                let fits = names.iter().any(|name| match *name {
+                    "object" => value.is_object(),
+                    "array" => value.is_array(),
+                    "string" => value.is_string(),
+                    "integer" => value.is_u64() || value.is_i64(),
+                    "number" => value.is_number(),
+                    "boolean" => value.is_boolean(),
+                    "null" => value.is_null(),
+                    _ => false,
+                });
+                if !fits {
+                    return Err(format!("{path}: {value} is not of type {rule}"));
+                }
+            }
+            "const" if value != rule => return Err(format!("{path}: {value} is not {rule}")),
+            "enum" if !rule.as_array().unwrap().contains(value) => {
+                return Err(format!("{path}: {value} is not in {rule}"));
+            }
+            "required" => {
+                for name in rule.as_array().unwrap() {
+                    if value.is_object() && value.get(name.as_str().unwrap()).is_none() {
+                        return Err(format!("{path}: no {name}"));
+                    }
+                }
+            }
+            "properties" | "additionalProperties" => {
+                let Value::Object(fields) = value else {
+                    continue;
+                };
+                let properties = object.get("properties");
+                for (name, field) in fields {
+                    let declared = properties.and_then(|properties| properties.get(name));
+                    let applies = match (keyword.as_str(), declared) {
+                        ("properties", Some(property)) => Some(property),
+                        ("additionalProperties", None) => Some(rule),
+                        _ => None,
+                    };
+                    if let Some(property) = applies {
+                        conforms(root, property, field, &format!("{path}.{name}"))?;
+                    }
+                }
+            }
+            "propertyNames" => {
+                if let Value::Object(fields) = value {
+                    for name in fields.keys() {
+                        conforms(
+                            root,
+                            rule,
+                            &Value::String(name.clone()),
+                            &format!("{path}.{name}"),
+                        )?;
+                    }
+                }
+            }
+            "items" => {
+                if let Value::Array(items) = value {
+                    for (index, item) in items.iter().enumerate() {
+                        conforms(root, rule, item, &format!("{path}[{index}]"))?;
+                    }
+                }
+            }
+            "anyOf" | "oneOf" => {
+                let fits = rule
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|member| conforms(root, member, value, path).is_ok())
+                    .count();
+                if fits == 0 || (keyword == "oneOf" && fits > 1) {
+                    return Err(format!("{path}: {value} fits {fits} members of {keyword}"));
+                }
+            }
+            "allOf" => {
+                for member in rule.as_array().unwrap() {
+                    conforms(root, member, value, path)?;
+                }
+            }
+            "minimum" => {
+                if value.as_f64().unwrap_or(0.0) < rule.as_f64().unwrap() {
+                    return Err(format!("{path}: {value} is below {rule}"));
+                }
+            }
+            // The test has no regular expression engine, so it checks only
+            // that a value under `pattern` is a string; the tests above
+            // check each code that the document holds.
+            "pattern" if !value.is_string() => {
+                return Err(format!("{path}: {value} is not a string"));
+            }
+            "const" | "enum" | "title" | "description" | "format" | "$schema" | "$defs" | "$id"
+            | "$anchor" | "pattern" => {}
+            other => return Err(format!("{path}: the keyword {other} is not handled")),
+        }
+    }
+    Ok(())
+}

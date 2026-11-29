@@ -87,7 +87,7 @@ const QUALIFIERS: &[&str] = &["process", "app", "port", NEED];
 
 /// The qualifier of a bind that names a need of the process's manifest
 /// file in place of a unit and a port.
-const NEED: &str = "need";
+pub(crate) const NEED: &str = "need";
 
 /// The value of `port` in the fields of a bind that names no port, which
 /// asks for the port the unit listens on.
@@ -959,9 +959,16 @@ fn listed(ports: &BTreeSet<&str>) -> String {
 /// Returns the starmap file of `process`, as an absolute path when the
 /// plan's checkout is one, and whether its `starmap` key names it.
 fn file_of(inputs: &Inputs<'_>, process: &Process) -> (PathBuf, bool) {
+    starmap_file(inputs.checkout, process)
+}
+
+/// Returns the starmap file of `process`, below `checkout`, the directory
+/// that its manifest's paths are relative to: the file that its `starmap`
+/// key names, or else `<cwd>/starmap.toml`, and whether the key names it.
+pub(crate) fn starmap_file(checkout: &Path, process: &Process) -> (PathBuf, bool) {
     match &process.starmap {
-        Some(starmap) => (inputs.checkout.join(starmap), true),
-        None => (inputs.checkout.join(&process.cwd).join(DEFAULT_FILE), false),
+        Some(starmap) => (checkout.join(starmap), true),
+        None => (checkout.join(&process.cwd).join(DEFAULT_FILE), false),
     }
 }
 
@@ -1004,7 +1011,7 @@ pub(super) fn spec_of(
 }
 
 /// Returns why a default starmap file that `found` describes is refused.
-fn found_reason(found: StarmapFound) -> &'static str {
+pub(crate) fn found_reason(found: StarmapFound) -> &'static str {
     match found {
         StarmapFound::Link => {
             "is a symbolic link or reaches outside the checkout through a linked directory, and a starmap file is a regular file inside the checkout"

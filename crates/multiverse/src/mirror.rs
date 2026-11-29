@@ -192,6 +192,18 @@ impl RepoOrigin {
         &self.key
     }
 
+    /// Returns the origin's key, which names one repository whatever URL
+    /// spells it: the mirror's path below the mirror directory without its
+    /// last `.git`, such as `github.com/acme/dispatcher` for
+    /// `https://someone:token@github.com/acme/dispatcher.git` and for
+    /// `git@github.com:acme/dispatcher.git`. It holds no scheme, user name
+    /// or password.
+    #[must_use]
+    pub fn origin_key(&self) -> String {
+        let key = self.key.to_string_lossy();
+        key.strip_suffix(".git").unwrap_or(&key).to_owned()
+    }
+
     /// Returns the URL to fetch: the URL that the person gave, or, for the
     /// short form, `recorded`, the URL that the mirror's config records from
     /// its last fetch, with its SSH user name, or else the SSH URL of the

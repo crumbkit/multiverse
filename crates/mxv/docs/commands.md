@@ -14,6 +14,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv show`](#mxv-show): Show workspaces by name, in the order given
 - [`mxv cd`](#mxv-cd): Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
 - [`mxv preflight`](#mxv-preflight): Check that each secret the manifest declares works, and list every sign-in that is needed
+- [`mxv needs`](#mxv-needs): Print what each checkout needs from other repositories, and what it provides to them
 - [`mxv up`](#mxv-up): Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready
 - [`mxv down`](#mxv-down): Stop a workspace's units with SIGTERM, then SIGKILL after 10 seconds
 - [`mxv restart`](#mxv-restart): Build a workspace's units through deadband, then stop them and start them again
@@ -275,6 +276,35 @@ mxv preflight -w reading-list
 ```
 
 Effects: additive, idempotent, open-world.
+
+## `mxv needs`
+
+Print what each checkout needs from other repositories, and what it provides to them.
+
+For each --repo, mxv finds the git checkout that holds the directory and reads the origin key of its `origin` remote, such as github.com/acme/harness, which is the remote URL's host and path without a scheme, user name, password or `.git`. A checkout whose origin is a path on this machine has no origin key and fails with mxv::needs::no\_origin. mxv then reads the `[needs.<name>]` and `[provides.<name>]` tables of the checkout's mxv.toml and the starmap file of each of its processes. Each need comes with each provided variable whose bind names it, such as `bind = { provided = "multiverse/url", need = "dispatcher-http" }`, with the process, the file and whether local mode requires it. The provides list each port, route and unit of the manifest and each socket of a `[provides.*]` table, which is everything that another checkout's need can name with `from`. Each table that the parser refused is a warning with its code, file and line. A checkout without an mxv.toml has a row with empty lists. A directory that mxv cannot read fails alone, and the others still print. The command reads no workspace record, starts nothing, writes nothing and reads no value of any variable, so no secret, secret reference or password of an origin reaches its output.
+
+### Arguments
+
+- `--repo <DIR>`: A directory inside a git checkout to read, given once for each checkout, which defaults to the current directory. Takes more than one value. Default: `.`.
+
+### Examples
+
+Print what the checkouts harness and dispatcher need from other repositories and what each provides.
+
+```sh
+mxv needs --repo harness --repo dispatcher
+```
+
+### Columns
+
+- `dir`: The directory as --repo gave it, made absolute.
+- `origin`: The checkout's origin key, such as `github.com/acme/harness`: the host and path of its `origin` remote, with no scheme, user name, password or `.git`.
+- `needs`: Each `[needs.<name>]` table of the checkout's `mxv.toml`, in name order.
+- `provides`: Each port, route, unit and socket that a need's `from` can name in this checkout.
+
+Effects: read-only, closed-world.
+
+Children: one indented line under a checkout for each table of its mxv.toml that the parser refused, which starts with `warning:` and names the file, line and code.
 
 ## `mxv up`
 

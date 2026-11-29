@@ -16,6 +16,7 @@ mod config;
 mod environment;
 mod exec;
 mod failures;
+mod needs;
 mod preflight;
 mod processes;
 mod proxy;
@@ -84,6 +85,8 @@ pub use crate::failures::{
     WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
 };
 #[doc(hidden)]
+pub use crate::needs::{NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT};
+#[doc(hidden)]
 pub use crate::proxy::{
     PROXY_CADDY_MISSING, PROXY_CADDY_TOO_OLD, PROXY_CHECK_FAILED, PROXY_LOAD_FAILED,
     PROXY_PORT_DENIED, PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG, PROXY_START_FAILED,
@@ -111,6 +114,11 @@ pub const ARCHIVE_CODES: &[Code<'static>] = archive::ArchiveFailure::CODES;
 /// crumbkit-test's codes, recovery and twin checks.
 #[doc(hidden)]
 pub const CODES: &[Code<'static>] = failures::CODES;
+
+/// Every failure code that only `mxv needs` has, which the tests pass to
+/// crumbkit-test's codes, recovery and twin checks beside [`CODES`].
+#[doc(hidden)]
+pub const NEEDS_CODES: &[Code<'static>] = needs::NeedsFailure::CODES;
 
 /// Every failure code of the `mxv proxy` commands and of the warnings that
 /// the lifecycle verbs print, which the tests pass to crumbkit-test's
@@ -157,6 +165,11 @@ where
         Verb::List(args) => crumbkit::finish(output, verbs::LIST, verbs::list(environment, &args)),
         Verb::Show(args) => crumbkit::finish(output, verbs::SHOW, verbs::show(environment, &args)),
         Verb::Cd(args) => crumbkit::finish(output, verbs::CD, verbs::cd(environment, &args)),
+        Verb::Needs(args) => crumbkit::finish(
+            output,
+            needs::NEEDS,
+            Ok::<_, crumbkit::Error>(needs::needs(environment, &args)),
+        ),
         Verb::Preflight(args) => {
             let result = preflight::preflight(environment, &args, output.no_input());
             crumbkit::finish(output, preflight::PREFLIGHT, result)

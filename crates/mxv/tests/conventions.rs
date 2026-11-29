@@ -42,8 +42,8 @@
 
 use clap::CommandFactory as _;
 use crumbkit_test::{
-    Allow, Examples, Failing, PathBudgets, Recoveries, Rule, RuntimeFailing, Suite, Twin, Twins,
-    Unprovoked,
+    Allow, Budget, Examples, Failing, PathBudgets, Recoveries, Rule, RuntimeFailing, Suite, Twin,
+    Twins, Unprovoked,
 };
 #[path = "support/fixture.rs"]
 mod fixture;
@@ -143,6 +143,11 @@ const ALLOW: &[Allow] = &[
         Rule::Examples,
         "add",
         "The example adds a checkout to a workspace of clones, and the fixture's only workspace holds a git worktree under /home/agent, which a test cannot create; tests/workspaces.rs runs the verb.",
+    ),
+    Allow::new(
+        Rule::Examples,
+        "needs",
+        "The example reads checkouts whose origins are hosted URLs, and the fixture's repositories have origins that are paths on this machine, which have no origin key; tests/needs.rs runs the verb.",
     ),
     Allow::new(
         Rule::Examples,
@@ -256,8 +261,12 @@ const CORRUPT_RECORD: Failing<'static> =
     Failing::new(RECORD_CORRUPT, &["show", "reading-list"]).xdg("tests/fixtures/xdg-corrupt");
 
 /// The budgets of the paths through the help, which are crumbkit's
-/// defaults.
-const PATH_BUDGETS: PathBudgets<'_> = PathBudgets::new("tests/golden/examples");
+/// defaults, except for `skills print`, whose output is the whole skill.
+const PATH_BUDGETS: PathBudgets<'_> = PathBudgets::new("tests/golden/examples").nodes(&[Budget::new(
+    "skills print",
+    8_100,
+    "The output is the whole skill, 6,340 bytes, so the root's list of verbs leaves the path less than 1,700 bytes of help.",
+)]);
 /// Returns the settings that run the built binary in a fresh copy of the
 /// repositories at `path`, with the XDG state of `tests/fixtures/xdg`.
 fn examples(path: &str) -> Examples<'_> {

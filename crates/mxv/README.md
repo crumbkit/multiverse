@@ -551,6 +551,38 @@ manifest's under the workspace, and each checkout's under its folder.
 A provided variable's bind can name a need with `need`, as
 [Provided variables](#provided-variables) describes.
 
+`mxv needs --repo <DIR>` prints, for each checkout that a `--repo` names,
+or for the current one, its origin key, its needs and what it provides,
+and reads no workspace record. The origin key is the host and path of the
+checkout's `origin` remote, such as `github.com/acme/harness`, with no
+scheme, user name, password or `.git`; a checkout whose origin is a path on
+this machine has none, and fails with `mxv::needs::no_origin`. Each need
+lists the provided variables of the checkout's starmap files whose bind
+names it, each with its process, its file and whether local mode requires
+it. The provides list each port, route and unit of the manifest and each
+socket of a `[provides.*]` table, which are what another checkout's need
+can name with `from`. Each refused table is a warning with its code, file
+and line. With `--json` the result is the document `mxv/needs/v1`:
+
+```json
+{"schema": "mxv/needs/v1",
+ "data": [{"dir": "/w/harness", "origin": "github.com/acme/harness",
+   "needs": [{"name": "dispatcher-http", "repo": "github.com/acme/dispatcher",
+     "from": "http", "file": "mxv.toml", "line": 9,
+     "variables": [{"name": "DISPATCHER_URL", "unit": "runner",
+       "file": "starmap.toml", "required": true}]}],
+   "provides": [{"name": "http", "kind": "port", "unit": "runner"},
+     {"name": "runner", "kind": "unit", "unit": "runner"}],
+   "warnings": []}],
+ "failures": []}
+```
+
+A directory that is missing or outside any git checkout fails with
+`mxv::needs::not_a_checkout`, and an invalid manifest or starmap file
+fails with the manifest's own code; the other directories still print.
+The command reads no value of any variable, so no secret, secret
+reference or password of an origin reaches its output.
+
 ### Tasks
 
 `mxv run <name> [args]` runs a task of the workspace and exits with the

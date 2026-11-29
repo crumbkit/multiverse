@@ -229,3 +229,16 @@ fn a_value_that_is_neither_a_url_nor_a_short_form_names_no_origin() {
         assert!(RepoOrigin::parse(text).is_none(), "{text}");
     }
 }
+
+#[test]
+fn an_origin_key_names_the_host_and_path_without_a_user_a_password_or_git() {
+    for url in [
+        "https://someone:hunter2@github.com/acme/dispatcher.git",
+        "git@github.com:acme/dispatcher.git",
+        "ssh://git@github.com:22/acme/dispatcher",
+        "github.com/acme/dispatcher",
+    ] {
+        let origin = RepoOrigin::parse(url).unwrap();
+        assert_eq!(origin.origin_key(), "github.com/acme/dispatcher", "{url}");
+    }
+}

@@ -367,3 +367,169 @@ fn a_top_level_needs_that_is_not_a_table_is_refused_as_a_need_and_names_its_tabl
         refusal.message
     );
 }
+
+/// Writes `files`, each a path below `dir` and its text, as a person
+/// editing a checkout by hand would.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test writes the files of a checkout that a person would write by hand"
+)]
+fn write_files(dir: &std::path::Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// Returns the manifest of the checkout at `dir`, which holds `files`.
+fn checkout(dir: &std::path::Path, files: &[(&str, &str)]) -> crate::Manifest {
+    write_files(dir, files);
+    crate::Manifest::read(dir).unwrap().unwrap()
+}
+
+/// A harness manifest whose process `runner` reads its default starmap
+/// file and whose process `jobs` names its own.
+const BINDING_HARNESS: &str = r#"version = 1
+ports = ["http"]
+
+[processes.runner]
+argv = ["true"]
+ports = { HARNESS_PORT = "http" }
+listen = "http"
+
+[processes.jobs]
+argv = ["true"]
+starmap = "jobs/starmap.toml"
+
+[needs.dispatcher-http]
+repo = "github.com/acme/dispatcher"
+from = "http"
+"#;
+
+/// A starmap file whose provided variables bind the need
+/// `dispatcher-http`, one required and one optional, beside a variable
+/// that binds a unit, a secret and a variable of another provider.
+const BINDING_SPEC: &str = r#"[variables.DISPATCHER_URL]
+purpose = "The dispatcher's URL."
+type = "string"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", need = "dispatcher-http" }
+
+[variables.DISPATCHER_PORT]
+purpose = "The dispatcher's port."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/port", need = "dispatcher-http" }
+
+[variables.HARNESS_PORT]
+purpose = "The harness's own port."
+type = "string"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/port", process = "runner" }
+
+[variables.API_TOKEN]
+purpose = "The token the harness sends."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+"#;
+
+#[test]
+fn the_variables_whose_bind_names_a_need_come_with_their_unit_file_and_whether_local_mode_requires_them()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            ("mxv.toml", BINDING_HARNESS),
+            ("starmap.toml", BINDING_SPEC),
+            ("jobs/starmap.toml", BINDING_SPEC),
+        ],
+    );
+    let found = crate::needs::need_variables(&manifest, dir.path()).unwrap();
+    let rows: Vec<(String, String, String, PathBuf, bool)> = found
+        .iter()
+        .map(|bound| {
+            (
+                bound.need.clone(),
+                bound.variable.clone(),
+                bound.unit.clone(),
+                bound.file.clone(),
+                bound.required,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_PORT".to_owned(),
+                "jobs".to_owned(),
+                PathBuf::from("jobs/starmap.toml"),
+                false
+            ),
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_URL".to_owned(),
+                "jobs".to_owned(),
+                PathBuf::from("jobs/starmap.toml"),
+                true
+            ),
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_PORT".to_owned(),
+                "runner".to_owned(),
+                PathBuf::from("starmap.toml"),
+                false
+            ),
+            (
+                "dispatcher-http".to_owned(),
+                "DISPATCHER_URL".to_owned(),
+                "runner".to_owned(),
+                PathBuf::from("starmap.toml"),
+                true
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_process_without_a_starmap_file_binds_no_need() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[("mxv.toml", "[processes.web]\nargv = [\"true\"]\n")],
+    );
+    assert!(
+        crate::needs::need_variables(&manifest, dir.path())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[
+            ("mxv.toml", "[processes.web]\nargv = [\"true\"]\n"),
+            ("starmap.toml", "[variables.X]\nsource = 7\n"),
+        ],
+    );
+    let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
+    assert!(
+        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file } if file.ends_with("starmap.toml")),
+        "{failure:?}"
+    );
+    assert_eq!(failure.unit.as_deref(), Some("web"));
+}

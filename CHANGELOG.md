@@ -7,6 +7,19 @@ workspace may need to act on.
 
 ### Added
 
+- `mxv needs --repo <DIR>...` prints, for each checkout, or for the
+  current one, its origin key, each `[needs.<name>]` table of its
+  `mxv.toml` with the provided starmap variables whose bind names the
+  need, each port, route, unit and socket that a need's `from` can name in
+  it, and each table that the parser refused as a warning with its code,
+  file and line. `--json` prints the document `mxv/needs/v1`. A directory
+  that is missing or outside any git checkout fails with
+  `mxv::needs::not_a_checkout`, and a checkout whose `origin` is missing or
+  is a path on this machine fails with `mxv::needs::no_origin`; the other
+  directories still print. The command reads no workspace record and no
+  value of any variable. `multiverse::needs::need_variables` returns the
+  variables whose bind names a need, and `RepoOrigin::origin_key` returns
+  an origin's key.
 - A workspace manifest can mark a provider as deployed with a
   `[deployed.<folder>]` table, keyed by the checkout folder that binds
   name. Its `url` is the URL that every `multiverse/url` bind to that

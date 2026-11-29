@@ -32,6 +32,9 @@
 //! process and reads no file. A refused table leaves the other tables of
 //! the file, and the manifest reports each refusal as a warning.
 //!
+//! [`need_variables`] reads the provided variables of a manifest's
+//! starmap files whose bind names a need.
+//!
 //! [`Plan`] is the dependency plan of one start, and [`check`] runs its
 //! checks.
 
@@ -43,11 +46,13 @@ use toml::de::{DeTable, DeValue};
 
 use crate::mirror::RepoOrigin;
 
+mod binds;
 mod check;
 mod plan;
 #[cfg(test)]
 mod tests;
 
+pub use binds::{NeedVariable, need_variables};
 pub use check::{Check, CheckFailure, CheckFailures, check};
 pub use plan::{Known, Met, Plan, ProvidedVariable, SecretKind, SecretVariable, UnitPlan};
 
