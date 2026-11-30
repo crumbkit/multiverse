@@ -42,7 +42,7 @@ pub struct NeedVariable {
 ///
 /// # Errors
 ///
-/// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] for the
+/// Returns [`Unrunnable`] of [`crate::UnrunnableKind::StarmapInvalid`] for the
 /// first starmap file that cannot be read or does not parse, or that is a
 /// default `<cwd>/starmap.toml` that is a symbolic link, is not a regular
 /// file or reaches outside the checkout. A file that does not parse is
