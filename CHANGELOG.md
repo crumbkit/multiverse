@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.11.0] - 2026-11-30
+
 ### Added
 
 - A `[service.<name>]` of `kind = "postgres"` is one database of a
