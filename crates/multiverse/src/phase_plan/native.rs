@@ -9,10 +9,12 @@
 //! receive, in the checkout's directory, so a version manager such as mise
 //! picks the checkout's version. A server that is missing or older than its
 //! floor makes the plan unrunnable with its code. The plan names the
-//! server's absolute path in the app's command and its version in a
-//! variable, so a server that moves or changes version restarts the app at
-//! the next `up`.
+//! server's absolute path in the app's command and its version in the
+//! inputs of the app's process, which phase compares with the running
+//! process's, so a server that moves or changes version restarts the app
+//! at the next `up`, also when `brew upgrade` keeps its path.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use phase::{AppPlan, Probe, ProbeCheck, ProcessPlan, RunnerKind, Source, StopSignal};
@@ -27,7 +29,7 @@ use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostSe
 use crate::manifest::Manifest;
 use crate::redacted::Redacted;
 use crate::service::native::postgres::{
-    self, ClusterError, PASSWORD_VARIABLE, POSTGRES_APP, READY_LINE, SUPERUSER, VERSION_VARIABLE,
+    self, ClusterError, PASSWORD_VARIABLE, POSTGRES_APP, READY_LINE, SUPERUSER,
 };
 use crate::service::native::{redis, smtp};
 use crate::service::{Backend, HOST, REDIS_APP, SMTP_APP, ServiceKind};
@@ -38,6 +40,13 @@ mod tests;
 /// The word that follows the own command on the command line of
 /// [`POSTGRES_APP`].
 const POSTGRES_WORD: &str = "postgres";
+
+/// The input of a server's app that holds the server's version.
+const VERSION_INPUT: &str = "version";
+
+/// The input of [`REDIS_APP`] that holds the redis services in index
+/// order.
+const SERVICES_INPUT: &str = "services";
 
 /// A server that the plan looked up on PATH, or why it was refused.
 type Lookup = Option<Result<FoundBinary, BinaryRefusal>>;
@@ -145,7 +154,8 @@ fn binary(
 /// with the server's path, the service data's directory, the port and the
 /// server's major version. It is ready once PostgreSQL writes that it
 /// accepts connections, and stops with SIGINT, PostgreSQL's fast shutdown.
-/// It receives the superuser's password and the server's version.
+/// It receives the superuser's password, and its process's inputs hold the
+/// server's version.
 ///
 /// # Errors
 ///
@@ -189,13 +199,12 @@ pub(super) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
         Source::checkout(inputs.checkout.to_path_buf(), None),
     );
     plan.ports = app_ports(inputs, POSTGRES_APP, [ledger])?;
-    let mut vars = vec![(
-        VERSION_VARIABLE.to_owned(),
-        Redacted::new(version.to_string()),
-    )];
-    if let Some(secret) = &inputs.native.secret {
-        vars.push((PASSWORD_VARIABLE.to_owned(), secret.password(SUPERUSER)));
-    }
+    let vars: Vec<(String, Redacted)> = inputs
+        .native
+        .secret
+        .iter()
+        .map(|secret| (PASSWORD_VARIABLE.to_owned(), secret.password(SUPERUSER)))
+        .collect();
     let mut main = ProcessPlan::new(main_process()?, run);
     main.port = Some(port_name(POSTGRES_APP, ledger)?);
     main.ready = Some(Probe::new(ProbeCheck::log(READY_LINE.to_owned())));
@@ -203,8 +212,14 @@ pub(super) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     main.stop.signal = StopSignal::Int;
     main.stop.grace = inputs.grace;
     main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
+    main.inputs = version_input(&version);
     plan.processes = vec![main];
     Ok((plan, vars))
+}
+
+/// Returns the inputs of a server's process that hold its `version`.
+fn version_input(version: &BinaryVersion) -> BTreeMap<String, String> {
+    BTreeMap::from([(VERSION_INPUT.to_owned(), version.to_string())])
 }
 
 /// Returns the absolute path of the `psql` beside the plan's `postgres`, or
@@ -224,13 +239,14 @@ pub(super) fn psql(inputs: &Inputs<'_>) -> PathBuf {
 /// Returns a host app of `backend` that runs `run` in the checkout, with
 /// the workspace's host port of each of `ledgers`, the first of which is
 /// the port of its main process, which `ready` checks and SIGTERM stops.
+/// Its process receives no variable, and `values` are its inputs.
 fn server_app(
     inputs: &Inputs<'_>,
     backend: Backend,
     run: Vec<String>,
     ledgers: &[&str],
     ready: ProbeCheck,
-    vars: Vec<(String, Redacted)>,
+    values: BTreeMap<String, String>,
 ) -> Result<Planned, Unrunnable> {
     let app = backend.app();
     let mut plan = AppPlan::new(
@@ -248,17 +264,21 @@ fn server_app(
     main.ready_timeout = BACKEND_READY_TIMEOUT;
     main.stop.signal = StopSignal::Term;
     main.stop.grace = inputs.grace;
-    main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
+    main.inputs = values;
     plan.processes = vec![main];
-    Ok((plan, vars))
+    Ok((plan, Vec::new()))
 }
 
 /// Returns the host app [`REDIS_APP`], which runs the host's Redis or
 /// Valkey on 127.0.0.1 and its port, with no snapshot and no append-only
-/// file, and with one database index for each redis service. It is ready
-/// once the server writes that it accepts connections, and stops with
-/// SIGTERM. It receives the server's version and the services in index
-/// order, so a new version or a change of the services restarts it.
+/// file, and with one database index for each redis service. Its working
+/// directory for a snapshot that a client asks for with `SAVE` is the
+/// `redis` directory of the workspace's service data, never the checkout.
+/// It is ready once the server writes that it accepts connections, and
+/// stops with SIGTERM. Its process's inputs hold the server's version and
+/// the services in index order, so a new version, or a service added,
+/// removed or renamed, restarts it, which empties every index before any
+/// index moves under data that another service wrote.
 ///
 /// # Errors
 ///
@@ -269,6 +289,12 @@ pub(super) fn redis_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     let ledger = ServiceKind::Redis.port();
     let port = inputs.ports.get(ledger).copied().unwrap_or_default();
     let names = redis::names(&inputs.manifest.services);
+    let dir = inputs
+        .native
+        .data
+        .as_ref()
+        .map_or_else(|| PathBuf::from("/services/redis"), ServiceData::redis);
+    let dir = dir.display().to_string();
     let run = [
         program.display().to_string().as_str(),
         "--bind",
@@ -279,30 +305,25 @@ pub(super) fn redis_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
         "",
         "--appendonly",
         "no",
+        "--dir",
+        &dir,
         "--databases",
         &names.len().max(1).to_string(),
     ]
     .map(str::to_owned)
     .to_vec();
-    let vars = vec![
-        (
-            redis::VERSION_VARIABLE.to_owned(),
-            Redacted::new(version.to_string()),
-        ),
-        (
-            redis::SERVICES_VARIABLE.to_owned(),
-            Redacted::new(names.join(" ")),
-        ),
-    ];
+    let mut values = version_input(&version);
+    values.insert(SERVICES_INPUT.to_owned(), names.join(" "));
     let ready = ProbeCheck::log(redis::READY_LINE.to_owned());
-    server_app(inputs, Backend::Redis, run, &[ledger], ready, vars)
+    server_app(inputs, Backend::Redis, run, &[ledger], ready, values)
 }
 
 /// Returns the host app [`SMTP_APP`], which runs the host's Mailpit with
 /// SMTP on 127.0.0.1 and the port `mxv-smtp`, and the inbox's web
 /// interface and API on 127.0.0.1 and the port `mxv-smtp-http`. It is
 /// ready once `/readyz` answers on the inbox's port, and stops with
-/// SIGTERM. It receives the server's version, so a new version restarts it.
+/// SIGTERM. Its process's inputs hold the server's version, so a new
+/// version restarts it.
 ///
 /// # Errors
 ///
@@ -324,10 +345,7 @@ pub(super) fn smtp_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
         address(http),
     ];
     run.extend(smtp::SETTINGS.iter().map(|setting| (*setting).to_owned()));
-    let vars = vec![(
-        smtp::VERSION_VARIABLE.to_owned(),
-        Redacted::new(version.to_string()),
-    )];
     let ready = ProbeCheck::http(smtp::READY_PATH.to_owned());
-    server_app(inputs, Backend::Smtp, run, &[http, smtp], ready, vars)
+    let values = version_input(&version);
+    server_app(inputs, Backend::Smtp, run, &[http, smtp], ready, values)
 }

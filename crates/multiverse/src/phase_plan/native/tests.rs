@@ -188,6 +188,21 @@ fn resolved(built: &Built, name: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Returns the plan of the main process of the app `name` in `built`,
+/// which phase compares with the running process's to decide whether `up`
+/// restarts it.
+fn main_of<'a>(built: &'a Built, name: &str) -> &'a phase::ProcessPlan {
+    &built.plan.app(&app(name)).unwrap().processes[0]
+}
+
+/// Returns the input `key` of the main process of the app `name`.
+fn input<'a>(built: &'a Built, name: &str, key: &str) -> &'a str {
+    main_of(built, name)
+        .inputs
+        .get(key)
+        .unwrap_or_else(|| panic!("{name} has no input {key}"))
+}
+
 fn refusal(built: Result<Built, Unrunnable>) -> Unrunnable {
     match built {
         Ok(_) => panic!("the plan was built"),
@@ -234,9 +249,32 @@ fn a_postgres_on_path_is_recorded_with_its_absolute_path_and_version() {
             "18"
         ]
     );
+    assert_eq!(input(&built, "mxv-postgres", "version"), "18.6");
+}
+
+#[test]
+fn a_new_postgres_minor_version_at_the_same_path_changes_the_plan_part_of_mxv_postgres() {
+    let host = Host::new();
+    host.postgres("18.6");
+    let before = plan(host.native()).unwrap();
+    host.postgres("18.7");
+    let after = plan(host.native()).unwrap();
+    assert_ne!(
+        main_of(&before, "mxv-postgres"),
+        main_of(&after, "mxv-postgres")
+    );
+    assert_eq!(input(&after, "mxv-postgres", "version"), "18.7");
+}
+
+#[test]
+fn the_same_postgres_version_plans_mxv_postgres_the_same() {
+    let host = Host::new();
+    host.postgres("18.6");
+    let before = plan(host.native()).unwrap();
+    let after = plan(host.native()).unwrap();
     assert_eq!(
-        resolved(&built, "mxv-postgres")["MXV_POSTGRES_VERSION"],
-        "18.6"
+        before.plan.app(&app("mxv-postgres")),
+        after.plan.app(&app("mxv-postgres"))
     );
 }
 
@@ -415,6 +453,7 @@ fn a_redis_server_on_path_serves_127_0_0_1_without_persistence_and_one_database_
     let built = plan_of(CACHE_AND_MAIL, host.native_of(CACHE_AND_MAIL)).unwrap();
     let redis = built.plan.app(&app("mxv-redis")).unwrap();
     let program = host.path("bin/redis-server").display().to_string();
+    let dir = host.path("data/redis").display().to_string();
     let main = &redis.processes[0];
     assert_eq!(
         main.run,
@@ -428,6 +467,8 @@ fn a_redis_server_on_path_serves_127_0_0_1_without_persistence_and_one_database_
             "",
             "--appendonly",
             "no",
+            "--dir",
+            dir.as_str(),
             "--databases",
             "2"
         ]
@@ -437,9 +478,8 @@ fn a_redis_server_on_path_serves_127_0_0_1_without_persistence_and_one_database_
         &main.ready.as_ref().unwrap().check,
         ProbeCheck::Log { pattern, .. } if pattern == "Ready to accept connections"
     ));
-    let vars = resolved(&built, "mxv-redis");
-    assert_eq!(vars["MXV_REDIS_VERSION"], "8.10.3");
-    assert_eq!(vars["MXV_REDIS_SERVICES"], "cache sessions");
+    assert_eq!(input(&built, "mxv-redis", "version"), "8.10.3");
+    assert_eq!(input(&built, "mxv-redis", "services"), "cache sessions");
     let web = resolved(&built, "web");
     assert_eq!(web["CACHE_URL"], "redis://127.0.0.1:41003/0");
     assert_eq!(web["SESSIONS_URL"], "redis://127.0.0.1:41003/1");
@@ -450,18 +490,76 @@ fn a_redis_server_on_path_serves_127_0_0_1_without_persistence_and_one_database_
     );
 }
 
+/// Returns a manifest with the redis services `first` and `cache` and the
+/// process `web`, which needs only `cache`.
+fn cache_after(first: &str) -> String {
+    format!(
+        "[service.{first}]\nkind = \"redis\"\n\n{CACHE}\n[processes.web]\nargv = [\"web\"]\nneeds = [\"cache\"]\n"
+    )
+}
+
 #[test]
-fn a_new_redis_service_changes_the_value_that_restarts_mxv_redis() {
+fn renaming_a_redis_service_changes_the_plan_parts_of_mxv_redis_and_of_the_process_whose_index_moved()
+ {
     let host = Host::new();
     host.redis("8.10.3");
-    let one = plan_of(CACHE, host.native_of(CACHE)).unwrap();
-    let two_services = format!("{CACHE}\n[service.jobs]\nkind = \"redis\"\n");
-    let two = plan_of(&two_services, host.native_of(&two_services)).unwrap();
-    assert_eq!(resolved(&one, "mxv-redis")["MXV_REDIS_SERVICES"], "cache");
+    let before_text = cache_after("zzz");
+    let before = plan_of(&before_text, host.native_of(&before_text)).unwrap();
+    let after_text = cache_after("aaa");
+    let after = plan_of(&after_text, host.native_of(&after_text)).unwrap();
+    // The count of services, and so the command, stays the same.
     assert_eq!(
-        resolved(&two, "mxv-redis")["MXV_REDIS_SERVICES"],
-        "cache jobs"
+        main_of(&before, "mxv-redis").run,
+        main_of(&after, "mxv-redis").run
     );
+    assert_ne!(main_of(&before, "mxv-redis"), main_of(&after, "mxv-redis"));
+    assert_eq!(input(&after, "mxv-redis", "services"), "aaa cache");
+    assert_eq!(input(&before, "web", "redis-index:cache"), "0");
+    assert_eq!(input(&after, "web", "redis-index:cache"), "1");
+    assert_eq!(
+        resolved(&after, "web")["CACHE_URL"],
+        "redis://127.0.0.1:41003/1"
+    );
+}
+
+#[test]
+fn the_same_redis_services_and_version_plan_mxv_redis_and_its_processes_the_same() {
+    let host = Host::new();
+    host.redis("8.10.3");
+    let text = cache_after("zzz");
+    let before = plan_of(&text, host.native_of(&text)).unwrap();
+    let after = plan_of(&text, host.native_of(&text)).unwrap();
+    for name in ["mxv-redis", "web"] {
+        assert_eq!(
+            before.plan.app(&app(name)),
+            after.plan.app(&app(name)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_process_that_needs_no_redis_service_has_no_redis_input() {
+    let host = Host::new();
+    host.redis("8.10.3");
+    let text = format!("{CACHE}\n[processes.web]\nargv = [\"web\"]\n");
+    let built = plan_of(&text, host.native_of(&text)).unwrap();
+    assert!(main_of(&built, "web").inputs.is_empty());
+}
+
+#[test]
+fn a_new_redis_version_at_the_same_path_changes_the_plan_part_of_mxv_redis() {
+    let host = Host::new();
+    host.redis("8.10.3");
+    let before = plan_of(CACHE, host.native_of(CACHE)).unwrap();
+    host.redis("8.10.4");
+    let after = plan_of(CACHE, host.native_of(CACHE)).unwrap();
+    assert_eq!(
+        main_of(&before, "mxv-redis").run,
+        main_of(&after, "mxv-redis").run
+    );
+    assert_ne!(main_of(&before, "mxv-redis"), main_of(&after, "mxv-redis"));
+    assert_eq!(input(&after, "mxv-redis", "version"), "8.10.4");
 }
 
 #[test]
@@ -567,10 +665,23 @@ fn mailpit_1_27_6_serves_smtp_and_its_inbox_on_127_0_0_1_and_is_ready_at_readyz(
         ProbeCheck::Http { path, .. } if path == "/readyz"
     ));
     assert_eq!(main.stop.signal, StopSignal::Term);
+    assert_eq!(input(&built, "mxv-smtp", "version"), "1.27.6");
+}
+
+#[test]
+fn a_new_mailpit_version_at_the_same_path_changes_the_plan_part_of_mxv_smtp() {
+    let host = Host::new();
+    host.mailpit("1.27.6");
+    let before = plan_of(MAIL, host.native_of(MAIL)).unwrap();
+    host.mailpit("1.27.7");
+    let after = plan_of(MAIL, host.native_of(MAIL)).unwrap();
     assert_eq!(
-        resolved(&built, "mxv-smtp")["MXV_MAILPIT_VERSION"],
-        "1.27.6"
+        main_of(&before, "mxv-smtp").run,
+        main_of(&after, "mxv-smtp").run
     );
+    assert_ne!(main_of(&before, "mxv-smtp"), main_of(&after, "mxv-smtp"));
+    let same = plan_of(MAIL, host.native_of(MAIL)).unwrap();
+    assert_eq!(main_of(&after, "mxv-smtp"), main_of(&same, "mxv-smtp"));
 }
 
 #[test]
@@ -591,5 +702,5 @@ fn a_plan_without_a_host_lookup_stands_in_each_server_at_its_floor() {
         built.plan.app(&app("mxv-smtp")).unwrap().processes[0].run[0],
         "/mailpit"
     );
-    assert_eq!(resolved(&built, "mxv-redis")["MXV_REDIS_VERSION"], "7.2");
+    assert_eq!(input(&built, "mxv-redis", "version"), "7.2");
 }

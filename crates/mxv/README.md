@@ -1708,9 +1708,12 @@ next `up`.
 The redis services of a workspace take the database indexes 0, 1, 2 and
 so on in the order of their names, and Redis runs with as many databases
 as there are services. A redis service's `{url}` is
-`redis://127.0.0.1:<port>/<index>`. Adding or removing a redis service
-restarts `mxv-redis`, which empties every index, so no index moves under
-data that another service wrote.
+`redis://127.0.0.1:<port>/<index>`. Adding, removing or renaming a redis
+service restarts `mxv-redis`, which empties every index, and each process
+whose service's index moved, which then receives its new URL, so no index
+moves under data that another service wrote. Redis runs in a directory of
+the workspace's service data that it cannot write, so a client's `SAVE`
+fails and no snapshot reaches the checkout.
 
 An smtp service's `{url}` is `smtp://127.0.0.1:<port>`, and its
 `{inbox_url}` is `http://127.0.0.1:<port>`, where a person reads the mail

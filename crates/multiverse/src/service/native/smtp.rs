@@ -18,10 +18,6 @@ pub const SMTP_APP: &str = "mxv-smtp";
 /// readiness check of [`SMTP_APP`] requests.
 pub(crate) const READY_PATH: &str = "/readyz";
 
-/// The variable that names the server's version in the plan of
-/// [`SMTP_APP`], so a new version of the host's Mailpit restarts it.
-pub(crate) const VERSION_VARIABLE: &str = "MXV_MAILPIT_VERSION";
-
 /// The flags that every start of Mailpit passes after its two addresses:
 /// accept any SMTP login, also without TLS, and never ask GitHub for a
 /// newer release.

@@ -32,8 +32,11 @@ workspace may need to act on.
   host app `mxv-redis`, on 127.0.0.1 with no snapshot and no append-only
   file. The redis services take the indexes 0, 1, 2 and so on in the
   order of their names, and the service's `env` takes `{url}`,
-  `redis://127.0.0.1:<port>/<index>`. Adding or removing a redis service
-  restarts `mxv-redis`, which empties every index.
+  `redis://127.0.0.1:<port>/<index>`. Adding, removing or renaming a
+  redis service restarts `mxv-redis`, which empties every index, and each
+  process whose index moved, which receives its new URL. Redis runs in a
+  directory of the workspace's service data that it cannot write, so a
+  client's `SAVE` fails and nothing is written to the checkout.
 - A `[service.<name>]` of `kind = "smtp"` sends mail to one Mailpit inbox
   of the workspace, which mxv runs from the `mailpit` on PATH, version
   1.27.6 or later, as the host app `mxv-smtp`. Mailpit receives SMTP on
@@ -44,6 +47,14 @@ workspace may need to act on.
   lists both for each smtp service. `up` refuses before anything starts
   with `mxv::service::binary_missing` when PATH holds no Redis, Valkey or
   Mailpit, and `mxv::service::binary_too_old` below its floor.
+- A new version of the host's PostgreSQL, Redis, Valkey or Mailpit
+  restarts its app at the next `up`, also when the upgrade keeps the
+  program's path, as `brew upgrade` does.
+- mxv-phase: a `ProcessPlan` has `inputs`, a map of names to values that
+  are not secret and that a run of the process depends on. A new value
+  changes the process's part of the plan, so `up` restarts the running
+  process. phase passes them to no process. A process without inputs
+  writes no `inputs` in its JSON, and its plan hash is unchanged.
 
 ### Changed
 
@@ -55,6 +66,11 @@ workspace may need to act on.
 - The public `ServiceValue::render_with` and `Service::rendered_env` take
   a `ServiceUrls` with the values of `{url}` and `{inbox_url}` in place
   of the value of `{url}` alone.
+- The public `ServiceKind` gains `Postgres`, `Redis` and `Smtp`, and
+  `Placeholder` gains `Url` and `InboxUrl`. Both enums and the new
+  `ServiceUrls` struct are `#[non_exhaustive]`, so a `match` on either
+  enum outside the crate needs a wildcard arm, and `ServiceUrls` is built
+  with `ServiceUrls::default()` and its fields.
 
 ## [0.10.0] - 2026-11-30
 

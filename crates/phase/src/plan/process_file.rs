@@ -53,6 +53,9 @@ pub(super) struct ProcessFile {
     /// The names of the variables that may be absent.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     optional_env: BTreeSet<String>,
+    /// The values the process depends on.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    inputs: BTreeMap<String, String>,
     /// The listen port.
     #[serde(default)]
     port: Option<PortName>,
@@ -117,6 +120,7 @@ impl TryFrom<ProcessFile> for ProcessPlan {
             cwd: file.cwd,
             env: file.env,
             optional_env: file.optional_env,
+            inputs: file.inputs,
             port: file.port,
             publish: file.publish,
             volumes: file.volumes,
@@ -145,6 +149,7 @@ impl From<ProcessPlan> for ProcessFile {
             cwd: process.cwd,
             env: process.env,
             optional_env: process.optional_env,
+            inputs: process.inputs,
             port: process.port,
             publish: process.publish,
             volumes: process.volumes,

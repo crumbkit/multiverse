@@ -289,9 +289,10 @@ impl AppPlan {
 
     /// Returns the 32-byte digest of what a run of this app's process
     /// `process` depends on in the plan: the app's runner, source, ports,
-    /// permissions and override names, and the process's own plan. The
-    /// other processes and apps of the plan leave it unchanged, and so do
-    /// environment values, which the plan does not hold. A oneshot that
+    /// permissions and override names, and the process's own plan, which
+    /// includes its inputs. The other processes and apps of the plan leave
+    /// it unchanged, and so do environment values, which the plan does not
+    /// hold. A oneshot that
     /// declares `once` runs again when its digest changes.
     pub(crate) fn process_digest(&self, process: &ProcessPlan) -> [u8; 32] {
         /// The parts of the plan that the digest covers.
@@ -411,6 +412,15 @@ pub struct ProcessPlan {
     /// way. Each name is also in `env`, and the plan holds no value. In
     /// JSON it is `"optional_env"`, left out when it is empty.
     pub optional_env: BTreeSet<String>,
+    /// Values that a run of the process depends on and that neither its
+    /// command nor its other fields hold, such as the version of the server
+    /// it runs or the database index that a variable of it names, by a name
+    /// of the caller's choosing. phase passes them to no process. They are
+    /// part of the process's part of the plan, so a new value restarts a
+    /// running process at the next `up`. They are not secret: the plan
+    /// holds them as they are. In JSON it is `"inputs"`, left out when it
+    /// is empty.
+    pub inputs: BTreeMap<String, String>,
     /// The app port the process listens on, or `None`.
     pub port: Option<PortName>,
     /// For a container process, the port inside the container that each of
@@ -506,6 +516,7 @@ impl ProcessPlan {
             cwd: None,
             env: BTreeSet::new(),
             optional_env: BTreeSet::new(),
+            inputs: BTreeMap::new(),
             port: None,
             publish: BTreeMap::new(),
             volumes: BTreeMap::new(),

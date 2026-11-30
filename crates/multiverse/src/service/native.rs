@@ -62,6 +62,7 @@ impl Login {
 
 /// What the native placeholders of one service's `env` render as.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Urls {
     /// What `{url}` renders as, or `None` for a kind without a URL, which
     /// renders it as `<url>`.

@@ -115,6 +115,20 @@ pub(super) fn service_connects(manifest: &Manifest, process: &Process) -> Vec<St
         .collect()
 }
 
+/// Returns the inputs of `process` that come from the services it needs:
+/// the database index of each redis service, so that `up` restarts the
+/// process with its new URL when a service added, removed or renamed
+/// before it moves its index.
+pub(super) fn service_inputs(
+    manifest: &Manifest,
+    process: &Process,
+) -> std::collections::BTreeMap<String, String> {
+    crate::service::native::redis::index_inputs(
+        &manifest.services,
+        manifest.needed(process).map(|(name, _)| name.as_str()),
+    )
+}
+
 /// Returns the command that starts one of mxv's own apps, `word` and then
 /// `arguments` after the own command.
 pub(super) fn own_command(

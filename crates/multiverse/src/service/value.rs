@@ -7,6 +7,7 @@ use crate::braces::{self, BadBrace, Piece};
 
 /// A placeholder of a service's `env` value.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Placeholder {
     /// `{endpoint}`, the backend's `http://127.0.0.1:<port>`.
     Endpoint,

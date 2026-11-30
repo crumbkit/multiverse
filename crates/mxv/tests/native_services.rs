@@ -659,3 +659,208 @@ fn a_message_a_process_sends_appears_in_the_inbox_api() {
     assert_eq!(mail["{url}"], smtp);
     assert_eq!(mail["{inbox_url}"], inbox);
 }
+
+/// Returns a manifest with the redis services `first` and `cache`, and the
+/// process `web`, which needs only `cache` and saves its environment in
+/// `web.env`.
+fn cache_after(first: &str) -> String {
+    format!(
+        "[service.{first}]\nkind = \"redis\"\nenv = {{ FIRST_URL = \"{{url}}\" }}\n\n[service.cache]\nkind = \"redis\"\nenv = {{ CACHE_URL = \"{{url}}\" }}\n\n{}",
+        saving_process("web", &["cache"])
+    )
+}
+
+#[test]
+fn renaming_a_redis_service_restarts_redis_and_the_process_whose_index_moved() {
+    let Some(redis_dir) = host_directory(
+        "renaming_a_redis_service_restarts_redis",
+        &[&["redis-server"], &["valkey-server"]],
+    ) else {
+        return;
+    };
+    let setup = Setup::new(&redis_dir);
+    let name = "mxvtest-redis-rename";
+    let checkout = setup.checkout(name);
+    setup.workspace(name, &cache_after("zzz"));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, cache) = redis_address(&setup.saved_in(name, "web.env"), "CACHE_URL");
+    assert_eq!(cache, "0");
+    // Redis may write no snapshot, so none lands in the checkout and none
+    // is loaded when Redis starts again.
+    let replies = redis(
+        port,
+        &[&format!("SELECT {cache}"), "SET owner cache", "SAVE"],
+    );
+    assert_eq!(replies[..2], ["+OK", "+OK"]);
+    assert!(replies[2].starts_with("-ERR"), "{replies:?}");
+    assert!(!checkout.join("dump.rdb").exists());
+
+    // An `up` with the same services leaves Redis and `web` running.
+    fs::remove_file(checkout.join("web.env")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!checkout.join("web.env").exists(), "web restarted");
+    assert_eq!(
+        redis(port, &[&format!("SELECT {cache}"), "GET owner"]),
+        ["+OK", "cache"]
+    );
+
+    // `aaa` sorts before `cache`, so `cache` moves from index 0 to 1 while
+    // the count of services stays two.
+    fs::write(checkout.join("mxv.toml"), cache_after("aaa")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (same_port, moved) = redis_address(&setup.saved_in(name, "web.env"), "CACHE_URL");
+    assert_eq!((same_port, moved.as_str()), (port, "1"));
+    // Redis restarted empty, so `aaa`, now at index 0, does not read the
+    // key that `cache` wrote there.
+    assert_eq!(
+        redis(port, &["SELECT 0", "GET owner", "SELECT 1", "GET owner"]),
+        ["+OK", "$-1", "+OK", "$-1"]
+    );
+}
+
+/// Writes into `dir` a fake `program` that prints `version` when its
+/// arguments are `version_args` and runs the shell script `body`
+/// otherwise.
+fn fake_server(dir: &Path, program: &str, version_args: &str, version: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = dir.join(program);
+    fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nif [ \"$*\" = \"{version_args}\" ]; then echo '{version}'; exit 0; fi\n{body}\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The version line of a fake `redis-server`.
+const FAKE_REDIS: &str = "Redis server v=7.2.4 sha=00000000:0 malloc=libc bits=64";
+
+/// The version line of a fake `mailpit`.
+const FAKE_MAILPIT: &str = "mailpit v1.27.6 compiled with go1.24.5 on darwin/arm64";
+
+/// A manifest with the redis service `cache` and no process.
+const ONLY_CACHE: &str = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n";
+
+/// A manifest with the smtp service `mail` and no process.
+const ONLY_MAIL: &str = "[service.mail]\nkind = \"smtp\"\nenv = { SMTP_URL = \"{url}\" }\n";
+
+/// Asserts that `document` is the failure of `up` whose `unit` exited
+/// before it was ready, and that it names the unit's log.
+fn assert_exited_naming_the_log(document: &Value, unit: &str) {
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+    assert_eq!(document["fields"]["process"], unit, "{document}");
+    assert!(
+        document["fields"]["log"]
+            .as_str()
+            .is_some_and(|log| log.ends_with(".log")),
+        "{document}"
+    );
+    assert!(
+        !document.to_string().contains("fake server stops"),
+        "{document}"
+    );
+}
+
+#[test]
+fn mxv_redis_that_exits_before_it_is_ready_fails_up_and_names_its_log() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fake_server(
+        bin.path(),
+        "redis-server",
+        "--version",
+        FAKE_REDIS,
+        "echo 'fake server stops'; exit 3",
+    );
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-redis-exits";
+    setup.workspace(name, ONLY_CACHE);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_exited_naming_the_log(&document, "mxv-redis");
+}
+
+#[test]
+fn mxv_redis_whose_port_is_taken_fails_up_with_port_taken_and_starts_once_it_is_free() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fake_server(
+        bin.path(),
+        "redis-server",
+        "--version",
+        FAKE_REDIS,
+        "echo 'Ready to accept connections'; trap 'exit 0' TERM; sleep 600 & wait",
+    );
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-redis-taken";
+    setup.workspace(name, ONLY_CACHE);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let port = shown_port(&setup, name, "mxv-redis");
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let holder = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::port::taken", "{document}");
+    assert_eq!(document["fields"]["number"], port, "{document}");
+    drop(holder);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+#[test]
+fn mxv_smtp_that_exits_before_it_is_ready_fails_up_and_names_its_log() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fake_server(
+        bin.path(),
+        "mailpit",
+        "version --no-release-check",
+        FAKE_MAILPIT,
+        "echo 'fake server stops'; exit 3",
+    );
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-smtp-exits";
+    setup.workspace(name, ONLY_MAIL);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_exited_naming_the_log(&document, "mxv-smtp");
+}
+
+#[test]
+fn mxv_smtp_whose_inbox_port_is_taken_fails_up_with_port_taken() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fake_server(
+        bin.path(),
+        "mailpit",
+        "version --no-release-check",
+        FAKE_MAILPIT,
+        "echo 'fake server stops'; exit 3",
+    );
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-smtp-taken";
+    setup.workspace(name, ONLY_MAIL);
+    // The first `up` gives the workspace its ports, and the fake fails it.
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+    let port = shown_port(&setup, name, "mxv-smtp-http");
+    let _holder = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::port::taken", "{document}");
+    assert_eq!(document["fields"]["number"], port, "{document}");
+}
+
+/// Returns the host port `port` of the workspace `name`, as `show` prints
+/// it.
+fn shown_port(setup: &Setup, name: &str, port: &str) -> u16 {
+    let (_, shown) = setup.json(&["show", name]);
+    let number = shown["data"][0]["ports"][port]
+        .as_u64()
+        .unwrap_or_else(|| panic!("no port {port} in {shown}"));
+    u16::try_from(number).unwrap()
+}

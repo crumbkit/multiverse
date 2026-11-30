@@ -22,6 +22,7 @@ mod tests;
 /// What a service is: the service that its backend serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum ServiceKind {
     /// DynamoDB, which declares `tables`.
     Dynamodb,
