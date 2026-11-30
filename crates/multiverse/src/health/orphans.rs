@@ -2,9 +2,9 @@
 //! [`Workspaces::orphans`](crate::Workspaces::orphans) finds and
 //! [`Workspaces::sweep_orphan`](crate::Workspaces::sweep_orphan) deletes:
 //! the run files of a name and phase's run record and logs of a workspace
-//! id that no record holds, an archive that a repair moved aside, a data
-//! directory of ignored files whose archive is gone, and a directory of the
-//! archives without its own record.
+//! id that no record holds and its service data, an archive that a repair
+//! moved aside, a data directory of ignored files whose archive is gone,
+//! and a directory of the archives without its own record.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -23,6 +23,9 @@ use crate::workspaces::{Workspaces, delete_directory};
 /// The reason that [`Workspaces::sweep_orphan`] gives for an item that a
 /// fresh listing no longer holds as it was.
 const CHANGED: &str = "another command changed it after mxv listed it";
+
+/// Why [`Workspaces::sweep_orphan`] keeps service data of a recorded id.
+pub const RUN_RECORD_REMAINS: &str = "phase still keeps a run record of its workspace id, which may name a server that has the data open, so `mxv repair --orphans` deletes it after it sweeps that run record";
 
 /// The reason that [`Workspaces::sweep_orphan`] gives for a directory of
 /// the archives without its own record, which it never deletes.
@@ -66,6 +69,14 @@ pub enum OrphanKind {
         /// The names of the data volumes, in name order, which only a
         /// listing for `--delete-volumes` asks docker for.
         volumes: Vec<String>,
+    },
+    /// The service data, such as a PostgreSQL cluster, of a workspace id
+    /// that no workspace or archive record holds, which a removal that
+    /// stopped after its record leaves. A sweep waits until phase keeps no
+    /// run record of the id, so no server has it open.
+    ServiceData {
+        /// The id.
+        id: WorkspaceId,
     },
     /// An archive that `mxv repair NAME` moved aside to `.<name>.<id>`,
     /// because its pins were gone. It holds the only copies of the
@@ -124,8 +135,9 @@ pub enum Swept {
 impl<B: Backend> Workspaces<B> {
     /// Returns each item that no record names, in the order of the kinds
     /// of [`OrphanKind`], each kind in path order, with their sizes: the
-    /// run files of each name and phase's run record of each id that no
-    /// record holds, each archive that a repair moved aside and each data
+    /// run files of each name, and phase's run record and the service data
+    /// of each id, that no record holds, each archive that a repair moved
+    /// aside and each data
     /// directory that no archive names, and each directory of the archives
     /// without its own record. It writes nothing and takes no lock.
     ///
@@ -166,6 +178,7 @@ impl<B: Backend> Workspaces<B> {
         // holds the lock of the name, which a sweep of run files takes.
         let leftovers = archives.leftovers()?;
         let ids = runs.phase_ids()?;
+        let service_ids = runs.service_ids()?;
         let labelled = if volumes {
             runs.volume_ids()?
         } else {
@@ -215,6 +228,14 @@ impl<B: Backend> Workspaces<B> {
             .chain(labelled.keys().cloned())
             .filter(|id| !known.contains(id))
             .collect();
+        let services: Vec<Orphan> = (service_ids.into_iter())
+            .filter(|(id, _)| !known.contains(id))
+            .map(|(id, path)| Orphan {
+                bytes: size(&path),
+                kind: OrphanKind::ServiceData { id },
+                path,
+            })
+            .collect();
         for id in unknown {
             let paths = runs.phase_paths(&id);
             let volumes = labelled.remove(&id).unwrap_or_default();
@@ -232,6 +253,7 @@ impl<B: Backend> Workspaces<B> {
                 bytes,
             });
         }
+        items.extend(services);
         let mut aside_ids = BTreeSet::new();
         for (path, record) in &leftovers.aside {
             let data = Some(archives.data_of(&record.id)).filter(|data| data.is_dir());
@@ -270,7 +292,8 @@ impl<B: Backend> Workspaces<B> {
     /// record names, and once phase removed the record, `delete_volumes`
     /// deletes the docker volumes that docker labels with its id, and then
     /// the logs are deleted. The volumes of an id are deleted only with
-    /// `delete_volumes`. A moved-aside archive is deleted and then its data
+    /// `delete_volumes`. Service data is deleted once phase keeps no run
+    /// record of its id. A moved-aside archive is deleted and then its data
     /// directory, and a data directory is deleted. A directory of the
     /// archives without its own record is never deleted.
     ///
@@ -293,6 +316,7 @@ impl<B: Backend> Workspaces<B> {
             OrphanKind::Unrecorded => return Ok(Swept::Kept(vec![UNRECORDED.to_owned()])),
             OrphanKind::RunFiles { name } => Some(runs.lock(name)?),
             OrphanKind::RunRecord { .. }
+            | OrphanKind::ServiceData { .. }
             | OrphanKind::MovedAside { .. }
             | OrphanKind::IgnoredFiles => None,
         };
@@ -305,6 +329,11 @@ impl<B: Backend> Workspaces<B> {
         if !current {
             return Ok(Swept::Kept(vec![CHANGED.to_owned()]));
         }
+        if let OrphanKind::ServiceData { id } = &orphan.kind
+            && runs.has_run_record(id)
+        {
+            return Ok(Swept::Kept(vec![RUN_RECORD_REMAINS.to_owned()]));
+        }
         let paths = paths_of(orphan);
         let swept = match &orphan.kind {
             OrphanKind::RunFiles { name } => runs.forget(name, None).map(|_| Vec::new()),
@@ -313,7 +342,9 @@ impl<B: Backend> Workspaces<B> {
                 Ok(Forgotten::Done { volumes }) => Ok(volumes),
                 Err(error) => Err(error),
             },
-            OrphanKind::MovedAside { .. } | OrphanKind::IgnoredFiles => paths
+            OrphanKind::ServiceData { .. }
+            | OrphanKind::MovedAside { .. }
+            | OrphanKind::IgnoredFiles => paths
                 .iter()
                 .try_for_each(|path| delete(path))
                 .map(|()| Vec::new()),
@@ -340,9 +371,10 @@ fn paths_of(orphan: &Orphan) -> Vec<PathBuf> {
         OrphanKind::MovedAside { data } => std::iter::once(orphan.path.clone())
             .chain(data.clone())
             .collect(),
-        OrphanKind::RunFiles { .. } | OrphanKind::IgnoredFiles | OrphanKind::Unrecorded => {
-            vec![orphan.path.clone()]
-        }
+        OrphanKind::RunFiles { .. }
+        | OrphanKind::ServiceData { .. }
+        | OrphanKind::IgnoredFiles
+        | OrphanKind::Unrecorded => vec![orphan.path.clone()],
     }
 }
 

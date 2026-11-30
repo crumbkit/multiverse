@@ -645,6 +645,46 @@ impl Runs {
             .map(|services| ServiceData::at(services.join(id.as_str())))
     }
 
+    /// Returns the stable id and directory of each workspace's service data
+    /// below the directory that [`Runs::with_services`] named, in id order,
+    /// or none when it named none. An entry whose name is not an id is left
+    /// out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::StateUnreadable`] when the directory cannot be read.
+    pub(crate) fn service_ids(&self) -> Result<Vec<(WorkspaceId, PathBuf)>, Error> {
+        let Some(services) = &self.services else {
+            return Ok(Vec::new());
+        };
+        Ok(store::entries(services)?
+            .into_iter()
+            .filter(|entry| entry.dir)
+            .filter_map(|entry| Some((WorkspaceId::try_from(entry.name).ok()?, entry.path)))
+            .collect())
+    }
+
+    /// Reports whether phase keeps a run record of the workspace id `id`,
+    /// which names what may still run, such as `mxv-postgres` on the
+    /// workspace's cluster.
+    pub(crate) fn has_run_record(&self, id: &WorkspaceId) -> bool {
+        fs::symlink_metadata(self.phase.run_record(id)).is_ok()
+    }
+
+    /// Deletes the service data of the workspace id `id` and returns its
+    /// directory, or `None` when there was none or these runs were not
+    /// told where it lives.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unwritable`] when an entry cannot be deleted.
+    pub(crate) fn delete_service_data(&self, id: &WorkspaceId) -> Result<Option<PathBuf>, Error> {
+        let Some(data) = self.service_data(id) else {
+            return Ok(None);
+        };
+        Ok(data.delete()?.then(|| data.dir().to_path_buf()))
+    }
+
     /// Returns the proxy's names for `workspace`, or none when these runs
     /// were not told where the records are.
     fn proxy_urls_of(&self, workspace: &Workspace) -> phase_plan::ProxyUrls {

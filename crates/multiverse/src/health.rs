@@ -24,7 +24,7 @@ use crate::store::Records;
 mod orphans;
 mod repair;
 
-pub use orphans::{Orphan, OrphanKind, Swept, UNRECORDED};
+pub use orphans::{Orphan, OrphanKind, RUN_RECORD_REMAINS, Swept, UNRECORDED};
 pub use repair::Repaired;
 
 #[cfg(test)]

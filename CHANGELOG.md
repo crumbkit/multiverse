@@ -50,6 +50,21 @@ workspace may need to act on.
 - A new version of the host's PostgreSQL, Redis, Valkey or Mailpit
   restarts its app at the next `up`, also when the upgrade keeps the
   program's path, as `brew upgrade` does.
+- `mxv remove` deletes a workspace's service data in
+  `$XDG_DATA_HOME/mxv/services/<workspace id>/`, its PostgreSQL cluster
+  and secret included, after every unit stops, and its dry run, its
+  question and its result name the directory (`services` in
+  `mxv/remove/v1`). `mxv remove --archived` deletes the archived
+  workspace's service data too, unless a live workspace has its stable
+  id. `mxv archive` and `mxv restore` keep it.
+- `mxv repair --orphans` lists the service data of a workspace id that no
+  workspace or archive record holds, with the kind `service_data`, and
+  deletes it after you confirm, once phase keeps no run record of the id.
+- A new services secret, such as one written after the old one was
+  deleted while the cluster ran, restarts `mxv-postgres`, runs
+  `mxv-provision` again and restarts each process that needs a postgres
+  service, so each receives and sets its new password. The plan carries a
+  fingerprint of the secret, never the secret, in their `inputs`.
 - mxv-phase: a `ProcessPlan` has `inputs`, a map of names to values that
   are not secret and that a run of the process depends on. A new value
   changes the process's part of the plan, so `up` restarts the running
@@ -66,6 +81,9 @@ workspace may need to act on.
 - The public `ServiceValue::render_with` and `Service::rendered_env` take
   a `ServiceUrls` with the values of `{url}` and `{inbox_url}` in place
   of the value of `{url}` alone.
+- The public `OrphanKind` gains `ServiceData`, and it stays exhaustive,
+  so a `match` on it outside the crate needs the new arm. `RemovalDone`
+  and `ArchivedRemoval` gain the field `services`.
 - The public `ServiceKind` gains `Postgres`, `Redis` and `Smtp`, and
   `Placeholder` gains `Url` and `InboxUrl`. Both enums and the new
   `ServiceUrls` struct are `#[non_exhaustive]`, so a `match` on either

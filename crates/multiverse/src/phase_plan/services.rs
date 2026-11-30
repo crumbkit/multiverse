@@ -118,15 +118,25 @@ pub(super) fn service_connects(manifest: &Manifest, process: &Process) -> Vec<St
 /// Returns the inputs of `process` that come from the services it needs:
 /// the database index of each redis service, so that `up` restarts the
 /// process with its new URL when a service added, removed or renamed
-/// before it moves its index.
+/// before it moves its index, and for a process that needs a postgres
+/// service the fingerprint of the workspace's secret, so that `up`
+/// restarts it with its new password when the secret is new.
 pub(super) fn service_inputs(
-    manifest: &Manifest,
+    inputs: &Inputs<'_>,
     process: &Process,
 ) -> std::collections::BTreeMap<String, String> {
-    crate::service::native::redis::index_inputs(
+    let manifest = inputs.manifest;
+    let mut values = crate::service::native::redis::index_inputs(
         &manifest.services,
         manifest.needed(process).map(|(name, _)| name.as_str()),
-    )
+    );
+    if manifest
+        .needed(process)
+        .any(|(_, service)| service.kind == ServiceKind::Postgres)
+    {
+        values.extend(super::native::secret_input(inputs));
+    }
+    values
 }
 
 /// Returns the command that starts one of mxv's own apps, `word` and then
@@ -280,6 +290,10 @@ fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     main.ready_timeout = PROVISION_TIMEOUT;
     main.stop.grace = inputs.grace;
     main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
+    // A new secret means new passwords, which the provisioning sets.
+    if spec.postgres.is_some() {
+        main.inputs = super::native::secret_input(inputs);
+    }
     plan.processes = vec![main];
     Ok((plan, vars))
 }

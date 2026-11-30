@@ -295,6 +295,10 @@ pub struct ArchivedRemoval {
     pub archive: Archive,
     /// Why a pin could not be deleted, for each one.
     pub warnings: Vec<String>,
+    /// The directory of the archived workspace's service data, which
+    /// [`crate::Lifecycle::delete_archive`] deleted, or `None` when it had
+    /// none or a live workspace has the archive's stable id.
+    pub services: Option<std::path::PathBuf>,
 }
 
 impl<B: Backend> Workspaces<B> {
@@ -1170,12 +1174,17 @@ impl<B: Backend> Workspaces<B> {
             return Ok(ArchivedRemoval {
                 archive,
                 warnings: Vec::new(),
+                services: None,
             });
         }
         let warnings = self.delete_pins(&archive);
         (self.checkpoint)("unpinned")?;
         archives.delete(&archive)?;
-        Ok(ArchivedRemoval { archive, warnings })
+        Ok(ArchivedRemoval {
+            archive,
+            warnings,
+            services: None,
+        })
     }
 
     /// Abandons `archive`, an archive that stopped before it deleted any

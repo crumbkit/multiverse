@@ -139,13 +139,13 @@ fn an_origin_whose_password_mxv_left_out_names_git_s_credential_helper() {
 }
 
 #[test]
-fn the_recovery_of_a_cluster_of_another_major_names_the_directory_to_delete_and_no_remove() {
+fn the_recovery_of_a_cluster_of_another_major_names_remove_and_the_directory_to_delete() {
     let Recovery::Hint(hint) =
         super::unrunnable_recovery(&multiverse::UnrunnableKind::ClusterVersion, "drive")
     else {
         panic!("not a hint");
     };
-    assert!(!hint.contains("mxv remove"), "{hint}");
+    assert!(hint.contains("mxv remove drive"), "{hint}");
     assert!(hint.contains("mxv down -w drive"), "{hint}");
     assert!(hint.contains("delete the cluster's directory"), "{hint}");
 }

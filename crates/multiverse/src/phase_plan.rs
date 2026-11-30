@@ -1135,7 +1135,7 @@ fn host_app(
         .extend(service_depends(inputs.manifest, process)?);
     let mut main = ProcessPlan::new(main_process()?, process.argv.clone());
     main.cwd = cwd;
-    main.inputs = service_inputs(inputs.manifest, process);
+    main.inputs = service_inputs(inputs, process);
     // Each passed-through variable that the manifest does not set is
     // optional, so the plan names the same variables whatever the caller's
     // environment holds, and the source leaves out those it lacks.

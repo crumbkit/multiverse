@@ -2,6 +2,8 @@
 //! records again, compare them with what the person confirmed, and only then
 //! stop, delete or write.
 
+use std::path::PathBuf;
+
 use crate::archive::{
     Archive, ArchiveOptions, ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRefusal,
     ArchiveState, ArchivedRemoval, Archives, RestoreOptions, RestoreOutcome, RestorePlan,
@@ -85,12 +87,17 @@ pub struct RemovalDone {
     /// The sentences that say why phase kept the workspace's run record,
     /// which is empty when phase deleted it.
     pub held: Vec<String>,
+    /// The directory of the workspace's service data, such as its
+    /// PostgreSQL cluster and secret, which the removal deleted, or `None`
+    /// when it had none.
+    pub services: Option<PathBuf>,
 }
 
 /// How [`Lifecycle::remove`] ended without an error.
 #[derive(Debug)]
 pub enum Removed {
-    /// The workspace, its record, its run files and its volumes are gone.
+    /// The workspace, its record, its run files, its volumes and its
+    /// service data are gone.
     Done(RemovalDone),
     /// No record has the name, so nothing was stopped or deleted.
     Unchanged,
@@ -322,8 +329,11 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// the workspace's name, reads the record again, and compares it with
     /// `confirmed` before it stops or deletes anything. Then it stops the
     /// units, deletes the workspace's generated and saved secrets, deletes
-    /// the checkouts and the record, deletes the run files, and deletes the
-    /// docker volumes, and it holds the lock through the last deletion.
+    /// the checkouts and the record, deletes the run files, deletes the
+    /// docker volumes, and deletes the directory of its service data, and
+    /// it holds the lock through the last deletion. A removal that stops
+    /// after the record is gone leaves the rest for `mxv repair --orphans`,
+    /// which finds each by the workspace's name or stable id.
     ///
     /// The record that differs from the confirmed one, running units that
     /// `asked` did not allow, a process outside phase that works in the
@@ -394,7 +404,17 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             self.runs.delete_volumes(volumes)?;
         }
         (self.workspaces.checkpoint)("volumes")?;
-        Ok(Removed::Done(RemovalDone { removal, held }))
+        // Every unit has stopped, so nothing has the cluster open.
+        let services = match &record.id {
+            Some(id) => self.runs.delete_service_data(id)?,
+            None => None,
+        };
+        (self.workspaces.checkpoint)("services")?;
+        Ok(Removed::Done(RemovalDone {
+            removal,
+            held,
+            services,
+        }))
     }
 
     /// Deletes the archive that `confirmed` is. It takes the lock of the
@@ -512,12 +532,16 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             }
         }
         (self.workspaces.checkpoint)("volumes")?;
-        // The record holds the only copy of the stable id, so the secrets go
-        // before it, and a Keychain that refuses keeps the archive.
+        // The record holds the only copy of the stable id, so the secrets
+        // and the service data go before it, and a Keychain that refuses
+        // keeps the archive. An archive runs no unit, so nothing has its
+        // cluster open.
+        let mut services = None;
         if let Some(id) = &archive.workspace_id
             && self.volumes_in_use(&archive)?.is_none()
         {
             (self.forget)(self.runs.keychain(), id)?;
+            services = self.runs.delete_service_data(id)?;
         }
         // A restore that died leaves what its mark lists, and the mark goes
         // with the record, so it is undone first. A workspace that holds the
@@ -527,9 +551,10 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             self.workspaces
                 .undo_stopped_restore(self.archives, &mut archive)?;
         }
-        let removed = self
+        let mut removed = self
             .workspaces
             .remove_archive(self.archives, archive, Mode::Change)?;
+        removed.services = services;
         Ok(ArchiveDeleted::Done(Box::new(removed)))
     }
 

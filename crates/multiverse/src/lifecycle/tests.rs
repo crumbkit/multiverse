@@ -74,7 +74,9 @@ fn fresh() -> Setup {
     HOOK.with(|hook| *hook.borrow_mut() = None);
     Setup {
         fixture: fixture(),
-        runs: Runs::new(&base.join("runs")).with_lock_wait(Duration::from_millis(100)),
+        runs: Runs::new(&base.join("runs"))
+            .with_lock_wait(Duration::from_millis(100))
+            .with_services(base.join("data/mxv/services")),
         archives: Archives::new(base.join("archives"), base.join("data/archives")),
         base,
         _dir: dir,
@@ -186,6 +188,22 @@ impl Setup {
             &self.fixture.clone,
             &["for-each-ref", "--format=%(refname)", dir],
         )
+    }
+
+    /// Writes the service data of `workspace` as its first `up` of a
+    /// postgres and a redis service would: the secret, a cluster and the
+    /// unwritable working directory of `mxv-redis`.
+    fn plant_service_data(&self, workspace: &Workspace) -> PathBuf {
+        let id = workspace
+            .id
+            .as_ref()
+            .expect("a new workspace has a stable id");
+        let data = self.runs.service_data(id).unwrap();
+        data.ensure_secret().unwrap();
+        data.ensure_redis().unwrap();
+        std::fs::create_dir_all(data.postgres()).unwrap();
+        write(data.postgres().join("PG_VERSION"), "18\n");
+        data.dir().to_path_buf()
     }
 
     fn record_exists(&self) -> bool {
@@ -305,7 +323,8 @@ fn remove_holds_the_lock_at_every_step() {
     let steps = seen.borrow().clone();
     assert_eq!(
         steps,
-        ["stopped", "removed", "forgotten", "volumes"].map(|step| (step.to_owned(), true))
+        ["stopped", "removed", "forgotten", "volumes", "services"]
+            .map(|step| (step.to_owned(), true))
     );
     assert!(
         setup.runs.lock(&name()).is_ok(),
@@ -359,6 +378,140 @@ fn a_removal_stopped_after_each_step_is_finished_by_remove_or_by_repair_orphans(
         assert!(matches!(second, Removed::Unchanged), "{step}: {second:?}");
         assert_eq!(run_file.exists(), step == "removed", "{step}");
     }
+}
+
+#[test]
+fn remove_deletes_the_workspaces_service_data_and_names_its_directory() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let services = setup.plant_service_data(&workspace);
+
+    let outcome = setup
+        .lifecycle()
+        .remove(setup.removal(), &RemoveAsked::default())
+        .unwrap();
+
+    let Removed::Done(done) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(done.services.as_deref(), Some(services.as_path()));
+    assert!(!services.exists(), "{}", services.display());
+    assert!(!setup.record_exists());
+}
+
+#[test]
+fn a_workspace_without_service_data_is_removed_and_names_no_service_directory() {
+    let setup = fresh();
+    setup.create();
+
+    let outcome = setup
+        .lifecycle()
+        .remove(setup.removal(), &RemoveAsked::default())
+        .unwrap();
+
+    let Removed::Done(done) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(done.services, None);
+}
+
+#[test]
+fn a_removal_that_refuses_keeps_the_service_data() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let services = setup.plant_service_data(&workspace);
+    let lifecycle = setup
+        .lifecycle()
+        .with_in_use(|_| Ok(Some("a shell works in it".to_owned())));
+
+    let outcome = lifecycle
+        .remove(setup.removal(), &RemoveAsked::default())
+        .unwrap();
+
+    assert!(matches!(outcome, Removed::InUse(_)), "{outcome:?}");
+    assert!(services.join("secret").is_file());
+    assert!(services.join("postgres/PG_VERSION").is_file());
+}
+
+#[test]
+fn a_removal_stopped_before_its_service_data_leaves_it_for_repair_orphans() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let services = setup.plant_service_data(&workspace);
+    stop_at("volumes");
+
+    let first = setup
+        .lifecycle()
+        .remove(setup.removal(), &RemoveAsked::default());
+
+    assert!(matches!(first, Err(Error::Unwritable { .. })), "{first:?}");
+    assert!(!setup.record_exists());
+    assert!(services.join("secret").is_file());
+    HOOK.with(|hook| *hook.borrow_mut() = None);
+    let found = setup
+        .workspaces
+        .orphans(&setup.archives, &setup.runs, false)
+        .unwrap();
+    let orphan = found
+        .iter()
+        .find(|orphan| orphan.path == services)
+        .unwrap_or_else(|| panic!("{found:?}"));
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, orphan, false)
+        .unwrap();
+    assert!(
+        matches!(swept, crate::health::Swept::Deleted { .. }),
+        "{swept:?}"
+    );
+    assert!(!services.exists());
+}
+
+#[test]
+fn archive_keeps_the_service_data_and_restore_reuses_it_by_the_stable_id() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let services = setup.plant_service_data(&workspace);
+    let secret = std::fs::read_to_string(services.join("secret")).unwrap();
+
+    let archive = setup.archive();
+    assert_eq!(archive.workspace_id, workspace.id);
+    assert_eq!(
+        std::fs::read_to_string(services.join("secret")).unwrap(),
+        secret
+    );
+    assert!(services.join("postgres/PG_VERSION").is_file());
+
+    setup.restore();
+    let restored = setup.workspaces.store.read(&name()).unwrap().unwrap();
+    let data = setup
+        .runs
+        .service_data(restored.id.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(data.dir(), services.as_path());
+    assert_eq!(
+        std::fs::read_to_string(services.join("secret")).unwrap(),
+        secret
+    );
+}
+
+#[test]
+fn deleting_an_archive_deletes_its_service_data_and_names_its_directory() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let services = setup.plant_service_data(&workspace);
+    let archive = setup.archive();
+
+    let outcome = setup
+        .lifecycle()
+        .delete_archive(&archive, &VolumesAsked::default())
+        .unwrap();
+
+    let ArchiveDeleted::Done(removed) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(removed.services.as_deref(), Some(services.as_path()));
+    assert!(!services.exists());
 }
 
 #[test]

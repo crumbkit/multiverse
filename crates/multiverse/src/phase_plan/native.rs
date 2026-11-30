@@ -44,6 +44,11 @@ const POSTGRES_WORD: &str = "postgres";
 /// The input of a server's app that holds the server's version.
 const VERSION_INPUT: &str = "version";
 
+/// The input that holds the fingerprint of the workspace's secret, in
+/// [`POSTGRES_APP`], [`crate::service::PROVISION_APP`] and each process
+/// that needs a postgres service.
+const SECRET_INPUT: &str = "secret-fingerprint";
+
 /// The input of [`REDIS_APP`] that holds the redis services in index
 /// order.
 const SERVICES_INPUT: &str = "services";
@@ -213,8 +218,24 @@ pub(super) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     main.stop.grace = inputs.grace;
     main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
     main.inputs = version_input(&version);
+    main.inputs.extend(secret_input(inputs));
     plan.processes = vec![main];
     Ok((plan, vars))
+}
+
+/// Returns the input that holds the fingerprint of the workspace's secret,
+/// or none before the secret is written. A secret deleted while
+/// [`POSTGRES_APP`] runs is replaced at the next `up`, and the changed
+/// fingerprint restarts the server, which sets the superuser's new
+/// password, the provisioning, which sets every role's, and each process
+/// that logs in, which receives its own.
+pub(super) fn secret_input(inputs: &Inputs<'_>) -> BTreeMap<String, String> {
+    inputs
+        .native
+        .secret
+        .iter()
+        .map(|secret| (SECRET_INPUT.to_owned(), secret.fingerprint()))
+        .collect()
 }
 
 /// Returns the inputs of a server's process that hold its `version`.
