@@ -594,7 +594,7 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_u
     );
     let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
     assert!(
-        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file } if file.ends_with("starmap.toml")),
+        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file: Some(file) } if file.ends_with("starmap.toml")),
         "{failure:?}"
     );
     assert_eq!(failure.unit.as_deref(), Some("web"));
@@ -652,15 +652,15 @@ fn the_default_starmap_file_of_a_process_in_the_checkout_s_top_is_named_without_
         ],
     );
     let failure = crate::needs::need_variables(&manifest, dir.path()).unwrap_err();
-    let file = dir.path().join("starmap.toml");
+    let file = std::path::Path::new("starmap.toml");
     assert!(
-        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file: named } if *named == file),
+        matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file: Some(named) } if named == file),
         "{failure:?}"
     );
     assert!(
         failure
             .message
-            .contains(&format!("the starmap file {} of `web`", file.display())),
+            .contains(&format!("the starmap file `{}` of `web`", file.display())),
         "{}",
         failure.message
     );

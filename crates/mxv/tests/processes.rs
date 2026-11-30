@@ -1409,12 +1409,21 @@ fn a_worker_that_writes_no_matching_log_line_fails_up_as_not_ready_with_the_patt
     let setup = Setup::new();
     setup.workspace(
         "triage",
-        "[processes.worker]\nargv = [\"sh\", \"-c\", \"echo starting; exec sleep 60\"]\nready = { log = \"^worker ready\", timeout_seconds = 1 }\n",
+        "[processes.worker]\nargv = [\"sh\", \"-c\", \"echo starting; exec sleep 60\"]\nready = { log = \"worker-ready\", timeout_seconds = 1 }\n",
     );
     let (exit, document) = setup.json(&["up", "-w", "triage"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::process::not_ready");
-    assert_eq!(document["fields"]["pattern"], "^worker ready");
+    // The pattern is quotable, so the field and the message print it. A
+    // pattern that is not, such as `^worker ready`, is left out of both.
+    assert_eq!(document["fields"]["pattern"], "worker-ready");
+    assert!(
+        document["message"]
+            .as_str()
+            .unwrap()
+            .contains("matches `worker-ready`"),
+        "{document}"
+    );
     assert_eq!(document["fields"]["port"], Value::Null);
     assert!(!document.to_string().contains("starting"), "{document}");
     assert_eq!(

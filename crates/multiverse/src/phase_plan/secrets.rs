@@ -58,8 +58,9 @@ use starmap_resolve::{
 
 use super::{Inputs, ManifestEnvironment, Unrunnable, UnrunnableKind, placed, provided};
 use crate::error::Error;
-use crate::manifest::deployed::ConsumerValue;
+use crate::manifest::deployed::{ConsumerValue, consumer_shown, table_name};
 use crate::manifest::{Manifest, Process};
+use crate::name::quoted;
 use crate::needs::{SecretKind, SecretVariable};
 use crate::phase_plan::CallerEnvironment;
 use crate::runs::ProcessNote;
@@ -357,14 +358,20 @@ fn chosen(
                 let Some((declared, Source::Secret { .. })) =
                     declared.map(|(declared, entry)| (declared, entry.source()))
                 else {
+                    // The file is named relative to the checkout that
+                    // `provided::spec_of` names it from.
+                    let root = placed(inputs, name, process)
+                        .map_or_else(|_| inputs.checkout.to_path_buf(), |(source, _)| source);
                     return Err(Unrunnable {
                         kind: UnrunnableKind::Plan,
                         unit: Some(name.to_owned()),
                         message: format!(
-                            "[deployed.{}] of {} gives {variable} of `{consumer}` a secret reference, and the starmap file {} does not declare {variable} with source = \"secret\"",
-                            deployed.folder,
+                            "{} of {} gives {variable_q} of {} a secret reference, and the starmap file {} does not declare {variable_q} with source = \"secret\"",
+                            table_name(&deployed.folder),
                             deployed.file.display(),
-                            file.display()
+                            consumer_shown(consumer),
+                            provided::file_shown(file, &root).1,
+                            variable_q = quoted(variable),
                         ),
                     });
                 };

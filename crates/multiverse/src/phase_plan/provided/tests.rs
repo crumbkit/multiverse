@@ -465,7 +465,7 @@ fn an_optional_variable_whose_port_has_no_host_port_yet_is_left_out() {
 fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid() {
     let failure = shelf_failure("[variables.BROKEN]\npurpose = 3\n");
     assert!(
-        matches!(&failure.kind, UnrunnableKind::StarmapInvalid { file } if file.ends_with("shelf/starmap.toml")),
+        matches!(&failure.kind, UnrunnableKind::StarmapInvalid { file: Some(file) } if file == std::path::Path::new("starmap.toml")),
         "{failure:?}"
     );
     assert!(failure.message.contains("does not parse"), "{failure:?}");
@@ -1106,7 +1106,7 @@ fn the_permissions_check_reports_an_invalid_starmap_file_alone_beside_another_un
     ] {
         let failure = permissions_of(&manifest, &files, &units).unwrap_err();
         assert!(
-            matches!(&failure.kind, UnrunnableKind::StarmapInvalid { file } if file.ends_with("starmap.toml") && !file.to_string_lossy().contains("catalogue")),
+            matches!(&failure.kind, UnrunnableKind::StarmapInvalid { file: Some(file) } if file.ends_with("starmap.toml") && !file.to_string_lossy().contains("catalogue")),
             "{units:?}: {failure:?}"
         );
         assert_eq!(failure.unit.as_deref(), Some("shelf-web"), "{failure:?}");

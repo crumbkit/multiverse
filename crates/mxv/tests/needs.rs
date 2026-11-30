@@ -740,15 +740,7 @@ fn a_starmap_file_of_a_process_in_the_checkout_s_top_is_named_without_a_dot() {
         failure["code"], "mxv::manifest::starmap_invalid",
         "{document}"
     );
-    assert_eq!(
-        failure["fields"]["file"],
-        setup
-            .root()
-            .join("shelf/starmap.toml")
-            .display()
-            .to_string(),
-        "{document}"
-    );
+    assert_eq!(failure["fields"]["file"], "starmap.toml", "{document}");
     assert!(!document.to_string().contains("/./"), "{document}");
 }
 

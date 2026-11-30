@@ -64,6 +64,27 @@ workspace may need to act on.
   run, such as one with a user name and a password, is refused by the
   manifest check.
   `multiverse::quoted`, `quoted_path` and `is_quotable` apply the rule.
+- A path is quoted only when it also holds at most 104 bytes in all, so a
+  long token split into short names by `/` is written `(not quoted)`.
+- The hint of the listen refusal writes `{port.<name>}` for a port that
+  is not quotable. The refusals of an `AWS_` variable or of a variable
+  that a process and its service both set quote the variable under the
+  rule. `mxv::process::not_ready` quotes a `ready.log` pattern under the
+  rule in its message and leaves out its `pattern` field when it is not
+  quotable.
+- `mxv::manifest::starmap_invalid` names the starmap file by its path
+  relative to the checkout of its process, and under the rule, in its
+  message, its hint and its `file` field, which it leaves out when the
+  path is not quotable or lies outside that checkout. `UnrunnableKind::StarmapInvalid`'s `file` is that relative
+  path, an `Option<PathBuf>`.
+- Every refusal and note of `mxv up` that names a `[deployed.*]` table
+  names a folder that is not quotable as `a [deployed.*] table`: a secret
+  entry that the starmap file does not declare as a secret, a port bind
+  to a deployed provider, and a URL bind to a table that gives no URL.
+  The `checkout` of a refused bind in `mxv::manifest::provided_unknown`
+  is left out when it is not quotable. `mxv status` still prints each
+  folder as written, and each deployed consumer's `op://` reference,
+  because they are facts of its rows.
 - A `[deployed.<folder>]` table's folder holds 1 to 100 letters, digits,
   `.`, `-` and `_`, and is not `.` or `..`. Any other folder, such as one
   with a `:` or an `@`, is refused on its line without being printed, and
