@@ -2681,10 +2681,17 @@ fn check_process(
             if !port_variables.values().any(|received| received == &port)
                 && !templated.contains(&port)
             {
+                // The placeholder names the port only when a message may
+                // quote it, and otherwise shows its form.
+                let placeholder = if is_quotable(&port) {
+                    format!("`{{port.{port}}}`")
+                } else {
+                    "`{port.<name>}`".to_owned()
+                };
                 return Err(errors.invalid(
                     &listen.span(),
                     format!(
-                        "the process {process_q} listens on {port_q}, which it does not receive; add a variable for it to `ports`, or name it in an `env` value as `{{port.{port}}}`",
+                        "the process {process_q} listens on {port_q}, which it does not receive; add a variable for it to `ports`, or name it in an `env` value as {placeholder}",
                     process_q = quoted(process), port_q = quoted(&port)
                     ),
                 ));

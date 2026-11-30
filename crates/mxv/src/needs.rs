@@ -6,8 +6,17 @@
 //! `[provides.*]` tables of its `mxv.toml` and the starmap files of its
 //! processes through the multiverse library, which holds the one parser of
 //! those tables. It reads no workspace record, starts nothing, writes
-//! nothing and reads no value of any variable, so no secret, secret
-//! reference or password of an origin URL reaches its output.
+//! nothing and reads no value of any variable, so no variable value,
+//! secret reference or password of an origin URL reaches its output.
+//!
+//! A contract, a socket path and the name of a unit, a port or a route
+//! are the facts its rows print. Their checks refuse a scheme, a ':', an
+//! '@', a '?', a '#' and a space, so a secret reference or a URL with a
+//! password is refused and not printed, but a token typed where such a
+//! name belongs, made only of the characters the name takes, is printed,
+//! because a character check cannot tell it from a name. The same holds
+//! for the program of a process that phase's "could not start" message
+//! names when `mxv up` cannot find it.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};

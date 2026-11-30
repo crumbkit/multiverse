@@ -659,7 +659,11 @@ impl Failure for RunFailure {
                         fields.push(Field::new("port", port));
                         fields.push(Field::new("number", *number));
                     }
-                    Waited::Log { pattern } => fields.push(Field::new("pattern", pattern)),
+                    // A pattern that a message would not quote is left out
+                    // of the fields too, because a consumer prints them.
+                    Waited::Log { pattern } => fields.extend(
+                        multiverse::is_quotable(pattern).then(|| Field::new("pattern", pattern)),
+                    ),
                     _ => {}
                 }
                 fields.extend([
@@ -845,11 +849,15 @@ fn unrunnable_fields<'a>(
             Field::new("port", port),
         ]
     } else if let UnrunnableKind::StarmapInvalid { file } = kind {
-        vec![
-            Field::new("unit", unit),
-            Field::new("file", shown(file)),
-            Field::new("message", message),
-        ]
+        // A file that the message would not quote is left out of the
+        // fields too, because a consumer prints what they hold.
+        let file = file
+            .as_deref()
+            .filter(|file| multiverse::quoted_path(file).is_quotable());
+        let mut fields = vec![Field::new("unit", unit)];
+        fields.extend(file.map(|file| Field::new("file", shown(file))));
+        fields.push(Field::new("message", message));
+        fields
     } else if let UnrunnableKind::Check(failures) = kind {
         let first = failures.first();
         vec![
@@ -877,7 +885,16 @@ fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
         ("variable", FieldValue::from(&bind.variable)),
         ("app", FieldValue::from(&bind.app)),
         ("port", FieldValue::from(&bind.port)),
-        ("checkout", FieldValue::from(bind.checkout.as_deref())),
+        // A checkout that a message would not quote, such as the folder of
+        // a `[deployed.*]` table shaped like a token, is left out.
+        (
+            "checkout",
+            FieldValue::from(
+                bind.checkout
+                    .as_deref()
+                    .filter(|checkout| multiverse::is_quotable(checkout)),
+            ),
+        ),
         ("need", FieldValue::from(bind.need.as_deref())),
         ("repo", FieldValue::from(bind.repo.as_deref())),
         ("file", FieldValue::from(bind.file.as_deref().map(shown))),
@@ -1043,8 +1060,11 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
             "run `mxv up -w {workspace}`, which gives each port of the workspace a host port, and the bind then resolves"
         )),
         UnrunnableKind::StarmapInvalid { file } => Recovery::hint(format!(
-            "open {} at each line that the message names and fix the problem that its code names, such as a malformed secret reference",
-            shown(file)
+            "open the starmap file {} at each line that the message names and fix the problem that its code names, such as a malformed secret reference",
+            file.as_deref().map_or_else(
+                || "(not quoted)".to_owned(),
+                |file| multiverse::quoted_path(file).to_string()
+            )
         )),
         UnrunnableKind::Check(_) => Recovery::hint(
             "fix what each failed check names in the manifest or the unit's starmap file",
@@ -1229,7 +1249,8 @@ impl fmt::Display for RunFailure {
             } => match &**waited {
                 Waited::Log { pattern } => write!(
                     formatter,
-                    "the unit {process} wrote no log line that matches `{pattern}` within {seconds} seconds, so mxv stopped it"
+                    "the unit {process} wrote no log line that matches {} within {seconds} seconds, so mxv stopped it",
+                    multiverse::quoted(pattern)
                 ),
                 Waited::Port { port, number } => write!(
                     formatter,

@@ -379,8 +379,10 @@ pub enum UnrunnableKind {
     /// be read, or is a default `<cwd>/starmap.toml` that is a symbolic
     /// link, is not a regular file or reaches outside its checkout.
     StarmapInvalid {
-        /// The file.
-        file: PathBuf,
+        /// The file, by its path relative to the checkout of its process,
+        /// or `None` when it lies outside that checkout. A consumer prints
+        /// it only when [`crate::quoted_path`] quotes it.
+        file: Option<PathBuf>,
     },
     /// The dependency plan of the start fails one or more of the checks of
     /// [`crate::needs::check`], such as a manifest `env` value for a

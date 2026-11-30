@@ -13,11 +13,25 @@ struct Case {
     label: &'static str,
     /// The checkout's `mxv.toml`.
     manifest: String,
-    /// Text that the output of `mxv needs` holds when the case reaches the
-    /// check it pins.
+    /// Text that the output of the command that [`Case::reached_by`] names
+    /// holds when the case reaches the check it pins.
     reached: &'static str,
-    /// The invented secret, which no output may hold.
-    sentinel: &'static str,
+    /// The invented secret, which no output may hold, or `None` for a twin
+    /// case, which shows that a quotable name is still printed.
+    sentinel: Option<&'static str>,
+    /// Other files of the checkout, by their path relative to it. A path
+    /// that ends in `/` is made as an empty directory.
+    files: Vec<(&'static str, String)>,
+    /// The `[deployed.*]` tables of the workspace manifest that the case
+    /// runs under, when it has its own. That manifest also holds
+    /// [`Case::manifest`].
+    workspace: Option<String>,
+    /// The command whose output shows that the case reached its check:
+    /// `mxv needs`, or `mxv up` for a check that only a start reaches.
+    reached_by: &'static str,
+    /// The commands that print the sentinel as a fact of a healthy row,
+    /// which the plan records as an accepted limit, and that must print it.
+    printed_by: &'static [&'static str],
 }
 
 impl Case {
@@ -31,8 +45,45 @@ impl Case {
             label,
             manifest: manifest.to_owned(),
             reached,
-            sentinel,
+            sentinel: Some(sentinel),
+            files: Vec::new(),
+            workspace: None,
+            reached_by: "mxv needs",
+            printed_by: &[],
         }
+    }
+
+    /// Returns a twin case, whose check prints `reached`, the quoted name.
+    fn twin(label: &'static str, manifest: &str, reached: &'static str) -> Self {
+        Self {
+            sentinel: None,
+            ..Self::new(label, manifest, reached, "")
+        }
+    }
+
+    /// Returns the case with the file `path` of the checkout holding `text`.
+    fn with_file(mut self, path: &'static str, text: &str) -> Self {
+        self.files.push((path, text.to_owned()));
+        self
+    }
+
+    /// Returns the case run under a workspace manifest that adds `text` to
+    /// its manifest.
+    fn under(mut self, text: &str) -> Self {
+        self.workspace = Some(text.to_owned());
+        self
+    }
+
+    /// Returns the case whose check only `mxv up` reaches.
+    const fn reached_by_up(mut self) -> Self {
+        self.reached_by = "mxv up";
+        self
+    }
+
+    /// Returns the case whose sentinel `commands` print as a fact.
+    const fn printed_by(mut self, commands: &'static [&'static str]) -> Self {
+        self.printed_by = commands;
+        self
     }
 }
 
@@ -81,14 +132,23 @@ fn problems(cases: &[Case], workspace: Option<&str>) -> Vec<String> {
         ] {
             write_text(&path, &case.manifest);
         }
+        for base in [setup.root().join("shelf"), checkout.clone()] {
+            for (path, text) in &case.files {
+                if let Some(directory) = path.strip_suffix('/') {
+                    std::fs::create_dir_all(base.join(directory)).unwrap();
+                } else {
+                    write_text(&base.join(path), text);
+                }
+            }
+        }
+        // A workspace of one checkout reads its workspace manifest in place
+        // of the checkout's file, so a case's own workspace manifest holds
+        // the checkout's manifest too.
+        if let Some(text) = &case.workspace {
+            write_text(&dir.join("mxv.toml"), &format!("{}\n{text}", case.manifest));
+        }
         let (_, _, needs) = streams(&setup, &["needs", "--repo", "shelf"]);
         let needs: String = needs.into_iter().map(|(_, text)| text).collect();
-        if !needs.contains(case.reached) {
-            problems.push(format!(
-                "{}: mxv needs did not reach the check, which prints {:?}: {needs}",
-                case.label, case.reached
-            ));
-        }
         let outputs = [
             ("mxv needs", needs),
             (
@@ -98,15 +158,46 @@ fn problems(cases: &[Case], workspace: Option<&str>) -> Vec<String> {
             ("mxv status", said(&setup, &["status", "-w", "triage"])),
             ("mxv show", said(&setup, &["show", "triage"])),
         ];
-        for (command, text) in outputs {
-            if text.contains(case.sentinel) {
+        for (command, text) in &outputs {
+            if *command == case.reached_by && !text.contains(case.reached) {
                 problems.push(format!(
-                    "{}: {command} printed {}: {text}",
-                    case.label, case.sentinel
+                    "{}: {command} did not reach the check, which prints {:?}: {text}",
+                    case.label, case.reached
+                ));
+            }
+            let Some(sentinel) = case.sentinel else {
+                continue;
+            };
+            let printed = text.contains(sentinel);
+            if case.printed_by.contains(command) {
+                if !printed {
+                    problems.push(format!(
+                        "{}: {command} did not print {sentinel}, which it prints as a fact: {text}",
+                        case.label
+                    ));
+                }
+            } else if printed {
+                problems.push(format!(
+                    "{}: {command} printed {sentinel}: {text}",
+                    case.label
                 ));
             }
         }
         let _ = said(&setup, &["down", "-w", "triage"]);
+        for base in [setup.root().join("shelf"), checkout.clone()] {
+            for (path, _) in &case.files {
+                let top = base.join(path.split('/').next().unwrap_or(path));
+                let _ = std::fs::remove_dir_all(&top).or_else(|_| std::fs::remove_file(&top));
+            }
+        }
+        if case.workspace.is_some() {
+            match workspace {
+                Some(text) => write_text(&dir.join("mxv.toml"), text),
+                None => {
+                    let _ = std::fs::remove_file(dir.join("mxv.toml"));
+                }
+            }
+        }
     }
     problems
 }
@@ -595,26 +686,290 @@ fn no_service_name_kind_resource_or_needed_service_that_is_not_plain_reaches_nee
     );
 }
 
-/// The healthy rows of `mxv needs` print a contract, a socket path and a
-/// unit name, because they are the facts that the command exists to
-/// print. Each check refuses a value with a scheme, a ':', an '@', a '?',
-/// a '#' or a space, so neither a secret reference nor a URL with a
-/// password reaches a row. A token typed where such a name belongs, made
-/// only of the characters the name takes, is printed: a character check
-/// cannot tell it from a name. This test pins both halves of that limit.
+/// A `[deployed.*]` folder that `is_folder` accepts and that is not
+/// quotable, because it mixes upper and lower case and is longer than 32
+/// bytes, as a token typed where a folder belongs would be.
+const FOLDER: &str = "tok_FAKEDEPLOYEDfolderABC0123456789";
+
+/// Returns a workspace manifest whose table `[deployed.<folder>]` matches
+/// the repository `github.com/acme/auth` and holds `body`, with
+/// `consumers` as the entries of its consumer `shelf/web`.
+fn deployed(folder: &str, body: &str, consumers: &str) -> String {
+    format!(
+        "[deployed.{folder}]\nrepo = \"github.com/acme/auth\"\n{body}\n[deployed.{folder}.consumers.\"shelf/web\"]\n{consumers}"
+    )
+}
+
+/// Returns a starmap file entry that declares `name` as `unset` and
+/// provided with `bind`.
+fn provided_entry(name: &str, unset: &str, bind: &str) -> String {
+    format!(
+        "[variables.{name}]\npurpose = \"A value of the auth service.\"\ntype = \"string\"\nunset = \"{unset}\"\nshow = \"shown\"\nsource = \"provided\"\nbind = {bind}\n"
+    )
+}
+
+/// A starmap file that declares `API_TOKEN` as a setting, and not as a
+/// secret.
+const SETTING: &str = "[variables.API_TOKEN]\npurpose = \"A token.\"\ntype = \"string\"\nunset = \"optional\"\nshow = \"shown\"\nsource = \"setting\"\n";
+
+/// `mxv status` prints the folder of each `[deployed.*]` table as a fact
+/// of a healthy row, which the plan records as an accepted limit, so each
+/// case below lets status print it and requires that it does.
 #[test]
-fn a_contract_a_socket_path_and_a_unit_name_print_only_values_inside_their_character_sets() {
+fn no_deployed_folder_that_is_not_quotable_reaches_a_refusal_or_a_note_and_status_prints_it() {
+    let need = single("[needs.auth]\nrepo = \"github.com/acme/auth\"\nfrom = \"http\"\n");
+    let url_bind = r#"{ provided = "multiverse/url", need = "auth" }"#;
+    let no_url = deployed(
+        FOLDER,
+        "",
+        "OTHER_URL = { url = \"https://auth.acme.example/other\" }\n",
+    );
+    assert_quiet(
+        &[
+            Case::new(
+                "a secret entry that the starmap file does not declare as a secret",
+                &single(""),
+                "a secret reference",
+                FOLDER,
+            )
+            .with_file("starmap.toml", SETTING)
+            .under(&deployed(
+                FOLDER,
+                "url = \"https://auth.acme.example\"\n",
+                "API_TOKEN = { secret = \"op://vault/item/field\" }\n",
+            ))
+            .reached_by_up()
+            .printed_by(&["mxv status"]),
+            Case::new(
+                "a port bind to a deployed provider",
+                &need,
+                "as deployed",
+                FOLDER,
+            )
+            .with_file(
+                "starmap.toml",
+                &provided_entry(
+                    "AUTH_PORT",
+                    "required",
+                    r#"{ provided = "multiverse/port", need = "auth" }"#,
+                ),
+            )
+            .under(&deployed(
+                FOLDER,
+                "url = \"https://auth.acme.example\"\n",
+                "",
+            ))
+            .reached_by_up()
+            .printed_by(&["mxv status"]),
+            Case::new(
+                "a required url bind to a table that gives no URL",
+                &need,
+                "gives no URL",
+                FOLDER,
+            )
+            .with_file(
+                "starmap.toml",
+                &provided_entry("AUTH_URL", "required", url_bind),
+            )
+            .under(&no_url)
+            .reached_by_up()
+            .printed_by(&["mxv status"]),
+            Case::new(
+                "an optional url bind to a table that gives no URL",
+                &need,
+                "left AUTH_URL unset",
+                FOLDER,
+            )
+            .with_file(
+                "starmap.toml",
+                &provided_entry("AUTH_URL", "optional", url_bind),
+            )
+            .under(&no_url)
+            .reached_by_up()
+            .printed_by(&["mxv status"]),
+            Case::twin(
+                "a quotable folder in a secret refusal",
+                &single(""),
+                "[deployed.auth] of",
+            )
+            .with_file("starmap.toml", SETTING)
+            .under(&deployed(
+                "auth",
+                "url = \"https://auth.acme.example\"\n",
+                "API_TOKEN = { secret = \"op://vault/item/field\" }\n",
+            ))
+            .reached_by_up(),
+            Case::twin(
+                "a quotable folder in a skip note",
+                &need,
+                "because [deployed.auth] of",
+            )
+            .with_file(
+                "starmap.toml",
+                &provided_entry("AUTH_URL", "optional", url_bind),
+            )
+            .under(&deployed(
+                "auth",
+                "",
+                "OTHER_URL = { url = \"https://auth.acme.example/other\" }\n",
+            ))
+            .reached_by_up(),
+        ],
+        None,
+    );
+}
+
+#[test]
+fn no_port_variable_starmap_path_or_log_pattern_that_is_not_quotable_reaches_a_message_or_a_field()
+{
+    let port = "tok_FAKEPortABCdef0123456789abcdefXYZ";
+    let listen = |name: &str| {
+        format!("ports = [\"{name}\"]\n[processes.web]\nargv = [\"sh\"]\nlisten = \"{name}\"\n")
+    };
+    let starmap = |path: &str| {
+        single("").replace(
+            "[processes.web]\n",
+            &format!("[processes.web]\nstarmap = \"{path}\"\n"),
+        )
+    };
+    let store = "[service.store]\nkind = \"s3\"\n";
+    let needs_store = |env: &str| {
+        format!(
+            "{store}\n{}",
+            single(&format!("[processes.web.env]\n{env}")).replace(
+                "[processes.web]\n",
+                "[processes.web]\nneeds = [\"store\"]\n",
+            )
+        )
+    };
+    let long = format!(
+        "fakesplitaaaa1111/{}/starmap.toml",
+        ["bbbb2222cccc3333dddd4444"; 4].join("/")
+    );
+    let ready = |pattern: &str| {
+        format!(
+            "[processes.web]\nargv = [\"sh\", \"-c\", \"exec sleep 60\"]\nready = {{ log = \"{pattern}\", timeout_seconds = 1 }}\n"
+        )
+    };
+    assert_quiet(
+        &[
+            Case::new(
+                "listen hint of a port that is not quotable",
+                &listen(port),
+                "listens on",
+                "FAKEPortABC",
+            ),
+            Case::twin(
+                "listen hint of a quotable port",
+                &listen("http"),
+                "`{port.http}`",
+            ),
+            Case::new(
+                "a cwd whose starmap.toml is a directory",
+                &single("").replace(
+                    "[processes.web]\n",
+                    "[processes.web]\ncwd = \"op:FAKECWD3\"\n",
+                ),
+                "mxv::manifest::starmap_invalid",
+                "FAKECWD3",
+            )
+            .with_file("op:FAKECWD3/starmap.toml/", ""),
+            Case::new(
+                "a starmap file that does not parse",
+                &starmap("op:FAKESM1/starmap.toml"),
+                "mxv::manifest::starmap_invalid",
+                "FAKESM1",
+            )
+            .with_file("op:FAKESM1/starmap.toml", "not = [toml"),
+            Case::twin(
+                "a quotable starmap file that does not parse",
+                &starmap("cli/starmap.toml"),
+                "`cli/starmap.toml`",
+            )
+            .with_file("cli/starmap.toml", "not = [toml"),
+            Case::new(
+                "a starmap path longer than 104 bytes",
+                &starmap(&long),
+                "starmap file",
+                "bbbb2222cccc3333",
+            ),
+            Case::new(
+                "an AWS_ variable of a process that needs a service",
+                &needs_store("AWS_FAKEenvTOKENabcdefABCDEF0123456789 = \"x\"\n"),
+                "receives only the AWS_ variables",
+                "FAKEenvTOKEN",
+            ),
+            Case::twin(
+                "a quotable AWS_ variable of a process that needs a service",
+                &needs_store("AWS_PROFILE = \"x\"\n"),
+                "sets `AWS_PROFILE`",
+            ),
+            Case::new(
+                "an AWS_ variable of a service",
+                &format!(
+                    "{store}[service.store.env]\nAWS_FAKEsvcTOKENabcdefABCDEF0123456789 = \"x\"\n\n{}",
+                    single("")
+                ),
+                "which mxv sets itself",
+                "FAKEsvcTOKEN",
+            ),
+            Case::new(
+                "a variable that a process and its service both set",
+                &format!(
+                    "{store}[service.store.env]\nFake_BOTHtokenABCdef0123456789xyz = \"x\"\n\n{}",
+                    single("[processes.web.env]\nFake_BOTHtokenABCdef0123456789xyz = \"y\"\n")
+                        .replace(
+                            "[processes.web]\n",
+                            "[processes.web]\nneeds = [\"store\"]\n"
+                        )
+                ),
+                "also sets",
+                "BOTHtoken",
+            ),
+            Case::new(
+                "a ready log pattern that is not quotable",
+                &ready("tok_FAKEREADYabcdefABCDEF0123456789"),
+                "mxv::process::not_ready",
+                "FAKEREADY",
+            )
+            .reached_by_up(),
+            Case::twin(
+                "a quotable ready log pattern",
+                &ready("never-ready"),
+                "`never-ready`",
+            )
+            .reached_by_up(),
+        ],
+        None,
+    );
+}
+
+/// The healthy rows of `mxv needs` print a contract, a socket path, a
+/// unit name and the names of ports and routes, because they are the facts
+/// that the command exists to print, and phase's "could not start" message
+/// prints the program of a process that is missing. Each check refuses a
+/// value with a scheme, a ':', an '@', a '?', a '#' or a space, so neither
+/// a secret reference nor a URL with a password reaches a row. A token
+/// typed where such a name belongs, made only of the characters the name
+/// takes, is printed: a character check cannot tell it from a name. This
+/// test pins both halves of that limit.
+#[test]
+fn a_contract_a_socket_path_a_unit_port_or_route_name_and_a_program_print_only_values_inside_their_character_sets()
+ {
     let setup = Setup::new();
     let manifest = single(
         "[needs.refused-contract]\ncontract = \"op://V/FAKESECRET83\"\nfrom = \"http\"\n\n[needs.token-contract]\ncontract = \"ghp_FAKETOKEN82contract\"\nfrom = \"http\"\n\n[provides.refused-path]\nkind = \"socket\"\nunit = \"web\"\npath = \"https://u:FAKEPASS88@h/x.sock\"\n\n[provides.token-path]\nkind = \"socket\"\nunit = \"web\"\npath = \"api.example.com/v1/FAKETOKEN89token\"\n",
     )
     .replace("[processes.web]", "[processes.ghp_faketoken90name]")
     .replace("unit = \"web\"", "unit = \"ghp_faketoken90name\"");
+    let manifest = format!(
+        "ports = [\"tok_FAKETOKEN91portABCdef0123456789\"]\nroutes = [\"tok_FAKETOKEN91portABCdef0123456789\"]\n{manifest}"
+    );
     setup.repository("shelf", &[("mxv.toml", &manifest)]);
     setup.origin("shelf", "https://github.com/acme/shelf");
-    let (exit, document, said) = streams(&setup, &["needs", "--repo", "shelf"]);
+    let (exit, document, needs) = streams(&setup, &["needs", "--repo", "shelf"]);
     assert_eq!(exit, 0, "{document}");
-    for (stream, text) in &said {
+    for (stream, text) in &needs {
         for refused in ["FAKESECRET83", "FAKEPASS88", "op://"] {
             assert!(!text.contains(refused), "{refused} in {stream}: {text}");
         }
@@ -624,7 +979,22 @@ fn a_contract_a_socket_path_and_a_unit_name_print_only_values_inside_their_chara
         "ghp_FAKETOKEN82contract",
         "FAKETOKEN89token",
         "ghp_faketoken90name",
+        "tok_FAKETOKEN91portABCdef0123456789",
     ] {
         assert!(printed.contains(token), "{token} is not printed: {printed}");
     }
+    let program = "/nonexistent/fakeprogram92/tok_FAKETOKEN92programABCdef";
+    setup.repository(
+        "spool",
+        &[(
+            "mxv.toml",
+            &format!("[processes.web]\nargv = [\"{program}\"]\n"),
+        )],
+    );
+    let _ = setup.workspace(&["spool"]);
+    let started = said(&setup, &["up", "-w", "triage", "--no-input"]);
+    assert!(
+        started.contains("FAKETOKEN92program"),
+        "the missing program is not printed: {started}"
+    );
 }

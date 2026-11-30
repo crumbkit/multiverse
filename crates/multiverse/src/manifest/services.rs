@@ -378,8 +378,8 @@ fn check_service_env(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the service {service_q} sets {name}, which mxv sets itself for every process that needs a service",
-                service_q = quoted(service)
+                    "the service {service_q} sets {name_q}, which mxv sets itself for every process that needs a service",
+                service_q = quoted(service), name_q = quoted(name)
                 ),
             ));
         }
@@ -468,8 +468,8 @@ pub(super) fn check_needs(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process {process_q} sets {name}, and a process that needs a service receives only the AWS_ variables that mxv sets",
-                process_q = quoted(process)
+                    "the process {process_q} sets {name_q}, and a process that needs a service receives only the AWS_ variables that mxv sets",
+                process_q = quoted(process), name_q = quoted(name)
                 ),
             ));
         }
@@ -480,8 +480,8 @@ pub(super) fn check_needs(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process {process_q} sets {name}, which the service {service_q} that it needs also sets",
-                process_q = quoted(process), service_q = quoted(service)
+                    "the process {process_q} sets {name_q}, which the service {service_q} that it needs also sets",
+                process_q = quoted(process), service_q = quoted(service), name_q = quoted(name)
                 ),
             ));
         }

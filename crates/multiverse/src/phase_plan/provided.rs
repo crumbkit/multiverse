@@ -62,9 +62,10 @@ use super::{
     CheckoutMirror, CheckoutOrigin, Inputs, ProvidedBind, ProxyUrls, RefusedBind, RefusedBinds,
     Unrunnable, UnrunnableKind, placed,
 };
-use crate::manifest::deployed::Deployed;
+use crate::manifest::deployed::{Deployed, table_name};
 use crate::manifest::{MANIFEST_FILE, Manifest, Process, ReadyCheck, StarmapFound, Unit};
 use crate::mirror::RepoOrigin;
+use crate::name::{quoted, quoted_path};
 use crate::needs::{Holder, Known, Met, Need, ProvidedVariable, Provider as NeedProvider};
 use crate::runs::ProcessNote;
 
@@ -456,8 +457,8 @@ impl Provider for PortProvider<'_> {
             // `deployed_target` refuses a port bind to a deployed
             // provider, so this is not reached.
             Found::Deployed(deployed) => Err(ProviderError::new(format!(
-                "`{}` is deployed, and a deployed provider has no local port",
-                deployed.folder
+                "{} is deployed, and a deployed provider has no local port",
+                quoted(&deployed.folder)
             ))),
         }
     }
@@ -585,15 +586,15 @@ fn deployed_target(
         _ => return None,
     };
     let table = format!(
-        "[deployed.{}] of {}",
-        deployed.folder,
+        "{} of {}",
+        table_name(&deployed.folder),
         deployed.file.display()
     );
     if reference.kind().as_str() == PORT_KIND {
         return Some(Err(Unknown {
             reason: format!(
-                "{table} marks `{}` as deployed, and a deployed provider has no local port, so a `{PORT_KIND}` bind cannot name it",
-                deployed.folder
+                "{table} marks {} as deployed, and a deployed provider has no local port, so a `{PORT_KIND}` bind cannot name it",
+                quoted(&deployed.folder)
             ),
             ..unknown
         }));
@@ -991,44 +992,66 @@ pub(super) fn spec_of(
         return Ok(None);
     }
     let (file, named) = file_of(inputs, process);
-    let invalid = |reason: String| Unrunnable {
-        kind: UnrunnableKind::StarmapInvalid { file: file.clone() },
-        unit: Some(name.to_owned()),
-        message: format!("the starmap file {} of `{name}` {reason}", file.display()),
-    };
+    // A failure names the file relative to the process's checkout, whose
+    // path has the form of the process's `cwd`, or else relative to the
+    // directory that the manifest's paths start from, when the process
+    // runs in none of the checkouts.
+    let placed = placed(inputs, name, process);
+    let root = placed
+        .as_ref()
+        .map_or(inputs.checkout, |(source, _)| source.as_path());
     if !named {
         // The default file gets the checks that the manifest gives a file
         // its `starmap` key names: a regular file inside the process's
         // checkout, and no symbolic link.
-        let (source, _) = placed(inputs, name, process)?;
-        match crate::manifest::starmap_file_found(&file, &source) {
+        let (source, _) = placed.as_ref().map_err(Clone::clone)?;
+        match crate::manifest::starmap_file_found(&file, source) {
             Ok(()) => {}
             Err(StarmapFound::Missing) => return Ok(None),
-            Err(found) => return Err(invalid(found_reason(found).to_owned())),
+            Err(found) => {
+                return Err(starmap_invalid(&file, root, name, found_reason(found)));
+            }
         }
     }
-    let spec = read_spec(&file, name)?;
+    let spec = read_spec(&file, root, name)?;
     Ok(Some((spec, file)))
 }
 
-/// Returns the spec of the starmap file `file` of the process `name`.
+/// Returns the spec of the starmap file `file` of the process `name`,
+/// whose checkout is `root`.
 ///
 /// # Errors
 ///
 /// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] when the
 /// file cannot be read or does not parse. A file that does not parse is
 /// named by [`not_parsed`], so the message quotes no value of the file.
-pub(crate) fn read_spec(file: &Path, name: &str) -> Result<Spec, Unrunnable> {
-    let invalid = |reason: String| Unrunnable {
-        kind: UnrunnableKind::StarmapInvalid {
-            file: file.to_path_buf(),
-        },
-        unit: Some(name.to_owned()),
-        message: format!("the starmap file {} of `{name}` {reason}", file.display()),
-    };
+pub(crate) fn read_spec(file: &Path, root: &Path, name: &str) -> Result<Spec, Unrunnable> {
     let text = crate::store::read_to_string(file)
-        .map_err(|error| invalid(format!("cannot be read: {error}")))?;
-    Spec::parse(&text).map_err(|error| invalid(not_parsed(&text, &error)))
+        .map_err(|error| starmap_invalid(file, root, name, &format!("cannot be read: {error}")))?;
+    Spec::parse(&text)
+        .map_err(|error| starmap_invalid(file, root, name, &not_parsed(&text, &error)))
+}
+
+/// Returns the failure of the starmap file `file` of the process `name`,
+/// whose checkout is `root`, which `reason` says. The failure
+/// names the file by its path relative to `root`, as [`quoted_path`]
+/// quotes it, and as `(not quoted)` when the file lies outside `root`, so
+/// the absolute path and any text that the manifest wrote where a path
+/// belongs, such as a secret reference, stay out of the message.
+pub(crate) fn starmap_invalid(file: &Path, root: &Path, name: &str, reason: &str) -> Unrunnable {
+    let relative = super::lexical(file)
+        .strip_prefix(super::lexical(root))
+        .ok()
+        .map(Path::to_path_buf);
+    let shown = relative.as_deref().map_or_else(
+        || "(not quoted)".to_owned(),
+        |path| quoted_path(path).to_string(),
+    );
+    Unrunnable {
+        kind: UnrunnableKind::StarmapInvalid { file: relative },
+        unit: Some(name.to_owned()),
+        message: format!("the starmap file {shown} of {} {reason}", quoted(name)),
+    }
 }
 
 /// Returns why the starmap file `text` does not parse, as `error` says,
@@ -1194,7 +1217,8 @@ pub(crate) struct Skipped {
     /// `None` when the bind names a unit.
     pub(crate) need: Option<(String, String)>,
     /// The deployed table that the bind reaches and that gives no URL for
-    /// the variable, as `[deployed.<folder>] of <file>`, or `None` when
+    /// the variable, as `[deployed.<folder>] of <file>` or
+    /// `a [deployed.*] table of <file>`, or `None` when
     /// the bind reaches no deployed table.
     pub(crate) deployed: Option<String>,
 }
@@ -1298,10 +1322,11 @@ fn skipped_need(
     })
 }
 
-/// Returns `[deployed.<folder>] of <file>` for `deployed`, the table that
-/// the `multiverse/url` bind `reference` of `name` reaches, when it gives
-/// no URL for `name`, or `None` when it gives one or the bind is of
-/// another kind, which the plan checks as usual.
+/// Returns `[deployed.<folder>] of <file>` for `deployed`, or
+/// `a [deployed.*] table of <file>` when its folder is not quotable, the
+/// table that the `multiverse/url` bind `reference` of `name` reaches,
+/// when it gives no URL for `name`, or `None` when it gives one or the
+/// bind is of another kind, which the plan checks as usual.
 fn without_url(
     place: &Place,
     name: &Name,
@@ -1312,8 +1337,8 @@ fn without_url(
         && deployed.url_for(&place.consumers, name.as_str()).is_none())
     .then(|| {
         format!(
-            "[deployed.{}] of {}",
-            deployed.folder,
+            "{} of {}",
+            table_name(&deployed.folder),
             deployed.file.display()
         )
     })

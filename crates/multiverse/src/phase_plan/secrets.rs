@@ -58,7 +58,7 @@ use starmap_resolve::{
 
 use super::{Inputs, ManifestEnvironment, Unrunnable, UnrunnableKind, placed, provided};
 use crate::error::Error;
-use crate::manifest::deployed::ConsumerValue;
+use crate::manifest::deployed::{ConsumerValue, table_name};
 use crate::manifest::{Manifest, Process};
 use crate::needs::{SecretKind, SecretVariable};
 use crate::phase_plan::CallerEnvironment;
@@ -361,8 +361,8 @@ fn chosen(
                         kind: UnrunnableKind::Plan,
                         unit: Some(name.to_owned()),
                         message: format!(
-                            "[deployed.{}] of {} gives {variable} of `{consumer}` a secret reference, and the starmap file {} does not declare {variable} with source = \"secret\"",
-                            deployed.folder,
+                            "{} of {} gives {variable} of `{consumer}` a secret reference, and the starmap file {} does not declare {variable} with source = \"secret\"",
+                            table_name(&deployed.folder),
                             deployed.file.display(),
                             file.display()
                         ),
