@@ -74,6 +74,7 @@ fn plan_with(
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
 }
 

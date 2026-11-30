@@ -258,8 +258,14 @@ impl Environment {
             .with_host(Host::mxv())
             .with_proxy_urls(self.state()?.join("workspaces"), https)
             .with_mirrors(self.mirrors()?)
+            .with_services(self.service_data()?)
             .with_caller(self.caller.clone())
-            .with_protected(vec![self.state()?, self.mirrors()?, self.proxy_data()?]);
+            .with_protected(vec![
+                self.state()?,
+                self.mirrors()?,
+                self.proxy_data()?,
+                self.service_data()?,
+            ]);
         if self.test_keychain {
             runs = runs.with_keychain(multiverse::KeychainPlace::Scratch(
                 self.state()?.join("test-keychain"),
@@ -346,6 +352,13 @@ impl Environment {
     /// `$XDG_STATE_HOME/mxv/workspaces`.
     pub(crate) fn records(&self) -> Result<PathBuf, MxvFailure> {
         Ok(self.state()?.join("workspaces"))
+    }
+
+    /// Returns the directory of the workspaces' service data,
+    /// `$XDG_DATA_HOME/mxv/services`, which holds each workspace's
+    /// PostgreSQL cluster and secret and which no sandboxed app may touch.
+    pub(crate) fn service_data(&self) -> Result<PathBuf, MxvFailure> {
+        Ok(self.bases()?.data.join("mxv").join("services"))
     }
 
     /// Returns the directory of the bare mirrors that the workspaces' clones

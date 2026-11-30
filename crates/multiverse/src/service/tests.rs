@@ -108,7 +108,13 @@ fn a_process_receives_the_common_variables_each_endpoint_it_needs_and_each_servi
         "MAIL_ENDPOINT".to_owned(),
         ServiceValue::parse("{host_port}").unwrap(),
     );
-    let variables = variables([&store, &mail], &ports());
+    let (store_name, mail_name) = ("store".to_owned(), "mail".to_owned());
+    let login = crate::service::Login::of("worker", None);
+    let variables = variables(
+        [(&store_name, &store), (&mail_name, &mail)],
+        &ports(),
+        &login,
+    );
     assert_eq!(
         variables,
         BTreeMap::from(

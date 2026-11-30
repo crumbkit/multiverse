@@ -101,6 +101,7 @@ fn plan_in(
         urls,
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
 }
 
@@ -397,6 +398,7 @@ fn a_provided_variable_beats_a_passed_through_one() {
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
     .unwrap();
     assert_eq!(resolved(&built, "shelf-web")["TZ"], "41000");
@@ -442,6 +444,7 @@ fn an_optional_variable_whose_port_has_no_host_port_yet_is_left_out() {
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     };
     let process = &manifest.processes["shelf-web"];
     let values = super::values(&inputs, "shelf-web", process).unwrap().values;
@@ -589,6 +592,7 @@ fn the_permissions_check_refuses_a_wrong_bind_with_no_ports_given() {
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     };
     let failure = permissions(&inputs, &["shelf-web".to_owned()]).unwrap_err();
     assert!(
@@ -660,6 +664,7 @@ fn a_starmap_key_names_the_file_that_the_process_reads_in_place_of_the_default()
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     };
     let found = super::values(&inputs, "shelf-web", &manifest.processes["shelf-web"])
         .unwrap()
@@ -876,6 +881,7 @@ fn the_permissions_check_admits_an_optional_bind_to_a_missing_checkout_with_no_p
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     };
     let granted = permissions(&inputs, &["shelf-web".to_owned()]);
     assert!(granted.is_ok(), "{:?}", granted.err());
@@ -922,6 +928,7 @@ fn permissions_failure(spec: &str) -> Unrunnable {
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     };
     match permissions(&inputs, &["shelf-web".to_owned()]) {
         Ok(_) => panic!("the permissions check passed"),
@@ -1077,6 +1084,7 @@ fn permissions_of(
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     };
     let units: Vec<String> = units.iter().map(|unit| (*unit).to_owned()).collect();
     permissions(&inputs, &units)
@@ -1247,6 +1255,7 @@ fn with_needs(
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: origins.clone(),
+        native: Default::default(),
     };
     (
         build(&inputs(&ports)),
@@ -1556,6 +1565,7 @@ fn plan_of_unit(
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: origins.clone(),
+        native: Default::default(),
     };
     (
         build(&inputs(ports)),
@@ -1846,6 +1856,7 @@ fn with_deployed(
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: origins_with("catalogue"),
+        native: Default::default(),
     };
     (
         build(&inputs(&ports)),

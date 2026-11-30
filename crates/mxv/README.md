@@ -1463,7 +1463,7 @@ needs = ["store", "mail", "jobs", "keys"]
 
 | Key | Meaning |
 | --- | --- |
-| `service.<name>.kind` | `dynamodb`, `s3`, `sqs` or `kms`. It is required. |
+| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms` or `postgres`, which [Local PostgreSQL](#local-postgresql) describes. It is required. |
 | `service.<name>.tables` | DynamoDB tables, only for `dynamodb`. Each key names a table of 3 to 255 letters, digits, `_`, `-` and `.`. `hash` is required and `range` is optional; each is `<attribute>:<type>`, where the type is `S`, `N` or `B`. `ttl` names the attribute that holds each item's expiry time. `indexes.<name>` declares a global secondary index with its own `hash` and optional `range`. Every table is on-demand and every index projects all attributes. |
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
@@ -1475,14 +1475,16 @@ The placeholders of a service's `env` are these.
 
 | Placeholder | Value |
 | --- | --- |
-| `{endpoint}` | `http://127.0.0.1:<port>`, the backend's endpoint. |
+| `{endpoint}` | `http://127.0.0.1:<port>`, the backend's endpoint, for the AWS kinds. |
+| `{url}` | The connection URL, for the `postgres` kind. |
 | `{port}` | The backend's host port. |
 | `{host_port}` | `127.0.0.1:<port>`, for a client that takes a host and a port with no scheme. |
 | `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}` | The resource's name. |
 | `{queue_url.<name>}` | `http://127.0.0.1:<port>/queue/us-east-1/000000000000/<name>`. |
 | `{key.<name>}` | `alias/<name>`. |
 
-A placeholder must name a resource that its own service declares. `{{`
+A placeholder must name a resource that its own service declares, and
+`{endpoint}` and `{url}` only appear in a kind that has them. `{{`
 and `}}` write a literal brace.
 
 Each process that needs a service receives these variables, and its
@@ -1575,7 +1577,8 @@ next `up` starts them empty and provisions every resource again.
 
 `mxv show` lists each service's variables in `services`, with the host
 ports that the workspace holds, or `<port>` before the first `up`. No
-value is a secret, because the access keys are the literal `test`. A
+value is a secret, because the access keys are the literal `test`, and a
+PostgreSQL password shows as `<password>`. A
 manifest that declares services and no process is valid, and `up` starts
 the backends and provisions the resources.
 
@@ -1592,6 +1595,75 @@ to the apps in its `connect` list. mxv adds the backend of each service in
 `needs` to that list, so a sandboxed process reaches its services with no
 further grant. The manifest cannot name `mxv-services` or `mxv-aws` in
 `connect` itself, because `connect` names units of the manifest.
+
+### Local PostgreSQL
+
+A `postgres` service is one database of a PostgreSQL cluster that belongs
+to the workspace. mxv runs the `postgres`, `initdb` and `psql` that it
+finds on PATH, version 15 or later, from Homebrew, mise, Postgres.app or
+any other install, and downloads nothing. It needs no Docker.
+
+```toml
+[service.db]
+kind = "postgres"
+env = { DATABASE_URL = "{url}" }
+
+[processes.web]
+argv = ["bin/rails", "server"]
+needs = ["db"]
+
+[tasks.prepare]
+argv = ["bin/rails", "db:prepare"]
+needs = ["db"]
+```
+
+A `postgres` service declares no resources. Its name, at most 56
+characters and none of `postgres`, `template0` and `template1`, which every
+cluster holds for itself, names its database, and its `env` takes
+`{url}`, `{port}` and `{host_port}`.
+
+`up` looks for `postgres` on the PATH and in the directory that the
+workspace's host processes receive, and runs `postgres --version` with
+their variables, so the PATH of mise or another version manager decides
+which PostgreSQL runs. `initdb` and `psql` must sit beside it. With no
+PostgreSQL, `up` fails with `mxv::service::binary_missing` before
+anything starts, and the hint names `brew install postgresql@18`; a
+version below 15 fails with `mxv::service::binary_too_old`. The plan
+records the program's path and version, so a `brew upgrade` restarts the
+server at the next `up`.
+
+| Name | What it is |
+| --- | --- |
+| `mxv-postgres` | The host app that runs the server, on the port `mxv-postgres` of the workspace's ledger. It listens on 127.0.0.1 only and makes no Unix socket. `mxv down` stops it with INT, PostgreSQL's fast shutdown. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/postgres/` | The cluster, which `initdb` makes at the first `up`. `down` and a later `up` keep it. A cluster of another major version than the server on PATH fails `up` with `mxv::postgres::cluster_version`, which names both versions; install that major, or run `mxv down`, delete the `postgres/` directory, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/secret` | 32 random bytes, mode 0600, which every password of the workspace derives from. A lost secret is replaced at the next `up`, which sets every password again. |
+| `mxv-db-<service>` | The role that owns the service's database. It cannot log in. |
+| `<process>` | The role that each process that needs the service logs in as. It is a member of the service's owner role, and its session takes that role in the service's database, so the tables that a process creates belong to the owner role and every process of the service can use them. A process that needs postgres has a name of at most 63 characters that does not start with `pg_` and is neither `public` nor `none`, which PostgreSQL reserves. |
+| `mxv-task` | The role that every task logs in as, a member of every owner role. |
+| `mxv-admin` | The superuser, which only `mxv-provision` uses. |
+
+Each password is the hex HMAC-SHA256 of the workspace's secret and the
+role's name, so two workspaces never share one. `mxv-provision` creates
+each database and role that is missing and sets every password through
+`psql` on each run, and never drops a role or a database. A role can
+connect only to the databases of its services: each run revokes a
+membership that the needs no longer name, and a process that needs no
+postgres service any more loses its login until it needs one again.
+
+A process or task that needs one `postgres` service also receives
+`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
+and libpq read. One that needs two receives only each service's `env`. A
+manifest that sets a variable that starts with `PG` fails with
+`mxv::manifest::invalid` and its line. A process that needs only
+`postgres` services receives no `AWS_` variable.
+
+`{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<service>`. The
+password reaches the process only through its environment, and `mxv show`
+prints `<password>` in its place.
+
+`mxv remove` does not yet delete a workspace's service data, which stays
+in `$XDG_DATA_HOME/mxv/services/<workspace id>/` until it is deleted by
+hand.
 
 ## Stable names for HTTP ports
 

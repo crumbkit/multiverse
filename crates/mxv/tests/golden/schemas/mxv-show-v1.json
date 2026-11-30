@@ -746,7 +746,7 @@
           ]
         },
         "services": {
-          "description": "Each local AWS service of the workspace's manifest, by name, with\nthe variables that a process that needs it receives, such as\n`AWS_ENDPOINT_URL_DYNAMODB` and the service's own `env`. A value\nholds `<port>` until the first `mxv up` gives the service's backend\na host port. No value is a secret: the access keys are the literal\n`test`.",
+          "description": "Each service of the workspace's manifest, by name, with the\nvariables that a process that needs it receives, such as\n`AWS_ENDPOINT_URL_DYNAMODB` for a local AWS service, libpq's\n`PGHOST` and `PGPASSWORD` for a postgres service, and the service's\nown `env`. A value holds `<port>` until the first `mxv up` gives the\nservice's backend a host port. A local AWS service's access keys are\nthe literal `test`. A postgres service's values show `<role>` in\nplace of the role of the process and `<password>` in place of its\npassword, which `mxv phase provision` sets on the role at each\n`mxv up`, after `mxv phase postgres` starts the server.",
           "type": "object",
           "additionalProperties": {
             "type": "object",

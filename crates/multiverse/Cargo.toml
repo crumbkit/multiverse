@@ -35,6 +35,9 @@ crumbkit-durable = { workspace = true }
 # sha2 takes the digest of each file that `mxv archive` copies out of a
 # workspace's directory, which `mxv restore` checks before it writes it back.
 sha2 = { workspace = true }
+# hmac derives the password of each PostgreSQL role from the workspace's
+# secret, as the hex HMAC-SHA256 of the secret and the role's name.
+hmac = { workspace = true }
 # tar writes and reads `ignored.tar`, the private file in which `mxv
 # archive` keeps a workspace's ignored files, with their permission bits
 # and link targets.

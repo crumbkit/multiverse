@@ -1,6 +1,8 @@
 //! The process table that mxv's `clean` and `reclaim` read, as phase reads
 //! it, and the runner of the programs other than git that the library
-//! starts: the check commands of a manifest's secrets, `gh` and `board`
+//! starts: the check commands of a manifest's secrets, `gh` and `board`,
+//! the version commands of the servers on the host's PATH, and the
+//! `initdb`, `postgres` and `psql` of a workspace's postgres services
 //! (PROC-1).
 
 use std::path::Path;
@@ -8,7 +10,8 @@ use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 use crumbkit_process::{
-    Capture, ChildFinished, Outcome, OverLimit, RunError, RunOptions, Scope, Status,
+    Capture, ChildFinished, Input, Outcome, OverLimit, RunError, RunOptions, Scope, Status,
+    Zeroizing,
 };
 use phase::host::ProcessError;
 
@@ -91,6 +94,19 @@ pub(crate) fn run_command(
     deadline: Duration,
     keep_stdout: bool,
 ) -> Ran {
+    run_command_in(words, dir, None, deadline, keep_stdout)
+}
+
+/// Runs `words` as [`run_command`] does, with only the variables of `env`
+/// when it is `Some`, as phase gives a host process its environment, and
+/// with mxv's own environment otherwise.
+pub(crate) fn run_command_in(
+    words: &[String],
+    dir: &Path,
+    env: Option<&[(String, String)]>,
+    deadline: Duration,
+    keep_stdout: bool,
+) -> Ran {
     let Some((program, arguments)) = words.split_first() else {
         return Ran::Unstartable;
     };
@@ -100,6 +116,11 @@ pub(crate) fn run_command(
     )]
     let mut command = Command::new(program);
     command.args(arguments).current_dir(dir);
+    if let Some(env) = env {
+        command
+            .env_clear()
+            .envs(env.iter().map(|(name, value)| (name, value)));
+    }
     let stdout = if keep_stdout {
         Capture::from(Capture::whole(MOST_KEPT_BYTES).over(OverLimit::Sink))
     } else {
@@ -127,6 +148,76 @@ pub(crate) fn run_command(
         // has killed and reaped it, as a failed wait did before.
         Err(_) => Ran::TimedOut,
     }
+}
+
+/// Runs `words` with `input` on its standard input, mxv's own environment
+/// with `set` added and `unset` left out, and mxv's own standard output and
+/// error, so what it writes lands in the log of the app that runs mxv. It
+/// waits at most `deadline`. It runs the `initdb`, the single-user
+/// `postgres` and the `psql` of a workspace's postgres services, whose
+/// input can hold a password, which crumbkit-process clears once written.
+pub(crate) fn run_logged(
+    words: &[String],
+    set: &[(&str, &str)],
+    unset: &[&str],
+    input: Vec<u8>,
+    deadline: Duration,
+) -> Ran {
+    let Some((program, arguments)) = words.split_first() else {
+        return Ran::Unstartable;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/process.rs starts the programs other than git (PROC-1)"
+    )]
+    let mut command = Command::new(program);
+    command.args(arguments).envs(set.iter().copied());
+    for name in unset {
+        command.env_remove(name);
+    }
+    let options = RunOptions::new()
+        .stdin(Input::Bytes(Zeroizing::new(input)))
+        .stdout(Capture::inherit())
+        .stderr(Capture::inherit())
+        .scope(Scope::Child)
+        .deadline(deadline_in(deadline));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/process.rs starts the programs other than git (PROC-1)"
+    )]
+    let ran = crumbkit_process::run(command, &options);
+    match ran {
+        Ok(finished) => ran_to_its_end(&finished).map_or(Ran::TimedOut, |status| Ran::Exited {
+            success: status.success(),
+            stdout: Vec::new(),
+        }),
+        Err(RunError::Start(_)) => Ran::Unstartable,
+        Err(_) => Ran::TimedOut,
+    }
+}
+
+/// Replaces mxv with `words`, a program and its arguments, in mxv's own
+/// environment with `unset` left out, so the program keeps mxv's process
+/// id and phase's keeper signals it directly. It returns only when the
+/// program cannot be started, with the reason.
+pub(crate) fn exec(words: &[String], unset: &[&str]) -> std::io::Error {
+    let Some((program, arguments)) = words.split_first() else {
+        return std::io::Error::other("the command is empty");
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/process.rs starts the programs other than git (PROC-1)"
+    )]
+    let mut command = Command::new(program);
+    command.args(arguments);
+    for name in unset {
+        command.env_remove(name);
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/process.rs starts the programs other than git, and `mxv phase postgres` becomes the server that phase supervises (PROC-1)"
+    )]
+    std::os::unix::process::CommandExt::exec(&mut command)
 }
 
 /// Returns the exit status of `finished` when its child ran to its own end,

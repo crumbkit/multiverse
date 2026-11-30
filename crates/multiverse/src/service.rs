@@ -33,12 +33,17 @@
 //! once the backends are ready. Each kind's facts, such as its backend,
 //! port and family, are one row of the kind registry in `service/kind.rs`.
 //!
+//! A postgres service is one database of the workspace's cluster, which
+//! the host's PostgreSQL serves in the host app [`POSTGRES_APP`], as the
+//! `native` module describes.
+//!
 //! A process that lists a service in `needs` starts after the service's
 //! backend and the provisioning, and receives the variables that
-//! [`variables`] returns: the AWS SDKs' endpoint, region and credential
-//! variables, which point it at the backends, and the service's own `env`.
-//! No value is a secret: the access keys are the literal `test`, which the
-//! backends accept and real AWS refuses.
+//! [`variables`] returns: for an AWS kind, the AWS SDKs' endpoint, region
+//! and credential variables, which point it at the backends, and for every
+//! kind the service's own `env`. No AWS value is a secret: the access keys
+//! are the literal `test`, which the backends accept and real AWS refuses.
+//! A postgres `{url}` carries the process's own password.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,8 +52,12 @@ use serde::{Deserialize, Serialize};
 use crate::braces::{self, BadBrace, Piece};
 
 mod kind;
+pub(crate) mod native;
 
 pub use kind::{Backend, Family, ServiceKind};
+pub(crate) use kind::{is_bucket_name, is_key_name, is_queue_name, is_table_name};
+pub(crate) use native::Login;
+pub use native::postgres::POSTGRES_APP;
 
 #[cfg(test)]
 mod tests;
@@ -217,12 +226,16 @@ impl Service {
     }
 
     /// Reports whether the service declares the resource that
-    /// `placeholder` names. A placeholder that names no resource, such as
-    /// `{endpoint}`, is declared by every service.
+    /// `placeholder` names. `{port}` and `{host_port}` are declared by
+    /// every service, `{endpoint}` by an AWS kind and `{url}` by a native
+    /// kind.
     #[must_use]
     pub fn declares(&self, placeholder: &Placeholder) -> bool {
+        let native = self.kind.family() == Family::Native;
         match placeholder {
-            Placeholder::Endpoint | Placeholder::Port | Placeholder::HostPort => true,
+            Placeholder::Port | Placeholder::HostPort => true,
+            Placeholder::Endpoint => !native,
+            Placeholder::Url => native,
             Placeholder::Table(name) => self.tables.contains_key(name),
             Placeholder::Bucket(name) => self.buckets.contains(name),
             Placeholder::Queue(name) | Placeholder::QueueUrl(name) => {
@@ -234,12 +247,13 @@ impl Service {
 
     /// Returns the variables of the service's `env`, each rendered with
     /// the host port `port` of its backend, or with `<port>` in its place
-    /// when the workspace holds no port for the backend yet.
+    /// when the workspace holds no port for the backend yet, and with `url`
+    /// for `{url}`.
     #[must_use]
-    pub fn rendered_env(&self, port: Option<u16>) -> BTreeMap<String, String> {
+    pub fn rendered_env(&self, port: Option<u16>, url: Option<&str>) -> BTreeMap<String, String> {
         self.env
             .iter()
-            .map(|(variable, value)| (variable.clone(), value.render(port)))
+            .map(|(variable, value)| (variable.clone(), value.render_with(port, url)))
             .collect()
     }
 }
@@ -254,6 +268,9 @@ pub enum Placeholder {
     /// `{host_port}`, `127.0.0.1:<port>` without a scheme, for a client
     /// such as DuckDB's httpfs that takes a host and a port.
     HostPort,
+    /// `{url}`, a native service's connection URL with the process's own
+    /// role and password, such as `postgres://web:<password>@...`.
+    Url,
     /// `{table.<name>}`, the table's name.
     Table(String),
     /// `{bucket.<name>}`, the bucket's name.
@@ -274,6 +291,7 @@ impl Placeholder {
             "endpoint" => return Some(Self::Endpoint),
             "port" => return Some(Self::Port),
             "host_port" => return Some(Self::HostPort),
+            "url" => return Some(Self::Url),
             _ => {}
         }
         let (kind, name) = inside.split_once('.')?;
@@ -299,6 +317,7 @@ impl Placeholder {
             Self::Endpoint => "{endpoint}".to_owned(),
             Self::Port => "{port}".to_owned(),
             Self::HostPort => "{host_port}".to_owned(),
+            Self::Url => "{url}".to_owned(),
             Self::Table(name) => format!("{{table.{name}}}"),
             Self::Bucket(name) => format!("{{bucket.{name}}}"),
             Self::Queue(name) => format!("{{queue.{name}}}"),
@@ -308,10 +327,12 @@ impl Placeholder {
     }
 
     /// Returns the value of the placeholder with the backend's host port
-    /// `port`, or with `<port>` in its place when it is `None`.
-    fn render(&self, port: Option<u16>) -> String {
+    /// `port`, or with `<port>` in its place when it is `None`, and with
+    /// `url` for `{url}`, or `<url>` when it is `None`.
+    fn render(&self, port: Option<u16>, url: Option<&str>) -> String {
         let port = port.map_or_else(|| "<port>".to_owned(), |port| port.to_string());
         match self {
+            Self::Url => url.unwrap_or("<url>").to_owned(),
             Self::Endpoint => format!("http://{HOST}:{port}"),
             Self::Port => port,
             Self::HostPort => format!("{HOST}:{port}"),
@@ -370,38 +391,55 @@ impl ServiceValue {
     /// host port `port`, or with `<port>` in its place when it is `None`.
     #[must_use]
     pub fn render(&self, port: Option<u16>) -> String {
+        self.render_with(port, None)
+    }
+
+    /// Returns the value that [`ServiceValue::render`] returns, with `url`
+    /// for `{url}`.
+    #[must_use]
+    pub fn render_with(&self, port: Option<u16>, url: Option<&str>) -> String {
         self.parts
             .iter()
             .map(|part| match part {
                 ValuePart::Text(text) => text.clone(),
-                ValuePart::Placeholder(placeholder) => placeholder.render(port),
+                ValuePart::Placeholder(placeholder) => placeholder.render(port, url),
             })
             .collect()
     }
 }
 
-/// Returns the variables of a process that needs `services`, each with
-/// its service, with the backends' host ports in `ports` by port name: the
-/// [`COMMON_VARIABLES`], the endpoint variable of each kind, and each
-/// service's own `env`. A backend whose port `ports` lacks renders as
+/// Returns the variables of a process that needs `needed`, each service
+/// by name, which logs in with `login`, with the backends' host ports in
+/// `ports` by port name: the [`COMMON_VARIABLES`] and the endpoint variable
+/// of each AWS kind, each service's own `env`, and libpq's variables for one
+/// postgres service. A backend whose port `ports` lacks renders as
 /// `<port>`.
 #[must_use]
 pub(crate) fn variables<'a>(
-    services: impl IntoIterator<Item = &'a Service>,
+    needed: impl IntoIterator<Item = (&'a String, &'a Service)>,
     ports: &BTreeMap<String, u16>,
+    login: &Login,
 ) -> BTreeMap<String, String> {
-    let mut variables: BTreeMap<String, String> = COMMON_VARIABLES
+    let needed: Vec<(&String, &Service)> = needed.into_iter().collect();
+    let aws = needed
         .iter()
+        .any(|(_, service)| service.kind.family() == Family::Aws);
+    let common = COMMON_VARIABLES.iter().filter(|_| aws);
+    let mut variables: BTreeMap<String, String> = common
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    for service in services {
+    for (name, service) in &needed {
         let port = ports.get(service.kind.port()).copied();
-        variables.insert(
-            service.kind.endpoint_variable().to_owned(),
-            Placeholder::Endpoint.render(port),
-        );
-        variables.extend(service.rendered_env(port));
+        if let Some(endpoint) = service.kind.endpoint_variable() {
+            variables.insert(
+                endpoint.to_owned(),
+                Placeholder::Endpoint.render(port, None),
+            );
+        }
+        let url = native::url(name, service, port, login);
+        variables.extend(service.rendered_env(port, url.as_deref()));
     }
+    variables.extend(native::connection_variables(&needed, ports, login));
     variables
 }
 
@@ -510,9 +548,10 @@ pub(crate) fn check_bindings<'a>(
     for (name, service) in services {
         // Two services on one port render a placeholder alike, so the value
         // with the port's name in place of its number compares them.
-        let port = service.kind.port();
+        // Each service's `{url}` names its own database.
+        let (port, url) = (service.kind.port(), format!("<url of {name}>"));
         for (variable, value) in &service.env {
-            let rendered = format!("{port} {}", value.render(None));
+            let rendered = format!("{port} {}", value.render_with(None, Some(&url)));
             if let Some((first, other)) = bound.insert(variable, (name, rendered.clone()))
                 && other != rendered
             {
@@ -526,54 +565,4 @@ pub(crate) fn check_bindings<'a>(
         }
     }
     Ok(())
-}
-
-/// Reports whether `name` is a valid DynamoDB table or index name: 3 to
-/// 255 letters, digits, `_`, `-` and `.`.
-#[must_use]
-pub(crate) fn is_table_name(name: &str) -> bool {
-    (3..=255).contains(&name.len())
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "_-.".contains(character))
-}
-
-/// Reports whether `name` is a valid S3 bucket name: 3 to 63 lowercase
-/// letters, digits, `-` and `.`, which starts and ends with a letter or a
-/// digit and holds no `..`.
-#[must_use]
-pub(crate) fn is_bucket_name(name: &str) -> bool {
-    let edge = |character: Option<char>| {
-        character
-            .is_some_and(|character| character.is_ascii_lowercase() || character.is_ascii_digit())
-    };
-    (3..=63).contains(&name.len())
-        && name.chars().all(|character| {
-            character.is_ascii_lowercase() || character.is_ascii_digit() || "-.".contains(character)
-        })
-        && edge(name.chars().next())
-        && edge(name.chars().last())
-        && !name.contains("..")
-}
-
-/// Reports whether `name` is a valid SQS standard queue name: 1 to 80
-/// letters, digits, `-` and `_`.
-#[must_use]
-pub(crate) fn is_queue_name(name: &str) -> bool {
-    (1..=80).contains(&name.len())
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "-_".contains(character))
-}
-
-/// Reports whether `name` is a valid KMS alias name after `alias/`: 1 to
-/// 250 letters, digits, `/`, `_` and `-`, which does not start with
-/// `aws/`, the prefix AWS keeps for its own keys.
-#[must_use]
-pub(crate) fn is_key_name(name: &str) -> bool {
-    (1..=250).contains(&name.len())
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "/_-".contains(character))
-        && !name.starts_with("aws/")
 }

@@ -1407,6 +1407,7 @@ fn check_runnable(
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: false,
         origins: Vec::new(),
+        native: Default::default(),
     };
     match crate::phase_plan::build(&inputs) {
         Ok(_) => Ok(()),
@@ -1766,6 +1767,7 @@ impl Manifest {
                 &own,
                 &services,
                 &joined.services,
+                true,
             )?;
             if let (Some(port), Some(listen)) = (&process.listen, &raw_process.listen) {
                 if let Some(other) = listeners.get(port) {
@@ -2081,26 +2083,34 @@ impl Manifest {
     ) -> BTreeMap<String, BTreeMap<String, String>> {
         self.services
             .iter()
-            .map(|(name, service)| (name.clone(), crate::service::variables([service], ports)))
+            .map(|(name, service)| {
+                let login = crate::service::Login::listed();
+                (
+                    name.clone(),
+                    crate::service::variables([(name, service)], ports, &login),
+                )
+            })
             .collect()
     }
 
     /// Returns the variables that `process` receives from the services it
-    /// needs, with the backends' host ports of `ports`: the
+    /// needs when it logs in with `login`, with the backends' host ports of
+    /// `ports`: the
     /// [`COMMON_VARIABLES`](crate::COMMON_VARIABLES), the endpoint variable
     /// of each kind it needs, and each needed service's own `env`. A
     /// backend whose port `ports` lacks renders as `<port>`. A process that
     /// needs no service receives none.
     #[must_use]
-    pub fn service_variables(
+    pub(crate) fn service_variables(
         &self,
         process: &Process,
         ports: &BTreeMap<String, u16>,
+        login: &crate::service::Login,
     ) -> BTreeMap<String, String> {
         if process.needs.is_empty() {
             return BTreeMap::new();
         }
-        crate::service::variables(self.needed(process).map(|(_, service)| service), ports)
+        crate::service::variables(self.needed(process), ports, login)
     }
 
     /// Returns the names of every process and container, in name order.
@@ -2488,7 +2498,15 @@ fn check_task(
         }
         None => PathBuf::from("."),
     };
-    let needs = services::check_needs(errors, task, &raw.needs, &[], services, &joined.services)?;
+    let needs = services::check_needs(
+        errors,
+        task,
+        &raw.needs,
+        &[],
+        services,
+        &joined.services,
+        false,
+    )?;
     Ok((
         task_name,
         Task {

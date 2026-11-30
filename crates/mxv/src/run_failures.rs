@@ -6,6 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
+use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::{
     Allow, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, RefusedBind, SecretFailure,
     SecretProblem, UnrunnableKind, Waited,
@@ -30,6 +31,14 @@ pub const MANIFEST_UNIT_NAME: Code = Code::from_spelling("mxv::manifest::unit_na
 /// The code of a manifest that phase cannot run, such as one whose process
 /// sets `PATH`.
 pub const MANIFEST_UNRUNNABLE: Code = Code::from_spelling("mxv::manifest::unrunnable");
+/// The code of a plan whose native service runs a server that the PATH of
+/// host processes lacks.
+pub const SERVICE_BINARY_MISSING: Code = Code::from_spelling("mxv::service::binary_missing");
+/// The code of a plan whose native service runs a server older than the
+/// oldest version mxv drives.
+pub const SERVICE_BINARY_TOO_OLD: Code = Code::from_spelling("mxv::service::binary_too_old");
+/// The code of a plan whose PostgreSQL cluster another major version made.
+pub const POSTGRES_CLUSTER_VERSION: Code = Code::from_spelling("mxv::postgres::cluster_version");
 /// The code of a removal that the workspace's docker volumes stop.
 pub const WORKSPACE_VOLUMES: Code = Code::from_spelling("mxv::workspace::volumes");
 /// The code of a checkout without an `mxv.toml`.
@@ -107,6 +116,9 @@ pub(crate) const CODES: &[Code<'static>] = &[
     VOLUME_RENAMED,
     MANIFEST_UNIT_NAME,
     MANIFEST_UNRUNNABLE,
+    SERVICE_BINARY_MISSING,
+    SERVICE_BINARY_TOO_OLD,
+    POSTGRES_CLUSTER_VERSION,
     MANIFEST_NOT_FOUND,
     MANIFEST_UNKNOWN_KEY,
     MANIFEST_NEWER,
@@ -806,6 +818,12 @@ fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
         UnrunnableKind::StarmapInvalid { .. } => MANIFEST_STARMAP_INVALID,
         UnrunnableKind::ProvidedUnassigned(_) => MANIFEST_UNRUNNABLE,
         UnrunnableKind::Check(_) => PLAN_CHECK,
+        UnrunnableKind::HostBinary {
+            code: BinaryRefusalCode::Missing,
+            ..
+        } => SERVICE_BINARY_MISSING,
+        UnrunnableKind::HostBinary { .. } => SERVICE_BINARY_TOO_OLD,
+        UnrunnableKind::ClusterVersion => POSTGRES_CLUSTER_VERSION,
         // The library marks the kind non-exhaustive, so a kind that a
         // later version adds reads as unrunnable until mxv gives it a code
         // of its own.
@@ -929,6 +947,8 @@ fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
         | UnrunnableKind::ProvidedUnknown(_)
         | UnrunnableKind::ProvidedUnassigned(_)
         | UnrunnableKind::StarmapInvalid { .. }
+        | UnrunnableKind::HostBinary { .. }
+        | UnrunnableKind::ClusterVersion
         | UnrunnableKind::Plan => Vec::new(),
         _ => Vec::new(),
     }
@@ -1069,6 +1089,12 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
         UnrunnableKind::Check(_) => Recovery::hint(
             "fix what each failed check names in the manifest or the unit's starmap file",
         ),
+        UnrunnableKind::HostBinary { program, .. } => Recovery::hint(format!(
+            "install {program} as the message says, so that it is on the PATH that `mxv up` runs with, and run `mxv up -w {workspace}` again"
+        )),
+        UnrunnableKind::ClusterVersion => Recovery::hint(format!(
+            "put the PostgreSQL that made the cluster on PATH and run `mxv up -w {workspace}` again, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
+        )),
         UnrunnableKind::Plan => Recovery::hint("fix what the message names in the manifest"),
         _ => Recovery::hint("fix what the message names in the manifest"),
     }

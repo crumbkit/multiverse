@@ -12,24 +12,31 @@
 //!
 //! A resource that exists already counts as created, so a second run
 //! changes nothing. A queue that exists with another visibility timeout
-//! gets the declared one. Nothing is ever deleted.
+//! gets the declared one. Nothing is ever deleted. The postgres services'
+//! databases and roles are made with `psql`, as the `postgres` module
+//! describes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock;
+use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::ports;
 use crate::service::{KeyAttribute, Queue, REGION, ServiceKind, Table};
 
+mod postgres;
 #[cfg(test)]
 mod tests;
+
+pub use postgres::PostgresSpec;
 
 /// The most bytes of a backend's response that the provisioning reads.
 /// A longer response fails as unreadable.
@@ -93,20 +100,27 @@ pub struct Spec {
     /// The keys, each created with the alias `alias/<name>`.
     #[serde(default)]
     pub keys: BTreeSet<String>,
+    /// The databases and roles of the postgres services, or `None` when
+    /// there are none.
+    #[serde(default)]
+    pub postgres: Option<PostgresSpec>,
 }
 
 impl Spec {
     /// Returns the resources of every service of `manifest`, with the
-    /// backends' host ports from `ports`, by port name.
-    pub(crate) fn of(manifest: &Manifest, ports: &BTreeMap<String, u16>) -> Self {
+    /// backends' host ports from `ports`, by port name, and `psql` as the
+    /// program that provisions its postgres services.
+    pub(crate) fn of(manifest: &Manifest, ports: &BTreeMap<String, u16>, psql: &Path) -> Self {
         let mut spec = Self::default();
         for service in manifest.services.values() {
             let port = ports.get(service.kind.port()).copied();
             match service.kind {
                 ServiceKind::Dynamodb => spec.dynamodb = port,
                 ServiceKind::S3 | ServiceKind::Sqs | ServiceKind::Kms => spec.aws = port,
+                ServiceKind::Postgres => {}
             }
         }
+        spec.postgres = PostgresSpec::of(manifest, ports, psql);
         for service in manifest.services.values() {
             spec.tables.extend(service.tables.clone());
             spec.buckets.extend(service.buckets.iter().cloned());
@@ -177,6 +191,14 @@ pub enum ProvisionError {
         /// or several, which it calls `them`.
         one: bool,
     },
+    /// The spec names postgres services, and the environment gave no
+    /// secret to derive their passwords from.
+    NoSecret,
+    /// `psql` failed to create the postgres services' databases and roles.
+    Postgres {
+        /// What failed, naming `psql`.
+        message: String,
+    },
 }
 
 impl fmt::Display for ProvisionError {
@@ -214,6 +236,13 @@ impl fmt::Display for ProvisionError {
                 formatter,
                 "the {resource} exists with {what} other than the manifest declares, and mxv cannot change {} in place; run `mxv down`, which drops the backends' in-memory data, and then `mxv up`",
                 if *one { "it" } else { "them" }
+            ),
+            Self::NoSecret => formatter.write_str(
+                "the spec names postgres services, and the environment holds no secret to derive their passwords from",
+            ),
+            Self::Postgres { message } => write!(
+                formatter,
+                "the postgres databases and roles could not be created: {message}"
             ),
         }
     }
@@ -396,7 +425,8 @@ const JSON_1_1: &str = "application/x-amz-json-1.1";
 
 /// Creates every resource of `spec`, each that exists already counting as
 /// created, and retries each request until `deadline` while its backend
-/// still starts. It calls `log` with one line for each resource.
+/// still starts. It calls `log` with one line for each resource. The
+/// postgres services' passwords derive from `secret`.
 ///
 /// # Errors
 ///
@@ -404,6 +434,7 @@ const JSON_1_1: &str = "application/x-amz-json-1.1";
 /// created.
 pub fn provision(
     spec: &Spec,
+    secret: Option<&ServiceSecret>,
     deadline: Instant,
     log: &mut dyn FnMut(&str),
 ) -> Result<(), ProvisionError> {
@@ -431,6 +462,9 @@ pub fn provision(
         let resource = format!("key alias/{name}");
         let port = backend(spec.aws, &resource)?;
         log(&create_key(port, name, &resource, deadline)?);
+    }
+    if let Some(postgres) = &spec.postgres {
+        postgres::provision(postgres, secret, deadline, log)?;
     }
     Ok(())
 }

@@ -5,6 +5,36 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- A `[service.<name>]` of `kind = "postgres"` is one database of a
+  PostgreSQL cluster of the workspace's own, which mxv runs from the
+  `postgres`, `initdb` and `psql` on PATH, version 15 or later, as the
+  host app `mxv-postgres`, with no Docker. The cluster and a 0600 secret
+  live in `$XDG_DATA_HOME/mxv/services/<workspace id>/` and survive
+  `down`. `mxv-provision` creates each service's database, owned by the
+  role `mxv-db-<service>`, and a login role for each process that needs
+  it, whose password derives from the secret. Each `up` revokes a
+  membership that the needs no longer name and the login of a process
+  that needs no postgres service any more. The service's `env` takes
+  `{url}`, and a process that needs one postgres service also receives
+  `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. `up`
+  refuses before anything starts with `mxv::service::binary_missing`
+  when PATH holds no PostgreSQL, `mxv::service::binary_too_old` below
+  15, and `mxv::postgres::cluster_version` when the cluster is of
+  another major version. A process named `public` or `none` that needs
+  a postgres service, and a postgres service named `postgres`,
+  `template0` or `template1`, fail with `mxv::manifest::invalid` and
+  their line.
+
+### Changed
+
+- A service's `env` that sets a variable starting with `PG` fails with
+  `mxv::manifest::invalid`, and so does a process's `env` that sets one
+  when the process needs a postgres service. `{endpoint}` belongs to the
+  AWS kinds and `{url}` to the native kinds.
+- A process that needs no AWS kind receives no `AWS_` variable.
+
 ## [0.10.0] - 2026-11-30
 
 ### Added

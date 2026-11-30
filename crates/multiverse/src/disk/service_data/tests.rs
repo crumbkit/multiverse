@@ -1,0 +1,87 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests delete and overwrite the secret file as a person would"
+)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+
+use hmac::{Hmac, KeyInit as _, Mac as _};
+
+use super::{SECRET_FILE, ServiceData, ServiceSecret};
+
+fn data() -> (tempfile::TempDir, ServiceData) {
+    let dir = tempfile::tempdir().unwrap();
+    let data = ServiceData::at(dir.path().join("services").join("id-1"));
+    (dir, data)
+}
+
+#[test]
+fn a_workspace_has_no_secret_before_its_first_up() {
+    let (_dir, data) = data();
+    assert!(data.secret().unwrap().is_none());
+}
+
+#[test]
+fn the_first_secret_is_written_with_mode_0600_and_read_back_the_same() {
+    let (_dir, data) = data();
+    let made = data.ensure_secret().unwrap();
+    let mode = fs::metadata(data.dir().join(SECRET_FILE))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let dir_mode = fs::metadata(data.dir()).unwrap().permissions().mode();
+    assert_eq!(dir_mode & 0o777, 0o700);
+    assert_eq!(data.secret().unwrap().as_ref(), Some(&made));
+    assert_eq!(data.ensure_secret().unwrap(), made);
+}
+
+#[test]
+fn a_lost_secret_is_replaced_by_a_new_one() {
+    let (_dir, data) = data();
+    let first = data.ensure_secret().unwrap();
+    fs::remove_file(data.dir().join(SECRET_FILE)).unwrap();
+    let second = data.ensure_secret().unwrap();
+    assert_ne!(first, second);
+}
+
+#[test]
+fn a_secret_file_that_holds_no_secret_is_replaced_and_one_that_does_is_kept() {
+    let (_dir, data) = data();
+    let kept = data.ensure_secret().unwrap();
+    fs::write(data.dir().join(SECRET_FILE), "not hex\n").unwrap();
+    assert!(data.secret().unwrap().is_none());
+    let replaced = data.ensure_secret().unwrap();
+    assert_ne!(replaced, kept);
+    assert_eq!(data.secret().unwrap(), Some(replaced));
+}
+
+#[test]
+fn a_password_is_hex_hmac_sha256_of_the_secret_and_the_role() {
+    let bytes = [7_u8; 32];
+    let secret = ServiceSecret::from_bytes(bytes);
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&bytes).unwrap();
+    mac.update(b"web");
+    let expected: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(secret.password("web"), expected.as_str());
+    assert_ne!(secret.password("worker"), expected.as_str());
+}
+
+#[test]
+fn a_secret_shows_none_of_its_bytes_in_debug() {
+    let secret = ServiceSecret::from_bytes([0xab; 32]);
+    assert_eq!(format!("{secret:?}"), "ServiceSecret(<redacted>)");
+}
+
+#[test]
+fn the_cluster_lives_in_postgres_and_initdb_writes_postgres_init_beside_it() {
+    let (_dir, data) = data();
+    assert_eq!(data.postgres(), data.dir().join("postgres"));
+    assert_eq!(data.postgres_init(), data.dir().join("postgres.init"));
+}

@@ -1307,6 +1307,7 @@ version = "0.10.0"
 dependencies = [
  "crumbkit-durable",
  "crumbkit-process",
+ "hmac",
  "libc",
  "mxv-phase",
  "reflink-copy",
