@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
+use std::time::{Duration, Instant};
+
 use super::{BinaryRefusal, BinaryRefusalCode, BinaryVersion, FoundBinary, HostServer, find};
 
 /// Writes an executable shell script `name` in `dir` that runs `body`.
@@ -118,7 +120,9 @@ fn no_postgres_on_path_is_refused_with_how_to_install_it() {
     );
     assert!(refusal.message.contains("PATH"), "{}", refusal.message);
     assert!(
-        refusal.message.contains("brew install postgresql@18"),
+        refusal
+            .message
+            .contains("`brew install postgresql@18` followed by `brew link --force postgresql@18`"),
         "{}",
         refusal.message
     );
@@ -159,7 +163,9 @@ fn postgres_14_is_refused_as_too_old() {
         refusal.message
     );
     assert!(
-        refusal.message.contains("brew install postgresql@18"),
+        refusal
+            .message
+            .contains("`brew install postgresql@18` followed by `brew link --force postgresql@18`"),
         "{}",
         refusal.message
     );
@@ -398,6 +404,80 @@ fn a_mailpit_that_refuses_no_release_check_is_refused_as_too_old() {
         "{}",
         refusal.message
     );
+    assert!(
+        refusal.message.contains("exited with an error"),
+        "{}",
+        refusal.message
+    );
+    assert!(
+        refusal
+            .message
+            .contains("this Mailpit is older than 1.27.6"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn a_version_command_that_exits_with_an_error_is_refused_as_too_old_and_says_so() {
+    let host = Host::new();
+    postgres(&host.bin("a"), "");
+    script(
+        &host.bin("a"),
+        "postgres",
+        "echo 'postgres (PostgreSQL) 18.6'; exit 3",
+    );
+    let refusal = refused(host.find(HostServer::Postgres, &["a"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::TooOld);
+    assert!(
+        refusal
+            .message
+            .contains("exited with an error when run as `postgres --version`"),
+        "{}",
+        refusal.message
+    );
+    assert!(
+        !refusal.message.contains("older than"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn a_version_command_that_hangs_past_the_wait_is_refused_as_too_old_and_says_so() {
+    let host = Host::new();
+    postgres(&host.bin("a"), "");
+    script(&host.bin("a"), "postgres", "exec sleep 30");
+    let started = Instant::now();
+    let refusal = refused(host.find(HostServer::Postgres, &["a"]));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(refusal.code, BinaryRefusalCode::TooOld);
+    assert!(
+        refusal
+            .message
+            .contains("did not print a version within 2 seconds when run as `postgres --version`"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn a_program_that_cannot_be_started_is_refused_as_missing_and_says_so() {
+    let host = Host::new();
+    postgres(&host.bin("a"), "");
+    fs::write(
+        host.bin("a").join("postgres"),
+        "#!/nonexistent/interpreter\n",
+    )
+    .unwrap();
+    let refusal = refused(host.find(HostServer::Postgres, &["a"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::Missing);
+    assert_eq!(refusal.program, "postgres");
+    assert!(
+        refusal.message.contains("could not be started"),
+        "{}",
+        refusal.message
+    );
 }
 
 #[test]
@@ -405,6 +485,41 @@ fn a_file_that_is_not_executable_is_passed_over() {
     let host = Host::new();
     fs::create_dir_all(host.bin("a")).unwrap();
     fs::write(host.bin("a").join("mailpit"), "#!/bin/sh\n").unwrap();
+    mailpit(&host.bin("b"), "1.30.0");
+    let found = admitted(host.find(HostServer::Mailpit, &["a", "b"]));
+    assert_eq!(found.path, host.bin("b").join("mailpit"));
+}
+
+#[test]
+fn a_directory_named_like_the_program_is_passed_over() {
+    let host = Host::new();
+    fs::create_dir_all(host.bin("a").join("mailpit")).unwrap();
+    fs::set_permissions(
+        host.bin("a").join("mailpit"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    mailpit(&host.bin("b"), "1.30.0");
+    let found = admitted(host.find(HostServer::Mailpit, &["a", "b"]));
+    assert_eq!(found.path, host.bin("b").join("mailpit"));
+}
+
+#[test]
+fn a_symlink_to_an_executable_program_is_admitted_at_the_link_path() {
+    let host = Host::new();
+    let target = mailpit(&host.bin("cellar"), "1.30.0");
+    fs::create_dir_all(host.bin("a")).unwrap();
+    std::os::unix::fs::symlink(&target, host.bin("a").join("mailpit")).unwrap();
+    let found = admitted(host.find(HostServer::Mailpit, &["a"]));
+    assert_eq!(found.path, host.bin("a").join("mailpit"));
+    assert_eq!(found.version.to_string(), "1.30.0");
+}
+
+#[test]
+fn a_broken_symlink_is_passed_over() {
+    let host = Host::new();
+    fs::create_dir_all(host.bin("a")).unwrap();
+    std::os::unix::fs::symlink(host.bin("gone"), host.bin("a").join("mailpit")).unwrap();
     mailpit(&host.bin("b"), "1.30.0");
     let found = admitted(host.find(HostServer::Mailpit, &["a", "b"]));
     assert_eq!(found.path, host.bin("b").join("mailpit"));
@@ -467,9 +582,10 @@ fn versions_compare_by_their_numbers() {
 }
 
 /// Checks the real binary of `server` on this machine's PATH, which must
-/// be at or above its floor. A machine without it skips the check, unless
-/// `MXV_REQUIRE_HOST_BINARIES` is set, as CI's `multiverse` job sets it
-/// after it installs PostgreSQL, Redis and Mailpit.
+/// be at or above its floor. A machine without it, or with one below its
+/// floor, skips the check, unless `MXV_REQUIRE_HOST_BINARIES` is set, as
+/// CI's `multiverse` job sets it after it installs PostgreSQL, Redis and
+/// Mailpit.
 fn the_real(server: HostServer) {
     let dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
@@ -483,7 +599,7 @@ fn the_real(server: HostServer) {
             found.version,
             found.path.display()
         ),
-        Err(refusal) if refusal.code == BinaryRefusalCode::Missing && !required => {
+        Err(refusal) if !required => {
             println!("skipped: {}", refusal.message);
         }
         Err(refusal) => panic!("{}: {}", refusal.code.as_str(), refusal.message),

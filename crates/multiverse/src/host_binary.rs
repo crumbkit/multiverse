@@ -28,8 +28,8 @@ use crate::process::{Ran, run_command};
 #[cfg(test)]
 mod tests;
 
-/// How long a program may take to print its version.
-const VERSION_WAIT: Duration = Duration::from_secs(10);
+/// How many seconds a program may take to print its version; tests wait 2.
+const VERSION_SECS: u64 = if cfg!(test) { 2 } else { 10 };
 
 /// A server that mxv runs from the host's PATH.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,6 +52,8 @@ struct Program {
     version_args: &'static [&'static str],
     /// Returns the version word of what the program printed.
     version_word: fn(&str) -> Option<&str>,
+    /// What a refusal adds when the version command exits with an error.
+    on_error: &'static str,
 }
 
 /// The facts of one server.
@@ -89,6 +91,7 @@ const fn redis(name: &'static str) -> Program {
             text.split_whitespace()
                 .find_map(|word| word.strip_prefix("v="))
         },
+        on_error: "",
     }
 }
 
@@ -108,11 +111,12 @@ const POSTGRES: Facts = Facts {
         name: "postgres",
         version_args: &["--version"],
         version_word: postgres_word,
+        on_error: "",
     }],
     companions: &["initdb", "psql"],
     floor: "15",
     floor_numbers: [15, 0, 0],
-    install: "install PostgreSQL 15 or later with `brew install postgresql@18`, or with any tool that puts `postgres`, `initdb` and `psql` in one directory of PATH",
+    install: "install PostgreSQL 15 or later with `brew install postgresql@18` followed by `brew link --force postgresql@18`, because that formula is keg-only and puts nothing on PATH until it is linked, or with any tool that puts `postgres`, `initdb` and `psql` in one directory of PATH",
 };
 
 /// The facts of Redis and Valkey.
@@ -132,6 +136,7 @@ const MAILPIT: Facts = Facts {
         name: "mailpit",
         version_args: &["version", "--no-release-check"],
         version_word: mailpit_word,
+        on_error: ", so this Mailpit is older than 1.27.6, which added that flag",
     }],
     companions: &[],
     floor: "1.27.6",
@@ -232,11 +237,11 @@ pub struct FoundBinary {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum BinaryRefusalCode {
-    /// No directory of PATH holds the program, or a program that must sit
-    /// beside it is not there: `mxv::service::binary_missing`.
+    /// No directory of PATH holds the program or one that must sit beside
+    /// it, or it cannot be started: `mxv::service::binary_missing`.
     Missing,
-    /// The program is older than its floor, or printed no version that
-    /// mxv reads: `mxv::service::binary_too_old`.
+    /// The program is older than its floor, or did not print a version
+    /// that mxv reads: `mxv::service::binary_too_old`.
     TooOld,
 }
 
@@ -278,10 +283,9 @@ pub struct BinaryRefusal {
 /// # Errors
 ///
 /// Returns [`BinaryRefusalCode::Missing`] when no directory holds an
-/// executable program of the server, or when a companion such as `initdb`
-/// is not in the program's directory, and [`BinaryRefusalCode::TooOld`]
-/// when the program prints a version older than the floor, or none that
-/// mxv reads, within ten seconds.
+/// executable program of the server, a companion such as `initdb` is not
+/// beside it, or it cannot be started, and [`BinaryRefusalCode::TooOld`]
+/// otherwise, with a message that says why.
 pub fn find(
     server: HostServer,
     dirs: &[PathBuf],
@@ -317,32 +321,7 @@ pub fn find(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let version = match version(program, &path, cwd) {
-        Some(version) if version.at_least(&server.floor()) => version,
-        found => {
-            let said = found.map_or_else(
-                || {
-                    let args = program.version_args.join(" ");
-                    format!(
-                        "printed no version that mxv reads when run as `{} {args}`",
-                        program.name
-                    )
-                },
-                |version| format!("is version {version}"),
-            );
-            return Err(BinaryRefusal {
-                code: BinaryRefusalCode::TooOld,
-                program: program.name,
-                message: format!(
-                    "`{}` {said}, and mxv needs {} {} or later; {}",
-                    path.display(),
-                    facts.title,
-                    facts.floor,
-                    facts.install
-                ),
-            });
-        }
-    };
+    let version = version(server, program, &path, cwd)?;
     Ok(FoundBinary {
         server,
         program: program.name,
@@ -370,24 +349,50 @@ fn missing(facts: &Facts) -> BinaryRefusal {
     }
 }
 
-/// Runs `path` with the program's version arguments in `cwd`, and returns
-/// the version it printed, or `None` when it failed, timed out or printed
-/// none that mxv reads.
-fn version(program: &Program, path: &Path, cwd: &Path) -> Option<BinaryVersion> {
+/// Runs `path` with its version arguments in `cwd`, and returns the version
+/// it printed if that is the floor or later, or a refusal that says why.
+fn version(
+    server: HostServer,
+    program: &Program,
+    path: &Path,
+    cwd: &Path,
+) -> Result<BinaryVersion, BinaryRefusal> {
     let mut words = vec![path.display().to_string()];
     words.extend(program.version_args.iter().map(|arg| (*arg).to_owned()));
-    let Ran::Exited {
-        success: true,
-        stdout,
-    } = run_command(&words, cwd, VERSION_WAIT, true)
-    else {
-        return None;
+    let (name, args) = (program.name, program.version_args.join(" "));
+    let run_as = format!("when run as `{name} {args}`");
+    let ran = run_command(&words, cwd, Duration::from_secs(VERSION_SECS), true);
+    let did = match &ran {
+        Ran::Exited {
+            success: true,
+            stdout,
+        } => match (program.version_word)(&String::from_utf8_lossy(stdout))
+            .and_then(BinaryVersion::parse)
+        {
+            Some(found) if found.at_least(&server.floor()) => return Ok(found),
+            Some(found) => format!("is version {found}"),
+            None => format!("printed no version that mxv reads {run_as}"),
+        },
+        Ran::Exited { .. } => format!("exited with an error {run_as}{}", program.on_error),
+        Ran::Unstartable => format!("could not be started {run_as}"),
+        Ran::TimedOut => format!("did not print a version within {VERSION_SECS} seconds {run_as}"),
     };
-    let text = String::from_utf8_lossy(&stdout);
-    BinaryVersion::parse((program.version_word)(&text)?)
+    let facts = server.facts();
+    let (title, floor, install) = (facts.title, facts.floor, facts.install);
+    let shown = path.display();
+    Err(BinaryRefusal {
+        code: if matches!(ran, Ran::Unstartable) {
+            BinaryRefusalCode::Missing
+        } else {
+            BinaryRefusalCode::TooOld
+        },
+        program: name,
+        message: format!("`{shown}` {did}, and mxv needs {title} {floor} or later; {install}"),
+    })
 }
 
-/// Reports whether `path` is a file that its owner can run.
+/// Reports whether `path` is a file with any execute bit set, for its owner,
+/// its group or others; it does not check that the current user may run it.
 pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     path.metadata()
