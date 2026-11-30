@@ -30,7 +30,8 @@
 //! LocalStack container, the app [`Backend::Aws`]. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
 //! names. The host app [`PROVISION_APP`] creates the declared resources
-//! once the backends are ready.
+//! once the backends are ready. Each kind's facts, such as its backend,
+//! port and family, are one row of the kind registry in `service/kind.rs`.
 //!
 //! A process that lists a service in `needs` starts after the service's
 //! backend and the provisioning, and receives the variables that
@@ -40,11 +41,14 @@
 //! backends accept and real AWS refuses.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::braces::{self, BadBrace, Piece};
+
+mod kind;
+
+pub use kind::{Backend, Family, ServiceKind};
 
 #[cfg(test)]
 mod tests;
@@ -101,126 +105,6 @@ pub const COMMON_VARIABLES: &[(&str, &str)] = &[
 /// The prefix of the AWS SDKs' variables. A process that needs a service
 /// receives only the ones mxv sets, and its manifest may set none.
 pub const AWS_PREFIX: &str = "AWS_";
-
-/// What a service is: the AWS service that its backend serves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ServiceKind {
-    /// DynamoDB, which declares `tables`.
-    Dynamodb,
-    /// S3, which declares `buckets`.
-    S3,
-    /// SQS, which declares `queues`.
-    Sqs,
-    /// KMS, which declares `keys`.
-    Kms,
-}
-
-impl ServiceKind {
-    /// Every kind, in the order the manifest documents them.
-    pub const ALL: [Self; 4] = [Self::Dynamodb, Self::S3, Self::Sqs, Self::Kms];
-
-    /// Returns the kind as a manifest writes it, such as `dynamodb`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Dynamodb => "dynamodb",
-            Self::S3 => "s3",
-            Self::Sqs => "sqs",
-            Self::Kms => "kms",
-        }
-    }
-
-    /// Returns the kind that a manifest writes as `text`, or `None`.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
-    }
-
-    /// Returns the backend that serves the kind.
-    #[must_use]
-    pub const fn backend(self) -> Backend {
-        match self {
-            Self::Dynamodb => Backend::Services,
-            Self::S3 | Self::Sqs | Self::Kms => Backend::Aws,
-        }
-    }
-
-    /// Returns the name of the port in the workspace's port ledger that
-    /// the kind's backend serves it on: `mxv-dynamodb` for dynamodb, and
-    /// `mxv-aws`, LocalStack's one port, for s3, sqs and kms.
-    #[must_use]
-    pub const fn port(self) -> &'static str {
-        match self {
-            Self::Dynamodb => "mxv-dynamodb",
-            Self::S3 | Self::Sqs | Self::Kms => "mxv-aws",
-        }
-    }
-
-    /// Returns the AWS SDKs' endpoint variable of the kind, such as
-    /// `AWS_ENDPOINT_URL_DYNAMODB`.
-    #[must_use]
-    pub const fn endpoint_variable(self) -> &'static str {
-        match self {
-            Self::Dynamodb => "AWS_ENDPOINT_URL_DYNAMODB",
-            Self::S3 => "AWS_ENDPOINT_URL_S3",
-            Self::Sqs => "AWS_ENDPOINT_URL_SQS",
-            Self::Kms => "AWS_ENDPOINT_URL_KMS",
-        }
-    }
-
-    /// Returns the key of the resources that a service of this kind
-    /// declares, such as `tables`.
-    #[must_use]
-    pub const fn resources_key(self) -> &'static str {
-        match self {
-            Self::Dynamodb => "tables",
-            Self::S3 => "buckets",
-            Self::Sqs => "queues",
-            Self::Kms => "keys",
-        }
-    }
-}
-
-impl fmt::Display for ServiceKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-/// An app that serves the services of a workspace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[non_exhaustive]
-pub enum Backend {
-    /// The host app [`SERVICES_APP`], which serves every dynamodb service
-    /// in memory with Dynoxide.
-    Services,
-    /// LocalStack, a container, which serves every s3, sqs and kms service.
-    Aws,
-}
-
-impl Backend {
-    /// Returns the backend's app name.
-    #[must_use]
-    pub const fn app(self) -> &'static str {
-        match self {
-            Self::Services => SERVICES_APP,
-            Self::Aws => "mxv-aws",
-        }
-    }
-
-    /// Reports whether the backend runs in a container.
-    #[must_use]
-    pub const fn is_container(self) -> bool {
-        matches!(self, Self::Aws)
-    }
-
-    /// Returns the backend's endpoint, `http://127.0.0.1:<port>`.
-    #[must_use]
-    pub fn endpoint(port: u16) -> String {
-        format!("http://{HOST}:{port}")
-    }
-}
 
 /// The type of a key attribute of a table: a string, a number or binary
 /// data, which DynamoDB writes `S`, `N` and `B`.

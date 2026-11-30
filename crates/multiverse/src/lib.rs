@@ -126,10 +126,10 @@ pub use crate::runs::{
     Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
 };
 pub use crate::service::{
-    ACCOUNT, AWS_PREFIX, AttributeType, Backend as ServiceBackend, COMMON_VARIABLES, HOST, Index,
-    KeyAttribute, LOCALSTACK_IMAGE, MOST_VISIBILITY_SECONDS, PROVISION_APP, Placeholder, Queue,
-    REGION, RESERVED_PREFIX, SERVICES_APP, SERVICES_READY, Service, ServiceKind, ServiceValue,
-    Table,
+    ACCOUNT, AWS_PREFIX, AttributeType, Backend as ServiceBackend, COMMON_VARIABLES,
+    Family as ServiceFamily, HOST, Index, KeyAttribute, LOCALSTACK_IMAGE, MOST_VISIBILITY_SECONDS,
+    PROVISION_APP, Placeholder, Queue, REGION, RESERVED_PREFIX, SERVICES_APP, SERVICES_READY,
+    Service, ServiceKind, ServiceValue, Table,
 };
 pub use crate::store::{Created, LOCK_WAIT, MOST_RECORD_BYTES, Records, Store};
 pub use crate::template::{
