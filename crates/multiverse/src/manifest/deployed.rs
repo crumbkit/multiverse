@@ -423,7 +423,7 @@ pub(crate) fn table_name(folder: &str) -> String {
 /// Returns the consumer key `key` as a message quotes it: in backticks
 /// when it is a unit name or `<checkout>/<unit>` whose checkout and unit
 /// are each [`is_quotable`], and otherwise as `(not quoted)`.
-fn consumer_shown(key: &str) -> String {
+pub(crate) fn consumer_shown(key: &str) -> String {
     let plain = key.split_once('/').map_or_else(
         || is_quotable(key),
         |(checkout, unit)| is_quotable(checkout) && is_quotable(unit),

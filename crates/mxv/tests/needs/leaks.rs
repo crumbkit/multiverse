@@ -999,6 +999,47 @@ fn no_port_variable_starmap_path_or_log_pattern_that_is_not_quotable_reaches_a_m
     );
 }
 
+/// `mxv status` prints the consumer variables of each `[deployed.*]` table
+/// as facts of a healthy row, which the plan records as an accepted limit,
+/// so the token-shaped case lets status print its variable and requires it.
+#[test]
+fn no_consumer_variable_that_is_not_quotable_reaches_a_deployed_secret_refusal() {
+    // A token-shaped consumer variable of a deployed table, joined from
+    // pieces so that the source holds no whole token.
+    let token_variable = ["ghp", "_FAKEvarTOKEN", "abcdefABCDEF0123456789"].concat();
+    assert_quiet(
+        &[
+            Case::new(
+                "a token-shaped variable in a deployed secret refusal",
+                &single(""),
+                "a secret reference, and the starmap file `starmap.toml` does not declare (not quoted)",
+                "FAKEvarTOKEN",
+            )
+            .with_file("starmap.toml", SETTING)
+            .under(&deployed(
+                "auth",
+                "url = \"https://auth.acme.example\"\n",
+                &format!("{token_variable} = {{ secret = \"op://vault/item/field\" }}\n"),
+            ))
+            .reached_by_up()
+            .printed_by(&["mxv status"]),
+            Case::twin(
+                "a quotable variable and starmap file in a deployed secret refusal",
+                &single(""),
+                "gives `API_TOKEN` of `shelf/web` a secret reference, and the starmap file `starmap.toml` does not declare `API_TOKEN`",
+            )
+            .with_file("starmap.toml", SETTING)
+            .under(&deployed(
+                "auth",
+                "url = \"https://auth.acme.example\"\n",
+                "API_TOKEN = { secret = \"op://vault/item/field\" }\n",
+            ))
+            .reached_by_up(),
+        ],
+        None,
+    );
+}
+
 /// The healthy rows of `mxv needs` print a contract, a socket path, a
 /// unit name and the names of ports and routes, because they are the facts
 /// that the command exists to print, and phase's "could not start" message

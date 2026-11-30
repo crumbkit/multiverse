@@ -1039,6 +1039,19 @@ pub(crate) fn read_spec(file: &Path, root: &Path, name: &str) -> Result<Spec, Un
 /// the absolute path and any text that the manifest wrote where a path
 /// belongs, such as a secret reference, stay out of the message.
 pub(crate) fn starmap_invalid(file: &Path, root: &Path, name: &str, reason: &str) -> Unrunnable {
+    let (relative, shown) = file_shown(file, root);
+    Unrunnable {
+        kind: UnrunnableKind::StarmapInvalid { file: relative },
+        unit: Some(name.to_owned()),
+        message: format!("the starmap file {shown} of {} {reason}", quoted(name)),
+    }
+}
+
+/// Returns the path of the starmap file `file` relative to `root`, the
+/// checkout that [`spec_of`] names it from, or `None` when it lies outside
+/// `root`, with the path as a message names it: through [`quoted_path`],
+/// or as `(not quoted)` when it lies outside `root`.
+pub(super) fn file_shown(file: &Path, root: &Path) -> (Option<PathBuf>, String) {
     let relative = super::lexical(file)
         .strip_prefix(super::lexical(root))
         .ok()
@@ -1047,11 +1060,7 @@ pub(crate) fn starmap_invalid(file: &Path, root: &Path, name: &str, reason: &str
         || "(not quoted)".to_owned(),
         |path| quoted_path(path).to_string(),
     );
-    Unrunnable {
-        kind: UnrunnableKind::StarmapInvalid { file: relative },
-        unit: Some(name.to_owned()),
-        message: format!("the starmap file {shown} of {} {reason}", quoted(name)),
-    }
+    (relative, shown)
 }
 
 /// Returns why the starmap file `text` does not parse, as `error` says,
