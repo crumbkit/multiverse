@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.10.0] - 2026-11-30
+
 ### Added
 
 - `mxv needs --repo <DIR>...` prints, for each checkout, or for the
