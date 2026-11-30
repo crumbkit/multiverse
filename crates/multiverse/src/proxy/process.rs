@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use crumbkit_process::{Capture, OverLimit, RunError, RunOptions, Scope};
 
+use crate::host_binary::is_executable;
 use crate::process::{deadline_in, ran_to_its_end};
 
 /// How long `caddy version` and `security verify-cert` may take.
@@ -29,13 +30,6 @@ pub(super) fn find(dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter()
         .map(|dir| dir.join("caddy"))
         .find(|candidate| is_executable(candidate))
-}
-
-/// Reports whether `path` is a file that its owner can run.
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    path.metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 /// A Caddy version that has a numeric major and minor, such as `2.10.0`.

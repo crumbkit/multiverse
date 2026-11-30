@@ -30,6 +30,7 @@ mod error;
 mod git;
 pub mod health;
 mod host;
+pub mod host_binary;
 mod lifecycle;
 mod lookup;
 mod manifest;
