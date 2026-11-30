@@ -864,3 +864,161 @@ fn shown_port(setup: &Setup, name: &str, port: &str) -> u16 {
         .unwrap_or_else(|| panic!("no port {port} in {shown}"));
     u16::try_from(number).unwrap()
 }
+
+/// Returns the directory of the service data of the workspace `name` of
+/// `setup`, `$XDG_DATA_HOME/mxv/services/<workspace id>`.
+fn service_data(setup: &Setup, name: &str) -> PathBuf {
+    let record = fs::read_to_string(
+        setup
+            .root()
+            .join(format!("state/mxv/workspaces/{name}.json")),
+    )
+    .unwrap();
+    let record: Value = serde_json::from_str(&record).unwrap();
+    setup
+        .root()
+        .join("data/mxv/services")
+        .join(record["id"].as_str().unwrap())
+}
+
+/// Runs `sql` through `psql` from `postgres` as `web` with `password` in
+/// the database `db` of the server on `port`, and returns what it printed.
+fn query(postgres: &Path, port: &str, password: &str, sql: &str) -> String {
+    let output = Command::new(postgres.join("psql"))
+        .args(["-X", "-q", "-tA", "-c", sql])
+        .env_clear()
+        .env("PATH", PATH)
+        .env("PGHOST", "127.0.0.1")
+        .env("PGPORT", port)
+        .env("PGDATABASE", "db")
+        .env("PGUSER", "web")
+        .env("PGPASSWORD", password)
+        .env("PGCONNECT_TIMEOUT", "10")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{sql}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[test]
+fn remove_deletes_the_cluster_and_archive_keeps_it() {
+    let Some(postgres) = postgres_directory("remove_deletes_the_cluster_and_archive_keeps_it")
+    else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-remove";
+    setup.workspace(name, &manifest());
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let services = service_data(&setup, name);
+    let secret = fs::read_to_string(services.join("secret")).unwrap();
+    assert!(services.join("postgres/PG_VERSION").is_file());
+
+    let saved = setup.saved(name);
+    let (port, password) = (value(&saved, "PGPORT"), value(&saved, "PGPASSWORD"));
+    assert_eq!(
+        query(&postgres, port, password, "insert into notes values (42)"),
+        ""
+    );
+
+    // An archive stops the units and keeps the cluster, the secret and the
+    // row, and the restored workspace finds them by its stable id.
+    let (exit, document) = setup.json(&["archive", "-w", name, "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(fs::read_to_string(services.join("secret")).unwrap(), secret);
+    assert!(services.join("postgres/PG_VERSION").is_file());
+    let (exit, document) = setup.json(&["restore", name, "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(service_data(&setup, name), services);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let saved = setup.saved(name);
+    let (port, restored) = (value(&saved, "PGPORT"), value(&saved, "PGPASSWORD"));
+    assert_eq!(restored, password);
+    assert_eq!(
+        query(&postgres, port, password, "select id from notes"),
+        "42"
+    );
+
+    // A dry run of the removal names the directory and deletes nothing.
+    let shown = services.display().to_string();
+    let (exit, document) = setup.json(&["remove", name, "--force", "--dry-run"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["data"]["services"], shown.as_str(), "{document}");
+    assert!(services.join("secret").is_file());
+
+    // The removal stops every unit first, then deletes the directory and
+    // names it.
+    let (exit, document) = setup.json(&["remove", name, "--force", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["data"]["services"], shown.as_str(), "{document}");
+    assert!(!services.exists(), "{document}");
+    let (_, listed) = setup.json(&["repair", "--orphans", "--dry-run"]);
+    assert!(
+        !listed.to_string().contains(&shown),
+        "the removal left no orphan: {listed}"
+    );
+}
+
+#[test]
+fn a_secret_deleted_while_postgres_runs_is_replaced_and_every_process_logs_in_with_its_new_password()
+ {
+    let Some(postgres) = postgres_directory("a_secret_deleted_while_postgres_runs") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-secret";
+    setup.workspace(
+        name,
+        &format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", &["db"]),
+            saving_process("worker", &["audit"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, old_web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let (_, old_worker) = login(&setup.saved_in(name, "worker.env"), "AUDIT_URL");
+
+    // A person deletes the secret while the cluster runs.
+    fs::remove_file(service_data(&setup, name).join("secret")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (_, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "AUDIT_URL");
+    assert_ne!(web, old_web);
+    assert_ne!(worker, old_worker);
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    assert!(logs_in_as(&postgres, &port, "worker", "audit", &worker));
+    assert!(!logs_in_as(&postgres, &port, "web", "db", &old_web));
+    assert!(!logs_in_as(
+        &postgres,
+        &port,
+        "worker",
+        "audit",
+        &old_worker
+    ));
+
+    // A later `up` that adds a process provisions it with the new secret.
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        format!(
+            "{TWO_SERVICES}{}{}{}",
+            saving_process("web", &["db"]),
+            saving_process("worker", &["audit"]),
+            saving_process("late", &["db"])
+        ),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (_, late) = login(&setup.saved_in(name, "late.env"), "DB_URL");
+    assert!(logs_in_as(&postgres, &port, "late", "db", &late));
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+}

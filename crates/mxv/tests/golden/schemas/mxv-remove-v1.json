@@ -694,6 +694,13 @@
             "type": "string"
           }
         },
+        "services": {
+          "description": "The directory of the workspace's service data, which holds its\nPostgreSQL cluster and the secret that its passwords derive from,\nand which the removal deletes, or null when it has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "manifest_paths": {
           "description": "The paths of `disposable` that only the repository's own `mxv.toml`\ndeclares disposable, which mxv deletes only after the person\nconfirmed them at the prompt or passed `--force`.",
           "type": "array",
@@ -735,6 +742,7 @@
         "discarded",
         "containers",
         "volumes",
+        "services",
         "manifest_paths",
         "warnings",
         "manifest_deleted",

@@ -52,7 +52,9 @@ reaches put back as they were. `mxv list` lists broken records first, each
 with the command that repairs it, and `mxv repair NAME` repairs the
 archives that a stopped archive or restore left behind. `mxv repair --orphans`
 lists what no record names. It deletes the run files and run records among
-it after phase stops what they name, deletes the archive leftovers only with
+it after phase stops what they name, and the service data, such as a
+PostgreSQL cluster, of a workspace that no record holds, deletes the archive
+leftovers only with
 `--delete-aside`, and deletes the docker volumes of an unknown workspace id
 only with `--delete-volumes`.
 

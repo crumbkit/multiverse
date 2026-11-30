@@ -15,7 +15,10 @@
 //!   again, which therefore starts empty.
 //!
 //! The directory survives `mxv down`, archive and restore, because it is
-//! keyed by the workspace's stable id.
+//! keyed by the workspace's stable id. `mxv remove` and the deletion of an
+//! archive delete it with [`ServiceData::delete`] once every unit has
+//! stopped, and `mxv repair --orphans` deletes one whose id no record
+//! holds.
 
 use std::fmt;
 use std::io::{Read as _, Write as _};
@@ -46,6 +49,11 @@ pub(crate) const POSTGRES_INIT_DIR: &str = "postgres.init";
 
 /// The number of random bytes of a secret.
 const SECRET_BYTES: usize = 32;
+
+/// The label whose HMAC is a secret's fingerprint. A role's name is a
+/// process's or starts with `mxv-`, and neither holds a colon, so the
+/// fingerprint equals no role's password.
+const FINGERPRINT_LABEL: &str = "mxv:fingerprint";
 
 /// The device that serves the operating system's random bytes.
 const RANDOM_DEVICE: &str = "/dev/urandom";
@@ -103,6 +111,26 @@ impl ServiceData {
             },
         )?;
         Ok(dir)
+    }
+
+    /// Deletes the directory and everything in it by file descriptor, and
+    /// reports whether it was there. The working directory of `mxv-redis`
+    /// has the mode 0500, so nobody wrote a file into it, and an empty
+    /// directory is deleted through its parent, whose owner may write it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unwritable`] when an entry cannot be deleted; the
+    /// entries deleted before it stay deleted.
+    pub(crate) fn delete(&self) -> Result<bool, Error> {
+        if std::fs::symlink_metadata(&self.dir).is_err() {
+            return Ok(false);
+        }
+        crate::workspaces::delete_directory(&self.dir)?;
+        if let Some(parent) = self.dir.parent() {
+            store::sync_dir(parent);
+        }
+        Ok(true)
     }
 
     /// Returns the directory that `initdb` writes the cluster to.
@@ -201,6 +229,17 @@ impl ServiceSecret {
         };
         mac.update(role.as_bytes());
         Redacted::new(store::hex_digest(&mac.finalize().into_bytes()))
+    }
+}
+
+impl ServiceSecret {
+    /// Returns the secret's fingerprint: the hex HMAC-SHA256 of the secret
+    /// and a label that no role has, which reveals nothing of the secret or
+    /// of a password. A plan puts it in the inputs of each process whose
+    /// password derives from the secret, so a new secret restarts them.
+    #[must_use]
+    pub(crate) fn fingerprint(&self) -> String {
+        self.password(FINGERPRINT_LABEL).reveal().to_owned()
     }
 }
 

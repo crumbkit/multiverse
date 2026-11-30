@@ -1638,8 +1638,8 @@ server at the next `up`.
 | Name | What it is |
 | --- | --- |
 | `mxv-postgres` | The host app that runs the server, on the port `mxv-postgres` of the workspace's ledger. It listens on 127.0.0.1 only and makes no Unix socket. `mxv down` stops it with INT, PostgreSQL's fast shutdown. |
-| `$XDG_DATA_HOME/mxv/services/<workspace id>/postgres/` | The cluster, which `initdb` makes at the first `up`. `down` and a later `up` keep it. A cluster of another major version than the server on PATH fails `up` with `mxv::postgres::cluster_version`, which names both versions; install that major, or run `mxv down`, delete the `postgres/` directory, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster. |
-| `$XDG_DATA_HOME/mxv/services/<workspace id>/secret` | 32 random bytes, mode 0600, which every password of the workspace derives from. A lost secret is replaced at the next `up`, which sets every password again. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/postgres/` | The cluster, which `initdb` makes at the first `up`. `down`, a later `up`, `mxv archive` and `mxv restore` keep it, and `mxv remove` deletes it. A cluster of another major version than the server on PATH fails `up` with `mxv::postgres::cluster_version`, which names both versions; install that major, remove the workspace with `mxv remove`, which deletes the cluster, or run `mxv down`, delete the `postgres/` directory, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/secret` | 32 random bytes, mode 0600, which every password of the workspace derives from. A lost secret is replaced at the next `up`, which restarts `mxv-postgres` and each process that needs a postgres service and sets every password again, also when the secret was deleted while the cluster ran. |
 | `mxv-db-<service>` | The role that owns the service's database. It cannot log in. |
 | `<process>` | The role that each process that needs the service logs in as. It is a member of the service's owner role, and its session takes that role in the service's database, so the tables that a process creates belong to the owner role and every process of the service can use them. A process that needs postgres has a name of at most 63 characters that does not start with `pg_` and is neither `public` nor `none`, which PostgreSQL reserves. |
 | `mxv-task` | The role that every task logs in as, a member of every owner role. |
@@ -1664,9 +1664,13 @@ manifest that sets a variable that starts with `PG` fails with
 password reaches the process only through its environment, and `mxv show`
 prints `<password>` in its place.
 
-`mxv remove` does not yet delete a workspace's service data, which stays
-in `$XDG_DATA_HOME/mxv/services/<workspace id>/` until it is deleted by
-hand.
+A workspace's service data, in
+`$XDG_DATA_HOME/mxv/services/<workspace id>/`, holds its cluster and secret. `mxv archive` and `mxv restore` keep
+it, because the restored workspace keeps its stable id. `mxv remove`
+deletes it after every unit stops, and so does `mxv remove --archived`,
+and each names the directory in its question and its result. `mxv repair
+--orphans` lists the service data of an id that no workspace or archive
+holds and deletes it after you confirm.
 
 ### Local Redis and SMTP
 

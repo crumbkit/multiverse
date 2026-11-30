@@ -100,3 +100,19 @@ fn the_redis_directory_is_made_unwritable_inside_the_service_data_on_every_up() 
     assert_eq!(data.ensure_redis().unwrap(), made);
     assert_eq!(mode(&made), 0o500);
 }
+
+#[test]
+fn the_fingerprint_reveals_neither_the_secret_nor_a_password_and_changes_with_the_secret() {
+    let (_dir, data) = data();
+    let first = data.ensure_secret().unwrap();
+    let fingerprint = first.fingerprint();
+    assert_eq!(fingerprint.len(), 64);
+    assert_ne!(fingerprint, first.hex().reveal());
+    for role in ["mxv-admin", "mxv-task", "web", "mxv-db-db"] {
+        assert_ne!(fingerprint, first.password(role).reveal(), "{role}");
+    }
+    assert_eq!(data.secret().unwrap().unwrap().fingerprint(), fingerprint);
+    fs::remove_file(data.dir().join(SECRET_FILE)).unwrap();
+    let second = data.ensure_secret().unwrap();
+    assert_ne!(second.fingerprint(), fingerprint);
+}

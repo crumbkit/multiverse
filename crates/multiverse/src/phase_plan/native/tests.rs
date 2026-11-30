@@ -395,6 +395,62 @@ fn each_process_receives_its_own_password_and_the_provisioning_and_server_receiv
     assert!(!argument.contains(&web["PGPASSWORD"]), "{argument}");
 }
 
+/// Returns the plan of [`APP`] after its secret was written, with the
+/// secret.
+fn plan_with_secret(host: &Host) -> (Built, ServiceSecret) {
+    let secret = host.data().ensure_secret().unwrap();
+    (plan(host.native()).unwrap(), secret)
+}
+
+#[test]
+fn a_new_secret_changes_the_plan_parts_of_mxv_postgres_mxv_provision_and_each_process_that_needs_postgres()
+ {
+    let host = Host::new();
+    host.postgres("18.6");
+    let (before, first) = plan_with_secret(&host);
+    fs::remove_file(host.path("data/secret")).unwrap();
+    let (after, second) = plan_with_secret(&host);
+    for name in ["mxv-postgres", "mxv-provision", "web"] {
+        assert_ne!(main_of(&before, name), main_of(&after, name), "{name}");
+        let fingerprint = input(&after, name, "secret-fingerprint");
+        assert_eq!(fingerprint, second.fingerprint(), "{name}");
+        assert_ne!(fingerprint, first.fingerprint(), "{name}");
+        assert_ne!(fingerprint, second.hex().reveal(), "{name}");
+        assert_ne!(fingerprint, second.password(name).reveal(), "{name}");
+    }
+}
+
+#[test]
+fn the_same_secret_plans_mxv_postgres_mxv_provision_and_each_process_that_needs_postgres_the_same()
+{
+    let host = Host::new();
+    host.postgres("18.6");
+    let (before, _) = plan_with_secret(&host);
+    let (after, _) = plan_with_secret(&host);
+    for name in ["mxv-postgres", "mxv-provision", "web"] {
+        assert_eq!(
+            before.plan.app(&app(name)),
+            after.plan.app(&app(name)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_process_that_needs_no_postgres_service_has_no_secret_input() {
+    let host = Host::new();
+    host.postgres("18.6");
+    host.data().ensure_secret().unwrap();
+    let text = format!("{APP}\n[processes.worker]\nargv = [\"worker\"]\n");
+    let built = plan_of(&text, host.native_of(&text)).unwrap();
+    assert!(main_of(&built, "worker").inputs.is_empty());
+    assert!(
+        main_of(&built, "web")
+            .inputs
+            .contains_key("secret-fingerprint")
+    );
+}
+
 /// A manifest with the redis services `cache` and `sessions`, the smtp
 /// service `mail`, and the process `web`, which needs them.
 const CACHE_AND_MAIL: &str = r#"

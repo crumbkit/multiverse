@@ -814,6 +814,10 @@ pub(crate) struct RemovalResult {
     /// The docker volumes that the removal deletes because of
     /// `--delete-volumes`, which are its named volumes.
     volumes: Vec<String>,
+    /// The directory of the workspace's service data, which holds its
+    /// PostgreSQL cluster and the secret that its passwords derive from,
+    /// and which the removal deletes, or null when it has none.
+    services: Option<String>,
     /// The paths of `disposable` that only the repository's own `mxv.toml`
     /// declares disposable, which mxv deletes only after the person
     /// confirmed them at the prompt or passed `--force`.
@@ -960,6 +964,7 @@ impl RemovalResult {
             discarded: removal.discarded.clone(),
             containers: Vec::new(),
             volumes: Vec::new(),
+            services: None,
             manifest_paths: removal.manifest.clone(),
             warnings: removal.warnings.clone(),
             manifest_deleted: removal
@@ -992,6 +997,7 @@ impl RemovalResult {
             discarded: Vec::new(),
             containers: Vec::new(),
             volumes,
+            services: None,
             manifest_paths: Vec::new(),
             warnings,
             manifest_deleted: None,
@@ -1026,6 +1032,7 @@ impl RemovalResult {
             discarded: Vec::new(),
             containers: Vec::new(),
             volumes: Vec::new(),
+            services: None,
             manifest_paths: Vec::new(),
             warnings: Vec::new(),
             manifest_deleted: None,
@@ -1040,6 +1047,13 @@ impl RemovalResult {
     pub(crate) fn with_docker(mut self, containers: Vec<String>, volumes: Vec<String>) -> Self {
         self.containers = containers;
         self.volumes = volumes;
+        self
+    }
+
+    /// Returns this result with `services`, the directory of the service
+    /// data that the removal deletes, or none.
+    pub(crate) fn with_services(mut self, services: Option<&Path>) -> Self {
+        self.services = services.map(|path| path.display().to_string());
         self
     }
 
@@ -1089,6 +1103,9 @@ impl fmt::Display for RemovalResult {
                     "mxv {deletes} the docker volume {volume} and the data in it."
                 )?;
             }
+            if let Some(path) = &self.services {
+                writeln!(formatter, "mxv {deletes} the service data {path}.")?;
+            }
             return write!(formatter, "mxv {deletes} the archive {}.", self.name);
         }
         for path in &self.discarded {
@@ -1118,6 +1135,9 @@ impl fmt::Display for RemovalResult {
                 formatter,
                 "mxv {deletes} the docker volume {volume} and the data in it."
             )?;
+        }
+        if let Some(path) = &self.services {
+            writeln!(formatter, "mxv {deletes} the service data {path}.")?;
         }
         for checkout in &self.checkouts {
             match checkout.checkout {

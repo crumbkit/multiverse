@@ -26,7 +26,7 @@ impl Setup {
         Self {
             workspaces: Workspaces::new(Store::new(state.join("workspaces")), Git),
             archives: Archives::new(state.join("archives"), root.path().join("data")),
-            runs: Runs::new(&state),
+            runs: Runs::new(&state).with_services(root.path().join("services")),
             root,
         }
     }
@@ -234,4 +234,90 @@ fn a_fresh_listing_measures_no_size() {
     assert!(sized[0].bytes > 0);
     assert_eq!(fresh[0].bytes, 0);
     assert_eq!(fresh[0].path, sized[0].path);
+}
+
+#[test]
+fn a_service_directory_without_a_workspace_is_listed_as_an_orphan_and_deleted() {
+    let setup = Setup::new();
+    let services = setup.path("services");
+    let orphaned = "e".repeat(32);
+    let gone = services.join(&orphaned);
+    plant(&gone.join("postgres"));
+    // The working directory of mxv-redis, which nobody may write.
+    crate::disk::service_data::ServiceData::at(gone.clone())
+        .ensure_redis()
+        .unwrap();
+    // The service data of a live workspace and of an archive stay, because
+    // a record holds their ids.
+    let mut live = workspace(&setup.path("mxv"), "live", 'f', &["app"]);
+    setup.workspaces.store.create(&mut live).unwrap();
+    let kept = services.join("f".repeat(32));
+    plant(&kept);
+    setup.write_archive(&archive("docs", 'a', ArchiveState::Archived));
+    let archived = services.join("a".repeat(32));
+    plant(&archived);
+
+    let found = setup
+        .workspaces
+        .orphans(&setup.archives, &setup.runs, false)
+        .unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let OrphanKind::ServiceData { id } = &found[0].kind else {
+        panic!("{found:?}");
+    };
+    assert_eq!(id.as_str(), orphaned);
+    assert_eq!(found[0].path, gone);
+    assert!(found[0].bytes > 0);
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0], false)
+        .unwrap();
+    assert!(
+        matches!(&swept, Swept::Deleted { volumes } if volumes.is_empty()),
+        "{swept:?}"
+    );
+    assert!(!gone.exists());
+    assert!(kept.join("file").exists());
+    assert!(archived.join("file").exists());
+}
+
+#[test]
+fn a_service_directory_whose_id_phase_still_records_is_kept_until_the_run_record_goes() {
+    let setup = Setup::new();
+    let orphaned = "e".repeat(32);
+    let gone = setup.path("services").join(&orphaned);
+    plant(&gone.join("postgres"));
+    // phase's run record of the id names what may still run on the
+    // cluster, such as mxv-postgres.
+    let record = setup
+        .path("state/phase/runs")
+        .join(format!("{orphaned}.json"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    write(&record, b"{}");
+
+    let found = setup
+        .workspaces
+        .orphans(&setup.archives, &setup.runs, false)
+        .unwrap();
+    let service = found
+        .iter()
+        .find(|orphan| matches!(orphan.kind, OrphanKind::ServiceData { .. }))
+        .unwrap_or_else(|| panic!("{found:?}"));
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, service, false)
+        .unwrap();
+    assert!(
+        matches!(&swept, Swept::Kept(reasons) if reasons == &[super::RUN_RECORD_REMAINS]),
+        "{swept:?}"
+    );
+    assert!(gone.join("postgres/file").exists());
+
+    fs::remove_file(&record).unwrap();
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, service, false)
+        .unwrap();
+    assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
+    assert!(!gone.exists());
 }

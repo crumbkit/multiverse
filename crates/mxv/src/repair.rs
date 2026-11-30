@@ -181,6 +181,10 @@ pub(crate) enum OrphanRowKind {
     /// phase's run record and logs of a workspace id that no record holds,
     /// and with --delete-volumes its docker data volumes.
     RunRecord,
+    /// The service data of a workspace id that no record holds, such as
+    /// its PostgreSQL cluster and the secret that its passwords derive
+    /// from.
+    ServiceData,
     /// An archive that `mxv repair NAME` moved aside, with its ignored
     /// files.
     MovedAside,
@@ -216,7 +220,7 @@ pub(crate) struct OrphanRow {
     path: String,
     /// The workspace name of run files, or null.
     name: Option<String>,
-    /// The workspace id of a run record, or null.
+    /// The workspace id of a run record or of service data, or null.
     id: Option<String>,
     /// What the sweep did with it, or would do on a dry run.
     state: OrphanState,
@@ -256,6 +260,11 @@ impl OrphanRow {
                 volumes_only = paths.is_empty();
                 (OrphanRowKind::RunRecord, None, Some(id.as_str().to_owned()))
             }
+            OrphanKind::ServiceData { id } => (
+                OrphanRowKind::ServiceData,
+                None,
+                Some(id.as_str().to_owned()),
+            ),
             OrphanKind::MovedAside { .. } => (OrphanRowKind::MovedAside, None, None),
             OrphanKind::IgnoredFiles => (OrphanRowKind::IgnoredFiles, None, None),
             OrphanKind::Unrecorded => (OrphanRowKind::Unrecorded, None, None),
@@ -291,6 +300,10 @@ impl fmt::Display for OrphanRow {
             ),
             OrphanRowKind::RunRecord => format!(
                 "{path} ({size}), phase's run record and logs of the workspace id {}, which no record holds",
+                self.id.as_deref().unwrap_or_default()
+            ),
+            OrphanRowKind::ServiceData => format!(
+                "{path} ({size}), the service data of the workspace id {}, which no record holds",
                 self.id.as_deref().unwrap_or_default()
             ),
             OrphanRowKind::MovedAside => format!(
@@ -601,12 +614,15 @@ pub(crate) fn repair(
 /// Returns why `mxv repair --orphans` with `args` keeps `kind` without
 /// trying to delete it, or `None` when the sweep deletes it. Run files and
 /// run records are mxv's and phase's derived state, so the sweep deletes
-/// them. A moved-aside archive and ignored files hold the only copies of
+/// them. Service data belongs to a workspace that is gone, and workspaces
+/// are ephemeral, so the sweep deletes it once the person confirms. A moved-aside archive and ignored files hold the only copies of
 /// their files, so only `--delete-aside` deletes them, and `--yes` only
 /// skips the question.
 fn kept_without_sweep(kind: &OrphanKind, args: &RepairArgs) -> Option<&'static str> {
     match kind {
-        OrphanKind::RunFiles { .. } | OrphanKind::RunRecord { .. } => None,
+        OrphanKind::RunFiles { .. }
+        | OrphanKind::RunRecord { .. }
+        | OrphanKind::ServiceData { .. } => None,
         OrphanKind::MovedAside { .. } | OrphanKind::IgnoredFiles if args.delete_aside => None,
         OrphanKind::MovedAside { .. } | OrphanKind::IgnoredFiles => {
             Some("it holds the only copies of its files, so only --delete-aside deletes it")
@@ -647,6 +663,12 @@ fn orphans(
             question.push_str(
                 " phase's sweep first stops the processes and removes the containers, networks and run volumes that each run record names.",
             );
+        }
+        if swept
+            .iter()
+            .any(|orphan| matches!(orphan.kind, OrphanKind::ServiceData { .. }))
+        {
+            question.push_str(" Service data holds a workspace's PostgreSQL databases.");
         }
         output.confirm(args.yes, &question)?;
     }

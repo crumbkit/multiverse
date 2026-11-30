@@ -1938,15 +1938,28 @@ pub(crate) fn remove(
         .as_ref()
         .map(|volumes| volumes.names())
         .unwrap_or_default();
+    // The service data is a live workspace's while one has the archive's
+    // stable id, and the deletion keeps it then.
+    let services = if lifecycle
+        .volumes_in_use(&archive)
+        .map_err(MxvFailure::from)?
+        .is_none()
+    {
+        crate::verbs::service_dir(environment, archive.workspace_id.as_ref())?
+    } else {
+        None
+    };
     if output.is_dry_run() {
-        return Ok(Prose::new(RemovalResult::of_archive(
-            &archive, names, warnings, true,
-        )));
+        return Ok(Prose::new(
+            RemovalResult::of_archive(&archive, names, warnings, true)
+                .with_services(services.as_deref()),
+        ));
     }
     let mut text = format!(
         "Delete the archive {name} and its pins? `mxv restore` cannot bring the workspace back afterwards."
     );
     text.push_str(&volumes_clause(&names));
+    text.push_str(&crate::verbs::services_clause(services.as_deref()));
     output.confirm(args.yes, &text)?;
     // The archive holds the only record of the volumes' stable id, so it
     // stays until the volumes are gone, and a failure can be tried again.
@@ -1958,12 +1971,10 @@ pub(crate) fn remove(
     match outcome {
         ArchiveDeleted::Done(removed) => {
             warnings.extend(removed.warnings);
-            Ok(Prose::new(RemovalResult::of_archive(
-                &removed.archive,
-                names,
-                warnings,
-                false,
-            )))
+            Ok(Prose::new(
+                RemovalResult::of_archive(&removed.archive, names, warnings, false)
+                    .with_services(removed.services.as_deref()),
+            ))
         }
         // Another run deleted the archive after the question.
         ArchiveDeleted::Unchanged => {

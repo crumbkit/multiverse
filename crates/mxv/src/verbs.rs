@@ -804,6 +804,56 @@ fn stash_clause(removal: &Removal) -> String {
     )
 }
 
+/// Returns the question of `removal` of the workspace `name`, which names
+/// the paths that only the repository's mxv.toml declares disposable when
+/// `from_manifest` is set, and the stash entries it deletes.
+fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool) -> String {
+    // A person may have edited the workspace manifest by hand, so the
+    // question names it.
+    let parts = match &removal.workspace_manifest {
+        Some(path) => format!(
+            "its checkouts, its workspace manifest {} and its record",
+            path.display()
+        ),
+        None => "its checkouts and its record".to_owned(),
+    };
+    let mut question = if from_manifest {
+        format!(
+            "Remove the workspace {name}, {parts}? It deletes {}, which only the repository's mxv.toml declares disposable.",
+            removal.manifest.join(", ")
+        )
+    } else {
+        format!("Remove the workspace {name}, {parts}?")
+    };
+    question.push_str(&stash_clause(removal));
+    question
+}
+
+/// Returns the directory of the service data of the workspace whose stable
+/// id is `id`, which holds its PostgreSQL cluster and secret, or `None`
+/// when the workspace has no id or no service data.
+pub(crate) fn service_dir(
+    environment: &Environment,
+    id: Option<&multiverse::phase::WorkspaceId>,
+) -> Result<Option<std::path::PathBuf>, crumbkit::Error> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let dir = environment.service_data()?.join(id.as_str());
+    Ok(dir.is_dir().then_some(dir))
+}
+
+/// Returns the sentence of a question that names the service data
+/// `services` that the command deletes, or nothing.
+pub(crate) fn services_clause(services: Option<&std::path::Path>) -> String {
+    services.map_or_else(String::new, |dir| {
+        format!(
+            " It deletes the service data {}, with the workspace's PostgreSQL databases.",
+            dir.display()
+        )
+    })
+}
+
 /// Returns the sentence of a removal's question that names the process
 /// outside phase that `outside` gives, or nothing.
 fn outside_clause(outside: Option<&str>) -> String {
@@ -834,7 +884,9 @@ pub(crate) fn remove(
     let mut volumes = None;
     let mut containers = Vec::new();
     let mut outside = None;
+    let mut services = None;
     if let Some(workspace) = workspaces.find(&name).map_err(MxvFailure::from)? {
+        services = service_dir(environment, workspace.id.as_ref())?;
         let running = processes::running(environment, &workspace)?;
         if !running.is_empty() && !args.force {
             return Err(RunFailure::Running {
@@ -889,7 +941,9 @@ pub(crate) fn remove(
     };
     if output.is_dry_run() {
         return Ok(Prose::new(
-            RemovalResult::new(&removal, true).with_docker(containers, names),
+            RemovalResult::new(&removal, true)
+                .with_docker(containers, names)
+                .with_services(services.as_deref()),
         ));
     }
     // A repository's own mxv.toml is shared, so the paths that only it
@@ -906,24 +960,8 @@ pub(crate) fn remove(
         }
         .into());
     }
-    // A person may have edited the workspace manifest by hand, so the
-    // question names it.
-    let parts = match &removal.workspace_manifest {
-        Some(path) => format!(
-            "its checkouts, its workspace manifest {} and its record",
-            path.display()
-        ),
-        None => "its checkouts and its record".to_owned(),
-    };
-    let mut question = if from_manifest {
-        format!(
-            "Remove the workspace {name}, {parts}? It deletes {}, which only the repository's mxv.toml declares disposable.",
-            removal.manifest.join(", ")
-        )
-    } else {
-        format!("Remove the workspace {name}, {parts}?")
-    };
-    question.push_str(&stash_clause(&removal));
+    let mut question = removal_question(&name, &removal, from_manifest);
+    question.push_str(&services_clause(services.as_deref()));
     question.push_str(&outside_clause(outside.as_deref()));
     if args.delete_volumes {
         question.push_str(&crate::archive::volumes_clause(&names));
@@ -952,6 +990,7 @@ pub(crate) fn remove(
             Ok(Prose::new(
                 RemovalResult::new(&removed, false)
                     .with_docker(containers, names)
+                    .with_services(done.services.as_deref())
                     .with_warnings(held),
             ))
         }

@@ -124,9 +124,9 @@ fn a_cluster_of_another_major_version_refuses_and_starts_nothing() {
         message.contains("PostgreSQL 14") && message.contains("version 18"),
         "{message}"
     );
-    // `mxv remove` keeps the service data in this version, so the message
-    // names the directory to delete in its place.
-    assert!(!message.contains("mxv remove"), "{message}");
+    // `mxv remove` deletes the cluster with the workspace, and the message
+    // also names the directory to delete for a workspace that stays.
+    assert!(message.contains("mxv remove"), "{message}");
     assert!(
         message.contains(&format!("delete {}", cluster.data.postgres().display())),
         "{message}"

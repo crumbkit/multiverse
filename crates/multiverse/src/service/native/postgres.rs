@@ -177,7 +177,7 @@ impl fmt::Display for ClusterError {
                 server,
             } => write!(
                 formatter,
-                "the cluster {} was made by PostgreSQL {cluster}, and the postgres on PATH is version {server}, which cannot open it; install PostgreSQL {cluster} on PATH, or stop the workspace with `mxv down`, delete {}, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster",
+                "the cluster {} was made by PostgreSQL {cluster}, and the postgres on PATH is version {server}, which cannot open it; install PostgreSQL {cluster} on PATH, remove the workspace with `mxv remove`, which deletes the cluster, or stop the workspace with `mxv down`, delete {}, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster",
                 dir.display(),
                 dir.display()
             ),
