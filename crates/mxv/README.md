@@ -1463,7 +1463,7 @@ needs = ["store", "mail", "jobs", "keys"]
 
 | Key | Meaning |
 | --- | --- |
-| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms` or `postgres`, which [Local PostgreSQL](#local-postgresql) describes. It is required. |
+| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
 | `service.<name>.tables` | DynamoDB tables, only for `dynamodb`. Each key names a table of 3 to 255 letters, digits, `_`, `-` and `.`. `hash` is required and `range` is optional; each is `<attribute>:<type>`, where the type is `S`, `N` or `B`. `ttl` names the attribute that holds each item's expiry time. `indexes.<name>` declares a global secondary index with its own `hash` and optional `range`. Every table is on-demand and every index projects all attributes. |
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
@@ -1476,7 +1476,8 @@ The placeholders of a service's `env` are these.
 | Placeholder | Value |
 | --- | --- |
 | `{endpoint}` | `http://127.0.0.1:<port>`, the backend's endpoint, for the AWS kinds. |
-| `{url}` | The connection URL, for the `postgres` kind. |
+| `{url}` | The connection URL, for the `postgres`, `redis` and `smtp` kinds. |
+| `{inbox_url}` | `http://127.0.0.1:<port>`, the inbox's web interface and API, for the `smtp` kind. |
 | `{port}` | The backend's host port. |
 | `{host_port}` | `127.0.0.1:<port>`, for a client that takes a host and a port with no scheme. |
 | `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}` | The resource's name. |
@@ -1484,7 +1485,8 @@ The placeholders of a service's `env` are these.
 | `{key.<name>}` | `alias/<name>`. |
 
 A placeholder must name a resource that its own service declares, and
-`{endpoint}` and `{url}` only appear in a kind that has them. `{{`
+`{endpoint}`, `{url}` and `{inbox_url}` only appear in a kind that has
+them. `{{`
 and `}}` write a literal brace.
 
 Each process that needs a service receives these variables, and its
@@ -1578,7 +1580,8 @@ next `up` starts them empty and provisions every resource again.
 `mxv show` lists each service's variables in `services`, with the host
 ports that the workspace holds, or `<port>` before the first `up`. No
 value is a secret, because the access keys are the literal `test`, and a
-PostgreSQL password shows as `<password>`. A
+PostgreSQL password shows as `<password>`. An smtp service also lists its
+`{url}` and `{inbox_url}`, whatever its `env` binds. A
 manifest that declares services and no process is valid, and `up` starts
 the backends and provisions the resources.
 
@@ -1664,6 +1667,58 @@ prints `<password>` in its place.
 `mxv remove` does not yet delete a workspace's service data, which stays
 in `$XDG_DATA_HOME/mxv/services/<workspace id>/` until it is deleted by
 hand.
+
+### Local Redis and SMTP
+
+A `redis` service is one database index of a Redis or Valkey that belongs
+to the workspace, and every `smtp` service of a workspace sends mail to one
+Mailpit inbox. mxv runs the `redis-server` or `valkey-server`, version 7.2
+or later, and the `mailpit`, version 1.27.6 or later, that it finds on
+PATH, and downloads nothing. Neither needs Docker, and neither keeps data
+after it stops.
+
+```toml
+[service.cache]
+kind = "redis"
+env = { REDIS_URL = "{url}" }
+
+[service.mail]
+kind = "smtp"
+env = { SMTP_URL = "{url}", MAIL_INBOX = "{inbox_url}" }
+
+[processes.worker]
+argv = ["bundle", "exec", "sidekiq"]
+needs = ["cache", "mail"]
+```
+
+Neither kind declares resources. `up` finds each server as it finds
+PostgreSQL, with the PATH and variables of the workspace's host
+processes, and fails before anything starts with
+`mxv::service::binary_missing`, whose hint names `brew install redis`,
+`brew install valkey` or `brew install mailpit`, or with
+`mxv::service::binary_too_old` below the version above. The plan records
+each program's path and version, so an upgrade restarts the server at the
+next `up`.
+
+| Name | What it is |
+| --- | --- |
+| `mxv-redis` | The host app that runs `redis-server`, or `valkey-server` when PATH holds no `redis-server` in an earlier directory, on 127.0.0.1 and the port `mxv-redis` of the workspace's ledger, with no snapshot and no append-only file. `mxv down` stops it with TERM, which empties it. |
+| `mxv-smtp` | The host app that runs `mailpit` with SMTP on 127.0.0.1 and the port `mxv-smtp`, and the inbox's web interface and API on 127.0.0.1 and the port `mxv-smtp-http`. It is ready once `/readyz` answers. It accepts any SMTP login and sends no mail on. `mxv down` stops it with TERM, and Mailpit deletes its messages. |
+
+The redis services of a workspace take the database indexes 0, 1, 2 and
+so on in the order of their names, and Redis runs with as many databases
+as there are services. A redis service's `{url}` is
+`redis://127.0.0.1:<port>/<index>`. Adding or removing a redis service
+restarts `mxv-redis`, which empties every index, so no index moves under
+data that another service wrote.
+
+An smtp service's `{url}` is `smtp://127.0.0.1:<port>`, and its
+`{inbox_url}` is `http://127.0.0.1:<port>`, where a person reads the mail
+in a browser and a test reads `GET /api/v1/messages`. Two smtp services
+share the inbox, so they may bind one variable to `{url}`. `mxv show
+--long` lists both URLs of each smtp service.
+
+A process that needs only native services receives no `AWS_` variable.
 
 ## Stable names for HTTP ports
 

@@ -746,7 +746,7 @@
           ]
         },
         "services": {
-          "description": "Each service of the workspace's manifest, by name, with the\nvariables that a process that needs it receives, such as\n`AWS_ENDPOINT_URL_DYNAMODB` for a local AWS service, libpq's\n`PGHOST` and `PGPASSWORD` for a postgres service, and the service's\nown `env`. A value holds `<port>` until the first `mxv up` gives the\nservice's backend a host port. A local AWS service's access keys are\nthe literal `test`. A postgres service's values show `<role>` in\nplace of the role of the process and `<password>` in place of its\npassword, which `mxv phase provision` sets on the role at each\n`mxv up`, after `mxv phase postgres` starts the server.",
+          "description": "Each service of the workspace's manifest, by name, with the\nvariables that a process that needs it receives, such as\n`AWS_ENDPOINT_URL_DYNAMODB` for a local AWS service, libpq's\n`PGHOST` and `PGPASSWORD` for a postgres service, and the service's\nown `env`. A value holds `<port>` until the first `mxv up` gives the\nservice's backend a host port. A local AWS service's access keys are\nthe literal `test`. A postgres service's values show `<role>` in\nplace of the role of the process and `<password>` in place of its\npassword, which `mxv phase provision` sets on the role at each\n`mxv up`, after `mxv phase postgres` starts the server. A redis\nservice's `{url}` ends in its database index. An smtp service also\nlists `{url}`, where a process sends mail, and `{inbox_url}`, where\na person browses the workspace's inbox and a test reads its API.",
           "type": "object",
           "additionalProperties": {
             "type": "object",

@@ -150,6 +150,15 @@ impl HostServer {
         }
     }
 
+    /// Returns the program that mxv tries first, such as `redis-server`.
+    #[must_use]
+    pub fn program(self) -> &'static str {
+        self.facts()
+            .programs
+            .first()
+            .map_or("", |program| program.name)
+    }
+
     /// Returns the oldest version that mxv drives, such as `7.2`.
     #[must_use]
     pub fn floor(self) -> BinaryVersion {

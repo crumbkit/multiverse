@@ -1,6 +1,8 @@
 //! The native kinds' share of the variables that a process receives: the
-//! `{url}` placeholder of a service's `env`, which carries the process's
-//! own role and password, and libpq's `PG` variables.
+//! `{url}` placeholder of a service's `env`, which for postgres carries the
+//! process's own role and password, for redis names the service's database
+//! index and for smtp the shared inbox, the `{inbox_url}` placeholder of an
+//! smtp service, and libpq's `PG` variables.
 //!
 //! A process logs in with a [`Login`]: a role named after the process, or
 //! [`postgres::TASK_ROLE`] for a task, and the role's password, which
@@ -10,11 +12,13 @@
 
 use std::collections::BTreeMap;
 
-use super::{HOST, Service, ServiceKind};
+use super::{HOST, Placeholder, Service, ServiceKind};
 use crate::disk::service_data::ServiceSecret;
 use crate::redacted::Redacted;
 
 pub(crate) mod postgres;
+pub(crate) mod redis;
+pub(crate) mod smtp;
 
 #[cfg(test)]
 mod tests;
@@ -56,20 +60,83 @@ impl Login {
     }
 }
 
-/// Returns the URL that `{url}` renders as in the service `name`, for
-/// `login` and the backend's host port `port`, or `None` for a kind
-/// without a URL.
-pub(crate) fn url(
+/// What the native placeholders of one service's `env` render as.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Urls {
+    /// What `{url}` renders as, or `None` for a kind without a URL, which
+    /// renders it as `<url>`.
+    pub url: Option<String>,
+    /// What `{inbox_url}` renders as, or `None` for a kind without an
+    /// inbox, which renders it as `<inbox_url>`.
+    pub inbox_url: Option<String>,
+}
+
+/// Returns the URLs of the service `name` of `services`, the workspace's
+/// services, for `login` and the backends' host ports `ports`. A port
+/// that `ports` lacks renders as `<port>`.
+pub(crate) fn urls(
     name: &str,
     service: &Service,
-    port: Option<u16>,
+    services: &BTreeMap<String, Service>,
+    ports: &BTreeMap<String, u16>,
     login: &Login,
-) -> Option<String> {
-    let port = port.map_or_else(|| "<port>".to_owned(), |port| port.to_string());
+) -> Urls {
+    let port_of = |ledger: Option<&str>| {
+        ledger
+            .and_then(|ledger| ports.get(ledger))
+            .map_or_else(|| "<port>".to_owned(), u16::to_string)
+    };
+    let port = port_of(Some(service.kind.port()));
     match service.kind {
-        ServiceKind::Postgres => Some(postgres::url(&login.role, login.password(), &port, name)),
-        ServiceKind::Dynamodb | ServiceKind::S3 | ServiceKind::Sqs | ServiceKind::Kms => None,
+        ServiceKind::Postgres => Urls {
+            url: Some(postgres::url(&login.role, login.password(), &port, name)),
+            inbox_url: None,
+        },
+        ServiceKind::Redis => Urls {
+            url: redis::index(services, name).map(|index| redis::url(&port, index)),
+            inbox_url: None,
+        },
+        ServiceKind::Smtp => Urls {
+            url: Some(smtp::url(&port)),
+            inbox_url: Some(smtp::inbox_url(&port_of(service.kind.http_port()))),
+        },
+        ServiceKind::Dynamodb | ServiceKind::S3 | ServiceKind::Sqs | ServiceKind::Kms => {
+            Urls::default()
+        }
     }
+}
+
+/// Returns the URLs that [`check_bindings`](super::check_bindings) compares
+/// for the service `name` of `kind`: each postgres and redis service has a
+/// URL of its own, and every smtp service shares the inbox's two URLs.
+pub(crate) fn compared_urls(name: &str, kind: ServiceKind) -> Urls {
+    if kind == ServiceKind::Smtp {
+        return Urls {
+            url: Some("<url of the inbox>".to_owned()),
+            inbox_url: Some("<inbox_url of the inbox>".to_owned()),
+        };
+    }
+    Urls {
+        url: Some(format!("<url of {name}>")),
+        inbox_url: None,
+    }
+}
+
+/// Returns what a listing of the services shows of the service's URLs
+/// beside its variables: for an smtp service, `{url}` and `{inbox_url}`
+/// with their values, so a person finds the inbox whatever the service's
+/// `env` binds, and nothing for another kind.
+pub(crate) fn listed_urls(urls: &Urls, kind: ServiceKind) -> BTreeMap<String, String> {
+    if kind != ServiceKind::Smtp {
+        return BTreeMap::new();
+    }
+    [
+        (Placeholder::Url, urls.url.clone()),
+        (Placeholder::InboxUrl, urls.inbox_url.clone()),
+    ]
+    .into_iter()
+    .filter_map(|(placeholder, value)| Some((placeholder.text(), value?)))
+    .collect()
 }
 
 /// Returns libpq's `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and

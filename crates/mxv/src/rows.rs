@@ -506,7 +506,10 @@ pub(crate) struct ShowRow {
     /// the literal `test`. A postgres service's values show `<role>` in
     /// place of the role of the process and `<password>` in place of its
     /// password, which `mxv phase provision` sets on the role at each
-    /// `mxv up`, after `mxv phase postgres` starts the server.
+    /// `mxv up`, after `mxv phase postgres` starts the server. A redis
+    /// service's `{url}` ends in its database index. An smtp service also
+    /// lists `{url}`, where a process sends mail, and `{inbox_url}`, where
+    /// a person browses the workspace's inbox and a test reads its API.
     services: BTreeMap<String, BTreeMap<String, String>>,
 }
 

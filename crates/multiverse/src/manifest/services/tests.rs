@@ -291,6 +291,127 @@ fn two_postgres_services_that_bind_one_variable_to_their_url_clash() {
 }
 
 #[test]
+fn a_plain_redis_service_parses() {
+    let manifest =
+        parse("[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n").unwrap();
+    assert_eq!(manifest.services["cache"].kind, ServiceKind::Redis);
+    assert_eq!(manifest.ledger_ports(), ["mxv-redis"]);
+    assert_eq!(manifest.service_apps(), ["mxv-redis", "mxv-provision"]);
+}
+
+#[test]
+fn a_redis_service_with_tables_is_refused_with_its_line() {
+    let (line, message) =
+        invalid("[service.cache]\nkind = \"redis\"\ntables.t = { hash = \"pk:S\" }\n");
+    assert_eq!(line, Some(3));
+    assert!(message.contains("declares no resources"), "{message}");
+}
+
+#[test]
+fn a_plain_smtp_service_parses_and_takes_two_ports() {
+    let manifest = parse(
+        "[service.mail]\nkind = \"smtp\"\nenv = { SMTP_URL = \"{url}\", MAIL_INBOX = \"{inbox_url}\" }\n",
+    )
+    .unwrap();
+    assert_eq!(manifest.services["mail"].kind, ServiceKind::Smtp);
+    assert_eq!(manifest.ledger_ports(), ["mxv-smtp", "mxv-smtp-http"]);
+    assert_eq!(manifest.service_apps(), ["mxv-smtp", "mxv-provision"]);
+}
+
+#[test]
+fn an_smtp_service_with_queues_is_refused_with_its_line() {
+    let (line, message) = invalid("[service.mail]\nkind = \"smtp\"\nqueues.q = {}\n");
+    assert_eq!(line, Some(3));
+    assert!(message.contains("declares no resources"), "{message}");
+}
+
+#[test]
+fn an_inbox_url_outside_an_smtp_service_is_refused_with_its_line() {
+    let (line, message) =
+        invalid("[service.cache]\nkind = \"redis\"\nenv = { INBOX = \"{inbox_url}\" }\n");
+    assert_eq!(line, Some(3));
+    assert!(message.contains("`INBOX`"), "{message}");
+    let (line, _) =
+        invalid("[service.db]\nkind = \"postgres\"\nenv = { INBOX = \"{inbox_url}\" }\n");
+    assert_eq!(line, Some(3));
+}
+
+#[test]
+fn two_smtp_services_that_bind_one_variable_to_their_url_share_the_inbox_and_do_not_clash() {
+    let manifest = parse(
+        "[service.a]\nkind = \"smtp\"\nenv = { SMTP_URL = \"{url}\", INBOX = \"{inbox_url}\" }\n\n[service.b]\nkind = \"smtp\"\nenv = { SMTP_URL = \"{url}\", INBOX = \"{inbox_url}\" }\n\n[processes.w]\nargv = [\"w\"]\nneeds = [\"a\", \"b\"]\n",
+    )
+    .unwrap();
+    assert_eq!(manifest.processes["w"].needs, ["a", "b"]);
+}
+
+#[test]
+fn two_redis_services_that_bind_one_variable_to_their_url_clash() {
+    let error = parse(
+        "[service.a]\nkind = \"redis\"\nenv = { REDIS_URL = \"{url}\" }\n\n[service.b]\nkind = \"redis\"\nenv = { REDIS_URL = \"{url}\" }\n\n[processes.w]\nargv = [\"w\"]\nneeds = [\"a\", \"b\"]\n",
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error.problem, ManifestProblem::ServiceClash { name, .. } if name == "REDIS_URL"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_process_that_needs_redis_and_smtp_gets_their_urls_and_no_aws_variables() {
+    let manifest = parse(
+        "[service.sessions]\nkind = \"redis\"\nenv = { SESSIONS_URL = \"{url}\" }\n\n[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n\n[service.mail]\nkind = \"smtp\"\nenv = { SMTP_URL = \"{url}\", MAIL_INBOX = \"{inbox_url}\", SMTP_PORT = \"{port}\" }\n\n[processes.w]\nargv = [\"w\"]\nneeds = [\"sessions\", \"mail\"]\n",
+    )
+    .unwrap();
+    let ports = BTreeMap::from([
+        ("mxv-redis".to_owned(), 41_010),
+        ("mxv-smtp".to_owned(), 41_011),
+        ("mxv-smtp-http".to_owned(), 41_012),
+    ]);
+    let login = crate::service::Login::of("w", None);
+    let got = manifest.service_variables(&manifest.processes["w"], &ports, &login);
+    let expected = [
+        ("MAIL_INBOX", "http://127.0.0.1:41012"),
+        ("SESSIONS_URL", "redis://127.0.0.1:41010/1"),
+        ("SMTP_PORT", "41011"),
+        ("SMTP_URL", "smtp://127.0.0.1:41011"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    assert_eq!(got, BTreeMap::from(expected));
+}
+
+#[test]
+fn the_listing_of_an_smtp_service_shows_its_url_and_inbox_url_whatever_its_env_binds() {
+    let manifest = parse(
+        "[service.mail]\nkind = \"smtp\"\n\n[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{url}\" }\n",
+    )
+    .unwrap();
+    let ports = BTreeMap::from([
+        ("mxv-redis".to_owned(), 41_010),
+        ("mxv-smtp".to_owned(), 41_011),
+        ("mxv-smtp-http".to_owned(), 41_012),
+    ]);
+    let listing = manifest.service_listing(&ports);
+    assert_eq!(
+        listing["mail"],
+        BTreeMap::from([
+            (
+                "{inbox_url}".to_owned(),
+                "http://127.0.0.1:41012".to_owned()
+            ),
+            ("{url}".to_owned(), "smtp://127.0.0.1:41011".to_owned()),
+        ])
+    );
+    assert_eq!(
+        listing["cache"],
+        BTreeMap::from([(
+            "CACHE_URL".to_owned(),
+            "redis://127.0.0.1:41010/0".to_owned()
+        )])
+    );
+}
+
+#[test]
 fn a_service_without_a_kind_fails_as_invalid() {
     let error = parse("[service.x]\nbuckets = [\"abc\"]\n").unwrap_err();
     assert!(error.to_string().contains("kind"), "{error}");

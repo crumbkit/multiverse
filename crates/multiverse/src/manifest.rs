@@ -2074,21 +2074,24 @@ impl Manifest {
 
     /// Returns the variables of each service, by service name, that a
     /// process that needs only that service receives, with the backends'
-    /// host ports of `ports`. A backend whose port `ports` lacks renders
+    /// host ports of `ports`, and for an smtp service its `{url}` and
+    /// `{inbox_url}` as well. A backend whose port `ports` lacks renders
     /// as `<port>`.
     #[must_use]
     pub fn service_listing(
         &self,
         ports: &BTreeMap<String, u16>,
     ) -> BTreeMap<String, BTreeMap<String, String>> {
+        let login = crate::service::Login::listed();
         self.services
             .iter()
             .map(|(name, service)| {
-                let login = crate::service::Login::listed();
-                (
-                    name.clone(),
-                    crate::service::variables([(name, service)], ports, &login),
-                )
+                let mut listed =
+                    crate::service::variables([(name, service)], &self.services, ports, &login);
+                let urls =
+                    crate::service::native::urls(name, service, &self.services, ports, &login);
+                listed.extend(crate::service::native::listed_urls(&urls, service.kind));
+                (name.clone(), listed)
             })
             .collect()
     }
@@ -2110,7 +2113,7 @@ impl Manifest {
         if process.needs.is_empty() {
             return BTreeMap::new();
         }
-        crate::service::variables(self.needed(process), ports, login)
+        crate::service::variables(self.needed(process), &self.services, ports, login)
     }
 
     /// Returns the names of every process and container, in name order.

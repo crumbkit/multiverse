@@ -34,8 +34,10 @@
 //! port and family, are one row of the kind registry in `service/kind.rs`.
 //!
 //! A postgres service is one database of the workspace's cluster, which
-//! the host's PostgreSQL serves in the host app [`POSTGRES_APP`], as the
-//! `native` module describes.
+//! the host's PostgreSQL serves in the host app [`POSTGRES_APP`]. A redis
+//! service is one database index of the Redis or Valkey of the host app
+//! [`REDIS_APP`], and every smtp service shares the one Mailpit inbox of
+//! the host app [`SMTP_APP`], as the `native` module describes.
 //!
 //! A process that lists a service in `needs` starts after the service's
 //! backend and the provisioning, and receives the variables that
@@ -49,15 +51,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::braces::{self, BadBrace, Piece};
-
+mod clash;
 mod kind;
 pub(crate) mod native;
+mod value;
 
+pub(crate) use clash::{check_bindings, check_resources};
 pub use kind::{Backend, Family, ServiceKind};
 pub(crate) use kind::{is_bucket_name, is_key_name, is_queue_name, is_table_name};
 pub(crate) use native::Login;
+pub use native::Urls;
 pub use native::postgres::POSTGRES_APP;
+pub use native::redis::REDIS_APP;
+pub use native::smtp::SMTP_APP;
+pub use value::{Placeholder, ServiceValue};
 
 #[cfg(test)]
 mod tests;
@@ -236,6 +243,7 @@ impl Service {
             Placeholder::Port | Placeholder::HostPort => true,
             Placeholder::Endpoint => !native,
             Placeholder::Url => native,
+            Placeholder::InboxUrl => self.kind == ServiceKind::Smtp,
             Placeholder::Table(name) => self.tables.contains_key(name),
             Placeholder::Bucket(name) => self.buckets.contains(name),
             Placeholder::Queue(name) | Placeholder::QueueUrl(name) => {
@@ -247,176 +255,27 @@ impl Service {
 
     /// Returns the variables of the service's `env`, each rendered with
     /// the host port `port` of its backend, or with `<port>` in its place
-    /// when the workspace holds no port for the backend yet, and with `url`
-    /// for `{url}`.
+    /// when the workspace holds no port for the backend yet, and with
+    /// `urls` for the native placeholders.
     #[must_use]
-    pub fn rendered_env(&self, port: Option<u16>, url: Option<&str>) -> BTreeMap<String, String> {
+    pub fn rendered_env(&self, port: Option<u16>, urls: &Urls) -> BTreeMap<String, String> {
         self.env
             .iter()
-            .map(|(variable, value)| (variable.clone(), value.render_with(port, url)))
-            .collect()
-    }
-}
-
-/// A placeholder of a service's `env` value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Placeholder {
-    /// `{endpoint}`, the backend's `http://127.0.0.1:<port>`.
-    Endpoint,
-    /// `{port}`, the backend's host port.
-    Port,
-    /// `{host_port}`, `127.0.0.1:<port>` without a scheme, for a client
-    /// such as DuckDB's httpfs that takes a host and a port.
-    HostPort,
-    /// `{url}`, a native service's connection URL with the process's own
-    /// role and password, such as `postgres://web:<password>@...`.
-    Url,
-    /// `{table.<name>}`, the table's name.
-    Table(String),
-    /// `{bucket.<name>}`, the bucket's name.
-    Bucket(String),
-    /// `{queue.<name>}`, the queue's name.
-    Queue(String),
-    /// `{queue_url.<name>}`, the queue's URL.
-    QueueUrl(String),
-    /// `{key.<name>}`, the key's alias, `alias/<name>`.
-    Key(String),
-}
-
-impl Placeholder {
-    /// Returns the placeholder that `inside`, the text between the braces,
-    /// names, or `None`.
-    fn parse(inside: &str) -> Option<Self> {
-        match inside {
-            "endpoint" => return Some(Self::Endpoint),
-            "port" => return Some(Self::Port),
-            "host_port" => return Some(Self::HostPort),
-            "url" => return Some(Self::Url),
-            _ => {}
-        }
-        let (kind, name) = inside.split_once('.')?;
-        if name.is_empty() {
-            return None;
-        }
-        let name = name.to_owned();
-        Some(match kind {
-            "table" => Self::Table(name),
-            "bucket" => Self::Bucket(name),
-            "queue" => Self::Queue(name),
-            "queue_url" => Self::QueueUrl(name),
-            "key" => Self::Key(name),
-            _ => return None,
-        })
-    }
-
-    /// Returns the placeholder as a manifest writes it, such as
-    /// `{table.inbox}`.
-    #[must_use]
-    pub fn text(&self) -> String {
-        match self {
-            Self::Endpoint => "{endpoint}".to_owned(),
-            Self::Port => "{port}".to_owned(),
-            Self::HostPort => "{host_port}".to_owned(),
-            Self::Url => "{url}".to_owned(),
-            Self::Table(name) => format!("{{table.{name}}}"),
-            Self::Bucket(name) => format!("{{bucket.{name}}}"),
-            Self::Queue(name) => format!("{{queue.{name}}}"),
-            Self::QueueUrl(name) => format!("{{queue_url.{name}}}"),
-            Self::Key(name) => format!("{{key.{name}}}"),
-        }
-    }
-
-    /// Returns the value of the placeholder with the backend's host port
-    /// `port`, or with `<port>` in its place when it is `None`, and with
-    /// `url` for `{url}`, or `<url>` when it is `None`.
-    fn render(&self, port: Option<u16>, url: Option<&str>) -> String {
-        let port = port.map_or_else(|| "<port>".to_owned(), |port| port.to_string());
-        match self {
-            Self::Url => url.unwrap_or("<url>").to_owned(),
-            Self::Endpoint => format!("http://{HOST}:{port}"),
-            Self::Port => port,
-            Self::HostPort => format!("{HOST}:{port}"),
-            Self::Table(name) | Self::Bucket(name) | Self::Queue(name) => name.clone(),
-            Self::QueueUrl(name) => format!("http://{HOST}:{port}/queue/{REGION}/{ACCOUNT}/{name}"),
-            Self::Key(name) => format!("alias/{name}"),
-        }
-    }
-}
-
-/// The value of a service's `env` variable: literal text and
-/// placeholders. A literal brace is written `{{` or `}}`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServiceValue {
-    /// The value's literal text and placeholders, in order.
-    parts: Vec<ValuePart>,
-}
-
-/// One part of a [`ServiceValue`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ValuePart {
-    /// Literal text, with each doubled brace read as one brace.
-    Text(String),
-    /// A placeholder.
-    Placeholder(Placeholder),
-}
-
-impl ServiceValue {
-    /// Reads `text`, or returns the text of the first brace that is
-    /// neither doubled nor part of a placeholder.
-    ///
-    /// # Errors
-    ///
-    /// Returns the text from the bad brace to the end of `text`.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let parts = braces::split(text, Placeholder::parse)
-            .map_err(|BadBrace(bad)| bad.to_owned())?
-            .into_iter()
-            .map(|piece| match piece {
-                Piece::Text(literal) => ValuePart::Text(literal),
-                Piece::Placeholder(placeholder) => ValuePart::Placeholder(placeholder),
-            })
-            .collect();
-        Ok(Self { parts })
-    }
-
-    /// Returns the placeholders of the value, in order.
-    pub fn placeholders(&self) -> impl Iterator<Item = &Placeholder> {
-        self.parts.iter().filter_map(|part| match part {
-            ValuePart::Placeholder(placeholder) => Some(placeholder),
-            ValuePart::Text(_) => None,
-        })
-    }
-
-    /// Returns the value with each placeholder replaced, for the backend's
-    /// host port `port`, or with `<port>` in its place when it is `None`.
-    #[must_use]
-    pub fn render(&self, port: Option<u16>) -> String {
-        self.render_with(port, None)
-    }
-
-    /// Returns the value that [`ServiceValue::render`] returns, with `url`
-    /// for `{url}`.
-    #[must_use]
-    pub fn render_with(&self, port: Option<u16>, url: Option<&str>) -> String {
-        self.parts
-            .iter()
-            .map(|part| match part {
-                ValuePart::Text(text) => text.clone(),
-                ValuePart::Placeholder(placeholder) => placeholder.render(port, url),
-            })
+            .map(|(variable, value)| (variable.clone(), value.render_with(port, urls)))
             .collect()
     }
 }
 
 /// Returns the variables of a process that needs `needed`, each service
-/// by name, which logs in with `login`, with the backends' host ports in
-/// `ports` by port name: the [`COMMON_VARIABLES`] and the endpoint variable
-/// of each AWS kind, each service's own `env`, and libpq's variables for one
-/// postgres service. A backend whose port `ports` lacks renders as
-/// `<port>`.
+/// by name, of the workspace's `services`, which logs in with `login`, with
+/// the backends' host ports in `ports` by port name: the
+/// [`COMMON_VARIABLES`] and the endpoint variable of each AWS kind, each
+/// service's own `env`, and libpq's variables for one postgres service. A
+/// backend whose port `ports` lacks renders as `<port>`.
 #[must_use]
 pub(crate) fn variables<'a>(
     needed: impl IntoIterator<Item = (&'a String, &'a Service)>,
+    services: &BTreeMap<String, Service>,
     ports: &BTreeMap<String, u16>,
     login: &Login,
 ) -> BTreeMap<String, String> {
@@ -433,24 +292,28 @@ pub(crate) fn variables<'a>(
         if let Some(endpoint) = service.kind.endpoint_variable() {
             variables.insert(
                 endpoint.to_owned(),
-                Placeholder::Endpoint.render(port, None),
+                Placeholder::Endpoint.render(port, &Urls::default()),
             );
         }
-        let url = native::url(name, service, port, login);
-        variables.extend(service.rendered_env(port, url.as_deref()));
+        let urls = native::urls(name, service, services, ports, login);
+        variables.extend(service.rendered_env(port, &urls));
     }
     variables.extend(native::connection_variables(&needed, ports, login));
     variables
 }
 
 /// Returns the ledger ports that `services` are served on, once each, in
-/// the order of their kinds in [`ServiceKind::ALL`].
+/// the order of their kinds in [`ServiceKind::ALL`], each kind's HTTP port
+/// after its port.
 pub(crate) fn ports<'a>(services: impl IntoIterator<Item = &'a Service>) -> Vec<&'static str> {
     let kinds: BTreeSet<ServiceKind> = services.into_iter().map(|service| service.kind).collect();
     let mut ports: Vec<&'static str> = Vec::new();
-    for kind in kinds {
-        if !ports.contains(&kind.port()) {
-            ports.push(kind.port());
+    for port in kinds
+        .into_iter()
+        .flat_map(|kind| std::iter::once(kind.port()).chain(kind.http_port()))
+    {
+        if !ports.contains(&port) {
+            ports.push(port);
         }
     }
     ports
@@ -477,92 +340,4 @@ pub(crate) fn localstack_services<'a>(services: impl IntoIterator<Item = &'a Ser
         .map(|kind| kind.as_str())
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// Two services that declare one resource differently, or bind one
-/// variable to different values for one process.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Clash {
-    /// What clashes: `table`, `queue` or `variable`.
-    pub(crate) what: &'static str,
-    /// The resource's or the variable's name, such as `inbox`.
-    pub(crate) name: String,
-    /// The first service.
-    pub(crate) first: String,
-    /// The second service.
-    pub(crate) second: String,
-}
-
-/// Checks that no two of `services`, by name, declare one resource
-/// differently. Every service of a workspace shares the backend of its
-/// kind, so a table, bucket, queue or key that two services declare is one
-/// resource, and two equal declarations are one.
-///
-/// # Errors
-///
-/// Returns the first [`Clash`].
-pub(crate) fn check_resources<'a>(
-    services: impl IntoIterator<Item = (&'a String, &'a Service)>,
-) -> Result<(), Clash> {
-    let mut tables: BTreeMap<&str, (&str, &Table)> = BTreeMap::new();
-    let mut queues: BTreeMap<&str, (&str, &Queue)> = BTreeMap::new();
-    for (name, service) in services {
-        for (table, declared) in &service.tables {
-            if let Some((first, other)) = tables.insert(table, (name, declared))
-                && other != declared
-            {
-                return Err(Clash {
-                    what: "table",
-                    name: (*table).to_owned(),
-                    first: first.to_owned(),
-                    second: name.clone(),
-                });
-            }
-        }
-        for (queue, declared) in &service.queues {
-            if let Some((first, other)) = queues.insert(queue, (name, declared))
-                && other != declared
-            {
-                return Err(Clash {
-                    what: "queue",
-                    name: (*queue).to_owned(),
-                    first: first.to_owned(),
-                    second: name.clone(),
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Checks that no two of `services`, which one process needs, bind one
-/// variable to different values once rendered.
-///
-/// # Errors
-///
-/// Returns the first [`Clash`], whose name is the variable.
-pub(crate) fn check_bindings<'a>(
-    services: impl IntoIterator<Item = (&'a String, &'a Service)>,
-) -> Result<(), Clash> {
-    let mut bound: BTreeMap<&str, (&str, String)> = BTreeMap::new();
-    for (name, service) in services {
-        // Two services on one port render a placeholder alike, so the value
-        // with the port's name in place of its number compares them.
-        // Each service's `{url}` names its own database.
-        let (port, url) = (service.kind.port(), format!("<url of {name}>"));
-        for (variable, value) in &service.env {
-            let rendered = format!("{port} {}", value.render_with(None, Some(&url)));
-            if let Some((first, other)) = bound.insert(variable, (name, rendered.clone()))
-                && other != rendered
-            {
-                return Err(Clash {
-                    what: "variable",
-                    name: (*variable).to_owned(),
-                    first: first.to_owned(),
-                    second: name.clone(),
-                });
-            }
-        }
-    }
-    Ok(())
 }

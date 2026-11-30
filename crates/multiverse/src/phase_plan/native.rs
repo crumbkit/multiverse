@@ -1,6 +1,8 @@
 //! The host apps of a manifest's native services, which run servers from
 //! the host's PATH: `mxv-postgres`, which runs mxv as `mxv phase postgres`
-//! with the host's `postgres`, the workspace's service data and its port.
+//! with the host's `postgres`, the workspace's service data and its port,
+//! `mxv-redis`, which runs the host's `redis-server` or `valkey-server`,
+//! and `mxv-smtp`, which runs the host's `mailpit`.
 //!
 //! Each server is looked up while the plan is built, before any unit
 //! starts, with the PATH and the other variables that host processes
@@ -27,7 +29,8 @@ use crate::redacted::Redacted;
 use crate::service::native::postgres::{
     self, ClusterError, PASSWORD_VARIABLE, POSTGRES_APP, READY_LINE, SUPERUSER, VERSION_VARIABLE,
 };
-use crate::service::{Backend, ServiceKind};
+use crate::service::native::{redis, smtp};
+use crate::service::{Backend, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
 #[cfg(test)]
 mod tests;
@@ -36,15 +39,24 @@ mod tests;
 /// [`POSTGRES_APP`].
 const POSTGRES_WORD: &str = "postgres";
 
+/// A server that the plan looked up on PATH, or why it was refused.
+type Lookup = Option<Result<FoundBinary, BinaryRefusal>>;
+
 /// What a plan knows of the host's servers and the workspace's service
 /// data. A plan built without them, such as the check of one manifest
-/// file, stands in a `postgres` at `/postgres` of the oldest version mxv
-/// drives, and gives no password.
+/// file, stands in each server at `/<program>`, such as `/postgres`, of
+/// the oldest version mxv drives, and gives no password.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Native {
     /// The `postgres` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
-    pub(crate) postgres: Option<Result<FoundBinary, BinaryRefusal>>,
+    pub(crate) postgres: Lookup,
+    /// The `redis-server` or `valkey-server` found on PATH or why it was
+    /// refused, or `None` when the plan did not look.
+    pub(crate) redis: Lookup,
+    /// The `mailpit` found on PATH or why it was refused, or `None` when
+    /// the plan did not look.
+    pub(crate) mailpit: Lookup,
     /// The workspace's service data, or `None` without a workspace.
     pub(crate) data: Option<ServiceData>,
     /// The workspace's secret, or `None` before its first `up`.
@@ -61,7 +73,7 @@ impl Native {
         cwd: &Path,
         data: Option<ServiceData>,
     ) -> Self {
-        let needs_postgres = manifest.backends().contains(&Backend::Postgres);
+        let backends = manifest.backends();
         let env: Vec<(String, String)> = caller
             .inherited()
             .into_iter()
@@ -71,15 +83,21 @@ impl Native {
                     .map(|(name, value)| (name.clone(), value.reveal().to_owned())),
             )
             .collect();
-        let postgres = needs_postgres.then(|| {
-            host_binary::find_in(HostServer::Postgres, &caller.path_dirs(), Some(&env), cwd)
-        });
+        let look = |backend: Backend| -> Lookup {
+            let server = backend.server()?;
+            backends
+                .contains(&backend)
+                .then(|| host_binary::find_in(server, &caller.path_dirs(), Some(&env), cwd))
+        };
+        let needs_postgres = backends.contains(&Backend::Postgres);
         let secret = data
             .as_ref()
             .filter(|_| needs_postgres)
             .and_then(|data| data.secret().ok().flatten());
         Self {
-            postgres,
+            postgres: look(Backend::Postgres),
+            redis: look(Backend::Redis),
+            mailpit: look(Backend::Smtp),
             data,
             secret,
         }
@@ -93,25 +111,33 @@ fn major(version: &BinaryVersion) -> u32 {
     digits.parse().unwrap_or_default()
 }
 
-/// Returns the `postgres` that the plan runs: the one found on PATH, or a
-/// stand-in when the plan did not look.
+/// Returns the program of `server` that the app `app` runs: the one that
+/// `lookup` found on PATH, or a stand-in at `/<program>` of the server's
+/// floor when the plan did not look.
 ///
 /// # Errors
 ///
 /// Returns [`Unrunnable`] of [`UnrunnableKind::HostBinary`] when the
 /// lookup refused the server.
-fn postgres_binary(inputs: &Inputs<'_>) -> Result<(PathBuf, BinaryVersion), Unrunnable> {
-    match &inputs.native.postgres {
+fn binary(
+    lookup: &Lookup,
+    server: HostServer,
+    app: &str,
+) -> Result<(PathBuf, BinaryVersion), Unrunnable> {
+    match lookup {
         Some(Ok(found)) => Ok((found.path.clone(), found.version.clone())),
         Some(Err(refusal)) => Err(Unrunnable {
             kind: UnrunnableKind::HostBinary {
                 code: refusal.code,
                 program: refusal.program,
             },
-            unit: Some(POSTGRES_APP.to_owned()),
+            unit: Some(app.to_owned()),
             message: refusal.message.clone(),
         }),
-        None => Ok((PathBuf::from("/postgres"), HostServer::Postgres.floor())),
+        None => Ok((
+            PathBuf::from(format!("/{}", server.program())),
+            server.floor(),
+        )),
     }
 }
 
@@ -126,7 +152,7 @@ fn postgres_binary(inputs: &Inputs<'_>) -> Result<(PathBuf, BinaryVersion), Unru
 /// Returns [`Unrunnable`] when the server was refused, the cluster was made
 /// by another major version, or the workspace holds no port for the app.
 pub(super) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let (program, version) = postgres_binary(inputs)?;
+    let (program, version) = binary(&inputs.native.postgres, HostServer::Postgres, POSTGRES_APP)?;
     let major = major(&version);
     let data = inputs.native.data.as_ref();
     if let Some(data) = data
@@ -193,4 +219,115 @@ pub(super) fn psql(inputs: &Inputs<'_>) -> PathBuf {
             .unwrap_or_else(|| found.path.with_file_name("psql")),
         Some(Err(_)) | None => PathBuf::from("/psql"),
     }
+}
+
+/// Returns a host app of `backend` that runs `run` in the checkout, with
+/// the workspace's host port of each of `ledgers`, the first of which is
+/// the port of its main process, which `ready` checks and SIGTERM stops.
+fn server_app(
+    inputs: &Inputs<'_>,
+    backend: Backend,
+    run: Vec<String>,
+    ledgers: &[&str],
+    ready: ProbeCheck,
+    vars: Vec<(String, Redacted)>,
+) -> Result<Planned, Unrunnable> {
+    let app = backend.app();
+    let mut plan = AppPlan::new(
+        app_name(app)?,
+        RunnerKind::Host,
+        Source::checkout(inputs.checkout.to_path_buf(), None),
+    );
+    plan.ports = app_ports(inputs, app, ledgers.iter().copied())?;
+    let mut main = ProcessPlan::new(main_process()?, run);
+    main.port = ledgers
+        .first()
+        .map(|ledger| port_name(app, ledger))
+        .transpose()?;
+    main.ready = Some(Probe::new(ready));
+    main.ready_timeout = BACKEND_READY_TIMEOUT;
+    main.stop.signal = StopSignal::Term;
+    main.stop.grace = inputs.grace;
+    main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
+    plan.processes = vec![main];
+    Ok((plan, vars))
+}
+
+/// Returns the host app [`REDIS_APP`], which runs the host's Redis or
+/// Valkey on 127.0.0.1 and its port, with no snapshot and no append-only
+/// file, and with one database index for each redis service. It is ready
+/// once the server writes that it accepts connections, and stops with
+/// SIGTERM. It receives the server's version and the services in index
+/// order, so a new version or a change of the services restarts it.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] when the server was refused, or the workspace
+/// holds no port for the app.
+pub(super) fn redis_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
+    let (program, version) = binary(&inputs.native.redis, HostServer::Redis, REDIS_APP)?;
+    let ledger = ServiceKind::Redis.port();
+    let port = inputs.ports.get(ledger).copied().unwrap_or_default();
+    let names = redis::names(&inputs.manifest.services);
+    let run = [
+        program.display().to_string().as_str(),
+        "--bind",
+        HOST,
+        "--port",
+        &port.to_string(),
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--databases",
+        &names.len().max(1).to_string(),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let vars = vec![
+        (
+            redis::VERSION_VARIABLE.to_owned(),
+            Redacted::new(version.to_string()),
+        ),
+        (
+            redis::SERVICES_VARIABLE.to_owned(),
+            Redacted::new(names.join(" ")),
+        ),
+    ];
+    let ready = ProbeCheck::log(redis::READY_LINE.to_owned());
+    server_app(inputs, Backend::Redis, run, &[ledger], ready, vars)
+}
+
+/// Returns the host app [`SMTP_APP`], which runs the host's Mailpit with
+/// SMTP on 127.0.0.1 and the port `mxv-smtp`, and the inbox's web
+/// interface and API on 127.0.0.1 and the port `mxv-smtp-http`. It is
+/// ready once `/readyz` answers on the inbox's port, and stops with
+/// SIGTERM. It receives the server's version, so a new version restarts it.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] when the server was refused, or the workspace
+/// holds no port for the app.
+pub(super) fn smtp_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
+    let (program, version) = binary(&inputs.native.mailpit, HostServer::Mailpit, SMTP_APP)?;
+    let smtp = ServiceKind::Smtp.port();
+    let http = ServiceKind::Smtp.http_port().unwrap_or(smtp);
+    let address = |ledger: &str| {
+        let port = inputs.ports.get(ledger).copied().unwrap_or_default();
+        format!("{HOST}:{port}")
+    };
+    let mut run = vec![
+        program.display().to_string(),
+        "--smtp".to_owned(),
+        address(smtp),
+        "--listen".to_owned(),
+        address(http),
+    ];
+    run.extend(smtp::SETTINGS.iter().map(|setting| (*setting).to_owned()));
+    let vars = vec![(
+        smtp::VERSION_VARIABLE.to_owned(),
+        Redacted::new(version.to_string()),
+    )];
+    let ready = ProbeCheck::http(smtp::READY_PATH.to_owned());
+    server_app(inputs, Backend::Smtp, run, &[http, smtp], ready, vars)
 }

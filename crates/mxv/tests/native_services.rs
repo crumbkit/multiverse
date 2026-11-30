@@ -25,6 +25,8 @@ mod support;
 mod test_ports;
 
 use std::fs;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -38,43 +40,52 @@ use crate::test_ports::PortBlock;
 /// `initdb` and `psql`, or `None`, and says that the test skips, when none
 /// does and `MXV_REQUIRE_HOST_BINARIES` is unset.
 fn postgres_directory(test: &str) -> Option<PathBuf> {
+    host_directory(test, &[&["postgres", "initdb", "psql"]])
+}
+
+/// Returns the first directory of the test runner's PATH that holds every
+/// program of one of `sets`, or `None`, and says that the test skips, when
+/// none does and `MXV_REQUIRE_HOST_BINARIES` is unset.
+fn host_directory(test: &str, sets: &[&[&str]]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&path).find(|dir| {
-        ["postgres", "initdb", "psql"]
-            .iter()
-            .all(|program| dir.join(program).is_file())
+        sets.iter()
+            .any(|set| set.iter().all(|program| dir.join(program).is_file()))
     });
     if found.is_none() {
+        let wanted: Vec<String> = sets.iter().map(|set| set.join(", ")).collect();
+        let wanted = wanted.join(" or ");
         assert!(
             std::env::var_os("MXV_REQUIRE_HOST_BINARIES").is_none(),
-            "{test}: no directory of PATH holds postgres, initdb and psql"
+            "{test}: no directory of PATH holds {wanted}"
         );
-        println!("skipping {test}: no directory of PATH holds postgres, initdb and psql");
+        println!("skipping {test}: no directory of PATH holds {wanted}");
     }
     found
 }
 
 /// A temporary directory with a repository, a workspace root, the XDG
-/// directories and a PATH that holds PostgreSQL. It stops every workspace
+/// directories and a PATH that holds the host's server. It stops every workspace
 /// it made when it drops.
 struct Setup {
     /// The temporary directory.
     dir: TempDir,
-    /// The PATH of each run of mxv: the directory of PostgreSQL, then git's.
+    /// The PATH of each run of mxv: the directory of the host's server,
+    /// then git's.
     path: String,
     /// The block of host ports that the state directory allocates from.
     ports: PortBlock,
 }
 
 impl Setup {
-    fn new(postgres: &Path) -> Self {
+    fn new(server: &Path) -> Self {
         // The sandbox denies the per-user temporary directory, so the
         // test's files lie in the build's target directory.
         let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         repository(&dir.path().canonicalize().unwrap());
         let setup = Self {
             dir,
-            path: format!("{}:{PATH}", postgres.display()),
+            path: format!("{}:{PATH}", server.display()),
             ports: PortBlock::claim(),
         };
         let config = setup.root().join("config/mxv/config.toml");
@@ -483,4 +494,168 @@ fn a_failing_statement_under_log_min_error_statement_panic_leaves_no_password_in
         loud.contains(&password),
         "the default log left the statement out"
     );
+}
+
+/// Returns the port and the database index of the URL that `saved` holds
+/// in `variable`, `redis://127.0.0.1:<port>/<index>`.
+fn redis_address(saved: &[(String, String)], variable: &str) -> (u16, String) {
+    let url = value(saved, variable);
+    let rest = url.strip_prefix("redis://127.0.0.1:").unwrap();
+    let (port, index) = rest.split_once('/').unwrap();
+    (port.parse().unwrap(), index.to_owned())
+}
+
+/// Sends each of `commands` to the Redis on `port`, as Redis's inline
+/// commands, and returns the line of each reply, with a bulk string's value
+/// in place of its length.
+fn redis(port: u16, commands: &[&str]) -> Vec<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut replies = Vec::new();
+    for command in commands {
+        write!(stream, "{command}\r\n").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line.starts_with('$') && !line.starts_with("$-1") {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+        }
+        replies.push(line.trim_end().to_owned());
+    }
+    replies
+}
+
+#[test]
+fn two_redis_services_get_different_indexes() {
+    let Some(redis_dir) = host_directory(
+        "two_redis_services_get_different_indexes",
+        &[&["redis-server"], &["valkey-server"]],
+    ) else {
+        return;
+    };
+    let setup = Setup::new(&redis_dir);
+    let name = "mxvtest-redis";
+    setup.workspace(
+        name,
+        &format!(
+            "[service.sessions]\nkind = \"redis\"\nenv = {{ SESSIONS_URL = \"{{url}}\" }}\n\n[service.cache]\nkind = \"redis\"\nenv = {{ CACHE_URL = \"{{url}}\" }}\n\n{}",
+            saving_process("web", &["sessions", "cache"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let saved = setup.saved_in(name, "web.env");
+    let (port, cache) = redis_address(&saved, "CACHE_URL");
+    let (same_port, sessions) = redis_address(&saved, "SESSIONS_URL");
+    assert_eq!(port, same_port);
+    assert_eq!((cache.as_str(), sessions.as_str()), ("0", "1"));
+    assert!(
+        !saved
+            .iter()
+            .any(|(variable, _)| variable.starts_with("AWS_")),
+        "{saved:?}"
+    );
+
+    // A key that one service writes is absent from the other's database.
+    let replies = redis(
+        port,
+        &[
+            &format!("SELECT {cache}"),
+            "SET shared from-cache",
+            &format!("SELECT {sessions}"),
+            "GET shared",
+            "SET shared from-sessions",
+            &format!("SELECT {cache}"),
+            "GET shared",
+        ],
+    );
+    assert_eq!(
+        replies,
+        ["+OK", "+OK", "+OK", "$-1", "+OK", "+OK", "from-cache"]
+    );
+
+    // Redis keeps nothing on disk, so `down` and `up` empty it.
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, _) = redis_address(&setup.saved_in(name, "web.env"), "CACHE_URL");
+    assert_eq!(redis(port, &["GET shared"]), ["$-1"]);
+}
+
+/// The script of a process that saves its environment and sends one
+/// message to the SMTP URL it received, with curl.
+const SENDER: &str = r#"set -e
+env | sort > env.txt
+printf 'From: web@example.test\r\nTo: person@example.test\r\nSubject: sent by web\r\n\r\nHello.\r\n' > message.txt
+curl -sS --url "$SMTP_URL" --mail-from web@example.test --mail-rcpt person@example.test --upload-file message.txt
+echo checked
+trap 'exit 0' TERM
+sleep 600 & wait"#;
+
+/// Returns the body of `GET <path>` on the HTTP server at `address`,
+/// `127.0.0.1:<port>`.
+fn http_get(address: &str, path: &str) -> String {
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.0\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(
+        head.starts_with("HTTP/1.") && head.contains(" 200 "),
+        "{head}"
+    );
+    body.to_owned()
+}
+
+#[test]
+fn a_message_a_process_sends_appears_in_the_inbox_api() {
+    let Some(mailpit) = host_directory(
+        "a_message_a_process_sends_appears_in_the_inbox_api",
+        &[&["mailpit"]],
+    ) else {
+        return;
+    };
+    let setup = Setup::new(&mailpit);
+    let name = "mxvtest-smtp";
+    setup.workspace(
+        name,
+        &format!(
+            "[service.mail]\nkind = \"smtp\"\nenv = {{ SMTP_URL = \"{{url}}\", MAIL_INBOX = \"{{inbox_url}}\" }}\n\n[processes.web]\nargv = [\"sh\", \"-c\", {script}]\nneeds = [\"mail\"]\nready = {{ log = \"^checked$\", timeout_seconds = 120 }}\n",
+            script = toml_string(SENDER)
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let saved = setup.saved(name);
+    let smtp = value(&saved, "SMTP_URL");
+    let inbox = value(&saved, "MAIL_INBOX");
+    assert!(smtp.starts_with("smtp://127.0.0.1:"), "{smtp}");
+    let address = inbox.strip_prefix("http://").unwrap();
+    assert!(address.starts_with("127.0.0.1:"), "{inbox}");
+    assert!(
+        !saved
+            .iter()
+            .any(|(variable, _)| variable.starts_with("AWS_")),
+        "{saved:?}"
+    );
+
+    let messages: Value = serde_json::from_str(&http_get(address, "/api/v1/messages")).unwrap();
+    let subjects: Vec<&str> = messages["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["Subject"].as_str().unwrap())
+        .collect();
+    assert_eq!(subjects, ["sent by web"]);
+
+    // `show` prints both URLs of the inbox.
+    let (_, shown) = setup.json(&["show", name, "--long"]);
+    let mail = &shown["data"][0]["services"]["mail"];
+    assert_eq!(mail["{url}"], smtp);
+    assert_eq!(mail["{inbox_url}"], inbox);
 }

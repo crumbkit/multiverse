@@ -5,14 +5,15 @@
 //! Each kind belongs to a [`Family`]. The `aws` kinds are local stand-ins
 //! for AWS services, which a process reaches through the AWS SDKs'
 //! variables. The `native` kinds run a server from the host's PATH as
-//! their own host app, such as PostgreSQL in `mxv-postgres`, which a
-//! process reaches through the connection URL of its service's `env`.
+//! their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
+//! `mxv-redis` and Mailpit in `mxv-smtp`, which a process reaches through
+//! the connection URL of its service's `env`.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{HOST, POSTGRES_APP, SERVICES_APP};
+use super::{HOST, POSTGRES_APP, REDIS_APP, SERVICES_APP, SMTP_APP};
 use crate::host_binary::HostServer;
 
 #[cfg(test)]
@@ -33,6 +34,12 @@ pub enum ServiceKind {
     /// PostgreSQL, one database of the workspace's cluster, which declares
     /// no resources.
     Postgres,
+    /// Redis, one database index of the workspace's Redis or Valkey, which
+    /// declares no resources.
+    Redis,
+    /// SMTP, which the workspace's one Mailpit inbox receives, and which
+    /// declares no resources.
+    Smtp,
 }
 
 /// The family of a kind: how a process reaches the kind's backend.
@@ -70,6 +77,12 @@ pub enum Backend {
     /// The host app [`POSTGRES_APP`], which runs the host's PostgreSQL
     /// with one cluster for every postgres service.
     Postgres,
+    /// The host app [`REDIS_APP`], which runs the host's Redis or Valkey
+    /// with one database index for each redis service.
+    Redis,
+    /// The host app [`SMTP_APP`], which runs the host's Mailpit with one
+    /// inbox for every smtp service.
+    Smtp,
 }
 
 impl Backend {
@@ -80,6 +93,8 @@ impl Backend {
             Self::Services => SERVICES_APP,
             Self::Aws => "mxv-aws",
             Self::Postgres => POSTGRES_APP,
+            Self::Redis => REDIS_APP,
+            Self::Smtp => SMTP_APP,
         }
     }
 
@@ -89,6 +104,8 @@ impl Backend {
     pub const fn server(self) -> Option<HostServer> {
         match self {
             Self::Postgres => Some(HostServer::Postgres),
+            Self::Redis => Some(HostServer::Redis),
+            Self::Smtp => Some(HostServer::Mailpit),
             Self::Services | Self::Aws => None,
         }
     }
@@ -126,6 +143,10 @@ pub(crate) struct Row {
     /// The key of the resources that a service of the kind declares, or
     /// `None` for a kind that declares none.
     pub(crate) resources_key: Option<&'static str>,
+    /// The name of the port in the workspace's port ledger of the
+    /// backend's HTTP interface, which the backend serves beside
+    /// [`Row::port`], or `None` for a backend with one port.
+    pub(crate) http_port: Option<&'static str>,
 }
 
 /// The row of `dynamodb`.
@@ -137,6 +158,7 @@ const DYNAMODB: Row = Row {
     port: "mxv-dynamodb",
     endpoint_variable: Some("AWS_ENDPOINT_URL_DYNAMODB"),
     resources_key: Some("tables"),
+    http_port: None,
 };
 
 /// The row of `s3`.
@@ -148,6 +170,7 @@ const S3: Row = Row {
     port: "mxv-aws",
     endpoint_variable: Some("AWS_ENDPOINT_URL_S3"),
     resources_key: Some("buckets"),
+    http_port: None,
 };
 
 /// The row of `sqs`.
@@ -159,6 +182,7 @@ const SQS: Row = Row {
     port: "mxv-aws",
     endpoint_variable: Some("AWS_ENDPOINT_URL_SQS"),
     resources_key: Some("queues"),
+    http_port: None,
 };
 
 /// The row of `kms`.
@@ -170,6 +194,7 @@ const KMS: Row = Row {
     port: "mxv-aws",
     endpoint_variable: Some("AWS_ENDPOINT_URL_KMS"),
     resources_key: Some("keys"),
+    http_port: None,
 };
 
 /// The row of `postgres`.
@@ -181,19 +206,47 @@ const POSTGRES: Row = Row {
     port: POSTGRES_APP,
     endpoint_variable: None,
     resources_key: None,
+    http_port: None,
+};
+
+/// The row of `redis`.
+const REDIS: Row = Row {
+    kind: ServiceKind::Redis,
+    name: "redis",
+    family: Family::Native,
+    backend: Backend::Redis,
+    port: REDIS_APP,
+    endpoint_variable: None,
+    resources_key: None,
+    http_port: None,
+};
+
+/// The row of `smtp`, whose backend serves SMTP on its port and the inbox's
+/// web interface and API on its HTTP port.
+const SMTP: Row = Row {
+    kind: ServiceKind::Smtp,
+    name: "smtp",
+    family: Family::Native,
+    backend: Backend::Smtp,
+    port: SMTP_APP,
+    endpoint_variable: None,
+    resources_key: None,
+    http_port: Some("mxv-smtp-http"),
 };
 
 /// The kind registry, one row per kind in the order of [`ServiceKind::ALL`].
-pub(crate) const KINDS: [Row; 5] = [DYNAMODB, S3, SQS, KMS, POSTGRES];
+pub(crate) const KINDS: [Row; 7] = [DYNAMODB, S3, SQS, KMS, POSTGRES, REDIS, SMTP];
 
 impl ServiceKind {
     /// Every kind, in the order the manifest documents them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Dynamodb,
         Self::S3,
         Self::Sqs,
         Self::Kms,
         Self::Postgres,
+        Self::Redis,
+        Self::Smtp,
     ];
 
     /// Returns the kind's row of [`KINDS`].
@@ -204,6 +257,8 @@ impl ServiceKind {
             Self::Sqs => &SQS,
             Self::Kms => &KMS,
             Self::Postgres => &POSTGRES,
+            Self::Redis => &REDIS,
+            Self::Smtp => &SMTP,
         }
     }
 
@@ -236,8 +291,8 @@ impl ServiceKind {
 
     /// Returns the name of the port in the workspace's port ledger that
     /// the kind's backend serves it on: `mxv-dynamodb` for dynamodb, and
-    /// `mxv-aws`, LocalStack's one port, for s3, sqs and kms, and
-    /// `mxv-postgres` for postgres.
+    /// `mxv-aws`, LocalStack's one port, for s3, sqs and kms, and the
+    /// name of the host app for each native kind, such as `mxv-smtp`.
     #[must_use]
     pub const fn port(self) -> &'static str {
         self.row().port
@@ -255,6 +310,14 @@ impl ServiceKind {
     #[must_use]
     pub const fn resources_key(self) -> Option<&'static str> {
         self.row().resources_key
+    }
+
+    /// Returns the name of the second port in the workspace's port ledger
+    /// that the kind's backend serves its HTTP interface on,
+    /// `mxv-smtp-http` for smtp, or `None` for a kind with one port.
+    #[must_use]
+    pub const fn http_port(self) -> Option<&'static str> {
+        self.row().http_port
     }
 }
 

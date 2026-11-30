@@ -1,7 +1,8 @@
 //! The apps that a manifest's services add to its plan: the host app
 //! [`SERVICES_APP`], which serves the dynamodb services, the LocalStack
-//! container, which serves the s3, sqs and kms services, the host app
-//! `mxv-postgres` of the `native` module, and the host oneshot
+//! container, which serves the s3, sqs and kms services, the host apps
+//! `mxv-postgres`, `mxv-redis` and `mxv-smtp` of the `native` module, and
+//! the host oneshot
 //! [`PROVISION_APP`], which creates the services' resources once the
 //! backends are ready.
 
@@ -72,6 +73,8 @@ pub(super) fn service_apps(inputs: &Inputs<'_>) -> Result<Vec<Planned>, Unrunnab
             Backend::Services => services_app(inputs)?,
             Backend::Aws => localstack_app(inputs)?,
             Backend::Postgres => super::native::postgres_app(inputs)?,
+            Backend::Redis => super::native::redis_app(inputs)?,
+            Backend::Smtp => super::native::smtp_app(inputs)?,
         });
     }
     apps.push(provision_app(inputs)?);

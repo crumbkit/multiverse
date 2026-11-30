@@ -723,9 +723,12 @@ fn task_app(
             crate::service::native::postgres::TASK_ROLE,
             inputs.native.secret.as_ref(),
         );
-        for (variable, value) in
-            crate::service::variables(task.services.iter().copied(), inputs.ports, &login)
-        {
+        for (variable, value) in crate::service::variables(
+            task.services.iter().copied(),
+            &inputs.manifest.services,
+            inputs.ports,
+            &login,
+        ) {
             vars.insert(variable.clone(), Redacted::new(value));
             set.insert(variable);
         }

@@ -26,14 +26,35 @@ workspace may need to act on.
   a postgres service, and a postgres service named `postgres`,
   `template0` or `template1`, fail with `mxv::manifest::invalid` and
   their line.
+- A `[service.<name>]` of `kind = "redis"` is one database index of a
+  Redis or Valkey of the workspace's own, which mxv runs from the
+  `redis-server` or `valkey-server` on PATH, version 7.2 or later, as the
+  host app `mxv-redis`, on 127.0.0.1 with no snapshot and no append-only
+  file. The redis services take the indexes 0, 1, 2 and so on in the
+  order of their names, and the service's `env` takes `{url}`,
+  `redis://127.0.0.1:<port>/<index>`. Adding or removing a redis service
+  restarts `mxv-redis`, which empties every index.
+- A `[service.<name>]` of `kind = "smtp"` sends mail to one Mailpit inbox
+  of the workspace, which mxv runs from the `mailpit` on PATH, version
+  1.27.6 or later, as the host app `mxv-smtp`. Mailpit receives SMTP on
+  the ledger port `mxv-smtp` and serves its web interface and API on
+  `mxv-smtp-http`, both on 127.0.0.1, and keeps the messages until it
+  stops. The service's `env` takes `{url}`, `smtp://127.0.0.1:<port>`,
+  and `{inbox_url}`, `http://127.0.0.1:<port>`, and `mxv show --long`
+  lists both for each smtp service. `up` refuses before anything starts
+  with `mxv::service::binary_missing` when PATH holds no Redis, Valkey or
+  Mailpit, and `mxv::service::binary_too_old` below its floor.
 
 ### Changed
 
 - A service's `env` that sets a variable starting with `PG` fails with
   `mxv::manifest::invalid`, and so does a process's `env` that sets one
   when the process needs a postgres service. `{endpoint}` belongs to the
-  AWS kinds and `{url}` to the native kinds.
+  AWS kinds, `{url}` to the native kinds and `{inbox_url}` to smtp.
 - A process that needs no AWS kind receives no `AWS_` variable.
+- The public `ServiceValue::render_with` and `Service::rendered_env` take
+  a `ServiceUrls` with the values of `{url}` and `{inbox_url}` in place
+  of the value of `{url}` alone.
 
 ## [0.10.0] - 2026-11-30
 
