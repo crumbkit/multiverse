@@ -59,6 +59,7 @@ use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
 use crate::service::Service;
 
+mod native;
 pub(crate) mod provided;
 pub(crate) mod secrets;
 mod services;
@@ -66,6 +67,7 @@ mod services;
 mod tests;
 mod urls;
 
+pub(crate) use native::Native;
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT};
 use services::{service_apps, service_connects, service_depends};
 pub(crate) use urls::ProxyUrls;
@@ -389,6 +391,17 @@ pub enum UnrunnableKind {
     /// variable that the unit's starmap file declares a secret. The failure
     /// lists each check, unit and variable, and quotes no value.
     Check(Box<CheckFailures>),
+    /// A server that a native service runs is missing from the PATH that
+    /// host processes receive, or older than the oldest version mxv drives.
+    HostBinary {
+        /// Why: `mxv::service::binary_missing` or `binary_too_old`.
+        code: crate::host_binary::BinaryRefusalCode,
+        /// The program, such as `postgres` or `initdb`.
+        program: &'static str,
+    },
+    /// The workspace's PostgreSQL cluster was made by another major version
+    /// than the `postgres` on PATH, which cannot open it.
+    ClusterVersion,
 }
 
 /// The plan of a workspace's app and the values of each app's variables.
@@ -458,6 +471,9 @@ pub(crate) struct Inputs<'a> {
     /// need's repository. It is empty when the plan is built without a
     /// workspace record.
     pub(crate) origins: Vec<CheckoutOrigin>,
+    /// The host's servers that the native services run and the workspace's
+    /// service data.
+    pub(crate) native: Native,
 }
 
 /// A checkout of a workspace as a plan sees it: its folder and the key of
@@ -605,8 +621,8 @@ pub(crate) struct TaskEntry<'a> {
     pub(crate) dir: &'a Path,
     /// Its program and arguments.
     pub(crate) argv: Vec<String>,
-    /// The services whose variables it receives.
-    pub(crate) services: Vec<&'a Service>,
+    /// The services whose variables it receives, by name.
+    pub(crate) services: Vec<(&'a String, &'a Service)>,
     /// The ports of its own checkout whose names differ in the merged
     /// manifest: each name in the checkout's file, with its merged name.
     pub(crate) own_ports: &'a BTreeMap<String, String>,
@@ -701,8 +717,12 @@ fn task_app(
         }
     }
     if !task.services.is_empty() {
+        let login = crate::service::Login::of(
+            crate::service::native::postgres::TASK_ROLE,
+            inputs.native.secret.as_ref(),
+        );
         for (variable, value) in
-            crate::service::variables(task.services.iter().copied(), inputs.ports)
+            crate::service::variables(task.services.iter().copied(), inputs.ports, &login)
         {
             vars.insert(variable.clone(), Redacted::new(value));
             set.insert(variable);
@@ -1072,7 +1092,10 @@ fn host_app(
     // No variable of the caller's environment whose name starts with
     // `AWS_` passes, so a process that needs a service receives only the
     // AWS variables that mxv sets here.
-    let serviced = inputs.manifest.service_variables(process, inputs.ports);
+    let login = crate::service::Login::of(name, inputs.native.secret.as_ref());
+    let serviced = inputs
+        .manifest
+        .service_variables(process, inputs.ports, &login);
     let mut set: BTreeSet<&str> = process
         .env
         .keys()

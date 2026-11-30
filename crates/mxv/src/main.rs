@@ -30,9 +30,16 @@ fn main() -> ExitCode {
         return mxv::keep(args, vars);
     }
     // phase starts the app `mxv-provision` as `mxv phase provision`, which
-    // writes no usage line and reads only its argument.
+    // writes no usage line and reads only its argument and the workspace's
+    // secret.
     if mxv::is_provisioner(&args) {
-        return mxv::provision(&args);
+        return mxv::provision(&args, &vars);
+    }
+    // phase starts the app `mxv-postgres` as `mxv phase postgres`, which
+    // writes no usage line and reads only its arguments and the
+    // superuser's password.
+    if mxv::is_postgres(&args) {
+        return mxv::postgres(&args, &vars);
     }
     // phase starts the app `mxv-services` as `mxv phase services`, which
     // writes no usage line and reads only its arguments.

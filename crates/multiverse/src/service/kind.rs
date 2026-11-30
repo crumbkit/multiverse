@@ -4,14 +4,16 @@
 //!
 //! Each kind belongs to a [`Family`]. The `aws` kinds are local stand-ins
 //! for AWS services, which a process reaches through the AWS SDKs'
-//! variables. The `native` family is for kinds that run as their own host
-//! processes, such as a database server, and has no kind yet.
+//! variables. The `native` kinds run a server from the host's PATH as
+//! their own host app, such as PostgreSQL in `mxv-postgres`, which a
+//! process reaches through the connection URL of its service's `env`.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{HOST, SERVICES_APP};
+use super::{HOST, POSTGRES_APP, SERVICES_APP};
+use crate::host_binary::HostServer;
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +30,9 @@ pub enum ServiceKind {
     Sqs,
     /// KMS, which declares `keys`.
     Kms,
+    /// PostgreSQL, one database of the workspace's cluster, which declares
+    /// no resources.
+    Postgres,
 }
 
 /// The family of a kind: how a process reaches the kind's backend.
@@ -62,6 +67,9 @@ pub enum Backend {
     Services,
     /// LocalStack, a container, which serves every s3, sqs and kms service.
     Aws,
+    /// The host app [`POSTGRES_APP`], which runs the host's PostgreSQL
+    /// with one cluster for every postgres service.
+    Postgres,
 }
 
 impl Backend {
@@ -71,6 +79,17 @@ impl Backend {
         match self {
             Self::Services => SERVICES_APP,
             Self::Aws => "mxv-aws",
+            Self::Postgres => POSTGRES_APP,
+        }
+    }
+
+    /// Returns the server on the host's PATH that the backend runs, or
+    /// `None` for a backend that mxv serves itself or runs in a container.
+    #[must_use]
+    pub const fn server(self) -> Option<HostServer> {
+        match self {
+            Self::Postgres => Some(HostServer::Postgres),
+            Self::Services | Self::Aws => None,
         }
     }
 
@@ -101,10 +120,12 @@ pub(crate) struct Row {
     /// The name of the port in the workspace's port ledger that the
     /// backend serves the kind on.
     pub(crate) port: &'static str,
-    /// The AWS SDKs' endpoint variable of the kind.
-    pub(crate) endpoint_variable: &'static str,
-    /// The key of the resources that a service of the kind declares.
-    pub(crate) resources_key: &'static str,
+    /// The AWS SDKs' endpoint variable of the kind, or `None` for a
+    /// native kind.
+    pub(crate) endpoint_variable: Option<&'static str>,
+    /// The key of the resources that a service of the kind declares, or
+    /// `None` for a kind that declares none.
+    pub(crate) resources_key: Option<&'static str>,
 }
 
 /// The row of `dynamodb`.
@@ -114,8 +135,8 @@ const DYNAMODB: Row = Row {
     family: Family::Aws,
     backend: Backend::Services,
     port: "mxv-dynamodb",
-    endpoint_variable: "AWS_ENDPOINT_URL_DYNAMODB",
-    resources_key: "tables",
+    endpoint_variable: Some("AWS_ENDPOINT_URL_DYNAMODB"),
+    resources_key: Some("tables"),
 };
 
 /// The row of `s3`.
@@ -125,8 +146,8 @@ const S3: Row = Row {
     family: Family::Aws,
     backend: Backend::Aws,
     port: "mxv-aws",
-    endpoint_variable: "AWS_ENDPOINT_URL_S3",
-    resources_key: "buckets",
+    endpoint_variable: Some("AWS_ENDPOINT_URL_S3"),
+    resources_key: Some("buckets"),
 };
 
 /// The row of `sqs`.
@@ -136,8 +157,8 @@ const SQS: Row = Row {
     family: Family::Aws,
     backend: Backend::Aws,
     port: "mxv-aws",
-    endpoint_variable: "AWS_ENDPOINT_URL_SQS",
-    resources_key: "queues",
+    endpoint_variable: Some("AWS_ENDPOINT_URL_SQS"),
+    resources_key: Some("queues"),
 };
 
 /// The row of `kms`.
@@ -147,16 +168,33 @@ const KMS: Row = Row {
     family: Family::Aws,
     backend: Backend::Aws,
     port: "mxv-aws",
-    endpoint_variable: "AWS_ENDPOINT_URL_KMS",
-    resources_key: "keys",
+    endpoint_variable: Some("AWS_ENDPOINT_URL_KMS"),
+    resources_key: Some("keys"),
+};
+
+/// The row of `postgres`.
+const POSTGRES: Row = Row {
+    kind: ServiceKind::Postgres,
+    name: "postgres",
+    family: Family::Native,
+    backend: Backend::Postgres,
+    port: POSTGRES_APP,
+    endpoint_variable: None,
+    resources_key: None,
 };
 
 /// The kind registry, one row per kind in the order of [`ServiceKind::ALL`].
-pub(crate) const KINDS: [Row; 4] = [DYNAMODB, S3, SQS, KMS];
+pub(crate) const KINDS: [Row; 5] = [DYNAMODB, S3, SQS, KMS, POSTGRES];
 
 impl ServiceKind {
     /// Every kind, in the order the manifest documents them.
-    pub const ALL: [Self; 4] = [Self::Dynamodb, Self::S3, Self::Sqs, Self::Kms];
+    pub const ALL: [Self; 5] = [
+        Self::Dynamodb,
+        Self::S3,
+        Self::Sqs,
+        Self::Kms,
+        Self::Postgres,
+    ];
 
     /// Returns the kind's row of [`KINDS`].
     const fn row(self) -> &'static Row {
@@ -165,6 +203,7 @@ impl ServiceKind {
             Self::S3 => &S3,
             Self::Sqs => &SQS,
             Self::Kms => &KMS,
+            Self::Postgres => &POSTGRES,
         }
     }
 
@@ -197,23 +236,24 @@ impl ServiceKind {
 
     /// Returns the name of the port in the workspace's port ledger that
     /// the kind's backend serves it on: `mxv-dynamodb` for dynamodb, and
-    /// `mxv-aws`, LocalStack's one port, for s3, sqs and kms.
+    /// `mxv-aws`, LocalStack's one port, for s3, sqs and kms, and
+    /// `mxv-postgres` for postgres.
     #[must_use]
     pub const fn port(self) -> &'static str {
         self.row().port
     }
 
     /// Returns the AWS SDKs' endpoint variable of the kind, such as
-    /// `AWS_ENDPOINT_URL_DYNAMODB`.
+    /// `AWS_ENDPOINT_URL_DYNAMODB`, or `None` for a native kind.
     #[must_use]
-    pub const fn endpoint_variable(self) -> &'static str {
+    pub const fn endpoint_variable(self) -> Option<&'static str> {
         self.row().endpoint_variable
     }
 
     /// Returns the key of the resources that a service of this kind
-    /// declares, such as `tables`.
+    /// declares, such as `tables`, or `None` for a kind that declares none.
     #[must_use]
-    pub const fn resources_key(self) -> &'static str {
+    pub const fn resources_key(self) -> Option<&'static str> {
         self.row().resources_key
     }
 }
@@ -222,4 +262,54 @@ impl fmt::Display for ServiceKind {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
+}
+
+/// Reports whether `name` is a valid DynamoDB table or index name: 3 to
+/// 255 letters, digits, `_`, `-` and `.`.
+#[must_use]
+pub(crate) fn is_table_name(name: &str) -> bool {
+    (3..=255).contains(&name.len())
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "_-.".contains(character))
+}
+
+/// Reports whether `name` is a valid S3 bucket name: 3 to 63 lowercase
+/// letters, digits, `-` and `.`, which starts and ends with a letter or a
+/// digit and holds no `..`.
+#[must_use]
+pub(crate) fn is_bucket_name(name: &str) -> bool {
+    let edge = |character: Option<char>| {
+        character
+            .is_some_and(|character| character.is_ascii_lowercase() || character.is_ascii_digit())
+    };
+    (3..=63).contains(&name.len())
+        && name.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || "-.".contains(character)
+        })
+        && edge(name.chars().next())
+        && edge(name.chars().last())
+        && !name.contains("..")
+}
+
+/// Reports whether `name` is a valid SQS standard queue name: 1 to 80
+/// letters, digits, `-` and `_`.
+#[must_use]
+pub(crate) fn is_queue_name(name: &str) -> bool {
+    (1..=80).contains(&name.len())
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_".contains(character))
+}
+
+/// Reports whether `name` is a valid KMS alias name after `alias/`: 1 to
+/// 250 letters, digits, `/`, `_` and `-`, which does not start with
+/// `aws/`, the prefix AWS keeps for its own keys.
+#[must_use]
+pub(crate) fn is_key_name(name: &str) -> bool {
+    (1..=250).contains(&name.len())
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "/_-".contains(character))
+        && !name.starts_with("aws/")
 }

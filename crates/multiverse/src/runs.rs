@@ -582,6 +582,9 @@ pub struct Runs {
     /// from, below which a mirror's path is its origin's key, or `None`
     /// until [`Runs::with_mirrors`] names it.
     mirrors: Option<PathBuf>,
+    /// The directory that holds each workspace's service data under its
+    /// stable id, or `None` until [`Runs::with_services`] names it.
+    services: Option<PathBuf>,
 }
 
 impl Runs {
@@ -604,6 +607,7 @@ impl Runs {
             own_command: None,
             proxy_urls: None,
             mirrors: None,
+            services: None,
             host: Host::mxv(),
             stores: SecretStores::system(KeychainPlace::Login),
             keychain: KeychainPlace::Login,
@@ -653,6 +657,16 @@ impl Runs {
     #[must_use]
     pub fn with_mirrors(mut self, dir: PathBuf) -> Self {
         self.mirrors = Some(dir);
+        self
+    }
+
+    /// Returns these run files with `dir`, such as
+    /// `$XDG_DATA_HOME/mxv/services`, as the directory of the workspaces'
+    /// service data, which holds each workspace's PostgreSQL cluster and
+    /// secret under its stable id. Without it a plan gives no password.
+    #[must_use]
+    pub fn with_services(mut self, dir: PathBuf) -> Self {
+        self.services = Some(dir);
         self
     }
 

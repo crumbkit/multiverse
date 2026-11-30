@@ -41,6 +41,7 @@ use crate::record::{Checkout, Workspace};
 use crate::store;
 use crate::workspaces::{Entry, Workspaces};
 
+pub(crate) mod service_data;
 #[cfg(test)]
 mod tests;
 mod tree;

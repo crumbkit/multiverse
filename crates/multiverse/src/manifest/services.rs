@@ -9,6 +9,7 @@ use toml::Spanned;
 use super::{Errors, ManifestError, ManifestProblem, check_variable};
 use crate::name::{is_unit_name, quoted};
 use crate::phase_plan::PHASE_SETS;
+use crate::service::native::postgres;
 use crate::service::{
     AWS_PREFIX, Index, KeyAttribute, MOST_VISIBILITY_SECONDS, Queue, Service, ServiceKind,
     ServiceValue, Table, check_bindings, check_resources, is_bucket_name, is_key_name,
@@ -122,15 +123,28 @@ fn check_service(
         ));
     }
     let kind = ServiceKind::parse(raw.kind.get_ref()).ok_or_else(|| {
+        let kinds: Vec<&str> = ServiceKind::ALL.iter().map(|kind| kind.as_str()).collect();
         errors.invalid(
             &raw.kind.span(),
             format!(
-                "the kind {} of the service {service_q} is not one of dynamodb, s3, sqs and kms",
+                "the kind {} of the service {service_q} is not one of {}",
                 quoted(raw.kind.get_ref()),
+                kinds.join(", "),
                 service_q = quoted(service)
             ),
         )
     })?;
+    if kind == ServiceKind::Postgres && service.len() > postgres::most_service_bytes() {
+        return Err(errors.invalid(
+            &name.span(),
+            format!(
+                "the postgres service {service_q} has a name of more than {} bytes, which with its role's prefix would pass PostgreSQL's limit of {} bytes",
+                postgres::most_service_bytes(),
+                postgres::MOST_NAME_BYTES,
+                service_q = quoted(service)
+            ),
+        ));
+    }
     let present = [
         ("tables", raw.tables.as_ref().map(Spanned::span)),
         ("buckets", raw.buckets.as_ref().map(Spanned::span)),
@@ -139,13 +153,17 @@ fn check_service(
     ];
     for (key, span) in present {
         if let Some(span) = span
-            && key != kind.resources_key()
+            && Some(key) != kind.resources_key()
         {
+            let declares = kind.resources_key().map_or_else(
+                || "no resources".to_owned(),
+                |own| format!("only {}", quoted(own)),
+            );
             return Err(errors.invalid(
                 &span,
                 format!(
-                    "the service {service_q} of kind {kind} declares {key_q}, and a {kind} service declares only {}",
-                    quoted(kind.resources_key()), service_q = quoted(service), key_q = quoted(key)
+                    "the service {service_q} of kind {kind} declares {key_q}, and a {kind} service declares {declares}",
+                    service_q = quoted(service), key_q = quoted(key)
                 ),
             ));
         }
@@ -374,7 +392,10 @@ fn check_service_env(
     for (variable, value) in raw {
         check_variable(errors, service, variable)?;
         let name = variable.get_ref();
-        if name.starts_with(AWS_PREFIX) || PHASE_SETS.contains(&name.as_str()) {
+        if name.starts_with(AWS_PREFIX)
+            || name.starts_with(postgres::PG_PREFIX)
+            || PHASE_SETS.contains(&name.as_str())
+        {
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
@@ -403,7 +424,7 @@ fn check_service_env(
             return Err(errors.invalid(
                 &value.span(),
                 format!(
-                    "the value of {name_q} in the service {service_q} has a placeholder, such as `{{table.<name>}}`, that names a resource the service does not declare",
+                    "the value of {name_q} in the service {service_q} has a placeholder that names a resource the service does not declare, such as `{{table.<name>}}`, or one that its kind lacks, such as `{{url}}` in an AWS kind or `{{endpoint}}` in a native kind",
                 name_q = quoted(name), service_q = quoted(service)
                 ),
             ));
@@ -413,11 +434,14 @@ fn check_service_env(
     Ok(env)
 }
 
-/// Checks the `needs` of the process `process`: each names a service of
-/// `services` or of `joined`, once, and no variable that the process sets
-/// itself in `own` starts with `AWS_` or is one that a needed service
-/// binds. Two needed services may not bind one variable to different
-/// values. It returns the service names.
+/// Checks the `needs` of the process or task `process`: each names a
+/// service of `services` or of `joined`, once, and no variable that the
+/// process sets itself in `own` starts with `AWS_`, starts with `PG` when it
+/// needs a postgres service, or is one that a needed service binds. Two
+/// needed services may not bind one variable to different values. A
+/// process, which `logs_in` marks, logs in to a postgres service as a role
+/// of its own name, which PostgreSQL must neither keep for itself nor cut.
+/// It returns the service names.
 pub(super) fn check_needs(
     errors: &Errors<'_>,
     process: &str,
@@ -425,6 +449,7 @@ pub(super) fn check_needs(
     own: &[&Spanned<String>],
     services: &BTreeMap<String, Service>,
     joined: &BTreeMap<String, Service>,
+    logs_in: bool,
 ) -> Result<Vec<String>, ManifestError> {
     let mut needs: Vec<String> = Vec::new();
     for service in raw {
@@ -462,8 +487,23 @@ pub(super) fn check_needs(
                 .or_else(|| joined.get_key_value(name))
         })
         .collect();
+    let postgres_needed = needed
+        .iter()
+        .any(|(_, service)| service.kind == ServiceKind::Postgres);
+    if postgres_needed && logs_in {
+        check_role(errors, process, first)?;
+    }
     for variable in own {
         let name = variable.get_ref();
+        if postgres_needed && name.starts_with(postgres::PG_PREFIX) {
+            return Err(errors.invalid(
+                &variable.span(),
+                format!(
+                    "the process {process_q} sets {name_q}, and a process that needs a postgres service receives only the PG variables that mxv sets",
+                    process_q = quoted(process), name_q = quoted(name)
+                ),
+            ));
+        }
         if name.starts_with(AWS_PREFIX) {
             return Err(errors.invalid(
                 &variable.span(),
@@ -500,4 +540,34 @@ pub(super) fn check_needs(
         )
     })?;
     Ok(needs)
+}
+
+/// Checks that the process `process`, which needs a postgres service at
+/// `need`, has a name that PostgreSQL takes as a role's name: at most
+/// [`postgres::MOST_NAME_BYTES`] bytes, not starting with `pg_`.
+fn check_role(
+    errors: &Errors<'_>,
+    process: &str,
+    need: &Spanned<String>,
+) -> Result<(), ManifestError> {
+    let problem = if process.len() > postgres::MOST_NAME_BYTES {
+        format!(
+            "has a name of more than {} bytes, which PostgreSQL would cut",
+            postgres::MOST_NAME_BYTES
+        )
+    } else if process.starts_with(postgres::RESERVED_ROLE_PREFIX) {
+        format!(
+            "has a name that starts with {}, which PostgreSQL keeps for its own roles",
+            quoted(postgres::RESERVED_ROLE_PREFIX)
+        )
+    } else {
+        return Ok(());
+    };
+    Err(errors.invalid(
+        &need.span(),
+        format!(
+            "the process {} needs a postgres service and logs in to it as a role of its own name, and it {problem}; rename the process",
+            quoted(process)
+        ),
+    ))
 }

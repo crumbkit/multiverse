@@ -1,8 +1,9 @@
 //! The apps that a manifest's services add to its plan: the host app
 //! [`SERVICES_APP`], which serves the dynamodb services, the LocalStack
-//! container, which serves the s3, sqs and kms services, and the host
-//! oneshot [`PROVISION_APP`], which creates the services' resources once
-//! the backends are ready.
+//! container, which serves the s3, sqs and kms services, the host app
+//! `mxv-postgres` of the `native` module, and the host oneshot
+//! [`PROVISION_APP`], which creates the services' resources once the
+//! backends are ready.
 
 use std::num::NonZeroU16;
 use std::time::Duration;
@@ -19,6 +20,7 @@ use super::{Inputs, Unrunnable, UnrunnableKind, app_name, app_ports, main_proces
 use crate::manifest::{Manifest, Process};
 use crate::provision::Spec;
 use crate::redacted::Redacted;
+use crate::service::native::postgres::SECRET_VARIABLE;
 use crate::service::{
     Backend, HOST, LOCALSTACK_IMAGE, PROVISION_APP, SERVICES_APP, SERVICES_READY, ServiceKind,
     localstack_services,
@@ -50,7 +52,7 @@ const LOCALSTACK_PORT: u16 = 4566;
 const LOCALSTACK_HEALTH: &str = "/_localstack/health";
 
 /// An app and the values of its variables.
-type Planned = (AppPlan, Vec<(String, Redacted)>);
+pub(super) type Planned = (AppPlan, Vec<(String, Redacted)>);
 
 /// Returns the apps of the manifest's services: each backend in order,
 /// then the provisioning. A manifest without services has none.
@@ -69,6 +71,7 @@ pub(super) fn service_apps(inputs: &Inputs<'_>) -> Result<Vec<Planned>, Unrunnab
         apps.push(match backend {
             Backend::Services => services_app(inputs)?,
             Backend::Aws => localstack_app(inputs)?,
+            Backend::Postgres => super::native::postgres_app(inputs)?,
         });
     }
     apps.push(provision_app(inputs)?);
@@ -111,7 +114,7 @@ pub(super) fn service_connects(manifest: &Manifest, process: &Process) -> Vec<St
 
 /// Returns the command that starts one of mxv's own apps, `word` and then
 /// `arguments` after the own command.
-fn own_command(
+pub(super) fn own_command(
     inputs: &Inputs<'_>,
     app: &str,
     word: &str,
@@ -233,7 +236,7 @@ fn localstack_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
 /// backend restarted, which loses the resources of its memory, and
 /// whenever the resources change.
 fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let spec = Spec::of(inputs.manifest, inputs.ports);
+    let spec = Spec::of(inputs.manifest, inputs.ports, &super::native::psql(inputs));
     let run = own_command(inputs, PROVISION_APP, PROVISION_WORD, [spec.to_argument()])?;
     let mut plan = AppPlan::new(
         app_name(PROVISION_APP)?,
@@ -246,10 +249,20 @@ fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
         .into_iter()
         .map(|backend| app_name(backend.app()))
         .collect::<Result<_, _>>()?;
+    // The postgres services' passwords derive from the workspace's
+    // secret, which reaches the provisioning through its environment.
+    let vars: Vec<(String, Redacted)> = inputs
+        .native
+        .secret
+        .iter()
+        .filter(|_| spec.postgres.is_some())
+        .map(|secret| (SECRET_VARIABLE.to_owned(), secret.hex()))
+        .collect();
     let mut main = ProcessPlan::new(main_process()?, run);
     main.kind = ProcessKind::oneshot(false);
     main.ready_timeout = PROVISION_TIMEOUT;
     main.stop.grace = inputs.grace;
+    main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
     plan.processes = vec![main];
-    Ok((plan, Vec::new()))
+    Ok((plan, vars))
 }

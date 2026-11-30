@@ -23,7 +23,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::process::{Ran, run_command};
+use crate::process::{Ran, run_command_in};
 
 #[cfg(test)]
 mod tests;
@@ -43,8 +43,7 @@ pub enum HostServer {
     Mailpit,
 }
 
-/// One program that can serve a [`HostServer`], and how mxv reads its
-/// version.
+/// A program that serves a [`HostServer`], and how mxv reads its version.
 struct Program {
     /// The program's file name.
     name: &'static str,
@@ -60,8 +59,7 @@ struct Program {
 struct Facts {
     /// The server's name, as messages write it.
     title: &'static str,
-    /// The programs that serve it, in the order mxv tries them in each
-    /// directory of PATH.
+    /// The programs that serve it, in the order mxv tries them.
     programs: &'static [Program],
     /// The programs that must sit in the directory of the program found.
     companions: &'static [&'static str],
@@ -80,9 +78,8 @@ fn postgres_word(text: &str) -> Option<&str> {
     words.next()
 }
 
-/// The program `name` of Redis or Valkey, whose version is the word that
-/// starts `v=`, as in `Redis server v=7.2.4 sha=...`, because Redis,
-/// Valkey 7.2 and Valkey 8 start the line differently.
+/// The program `name` of Redis or Valkey, whose version starts `v=`, as in
+/// `Redis server v=7.2.4`, as Redis and each Valkey start the line apart.
 const fn redis(name: &'static str) -> Program {
     Program {
         name,
@@ -95,9 +92,8 @@ const fn redis(name: &'static str) -> Program {
     }
 }
 
-/// The word before `compiled`, without its `v`, as in
-/// `/usr/bin/mailpit v1.27.6 compiled with go1.24.5 on linux/amd64`. The
-/// first word is the path the program ran as, which can hold spaces.
+/// The word before `compiled`, without its `v`, as in `/usr/bin/mailpit
+/// v1.27.6 compiled with go1.24.5`, whose path can hold spaces.
 fn mailpit_word(text: &str) -> Option<&str> {
     let (before, _) = text.split_once(" compiled ")?;
     let word = before.split_whitespace().next_back()?;
@@ -157,11 +153,8 @@ impl HostServer {
     /// Returns the oldest version that mxv drives, such as `7.2`.
     #[must_use]
     pub fn floor(self) -> BinaryVersion {
-        let facts = self.facts();
-        BinaryVersion {
-            numbers: facts.floor_numbers,
-            text: facts.floor.to_owned(),
-        }
+        let (numbers, text) = (self.facts().floor_numbers, self.facts().floor.to_owned());
+        BinaryVersion { numbers, text }
     }
 }
 
@@ -227,13 +220,11 @@ pub struct FoundBinary {
     pub path: PathBuf,
     /// The version it printed.
     pub version: BinaryVersion,
-    /// The absolute paths of the programs beside it that mxv also runs,
-    /// `initdb` and `psql` for PostgreSQL, in that order.
+    /// The programs beside it that mxv runs, `initdb` then `psql` for PostgreSQL.
     pub companions: Vec<PathBuf>,
 }
 
-/// Why [`find`] refused a server's program. Each has a stable code, which
-/// [`BinaryRefusalCode::as_str`] spells.
+/// Why [`find`] refused a server's program, with a stable code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum BinaryRefusalCode {
@@ -257,8 +248,7 @@ impl BinaryRefusalCode {
     }
 }
 
-/// A refusal of [`find`], with a message that names the program and how to
-/// install it.
+/// A refusal of [`find`], whose message names the program and its install.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BinaryRefusal {
@@ -272,7 +262,7 @@ pub struct BinaryRefusal {
 
 /// Returns the program of `server` that mxv runs, found in `dirs`, the
 /// directories of the PATH that host processes receive, after reading its
-/// version in `cwd`, the checkout's directory.
+/// version in `cwd`, the checkout's directory, with mxv's own environment.
 ///
 /// mxv tries each directory in order, and in each directory each program of
 /// the server in order, `redis-server` before `valkey-server`. The first
@@ -289,6 +279,16 @@ pub struct BinaryRefusal {
 pub fn find(
     server: HostServer,
     dirs: &[PathBuf],
+    cwd: &Path,
+) -> Result<FoundBinary, BinaryRefusal> {
+    find_in(server, dirs, None, cwd)
+}
+
+/// Returns what [`find`] does, reading the version in `env` when it is set.
+pub(crate) fn find_in(
+    server: HostServer,
+    dirs: &[PathBuf],
+    env: Option<&[(String, String)]>,
     cwd: &Path,
 ) -> Result<FoundBinary, BinaryRefusal> {
     let facts = server.facts();
@@ -321,7 +321,7 @@ pub fn find(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let version = version(server, program, &path, cwd)?;
+    let version = version(server, program, &path, env, cwd)?;
     Ok(FoundBinary {
         server,
         program: program.name,
@@ -349,19 +349,19 @@ fn missing(facts: &Facts) -> BinaryRefusal {
     }
 }
 
-/// Runs `path` with its version arguments in `cwd`, and returns the version
-/// it printed if that is the floor or later, or a refusal that says why.
+/// Returns the version `path` prints in `cwd` and `env`, if not below the floor.
 fn version(
     server: HostServer,
     program: &Program,
     path: &Path,
+    env: Option<&[(String, String)]>,
     cwd: &Path,
 ) -> Result<BinaryVersion, BinaryRefusal> {
     let mut words = vec![path.display().to_string()];
     words.extend(program.version_args.iter().map(|arg| (*arg).to_owned()));
     let (name, args) = (program.name, program.version_args.join(" "));
     let run_as = format!("when run as `{name} {args}`");
-    let ran = run_command(&words, cwd, Duration::from_secs(VERSION_SECS), true);
+    let ran = run_command_in(&words, cwd, env, Duration::from_secs(VERSION_SECS), true);
     let did = match &ran {
         Ran::Exited {
             success: true,

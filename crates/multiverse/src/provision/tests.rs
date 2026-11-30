@@ -192,7 +192,7 @@ fn spec(dynamodb: u16, aws: u16) -> Spec {
         ("mxv-dynamodb".to_owned(), dynamodb),
         ("mxv-aws".to_owned(), aws),
     ]);
-    Spec::of(&manifest, &ports)
+    Spec::of(&manifest, &ports, Path::new("/bin/psql"))
 }
 
 fn deadline() -> Instant {
@@ -254,9 +254,14 @@ fn a_table_is_created_on_demand_with_its_keys_and_indexes() {
 fn provisioning_an_empty_backend_creates_each_resource_and_turns_on_the_tables_expiry() {
     let backend = FakeBackend::start(creates_everything);
     let mut lines = Vec::new();
-    provision(&spec(backend.port, backend.port), deadline(), &mut |line| {
-        lines.push(line.to_owned());
-    })
+    provision(
+        &spec(backend.port, backend.port),
+        None,
+        deadline(),
+        &mut |line| {
+            lines.push(line.to_owned());
+        },
+    )
     .unwrap();
     assert_eq!(
         lines,
@@ -308,7 +313,13 @@ fn provisioning_an_empty_backend_creates_each_resource_and_turns_on_the_tables_e
 #[test]
 fn only_dynamodb_requests_carry_an_authorization_header_and_a_date_and_none_is_signed() {
     let backend = FakeBackend::start(creates_everything);
-    provision(&spec(backend.port, backend.port), deadline(), &mut |_| {}).unwrap();
+    provision(
+        &spec(backend.port, backend.port),
+        None,
+        deadline(),
+        &mut |_| {},
+    )
+    .unwrap();
     for request in backend.received() {
         let dynamodb = request.target.starts_with("DynamoDB_");
         assert_eq!(request.authorized, dynamodb, "{request:?}");
@@ -320,9 +331,14 @@ fn only_dynamodb_requests_carry_an_authorization_header_and_a_date_and_none_is_s
 fn provisioning_a_backend_that_holds_every_resource_succeeds_and_creates_nothing() {
     let backend = FakeBackend::start(everything_exists);
     let mut lines = Vec::new();
-    provision(&spec(backend.port, backend.port), deadline(), &mut |line| {
-        lines.push(line.to_owned());
-    })
+    provision(
+        &spec(backend.port, backend.port),
+        None,
+        deadline(),
+        &mut |line| {
+            lines.push(line.to_owned());
+        },
+    )
     .unwrap();
     assert_eq!(
         lines,
@@ -341,7 +357,13 @@ fn a_table_that_exists_with_another_key_schema_fails_and_says_to_run_down_then_u
         "DynamoDB_20120810.DescribeTable" => (200, described_inbox("N")),
         _ => everything_exists(request),
     });
-    let error = provision(&spec(backend.port, backend.port), deadline(), &mut |_| {}).unwrap_err();
+    let error = provision(
+        &spec(backend.port, backend.port),
+        None,
+        deadline(),
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, ProvisionError::Changed { resource, .. } if resource == "table inbox"),
         "{error:?}"
@@ -363,7 +385,13 @@ fn a_table_whose_expiry_is_on_another_attribute_fails_and_says_to_run_down_then_
         _ => everything_exists(request),
     }
     });
-    let error = provision(&spec(backend.port, backend.port), deadline(), &mut |_| {}).unwrap_err();
+    let error = provision(
+        &spec(backend.port, backend.port),
+        None,
+        deadline(),
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert_eq!(
         error.to_string(),
         "the table inbox exists with expiry on `gone` other than the manifest declares, and mxv cannot change it in place; run `mxv down`, which drops the backends' in-memory data, and then `mxv up`"
@@ -379,7 +407,13 @@ fn a_backend_that_refuses_a_resource_fails_with_the_resource_and_the_backends_er
                 .to_string(),
         )
     });
-    let error = provision(&spec(backend.port, backend.port), deadline(), &mut |_| {}).unwrap_err();
+    let error = provision(
+        &spec(backend.port, backend.port),
+        None,
+        deadline(),
+        &mut |_| {},
+    )
+    .unwrap_err();
     assert_eq!(
         error.to_string(),
         "the backend refused to create the table inbox with HTTP status 400: ValidationException: bad key"
@@ -397,6 +431,7 @@ fn a_backend_that_never_answers_fails_as_unreachable_at_the_deadline() {
     spec.keys.clear();
     let error = provision(
         &spec,
+        None,
         Instant::now() + Duration::from_millis(600),
         &mut |_| {},
     )
@@ -418,7 +453,7 @@ fn a_backend_that_accepts_and_never_answers_fails_soon_after_the_deadline() {
     spec.queues.clear();
     spec.keys.clear();
     let started = Instant::now();
-    let error = provision(&spec, started + Duration::from_secs(1), &mut |_| {}).unwrap_err();
+    let error = provision(&spec, None, started + Duration::from_secs(1), &mut |_| {}).unwrap_err();
     assert!(
         matches!(&error, ProvisionError::Unreachable { resource, .. } if resource == "table inbox"),
         "{error}"
@@ -435,6 +470,6 @@ fn a_backend_that_accepts_and_never_answers_fails_soon_after_the_deadline() {
 fn a_resource_whose_backend_has_no_port_fails_without_a_request() {
     let mut spec = spec(1, 2);
     spec.dynamodb = None;
-    let error = provision(&spec, deadline(), &mut |_| {}).unwrap_err();
+    let error = provision(&spec, None, deadline(), &mut |_| {}).unwrap_err();
     assert!(matches!(error, ProvisionError::NoBackend { .. }));
 }

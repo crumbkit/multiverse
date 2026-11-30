@@ -70,6 +70,7 @@ fn plan_of(manifest: &Manifest, caller: &CallerEnvironment) -> Built {
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
     .unwrap()
 }
@@ -485,6 +486,7 @@ fn a_merged_manifest_maps_onto_apps_and_ports_whose_names_do_not_clash() {
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
     .unwrap();
     let names: BTreeSet<String> = built
@@ -551,6 +553,7 @@ fn a_process_whose_directory_is_outside_every_root_is_unrunnable() {
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     }) else {
         panic!("a directory outside every root built a plan");
     };
@@ -590,6 +593,7 @@ fn placed_at(cwd: &str) -> Result<(Source, Option<PathBuf>), crate::phase_plan::
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })?;
     let plan = built.plan.app(&app("api")).unwrap();
     Ok((plan.source.clone(), plan.processes[0].cwd.clone()))
@@ -660,6 +664,7 @@ fn a_process_with_permissions_gives_its_app_its_writes_listen_ports_and_connecti
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
     .unwrap();
     let server = built.plan.app(&app("server")).unwrap();
@@ -696,6 +701,7 @@ fn the_plan_of_an_existing_manifest_and_so_its_digest_are_unchanged() {
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
     .unwrap();
 
@@ -733,6 +739,7 @@ fn the_requested_permissions_of_host_units_need_no_ports_and_match_the_plan() {
             urls: crate::phase_plan::ProxyUrls::default(),
             read_starmaps: true,
             origins: Vec::new(),
+            native: Default::default(),
         },
         &units,
     )
@@ -808,6 +815,7 @@ fn a_merged_manifest_gives_each_checkouts_permissions_its_prefixed_port_and_unit
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
     .unwrap();
     for prefix in ["api", "web"] {
@@ -869,6 +877,7 @@ fn unrunnable_write(write: &str) -> crate::phase_plan::Unrunnable {
         urls: crate::phase_plan::ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     }) else {
         panic!("the write path {write} built a plan");
     };
@@ -938,6 +947,7 @@ fn task_plan_with(dir: &Path, own_ports: &BTreeMap<String, String>) -> Built {
             urls: crate::phase_plan::ProxyUrls::default(),
             read_starmaps: true,
             origins: Vec::new(),
+            native: Default::default(),
         },
         &TaskEntry {
             root: Path::new("/work/triage/app"),
@@ -1068,6 +1078,7 @@ fn routed_plan(urls: ProxyUrls, text: &str) -> Built {
         urls,
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
     .unwrap()
 }
@@ -1194,6 +1205,7 @@ fn a_task_receives_the_domain_and_each_route_but_no_host_or_url_of_its_own() {
             urls: urls_of("triage", 443, &[]),
             read_starmaps: true,
             origins: Vec::new(),
+            native: Default::default(),
         },
         &TaskEntry {
             root: Path::new("/work/triage/app"),
@@ -1319,6 +1331,7 @@ fn with_needs_inputs<T>(text: &str, then: impl FnOnce(&Inputs<'_>) -> T) -> T {
         urls: ProxyUrls::default(),
         read_starmaps: true,
         origins: Vec::new(),
+        native: Default::default(),
     })
 }
 

@@ -23,6 +23,14 @@ impl Redacted {
     }
 }
 
+impl From<String> for Redacted {
+    /// Returns `value`, which mxv will not show, such as a password that
+    /// phase gave one of mxv's own apps in its environment.
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
 impl fmt::Debug for Redacted {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("<redacted>")

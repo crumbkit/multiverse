@@ -68,6 +68,7 @@ pub use crate::backend::{
     Operation, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
 };
 pub use crate::clone::{Cloned, UNSUPPORTED};
+pub use crate::disk::service_data::{ServiceData, ServiceSecret};
 pub use crate::disk::{Cleaned, DiskUsage, DisposablePath, FailedPath, KeptPath};
 pub use crate::disposable::{
     BadGlob, CLONE_NEVER, DEFAULT_CLONE_ON_NEW, DisposableSet, DisposableSource, PathGlob,
@@ -104,7 +105,7 @@ pub use crate::phase_plan::{
 pub use crate::ports::DEFAULT_PORT_RANGE;
 pub use crate::preflight::{Approvals, CHECK_TIMEOUT, Checked, Outcome, Preflight};
 pub use crate::process::process_table;
-pub use crate::provision::{ProvisionError, Spec as ProvisionSpec, provision};
+pub use crate::provision::{PostgresSpec, ProvisionError, Spec as ProvisionSpec, provision};
 pub use crate::proxy::{
     Authority, Check as ProxyCheck, CheckRow as ProxyCheckRow, CheckState as ProxyCheckState,
     DOMAIN as ROUTE_DOMAIN, Declared, Derived, Ensured, Proxy, ProxyError, ProxyProblem,
@@ -126,11 +127,16 @@ pub use crate::runs::{
     RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd, TaskServices, TaskStart,
     Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
 };
+pub use crate::service::native::postgres::{
+    Cluster as PostgresCluster, ClusterError as PostgresClusterError,
+    PASSWORD_VARIABLE as POSTGRES_PASSWORD_VARIABLE, SECRET_VARIABLE as SERVICES_SECRET_VARIABLE,
+    prepare as prepare_postgres, serve as serve_postgres,
+};
 pub use crate::service::{
     ACCOUNT, AWS_PREFIX, AttributeType, Backend as ServiceBackend, COMMON_VARIABLES,
     Family as ServiceFamily, HOST, Index, KeyAttribute, LOCALSTACK_IMAGE, MOST_VISIBILITY_SECONDS,
-    PROVISION_APP, Placeholder, Queue, REGION, RESERVED_PREFIX, SERVICES_APP, SERVICES_READY,
-    Service, ServiceKind, ServiceValue, Table,
+    POSTGRES_APP, PROVISION_APP, Placeholder, Queue, REGION, RESERVED_PREFIX, SERVICES_APP,
+    SERVICES_READY, Service, ServiceKind, ServiceValue, Table,
 };
 pub use crate::store::{Created, LOCK_WAIT, MOST_RECORD_BYTES, Records, Store};
 pub use crate::template::{

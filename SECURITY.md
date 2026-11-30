@@ -19,11 +19,14 @@ mxv runs locally as one person.
 - Run records (0600) hold process ids and no environment values. `env-digest.key` keys digests of non-secret values.
 - App logs (0600) hold what apps print, unrotated. Keeper diagnostic logs hold the keeper's notes and standard error.
 - Docker volumes hold what containers wrote.
+- Service data (`$XDG_DATA_HOME/mxv/services/<workspace id>/`, mode 0700) holds a workspace's PostgreSQL cluster and its `secret` file (0600), 32 random bytes from which every PostgreSQL password of the workspace derives. `mxv remove` does not delete it yet.
 - Grants (`<phase state>/grants/*.json`) hold each repository's checkout paths and what its host units may do, with secret names and never values. Nothing deletes them.
 
 ## Credentials
 
 mxv has no secret store, and a manifest's `secrets` key fails.
+
+Each PostgreSQL role's password is the hex HMAC-SHA256 of the workspace's secret and the role's name. A process receives its own password only through its environment, `mxv-provision` receives the secret in `MXV_SERVICES_SECRET`, and `mxv-postgres` receives the superuser's password in `MXV_POSTGRES_PASSWORD` and removes it from the server's environment. No password appears on a command line or in `mxv show`. The server listens on 127.0.0.1 with SCRAM-SHA-256 and no Unix socket, so any local user who knows a password can log in, and no one else can. A SQL statement that fails while `mxv-provision` runs can appear in the server's log, which may then hold a password.
 
 A password in an origin URL reaches git's command line and the clone's `.git/config`. mxv removes it from messages and records.
 

@@ -25,13 +25,14 @@ use super::{
 };
 use crate::archive::MintHeld;
 use crate::clock;
+use crate::disk::service_data::ServiceData;
 use crate::error::Error;
 use crate::manifest::{Manifest, ReadyCheck, Unit};
 use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::phase_plan::{self, Built, Inputs, MAIN, Unrunnable};
 use crate::record::Workspace;
-use crate::service::{Backend, PROVISION_APP, SERVICES_APP};
+use crate::service::{Backend, PROVISION_APP};
 use crate::store::{self, Store};
 
 /// How long `up` gives phase to build each selected checkout, and how long
@@ -627,7 +628,21 @@ impl Runs {
             urls: self.proxy_urls_of(workspace),
             read_starmaps: true,
             origins: phase_plan::origins(workspace, self.mirrors.as_deref()),
+            native: phase_plan::Native::of(
+                manifest,
+                &self.caller,
+                checkout(workspace),
+                self.service_data(id),
+            ),
         }
+    }
+
+    /// Returns the service data of the workspace whose stable id is `id`,
+    /// or `None` when these runs were not told where it lives.
+    pub(crate) fn service_data(&self, id: &WorkspaceId) -> Option<ServiceData> {
+        self.services
+            .as_ref()
+            .map(|services| ServiceData::at(services.join(id.as_str())))
     }
 
     /// Returns the proxy's names for `workspace`, or none when these runs
@@ -1133,6 +1148,13 @@ impl Runs {
             .values()
             .any(|row| row.state.may_run());
         self.assign_ports(store, workspace, manifest, &BTreeSet::new(), held)?;
+        // The secret exists before the plan reads it, so the provisioning
+        // and every process derive their passwords from one secret.
+        if manifest.backends().contains(&Backend::Postgres)
+            && let Some(data) = self.service_data(&id)
+        {
+            data.ensure_secret()?;
+        }
         let built = phase_plan::build(&self.inputs(workspace, &id, manifest));
         Ok((id, built))
     }
@@ -1299,12 +1321,15 @@ impl Runs {
 
     /// Returns the log file that phase's keeper gives the host process
     /// `unit`, which is a process of `manifest` or one of mxv's own host
-    /// apps, [`PROVISION_APP`] or [`SERVICES_APP`], when the manifest
+    /// apps, such as [`PROVISION_APP`] or `mxv-services`, when the manifest
     /// declares services that need it, or `None` for a container, whose
     /// log comes from `docker logs`.
     fn phase_log(&self, id: &WorkspaceId, manifest: &Manifest, unit: &str) -> Option<PathBuf> {
         let own = (unit == PROVISION_APP && !manifest.services.is_empty())
-            || (unit == SERVICES_APP && manifest.backends().contains(&Backend::Services));
+            || manifest
+                .backends()
+                .iter()
+                .any(|backend| !backend.is_container() && backend.app() == unit);
         if !own && !manifest.processes.contains_key(unit) {
             return None;
         }

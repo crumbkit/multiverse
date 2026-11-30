@@ -42,44 +42,61 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 Family::Aws,
                 Backend::Services,
                 "mxv-dynamodb",
-                "AWS_ENDPOINT_URL_DYNAMODB",
-                "tables",
+                Some("AWS_ENDPOINT_URL_DYNAMODB"),
+                Some("tables"),
             ),
             (
                 "s3",
                 Family::Aws,
                 Backend::Aws,
                 "mxv-aws",
-                "AWS_ENDPOINT_URL_S3",
-                "buckets",
+                Some("AWS_ENDPOINT_URL_S3"),
+                Some("buckets"),
             ),
             (
                 "sqs",
                 Family::Aws,
                 Backend::Aws,
                 "mxv-aws",
-                "AWS_ENDPOINT_URL_SQS",
-                "queues",
+                Some("AWS_ENDPOINT_URL_SQS"),
+                Some("queues"),
             ),
             (
                 "kms",
                 Family::Aws,
                 Backend::Aws,
                 "mxv-aws",
-                "AWS_ENDPOINT_URL_KMS",
-                "keys",
+                Some("AWS_ENDPOINT_URL_KMS"),
+                Some("keys"),
+            ),
+            (
+                "postgres",
+                Family::Native,
+                Backend::Postgres,
+                "mxv-postgres",
+                None,
+                None,
             ),
         ]
     );
 }
 
 #[test]
-fn every_kind_today_is_in_the_aws_family() {
-    for kind in ServiceKind::ALL {
-        assert_eq!(kind.family(), Family::Aws, "{kind}");
-    }
+fn postgres_is_the_one_native_kind_and_runs_in_its_own_host_app() {
+    let native: Vec<ServiceKind> = ServiceKind::ALL
+        .into_iter()
+        .filter(|kind| kind.family() == Family::Native)
+        .collect();
+    assert_eq!(native, [ServiceKind::Postgres]);
+    assert_eq!(Backend::Postgres.app(), "mxv-postgres");
+    assert!(!Backend::Postgres.is_container());
     assert_eq!(Family::Aws.as_str(), "aws");
     assert_eq!(Family::Native.as_str(), "native");
+}
+
+#[test]
+fn kind_postgres_parses() {
+    assert_eq!(ServiceKind::parse("postgres"), Some(ServiceKind::Postgres));
 }
 
 #[test]
@@ -91,7 +108,7 @@ fn each_kinds_name_parses_back_to_the_kind() {
 
 #[test]
 fn a_name_no_row_holds_parses_to_none() {
-    for name in ["redis", "postgres", "smtp", "DynamoDB", ""] {
+    for name in ["memcached", "redis", "smtp", "Postgres", ""] {
         assert_eq!(ServiceKind::parse(name), None, "{name}");
     }
 }

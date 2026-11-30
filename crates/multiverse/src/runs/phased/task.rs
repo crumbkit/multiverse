@@ -410,11 +410,11 @@ impl Runs {
         // `prepared` also builds the plan of the units alone. That plan is
         // not used, and its failure would be the same one as below.
         let (id, _) = self.prepared(store, workspace, manifest)?;
-        let services: Vec<&Service> = match &task.services {
-            TaskServices::All => manifest.services.values().collect(),
+        let services: Vec<(&String, &Service)> = match &task.services {
+            TaskServices::All => manifest.services.iter().collect(),
             TaskServices::Needs(names) => names
                 .iter()
-                .filter_map(|name| manifest.services.get(name))
+                .filter_map(|name| manifest.services.get_key_value(name))
                 .collect(),
         };
         let entry = TaskEntry {

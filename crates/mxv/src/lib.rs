@@ -17,6 +17,7 @@ mod environment;
 mod exec;
 mod failures;
 mod needs;
+mod postgres;
 mod preflight;
 mod processes;
 mod proxy;
@@ -109,10 +110,11 @@ pub use crate::run_failures::{
     MANIFEST_NEWER, MANIFEST_NOT_FOUND, MANIFEST_PROVIDED_UNKNOWN, MANIFEST_RESERVED,
     MANIFEST_STARMAP_FILE, MANIFEST_STARMAP_INVALID, MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY,
     MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE, PERMISSIONS_NOT_GRANTED, PLAN_CHECK, PORT_NOT_FOUND,
-    PORT_TAKEN, PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER,
-    PROCESS_NOT_FOUND, PROCESS_NOT_READY, PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE,
-    SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, TASK_AMBIGUOUS, TASK_UNKNOWN,
-    VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
+    PORT_TAKEN, POSTGRES_CLUSTER_VERSION, PROCESS_DETACHED_LISTENER, PROCESS_EXITED,
+    PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND, PROCESS_NOT_READY, PROCESS_STILL_NEEDED,
+    PROCESS_UNSTOPPABLE, SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE,
+    SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD, TASK_AMBIGUOUS, TASK_UNKNOWN, VOLUME_RENAMED,
+    WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
 };
 
 /// Every failure code of `mxv archive`, `mxv restore` and `mxv remove
@@ -399,10 +401,11 @@ pub fn is_provisioner(args: &[OsString]) -> bool {
 /// writes one line for each resource to standard output, which phase
 /// keeps in the app's log, and returns 0 once every resource exists. It
 /// writes the failure to standard error and returns 1 otherwise. It reads
-/// no environment variable.
+/// only the workspace's secret from `vars`, which the postgres services'
+/// passwords derive from.
 #[doc(hidden)]
 #[must_use = "the exit code is the result of the provisioning"]
-pub fn provision(args: &[OsString]) -> ExitCode {
+pub fn provision(args: &[OsString], vars: &[(OsString, OsString)]) -> ExitCode {
     use std::io::Write as _;
     #[expect(
         clippy::disallowed_methods,
@@ -417,7 +420,14 @@ pub fn provision(args: &[OsString]) -> ExitCode {
     let words = args.get(1 + PROVISION_WORDS.len()..).unwrap_or_default();
     let result = match words {
         [spec] => multiverse::ProvisionSpec::parse(&spec.to_string_lossy()).and_then(|spec| {
-            multiverse::provision(&spec, clock::now() + PROVISION_DEADLINE, &mut |line| {
+            let secret = vars
+                .iter()
+                .find(|(name, _)| name == multiverse::SERVICES_SECRET_VARIABLE)
+                .and_then(|(_, value)| {
+                    multiverse::ServiceSecret::from_hex(&value.to_string_lossy())
+                });
+            let deadline = clock::now() + PROVISION_DEADLINE;
+            multiverse::provision(&spec, secret.as_ref(), deadline, &mut |line| {
                 drop(writeln!(stdout, "mxv-provision: {line}"))
             })
         }),
@@ -504,6 +514,44 @@ pub fn services(args: &[OsString]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The words that follow the program on the command line of the app
+/// `mxv-postgres`, which runs a workspace's PostgreSQL cluster:
+/// `mxv phase postgres <postgres> <service data> <port> <major>`. The
+/// command is hidden from help, because only phase starts it.
+#[doc(hidden)]
+pub const POSTGRES_WORDS: [&str; 2] = ["phase", "postgres"];
+
+/// Reports whether `args`, the whole command line, starts the app
+/// `mxv-postgres`.
+#[doc(hidden)]
+#[must_use]
+pub fn is_postgres(args: &[OsString]) -> bool {
+    starts_with_words(args, &POSTGRES_WORDS)
+}
+
+/// Prepares the cluster that follows `mxv phase postgres` and becomes the
+/// host's `postgres`. It returns only when it fails, after writing the
+/// failure's code and message to standard error, which phase keeps in the
+/// app's log. It reads only the superuser's password from `vars`.
+#[doc(hidden)]
+#[must_use = "the exit code is the result of the start"]
+pub fn postgres(args: &[OsString], vars: &[(OsString, OsString)]) -> ExitCode {
+    use std::io::Write as _;
+    let words = args.get(1 + POSTGRES_WORDS.len()..).unwrap_or_default();
+    let failure = postgres::start(words, vars);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/mxv/src/lib.rs owns standard error, and mxv-postgres writes its failure there"
+    )]
+    let mut stderr = std::io::stderr();
+    drop(writeln!(
+        stderr,
+        "mxv-postgres: {}: {}",
+        failure.code, failure.message
+    ));
+    ExitCode::FAILURE
 }
 
 /// The line that `mxv-services` writes once every listener is bound.

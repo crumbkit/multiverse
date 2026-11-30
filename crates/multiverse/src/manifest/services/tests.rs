@@ -109,7 +109,8 @@ fn a_process_that_needs_services_receives_their_variables_and_one_that_needs_non
         ("mxv-dynamodb".to_owned(), 41_000),
         ("mxv-aws".to_owned(), 41_001),
     ]);
-    let worker = manifest.service_variables(&manifest.processes["worker"], &ports);
+    let login = crate::service::Login::of("worker", None);
+    let worker = manifest.service_variables(&manifest.processes["worker"], &ports, &login);
     let expected = [
         ("AWS_ACCESS_KEY_ID", "test"),
         ("AWS_CONFIG_FILE", "/dev/null"),
@@ -136,16 +137,117 @@ fn a_process_that_needs_services_receives_their_variables_and_one_that_needs_non
     assert_eq!(worker, BTreeMap::from(expected));
     assert!(
         manifest
-            .service_variables(&manifest.processes["api"], &ports)
+            .service_variables(&manifest.processes["api"], &ports, &login)
             .is_empty()
     );
 }
 
 #[test]
 fn an_unknown_kind_fails_with_its_line() {
-    let (line, message) = invalid("\n[service.x]\nkind = \"redis\"\n");
+    let (line, message) = invalid("\n[service.x]\nkind = \"memcached\"\n");
     assert_eq!(line, Some(3));
-    assert!(message.contains("`redis`"), "{message}");
+    assert!(message.contains("`memcached`"), "{message}");
+    assert!(message.contains("postgres"), "{message}");
+}
+
+/// A manifest with the postgres service `db`, which binds DATABASE_URL,
+/// and the process `web`, which needs it, followed by `rest`.
+fn postgres(rest: &str) -> String {
+    format!(
+        "[service.db]\nkind = \"postgres\"\nenv = {{ DATABASE_URL = \"{{url}}\" }}\n\n[processes.web]\nargv = [\"web\"]\nneeds = [\"db\"]\n{rest}"
+    )
+}
+
+#[test]
+fn a_plain_postgres_service_parses() {
+    let manifest = parse(&postgres("")).unwrap();
+    assert_eq!(manifest.services["db"].kind, ServiceKind::Postgres);
+    assert_eq!(
+        manifest.backends().into_iter().collect::<Vec<_>>(),
+        [Backend::Postgres]
+    );
+    assert_eq!(manifest.service_apps(), ["mxv-postgres", "mxv-provision"]);
+}
+
+#[test]
+fn a_postgres_service_with_tables_is_refused_with_its_line() {
+    let (line, message) =
+        invalid("[service.db]\nkind = \"postgres\"\ntables.t = { hash = \"pk:S\" }\n");
+    assert_eq!(line, Some(3));
+    assert!(message.contains("declares no resources"), "{message}");
+}
+
+#[test]
+fn a_manifest_that_sets_a_pg_variable_is_refused() {
+    let (line, message) = invalid(&postgres("env = { PGUSER = \"root\" }\n"));
+    assert_eq!(line, Some(8));
+    assert!(message.contains("PGUSER"), "{message}");
+    let (line, message) =
+        invalid("[service.db]\nkind = \"postgres\"\nenv = { PGHOST = \"{host_port}\" }\n");
+    assert_eq!(line, Some(3));
+    assert!(message.contains("PGHOST"), "{message}");
+}
+
+#[test]
+fn a_manifest_that_sets_database_url_is_admitted() {
+    let manifest = parse(&postgres("env = { RAILS_ENV = \"development\" }\n")).unwrap();
+    assert!(manifest.services["db"].env.contains_key("DATABASE_URL"));
+    // A process that needs no postgres service may set libpq's variables.
+    parse("[service.s]\nkind = \"s3\"\n\n[processes.w]\nargv = [\"w\"]\nneeds = [\"s\"]\nenv = { PGHOST = \"db\" }\n").unwrap();
+}
+
+#[test]
+fn a_placeholder_that_the_kind_lacks_is_refused_with_its_line() {
+    let (line, message) =
+        invalid("[service.db]\nkind = \"postgres\"\nenv = { DB = \"{endpoint}\" }\n");
+    assert_eq!(line, Some(3));
+    assert!(message.contains("`DB`"), "{message}");
+    let (line, _) = invalid("[service.s]\nkind = \"s3\"\nenv = { S = \"{url}\" }\n");
+    assert_eq!(line, Some(3));
+}
+
+#[test]
+fn a_postgres_service_whose_group_role_would_pass_63_bytes_is_refused() {
+    let long = "d".repeat(57);
+    let (line, message) = invalid(&format!("[service.{long}]\nkind = \"postgres\"\n"));
+    assert_eq!(line, Some(1));
+    assert!(message.contains("56"), "{message}");
+    let fits = "d".repeat(56);
+    parse(&format!("[service.{fits}]\nkind = \"postgres\"\n")).unwrap();
+}
+
+#[test]
+fn a_process_whose_role_postgres_would_refuse_or_cut_is_refused() {
+    let reserved = postgres("").replace("[processes.web]", "[processes.pg_web]");
+    let (line, message) = invalid(&reserved);
+    assert_eq!(line, Some(7));
+    assert!(message.contains("pg_"), "{message}");
+    let long = postgres("").replace(
+        "[processes.web]",
+        &format!("[processes.{}]", "w".repeat(64)),
+    );
+    let (_, message) = invalid(&long);
+    assert!(message.contains("63"), "{message}");
+}
+
+#[test]
+fn a_task_named_like_a_reserved_role_may_need_postgres_because_every_task_logs_in_as_mxv_task() {
+    parse(&postgres(
+        "\n[tasks.pg_prepare]\nargv = [\"prepare\"]\nneeds = [\"db\"]\n",
+    ))
+    .unwrap();
+}
+
+#[test]
+fn two_postgres_services_that_bind_one_variable_to_their_url_clash() {
+    let error = parse(
+        "[service.a]\nkind = \"postgres\"\nenv = { DATABASE_URL = \"{url}\" }\n\n[service.b]\nkind = \"postgres\"\nenv = { DATABASE_URL = \"{url}\" }\n\n[processes.w]\nargv = [\"w\"]\nneeds = [\"a\", \"b\"]\n",
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error.problem, ManifestProblem::ServiceClash { name, .. } if name == "DATABASE_URL"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -247,7 +349,7 @@ fn an_undeclared_placeholder_in_a_service_env_value_names_the_variable_and_servi
     assert_eq!(line, Some(3));
     assert_eq!(
         message,
-        "the value of `TOKEN` in the service `acme` has a placeholder, such as `{table.<name>}`, that names a resource the service does not declare"
+        "the value of `TOKEN` in the service `acme` has a placeholder that names a resource the service does not declare, such as `{table.<name>}`, or one that its kind lacks, such as `{url}` in an AWS kind or `{endpoint}` in a native kind"
     );
     for leaked in ["Bearer", "SENTINEL3", "fake-token"] {
         assert!(!message.contains(leaked), "{leaked} in {message}");
