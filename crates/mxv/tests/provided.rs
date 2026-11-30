@@ -278,13 +278,7 @@ fn up_refuses_a_starmap_file_that_does_not_parse() {
         document["code"], "mxv::manifest::starmap_invalid",
         "{document}"
     );
-    assert!(
-        document["fields"]["file"]
-            .as_str()
-            .unwrap()
-            .ends_with("shelf/starmap.toml"),
-        "{document}"
-    );
+    assert_eq!(document["fields"]["file"], "starmap.toml", "{document}");
 }
 
 /// Returns the starmap file that binds `CATALOGUE_URL` and

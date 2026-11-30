@@ -145,3 +145,27 @@ fn a_path_is_quoted_only_when_each_of_its_names_is_quotable() {
         );
     }
 }
+
+#[test]
+fn a_path_of_at_most_104_bytes_is_quoted_and_a_longer_one_is_not() {
+    use std::path::PathBuf;
+    // Three names of 25 bytes, a last name of 26 bytes and three slashes
+    // make 104 bytes, and one more byte in the last name makes 105. Each
+    // name is quotable on its own.
+    let name = "a".repeat(25);
+    let last = "a".repeat(21);
+    let at_most: PathBuf = [name.as_str(), &name, &name, &format!("{last}.toml")]
+        .iter()
+        .collect();
+    assert_eq!(at_most.as_os_str().len(), 104);
+    assert_eq!(
+        super::quoted_path(&at_most).to_string(),
+        format!("`{}`", at_most.display())
+    );
+    let longer: PathBuf = [name.as_str(), &name, &name, &format!("{last}a.toml")]
+        .iter()
+        .collect();
+    assert_eq!(longer.as_os_str().len(), 105);
+    assert_eq!(super::quoted_path(&longer).to_string(), "(not quoted)");
+    assert!(!super::quoted_path(&longer).is_quotable());
+}

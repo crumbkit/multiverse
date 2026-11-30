@@ -589,8 +589,11 @@ check` in its directory names the problem in full. A need whose `repo` has
 no origin key for the same reasons is a warning with the code
 `mxv::needs::invalid` that names only the need, and the document leaves
 it out. Each `--repo` names one directory, which can hold
-a comma. The command reads no value of any variable, so no secret, secret
-reference or password of an origin reaches its output.
+a comma. The command reads no value of any variable, so no variable
+value, secret reference or password of an origin reaches its output. A
+contract, a socket path and the name of a unit, port or route are the
+facts the rows print, so a token typed in their place, made only of the
+characters that such a name takes, is printed.
 
 ### Tasks
 

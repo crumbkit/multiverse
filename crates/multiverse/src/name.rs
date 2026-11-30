@@ -75,17 +75,23 @@ impl std::fmt::Display for Quoted<'_> {
     }
 }
 
+/// The most bytes of a path that a message quotes, the bound of a socket
+/// path.
+const MOST_QUOTED_PATH_BYTES: usize = 104;
+
 /// A path of a file as a message quotes it, which [`quoted_path`]
 /// returns.
 #[derive(Clone, Copy, Debug)]
 #[must_use]
 pub struct QuotedPath<'a>(&'a std::path::Path);
 
-/// Returns `path` as a message quotes it: in backticks when each of its
-/// names is [`is_quotable`], such as `cli/starmap.toml` or `/data`, and
-/// otherwise as the words `(not quoted)`. A path with a ':', an '@', a
-/// space or a name of more than 32 bytes is never printed, so a URL or a
-/// secret reference written where a path belongs stays out of a message.
+/// Returns `path` as a message quotes it: in backticks when it holds at
+/// most 104 bytes and each of its names is [`is_quotable`], such as
+/// `cli/starmap.toml` or `/data`, and otherwise as the words
+/// `(not quoted)`. A path with a ':', an '@', a space, a name of more than
+/// 32 bytes or more than 104 bytes in all is never printed, so a URL or a
+/// secret reference written where a path belongs stays out of a message,
+/// and so does a long token split into names by '/'.
 pub const fn quoted_path(path: &std::path::Path) -> QuotedPath<'_> {
     QuotedPath(path)
 }
@@ -95,7 +101,8 @@ impl QuotedPath<'_> {
     #[must_use]
     pub fn is_quotable(&self) -> bool {
         use std::path::Component;
-        self.0.components().next().is_some()
+        self.0.as_os_str().len() <= MOST_QUOTED_PATH_BYTES
+            && self.0.components().next().is_some()
             && self.0.components().all(|component| match component {
                 Component::Normal(name) => name.to_str().is_some_and(is_quotable),
                 Component::RootDir | Component::CurDir | Component::ParentDir => true,

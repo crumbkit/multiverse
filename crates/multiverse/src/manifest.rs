@@ -2576,6 +2576,17 @@ struct Root<'a> {
     checkout: Option<&'a Path>,
 }
 
+/// Returns the port placeholder of an `env` value that a hint names for
+/// the port `port`: `{port.<port>}` when a message may quote the port, and
+/// otherwise `{port.<name>}`, which shows the form without the name.
+fn port_placeholder(port: &str) -> String {
+    if is_quotable(port) {
+        format!("`{{port.{port}}}`")
+    } else {
+        "`{port.<name>}`".to_owned()
+    }
+}
+
 /// Checks one raw process against the declared `ports` and process
 /// `names`, and its paths against `root`, and returns it.
 fn check_process(
@@ -2681,10 +2692,11 @@ fn check_process(
             if !port_variables.values().any(|received| received == &port)
                 && !templated.contains(&port)
             {
+                let placeholder = port_placeholder(&port);
                 return Err(errors.invalid(
                     &listen.span(),
                     format!(
-                        "the process {process_q} listens on {port_q}, which it does not receive; add a variable for it to `ports`, or name it in an `env` value as `{{port.{port}}}`",
+                        "the process {process_q} listens on {port_q}, which it does not receive; add a variable for it to `ports`, or name it in an `env` value as {placeholder}",
                     process_q = quoted(process), port_q = quoted(&port)
                     ),
                 ));

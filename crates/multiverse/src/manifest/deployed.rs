@@ -409,8 +409,10 @@ fn is_folder(name: &str) -> bool {
 
 /// Returns the table of the folder `folder` as a message names it:
 /// `[deployed.<folder>]` when [`is_quotable`] holds for the folder, and
-/// otherwise `a [deployed.*] table`, which the message's line locates.
-fn table_name(folder: &str) -> String {
+/// otherwise `a [deployed.*] table`, which the message's line or file
+/// locates. Every refusal, warning and note that names a table names it
+/// through this function.
+pub(crate) fn table_name(folder: &str) -> String {
     if is_quotable(folder) {
         format!("[deployed.{folder}]")
     } else {
@@ -421,7 +423,7 @@ fn table_name(folder: &str) -> String {
 /// Returns the consumer key `key` as a message quotes it: in backticks
 /// when it is a unit name or `<checkout>/<unit>` whose checkout and unit
 /// are each [`is_quotable`], and otherwise as `(not quoted)`.
-fn consumer_shown(key: &str) -> String {
+pub(crate) fn consumer_shown(key: &str) -> String {
     let plain = key.split_once('/').map_or_else(
         || is_quotable(key),
         |(checkout, unit)| is_quotable(checkout) && is_quotable(unit),
