@@ -497,12 +497,16 @@ pub(crate) struct ShowRow {
     /// wait for a confirmation, and each table of the manifest that mxv
     /// ignores although its name is close to one of mxv's own, or null.
     warnings: Option<String>,
-    /// Each local AWS service of the workspace's manifest, by name, with
-    /// the variables that a process that needs it receives, such as
-    /// `AWS_ENDPOINT_URL_DYNAMODB` and the service's own `env`. A value
-    /// holds `<port>` until the first `mxv up` gives the service's backend
-    /// a host port. No value is a secret: the access keys are the literal
-    /// `test`.
+    /// Each service of the workspace's manifest, by name, with the
+    /// variables that a process that needs it receives, such as
+    /// `AWS_ENDPOINT_URL_DYNAMODB` for a local AWS service, libpq's
+    /// `PGHOST` and `PGPASSWORD` for a postgres service, and the service's
+    /// own `env`. A value holds `<port>` until the first `mxv up` gives the
+    /// service's backend a host port. A local AWS service's access keys are
+    /// the literal `test`. A postgres service's values show `<role>` in
+    /// place of the role of the process and `<password>` in place of its
+    /// password, which `mxv phase provision` sets on the role at each
+    /// `mxv up`, after `mxv phase postgres` starts the server.
     services: BTreeMap<String, BTreeMap<String, String>>,
 }
 

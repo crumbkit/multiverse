@@ -231,6 +231,46 @@ fn a_process_whose_role_postgres_would_refuse_or_cut_is_refused() {
 }
 
 #[test]
+fn a_process_named_public_or_none_that_needs_postgres_is_refused_with_its_line() {
+    for name in ["public", "none"] {
+        let reserved = postgres("").replace("[processes.web]", &format!("[processes.{name}]"));
+        let (line, message) = invalid(&reserved);
+        assert_eq!(line, Some(7), "{name}");
+        assert!(message.contains(name), "{message}");
+        assert!(message.contains("reserves"), "{message}");
+    }
+}
+
+#[test]
+fn a_process_whose_name_only_resembles_a_reserved_role_may_need_postgres() {
+    for name in ["publicity", "none-web", "current_user"] {
+        let admitted = postgres("").replace("[processes.web]", &format!("[processes.{name}]"));
+        parse(&admitted).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
+    // A process that needs no postgres service logs in as no role.
+    parse("[processes.public]\nargv = [\"public\"]\n").unwrap();
+}
+
+#[test]
+fn a_postgres_service_named_like_a_database_of_every_cluster_is_refused_with_its_line() {
+    for name in ["postgres", "template0", "template1"] {
+        let (line, message) = invalid(&format!("[service.{name}]\nkind = \"postgres\"\n"));
+        assert_eq!(line, Some(1), "{name}");
+        assert!(message.contains(name), "{message}");
+    }
+}
+
+#[test]
+fn a_postgres_service_whose_name_only_resembles_a_cluster_database_and_another_kind_named_postgres_are_admitted()
+ {
+    for name in ["postgres2", "template", "template2", "app"] {
+        parse(&format!("[service.{name}]\nkind = \"postgres\"\n"))
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    }
+    parse("[service.postgres]\nkind = \"dynamodb\"\ntables.inbox = { hash = \"pk:S\" }\n").unwrap();
+}
+
+#[test]
 fn a_task_named_like_a_reserved_role_may_need_postgres_because_every_task_logs_in_as_mxv_task() {
     parse(&postgres(
         "\n[tasks.pg_prepare]\nargv = [\"prepare\"]\nneeds = [\"db\"]\n",

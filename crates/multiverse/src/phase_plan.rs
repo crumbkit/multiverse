@@ -45,11 +45,13 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use phase::{
     AppName, AppPlan, AppliedEnvironment, EnvironmentError, EnvironmentSource, ImageReference,
     Plan, PortName, Probe, ProbeCheck, ProcessName, ProcessPlan, RunnerKind, Source, VolumeName,
     WorkspaceId,
 };
+use sha2::Sha256;
 
 use crate::manifest::{Container, Manifest, Process, ReadyCheck, Unit};
 use crate::name::WorkspaceName;
@@ -1312,9 +1314,11 @@ fn container_app(
 }
 
 /// The environment source of a workspace's plan, which holds the value of
-/// each variable that the plan names for each app. No value is a secret:
-/// each comes from the manifest, the port ledger or the caller's
-/// environment.
+/// each variable that the plan names for each app. Each value comes from
+/// the manifest, the port ledger, the caller's environment or the
+/// workspace's service secret. The secret itself and each postgres role's
+/// password derived from it are secrets, so every value stays
+/// [`Redacted`] and the digest is keyed HMAC-SHA256.
 #[derive(Clone, Default)]
 pub(crate) struct ManifestEnvironment {
     /// The variables of each app's process, in name order.
@@ -1371,37 +1375,20 @@ impl AppliedEnvironment for Applied {
     }
 }
 
-/// Returns a digest of `vars` under `key`: four 64-bit FNV-1a hashes from
-/// different starting values over the key and then each name and value,
-/// each followed by a zero byte. It tells two environments apart, and is
-/// not meant to resist a search for a value, which suits values that are
-/// not secrets.
+/// Returns a digest of `vars` under `key`: HMAC-SHA256 under `key` over
+/// each name and then its value, each after its length as eight big-endian
+/// bytes. A value may be a secret, such as a postgres role's password, so
+/// the digest resists a search for a value by anyone without the key.
 fn keyed_digest(key: &[u8; 32], vars: &[(String, Redacted)]) -> [u8; 32] {
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    const OFFSETS: [u64; 4] = [
-        0xcbf2_9ce4_8422_2325,
-        0x8422_2325_cbf2_9ce4,
-        0x9ce4_8422_2325_cbf2,
-        0x2325_cbf2_9ce4_8422,
-    ];
-    let bytes = vars.iter().flat_map(|(name, value)| {
-        name.bytes()
-            .chain([0])
-            .chain(value.reveal().bytes())
-            .chain([0])
-    });
-    let mut digest = [0; 32];
-    for (lane, offset) in OFFSETS.into_iter().enumerate() {
-        let hash = key
-            .iter()
-            .copied()
-            .chain(bytes.clone())
-            .fold(offset, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(PRIME)
-            });
-        if let Some(slot) = digest.get_mut(lane * 8..lane * 8 + 8) {
-            slot.copy_from_slice(&hash.to_le_bytes());
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(key) else {
+        // HMAC takes a key of any length, so this never happens.
+        return [0; 32];
+    };
+    for (name, value) in vars {
+        for bytes in [name.as_bytes(), value.reveal().as_bytes()] {
+            mac.update(&(bytes.len() as u64).to_be_bytes());
+            mac.update(bytes);
         }
     }
-    digest
+    mac.finalize().into_bytes().into()
 }

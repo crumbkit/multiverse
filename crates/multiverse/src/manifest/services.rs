@@ -145,6 +145,15 @@ fn check_service(
             ),
         ));
     }
+    if kind == ServiceKind::Postgres && postgres::CLUSTER_DATABASES.contains(&service.as_str()) {
+        return Err(errors.invalid(
+            &name.span(),
+            format!(
+                "the postgres service {service_q} has the name of a database that every PostgreSQL cluster holds for itself; rename the service",
+                service_q = quoted(service)
+            ),
+        ));
+    }
     let present = [
         ("tables", raw.tables.as_ref().map(Spanned::span)),
         ("buckets", raw.buckets.as_ref().map(Spanned::span)),
@@ -544,7 +553,8 @@ pub(super) fn check_needs(
 
 /// Checks that the process `process`, which needs a postgres service at
 /// `need`, has a name that PostgreSQL takes as a role's name: at most
-/// [`postgres::MOST_NAME_BYTES`] bytes, not starting with `pg_`.
+/// [`postgres::MOST_NAME_BYTES`] bytes, not starting with `pg_`, and none
+/// of [`postgres::RESERVED_ROLES`].
 fn check_role(
     errors: &Errors<'_>,
     process: &str,
@@ -560,6 +570,8 @@ fn check_role(
             "has a name that starts with {}, which PostgreSQL keeps for its own roles",
             quoted(postgres::RESERVED_ROLE_PREFIX)
         )
+    } else if postgres::RESERVED_ROLES.contains(&process) {
+        "has a name that PostgreSQL reserves and refuses as a role's name".to_owned()
     } else {
         return Ok(());
     };

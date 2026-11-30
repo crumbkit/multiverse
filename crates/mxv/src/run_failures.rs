@@ -1093,7 +1093,7 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
             "install {program} as the message says, so that it is on the PATH that `mxv up` runs with, and run `mxv up -w {workspace}` again"
         )),
         UnrunnableKind::ClusterVersion => Recovery::hint(format!(
-            "put the PostgreSQL that made the cluster on PATH and run `mxv up -w {workspace}` again, or run `mxv remove {workspace}`, which deletes the cluster with the workspace"
+            "put the PostgreSQL that made the cluster on PATH and run `mxv up -w {workspace}` again, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
         )),
         UnrunnableKind::Plan => Recovery::hint("fix what the message names in the manifest"),
         _ => Recovery::hint("fix what the message names in the manifest"),

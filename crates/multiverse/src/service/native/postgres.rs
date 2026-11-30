@@ -35,7 +35,7 @@ pub(crate) const SUPERUSER: &str = "mxv-admin";
 pub(crate) const TASK_ROLE: &str = "mxv-task";
 
 /// The prefix of a group role, which the service's name follows.
-const GROUP_PREFIX: &str = "mxv-db-";
+pub(crate) const GROUP_PREFIX: &str = "mxv-db-";
 
 /// The line that PostgreSQL writes to its log once it accepts connections,
 /// which the readiness check of [`POSTGRES_APP`] waits for.
@@ -52,6 +52,14 @@ pub(crate) const MOST_NAME_BYTES: usize = 63;
 
 /// The prefix of the names that PostgreSQL keeps for its own roles.
 pub(crate) const RESERVED_ROLE_PREFIX: &str = "pg_";
+
+/// The role names that PostgreSQL refuses even when they are quoted.
+pub(crate) const RESERVED_ROLES: [&str; 2] = ["public", "none"];
+
+/// The databases that `initdb` makes in every cluster. A service of one of
+/// these names would reuse the maintenance database or a template, which
+/// no process may connect to.
+pub(crate) const CLUSTER_DATABASES: [&str; 3] = ["postgres", "template0", "template1"];
 
 /// Returns the group role that owns the database of the service `service`.
 #[must_use]
@@ -85,6 +93,10 @@ pub(crate) const VERSION_VARIABLE: &str = "MXV_POSTGRES_VERSION";
 /// The variable that gives `mxv phase provision` the workspace's secret,
 /// from which it derives each role's password.
 pub const SECRET_VARIABLE: &str = "MXV_SERVICES_SECRET";
+
+/// The setting that keeps the text of a statement that fails out of the
+/// server's log, where `ALTER ROLE ... PASSWORD` would put a password.
+pub(crate) const NO_STATEMENT_LOG: &str = "log_min_error_statement=panic";
 
 /// How long `initdb` may take.
 const INITDB_WAIT: Duration = Duration::from_secs(120);
@@ -169,7 +181,8 @@ impl fmt::Display for ClusterError {
                 server,
             } => write!(
                 formatter,
-                "the cluster {} was made by PostgreSQL {cluster}, and the postgres on PATH is version {server}, which cannot open it; install PostgreSQL {cluster} on PATH, or run `mxv remove`, which deletes the cluster",
+                "the cluster {} was made by PostgreSQL {cluster}, and the postgres on PATH is version {server}, which cannot open it; install PostgreSQL {cluster} on PATH, or stop the workspace with `mxv down`, delete {}, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster",
+                dir.display(),
                 dir.display()
             ),
             Self::Init { what } => write!(
@@ -208,7 +221,9 @@ pub(crate) fn cluster_major(dir: &Path) -> Option<String> {
 /// Prepares the cluster for a start: it checks that the cluster's major
 /// version is the server's, makes the cluster with `initdb` when there is
 /// none, and sets the superuser's password to `password` in single-user
-/// mode, so a replaced secret takes effect. `initdb` writes into
+/// mode, so a replaced secret takes effect. The single-user run sets
+/// `log_min_error_statement` to `panic`, so a statement that fails leaves
+/// no password in the log. `initdb` writes into
 /// `postgres.init/`, which an earlier `initdb` that stopped partway leaves
 /// and this deletes first, and is renamed to `postgres/` once it exits
 /// with 0. The password reaches each program on its standard input.
@@ -236,6 +251,8 @@ pub fn prepare(cluster: &Cluster, password: &Redacted) -> Result<(), ClusterErro
         dir.display().to_string(),
         "-c".to_owned(),
         "unix_socket_directories=".to_owned(),
+        "-c".to_owned(),
+        NO_STATEMENT_LOG.to_owned(),
         "postgres".to_owned(),
     ];
     let statement = format!(

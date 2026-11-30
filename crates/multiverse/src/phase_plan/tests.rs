@@ -1541,3 +1541,35 @@ fn a_sandboxed_unit_that_binds_a_deployed_provider_starts_with_a_warning_naming_
     assert!(message.contains("`shelf-web`"), "{message}");
     assert!(notes[0].is_warning());
 }
+
+#[test]
+fn the_digest_of_a_manifest_environment_is_hmac_sha256_of_each_framed_name_and_value() {
+    use hmac::{Hmac, KeyInit as _, Mac as _};
+
+    let value = ["pass", "word", "-", "two"].concat();
+    let vars = vec![
+        (
+            "A".to_owned(),
+            crate::redacted::Redacted::new("one".to_owned()),
+        ),
+        (
+            "PGPASSWORD".to_owned(),
+            crate::redacted::Redacted::new(value.clone()),
+        ),
+    ];
+    let key = [7; 32];
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+    for (name, value) in [("A", "one"), ("PGPASSWORD", value.as_str())] {
+        for bytes in [name.as_bytes(), value.as_bytes()] {
+            mac.update(&(bytes.len() as u64).to_be_bytes());
+            mac.update(bytes);
+        }
+    }
+    let expected: [u8; 32] = mac.finalize().into_bytes().into();
+    assert_eq!(super::keyed_digest(&key, &vars), expected);
+    // Another key or another value gives another digest.
+    assert_ne!(super::keyed_digest(&[8; 32], &vars), expected);
+    let mut changed = vars.clone();
+    changed[1].1 = crate::redacted::Redacted::new(["pass", "word", "-", "three"].concat());
+    assert_ne!(super::keyed_digest(&key, &changed), expected);
+}

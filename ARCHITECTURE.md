@@ -8,7 +8,7 @@ The dependency direction is `mxv` to `multiverse` to `phase`. `phase` never depe
 
 | Crate | Package | Owns |
 | --- | --- | --- |
-| `crates/mxv` | `mxv` | The command line, output, environment snapshot, confirmations, deadband admission, `clean`, `reclaim`, and the `mxv phase keep`, `mxv phase provision` and `mxv phase services` entry points. |
+| `crates/mxv` | `mxv` | The command line, output, environment snapshot, confirmations, deadband admission, `clean`, `reclaim`, and the `mxv phase keep`, `mxv phase postgres`, `mxv phase provision` and `mxv phase services` entry points. |
 | `crates/multiverse` | `multiverse` | Workspace records, git operations, mirrors, manifests, the port ledger, archives, restores, and the translation of a manifest into a phase plan. |
 | `crates/phase` | `mxv-phase`, library name `phase` | Starting and stopping processes and containers, keepers, readiness, run records, logs, the sandbox and the process table. |
 | `crates/services` | `mxv-services`, library name `services` | Serving a workspace's dynamodb services in memory on loopback ports with the embedded Dynoxide, for the host app `mxv-services`. |
@@ -42,6 +42,15 @@ clippy.toml denies a direct read of the clock, a read or open of a file, a listi
 9. `Runs::failure` turns a failed report into an outcome, and `Runs::roll_back_phase` stops the apps that this `up` started.
 
 Later commands find the processes through the run record. The keeper's `Recorder` in `crates/phase/src/engine/keeper/recorder.rs` updates that record as the app restarts or ends.
+
+## Postgres services
+
+A manifest's `postgres` services are databases of one PostgreSQL cluster for each workspace, which runs from the host's `postgres` on PATH.
+
+1. `phase_plan::native::postgres_app` in `crates/multiverse/src/phase_plan/native.rs` plans the host app `mxv-postgres`, which runs `mxv phase postgres` with the path of `postgres`, the workspace's service data and its host port. It refuses a cluster that another major version made with `mxv::postgres::cluster_version`.
+2. `mxv phase postgres` in `crates/mxv/src/postgres.rs` calls `postgres::prepare` in `crates/multiverse/src/service/native/postgres.rs`, which runs `initdb` when the workspace has no cluster and sets the superuser's password in single-user mode, and then `postgres::serve`, which replaces mxv with the server on 127.0.0.1.
+3. `mxv phase provision` calls `provision::postgres::provision` in `crates/multiverse/src/provision/postgres.rs`, which runs `psql` to create each service's database and group role and each process's login role, and revokes each membership and login that the manifest's needs no longer name.
+4. A process that needs a postgres service receives libpq's `PG` variables and the service's `env`, with the password that `ServiceSecret::password` in `crates/multiverse/src/disk/service_data.rs` derives for its role.
 
 ## `mxv run`
 

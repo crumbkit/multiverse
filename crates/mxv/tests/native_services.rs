@@ -132,7 +132,13 @@ impl Setup {
 
     /// Returns the variables that the process of `name` saved, by name.
     fn saved(&self, name: &str) -> Vec<(String, String)> {
-        fs::read_to_string(self.checkout(name).join("env.txt"))
+        self.saved_in(name, "env.txt")
+    }
+
+    /// Returns the variables that a process of the workspace `name` saved
+    /// in `file` of its checkout, by name.
+    fn saved_in(&self, name: &str, file: &str) -> Vec<(String, String)> {
+        fs::read_to_string(self.checkout(name).join(file))
             .unwrap()
             .lines()
             .filter_map(|line| line.split_once('='))
@@ -213,6 +219,28 @@ ready = {{ log = "^checked$", timeout_seconds = 120 }}
     )
 }
 
+/// Returns the script of a process that saves its environment in `file`
+/// and then waits.
+fn saver(file: &str) -> String {
+    format!("set -e\nenv | sort > {file}\necho checked\ntrap 'exit 0' TERM\nsleep 600 & wait")
+}
+
+/// Returns the manifest section of the process `name`, which saves its
+/// environment in `<name>.env` and needs `needs`.
+fn saving_process(name: &str, needs: &[&str]) -> String {
+    let needs: Vec<String> = needs.iter().map(|need| toml_string(need)).collect();
+    format!(
+        "[processes.{name}]\nargv = [\"sh\", \"-c\", {script}]\nneeds = [{needs}]\nready = {{ log = \"^checked$\", timeout_seconds = 120 }}\n\n",
+        script = toml_string(&saver(&format!("{name}.env"))),
+        needs = needs.join(", ")
+    )
+}
+
+/// The postgres services `db` and `audit`, which bind their URLs to
+/// `DB_URL` and `AUDIT_URL`, since a process that needs both receives no
+/// libpq variable.
+const TWO_SERVICES: &str = "[service.db]\nkind = \"postgres\"\nenv = { DB_URL = \"{url}\" }\n\n[service.audit]\nkind = \"postgres\"\nenv = { AUDIT_URL = \"{url}\" }\n\n";
+
 /// Returns the value of `variable` in `saved`.
 fn value<'a>(saved: &'a [(String, String)], variable: &str) -> &'a str {
     saved
@@ -222,17 +250,24 @@ fn value<'a>(saved: &'a [(String, String)], variable: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {variable} in {saved:?}"))
 }
 
-/// Runs `psql` from `postgres` as `web` with `password` against the server
-/// on `port`, and reports whether it logged in.
+/// Runs `psql` from `postgres` as `web` with `password` against the
+/// database `db` of the server on `port`, and reports whether it logged in.
 fn logs_in(postgres: &Path, port: &str, password: &str) -> bool {
+    logs_in_as(postgres, port, "web", "db", password)
+}
+
+/// Runs `psql` from `postgres` as `role` with `password` against the
+/// database `database` of the server on `port`, and reports whether it
+/// logged in.
+fn logs_in_as(postgres: &Path, port: &str, role: &str, database: &str, password: &str) -> bool {
     Command::new(postgres.join("psql"))
         .args(["-X", "-tA", "-c", "select 1"])
         .env_clear()
         .env("PATH", PATH)
         .env("PGHOST", "127.0.0.1")
         .env("PGPORT", port)
-        .env("PGDATABASE", "db")
-        .env("PGUSER", "web")
+        .env("PGDATABASE", database)
+        .env("PGUSER", role)
         .env("PGPASSWORD", password)
         .env("PGCONNECT_TIMEOUT", "10")
         .output()
@@ -305,4 +340,147 @@ fn two_workspaces_get_separate_clusters_and_each_process_reaches_its_database() 
     assert_eq!(exit, 0, "{document}");
     let who = fs::read_to_string(setup.checkout(names[0]).join("who.txt")).unwrap();
     assert_eq!(who.trim(), "web db mxv-db-db");
+}
+
+/// Returns the port and password of the URL that `saved` holds in
+/// `variable`, `postgres://<role>:<password>@127.0.0.1:<port>/<service>`.
+fn login(saved: &[(String, String)], variable: &str) -> (String, String) {
+    let url = value(saved, variable);
+    let (_, rest) = url.split_once("://").unwrap();
+    let (user, rest) = rest.split_once('@').unwrap();
+    let (_, password) = user.split_once(':').unwrap();
+    let (address, _) = rest.split_once('/').unwrap();
+    let (_, port) = address.rsplit_once(':').unwrap();
+    (port.to_owned(), password.to_owned())
+}
+
+#[test]
+fn a_process_reaches_only_the_database_of_the_service_it_needs() {
+    let Some(postgres) = postgres_directory("a_process_reaches_only_the_database") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-apart";
+    setup.workspace(
+        name,
+        &format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", &["db"]),
+            saving_process("worker", &["audit"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "AUDIT_URL");
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    assert!(logs_in_as(&postgres, &port, "worker", "audit", &worker));
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(!logs_in_as(&postgres, &port, "worker", "db", &worker));
+}
+
+#[test]
+fn a_process_that_loses_a_need_can_no_longer_reach_that_database_and_the_others_still_can() {
+    let Some(postgres) = postgres_directory("a_process_that_loses_a_need") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-revoke";
+    setup.workspace(
+        name,
+        &format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", &["db", "audit"]),
+            saving_process("worker", &["db"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    assert!(logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
+    assert!(logs_in_as(&postgres, &port, "worker", "postgres", &worker));
+
+    // `web` no longer needs `audit`, and `worker` leaves the manifest.
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        format!("{TWO_SERVICES}{}", saving_process("web", &["db"])),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(!logs_in_as(&postgres, &port, "worker", "db", &worker));
+    assert!(!logs_in_as(&postgres, &port, "worker", "postgres", &worker));
+}
+
+/// Runs the single-user `postgres` of `postgres` on the cluster in `dir`
+/// with `settings`, feeds it an `ALTER ROLE` with `password` that fails,
+/// and returns what it wrote.
+fn failed_alter(postgres: &Path, dir: &Path, settings: &[&str], password: &str) -> String {
+    let mut command = std::process::Command::new(postgres.join("postgres"));
+    command
+        .args(["--single", "-D"])
+        .arg(dir)
+        .args(["-c", "unix_socket_directories="])
+        .args(settings)
+        .arg("postgres")
+        .env_clear()
+        .env("PATH", PATH)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    {
+        use std::io::Write as _;
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "ALTER ROLE \"nobody\" PASSWORD '{password}'").unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[test]
+fn a_failing_statement_under_log_min_error_statement_panic_leaves_no_password_in_the_log() {
+    let Some(postgres) = postgres_directory("a_failing_statement_leaves_no_password") else {
+        return;
+    };
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let cluster = dir.path().join("cluster");
+    let made = Command::new(postgres.join("initdb"))
+        .arg("-D")
+        .arg(&cluster)
+        .args(["-U", "mxv-admin", "--no-locale", "--encoding=UTF8"])
+        .env_clear()
+        .env("PATH", PATH)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let password = ["not", "-a-", "real", "-one"].concat();
+    // The setting that mxv passes keeps the statement out of the log.
+    let quiet = failed_alter(
+        &postgres,
+        &cluster,
+        &["-c", "log_min_error_statement=panic"],
+        &password,
+    );
+    assert!(quiet.contains("does not exist"), "{quiet}");
+    assert!(!quiet.contains(&password), "{quiet}");
+    // Without it, PostgreSQL logs the statement with the password.
+    let loud = failed_alter(&postgres, &cluster, &[], &password);
+    assert!(
+        loud.contains(&password),
+        "the default log left the statement out"
+    );
 }

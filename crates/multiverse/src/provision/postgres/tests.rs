@@ -109,6 +109,37 @@ fn the_sql_creates_what_is_missing_and_sets_every_password_without_dropping_anyt
     assert!(!sql.contains("\"worker\" IN DATABASE \"audit\""), "{sql}");
 }
 
+#[test]
+fn the_sql_keeps_failing_statements_out_of_the_server_log_before_it_names_any_password() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let first = sql.lines().next().unwrap();
+    assert_eq!(first, "SET log_min_error_statement = panic;");
+    assert_eq!(sql.lines().nth(1), Some("\\set VERBOSITY terse"));
+    let password = secret.password("worker");
+    let at = sql.find(password.reveal()).unwrap();
+    assert!(at > first.len(), "{sql}");
+}
+
+#[test]
+fn the_sql_revokes_each_membership_and_login_that_the_needs_no_longer_name() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let revoke = "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db')) \\gexec";
+    let nologin = "SELECT format('ALTER ROLE %I NOLOGIN', rolname) FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker') \\gexec";
+    for line in [revoke, nologin] {
+        assert!(
+            sql.lines().any(|got| got == line),
+            "{line} is not in\n{sql}"
+        );
+    }
+    // The revocations come after every grant, so a membership that the
+    // needs name is never revoked and granted again.
+    let last_grant = sql.rfind("GRANT \"").unwrap();
+    assert!(sql.find(revoke).unwrap() > last_grant, "{sql}");
+    assert!(!sql.contains("DROP"), "{sql}");
+}
+
 /// Writes a fake `psql` in `dir` that saves its arguments, some of its
 /// environment and its input, and exits with `exit`.
 fn psql(dir: &Path, exit: u8) -> std::path::PathBuf {

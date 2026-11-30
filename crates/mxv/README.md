@@ -1618,8 +1618,9 @@ needs = ["db"]
 ```
 
 A `postgres` service declares no resources. Its name, at most 56
-characters, names its database, and its `env` takes `{url}`, `{port}` and
-`{host_port}`.
+characters and none of `postgres`, `template0` and `template1`, which every
+cluster holds for itself, names its database, and its `env` takes
+`{url}`, `{port}` and `{host_port}`.
 
 `up` looks for `postgres` on the PATH and in the directory that the
 workspace's host processes receive, and runs `postgres --version` with
@@ -1634,10 +1635,10 @@ server at the next `up`.
 | Name | What it is |
 | --- | --- |
 | `mxv-postgres` | The host app that runs the server, on the port `mxv-postgres` of the workspace's ledger. It listens on 127.0.0.1 only and makes no Unix socket. `mxv down` stops it with INT, PostgreSQL's fast shutdown. |
-| `$XDG_DATA_HOME/mxv/services/<workspace id>/postgres/` | The cluster, which `initdb` makes at the first `up`. `down` and a later `up` keep it. A cluster of another major version than the server on PATH fails `up` with `mxv::postgres::cluster_version`, which names both versions; install that major or remove the workspace. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/postgres/` | The cluster, which `initdb` makes at the first `up`. `down` and a later `up` keep it. A cluster of another major version than the server on PATH fails `up` with `mxv::postgres::cluster_version`, which names both versions; install that major, or run `mxv down`, delete the `postgres/` directory, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster. |
 | `$XDG_DATA_HOME/mxv/services/<workspace id>/secret` | 32 random bytes, mode 0600, which every password of the workspace derives from. A lost secret is replaced at the next `up`, which sets every password again. |
 | `mxv-db-<service>` | The role that owns the service's database. It cannot log in. |
-| `<process>` | The role that each process that needs the service logs in as. It is a member of the service's owner role, and its session takes that role in the service's database, so the tables that a process creates belong to the owner role and every process of the service can use them. A process that needs postgres has a name of at most 63 characters that does not start with `pg_`. |
+| `<process>` | The role that each process that needs the service logs in as. It is a member of the service's owner role, and its session takes that role in the service's database, so the tables that a process creates belong to the owner role and every process of the service can use them. A process that needs postgres has a name of at most 63 characters that does not start with `pg_` and is neither `public` nor `none`, which PostgreSQL reserves. |
 | `mxv-task` | The role that every task logs in as, a member of every owner role. |
 | `mxv-admin` | The superuser, which only `mxv-provision` uses. |
 
@@ -1645,7 +1646,9 @@ Each password is the hex HMAC-SHA256 of the workspace's secret and the
 role's name, so two workspaces never share one. `mxv-provision` creates
 each database and role that is missing and sets every password through
 `psql` on each run, and never drops a role or a database. A role can
-connect only to the databases of its services.
+connect only to the databases of its services: each run revokes a
+membership that the needs no longer name, and a process that needs no
+postgres service any more loses its login until it needs one again.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`

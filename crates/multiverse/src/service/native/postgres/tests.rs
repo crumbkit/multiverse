@@ -124,6 +124,13 @@ fn a_cluster_of_another_major_version_refuses_and_starts_nothing() {
         message.contains("PostgreSQL 14") && message.contains("version 18"),
         "{message}"
     );
+    // `mxv remove` keeps the service data in this version, so the message
+    // names the directory to delete in its place.
+    assert!(!message.contains("mxv remove"), "{message}");
+    assert!(
+        message.contains(&format!("delete {}", cluster.data.postgres().display())),
+        "{message}"
+    );
     assert!(fake.call("initdb.args").is_none());
     assert!(fake.call("single.args").is_none());
 }
@@ -138,6 +145,9 @@ fn a_cluster_of_the_same_major_starts_and_gets_the_superusers_password_on_standa
     assert!(fake.call("initdb.args").is_none());
     let args = fake.call("single.args").unwrap();
     assert!(args.starts_with("--single -D "), "{args}");
+    // A statement that fails writes no STATEMENT line, which would hold
+    // the password, to the server's log.
+    assert!(args.contains("-c log_min_error_statement=panic"), "{args}");
     assert!(!args.contains(password().reveal()), "{args}");
     assert_eq!(
         fake.call("single.input").unwrap(),
