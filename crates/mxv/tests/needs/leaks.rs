@@ -761,6 +761,25 @@ fn no_deployed_folder_that_is_not_quotable_reaches_a_refusal_or_a_note_and_statu
             ))
             .reached_by_up()
             .printed_by(&["mxv status"]),
+            Case::twin(
+                "a port bind to a quotable deployed provider",
+                &need,
+                "marks `auth` as deployed",
+            )
+            .with_file(
+                "starmap.toml",
+                &provided_entry(
+                    "AUTH_PORT",
+                    "required",
+                    r#"{ provided = "multiverse/port", need = "auth" }"#,
+                ),
+            )
+            .under(&deployed(
+                "auth",
+                "url = \"https://auth.acme.example\"\n",
+                "",
+            ))
+            .reached_by_up(),
             Case::new(
                 "a required url bind to a table that gives no URL",
                 &need,
@@ -774,6 +793,21 @@ fn no_deployed_folder_that_is_not_quotable_reaches_a_refusal_or_a_note_and_statu
             .under(&no_url)
             .reached_by_up()
             .printed_by(&["mxv status"]),
+            Case::twin(
+                "a required url bind to a quotable table that gives no URL",
+                &need,
+                "binds AUTH_URL to the need `auth`, and [deployed.auth] of",
+            )
+            .with_file(
+                "starmap.toml",
+                &provided_entry("AUTH_URL", "required", url_bind),
+            )
+            .under(&deployed(
+                "auth",
+                "",
+                "OTHER_URL = { url = \"https://auth.acme.example/other\" }\n",
+            ))
+            .reached_by_up(),
             Case::new(
                 "an optional url bind to a table that gives no URL",
                 &need,
@@ -851,6 +885,15 @@ fn no_port_variable_starmap_path_or_log_pattern_that_is_not_quotable_reaches_a_m
             "[processes.web]\nargv = [\"sh\", \"-c\", \"exec sleep 60\"]\nready = {{ log = \"{pattern}\", timeout_seconds = 1 }}\n"
         )
     };
+    let both = |name: &str| {
+        format!(
+            "{store}[service.store.env]\n{name} = \"x\"\n\n{}",
+            single(&format!("[processes.web.env]\n{name} = \"y\"\n")).replace(
+                "[processes.web]\n",
+                "[processes.web]\nneeds = [\"store\"]\n"
+            )
+        )
+    };
     assert_quiet(
         &[
             Case::new(
@@ -874,6 +917,12 @@ fn no_port_variable_starmap_path_or_log_pattern_that_is_not_quotable_reaches_a_m
                 "FAKECWD3",
             )
             .with_file("op:FAKECWD3/starmap.toml/", ""),
+            Case::twin(
+                "a quotable cwd whose starmap.toml is a directory",
+                &single("").replace("[processes.web]\n", "[processes.web]\ncwd = \"site\"\n"),
+                "`site/starmap.toml` of `web` is not a regular file",
+            )
+            .with_file("site/starmap.toml/", ""),
             Case::new(
                 "a starmap file that does not parse",
                 &starmap("op:FAKESM1/starmap.toml"),
@@ -913,18 +962,24 @@ fn no_port_variable_starmap_path_or_log_pattern_that_is_not_quotable_reaches_a_m
                 "which mxv sets itself",
                 "FAKEsvcTOKEN",
             ),
+            Case::twin(
+                "a quotable AWS_ variable of a service",
+                &format!(
+                    "{store}[service.store.env]\nAWS_PROFILE = \"x\"\n\n{}",
+                    single("")
+                ),
+                "sets `AWS_PROFILE`, which mxv sets itself",
+            ),
             Case::new(
                 "a variable that a process and its service both set",
-                &format!(
-                    "{store}[service.store.env]\nFake_BOTHtokenABCdef0123456789xyz = \"x\"\n\n{}",
-                    single("[processes.web.env]\nFake_BOTHtokenABCdef0123456789xyz = \"y\"\n")
-                        .replace(
-                            "[processes.web]\n",
-                            "[processes.web]\nneeds = [\"store\"]\n"
-                        )
-                ),
+                &both("Fake_BOTHtokenABCdef0123456789xyz"),
                 "also sets",
                 "BOTHtoken",
+            ),
+            Case::twin(
+                "a quotable variable that a process and its service both set",
+                &both("SHARED_NAME"),
+                "sets `SHARED_NAME`, which the service `store` that it needs also sets",
             ),
             Case::new(
                 "a ready log pattern that is not quotable",
