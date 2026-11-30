@@ -1,3 +1,4 @@
+use crate::host_binary::HostServer;
 use crate::service::kind::{Backend, Family, KINDS, ServiceKind};
 
 #[test]
@@ -16,6 +17,7 @@ fn each_kind_reads_its_facts_from_its_row() {
         assert_eq!(kind.port(), row.port, "{kind}");
         assert_eq!(kind.endpoint_variable(), row.endpoint_variable, "{kind}");
         assert_eq!(kind.resources_key(), row.resources_key, "{kind}");
+        assert_eq!(kind.http_port(), row.http_port, "{kind}");
     }
 }
 
@@ -77,19 +79,45 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 None,
                 None,
             ),
+            (
+                "redis",
+                Family::Native,
+                Backend::Redis,
+                "mxv-redis",
+                None,
+                None
+            ),
+            (
+                "smtp",
+                Family::Native,
+                Backend::Smtp,
+                "mxv-smtp",
+                None,
+                None
+            ),
         ]
     );
 }
 
 #[test]
-fn postgres_is_the_one_native_kind_and_runs_in_its_own_host_app() {
+fn postgres_redis_and_smtp_are_the_native_kinds_and_each_runs_in_its_own_host_app() {
     let native: Vec<ServiceKind> = ServiceKind::ALL
         .into_iter()
         .filter(|kind| kind.family() == Family::Native)
         .collect();
-    assert_eq!(native, [ServiceKind::Postgres]);
-    assert_eq!(Backend::Postgres.app(), "mxv-postgres");
-    assert!(!Backend::Postgres.is_container());
+    assert_eq!(
+        native,
+        [ServiceKind::Postgres, ServiceKind::Redis, ServiceKind::Smtp]
+    );
+    for (backend, app, server) in [
+        (Backend::Postgres, "mxv-postgres", HostServer::Postgres),
+        (Backend::Redis, "mxv-redis", HostServer::Redis),
+        (Backend::Smtp, "mxv-smtp", HostServer::Mailpit),
+    ] {
+        assert_eq!(backend.app(), app);
+        assert_eq!(backend.server(), Some(server));
+        assert!(!backend.is_container());
+    }
     assert_eq!(Family::Aws.as_str(), "aws");
     assert_eq!(Family::Native.as_str(), "native");
 }
@@ -97,6 +125,21 @@ fn postgres_is_the_one_native_kind_and_runs_in_its_own_host_app() {
 #[test]
 fn kind_postgres_parses() {
     assert_eq!(ServiceKind::parse("postgres"), Some(ServiceKind::Postgres));
+}
+
+#[test]
+fn kind_redis_parses() {
+    assert_eq!(ServiceKind::parse("redis"), Some(ServiceKind::Redis));
+    assert_eq!(ServiceKind::parse("smtp"), Some(ServiceKind::Smtp));
+}
+
+#[test]
+fn smtp_alone_serves_a_second_port_for_its_inbox() {
+    let served: Vec<(ServiceKind, &str)> = ServiceKind::ALL
+        .into_iter()
+        .filter_map(|kind| Some((kind, kind.http_port()?)))
+        .collect();
+    assert_eq!(served, [(ServiceKind::Smtp, "mxv-smtp-http")]);
 }
 
 #[test]
@@ -108,7 +151,7 @@ fn each_kinds_name_parses_back_to_the_kind() {
 
 #[test]
 fn a_name_no_row_holds_parses_to_none() {
-    for name in ["memcached", "redis", "smtp", "Postgres", ""] {
+    for name in ["memcached", "Redis", "mailpit", "Postgres", ""] {
         assert_eq!(ServiceKind::parse(name), None, "{name}");
     }
 }

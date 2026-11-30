@@ -1424,7 +1424,15 @@ secret. A process may mark some of its variables optional in
 the caller's shell may or may not set. The plan therefore names the same
 variables whatever the shell sets, so its hash, and each process's plan
 hash, does not change with the shell. The hash covers the names and the
-optional flag, and no value. When the source has no value for an
+optional flag, and no value. phase does not compare a host process's
+values, so a host program that needs a running host process restarted
+when a value changes, such as the version of the server it runs or the
+database index that one of its URLs names, puts that value in the
+process's `inputs`, a map of names to values that are not secret. The
+plan holds them, phase passes them to no process, and a new value changes
+the process's part of the plan, so the next `up` restarts it. A process
+without inputs leaves the field out of its JSON, and its hash stays as it
+was. When the source has no value for an
 optional variable, it leaves the variable out of
 `AppliedEnvironment::names`. phase then starts a host process with the
 variable unset, and leaves the variable out of the service in the compose

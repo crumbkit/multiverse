@@ -1,7 +1,8 @@
 //! The apps that a manifest's services add to its plan: the host app
 //! [`SERVICES_APP`], which serves the dynamodb services, the LocalStack
-//! container, which serves the s3, sqs and kms services, the host app
-//! `mxv-postgres` of the `native` module, and the host oneshot
+//! container, which serves the s3, sqs and kms services, the host apps
+//! `mxv-postgres`, `mxv-redis` and `mxv-smtp` of the `native` module, and
+//! the host oneshot
 //! [`PROVISION_APP`], which creates the services' resources once the
 //! backends are ready.
 
@@ -72,6 +73,8 @@ pub(super) fn service_apps(inputs: &Inputs<'_>) -> Result<Vec<Planned>, Unrunnab
             Backend::Services => services_app(inputs)?,
             Backend::Aws => localstack_app(inputs)?,
             Backend::Postgres => super::native::postgres_app(inputs)?,
+            Backend::Redis => super::native::redis_app(inputs)?,
+            Backend::Smtp => super::native::smtp_app(inputs)?,
         });
     }
     apps.push(provision_app(inputs)?);
@@ -110,6 +113,20 @@ pub(super) fn service_connects(manifest: &Manifest, process: &Process) -> Vec<St
         .into_iter()
         .map(|backend| backend.app().to_owned())
         .collect()
+}
+
+/// Returns the inputs of `process` that come from the services it needs:
+/// the database index of each redis service, so that `up` restarts the
+/// process with its new URL when a service added, removed or renamed
+/// before it moves its index.
+pub(super) fn service_inputs(
+    manifest: &Manifest,
+    process: &Process,
+) -> std::collections::BTreeMap<String, String> {
+    crate::service::native::redis::index_inputs(
+        &manifest.services,
+        manifest.needed(process).map(|(name, _)| name.as_str()),
+    )
 }
 
 /// Returns the command that starts one of mxv's own apps, `word` and then

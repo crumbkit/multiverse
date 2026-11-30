@@ -52,6 +52,14 @@ A manifest's `postgres` services are databases of one PostgreSQL cluster for eac
 3. `mxv phase provision` calls `provision::postgres::provision` in `crates/multiverse/src/provision/postgres.rs`, which runs `psql` to create each service's database and group role and each process's login role, and revokes each membership and login that the manifest's needs no longer name.
 4. A process that needs a postgres service receives libpq's `PG` variables and the service's `env`, with the password that `ServiceSecret::password` in `crates/multiverse/src/disk/service_data.rs` derives for its role.
 
+## Redis and SMTP services
+
+A manifest's `redis` services are database indexes of one Redis or Valkey for each workspace, and its `smtp` services share one Mailpit inbox. phase runs both servers from the host's PATH with no `mxv phase` command in between, and neither needs provisioning.
+
+1. `phase_plan::native::redis_app` in `crates/multiverse/src/phase_plan/native.rs` plans the host app `mxv-redis`, which runs `redis-server` or `valkey-server` on 127.0.0.1 with no persistence and with `--databases` set to the number of redis services and `--dir` set to the unwritable `redis/` directory of the workspace's service data. `service::native::redis::index` in `crates/multiverse/src/service/native/redis.rs` gives each service its index in the order of the names. phase compares no environment value of a host process, so the plan puts what must restart a process in its `inputs`, which phase compares: each server's version, the redis services in index order for `mxv-redis`, and `redis::index_inputs`, the index of each redis service that a process needs.
+2. `phase_plan::native::smtp_app` plans the host app `mxv-smtp`, which runs `mailpit` with SMTP on the ledger port `mxv-smtp` and the inbox's web interface and API on `mxv-smtp-http`, and waits for `/readyz`.
+3. `service::native::urls` in `crates/multiverse/src/service/native.rs` renders `{url}` and `{inbox_url}` for each service a process needs, and `Manifest::service_listing` adds both of an smtp service's URLs to `mxv show`.
+
 ## `mxv run`
 
 1. `run::run` in `crates/mxv/src/run.rs` finds the task, which a manifest's `[tasks.<name>]` declares or `Runs::mise_tasks` lists.

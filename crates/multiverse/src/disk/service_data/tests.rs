@@ -85,3 +85,18 @@ fn the_cluster_lives_in_postgres_and_initdb_writes_postgres_init_beside_it() {
     assert_eq!(data.postgres(), data.dir().join("postgres"));
     assert_eq!(data.postgres_init(), data.dir().join("postgres.init"));
 }
+
+#[test]
+fn the_redis_directory_is_made_unwritable_inside_the_service_data_on_every_up() {
+    let (_dir, data) = data();
+    assert!(!data.redis().exists());
+    let made = data.ensure_redis().unwrap();
+    assert_eq!(made, data.dir().join("redis"));
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&made), 0o500);
+    assert_eq!(mode(data.dir()), 0o700);
+    assert!(fs::write(made.join("dump.rdb"), "snapshot").is_err());
+    fs::set_permissions(&made, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(data.ensure_redis().unwrap(), made);
+    assert_eq!(mode(&made), 0o500);
+}

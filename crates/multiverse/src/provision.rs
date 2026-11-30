@@ -117,7 +117,7 @@ impl Spec {
             match service.kind {
                 ServiceKind::Dynamodb => spec.dynamodb = port,
                 ServiceKind::S3 | ServiceKind::Sqs | ServiceKind::Kms => spec.aws = port,
-                ServiceKind::Postgres => {}
+                ServiceKind::Postgres | ServiceKind::Redis | ServiceKind::Smtp => {}
             }
         }
         spec.postgres = PostgresSpec::of(manifest, ports, psql);

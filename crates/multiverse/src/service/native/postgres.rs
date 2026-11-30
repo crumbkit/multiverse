@@ -86,10 +86,6 @@ pub(crate) fn url(role: &str, password: &str, port: &str, database: &str) -> Str
 /// The variable that gives `mxv phase postgres` the superuser's password.
 pub const PASSWORD_VARIABLE: &str = "MXV_POSTGRES_PASSWORD";
 
-/// The variable that names the server's version in the plan of
-/// [`POSTGRES_APP`], so a new version of the host's PostgreSQL restarts it.
-pub(crate) const VERSION_VARIABLE: &str = "MXV_POSTGRES_VERSION";
-
 /// The variable that gives `mxv phase provision` the workspace's secret,
 /// from which it derives each role's password.
 pub const SECRET_VARIABLE: &str = "MXV_SERVICES_SECRET";

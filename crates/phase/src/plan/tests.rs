@@ -1410,6 +1410,53 @@ fn a_process_digest_changes_with_its_command_and_not_with_another_process() {
 }
 
 #[test]
+fn a_process_digest_changes_with_its_inputs_and_not_with_another_processs_inputs() {
+    let mut api = host_app("api");
+    api.processes.push(ProcessPlan::new(
+        "worker".parse().unwrap(),
+        vec!["./work".into()],
+    ));
+    api.processes[1]
+        .inputs
+        .insert("version".to_owned(), "7.2.4".to_owned());
+    let before = api.process_digest(&api.processes[1]);
+
+    let mut other = api.clone();
+    other.processes[0]
+        .inputs
+        .insert("version".to_owned(), "8.0.0".to_owned());
+    assert_eq!(other.process_digest(&other.processes[1]), before);
+
+    let mut same = api.clone();
+    same.processes[1]
+        .inputs
+        .insert("version".to_owned(), "7.2.4".to_owned());
+    assert_eq!(same.process_digest(&same.processes[1]), before);
+
+    let mut changed = api;
+    changed.processes[1]
+        .inputs
+        .insert("version".to_owned(), "8.0.0".to_owned());
+    assert_ne!(changed.process_digest(&changed.processes[1]), before);
+}
+
+#[test]
+fn a_process_with_inputs_writes_them_in_json_and_reads_them_back() {
+    let mut api = host_app("api");
+    api.processes[0]
+        .inputs
+        .insert("services".to_owned(), "cache sessions".to_owned());
+
+    let json = serde_json::to_string(&api.processes[0]).unwrap();
+    assert!(
+        json.contains(r#""inputs":{"services":"cache sessions"}"#),
+        "{json}"
+    );
+    let read: ProcessPlan = serde_json::from_str(&json).unwrap();
+    assert_eq!(read, api.processes[0]);
+}
+
+#[test]
 fn is_volume_owner_accepts_exactly_the_owners_that_a_plan_accepts() {
     for owner in [
         "keep",

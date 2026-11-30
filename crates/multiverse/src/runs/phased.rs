@@ -1155,6 +1155,12 @@ impl Runs {
         {
             data.ensure_secret()?;
         }
+        // Redis needs its working directory before it starts.
+        if manifest.backends().contains(&Backend::Redis)
+            && let Some(data) = self.service_data(&id)
+        {
+            data.ensure_redis()?;
+        }
         let built = phase_plan::build(&self.inputs(workspace, &id, manifest));
         Ok((id, built))
     }

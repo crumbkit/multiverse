@@ -9,6 +9,10 @@
 //! - `postgres/` holds the cluster of every postgres service, which
 //!   `mxv-postgres` makes with `initdb` in `postgres.init/` and renames to
 //!   `postgres/` once `initdb` exits with 0.
+//! - `redis/` is the working directory of `mxv-redis`, mode 0500, so Redis
+//!   can write no file there: a client's `SAVE` or `BGSAVE` fails, no
+//!   snapshot lands in the checkout, and none is loaded when Redis starts
+//!   again, which therefore starts empty.
 //!
 //! The directory survives `mxv down`, archive and restore, because it is
 //! keyed by the workspace's stable id.
@@ -32,6 +36,9 @@ pub(crate) const SECRET_FILE: &str = "secret";
 
 /// The directory of the cluster.
 const POSTGRES_DIR: &str = "postgres";
+
+/// The working directory of `mxv-redis`.
+const REDIS_DIR: &str = "redis";
 
 /// The directory that `initdb` writes before it is renamed to
 /// [`POSTGRES_DIR`].
@@ -68,6 +75,34 @@ impl ServiceData {
     #[must_use]
     pub fn postgres(&self) -> PathBuf {
         self.dir.join(POSTGRES_DIR)
+    }
+
+    /// Returns the working directory of `mxv-redis`.
+    #[must_use]
+    pub fn redis(&self) -> PathBuf {
+        self.dir.join(REDIS_DIR)
+    }
+
+    /// Creates the working directory of `mxv-redis` with the mode 0500,
+    /// which its owner may read and enter and nobody may write, inside the
+    /// service data's directory, which gets the mode 0700.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unwritable`] when a directory cannot be created or
+    /// its mode cannot be set.
+    pub fn ensure_redis(&self) -> Result<PathBuf, Error> {
+        use std::os::unix::fs::PermissionsExt as _;
+        store::private_dir(&self.dir)?;
+        let dir = self.redis();
+        store::private_dir(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).map_err(
+            |source| Error::Unwritable {
+                path: dir.clone(),
+                source,
+            },
+        )?;
+        Ok(dir)
     }
 
     /// Returns the directory that `initdb` writes the cluster to.

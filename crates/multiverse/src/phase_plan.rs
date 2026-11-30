@@ -71,7 +71,7 @@ mod urls;
 
 pub(crate) use native::Native;
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT};
-use services::{service_apps, service_connects, service_depends};
+use services::{service_apps, service_connects, service_depends, service_inputs};
 pub(crate) use urls::ProxyUrls;
 
 /// The name of the one process of each unit's app.
@@ -723,9 +723,12 @@ fn task_app(
             crate::service::native::postgres::TASK_ROLE,
             inputs.native.secret.as_ref(),
         );
-        for (variable, value) in
-            crate::service::variables(task.services.iter().copied(), inputs.ports, &login)
-        {
+        for (variable, value) in crate::service::variables(
+            task.services.iter().copied(),
+            &inputs.manifest.services,
+            inputs.ports,
+            &login,
+        ) {
             vars.insert(variable.clone(), Redacted::new(value));
             set.insert(variable);
         }
@@ -1132,6 +1135,7 @@ fn host_app(
         .extend(service_depends(inputs.manifest, process)?);
     let mut main = ProcessPlan::new(main_process()?, process.argv.clone());
     main.cwd = cwd;
+    main.inputs = service_inputs(inputs.manifest, process);
     // Each passed-through variable that the manifest does not set is
     // optional, so the plan names the same variables whatever the caller's
     // environment holds, and the source leaves out those it lacks.

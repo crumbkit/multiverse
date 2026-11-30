@@ -112,6 +112,10 @@ fn a_process_receives_the_common_variables_each_endpoint_it_needs_and_each_servi
     let login = crate::service::Login::of("worker", None);
     let variables = variables(
         [(&store_name, &store), (&mail_name, &mail)],
+        &BTreeMap::from([
+            (store_name.clone(), store.clone()),
+            (mail_name.clone(), mail.clone()),
+        ]),
         &ports(),
         &login,
     );
