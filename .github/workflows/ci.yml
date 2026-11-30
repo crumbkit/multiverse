@@ -2,8 +2,9 @@
 # standards (BASE-25, BASE-29), from their templates/ci.yml. The `lane` job
 # calls the standards' shared lane, so a pull request shows its check as
 # `lane / lane`. The `multiverse` job runs the steps that the shared lane does
-# not: the MSRV check (LIB-4), the container tests of phase and mxv, and the
-# tests of mxv-phase without its sandbox feature. The map's `lanes` decision
+# not: the MSRV check (LIB-4), the container tests of phase and mxv, the
+# tests of the host servers that mxv runs from PATH, and the tests of
+# mxv-phase without its sandbox feature. The map's `lanes` decision
 # in rust-standards.toml records every lane. The `uses:` commit is the commit
 # that `standards.commit` names, and the two move together. The step names are
 # the standards' step names, so a failure reads the same in CI and in
@@ -87,8 +88,35 @@ jobs:
         run: |
           docker pull --quiet busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
           docker tag busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec busybox:1.37.0
+      # The host servers that mxv runs from PATH: the PostgreSQL of the
+      # runner's image, Redis from Redis's apt repository, because Ubuntu
+      # 24.04's own redis-server is 7.0, older than mxv's floor of 7.2, and
+      # Mailpit 1.27.6, mxv's floor, checked against the sha256 of its
+      # GitHub release asset. The tests of crates/multiverse/src/host_binary
+      # check each one against its floor, and MXV_REQUIRE_HOST_BINARIES makes
+      # a missing one fail them here, where elsewhere it skips them.
+      - name: host servers
+        run: |
+          curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb noble main" | sudo tee /etc/apt/sources.list.d/redis.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql redis-server
+          ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1 >> "$GITHUB_PATH"
+          curl -fsSL -o "$RUNNER_TEMP/mailpit.tar.gz" https://github.com/axllent/mailpit/releases/download/v1.27.6/mailpit-linux-amd64.tar.gz
+          echo "89ed051c24045f7fd2d6097fa27ae24911ba3408c1fb6c79ebf738321e325f70  $RUNNER_TEMP/mailpit.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/host-bin"
+          tar -xzf "$RUNNER_TEMP/mailpit.tar.gz" -C "$RUNNER_TEMP/host-bin" mailpit
+          echo "$RUNNER_TEMP/host-bin" >> "$GITHUB_PATH"
+      - name: host server versions
+        run: |
+          command -v postgres initdb psql redis-server mailpit
+          postgres --version
+          redis-server --version
+          mailpit version --no-release-check
       - name: tests
         run: cargo nextest run --locked --workspace --all-features
+        env:
+          MXV_REQUIRE_HOST_BINARIES: "1"
       # mxv-phase without its default sandbox feature runs every app
       # unsandboxed, and its tests check that it never starts one sandboxed.
       # The step leaves out the engine::container::runner and exec tests
