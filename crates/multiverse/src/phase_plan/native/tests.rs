@@ -335,6 +335,22 @@ fn a_cluster_of_another_major_version_refuses_before_anything_starts() {
 }
 
 #[test]
+fn a_cluster_whose_pg_version_cannot_be_read_refuses_before_anything_starts() {
+    let host = Host::new();
+    host.postgres("18.6");
+    let file = host.data().postgres().join("PG_VERSION");
+    fs::create_dir_all(&file).unwrap();
+    let unrunnable = refusal(plan(host.native()));
+    assert_eq!(unrunnable.kind, UnrunnableKind::ClusterUnreadable);
+    assert_eq!(unrunnable.unit.as_deref(), Some("mxv-postgres"));
+    assert!(
+        unrunnable.message.contains(&file.display().to_string()),
+        "{}",
+        unrunnable.message
+    );
+}
+
+#[test]
 fn a_cluster_of_the_same_major_plans() {
     let host = Host::new();
     host.postgres("18.6");

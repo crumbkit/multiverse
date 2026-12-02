@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# Tests scripts/file-size-ratchet. Each case builds a throwaway git
+# repository with a base branch and a head branch, runs the script on the
+# head against the base, and checks its exit status: 0 when every production
+# Rust file keeps to the ratchet, 1 when one breaks it, 2 when the script
+# cannot find the merge base. Run it from anywhere; it prints one line per
+# case and exits 1 when any case fails.
+set -euo pipefail
+
+script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/file-size-ratchet"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
+export GIT_AUTHOR_NAME=ratchet GIT_AUTHOR_EMAIL=ratchet@example.invalid
+export GIT_COMMITTER_NAME=ratchet GIT_COMMITTER_EMAIL=ratchet@example.invalid
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+failures=0
+case_number=0
+
+# lines <count> prints <count> numbered lines.
+lines() {
+  local count="$1"
+  if [ "$count" -gt 0 ]; then
+    seq 1 "$count" | sed 's/^/\/\/ line /'
+  fi
+}
+
+# indent prints its standard input with each line indented.
+indent() {
+  sed "s/^/    /"
+}
+
+# write <path> <count> writes a file of <count> lines in the current repository.
+write() {
+  mkdir -p "$(dirname "$1")"
+  lines "$2" >"$1"
+}
+
+# new_repo makes a repository with one empty commit on main and enters it.
+new_repo() {
+  case_number=$((case_number + 1))
+  repo="$scratch/case-$case_number"
+  git init -q -b main "$repo"
+  cd "$repo"
+  git commit -q --allow-empty -m base
+}
+
+commit() {
+  git add -A
+  git commit -q --allow-empty -m "$1"
+}
+
+# head_branch starts the head branch from main.
+head_branch() {
+  git switch -q -c feature
+}
+
+# expect <name> <status> [<text>] runs the script against main and checks
+# its exit status and, when given, that its output contains <text>. It runs
+# the script from the directory that run_from names, relative to the
+# repository, or from the repository's top level when run_from is empty.
+run_from=""
+expect() {
+  local name="$1" want="$2" text="${3:-}" got=0 output
+  if [ -n "$run_from" ]; then
+    cd "$run_from"
+    run_from=""
+  fi
+  output="$("$script" main 2>&1)" || got=$?
+  if [ "$got" -ne "$want" ]; then
+    echo "FAIL $name: exit $got, expected $want"
+    indent <<<"$output"
+    failures=$((failures + 1))
+  elif [ -n "$text" ] && ! grep -qF -- "$text" <<<"$output"; then
+    echo "FAIL $name: output lacks '$text'"
+    indent <<<"$output"
+    failures=$((failures + 1))
+  else
+    echo "ok   $name"
+  fi
+  cd "$scratch"
+}
+
+# A file that grows from 1,000 to 1,001 lines fails, naming both counts.
+new_repo
+write crates/a/src/big.rs 1000
+commit base-file
+head_branch
+write crates/a/src/big.rs 1001
+commit grow
+expect "a file growing from 1000 to 1001 lines fails" 1 "crates/a/src/big.rs: 1000 -> 1001 lines"
+
+# A file that stays at 1,000 lines while another line of it changes passes.
+new_repo
+write crates/a/src/big.rs 1000
+commit base-file
+head_branch
+sed -i.bak 's/line 5$/line five/' crates/a/src/big.rs && rm crates/a/src/big.rs.bak
+commit edit
+expect "a file of 1000 lines that changes and stays at 1000 passes" 0
+
+# A new file of 1,001 lines fails.
+new_repo
+head_branch
+write crates/a/src/new.rs 1001
+commit add
+expect "a new file of 1001 lines fails" 1 "crates/a/src/new.rs: 0 -> 1001 lines"
+
+# A new file of 1,000 lines passes.
+new_repo
+head_branch
+write crates/a/src/new.rs 1000
+commit add
+expect "a new file of 1000 lines passes" 0
+
+# A file of 1,200 lines that grows to 1,201 fails.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+write crates/a/src/over.rs 1201
+commit grow
+expect "a file of 1200 lines growing to 1201 fails" 1 "crates/a/src/over.rs: 1200 -> 1201 lines"
+
+# A file of 1,200 lines that changes and stays at 1,200 passes.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+sed -i.bak 's/line 7$/line seven/' crates/a/src/over.rs && rm crates/a/src/over.rs.bak
+commit edit
+expect "a file of 1200 lines that changes and stays at 1200 passes" 0
+
+# A file of 1,200 lines that shrinks to 1,100 passes.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+write crates/a/src/over.rs 1100
+commit shrink
+expect "a file of 1200 lines shrinking to 1100 passes" 0
+
+# A renamed file of 1,200 lines is compared with its old path and passes.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+mkdir -p crates/a/src/moved
+git mv crates/a/src/over.rs crates/a/src/moved/over.rs
+commit rename
+expect "a renamed file of 1200 lines passes" 0
+
+# A renamed file of 1,200 lines that also grows by one line fails.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+mkdir -p crates/a/src/moved
+git mv crates/a/src/over.rs crates/a/src/moved/over.rs
+echo '// one more' >>crates/a/src/moved/over.rs
+commit rename-and-grow
+expect "a renamed file of 1200 lines that grows to 1201 fails" 1 "crates/a/src/moved/over.rs: 1200 -> 1201 lines"
+
+# Test-only files of 2,000 lines pass: tests.rs, *_tests.rs, files under a
+# tests/ or benches/ directory, and files under fixtures/.
+new_repo
+head_branch
+write crates/a/src/module/tests.rs 2000
+write crates/a/src/module_tests.rs 2000
+write crates/a/tests/suite.rs 2000
+write crates/a/src/module/tests/case.rs 2000
+write crates/a/benches/bench.rs 2000
+write crates/a/fixtures/sample.rs 2000
+write crates/a/tests/fixtures/sample.rs 2000
+commit tests
+expect "test-only files of 2000 lines pass" 0
+
+# A production file of 2,000 lines beside those test-only files fails, and
+# the script names only the production file.
+new_repo
+head_branch
+write crates/a/src/module/tests.rs 2000
+write crates/a/src/testsuite.rs 2000
+commit tests-and-production
+expect "a production file of 2000 lines beside a tests.rs fails" 1 "crates/a/src/testsuite.rs: 0 -> 2000 lines"
+
+# A file outside crates/ is not checked.
+new_repo
+head_branch
+write xtask/src/big.rs 2000
+commit outside
+expect "a file of 2000 lines outside crates/ passes" 0
+
+# A file with a space in its path is read.
+new_repo
+head_branch
+write "crates/a/src/odd name.rs" 1001
+commit spaced
+expect "a new file of 1001 lines with a space in its path fails" 1 "crates/a/src/odd name.rs: 0 -> 1001 lines"
+
+# A file of 1,000 lines with a space in its path passes.
+new_repo
+head_branch
+write "crates/a/src/odd name.rs" 1000
+commit spaced
+expect "a new file of 1000 lines with a space in its path passes" 0
+
+# A renamed file of 1,200 lines whose new path has a space passes.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+git mv crates/a/src/over.rs "crates/a/src/odd over.rs"
+commit rename
+expect "a renamed file of 1200 lines whose new path has a space passes" 0
+
+# A test-only file renamed to a production path counts as new, so a
+# 3,000-line tests/suite.rs moved to src/prod.rs fails.
+new_repo
+write crates/a/tests/suite.rs 3000
+commit base-file
+head_branch
+mkdir -p crates/a/src
+git mv crates/a/tests/suite.rs crates/a/src/prod.rs
+commit rename
+expect "a test file of 3000 lines renamed to a production path fails" 1 "crates/a/src/prod.rs: 0 -> 3000 lines"
+
+# A test-only file renamed to another test-only path passes.
+new_repo
+write crates/a/tests/suite.rs 3000
+commit base-file
+head_branch
+git mv crates/a/tests/suite.rs crates/a/tests/other.rs
+commit rename
+expect "a test file of 3000 lines renamed to another test path passes" 0
+
+# A branch that merges main after main grew a file to 1,300 lines compares
+# with the merged main, so shrinking the file to 1,250 passes.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+write crates/a/src/other.rs 10
+commit feature-1
+git switch -q main
+write crates/a/src/over.rs 1300
+commit main-grows
+git switch -q feature
+git merge -q --no-edit main
+write crates/a/src/over.rs 1250
+commit shrink
+expect "a branch that merged main and shrinks a 1300-line file to 1250 passes" 0
+
+# The same merge followed by growing the file to 1,301 lines fails.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+write crates/a/src/other.rs 10
+commit feature-1
+git switch -q main
+write crates/a/src/over.rs 1300
+commit main-grows
+git switch -q feature
+git merge -q --no-edit main
+write crates/a/src/over.rs 1301
+commit grow
+expect "a branch that merged main and grows a 1300-line file to 1301 fails" 1 "crates/a/src/over.rs: 1300 -> 1301 lines"
+
+# Run from a subdirectory, the script still checks every file under crates/.
+new_repo
+head_branch
+write crates/a/src/new.rs 2000
+commit add
+run_from=crates/a
+expect "a new file of 2000 lines fails when the script runs from crates/a" 1 "crates/a/src/new.rs: 0 -> 2000 lines"
+
+# Run from a subdirectory, a new file of 1,000 lines passes.
+new_repo
+head_branch
+write crates/a/src/new.rs 1000
+commit add
+run_from=crates/a
+expect "a new file of 1000 lines passes when the script runs from crates/a" 0
+
+# When git cannot read the head's crates tree, the script exits 2 in place
+# of reporting a pass.
+new_repo
+head_branch
+write crates/a/src/new.rs 10
+commit add
+tree="$(git rev-parse HEAD:crates)"
+rm -f ".git/objects/${tree:0:2}/${tree:2}"
+expect "a head whose crates tree is missing exits 2" 2 "git diff failed"
+
+# The same repository with the tree in place passes.
+new_repo
+head_branch
+write crates/a/src/new.rs 10
+commit add
+git rev-parse --verify --quiet "HEAD:crates" >/dev/null
+expect "a head whose crates tree is present passes" 0
+
+# A shallow clone whose base and head share no fetched commit exits 2 and
+# says to fetch full history.
+new_repo
+origin="$repo"
+write crates/a/src/one.rs 10
+commit main-1
+head_branch
+write crates/a/src/two.rs 10
+commit head-1
+git switch -q main
+write crates/a/src/three.rs 10
+commit main-2
+cd "$scratch"
+case_number=$((case_number + 1))
+repo="$scratch/case-$case_number"
+git clone -q --depth 1 --no-single-branch "file://$origin" "$repo"
+cd "$repo"
+git switch -q feature
+git branch -q main origin/main 2>/dev/null || true
+expect "a shallow clone exits 2" 2 "fetch-depth: 0"
+
+# The same repository cloned with full history passes.
+case_number=$((case_number + 1))
+repo="$scratch/case-$case_number"
+git clone -q --no-single-branch "file://$origin" "$repo"
+cd "$repo"
+git switch -q feature
+git branch -q main origin/main 2>/dev/null || true
+expect "the same repository with full history passes" 0
+
+# A base ref that does not exist exits 2.
+new_repo
+head_branch
+got=0
+output="$("$script" no-such-ref 2>&1)" || got=$?
+if [ "$got" -eq 2 ]; then
+  echo "ok   a base ref that does not exist exits 2"
+else
+  echo "FAIL a base ref that does not exist exits 2: exit $got"
+  indent <<<"$output"
+  failures=$((failures + 1))
+fi
+cd "$scratch"
+
+if [ "$failures" -ne 0 ]; then
+  echo "$failures case(s) failed"
+  exit 1
+fi
+echo "every case passed"

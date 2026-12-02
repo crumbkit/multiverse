@@ -1648,12 +1648,12 @@ impl DeployedRow {
                     variables.iter().map(|(variable, value)| {
                         let (url, secret) = match value {
                             ConsumerValue::Url(url) => (Some(url.to_string()), None),
-                            ConsumerValue::Secret(reference) => (None, Some(reference.clone())),
+                            ConsumerValue::Secret(reference) => (None, Some(reference.to_string())),
                             _ => (None, None),
                         };
                         DeployedConsumerRow {
                             consumer: consumer.clone(),
-                            variable: variable.clone(),
+                            variable: variable.to_string(),
                             url,
                             secret,
                         }

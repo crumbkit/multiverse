@@ -152,6 +152,16 @@ pub enum ClusterError {
         /// What it did, such as `exited with an error`.
         what: &'static str,
     },
+    /// The cluster's `PG_VERSION` could not be read, or the cluster's
+    /// directory holds files and no `PG_VERSION`, so mxv cannot tell which
+    /// major version made it and runs no `initdb` over it:
+    /// `mxv::postgres::cluster_unreadable`.
+    Unreadable {
+        /// The `PG_VERSION` file.
+        file: PathBuf,
+        /// The error that reading it gave.
+        source: std::io::Error,
+    },
     /// A directory of the service data could not be written.
     Unwritable(crate::Error),
 }
@@ -162,6 +172,7 @@ impl ClusterError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Version { .. } => "mxv::postgres::cluster_version",
+            Self::Unreadable { .. } => "mxv::postgres::cluster_unreadable",
             Self::Init { .. } | Self::Password { .. } => "mxv::postgres::init",
             Self::Unwritable(_) => "mxv::file::unwritable",
         }
@@ -180,6 +191,12 @@ impl fmt::Display for ClusterError {
                 "the cluster {} was made by PostgreSQL {cluster}, and the postgres on PATH is version {server}, which cannot open it; install PostgreSQL {cluster} on PATH, remove the workspace with `mxv remove`, which deletes the cluster, or stop the workspace with `mxv down`, delete {}, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster",
                 dir.display(),
                 dir.display()
+            ),
+            Self::Unreadable { file, source } => write!(
+                formatter,
+                "the cluster's version file {} cannot be read ({source}), so mxv cannot tell which PostgreSQL made the cluster and runs no initdb over it; make the file readable by this user, or stop the workspace with `mxv down`, delete {}, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster",
+                file.display(),
+                file.parent().unwrap_or(file).display()
             ),
             Self::Init { what } => write!(
                 formatter,
@@ -206,17 +223,48 @@ const fn what(ran: &Ran) -> Option<&'static str> {
     }
 }
 
-/// Returns the major version that made the cluster in `dir`, from its
-/// `PG_VERSION` file, or `None` when there is no cluster.
-pub(crate) fn cluster_major(dir: &Path) -> Option<String> {
-    store::read_to_string(dir.join("PG_VERSION"))
-        .ok()
-        .map(|text| text.trim().to_owned())
+/// What the cluster's directory holds, as its `PG_VERSION` file tells.
+#[derive(Debug)]
+pub(crate) enum ClusterState {
+    /// No cluster: the directory is missing or empty.
+    Absent,
+    /// A cluster that the major version it holds made.
+    Major(String),
+    /// A cluster whose `PG_VERSION` cannot be read, or a directory that
+    /// holds files and no `PG_VERSION`, as [`ClusterError::Unreadable`]
+    /// says.
+    Unreadable(ClusterError),
+}
+
+/// Returns what the cluster's directory `dir` holds. Only a `PG_VERSION`
+/// that is missing from a missing or empty directory means no cluster, so
+/// `initdb` never runs over a cluster that mxv could not read.
+pub(crate) fn cluster_state(dir: &Path) -> ClusterState {
+    let file = dir.join("PG_VERSION");
+    let unreadable = |source| {
+        ClusterState::Unreadable(ClusterError::Unreadable {
+            file: file.clone(),
+            source,
+        })
+    };
+    match store::read_to_string(&file) {
+        Ok(text) => ClusterState::Major(text.trim().to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match store::read_dir(dir).map(|mut entries| entries.next().is_none()) {
+                Ok(true) => ClusterState::Absent,
+                Err(listed) if listed.kind() == std::io::ErrorKind::NotFound => {
+                    ClusterState::Absent
+                }
+                Ok(false) | Err(_) => unreadable(error),
+            }
+        }
+        Err(error) => unreadable(error),
+    }
 }
 
 /// Prepares the cluster for a start: it checks that the cluster's major
-/// version is the server's, makes the cluster with `initdb` when there is
-/// none, and sets the superuser's password to `password` in single-user
+/// version is the server's, refuses a cluster whose version it cannot
+/// read, makes the cluster with `initdb` when there is none, and sets the superuser's password to `password` in single-user
 /// mode, so a replaced secret takes effect. The single-user run sets
 /// `log_min_error_statement` to `panic`, so a statement that fails leaves
 /// no password in the log. `initdb` writes into
@@ -229,16 +277,17 @@ pub(crate) fn cluster_major(dir: &Path) -> Option<String> {
 /// Returns [`ClusterError`] for the first step that fails.
 pub fn prepare(cluster: &Cluster, password: &Redacted) -> Result<(), ClusterError> {
     let dir = cluster.data.postgres();
-    match cluster_major(&dir) {
-        Some(major) if major != cluster.major.to_string() => {
+    match cluster_state(&dir) {
+        ClusterState::Major(major) if major != cluster.major.to_string() => {
             return Err(ClusterError::Version {
                 dir,
                 cluster: major,
                 server: cluster.major,
             });
         }
-        Some(_) => {}
-        None => init(cluster, password)?,
+        ClusterState::Major(_) => {}
+        ClusterState::Absent => init(cluster, password)?,
+        ClusterState::Unreadable(error) => return Err(error),
     }
     let words = [
         cluster.program.display().to_string(),
