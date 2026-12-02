@@ -51,9 +51,7 @@ use phase::{
     WorkspaceId,
 };
 use sha2::{Digest as _, Sha256};
-use starmap::{
-    Bindings, Bound, Mode, Name, OnePasswordRef, Secret, SecretRef, Source, Spec, Unset, Variable,
-};
+use starmap::{Bindings, Bound, Mode, Name, Secret, SecretRef, Source, Spec, Unset};
 use starmap_resolve::{
     Context, Keychain, Lookup, Places, ResolveProblem, Resolver, SecretError, resolve,
 };
@@ -283,7 +281,7 @@ struct Chosen {
     /// The variable.
     variable: Name,
     /// The 1Password reference, as the workspace manifest parsed it.
-    reference: OnePasswordRef,
+    reference: starmap::OnePasswordRef,
     /// The workspace manifest that holds the entry.
     file: PathBuf,
 }
@@ -354,7 +352,8 @@ fn chosen(
                 let ConsumerValue::Secret(reference) = value else {
                     continue;
                 };
-                let Some(Source::Secret { .. }) = spec.variable(variable).map(Variable::source)
+                let Some(Source::Secret { .. }) =
+                    spec.variable(variable).map(starmap::Variable::source)
                 else {
                     // The file is named relative to the checkout that
                     // `provided::spec_of` names it from.
@@ -388,12 +387,9 @@ fn chosen(
 /// `chosen` replaced by its chosen 1Password reference. Every other key of
 /// the bind, such as `cache`, stays.
 ///
-/// starmap 0.4 offers no way to replace a bind's reference on a parsed
-/// [`Spec`], so this writes the spec as TOML, sets each reference in the
-/// text and parses the text again. Each reference is a parsed
-/// [`OnePasswordRef`], so the parse checks only that starmap reads back
-/// the TOML it wrote. Once starmap can set a variable's 1Password
-/// reference on a parsed spec, that call replaces the round trip.
+/// starmap 0.4 cannot set a bind's reference on a parsed [`Spec`], so this
+/// edits the spec's TOML and parses it again; a starmap setter replaces
+/// this round trip once one exists.
 ///
 /// # Errors
 ///
