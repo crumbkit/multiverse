@@ -9,12 +9,21 @@ workspace may need to act on.
 
 - When a process loses a need for a postgres service, `up` now also
   revokes CONNECT and TEMPORARY that its role holds directly on that
-  database, with every grant passed on from it, and ends each open
-  session of a role in a database that the needs no longer pair it with.
-  Before, a role that had granted itself CONNECT while it was a member of
-  the database's owner kept reaching the database, and an open session
-  kept running. `up` takes this access away before it creates or grants
-  anything, so a statement that fails later cannot leave it in place.
+  database, with every grant passed on from it, and ends every open
+  session of that role, in every database, and each open session of a
+  role in a database that the needs no longer pair it with. Before, a
+  role that had granted itself CONNECT while it was a member of the
+  database's owner kept reaching the database, and an open session kept
+  running, even one that had taken the owner's role with `SET ROLE` and
+  could grant the access back. `up` takes this access away in one
+  transaction before it creates or grants anything, so a statement that
+  fails cannot leave part of it in place.
+- Each provisioning run also revokes every CONNECT and TEMPORARY on a
+  database that a role other than its owner granted, and every grant
+  option, so a grant that a process passed on to another role, or to
+  PUBLIC, lasts only until the next run, even while the process keeps its
+  need. A database that `up` creates refuses connections until PUBLIC
+  has lost the CONNECT that PostgreSQL gives it by default.
 - No process or task role can connect to the maintenance database
   `postgres` or to `template1` any more: `up` revokes PUBLIC's CONNECT
   and TEMPORARY on every database of the cluster. Only `mxv-provision`,

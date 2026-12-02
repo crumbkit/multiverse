@@ -9,10 +9,12 @@
 //! sets every login role's password again, so a replaced secret takes
 //! effect at the next `up`. Before it creates anything, it revokes each
 //! membership and direct database grant that the needs no longer name,
-//! sets NOLOGIN on each process's role that needs no postgres service any
-//! more, revokes PUBLIC's access to every database, and ends each session
-//! of a role in a database that the needs do not pair it with. It never
-//! drops a role or a database. The SQL
+//! every grant option, and PUBLIC's access to every database, sets NOLOGIN
+//! on each process's role that needs no postgres service any more, ends
+//! every session of a role that lost any of these and each session of a
+//! role in a database that the needs do not pair it with, and then revokes
+//! the grants again. A database it creates refuses connections until
+//! PUBLIC has lost its CONNECT. It never drops a role or a database. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, and sets psql's errors to terse, which print no
@@ -125,7 +127,10 @@ impl PostgresSpec {
             );
             create(
                 &mut sql,
-                format!("CREATE DATABASE {name} OWNER {}", identifier(&owner)),
+                format!(
+                    "CREATE DATABASE {name} OWNER {} ALLOW_CONNECTIONS false",
+                    identifier(&owner)
+                ),
                 format!(
                     "SELECT FROM pg_database WHERE datname = {}",
                     literal(database)
@@ -141,6 +146,9 @@ impl PostgresSpec {
                 sql,
                 "GRANT CONNECT, TEMPORARY ON DATABASE {name} TO {owner};"
             );
+            // A new database refuses every connection until PUBLIC has
+            // lost the CONNECT that PostgreSQL gives it by default.
+            let _ = writeln!(sql, "ALTER DATABASE {name} ALLOW_CONNECTIONS true;");
         }
         for (role, databases) in &self.logins {
             let name = identifier(role);
@@ -167,25 +175,25 @@ impl PostgresSpec {
 
     /// Appends the SQL that takes away every access that [`Self::logins`]
     /// does not pair, before anything is created or granted, so a statement
-    /// that fails later cannot leave stale access behind. It revokes each
-    /// membership of a group role that the pairs do not name, sets NOLOGIN
-    /// on each login role that they do not name, revokes CONNECT and
-    /// TEMPORARY from every role that holds them directly on a database it
-    /// is not paired with, and from PUBLIC on every database, the
-    /// maintenance database `postgres` and the template `template1`
-    /// included, and then ends each client session whose role is not
-    /// paired with its database. Every role of the cluster other than the
-    /// superuser and PostgreSQL's own is one that provisioning made, and
-    /// none is dropped, so a process that needs the service again gets its
-    /// access back.
+    /// that fails later cannot leave stale access behind.
     ///
-    /// A direct grant is revoked as the database's owner, with CASCADE, so
-    /// every grant passed on from it through a grant option goes too. A
-    /// role that is still a member of the owner's group acts as the owner,
-    /// so PostgreSQL keeps a grant that such a role passed on as itself
-    /// until the role loses the need. A process that keeps a need can
-    /// equally hand its own password on, so this is no wider than its
-    /// access already is.
+    /// In one transaction, so that a statement that fails revokes nothing
+    /// and the next run finds the same roles, it first records in a
+    /// temporary table each login role that loses
+    /// something in this run: a membership of a group role that the pairs
+    /// do not name, its login when the pairs do not name it, or CONNECT or
+    /// TEMPORARY that it holds directly on a database it is not paired
+    /// with. It then revokes each of these and the grants that
+    /// [`Self::revoke_grants`] names, commits, and ends every client session of a
+    /// role it recorded, in every database, and every session of a role in
+    /// a database it is not paired with. PostgreSQL does not check a role
+    /// that a session took with `SET ROLE` again when the membership goes,
+    /// so a kept session of a role that lost a group could otherwise act
+    /// as that group. Last, it revokes the grants again, so nothing that
+    /// such a session granted before it ended survives. Every role of the
+    /// cluster other than the superuser and PostgreSQL's own is one that
+    /// provisioning made, and none is dropped, so a process that needs the
+    /// service again gets its access back.
     fn revoke_stale(&self, sql: &mut String) {
         let pairs = |name: fn(&str) -> String| -> String {
             let pairs: Vec<String> = self
@@ -200,32 +208,94 @@ impl PostgresSpec {
             format!("(VALUES {})", pairs.join(", "))
         };
         let (groups, databases) = (pairs(group), pairs(str::to_owned));
-        let _ = writeln!(
-            sql,
-            "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, {}) = {} AND (m.rolname, g.rolname) NOT IN {groups} \\gexec",
+        sql.push_str("BEGIN;\n");
+        sql.push_str("CREATE TEMPORARY TABLE mxv_lost (rolname name NOT NULL);\n");
+        let memberships = format!(
+            "FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, {}) = {} AND (m.rolname, g.rolname) NOT IN {groups}",
             GROUP_PREFIX.len(),
             literal(GROUP_PREFIX),
         );
         let logins: Vec<String> = self.logins.keys().map(|role| literal(role)).collect();
-        let _ = writeln!(
-            sql,
-            "SELECT format('ALTER ROLE %I NOLOGIN', rolname) FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, {}) <> {} AND rolname NOT IN ({}) \\gexec",
+        let logins = format!(
+            "FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, {}) <> {} AND rolname NOT IN ({})",
             RESERVED_ROLE_PREFIX.len(),
             literal(RESERVED_ROLE_PREFIX),
             logins.join(", ")
         );
+        let direct = direct_grants(&format!("AND (r.rolname, d.datname) NOT IN {databases}"));
         let _ = writeln!(
             sql,
-            "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee JOIN pg_roles g ON g.oid = a.grantor WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND NOT r.rolsuper AND r.oid <> d.datdba AND (r.rolname, d.datname) NOT IN {databases} AND (a.grantor = d.datdba OR g.rolsuper) GROUP BY d.datname, r.rolname \\gexec"
+            "INSERT INTO pg_temp.mxv_lost SELECT m.rolname {memberships};"
+        );
+        let _ = writeln!(sql, "INSERT INTO pg_temp.mxv_lost SELECT rolname {logins};");
+        let _ = writeln!(
+            sql,
+            "INSERT INTO pg_temp.mxv_lost SELECT r.rolname {direct};"
+        );
+        let _ = writeln!(
+            sql,
+            "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) {memberships} \\gexec"
+        );
+        let _ = writeln!(
+            sql,
+            "SELECT format('ALTER ROLE %I NOLOGIN', rolname) {logins} \\gexec"
+        );
+        Self::revoke_grants(sql, &direct);
+        sql.push_str("COMMIT;\n");
+        let _ = writeln!(
+            sql,
+            "SELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM pg_temp.mxv_lost) OR (r.rolname, s.datname) NOT IN {databases}) \\g /dev/null"
+        );
+        Self::revoke_grants(sql, &direct);
+        sql.push_str("DROP TABLE pg_temp.mxv_lost;\n");
+    }
+
+    /// Appends the SQL that revokes every CONNECT and TEMPORARY that a
+    /// role other than a database's owner or a superuser granted, the
+    /// CONNECT and TEMPORARY that `direct` selects, every grant option on
+    /// them, and both from PUBLIC on every database, the maintenance
+    /// database `postgres` and the template `template1` included.
+    /// Provisioning never makes a grant of the first kind or a grant
+    /// option, so this leaves each role only what the owner granted it.
+    ///
+    /// PostgreSQL does not cascade a revocation past a role that is still a
+    /// member of the owner's group, since such a role holds every grant
+    /// option through the owner. So each grant that another role passed
+    /// on is revoked as that role, one privilege at a time, so that the
+    /// role is the grantor PostgreSQL picks, and the deepest of a chain
+    /// first, while each grantor still holds the grant option it used.
+    /// The rest is revoked as the owner, which the superuser acts as, with
+    /// CASCADE.
+    fn revoke_grants(sql: &mut String, direct: &str) {
+        sql.push_str(
+            "WITH RECURSIVE acl AS (SELECT d.datname, a.grantor, a.grantee, a.privilege_type FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor <> d.datdba), passed AS (SELECT datname, grantor, grantee, privilege_type, 1 AS depth FROM acl UNION ALL SELECT c.datname, c.grantor, c.grantee, c.privilege_type, p.depth + 1 FROM passed p JOIN acl c ON c.datname = p.datname AND c.privilege_type = p.privilege_type AND c.grantor = p.grantee) SELECT format('SET ROLE %I; REVOKE %s ON DATABASE %I FROM %s; RESET ROLE', g.rolname, p.privilege_type, p.datname, CASE p.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END) FROM passed p JOIN pg_roles g ON g.oid = p.grantor LEFT JOIN pg_roles r ON r.oid = p.grantee WHERE NOT g.rolsuper GROUP BY p.datname, g.rolname, p.grantee, r.rolname, p.privilege_type ORDER BY max(p.depth) DESC \\gexec\n",
+        );
+        let _ = writeln!(
+            sql,
+            "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) {direct} GROUP BY d.datname, r.rolname \\gexec"
+        );
+        let _ = writeln!(
+            sql,
+            "SELECT format('REVOKE GRANT OPTION FOR CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) {} GROUP BY d.datname, r.rolname \\gexec",
+            direct_grants("AND a.is_grantable")
         );
         sql.push_str(
             "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database \\gexec\n",
         );
-        let _ = writeln!(
-            sql,
-            "SELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname, s.datname) NOT IN {databases} \\g /dev/null"
-        );
     }
+}
+
+/// Returns the `FROM` and `WHERE` clauses that select each CONNECT and
+/// TEMPORARY that a database's owner granted to a role other than itself
+/// or a superuser, narrowed by `and`. A grant that another role made is
+/// left out, since a `REVOKE` as the owner cannot take it away, and
+/// [`PostgresSpec::revoke_grants`] revokes it as that role. A grant that a
+/// superuser made in the owner's place with `GRANTED BY` is left out too,
+/// since no process role can make one.
+fn direct_grants(and: &str) -> String {
+    format!(
+        "FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor = d.datdba AND NOT r.rolsuper AND r.oid <> d.datdba {and}"
+    )
 }
 
 /// Creates the databases and roles of `spec` with `psql`, whose output

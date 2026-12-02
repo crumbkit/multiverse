@@ -1652,13 +1652,17 @@ each database and role that is missing and sets every password through
 connect only to the databases of its services. Before it creates
 anything, each run revokes a membership that the needs no longer name,
 revokes CONNECT and TEMPORARY that a role holds directly on a database
-that the needs do not pair it with, revokes both from PUBLIC on every
-database, the maintenance database `postgres` and `template1` included,
-and ends each open session of a role in a database that the needs do not
-pair it with. A process that needs no postgres service any more loses its
-login until it needs one again. The provisioning runs again only when the
-databases or roles change, so a grant that a process makes between two
-such runs lasts until the next one.
+that the needs do not pair it with, every CONNECT and TEMPORARY that a
+role other than the database's owner granted, every grant option on
+them, and both from PUBLIC on every database, the maintenance database
+`postgres` and `template1` included. It then ends every open session of
+a role that lost a membership, its login or a direct grant, in every
+database, and each open session of a role in a database that the needs
+do not pair it with, and revokes the grants again. A process that needs
+no postgres service any more loses its login until it needs one again.
+The provisioning runs again only when the databases or roles change, so
+a grant that a process makes between two such runs lasts until the next
+one.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
