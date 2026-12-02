@@ -604,7 +604,7 @@ bind = { one-password = "op://acme-staging/old/credential", cache = false }
     .unwrap();
     let chosen = [super::Chosen {
         variable: "CLIENT_SECRET".parse().unwrap(),
-        reference: "op://acme-staging/new/credential".to_owned(),
+        reference: "op://acme-staging/new/credential".parse().unwrap(),
         file: "/work/triage/mxv.toml".into(),
     }];
     let rewritten = super::with_chosen("dispatcher", spec, &chosen).unwrap();
