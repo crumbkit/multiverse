@@ -5,6 +5,21 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Security
+
+- When a process loses a need for a postgres service, `up` now also
+  revokes CONNECT and TEMPORARY that its role holds directly on that
+  database, with every grant passed on from it, and ends each open
+  session of a role in a database that the needs no longer pair it with.
+  Before, a role that had granted itself CONNECT while it was a member of
+  the database's owner kept reaching the database, and an open session
+  kept running. `up` takes this access away before it creates or grants
+  anything, so a statement that fails later cannot leave it in place.
+- No process or task role can connect to the maintenance database
+  `postgres` or to `template1` any more: `up` revokes PUBLIC's CONNECT
+  and TEMPORARY on every database of the cluster. Only `mxv-provision`,
+  as the superuser, connects there.
+
 ## [0.11.0] - 2026-11-30
 
 ### Added

@@ -7,9 +7,12 @@
 //! the password in its environment and the SQL on its standard input, so
 //! no password is on a command line. Each run creates what is missing and
 //! sets every login role's password again, so a replaced secret takes
-//! effect at the next `up`. It revokes each membership that the needs no
-//! longer name and sets NOLOGIN on each process's role that needs no
-//! postgres service any more. It never drops a role or a database. The SQL
+//! effect at the next `up`. Before it creates anything, it revokes each
+//! membership and direct database grant that the needs no longer name,
+//! sets NOLOGIN on each process's role that needs no postgres service any
+//! more, revokes PUBLIC's access to every database, and ends each session
+//! of a role in a database that the needs do not pair it with. It never
+//! drops a role or a database. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, and sets psql's errors to terse, which print no
@@ -38,6 +41,9 @@ mod tests;
 
 /// How long `psql` may wait to connect.
 const CONNECT_SECONDS: &str = "10";
+
+/// How long the provisioning waits for each session it ends to exit.
+const TERMINATE_MILLISECONDS: u32 = 5_000;
 
 /// The databases and login roles of a workspace's postgres services, and
 /// how `mxv-provision` reaches the cluster.
@@ -102,6 +108,7 @@ impl PostgresSpec {
         let mut sql = String::from("SET log_min_error_statement = panic;\n");
         sql.push_str("\\set VERBOSITY terse\n");
         sql.push_str("SET client_min_messages = warning;\n");
+        self.revoke_stale(&mut sql);
         let create = |sql: &mut String, statement: String, exists: String| {
             let _ = writeln!(
                 sql,
@@ -155,33 +162,49 @@ impl PostgresSpec {
                 );
             }
         }
-        self.revoke_stale(&mut sql);
         sql
     }
 
-    /// Appends the SQL that revokes each membership of a group role that
-    /// [`Self::logins`] does not name and sets NOLOGIN on each login role
-    /// that it does not name, so a process that no longer needs a service
-    /// cannot reach its database. Every role of the cluster other than the
+    /// Appends the SQL that takes away every access that [`Self::logins`]
+    /// does not pair, before anything is created or granted, so a statement
+    /// that fails later cannot leave stale access behind. It revokes each
+    /// membership of a group role that the pairs do not name, sets NOLOGIN
+    /// on each login role that they do not name, revokes CONNECT and
+    /// TEMPORARY from every role that holds them directly on a database it
+    /// is not paired with, and from PUBLIC on every database, the
+    /// maintenance database `postgres` and the template `template1`
+    /// included, and then ends each client session whose role is not
+    /// paired with its database. Every role of the cluster other than the
     /// superuser and PostgreSQL's own is one that provisioning made, and
     /// none is dropped, so a process that needs the service again gets its
-    /// login back.
+    /// access back.
+    ///
+    /// A direct grant is revoked as the database's owner, with CASCADE, so
+    /// every grant passed on from it through a grant option goes too. A
+    /// role that is still a member of the owner's group acts as the owner,
+    /// so PostgreSQL keeps a grant that such a role passed on as itself
+    /// until the role loses the need. A process that keeps a need can
+    /// equally hand its own password on, so this is no wider than its
+    /// access already is.
     fn revoke_stale(&self, sql: &mut String) {
-        let pairs: Vec<String> = self
-            .logins
-            .iter()
-            .flat_map(|(role, databases)| {
-                databases.iter().map(move |database| {
-                    format!("({}, {})", literal(role), literal(&group(database)))
+        let pairs = |name: fn(&str) -> String| -> String {
+            let pairs: Vec<String> = self
+                .logins
+                .iter()
+                .flat_map(|(role, databases)| {
+                    databases.iter().map(move |database| {
+                        format!("({}, {})", literal(role), literal(&name(database)))
+                    })
                 })
-            })
-            .collect();
+                .collect();
+            format!("(VALUES {})", pairs.join(", "))
+        };
+        let (groups, databases) = (pairs(group), pairs(str::to_owned));
         let _ = writeln!(
             sql,
-            "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, {}) = {} AND (m.rolname, g.rolname) NOT IN (VALUES {}) \\gexec",
+            "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, {}) = {} AND (m.rolname, g.rolname) NOT IN {groups} \\gexec",
             GROUP_PREFIX.len(),
             literal(GROUP_PREFIX),
-            pairs.join(", ")
         );
         let logins: Vec<String> = self.logins.keys().map(|role| literal(role)).collect();
         let _ = writeln!(
@@ -190,6 +213,17 @@ impl PostgresSpec {
             RESERVED_ROLE_PREFIX.len(),
             literal(RESERVED_ROLE_PREFIX),
             logins.join(", ")
+        );
+        let _ = writeln!(
+            sql,
+            "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee JOIN pg_roles g ON g.oid = a.grantor WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND NOT r.rolsuper AND r.oid <> d.datdba AND (r.rolname, d.datname) NOT IN {databases} AND (a.grantor = d.datdba OR g.rolsuper) GROUP BY d.datname, r.rolname \\gexec"
+        );
+        sql.push_str(
+            "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database \\gexec\n",
+        );
+        let _ = writeln!(
+            sql,
+            "SELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname, s.datname) NOT IN {databases} \\g /dev/null"
         );
     }
 }

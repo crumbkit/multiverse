@@ -412,7 +412,16 @@ fn a_process_that_loses_a_need_can_no_longer_reach_that_database_and_the_others_
     assert!(logs_in_as(&postgres, &port, "web", "db", &web));
     assert!(logs_in_as(&postgres, &port, "web", "audit", &web));
     assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
-    assert!(logs_in_as(&postgres, &port, "worker", "postgres", &worker));
+    // No process role reaches the maintenance database or the template
+    // that `CREATE DATABASE` copies; the superuser does, since `up` ran.
+    assert!(!logs_in_as(&postgres, &port, "worker", "postgres", &worker));
+    assert!(!logs_in_as(
+        &postgres,
+        &port,
+        "worker",
+        "template1",
+        &worker
+    ));
 
     // `web` no longer needs `audit`, and `worker` leaves the manifest.
     fs::write(
@@ -426,6 +435,201 @@ fn a_process_that_loses_a_need_can_no_longer_reach_that_database_and_the_others_
     assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
     assert!(!logs_in_as(&postgres, &port, "worker", "db", &worker));
     assert!(!logs_in_as(&postgres, &port, "worker", "postgres", &worker));
+}
+
+/// Runs `sql` through `psql` from `postgres` as `role` with `password` in
+/// `database` of the server on `port`, stopping at the first error, and
+/// returns what it printed, or its standard error when it fails.
+fn run_as(
+    postgres: &Path,
+    port: &str,
+    role: &str,
+    database: &str,
+    password: &str,
+    sql: &str,
+) -> Result<String, String> {
+    let output = std::process::Command::new(postgres.join("psql"))
+        .args(["-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1", "-c", sql])
+        .env_clear()
+        .env("PATH", PATH)
+        .env("PGHOST", "127.0.0.1")
+        .env("PGPORT", port)
+        .env("PGDATABASE", database)
+        .env("PGUSER", role)
+        .env("PGPASSWORD", password)
+        .env("PGCONNECT_TIMEOUT", "10")
+        .output()
+        .unwrap();
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+#[test]
+fn a_dropped_need_loses_the_direct_grants_made_under_it_and_a_kept_need_keeps_access() {
+    let Some(postgres) = postgres_directory("a_dropped_need_loses_the_direct_grants") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-direct";
+    setup.workspace(
+        name,
+        &format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", &["db", "audit"]),
+            saving_process("worker", &["db"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    // In each database, `web` takes the owner's role, grants itself
+    // CONNECT directly and makes a table it may read. In `audit` it also
+    // takes a grant option and passes CONNECT on to `worker` as itself.
+    let grants = |database: &str, extra: &str| {
+        format!(
+            "GRANT CONNECT ON DATABASE {database} TO web WITH GRANT OPTION; CREATE TABLE kept (x int); GRANT SELECT ON kept TO web;{extra}"
+        )
+    };
+    run_as(&postgres, &port, "web", "db", &web, &grants("db", "")).unwrap();
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "audit",
+        &web,
+        &grants(
+            "audit",
+            " SET ROLE web; GRANT CONNECT ON DATABASE audit TO worker;",
+        ),
+    )
+    .unwrap();
+    assert!(logs_in_as(&postgres, &port, "worker", "audit", &worker));
+
+    // `web` no longer needs `audit`: its direct grant there goes, and with
+    // it the grant it passed on to `worker`. Its direct grant in `db`,
+    // which it still needs, stays.
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", &["db"]),
+            saving_process("worker", &["db"])
+        ),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(!logs_in_as(&postgres, &port, "worker", "audit", &worker));
+    assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
+    let read = "SET ROLE web; SELECT count(*) FROM kept";
+    assert_eq!(
+        run_as(&postgres, &port, "web", "db", &web, read).as_deref(),
+        Ok("0")
+    );
+    let direct = "SELECT count(*) > 0 FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = 'db' AND a.grantee = 'web'::regrole";
+    assert_eq!(
+        run_as(&postgres, &port, "web", "db", &web, direct).as_deref(),
+        Ok("t")
+    );
+}
+
+/// A `psql` session that stays open across other commands, and writes each
+/// query's result to a file so that the test can wait for it.
+struct Session {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the test keeps psql's session open across `up` and writes to it while it runs, which the snapshot harness cannot do"
+    )]
+    child: std::process::Child,
+    dir: TempDir,
+}
+
+impl Session {
+    /// Opens a session as `role` with `password` in `database` of the
+    /// server on `port`, and waits until it has run a query.
+    fn open(postgres: &Path, port: &str, role: &str, database: &str, password: &str) -> Self {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let child = std::process::Command::new(postgres.join("psql"))
+            .args(["-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1"])
+            .env_clear()
+            .env("PATH", PATH)
+            .env("PGHOST", "127.0.0.1")
+            .env("PGPORT", port)
+            .env("PGDATABASE", database)
+            .env("PGUSER", role)
+            .env("PGPASSWORD", password)
+            .env("PGCONNECT_TIMEOUT", "10")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut session = Self { child, dir };
+        let ready = session.dir.path().join("ready");
+        session.send(&format!("SELECT 1 \\g {}\n", ready.display()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while fs::read_to_string(&ready).map_or(true, |text| text.trim() != "1") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the session did not start"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        session
+    }
+
+    fn send(&mut self, line: &str) {
+        let input = self.child.stdin.as_mut().unwrap();
+        input.write_all(line.as_bytes()).unwrap();
+        input.flush().unwrap();
+    }
+
+    /// Runs one more query, ends the input and reports whether `psql`
+    /// exited 0.
+    fn query_and_close(mut self) -> (bool, String) {
+        self.send("SELECT 1;\n");
+        drop(self.child.stdin.take());
+        let output = self.child.wait_with_output().unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+}
+
+#[test]
+fn an_open_session_of_a_role_that_lost_access_ends_at_up_and_a_paired_session_keeps_running() {
+    let Some(postgres) = postgres_directory("an_open_session_of_a_role_that_lost_access") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-sessions";
+    setup.workspace(
+        name,
+        &format!("{TWO_SERVICES}{}", saving_process("web", &["db", "audit"])),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let lost = Session::open(&postgres, &port, "web", "audit", &web);
+    let kept = Session::open(&postgres, &port, "web", "db", &web);
+
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        format!("{TWO_SERVICES}{}", saving_process("web", &["db"])),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (ran, stderr) = lost.query_and_close();
+    assert!(!ran, "the session in audit kept running: {stderr}");
+    let (ran, stderr) = kept.query_and_close();
+    assert!(ran, "the session in db ended: {stderr}");
 }
 
 /// Runs the single-user `postgres` of `postgres` on the cluster in `dir`

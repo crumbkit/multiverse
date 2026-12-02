@@ -133,11 +133,54 @@ fn the_sql_revokes_each_membership_and_login_that_the_needs_no_longer_name() {
             "{line} is not in\n{sql}"
         );
     }
-    // The revocations come after every grant, so a membership that the
-    // needs name is never revoked and granted again.
-    let last_grant = sql.rfind("GRANT \"").unwrap();
-    assert!(sql.find(revoke).unwrap() > last_grant, "{sql}");
+    // The revocations come before the first create, so a statement that
+    // fails later cannot leave stale access behind.
+    let first_create = sql.find("CREATE ").unwrap();
+    assert!(sql.find(revoke).unwrap() < first_create, "{sql}");
+    assert!(sql.find(nologin).unwrap() < first_create, "{sql}");
     assert!(!sql.contains("DROP"), "{sql}");
+}
+
+#[test]
+fn the_sql_revokes_each_direct_database_grant_that_the_needs_do_not_pair_before_it_creates_anything()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let pairs = "(VALUES ('mxv-task', 'audit'), ('mxv-task', 'db'), ('web', 'audit'), ('web', 'db'), ('worker', 'db'))";
+    let by_owner = format!(
+        "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee JOIN pg_roles g ON g.oid = a.grantor WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND NOT r.rolsuper AND r.oid <> d.datdba AND (r.rolname, d.datname) NOT IN {pairs} AND (a.grantor = d.datdba OR g.rolsuper) GROUP BY d.datname, r.rolname \\gexec"
+    );
+    let public = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database \\gexec";
+    let first_create = sql.find("CREATE ").unwrap();
+    for line in [by_owner.as_str(), public] {
+        let at = sql
+            .find(line)
+            .unwrap_or_else(|| panic!("{line} is not in\n{sql}"));
+        assert!(at < first_create, "{line} comes after a create in\n{sql}");
+    }
+}
+
+#[test]
+fn the_sql_ends_each_session_whose_role_the_needs_do_not_pair_with_its_database_after_the_revocations()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let terminate = "SELECT pg_terminate_backend(s.pid, 5000) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname, s.datname) NOT IN (VALUES ('mxv-task', 'audit'), ('mxv-task', 'db'), ('web', 'audit'), ('web', 'db'), ('worker', 'db')) \\g /dev/null";
+    let at = sql
+        .find(terminate)
+        .unwrap_or_else(|| panic!("{terminate} is not in\n{sql}"));
+    for revocation in [
+        "REVOKE %I FROM %I",
+        "NOLOGIN",
+        "CASCADE', d.datname",
+        "FROM PUBLIC', datname",
+    ] {
+        assert!(
+            sql.find(revocation).unwrap() < at,
+            "{revocation} comes after the termination in\n{sql}"
+        );
+    }
+    assert!(at < sql.find("CREATE ").unwrap(), "{sql}");
 }
 
 /// Writes a fake `psql` in `dir` that saves its arguments, some of its
