@@ -29,7 +29,7 @@ use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostSe
 use crate::manifest::Manifest;
 use crate::redacted::Redacted;
 use crate::service::native::postgres::{
-    self, ClusterError, PASSWORD_VARIABLE, POSTGRES_APP, READY_LINE, SUPERUSER,
+    self, ClusterError, ClusterState, PASSWORD_VARIABLE, POSTGRES_APP, READY_LINE, SUPERUSER,
 };
 use crate::service::native::{redis, smtp};
 use crate::service::{Backend, HOST, REDIS_APP, SMTP_APP, ServiceKind};
@@ -165,25 +165,32 @@ fn binary(
 /// # Errors
 ///
 /// Returns [`Unrunnable`] when the server was refused, the cluster was made
-/// by another major version, or the workspace holds no port for the app.
+/// by another major version or its version cannot be read, or the
+/// workspace holds no port for the app.
 pub(super) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     let (program, version) = binary(&inputs.native.postgres, HostServer::Postgres, POSTGRES_APP)?;
     let major = major(&version);
     let data = inputs.native.data.as_ref();
-    if let Some(data) = data
-        && let Some(cluster) = postgres::cluster_major(&data.postgres())
-        && cluster != major.to_string()
-    {
-        let refusal = ClusterError::Version {
-            dir: data.postgres(),
-            cluster,
-            server: major,
+    if let Some(data) = data {
+        let refusal = match postgres::cluster_state(&data.postgres()) {
+            ClusterState::Major(cluster) if cluster != major.to_string() => Some((
+                UnrunnableKind::ClusterVersion,
+                ClusterError::Version {
+                    dir: data.postgres(),
+                    cluster,
+                    server: major,
+                },
+            )),
+            ClusterState::Unreadable(error) => Some((UnrunnableKind::ClusterUnreadable, error)),
+            ClusterState::Major(_) | ClusterState::Absent => None,
         };
-        return Err(Unrunnable {
-            kind: UnrunnableKind::ClusterVersion,
-            unit: Some(POSTGRES_APP.to_owned()),
-            message: refusal.to_string(),
-        });
+        if let Some((kind, refusal)) = refusal {
+            return Err(Unrunnable {
+                kind,
+                unit: Some(POSTGRES_APP.to_owned()),
+                message: refusal.to_string(),
+            });
+        }
     }
     let ledger = ServiceKind::Postgres.port();
     let port = inputs.ports.get(ledger).copied().unwrap_or_default();

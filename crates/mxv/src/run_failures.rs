@@ -14,8 +14,10 @@ use multiverse::{
 
 use crate::failures::{remove_volumes_line, shown};
 use binds::{refused_bind, unit_port};
+use secrets::{fmt_secret, secret_fields, secret_recovery};
 
 mod binds;
+mod secrets;
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +43,10 @@ pub const SERVICE_BINARY_MISSING: Code = Code::from_spelling("mxv::service::bina
 pub const SERVICE_BINARY_TOO_OLD: Code = Code::from_spelling("mxv::service::binary_too_old");
 /// The code of a plan whose PostgreSQL cluster another major version made.
 pub const POSTGRES_CLUSTER_VERSION: Code = Code::from_spelling("mxv::postgres::cluster_version");
+/// The code of a plan whose PostgreSQL cluster has a `PG_VERSION` that
+/// cannot be read, or holds files and no `PG_VERSION`.
+pub const POSTGRES_CLUSTER_UNREADABLE: Code =
+    Code::from_spelling("mxv::postgres::cluster_unreadable");
 /// The code of a removal that the workspace's docker volumes stop.
 pub const WORKSPACE_VOLUMES: Code = Code::from_spelling("mxv::workspace::volumes");
 /// The code of a checkout without an `mxv.toml`.
@@ -121,6 +127,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     SERVICE_BINARY_MISSING,
     SERVICE_BINARY_TOO_OLD,
     POSTGRES_CLUSTER_VERSION,
+    POSTGRES_CLUSTER_UNREADABLE,
     MANIFEST_NOT_FOUND,
     MANIFEST_UNKNOWN_KEY,
     MANIFEST_NEWER,
@@ -826,6 +833,7 @@ fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
         } => SERVICE_BINARY_MISSING,
         UnrunnableKind::HostBinary { .. } => SERVICE_BINARY_TOO_OLD,
         UnrunnableKind::ClusterVersion => POSTGRES_CLUSTER_VERSION,
+        UnrunnableKind::ClusterUnreadable => POSTGRES_CLUSTER_UNREADABLE,
         // The library marks the kind non-exhaustive, so a kind that a
         // later version adds reads as unrunnable until mxv gives it a code
         // of its own.
@@ -928,6 +936,7 @@ fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
         | UnrunnableKind::StarmapInvalid { .. }
         | UnrunnableKind::HostBinary { .. }
         | UnrunnableKind::ClusterVersion
+        | UnrunnableKind::ClusterUnreadable
         | UnrunnableKind::Plan => Vec::new(),
         _ => Vec::new(),
     }
@@ -1080,6 +1089,9 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
         )),
         UnrunnableKind::ClusterVersion => Recovery::hint(format!(
             "put the PostgreSQL that made the cluster on PATH and run `mxv up -w {workspace}` again, run `mxv remove {workspace}`, which deletes the workspace with its cluster, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
+        )),
+        UnrunnableKind::ClusterUnreadable => Recovery::hint(format!(
+            "make the cluster's PG_VERSION that the message names readable by this user and run `mxv up -w {workspace}` again, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
         )),
         UnrunnableKind::Plan => Recovery::hint("fix what the message names in the manifest"),
         _ => Recovery::hint("fix what the message names in the manifest"),
@@ -1386,130 +1398,6 @@ fn fmt_not_granted(
             paths.join(", "),
             asks.join("; ")
         )
-    }
-}
-
-/// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
-/// workspace `workspace`. Only a person at a terminal can grant a
-/// reference, because `up` asks there. A store that could not give the
-/// value, when a `[secrets.*]` table is named after the variable, is signed
-/// in to the way the person normally does, or as the repository's owner
-/// says. The recovery names the table and never sends the reader to its
-/// `sign_in`, which a repository can write as a command that prints a
-/// secret and no person approved. A secret without a bind is saved in the login
-/// Keychain with the `security` command that names its service and
-/// account, which asks for the value.
-fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
-    let up = Call::new(&["up"])
-        .value("workspace", workspace)
-        .value("processes", &failure.unit);
-    match (&failure.problem, &failure.sign_in_table) {
-        (SecretProblem::NotGranted, _) => Recovery::Terminal(up),
-        (SecretProblem::SetInManifest, _) => Recovery::after(
-            format!(
-                "remove {} from the env of the process {} in mxv.toml, so mxv reads it from {}",
-                failure.variable,
-                failure.unit,
-                failure.source.store()
-            ),
-            Then::Run(up),
-        ),
-        (_, Some(table)) => Recovery::after(
-            format!(
-                "sign in to {}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how",
-                failure.source.store()
-            ),
-            Then::Run(up),
-        ),
-        (_, None) if failure.keychain.is_some() => {
-            let save = failure
-                .keychain
-                .as_ref()
-                .map(multiverse::KeychainItem::save_command)
-                .unwrap_or_default();
-            Recovery::after(
-                format!(
-                    "save the value of {} in the login Keychain with `{save}`, which asks for it, and allow mxv to read it if the Keychain asks",
-                    failure.variable
-                ),
-                Then::Run(up),
-            )
-        }
-        (_, None) => Recovery::after(
-            format!(
-                "make {} give the value of {}",
-                failure.source.store(),
-                failure.variable
-            ),
-            Then::Run(up),
-        ),
-    }
-}
-
-/// Returns the fields of [`RunFailure::Secret`]: the workspace, the unit,
-/// the variable, its store and reference, the file that declares it, and
-/// the name of the `[secrets.*]` table whose `sign_in` signs in to the
-/// store when there is one, and the Keychain service and account of a
-/// secret without a bind. None holds a value or a `sign_in`.
-fn secret_fields<'a>(workspace: &'a str, failure: &'a SecretFailure) -> Vec<Field<'a>> {
-    let mut fields = vec![
-        Field::new("workspace", workspace),
-        Field::new("unit", &failure.unit),
-        Field::new("variable", &failure.variable),
-        Field::new("store", failure.source.store()),
-    ];
-    if let Some(reference) = failure.source.reference() {
-        fields.push(Field::new("reference", reference));
-    }
-    fields.push(Field::new("file", shown(&failure.file)));
-    if let Some(table) = &failure.sign_in_table {
-        fields.push(Field::new("sign_in_table", table));
-    }
-    if let Some(item) = &failure.keychain {
-        fields.push(Field::new("keychain_service", &item.service));
-        fields.push(Field::new("keychain_account", &item.account));
-    }
-    fields
-}
-
-/// Writes the message of [`RunFailure::Secret`].
-fn fmt_secret(formatter: &mut fmt::Formatter<'_>, failure: &SecretFailure) -> fmt::Result {
-    let SecretFailure {
-        unit,
-        variable,
-        source,
-        file,
-        problem,
-        ..
-    } = failure;
-    let from = match (source.reference(), &failure.keychain) {
-        (Some(reference), _) => format!("{reference} in {}", source.store()),
-        (None, Some(item)) => format!(
-            "the login Keychain item of service {} and account {}",
-            item.service, item.account
-        ),
-        (None, None) => format!("the Keychain item of {variable}"),
-    };
-    match problem {
-        SecretProblem::NotGranted => write!(
-            formatter,
-            "no person granted the unit {unit} the secret {variable} from {from}, which {} names, so mxv did not start {unit}",
-            shown(file)
-        ),
-        SecretProblem::Unavailable { reason } => write!(
-            formatter,
-            "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {reason}, so mxv did not start {unit}",
-            shown(file)
-        ),
-        SecretProblem::SetInManifest => write!(
-            formatter,
-            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret, so mxv did not start {unit}; remove {variable} from the env so mxv reads it from {from}",
-            shown(file)
-        ),
-        _ => write!(
-            formatter,
-            "mxv could not read the secret {variable} of the unit {unit} from {from}, so mxv did not start {unit}"
-        ),
     }
 }
 
