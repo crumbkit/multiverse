@@ -51,7 +51,9 @@ use phase::{
     WorkspaceId,
 };
 use sha2::{Digest as _, Sha256};
-use starmap::{Bindings, Bound, Mode, Name, Secret, SecretRef, Source, Spec, Unset};
+use starmap::{
+    Bindings, Bound, Mode, Name, OnePasswordRef, Secret, SecretRef, Source, Spec, Unset, Variable,
+};
 use starmap_resolve::{
     Context, Keychain, Lookup, Places, ResolveProblem, Resolver, SecretError, resolve,
 };
@@ -280,8 +282,8 @@ struct Declared {
 struct Chosen {
     /// The variable.
     variable: Name,
-    /// The 1Password reference.
-    reference: String,
+    /// The 1Password reference, as the workspace manifest parsed it.
+    reference: OnePasswordRef,
     /// The workspace manifest that holds the entry.
     file: PathBuf,
 }
@@ -352,11 +354,7 @@ fn chosen(
                 let ConsumerValue::Secret(reference) = value else {
                     continue;
                 };
-                let declared = spec
-                    .variables()
-                    .find(|(declared, _)| declared.as_str() == variable);
-                let Some((declared, Source::Secret { .. })) =
-                    declared.map(|(declared, entry)| (declared, entry.source()))
+                let Some(Source::Secret { .. }) = spec.variable(variable).map(Variable::source)
                 else {
                     // The file is named relative to the checkout that
                     // `provided::spec_of` names it from.
@@ -371,12 +369,12 @@ fn chosen(
                             deployed.file.display(),
                             consumer_shown(consumer),
                             provided::file_shown(file, &root).1,
-                            variable_q = quoted(variable),
+                            variable_q = quoted(variable.as_str()),
                         ),
                     });
                 };
                 chosen.push(Chosen {
-                    variable: declared.clone(),
+                    variable: variable.clone(),
                     reference: reference.clone(),
                     file: deployed.file.clone(),
                 });
@@ -390,11 +388,17 @@ fn chosen(
 /// `chosen` replaced by its chosen 1Password reference. Every other key of
 /// the bind, such as `cache`, stays.
 ///
+/// starmap 0.4 offers no way to replace a bind's reference on a parsed
+/// [`Spec`], so this writes the spec as TOML, sets each reference in the
+/// text and parses the text again. Each reference is a parsed
+/// [`OnePasswordRef`], so the parse checks only that starmap reads back
+/// the TOML it wrote. Once starmap can set a variable's 1Password
+/// reference on a parsed spec, that call replaces the round trip.
+///
 /// # Errors
 ///
 /// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] when the spec with
-/// the references does not parse, which a reference that the manifest
-/// accepted never causes.
+/// the references does not parse.
 fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunnable> {
     if chosen.is_empty() {
         return Ok(spec);
@@ -430,7 +434,7 @@ fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunn
             })?;
         bind.insert(
             "one-password".to_owned(),
-            toml::Value::String(chosen.reference.clone()),
+            toml::Value::String(chosen.reference.as_str().to_owned()),
         );
     }
     let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
