@@ -15,13 +15,25 @@ id = "lanes"
 requirement = """
 - Lane: `lane` in .github/workflows/ci.yml, on each pull request and each push to main. It calls the standards' shared lane, .github/workflows/rust-lane.yml, with `library: true`, so its check is `lane / lane`. The shared lane runs every step of the pull-request lane in the standards' order (format, workflows, secrets, deny, shear, clippy, tests, doctests, rustdoc, features). Its budget is fifteen minutes, the job's timeout.
 - Lane: `multiverse` in .github/workflows/ci.yml, on each pull request and each push to main. It runs the steps that the shared lane does not: `msrv` (LIB-4), the tests again with the container test image present, so the container tests of phase and mxv run, and `tests without the sandbox`. Its budget is fifteen minutes, the job's timeout.
-- No check is required to merge a pull request until the owner adds a ruleset on `main`. A ruleset would require `lane / lane` and `multiverse`.
+- Lane: `file-size` in .github/workflows/ci.yml, on each pull request. It runs the tests of scripts/file-size-ratchet and then the script against the base branch, as the `file-size-ratchet` decision says. Its budget is five minutes, the job's timeout.
+- No check is required to merge a pull request until the owner adds a ruleset on `main`. A ruleset would require `lane / lane`, `multiverse` and `file-size`.
 - Lane: `advisories` in .github/workflows/ci.yml, daily at 06:43 UTC and on demand (BASE-29). Nothing waits for it.
 - Lane: `macos` in .github/workflows/ci.yml, daily at 06:43 UTC and on demand. It runs clippy, tests and doctests on macOS, which builds the macOS-only code. Nothing waits for it.
 - Lane: release in .github/workflows/release.yml, on each push of a `v*` tag. It runs `advisories` (BASE-29), builds `mxv` with `cargo auditable` (BASE-30) for aarch64-apple-darwin, aarch64-unknown-linux-gnu and x86_64-unknown-linux-gnu, and attaches the archives and SHA256SUMS to the tag's GitHub release, which waits for both. A pull request that changes the file builds the archives and releases nothing.
 """
 purpose = "The pull-request lane stays within fifteen minutes on a small workspace and grows with the code. A daily advisory run catches an advisory published against a dependency already on main. A daily macOS run checks the macOS-only code without making pull requests wait for a macOS runner."
 realizations = [".github/workflows/ci.yml"]
+
+[[decision]]
+id = "file-size-ratchet"
+requirement = """
+- BASE-21 limits a production `.rs` file to 1,000 lines. Files that were already over the limit when this decision was made stay as they are until a change splits them; 27 production files were over it at commit 9b92290. This ratchet is the map's exception for those files.
+- A pull request may not take a production `.rs` file under crates/ from 1,000 lines or fewer, or from not existing, to more than 1,000 lines. It may not make a file that is already over 1,000 lines longer. A file over the limit may keep its length or shrink.
+- scripts/file-size-ratchet compares each such file at the pull request's head with the same file at the merge base of the head and the base branch, following a rename back to its old path, and exits 1 naming each file with both line counts. It leaves out test-only files as BASE-21 does: tests.rs, *_tests.rs, and files under a tests/, benches/ or fixtures/ directory. Run it locally with `scripts/file-size-ratchet origin/main`.
+- The `file-size` job of .github/workflows/ci.yml runs scripts/file-size-ratchet-test and then the script on each pull request.
+"""
+purpose = "Nothing checked the limit before a merge, so the count of files over it rose from 18 on 18 November to 27 on 2 December, and files already over it kept growing, such as crates/multiverse/src/manifest.rs from 2,941 to 3,526 lines. The owner chose a ratchet over a list of exceptions: a ratchet stops the count rising without requiring 27 splits at once, where a list would make today's files permanent permissions that could still grow."
+realizations = ["scripts/file-size-ratchet", "scripts/file-size-ratchet-test", ".github/workflows/ci.yml"]
 
 [[decision]]
 id = "release-profile"

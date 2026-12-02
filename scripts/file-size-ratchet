@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Checks the file-size ratchet of BASE-21 (rust-standards.toml, decision
+# `file-size-ratchet`). Usage: scripts/file-size-ratchet <base-ref>
+#
+# The script compares each production Rust file under crates/ at HEAD with
+# the same file at the merge base of HEAD and <base-ref>, and follows a
+# rename back to its old path. It fails when a file goes from 1,000 lines or
+# fewer, or from not existing, to more than 1,000 lines, or when a file
+# already over 1,000 lines gets longer. A file over the limit that keeps its
+# length or shrinks passes. Test-only files are left out as BASE-21 leaves
+# them out: tests.rs, *_tests.rs, and files under a tests/, benches/ or
+# fixtures/ directory.
+#
+# Exit status: 0 when every file passes, 1 when a file breaks the ratchet,
+# 2 when the base ref or the merge base cannot be found.
+set -euo pipefail
+
+limit=1000
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: scripts/file-size-ratchet <base-ref>, such as origin/main" >&2
+  exit 2
+fi
+base_ref="$1"
+
+if ! git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null; then
+  echo "file-size-ratchet: the base ref '$base_ref' names no commit; fetch it first, such as with 'git fetch origin main'" >&2
+  exit 2
+fi
+
+if ! merge_base="$(git merge-base HEAD "$base_ref")"; then
+  if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+    echo "file-size-ratchet: this checkout is shallow, so HEAD and '$base_ref' share no fetched commit; fetch full history with 'git fetch --unshallow', or in GitHub Actions check out with 'fetch-depth: 0'" >&2
+  else
+    echo "file-size-ratchet: HEAD and '$base_ref' share no commit, so there is no merge base to compare with" >&2
+  fi
+  exit 2
+fi
+
+# is_production <path> succeeds for a Rust file that BASE-21 counts.
+is_production() {
+  local path="$1" name
+  name="${path##*/}"
+  case "$path" in
+    *.rs) ;;
+    *) return 1 ;;
+  esac
+  case "$name" in
+    tests.rs | *_tests.rs) return 1 ;;
+  esac
+  case "/$path" in
+    */tests/* | */benches/* | */fixtures/*) return 1 ;;
+  esac
+  return 0
+}
+
+# line_count <commit> <path> prints the number of lines of <path> at
+# <commit>, counting a last line without a newline, as BASE-21 counts lines.
+line_count() {
+  git cat-file blob "$1:$2" | awk 'END { print NR }'
+}
+
+breaks=()
+
+# check <base-path or empty> <head-path> compares one file.
+check() {
+  local old_path="$1" new_path="$2" before=0 after
+  is_production "$new_path" || return 0
+  after="$(line_count HEAD "$new_path")"
+  [ "$after" -gt "$limit" ] || return 0
+  if [ -n "$old_path" ]; then
+    before="$(line_count "$merge_base" "$old_path")"
+  fi
+  if [ "$before" -le "$limit" ]; then
+    breaks+=("$new_path: $before -> $after lines, which crosses the limit of $limit; split the file so each part has at most $limit lines")
+  elif [ "$after" -gt "$before" ]; then
+    breaks+=("$new_path: $before -> $after lines, which grows a file already over the limit of $limit; bring it back to $before lines or fewer, or split it")
+  fi
+}
+
+# git diff -z prints a status, then one path, or two paths for a rename,
+# each ended by a NUL.
+while IFS= read -r -d '' status; do
+  case "$status" in
+    R*)
+      IFS= read -r -d '' old_path
+      IFS= read -r -d '' new_path
+      check "$old_path" "$new_path"
+      ;;
+    A*)
+      IFS= read -r -d '' new_path
+      check "" "$new_path"
+      ;;
+    *)
+      IFS= read -r -d '' new_path
+      check "$new_path" "$new_path"
+      ;;
+  esac
+done < <(git diff -z --name-status --find-renames --diff-filter=AMRT "$merge_base" HEAD -- crates)
+
+if [ "${#breaks[@]}" -eq 0 ]; then
+  echo "file-size-ratchet: no production Rust file under crates/ crossed $limit lines or grew while over it"
+  exit 0
+fi
+
+echo "file-size-ratchet: ${#breaks[@]} production Rust file(s) break the $limit-line limit of BASE-21, compared with $(git rev-parse --short "$merge_base"):"
+for line in "${breaks[@]}"; do
+  echo "  $line"
+done
+exit 1
