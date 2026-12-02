@@ -149,3 +149,19 @@ fn the_recovery_of_a_cluster_of_another_major_names_remove_and_the_directory_to_
     assert!(hint.contains("mxv down -w drive"), "{hint}");
     assert!(hint.contains("delete the cluster's directory"), "{hint}");
 }
+
+#[test]
+fn the_recovery_of_an_unreadable_cluster_names_pg_version_and_the_directory_to_delete() {
+    let Recovery::Hint(hint) =
+        super::unrunnable_recovery(&multiverse::UnrunnableKind::ClusterUnreadable, "drive")
+    else {
+        panic!("not a hint");
+    };
+    assert!(hint.contains("PG_VERSION"), "{hint}");
+    assert!(hint.contains("mxv down -w drive"), "{hint}");
+    assert!(hint.contains("delete the cluster's directory"), "{hint}");
+    assert_eq!(
+        super::unrunnable_code(&multiverse::UnrunnableKind::ClusterUnreadable),
+        crate::POSTGRES_CLUSTER_UNREADABLE
+    );
+}
