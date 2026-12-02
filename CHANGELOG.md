@@ -17,12 +17,17 @@ workspace may need to act on.
   running, even one that had taken the owner's role with `SET ROLE` and
   could grant the access back. `up` takes this access away in one
   transaction before it creates or grants anything, so a statement that
-  fails cannot leave part of it in place.
+  fails cannot leave part of it in place, and it first ends each session
+  that holds an uncommitted change to a database or a role, which the
+  revocation would wait for. The provisioning session fails a statement
+  after 30 seconds, a lock wait after 5 seconds and temporary files over
+  64 MB.
 - Each provisioning run also revokes every CONNECT and TEMPORARY on a
   database that a role other than its owner granted, and every grant
   option, so a grant that a process passed on to another role, or to
   PUBLIC, lasts only until the next run, even while the process keeps its
-  need. A database that `up` creates refuses connections until PUBLIC
+  need. A cycle of such grants, or a grant whose grantor has since lost
+  its own grant option, is revoked too and no longer stops the run. A database that `up` creates refuses connections until PUBLIC
   has lost the CONNECT that PostgreSQL gives it by default.
 - No process or task role can connect to the maintenance database
   `postgres` or to `template1` any more: `up` revokes PUBLIC's CONNECT

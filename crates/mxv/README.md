@@ -1655,10 +1655,12 @@ revokes CONNECT and TEMPORARY that a role holds directly on a database
 that the needs do not pair it with, every CONNECT and TEMPORARY that a
 role other than the database's owner granted, every grant option on
 them, and both from PUBLIC on every database, the maintenance database
-`postgres` and `template1` included. It then ends every open session of
-a role that lost a membership, its login or a direct grant, in every
-database, and each open session of a role in a database that the needs
-do not pair it with, and revokes the grants again. A process that needs
+`postgres` and `template1` included. It ends every open session of a
+role that lost a membership, its login or a direct grant, in every
+database, each open session of a role in a database that the needs do
+not pair it with, and each session that holds an uncommitted change to
+a database or a role, before it revokes and again after, and revokes
+the grants again after the first round of sessions ended. A process that needs
 no postgres service any more loses its login until it needs one again.
 The provisioning runs again only when the databases or roles change, so
 a grant that a process makes between two such runs lasts until the next

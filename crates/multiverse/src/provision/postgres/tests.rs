@@ -172,45 +172,80 @@ fn the_sql_revokes_each_membership_and_login_that_the_needs_no_longer_name() {
     assert!(sql.find(nologin).unwrap() < first_create(&sql), "{sql}");
 }
 
-#[test]
-fn the_sql_records_each_login_role_that_loses_a_membership_its_login_or_a_direct_grant_and_revokes_them_in_one_transaction()
- {
-    let secret = ServiceSecret::from_bytes([5; 32]);
-    let sql = spec(Path::new("/bin/psql")).sql(&secret);
-    let lines = [
-        "BEGIN;".to_owned(),
-        "CREATE TEMPORARY TABLE mxv_lost (rolname name NOT NULL);".to_owned(),
-        "INSERT INTO pg_temp.mxv_lost SELECT m.rolname FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db'));".to_owned(),
-        "INSERT INTO pg_temp.mxv_lost SELECT rolname FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker');".to_owned(),
-        format!(
-            "INSERT INTO pg_temp.mxv_lost SELECT r.rolname {BY_OWNER} AND (r.rolname, d.datname) NOT IN {PAIRS};"
-        ),
-    ];
-    let first_revoke = sql.find("SELECT format('REVOKE").unwrap();
-    let mut last = 0;
-    for line in &lines {
-        let at = sql
-            .find(line.as_str())
-            .unwrap_or_else(|| panic!("{line} is not in\n{sql}"));
-        assert!(
-            at >= last && at < first_revoke,
-            "{line} is out of order in\n{sql}"
-        );
-        last = at;
-    }
-    // The transaction commits every revocation together before any session
-    // ends, so a statement that fails leaves the roles to record again.
-    let commit = sql.find("COMMIT;").unwrap();
-    let terminate = sql.find("pg_terminate_backend").unwrap();
-    assert!(
-        sql.find("ALTER ROLE %I NOLOGIN").unwrap() < commit && commit < terminate,
-        "{sql}"
-    );
-    assert!(sql.contains("DROP TABLE pg_temp.mxv_lost;"), "{sql}");
+/// The statement that ends the sessions of [`spec`]'s lost and unpaired
+/// roles and of every session that holds a write to a role or database
+/// catalog.
+fn terminate() -> String {
+    format!(
+        "SELECT pg_terminate_backend(s.pid, 5000) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM public.mxv_lost_roles) OR (r.rolname, s.datname) NOT IN {PAIRS} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members))) \\g /dev/null"
+    )
+}
+
+/// The statement that revokes each grant a role passed on, as that role.
+const PASSED_ON: &str = "SELECT format('GRANT %1$s ON DATABASE %2$I TO %3$I WITH GRANT OPTION; SET ROLE %3$I; REVOKE %1$s ON DATABASE %2$I FROM %4$s CASCADE; RESET ROLE%5$s', a.privilege_type, d.datname, g.rolname, CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END, CASE WHEN EXISTS (SELECT FROM aclexplode(d.datacl) o WHERE o.grantee = a.grantor AND o.grantor = d.datdba AND o.privilege_type = a.privilege_type) THEN '' ELSE format('; REVOKE %s ON DATABASE %I FROM %I CASCADE', a.privilege_type, d.datname, g.rolname) END) FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles g ON g.oid = a.grantor LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor <> d.datdba AND NOT g.rolsuper \\gexec";
+
+/// Returns where each of `lines` is in `sql`, in order.
+fn positions(sql: &str, lines: &[&str]) -> Vec<usize> {
+    lines
+        .iter()
+        .map(|line| {
+            sql.find(line)
+                .unwrap_or_else(|| panic!("{line} is not in\n{sql}"))
+        })
+        .collect()
 }
 
 #[test]
-fn the_sql_revokes_each_passed_on_and_direct_grant_every_grant_option_and_public_before_and_after_the_terminations()
+fn the_sql_limits_how_long_a_statement_runs_or_waits_and_how_much_it_spills_before_it_revokes_anything()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let at = positions(
+        &sql,
+        &[
+            "SET statement_timeout = '30s';",
+            "SET lock_timeout = '5s';",
+            "SET temp_file_limit = '64MB';",
+        ],
+    );
+    let begin = sql.find("BEGIN;").unwrap();
+    assert!(at.iter().all(|at| *at < begin), "{sql}");
+    // No statement walks the grant graph, so a cycle in it cannot make
+    // one run without end.
+    assert!(!sql.contains("RECURSIVE"), "{sql}");
+}
+
+#[test]
+fn the_sql_records_each_login_role_that_loses_a_membership_its_login_or_a_direct_grant_in_a_table_that_outlives_the_run()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let direct = format!(
+        "INSERT INTO public.mxv_lost_roles SELECT r.rolname {BY_OWNER} AND (r.rolname, d.datname) NOT IN {PAIRS};"
+    );
+    let at = positions(
+        &sql,
+        &[
+            "CREATE TABLE IF NOT EXISTS public.mxv_lost_roles (rolname name NOT NULL);",
+            "BEGIN;",
+            "INSERT INTO public.mxv_lost_roles SELECT m.rolname FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db'));",
+            "INSERT INTO public.mxv_lost_roles SELECT rolname FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker');",
+            &direct,
+        ],
+    );
+    assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{sql}");
+    let first_revoke = sql.find("SELECT format('REVOKE").unwrap();
+    assert!(at[4] < first_revoke, "{sql}");
+    // The table is emptied only after the last termination, so a run that
+    // dies before leaves the next run to end the sessions of its roles.
+    let empty = sql.find("DELETE FROM public.mxv_lost_roles;").unwrap();
+    assert!(sql.rfind("pg_terminate_backend").unwrap() < empty, "{sql}");
+    assert!(empty < first_create(&sql), "{sql}");
+    assert!(!sql.contains("TEMPORARY TABLE"), "{sql}");
+}
+
+#[test]
+fn the_sql_revokes_each_passed_on_and_direct_grant_every_grant_option_and_public_inside_the_transaction_and_again_after_it()
  {
     let secret = ServiceSecret::from_bytes([5; 32]);
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
@@ -221,53 +256,48 @@ fn the_sql_revokes_each_passed_on_and_direct_grant_every_grant_option_and_public
         "SELECT format('REVOKE GRANT OPTION FOR CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) {BY_OWNER} AND a.is_grantable GROUP BY d.datname, r.rolname \\gexec"
     );
     let public = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database \\gexec";
-    let passed = "WITH RECURSIVE acl AS (SELECT d.datname, a.grantor, a.grantee, a.privilege_type FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor <> d.datdba), passed AS (SELECT datname, grantor, grantee, privilege_type, 1 AS depth FROM acl UNION ALL SELECT c.datname, c.grantor, c.grantee, c.privilege_type, p.depth + 1 FROM passed p JOIN acl c ON c.datname = p.datname AND c.privilege_type = p.privilege_type AND c.grantor = p.grantee) SELECT format('SET ROLE %I; REVOKE %s ON DATABASE %I FROM %s; RESET ROLE', g.rolname, p.privilege_type, p.datname, CASE p.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END) FROM passed p JOIN pg_roles g ON g.oid = p.grantor LEFT JOIN pg_roles r ON r.oid = p.grantee WHERE NOT g.rolsuper GROUP BY p.datname, g.rolname, p.grantee, r.rolname, p.privilege_type ORDER BY max(p.depth) DESC \\gexec";
-    // A grant that a role passed on is revoked as that role, before the
-    // grant option it used goes.
+    let commit = sql.find("COMMIT;").unwrap();
+    // A grant that a role passed on goes before the grant option it used.
     assert!(
-        sql.find(passed)
-            .is_some_and(|at| at < sql.find(option.as_str()).unwrap()),
+        sql.find(PASSED_ON).unwrap() < sql.find(option.as_str()).unwrap(),
         "{sql}"
     );
-    let terminate = sql.find("pg_terminate_backend").unwrap();
-    for line in [passed, by_owner.as_str(), option.as_str(), public] {
+    for line in [PASSED_ON, by_owner.as_str(), option.as_str(), public] {
         let at: Vec<usize> = sql.match_indices(line).map(|(at, _)| at).collect();
         assert_eq!(at.len(), 2, "{line} is not in\n{sql} twice");
-        assert!(at[0] < terminate && terminate < at[1], "{line} in\n{sql}");
+        assert!(at[0] < commit && commit < at[1], "{line} in\n{sql}");
         assert!(
             at[1] < first_create(&sql),
             "{line} comes after a create in\n{sql}"
         );
     }
-    // Only grants that the owner made are selected, since a REVOKE as the
-    // owner cannot take away one that a superuser made in its place.
+    // Only grants that the owner made are selected for the owner's REVOKE.
     assert!(!sql.contains("rolsuper)"), "{sql}");
 }
 
 #[test]
-fn the_sql_ends_every_session_of_a_role_that_lost_access_and_each_unpaired_session_after_the_revocations()
+fn the_sql_ends_the_sessions_before_the_first_revocation_after_the_commit_and_after_the_last_revocation()
  {
     let secret = ServiceSecret::from_bytes([5; 32]);
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
-    let terminate = format!(
-        "SELECT pg_terminate_backend(s.pid, 5000) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM pg_temp.mxv_lost) OR (r.rolname, s.datname) NOT IN {PAIRS}) \\g /dev/null"
+    let terminate = terminate();
+    let at: Vec<usize> = sql
+        .match_indices(terminate.as_str())
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(at.len(), 3, "{terminate} is not in\n{sql} three times");
+    let first_revoke = sql.find("SELECT format('REVOKE").unwrap();
+    let commit = sql.find("COMMIT;").unwrap();
+    let last_revoke = sql.rfind("FROM PUBLIC', datname").unwrap();
+    assert!(
+        sql.find("BEGIN;").unwrap() < at[0] && at[0] < first_revoke,
+        "{sql}"
     );
-    let at = sql
-        .find(terminate.as_str())
-        .unwrap_or_else(|| panic!("{terminate} is not in\n{sql}"));
-    for revocation in [
-        "REVOKE %I FROM %I",
-        "NOLOGIN",
-        "CASCADE', d.datname",
-        "GRANT OPTION FOR",
-        "FROM PUBLIC', datname",
-    ] {
-        assert!(
-            sql.find(revocation).unwrap() < at,
-            "{revocation} comes after the termination in\n{sql}"
-        );
-    }
-    assert!(at < first_create(&sql), "{sql}");
+    assert!(
+        commit < at[1] && at[1] < sql.rfind(PASSED_ON).unwrap(),
+        "{sql}"
+    );
+    assert!(last_revoke < at[2] && at[2] < first_create(&sql), "{sql}");
 }
 
 /// Writes a fake `psql` in `dir` that saves its arguments, some of its

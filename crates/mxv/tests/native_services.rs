@@ -737,6 +737,160 @@ fn a_kept_need_loses_what_it_passed_on_and_keeps_its_own_access() {
     );
 }
 
+#[test]
+fn a_grant_option_cycle_and_a_grant_whose_grantor_lost_its_option_are_revoked_and_up_succeeds() {
+    let Some(postgres) = postgres_directory("a_grant_option_cycle") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-cycle";
+    let processes = |web: &[&str], extra: &str| {
+        format!(
+            "{TWO_SERVICES}{}{}{extra}",
+            saving_process("web", web),
+            saving_process("worker", &["db"])
+        )
+    };
+    setup.workspace(name, &processes(&["db", "audit"], ""));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    // In `audit`, `web` passes CONNECT with a grant option to `worker`,
+    // which passes it back: web=c*/owner, worker=c*/web, web=c/worker.
+    // Through its membership of `db`'s owner it also builds a cycle of
+    // grant options: "mxv-db-db"=c*/web and web=c*/"mxv-db-db".
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "audit",
+        &web,
+        "GRANT CONNECT ON DATABASE audit TO web WITH GRANT OPTION; SET ROLE web; GRANT CONNECT ON DATABASE audit TO worker WITH GRANT OPTION; GRANT CONNECT ON DATABASE audit TO \"mxv-db-db\" WITH GRANT OPTION; SET ROLE \"mxv-db-db\"; GRANT CONNECT ON DATABASE audit TO web WITH GRANT OPTION;",
+    )
+    .unwrap();
+    run_as(
+        &postgres,
+        &port,
+        "worker",
+        "audit",
+        &worker,
+        "GRANT CONNECT ON DATABASE audit TO web;",
+    )
+    .unwrap();
+    // In `db`, `web` passes TEMPORARY on to PUBLIC and then loses its own
+    // grant option, which PostgreSQL does not cascade while `web` is a
+    // member of the owner, so PUBLIC=T/web stays.
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "GRANT TEMPORARY ON DATABASE db TO web WITH GRANT OPTION; SET ROLE web; GRANT TEMPORARY ON DATABASE db TO PUBLIC; RESET ROLE; REVOKE GRANT OPTION FOR TEMPORARY ON DATABASE db FROM web CASCADE;",
+    )
+    .unwrap();
+    let passed_on = |database: &str| {
+        format!(
+            "SELECT count(*) FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = '{database}' AND a.grantor <> d.datdba"
+        )
+    };
+    assert_eq!(
+        run_as(&postgres, &port, "web", "db", &web, &passed_on("db")).as_deref(),
+        Ok("1")
+    );
+
+    // A new process makes `up` provision again; no need of `web` or
+    // `worker` changes.
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        processes(&["db", "audit"], &saving_process("cron", &["db"])),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "worker", "audit", &worker));
+    assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
+    assert!(logs_in_as(&postgres, &port, "web", "audit", &web));
+    for database in ["db", "audit"] {
+        assert_eq!(
+            run_as(&postgres, &port, "web", "db", &web, &passed_on(database)).as_deref(),
+            Ok("0"),
+            "{database}"
+        );
+    }
+
+    // `web` passes CONNECT on `audit` to `worker` and loses its own grant
+    // option, and then loses its need for `audit`: the `up` succeeds and
+    // neither reaches `audit`.
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "audit",
+        &web,
+        "GRANT CONNECT ON DATABASE audit TO web WITH GRANT OPTION; SET ROLE web; GRANT CONNECT ON DATABASE audit TO worker; RESET ROLE; REVOKE GRANT OPTION FOR CONNECT ON DATABASE audit FROM web CASCADE;",
+    )
+    .unwrap();
+    assert!(logs_in_as(&postgres, &port, "worker", "audit", &worker));
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        processes(&["db"], &saving_process("cron", &["db"])),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "worker", "audit", &worker));
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
+}
+
+#[test]
+fn a_session_holding_an_uncommitted_grant_cannot_stop_the_revocation_and_an_idle_session_keeps_running()
+ {
+    let Some(postgres) = postgres_directory("a_session_holding_an_uncommitted_grant") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-blocker";
+    let processes = |web: &[&str]| {
+        format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", web),
+            saving_process("worker", &["db"])
+        )
+    };
+    setup.workspace(name, &processes(&["db", "audit"]));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    // `web`, which is about to lose `audit`, and `worker`, which keeps
+    // `db`, each hold a transaction with an uncommitted grant on a
+    // database, which locks that database's row.
+    let mut lost = Session::open(&postgres, &port, "web", "audit", &web);
+    lost.send("BEGIN;\nGRANT CONNECT ON DATABASE audit TO web;\n");
+    assert_eq!(lost.query("SELECT 1"), "1");
+    let mut kept = Session::open(&postgres, &port, "worker", "db", &worker);
+    kept.send("BEGIN;\nGRANT TEMPORARY ON DATABASE db TO \"mxv-db-db\";\n");
+    assert_eq!(kept.query("SELECT 1"), "1");
+    let mut idle = Session::open(&postgres, &port, "worker", "db", &worker);
+
+    fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    let (ran, stderr) = lost.query_and_close("COMMIT");
+    assert!(!ran, "the session of web kept running: {stderr}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    let (ran, stderr) = kept.query_and_close("COMMIT");
+    assert!(!ran, "the session holding a grant kept running: {stderr}");
+    // `worker`'s idle session holds no write and runs on.
+    assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
+    assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
+}
+
 /// Runs the single-user `postgres` of `postgres` on the cluster in `dir`
 /// with `settings`, feeds it an `ALTER ROLE` with `password` that fails,
 /// and returns what it wrote.
