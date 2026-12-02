@@ -5,6 +5,17 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Fixed
+
+- `mxv up` refuses a postgres cluster whose `PG_VERSION` cannot be read,
+  or whose `postgres/` directory holds files and no `PG_VERSION`, with
+  `mxv::postgres::cluster_unreadable`, which names the file and its
+  error. mxv used to take such a cluster for no cluster, run `initdb`,
+  and fail at the rename with a message about `postgres.init`. Only a
+  missing or empty `postgres/` now counts as no cluster.
+  `multiverse::UnrunnableKind` and `multiverse::PostgresClusterError`
+  gain the variants `ClusterUnreadable` and `Unreadable`.
+
 ## [0.11.0] - 2026-11-30
 
 ### Added

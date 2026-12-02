@@ -136,6 +136,45 @@ fn a_cluster_of_another_major_version_refuses_and_starts_nothing() {
 }
 
 #[test]
+fn a_pg_version_that_cannot_be_read_refuses_names_the_file_and_runs_no_initdb() {
+    let fake = Fake::new(0);
+    let cluster = fake.cluster();
+    // A directory in place of the file fails every read, as a file without
+    // read permission does, and also fails for a test that runs as root.
+    fs::create_dir_all(cluster.data.postgres().join("PG_VERSION")).unwrap();
+    let error = prepare(&cluster, &password()).unwrap_err();
+    assert!(matches!(error, ClusterError::Unreadable { .. }), "{error}");
+    assert_eq!(error.code(), "mxv::postgres::cluster_unreadable");
+    let message = error.to_string();
+    let file = cluster.data.postgres().join("PG_VERSION");
+    assert!(message.contains(&file.display().to_string()), "{message}");
+    assert!(fake.call("initdb.args").is_none());
+    assert!(fake.call("single.args").is_none());
+    assert!(!cluster.data.postgres_init().exists());
+}
+
+#[test]
+fn a_cluster_directory_that_holds_files_and_no_pg_version_refuses_and_runs_no_initdb() {
+    let fake = Fake::new(0);
+    let cluster = fake.cluster();
+    fs::create_dir_all(cluster.data.postgres().join("base")).unwrap();
+    let error = prepare(&cluster, &password()).unwrap_err();
+    assert_eq!(error.code(), "mxv::postgres::cluster_unreadable");
+    assert!(error.to_string().contains("PG_VERSION"), "{error}");
+    assert!(fake.call("initdb.args").is_none());
+}
+
+#[test]
+fn an_empty_cluster_directory_is_no_cluster_and_initdb_makes_one() {
+    let fake = Fake::new(0);
+    let cluster = fake.cluster();
+    fs::create_dir_all(cluster.data.postgres()).unwrap();
+    prepare(&cluster, &password()).unwrap();
+    assert!(fake.call("initdb.args").is_some());
+    assert!(cluster.data.postgres().join("PG_VERSION").is_file());
+}
+
+#[test]
 fn a_cluster_of_the_same_major_starts_and_gets_the_superusers_password_on_standard_input() {
     let fake = Fake::new(0);
     let cluster = fake.cluster();

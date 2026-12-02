@@ -404,6 +404,10 @@ pub enum UnrunnableKind {
     /// The workspace's PostgreSQL cluster was made by another major version
     /// than the `postgres` on PATH, which cannot open it.
     ClusterVersion,
+    /// The workspace's PostgreSQL cluster has a `PG_VERSION` that cannot
+    /// be read, or its directory holds files and no `PG_VERSION`, so mxv
+    /// cannot tell which major version made it.
+    ClusterUnreadable,
 }
 
 /// The plan of a workspace's app and the values of each app's variables.
