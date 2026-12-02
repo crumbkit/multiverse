@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::{
-    Allow, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, RefusedBind, SecretFailure,
-    SecretProblem, UnrunnableKind, Waited,
+    Allow, BindTarget, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, RefusedBind,
+    SecretFailure, SecretProblem, UnrunnableKind, Waited,
 };
 
 use crate::failures::{remove_volumes_line, shown};
@@ -844,11 +844,12 @@ fn unrunnable_fields<'a>(
 ) -> Vec<Field<'a>> {
     if let UnrunnableKind::ProvidedUnknown(binds) = kind {
         let first = binds.first();
+        let (app, port) = unit_port(&first.target);
         vec![
             Field::new("unit", unit),
             Field::new("variable", &first.variable),
-            Field::new("app", &first.app),
-            Field::new("port", &first.port),
+            Field::new("app", app),
+            Field::new("port", port),
             Field::new(
                 "binds",
                 FieldValue::List(binds.iter().map(refused_bind).collect()),
@@ -896,26 +897,55 @@ fn unrunnable_fields<'a>(
     }
 }
 
-/// Returns the object of the `binds` field that describes `bind`.
+/// The port that the `binds` field names for a bind that names no unit's
+/// port, as mxv's refusals have always shown it.
+const LISTEN: &str = "listen";
+
+/// Returns the unit and port that `target` names, or an empty unit and
+/// the port `listen` when it names no unit.
+fn unit_port(target: &BindTarget) -> (&str, &str) {
+    match target {
+        BindTarget::Unit { app, port, .. } => (app, port),
+        // A target added after this mxv names no unit either.
+        BindTarget::Need(_) | BindTarget::Deployed { .. } | BindTarget::Unread | _ => ("", LISTEN),
+    }
+}
+
+/// Returns the object of the `binds` field that describes `bind`. The
+/// object keeps one shape for every target: a bind that names no unit has
+/// an empty `app` and the port `listen`, and a bind that names no need has
+/// no `need`, `repo` or `file`.
 fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
+    let (app, port) = unit_port(&bind.target);
+    let (checkout, need) = match &bind.target {
+        BindTarget::Unit { checkout, .. } => (checkout.as_deref(), None),
+        BindTarget::Need(need) => (need.deployed.as_deref(), Some(&**need)),
+        BindTarget::Deployed { folder } => (Some(folder.as_str()), None),
+        BindTarget::Unread | _ => (None, None),
+    };
     FieldValue::object([
         ("unit", FieldValue::from(&bind.unit)),
         ("variable", FieldValue::from(&bind.variable)),
-        ("app", FieldValue::from(&bind.app)),
-        ("port", FieldValue::from(&bind.port)),
+        ("app", FieldValue::from(app)),
+        ("port", FieldValue::from(port)),
         // A checkout that a message would not quote, such as the folder of
         // a `[deployed.*]` table shaped like a token, is left out.
         (
             "checkout",
+            FieldValue::from(checkout.filter(|checkout| multiverse::is_quotable(checkout))),
+        ),
+        (
+            "need",
+            FieldValue::from(need.map(|need| need.name.as_str())),
+        ),
+        (
+            "repo",
             FieldValue::from(
-                bind.checkout
-                    .as_deref()
-                    .filter(|checkout| multiverse::is_quotable(checkout)),
+                need.and_then(|need| need.missing_repo.as_ref())
+                    .map(|repo| repo.origin.as_str()),
             ),
         ),
-        ("need", FieldValue::from(bind.need.as_deref())),
-        ("repo", FieldValue::from(bind.repo.as_deref())),
-        ("file", FieldValue::from(bind.file.as_deref().map(shown))),
+        ("file", FieldValue::from(need.map(|need| shown(&need.file)))),
         ("reason", FieldValue::from(&bind.reason)),
     ])
 }
@@ -1068,10 +1098,17 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
             &binds
                 .iter()
                 .map(|bind| {
+                    let missing = match &bind.target {
+                        BindTarget::Need(need) => need.missing_repo.as_ref(),
+                        BindTarget::Unit { .. }
+                        | BindTarget::Deployed { .. }
+                        | BindTarget::Unread
+                        | _ => None,
+                    };
                     (
                         bind.variable.as_str(),
-                        bind.repo.as_deref(),
-                        bind.credential_removed,
+                        missing.map(|repo| repo.origin.as_str()),
+                        missing.is_some_and(|repo| repo.credential_removed),
                     )
                 })
                 .collect::<Vec<_>>(),

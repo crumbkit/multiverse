@@ -271,41 +271,79 @@ pub struct ProvidedBind {
 }
 
 /// A bind of a provided variable that names no port of the workspace: the
-/// process that reads it, the variable, the unit and port it names, the
-/// checkout it names, and what is wrong.
+/// process that reads it, the variable, what the bind names, and what is
+/// wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefusedBind {
     /// The process whose starmap file holds the variable.
     pub unit: String,
     /// The variable.
     pub variable: String,
-    /// The unit that the bind names, as `process` or `app` gives it, or
-    /// empty when the bind names none.
-    pub app: String,
-    /// The port that the bind names, or `listen` when it names none.
-    pub port: String,
-    /// The checkout folder that the bind names as `<checkout>/<unit>`, or
-    /// `None` when it names a unit by its bare name.
-    pub checkout: Option<String>,
-    /// The need that the bind names with `need`, or `None` when it names
-    /// a unit.
-    pub need: Option<String>,
-    /// The origin of the repository that the need names, such as
-    /// `github.com/acme/dispatcher`, when the workspace has no checkout of
-    /// it, and `None` otherwise.
-    pub repo: Option<String>,
-    /// Whether mxv left out of `repo` a password that the need's URL
-    /// carries, so the person's git credential helper must supply it.
-    pub credential_removed: bool,
-    /// The manifest file that declares the needs of the process, which
-    /// should hold the need that the bind names, or `None` when the bind
-    /// names no need.
-    pub file: Option<PathBuf>,
+    /// What the bind names: a unit and its port, a need, a deployed
+    /// provider, or nothing that mxv could read.
+    pub target: BindTarget,
     /// What is wrong, in a clause.
     pub reason: String,
     /// The sentence that names the starmap file, the process, the
     /// variable, the unit and port or the need, and what is wrong.
     pub message: String,
+}
+
+/// What a refused bind names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BindTarget {
+    /// A unit, by `process` or `app`, and its port.
+    Unit {
+        /// The unit as `process` or `app` gives it, or empty when the bind
+        /// gives neither.
+        app: String,
+        /// The port that the bind names, or `listen` when it names none.
+        port: String,
+        /// The checkout folder that the bind names as
+        /// `<checkout>/<unit>`, or `None` when it names a unit by its bare
+        /// name.
+        checkout: Option<String>,
+    },
+    /// A need, by `need`.
+    Need(Box<NeedTarget>),
+    /// A provider that a `[deployed.<folder>]` table of the workspace
+    /// manifest gives, whose URL starmap refused for a reason of its own.
+    Deployed {
+        /// The folder of the deployed table.
+        folder: String,
+    },
+    /// Nothing that mxv could read, because starmap refused the bind
+    /// before mxv read what it names.
+    Unread,
+}
+
+/// The need that a refused bind names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedTarget {
+    /// The need's name.
+    pub name: String,
+    /// The manifest file that declares the needs of the process, which
+    /// should hold the need.
+    pub file: PathBuf,
+    /// The need's repository when the workspace has no checkout of it, or
+    /// `None` otherwise.
+    pub missing_repo: Option<MissingRepo>,
+    /// The folder of the `[deployed.<folder>]` table that gives the
+    /// need's provider, or `None` when no deployed table gives it.
+    pub deployed: Option<String>,
+}
+
+/// The repository of a need that the workspace has no checkout of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingRepo {
+    /// The origin of the repository as mxv's output names it, such as
+    /// `github.com/acme/dispatcher`, with any password of its URL left
+    /// out. It is text because a parsed origin keeps the password.
+    pub origin: String,
+    /// Whether mxv left out of `origin` a password that the need's URL
+    /// carries, so the person's git credential helper must supply it.
+    pub credential_removed: bool,
 }
 
 /// The binds that a check refused, at least one, in the order of their

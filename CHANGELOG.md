@@ -5,6 +5,21 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- `multiverse::RefusedBind` names what a refused bind targets in one
+  field, `target`, of the new enum `BindTarget`: `Unit` with the unit,
+  port and checkout, `Need` with a `NeedTarget` that holds the need's
+  name, its manifest file, the folder of a deployed table that gives it,
+  and a `MissingRepo` with the origin and whether a password was left
+  out when the workspace has no checkout of its repository, `Deployed`
+  with the deployed table's folder, or `Unread`. The flat fields `app`,
+  `port`, `checkout`, `need`, `repo`, `credential_removed` and `file` are
+  gone. The `binds` field of mxv's `provided_unknown` failure keeps its
+  shape; a bind that names a need beside `process`, `app` or `port` now
+  reports an empty `app`, the port `listen` and no checkout, as every
+  other need bind does.
+
 ## [0.11.0] - 2026-11-30
 
 ### Added
