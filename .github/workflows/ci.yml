@@ -206,3 +206,29 @@ jobs:
           fallback: none
       - name: advisories
         run: cargo deny --locked check advisories
+
+  # The file-size ratchet of BASE-21, which the map's `file-size-ratchet`
+  # decision records. The job fails when a pull request takes a production
+  # Rust file under crates/ past 1,000 lines, or makes a file already over
+  # 1,000 lines longer. It runs the script's own tests first. The checkout
+  # fetches full history, because the script compares the head with its
+  # merge base on the base branch.
+  file-size:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # actions/checkout reads the repository.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: file-size ratchet tests
+        run: scripts/file-size-ratchet-test
+      - name: file-size ratchet
+        # The full ref name keeps a tag named origin/<branch> from shadowing
+        # the remote-tracking branch.
+        run: scripts/file-size-ratchet "refs/remotes/origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref }}

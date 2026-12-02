@@ -38,6 +38,11 @@ AUTH_API_URL = { url = "https://auth.staging.acme.example/v2" }
 AUTH_CLIENT_SECRET = { secret = "op://acme-staging/auth-client-agent/credential" }
 "#;
 
+/// Returns `text` parsed as a starmap variable name.
+fn name(text: &str) -> starmap::Name {
+    text.parse().unwrap()
+}
+
 fn auth() -> Deployed {
     parse(CASE_C).unwrap().deployed.remove("auth").unwrap()
 }
@@ -57,12 +62,42 @@ fn a_deployed_table_parses_its_repository_url_and_consumer_entries() {
     assert_eq!(auth.file, Path::new("/work/triage/mxv.toml"));
     assert_eq!(auth.line, 2);
     assert_eq!(
-        auth.consumers["agent/worker"]["AUTH_API_URL"],
+        auth.consumers["agent/worker"][&name("AUTH_API_URL")],
         ConsumerValue::Url("https://auth.staging.acme.example/v2".parse().unwrap())
     );
     assert_eq!(
-        auth.consumers["dispatcher/api"]["AUTH_CLIENT_SECRET"],
-        ConsumerValue::Secret("op://acme-staging/auth-client-dispatcher/credential".to_owned())
+        auth.consumers["dispatcher/api"][&name("AUTH_CLIENT_SECRET")],
+        ConsumerValue::Secret(
+            "op://acme-staging/auth-client-dispatcher/credential"
+                .parse()
+                .unwrap()
+        )
+    );
+}
+
+#[test]
+fn a_consumer_entry_keeps_its_variable_as_a_starmap_name_and_its_secret_as_a_1password_reference() {
+    let auth = auth();
+    let variable = name("AUTH_CLIENT_SECRET");
+    let ConsumerValue::Secret(reference) = &auth.consumers["agent/worker"][&variable] else {
+        panic!("not a secret: {:?}", auth.consumers["agent/worker"]);
+    };
+    let reference: &starmap::OnePasswordRef = reference;
+    assert_eq!(
+        reference.as_str(),
+        "op://acme-staging/auth-client-agent/credential"
+    );
+}
+
+#[test]
+fn a_consumer_entry_whose_variable_is_not_a_starmap_name_is_refused() {
+    let (_, message) = refused(
+        "[deployed.auth.consumers.\"agent/worker\"]\n\"1KEY\" = { secret = \"op://a/b/c\" }\n",
+    );
+    assert!(message.contains("is not a variable name"), "{message}");
+    assert!(
+        parse("[deployed.auth.consumers.\"agent/worker\"]\nKEY1 = { secret = \"op://a/b/c\" }\n")
+            .is_ok()
     );
 }
 
@@ -71,7 +106,7 @@ fn a_consumers_own_url_wins_over_the_tables_url() {
     let auth = auth();
     let url = |consumers: &[&str], variable: &str| {
         let consumers: Vec<String> = consumers.iter().map(|key| (*key).to_owned()).collect();
-        auth.url_for(&consumers, variable)
+        auth.url_for(&consumers, &name(variable))
             .map(|url| url.as_str().to_owned())
     };
     assert_eq!(
@@ -92,11 +127,11 @@ fn a_table_without_a_url_gives_only_its_consumers_urls() {
     .unwrap();
     let auth = &manifest.deployed["auth"];
     assert!(
-        auth.url_for(&["dispatcher/api".to_owned()], "AUTH_API_URL")
+        auth.url_for(&["dispatcher/api".to_owned()], &name("AUTH_API_URL"))
             .is_none()
     );
     assert!(
-        auth.url_for(&["agent/worker".to_owned()], "AUTH_API_URL")
+        auth.url_for(&["agent/worker".to_owned()], &name("AUTH_API_URL"))
             .is_some()
     );
 }

@@ -5,6 +5,15 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- The multiverse library keeps a `[deployed.<folder>]` consumer entry in
+  the types the manifest check parsed it into. `Deployed::consumers` maps
+  each consumer to a map keyed by `starmap::Name`,
+  `ConsumerValue::Secret` holds a `starmap::OnePasswordRef`, and
+  `Deployed::url_for` takes the variable as a `starmap::Name`. A caller
+  that built these values from text parses the text with `str::parse`.
+
 ### Fixed
 
 - `mxv up` refuses a postgres cluster whose `PG_VERSION` cannot be read,

@@ -280,8 +280,8 @@ struct Declared {
 struct Chosen {
     /// The variable.
     variable: Name,
-    /// The 1Password reference.
-    reference: String,
+    /// The 1Password reference, as the workspace manifest parsed it.
+    reference: starmap::OnePasswordRef,
     /// The workspace manifest that holds the entry.
     file: PathBuf,
 }
@@ -352,11 +352,8 @@ fn chosen(
                 let ConsumerValue::Secret(reference) = value else {
                     continue;
                 };
-                let declared = spec
-                    .variables()
-                    .find(|(declared, _)| declared.as_str() == variable);
-                let Some((declared, Source::Secret { .. })) =
-                    declared.map(|(declared, entry)| (declared, entry.source()))
+                let Some(Source::Secret { .. }) =
+                    spec.variable(variable).map(starmap::Variable::source)
                 else {
                     // The file is named relative to the checkout that
                     // `provided::spec_of` names it from.
@@ -371,12 +368,12 @@ fn chosen(
                             deployed.file.display(),
                             consumer_shown(consumer),
                             provided::file_shown(file, &root).1,
-                            variable_q = quoted(variable),
+                            variable_q = quoted(variable.as_str()),
                         ),
                     });
                 };
                 chosen.push(Chosen {
-                    variable: declared.clone(),
+                    variable: variable.clone(),
                     reference: reference.clone(),
                     file: deployed.file.clone(),
                 });
@@ -390,11 +387,14 @@ fn chosen(
 /// `chosen` replaced by its chosen 1Password reference. Every other key of
 /// the bind, such as `cache`, stays.
 ///
+/// starmap 0.4 cannot set a bind's reference on a parsed [`Spec`], so this
+/// edits the spec's TOML and parses it again; a starmap setter replaces
+/// this round trip once one exists.
+///
 /// # Errors
 ///
 /// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] when the spec with
-/// the references does not parse, which a reference that the manifest
-/// accepted never causes.
+/// the references does not parse.
 fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunnable> {
     if chosen.is_empty() {
         return Ok(spec);
@@ -430,7 +430,7 @@ fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunn
             })?;
         bind.insert(
             "one-password".to_owned(),
-            toml::Value::String(chosen.reference.clone()),
+            toml::Value::String(chosen.reference.as_str().to_owned()),
         );
     }
     let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
