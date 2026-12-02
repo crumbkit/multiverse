@@ -29,9 +29,8 @@ The check suite is `/suites/multiverse-pr-lane`, which records each run of
 this lane on a head commit.
 
 - Write the test first, named as a sentence (BASE-36).
-- `scripts/file-size-ratchet` fails when a production `.rs` file crosses
-  1,000 lines or grows while over them (BASE-21). Split the file, or bring
-  it back to its length on `main`.
+- `scripts/file-size-ratchet` compares with the merge base; the
+  `file-size-ratchet` decision in rust-standards.toml has the rule.
 - Give each new dependency a reason in `Cargo.toml` (BASE-23).
 - `SNAPSHOTS=overwrite cargo nextest run` rewrites the golden files under
   `crates/mxv/tests/golden` and `crates/mxv/docs/commands.md`. Read the diff

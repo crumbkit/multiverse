@@ -57,9 +57,16 @@ head_branch() {
 }
 
 # expect <name> <status> [<text>] runs the script against main and checks
-# its exit status and, when given, that its output contains <text>.
+# its exit status and, when given, that its output contains <text>. It runs
+# the script from the directory that run_from names, relative to the
+# repository, or from the repository's top level when run_from is empty.
+run_from=""
 expect() {
   local name="$1" want="$2" text="${3:-}" got=0 output
+  if [ -n "$run_from" ]; then
+    cd "$run_from"
+    run_from=""
+  fi
   output="$("$script" main 2>&1)" || got=$?
   if [ "$got" -ne "$want" ]; then
     echo "FAIL $name: exit $got, expected $want"
@@ -191,6 +198,109 @@ head_branch
 write "crates/a/src/odd name.rs" 1001
 commit spaced
 expect "a new file of 1001 lines with a space in its path fails" 1 "crates/a/src/odd name.rs: 0 -> 1001 lines"
+
+# A file of 1,000 lines with a space in its path passes.
+new_repo
+head_branch
+write "crates/a/src/odd name.rs" 1000
+commit spaced
+expect "a new file of 1000 lines with a space in its path passes" 0
+
+# A renamed file of 1,200 lines whose new path has a space passes.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+git mv crates/a/src/over.rs "crates/a/src/odd over.rs"
+commit rename
+expect "a renamed file of 1200 lines whose new path has a space passes" 0
+
+# A test-only file renamed to a production path counts as new, so a
+# 3,000-line tests/suite.rs moved to src/prod.rs fails.
+new_repo
+write crates/a/tests/suite.rs 3000
+commit base-file
+head_branch
+mkdir -p crates/a/src
+git mv crates/a/tests/suite.rs crates/a/src/prod.rs
+commit rename
+expect "a test file of 3000 lines renamed to a production path fails" 1 "crates/a/src/prod.rs: 0 -> 3000 lines"
+
+# A test-only file renamed to another test-only path passes.
+new_repo
+write crates/a/tests/suite.rs 3000
+commit base-file
+head_branch
+git mv crates/a/tests/suite.rs crates/a/tests/other.rs
+commit rename
+expect "a test file of 3000 lines renamed to another test path passes" 0
+
+# A branch that merges main after main grew a file to 1,300 lines compares
+# with the merged main, so shrinking the file to 1,250 passes.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+write crates/a/src/other.rs 10
+commit feature-1
+git switch -q main
+write crates/a/src/over.rs 1300
+commit main-grows
+git switch -q feature
+git merge -q --no-edit main
+write crates/a/src/over.rs 1250
+commit shrink
+expect "a branch that merged main and shrinks a 1300-line file to 1250 passes" 0
+
+# The same merge followed by growing the file to 1,301 lines fails.
+new_repo
+write crates/a/src/over.rs 1200
+commit base-file
+head_branch
+write crates/a/src/other.rs 10
+commit feature-1
+git switch -q main
+write crates/a/src/over.rs 1300
+commit main-grows
+git switch -q feature
+git merge -q --no-edit main
+write crates/a/src/over.rs 1301
+commit grow
+expect "a branch that merged main and grows a 1300-line file to 1301 fails" 1 "crates/a/src/over.rs: 1300 -> 1301 lines"
+
+# Run from a subdirectory, the script still checks every file under crates/.
+new_repo
+head_branch
+write crates/a/src/new.rs 2000
+commit add
+run_from=crates/a
+expect "a new file of 2000 lines fails when the script runs from crates/a" 1 "crates/a/src/new.rs: 0 -> 2000 lines"
+
+# Run from a subdirectory, a new file of 1,000 lines passes.
+new_repo
+head_branch
+write crates/a/src/new.rs 1000
+commit add
+run_from=crates/a
+expect "a new file of 1000 lines passes when the script runs from crates/a" 0
+
+# When git cannot read the head's crates tree, the script exits 2 in place
+# of reporting a pass.
+new_repo
+head_branch
+write crates/a/src/new.rs 10
+commit add
+tree="$(git rev-parse HEAD:crates)"
+rm -f ".git/objects/${tree:0:2}/${tree:2}"
+expect "a head whose crates tree is missing exits 2" 2 "git diff failed"
+
+# The same repository with the tree in place passes.
+new_repo
+head_branch
+write crates/a/src/new.rs 10
+commit add
+git rev-parse --verify --quiet "HEAD:crates" >/dev/null
+expect "a head whose crates tree is present passes" 0
 
 # A shallow clone whose base and head share no fetched commit exits 2 and
 # says to fetch full history.

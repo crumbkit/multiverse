@@ -227,6 +227,8 @@ jobs:
       - name: file-size ratchet tests
         run: scripts/file-size-ratchet-test
       - name: file-size ratchet
-        run: scripts/file-size-ratchet "origin/$BASE_REF"
+        # The full ref name keeps a tag named origin/<branch> from shadowing
+        # the remote-tracking branch.
+        run: scripts/file-size-ratchet "refs/remotes/origin/$BASE_REF"
         env:
           BASE_REF: ${{ github.base_ref }}

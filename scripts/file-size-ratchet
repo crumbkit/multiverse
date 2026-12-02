@@ -4,7 +4,8 @@
 #
 # The script compares each production Rust file under crates/ at HEAD with
 # the same file at the merge base of HEAD and <base-ref>, and follows a
-# rename back to its old path. It fails when a file goes from 1,000 lines or
+# rename back to its old path. A file renamed from a test-only path counts
+# as new, with a base length of 0. It fails when a file goes from 1,000 lines or
 # fewer, or from not existing, to more than 1,000 lines, or when a file
 # already over 1,000 lines gets longer. A file over the limit that keeps its
 # length or shrinks passes. Test-only files are left out as BASE-21 leaves
@@ -12,7 +13,8 @@
 # fixtures/ directory.
 #
 # Exit status: 0 when every file passes, 1 when a file breaks the ratchet,
-# 2 when the base ref or the merge base cannot be found.
+# 2 when the base ref or the merge base cannot be found, or when git cannot
+# read a tree or a file it needs.
 set -euo pipefail
 
 limit=1000
@@ -22,6 +24,14 @@ if [ "$#" -ne 1 ]; then
   exit 2
 fi
 base_ref="$1"
+
+# Paths below are relative to the repository's top level, so the script
+# checks the same files from any directory of the checkout.
+if ! top="$(git rev-parse --show-toplevel)"; then
+  echo "file-size-ratchet: run the script inside a git checkout" >&2
+  exit 2
+fi
+cd "$top"
 
 if ! git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null; then
   echo "file-size-ratchet: the base ref '$base_ref' names no commit; fetch it first, such as with 'git fetch origin main'" >&2
@@ -56,8 +66,14 @@ is_production() {
 
 # line_count <commit> <path> prints the number of lines of <path> at
 # <commit>, counting a last line without a newline, as BASE-21 counts lines.
+# It exits 2 when git cannot read the file.
 line_count() {
-  git cat-file blob "$1:$2" | awk 'END { print NR }'
+  local count
+  if ! count="$(git cat-file blob "$1:$2" | awk 'END { print NR }')"; then
+    echo "file-size-ratchet: git could not read $2 at $1" >&2
+    exit 2
+  fi
+  echo "$count"
 }
 
 breaks=()
@@ -66,10 +82,12 @@ breaks=()
 check() {
   local old_path="$1" new_path="$2" before=0 after
   is_production "$new_path" || return 0
-  after="$(line_count HEAD "$new_path")"
+  after="$(line_count HEAD "$new_path")" || exit 2
   [ "$after" -gt "$limit" ] || return 0
-  if [ -n "$old_path" ]; then
-    before="$(line_count "$merge_base" "$old_path")"
+  # A file that was test-only at the base, such as tests/suite.rs renamed to
+  # src/suite.rs, counts as new production code, so its base length is 0.
+  if [ -n "$old_path" ] && is_production "$old_path"; then
+    before="$(line_count "$merge_base" "$old_path")" || exit 2
   fi
   if [ "$before" -le "$limit" ]; then
     breaks+=("$new_path: $before -> $after lines, which crosses the limit of $limit; split the file so each part has at most $limit lines")
@@ -79,7 +97,15 @@ check() {
 }
 
 # git diff -z prints a status, then one path, or two paths for a rename,
-# each ended by a NUL.
+# each ended by a NUL. The output goes to a file first, so a failure of git
+# stops the script before the loop reads a partial or empty list.
+diff_file="$(mktemp)"
+trap 'rm -f "$diff_file"' EXIT
+if ! git diff -z --name-status --find-renames --diff-filter=AMRT "$merge_base" HEAD -- crates >"$diff_file"; then
+  echo "file-size-ratchet: git diff failed, so the script cannot tell which files changed" >&2
+  exit 2
+fi
+
 while IFS= read -r -d '' status; do
   case "$status" in
     R*)
@@ -96,7 +122,7 @@ while IFS= read -r -d '' status; do
       check "$new_path" "$new_path"
       ;;
   esac
-done < <(git diff -z --name-status --find-renames --diff-filter=AMRT "$merge_base" HEAD -- crates)
+done <"$diff_file"
 
 if [ "${#breaks[@]}" -eq 0 ]; then
   echo "file-size-ratchet: no production Rust file under crates/ crossed $limit lines or grew while over it"
