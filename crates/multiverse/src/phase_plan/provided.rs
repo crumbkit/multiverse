@@ -599,7 +599,7 @@ fn deployed_target(
             ..unknown
         }));
     }
-    let Some(url) = deployed.url_for(&place.consumers, variable.as_str()) else {
+    let Some(url) = deployed.url_for(&place.consumers, variable) else {
         let consumer = place.consumers.first().map_or("", String::as_str);
         return Some(Err(Unknown {
             reason: format!(
@@ -1342,15 +1342,14 @@ fn without_url(
     reference: &ProvidedRef,
     deployed: &Deployed,
 ) -> Option<String> {
-    (reference.kind().as_str() == URL_KIND
-        && deployed.url_for(&place.consumers, name.as_str()).is_none())
-    .then(|| {
-        format!(
-            "{} of {}",
-            table_name(&deployed.folder),
-            deployed.file.display()
-        )
-    })
+    (reference.kind().as_str() == URL_KIND && deployed.url_for(&place.consumers, name).is_none())
+        .then(|| {
+            format!(
+                "{} of {}",
+                table_name(&deployed.folder),
+                deployed.file.display()
+            )
+        })
 }
 
 /// Checks the bind of each provided variable of the starmap file of

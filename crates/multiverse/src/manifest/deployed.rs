@@ -69,8 +69,9 @@ pub struct Deployed {
     /// unless a consumer's entry gives its own.
     pub url: Option<DeployedUrl>,
     /// Each consumer, as `<checkout>/<unit>` or a bare unit name, with the
-    /// value that each of its variables receives.
-    pub consumers: BTreeMap<String, BTreeMap<String, ConsumerValue>>,
+    /// value that each of its variables, parsed as a starmap name,
+    /// receives.
+    pub consumers: BTreeMap<String, BTreeMap<starmap::Name, ConsumerValue>>,
     /// The manifest file that declares the table.
     pub file: PathBuf,
     /// The line, counted from 1, of the table's name.
@@ -93,7 +94,7 @@ impl Deployed {
     /// `consumers` that has an entry for it receives, or else the table's
     /// URL, or `None` when neither gives one.
     #[must_use]
-    pub fn url_for(&self, consumers: &[String], variable: &str) -> Option<&DeployedUrl> {
+    pub fn url_for(&self, consumers: &[String], variable: &starmap::Name) -> Option<&DeployedUrl> {
         consumers
             .iter()
             .find_map(
@@ -126,8 +127,9 @@ impl Deployed {
 pub enum ConsumerValue {
     /// The URL that the variable receives in place of the table's.
     Url(DeployedUrl),
-    /// The 1Password reference that the secret variable is read from.
-    Secret(String),
+    /// The 1Password reference that the secret variable is read from,
+    /// parsed once when the manifest is read.
+    Secret(starmap::OnePasswordRef),
 }
 
 /// A URL of a deployed provider: `http` or `https`, with a host, and with
@@ -249,7 +251,7 @@ pub(super) fn check_deployed(
     raw: &BTreeMap<Spanned<String>, RawDeployed>,
 ) -> Result<BTreeMap<String, Deployed>, ManifestError> {
     let mut tables = BTreeMap::new();
-    let mut given: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut given: BTreeMap<(String, starmap::Name), String> = BTreeMap::new();
     for (folder, table) in raw {
         let deployed = check_table(errors, folder, table)?;
         for (consumer, variables) in &deployed.consumers {
@@ -262,7 +264,7 @@ pub(super) fn check_deployed(
                             "{} and {} both give {} of {consumer_q} a value, and one table gives it",
                             table_name(&other),
                             table_name(&deployed.folder),
-                            quoted(variable),
+                            quoted(variable.as_str()),
                         consumer_q = consumer_shown(consumer)
                         ),
                     ));
@@ -353,28 +355,25 @@ fn check_table(
                     ),
                 )
             };
-            if variable.get_ref().parse::<starmap::Name>().is_err() {
+            let Ok(parsed) = variable.get_ref().parse::<starmap::Name>() else {
                 return Err(refuse("is not a variable name".to_owned()));
-            }
+            };
             let checked = match (&value.get_ref().url, &value.get_ref().secret) {
                 (Some(url), None) => ConsumerValue::Url(
                     url.parse()
                         .map_err(|reason| refuse(format!("has a url that {reason}")))?,
                 ),
-                (None, Some(secret)) => {
-                    if secret.parse::<starmap::OnePasswordRef>().is_err() {
-                        return Err(refuse(
-                            "has a secret that is not a 1Password reference, such as `op://vault/item/field`"
-                                .to_owned(),
-                        ));
-                    }
-                    ConsumerValue::Secret(secret.clone())
-                }
+                (None, Some(secret)) => ConsumerValue::Secret(secret.parse().map_err(|_| {
+                    refuse(
+                        "has a secret that is not a 1Password reference, such as `op://vault/item/field`"
+                            .to_owned(),
+                    )
+                })?),
                 _ => {
                     return Err(refuse("takes exactly one of `url` and `secret`".to_owned()));
                 }
             };
-            values.insert(variable.get_ref().clone(), checked);
+            values.insert(parsed, checked);
         }
         consumers.insert(key.clone(), values);
     }
