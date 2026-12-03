@@ -78,8 +78,9 @@ const LOCK_WAIT: &str = "500ms";
 
 /// The condition of an internal error other than the one PostgreSQL
 /// raises when a row that a statement waited for was changed or deleted by
-/// a session that then committed. A try ends with that error, and with any
-/// other the run fails.
+/// a session that then committed. A try of the locking step, or of the
+/// step that sets up each database's owner and access, ends with that
+/// error and runs again, and with any other the run fails.
 const NOT_CONCURRENT: &str = "(SQLSTATE = 'XX000' AND SQLERRM NOT IN ('tuple concurrently updated', 'tuple concurrently deleted'))";
 
 /// The databases and login roles of a workspace's postgres services, and
@@ -174,18 +175,20 @@ impl PostgresSpec {
                 ),
             );
             let owner = identifier(&owner);
-            let _ = writeln!(sql, "ALTER DATABASE {name} OWNER TO {owner};");
-            let _ = writeln!(
-                sql,
-                "REVOKE CONNECT, TEMPORARY ON DATABASE {name} FROM PUBLIC;"
-            );
-            let _ = writeln!(
-                sql,
-                "GRANT CONNECT, TEMPORARY ON DATABASE {name} TO {owner};"
-            );
             // A new database refuses every connection until PUBLIC has
             // lost the CONNECT that PostgreSQL gives it by default.
-            let _ = writeln!(sql, "ALTER DATABASE {name} ALLOW_CONNECTIONS true;");
+            let statements = [
+                format!("ALTER DATABASE {name} OWNER TO {owner}"),
+                format!("REVOKE CONNECT, TEMPORARY ON DATABASE {name} FROM PUBLIC"),
+                format!("GRANT CONNECT, TEMPORARY ON DATABASE {name} TO {owner}"),
+                format!("ALTER DATABASE {name} ALLOW_CONNECTIONS true"),
+            ]
+            .map(|statement| literal(&statement));
+            let _ = writeln!(
+                sql,
+                "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN LOOP tries := tries + 1; BEGIN FOREACH statement IN ARRAY ARRAY[{}] LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; END $mxv$;",
+                statements.join(", ")
+            );
         }
         for (role, databases) in &self.logins {
             let name = identifier(role);

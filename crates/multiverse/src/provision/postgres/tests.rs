@@ -90,8 +90,7 @@ fn the_sql_creates_what_is_missing_and_sets_every_password_without_dropping_anyt
     for line in [
         "SELECT 'CREATE ROLE \"mxv-db-db\" NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'mxv-db-db') \\gexec",
         "SELECT 'CREATE DATABASE \"db\" OWNER \"mxv-db-db\" ALLOW_CONNECTIONS false' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'db') \\gexec",
-        "REVOKE CONNECT, TEMPORARY ON DATABASE \"db\" FROM PUBLIC;",
-        "GRANT CONNECT, TEMPORARY ON DATABASE \"db\" TO \"mxv-db-db\";",
+        &retried("db"),
         "GRANT \"mxv-db-db\" TO \"worker\";",
         "ALTER ROLE \"worker\" IN DATABASE \"db\" SET role = 'mxv-db-db';",
     ] {
@@ -110,18 +109,32 @@ fn the_sql_creates_what_is_missing_and_sets_every_password_without_dropping_anyt
     assert!(!sql.contains("\"worker\" IN DATABASE \"audit\""), "{sql}");
 }
 
+/// Returns the step that sets the owner of `database`, takes PUBLIC's
+/// access to it, grants it to the owner and lets it accept connections,
+/// in one transaction, and runs the four statements again when a session
+/// commits a change to the database's row while a statement waits for it.
+/// Any other internal error stops the run.
+fn retried(database: &str) -> String {
+    format!(
+        "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN LOOP tries := tries + 1; BEGIN FOREACH statement IN ARRAY ARRAY['ALTER DATABASE \"{database}\" OWNER TO \"mxv-db-{database}\"', 'REVOKE CONNECT, TEMPORARY ON DATABASE \"{database}\" FROM PUBLIC', 'GRANT CONNECT, TEMPORARY ON DATABASE \"{database}\" TO \"mxv-db-{database}\"', 'ALTER DATABASE \"{database}\" ALLOW_CONNECTIONS true'] LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN internal_error THEN IF tries >= 20 OR (SQLSTATE = 'XX000' AND SQLERRM NOT IN ('tuple concurrently updated', 'tuple concurrently deleted')) THEN RAISE; END IF; END; END LOOP; END $mxv$;"
+    )
+}
+
 #[test]
 fn a_new_database_refuses_connections_until_public_has_lost_its_connect() {
     let secret = ServiceSecret::from_bytes([5; 32]);
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
     let create = sql.find("CREATE DATABASE \"audit\"").unwrap();
-    let public = sql
-        .find("REVOKE CONNECT, TEMPORARY ON DATABASE \"audit\" FROM PUBLIC;")
-        .unwrap();
-    let allow = sql
-        .find("ALTER DATABASE \"audit\" ALLOW_CONNECTIONS true;")
-        .unwrap_or_else(|| panic!("no ALLOW_CONNECTIONS true in\n{sql}"));
-    assert!(create < public && public < allow, "{sql}");
+    let step = retried("audit");
+    let step_at = sql
+        .find(step.as_str())
+        .unwrap_or_else(|| panic!("{step} is not in\n{sql}"));
+    assert!(create < step_at, "{sql}");
+    // PUBLIC loses its CONNECT before the database accepts connections.
+    assert!(
+        step.find("FROM PUBLIC").unwrap() < step.find("ALLOW_CONNECTIONS true").unwrap(),
+        "{step}"
+    );
     assert!(
         sql[create..].starts_with(
             "CREATE DATABASE \"audit\" OWNER \"mxv-db-audit\" ALLOW_CONNECTIONS false'"
