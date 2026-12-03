@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use crate::archive::host_files;
 use crate::archive::ignored::{self, IgnoredRefusal};
 use crate::archive::{
-    Archive, ArchiveState, ArchivedCheckout, Archives, Kept, KeptRef, RECORD_FILE, RestoreMark,
-    RootKind, root,
+    Archive, ArchiveState, ArchivedCheckout, ArchivedOrigin, Archives, Kept, KeptRef, RECORD_FILE,
+    RestoreMark, RootKind, root,
 };
 use crate::backend::{Backend, RefHolder, WipCommits};
 use crate::error::Error;
@@ -17,11 +17,16 @@ use crate::host::Host;
 use crate::marker::MARKER_FILE;
 use crate::name::WorkspaceName;
 use crate::record::{Checkout, Workspace, WorkspaceKind};
+use crate::repo_url::{GitRemote, RepoUrl};
 use crate::runs::Runs;
 use crate::store::{self, Created};
 use crate::workspaces::{
     CloneStart, Entry, MadeSoFar, Mode, Workspaces, aside, default_branch, delete_directory,
 };
+
+mod refusal;
+
+pub use refusal::{LostPin, MirrorLoss, RestoreRefusal};
 
 /// What a restore may do beyond rebuilding from local state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,114 +50,6 @@ impl RestoreOptions {
     pub const fn new(force: bool, from_origin: bool) -> Self {
         Self { force, from_origin }
     }
-}
-
-/// What a clone's lost mirror took with it, for one checkout.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct MirrorLoss {
-    /// The checkout's folder.
-    pub folder: String,
-    /// The mirror that is gone.
-    pub mirror: PathBuf,
-    /// What only that mirror held, one phrase for each kind, such as
-    /// `1 stash`. The commit of `HEAD` is not listed, because the origin may
-    /// hold it, but the commits of `HEAD` that origin did not hold when the
-    /// workspace was archived are.
-    pub items: Vec<String>,
-}
-
-/// Something a restore from origin could not put back, because only the
-/// lost mirror held it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct LostPin {
-    /// The checkout's folder.
-    pub folder: String,
-    /// What was lost, in a phrase.
-    pub what: String,
-}
-
-/// Why `mxv restore` built nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RestoreRefusal {
-    /// A clone's mirror is gone, and the restore may not ask the origin.
-    /// `--from-origin` makes the mirror again and restores what the origin
-    /// holds.
-    MirrorMissing {
-        /// Each checkout whose mirror is gone, with what it would lose.
-        checkouts: Vec<MirrorLoss>,
-    },
-    /// No archive has the name.
-    NotFound,
-    /// The archive has not finished, and `mxv archive` finishes it.
-    Unfinished(Box<Archive>),
-    /// A workspace holds the name, or something exists at the recorded
-    /// path.
-    NameTaken {
-        /// The workspace's recorded directory.
-        path: PathBuf,
-        /// Whether a workspace record holds the name.
-        record: bool,
-    },
-    /// A worktree's branch points at another commit than the pin.
-    BranchMoved {
-        /// The checkout's folder.
-        folder: String,
-        /// The branch.
-        branch: String,
-        /// The commit that the archive pinned.
-        pinned: String,
-        /// The commit that the branch points at now.
-        tip: String,
-    },
-    /// The pinned commit is nowhere that mxv can read it.
-    CommitMissing {
-        /// The checkout's folder.
-        folder: String,
-        /// The commit.
-        commit: String,
-    },
-    /// A file of the archive differs from its recorded digest.
-    RootFileChanged {
-        /// The file, relative to the workspace's directory.
-        path: String,
-    },
-    /// An entry of the archive's tar of ignored files is missing or differs
-    /// from its digest; `--force` restores without it.
-    IgnoredDamaged {
-        /// Each archived path, as `<folder>/<path>`.
-        paths: Vec<String>,
-    },
-    /// The rebuilt workspace already holds something at an ignored entry's
-    /// path.
-    IgnoredTaken {
-        /// Each archived path, as `<folder>/<path>`.
-        paths: Vec<String>,
-    },
-    /// The archive holds files that a host's [`ArchiveHook`](crate::ArchiveHook)
-    /// kept, and the [`Archives`] have no hook to check them, so a restore
-    /// would drop them. Nothing was written. The host that made the archive
-    /// restores it.
-    HostHookMissing {
-        /// The name of the host profile that owned the workspace, or
-        /// `None` when the record names none.
-        owner: Option<crate::host::HostName>,
-    },
-    /// A host file of the archive is missing or differs from its recorded
-    /// digest. The restore was undone and the archive is whole.
-    HostFilesDamaged {
-        /// Each file, relative to the host's directory.
-        paths: Vec<String>,
-    },
-    /// The host's [`ArchiveHook::check`](crate::ArchiveHook::check) refused
-    /// the files that the restore put back. The restore was undone and the
-    /// archive is whole.
-    HostCheckFailed {
-        /// The hook's message.
-        message: String,
-    },
 }
 
 /// A restore that [`Workspaces::plan_restore`] found nothing in the way of.
@@ -366,6 +263,15 @@ impl<B: Backend> Workspaces<B> {
         let mut gone = Vec::new();
         for checkout in &archive.checkouts {
             if let Some(mirror) = &checkout.mirror {
+                // Only a clone connects to its origin, and an origin that an
+                // older archive recorded with a query is refused before the
+                // restore makes anything.
+                if let Some(Err(refusal)) = checkout.origin.as_ref().map(ArchivedOrigin::url) {
+                    return refused(RestoreRefusal::OriginRefused {
+                        folder: checkout.folder.clone(),
+                        refusal,
+                    });
+                }
                 let exists = mirror.join("HEAD").is_file();
                 let lost = !exists || self.pins_gone(checkout)?;
                 if lost && checkout.origin.is_none() {
@@ -648,13 +554,18 @@ impl<B: Backend> Workspaces<B> {
         let _lock = self.lock_mirror(mirror)?;
         let exists = mirror.join("HEAD").is_file();
         let fresh = !exists || self.pins_gone(checkout)?;
-        let Some(origin) = &checkout.origin else {
+        let Some(origin) = checkout
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.url().ok())
+        else {
             return Ok(false);
         };
         self.backend.prepare_mirror(mirror)?;
+        let origin = GitRemote::from(origin.clone());
         let fetched = self
             .backend
-            .fetch_mirror(mirror, origin, &default_branch(&checkout.base));
+            .fetch_mirror(mirror, &origin, &default_branch(&checkout.base));
         match fetched {
             Ok(()) => {}
             Err(error) if !fresh => warnings.push(format!(
@@ -951,13 +862,19 @@ impl<B: Backend> Workspaces<B> {
         // when the archived clone had none, and loses it below.
         let origin = archived
             .origin
-            .clone()
-            .unwrap_or_else(|| archived.pin_repository().display().to_string());
+            .as_ref()
+            .and_then(|origin| origin.url().ok())
+            .cloned()
+            .unwrap_or_else(|| RepoUrl::Local {
+                scheme: None,
+                path: archived.pin_repository().to_path_buf(),
+            });
         let start = if archived.detached {
             CloneStart::Detached(&archived.commit)
         } else {
             CloneStart::Pinned(&archived.commit)
         };
+        let origin = GitRemote::from(origin);
         self.make_clone_at(checkout, &origin, start, false, &mut made.clones)?;
         if archived.origin.is_none() {
             self.backend.remove_origin(&checkout.path)?;

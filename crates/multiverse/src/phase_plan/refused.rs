@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use crate::mirror::RepoOrigin;
+
 /// A bind of a provided variable that names no port of the workspace: the
 /// process that reads it, the variable, what the bind names, and what is
 /// wrong.
@@ -70,13 +72,9 @@ pub struct NeedTarget {
 /// The repository of a need that the workspace has no checkout of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingRepo {
-    /// The origin of the repository as mxv's output names it, such as
-    /// `github.com/acme/dispatcher`, with any password of its URL left
-    /// out. It is text because a parsed origin keeps the password.
-    pub origin: String,
-    /// Whether mxv left out of `origin` a password that the need's URL
-    /// carries, so the person's git credential helper must supply it.
-    pub credential_removed: bool,
+    /// The origin of the repository, such as `github.com/acme/dispatcher`,
+    /// which prints as the need gave it and holds no credential.
+    pub origin: RepoOrigin,
 }
 
 /// The binds that a check refused, at least one, in the order of their

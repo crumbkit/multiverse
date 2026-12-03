@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::host::Host;
+use crate::repo_url::GitRemote;
 
 /// A repository that a workspace can check out: its top-level directory
 /// and the name that its checkout directory takes.
@@ -401,12 +402,14 @@ pub trait Backend {
     fn stray_commits(&self, dir: &Path, revision: &str) -> Result<u32, Error>;
 
     /// Returns the URL of the repository's remote named `origin`, as its
-    /// config holds it.
+    /// config holds it, read by [`RepoUrl::from_remote`](crate::RepoUrl::from_remote).
     ///
     /// # Errors
     ///
-    /// Returns [`Error::NoOrigin`] when the repository has no `origin`.
-    fn origin_url(&self, repository: &Path) -> Result<String, Error>;
+    /// Returns [`Error::NoOrigin`] when the repository has no `origin`, and
+    /// [`Error::OriginRefused`] when the URL has a query, a fragment or a
+    /// scheme that mxv does not fetch from, or starts with `-`.
+    fn origin_url(&self, repository: &Path) -> Result<GitRemote, Error>;
 
     /// Makes `mirror` a bare repository when it is not one yet, and sets the
     /// config that keeps it from losing objects: `gc.auto=0`,
@@ -419,20 +422,21 @@ pub trait Backend {
     /// made, and the failure of the init or the config.
     fn prepare_mirror(&self, mirror: &Path) -> Result<(), Error>;
 
-    /// Fetches every branch and tag of the origin at `url` into the bare
+    /// Fetches every branch and tag of the origin `url` into the bare
     /// `mirror`, deletes the mirror's branches that the origin no longer
     /// has, and points the mirror's `HEAD` at its branch `default`. The
     /// fetch uses the person's own git config, so a credential helper
-    /// answers as it does for any other fetch. It records `url` in the
-    /// mirror's config as `mxv.origin`, with the user name of an SSH URL and
-    /// never a password, which [`Backend::mirror_origin`] reads.
+    /// answers as it does for any other fetch. It records the [`RepoUrl`](crate::RepoUrl)
+    /// of `url` in the mirror's config as `mxv.origin`, with the user name
+    /// of an SSH URL and never a password, which [`Backend::mirror_origin`]
+    /// reads.
     ///
     /// # Errors
     ///
     /// Returns [`Error::SshRefused`] when ssh refuses to connect to an SSH
     /// origin, [`Error::MirrorFetchFailed`] when the fetch fails otherwise,
     /// and the failure of setting `HEAD`.
-    fn fetch_mirror(&self, mirror: &Path, url: &str, default: &str) -> Result<(), Error>;
+    fn fetch_mirror(&self, mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error>;
 
     /// Returns the branch that the `HEAD` of the origin at `url` names, such
     /// as `main`, as `git ls-remote --symref` reads it, or `None` when the
@@ -446,7 +450,7 @@ pub trait Backend {
     /// Returns [`Error::SshRefused`] when ssh refuses to connect to an SSH
     /// origin, and [`Error::MirrorFetchFailed`] when the read fails
     /// otherwise.
-    fn remote_default(&self, mirror: &Path, url: &str) -> Result<Option<String>, Error>;
+    fn remote_default(&self, mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error>;
 
     /// Returns the URL that the bare `mirror` last fetched from, as
     /// [`Backend::fetch_mirror`] records it in the mirror's config: an SSH
@@ -477,7 +481,7 @@ pub trait Backend {
     /// # Errors
     ///
     /// Returns the failure of the clone or of setting the URL.
-    fn clone_mirror(&self, mirror: &Path, checkout: &Path, url: &str) -> Result<(), Error>;
+    fn clone_mirror(&self, mirror: &Path, checkout: &Path, url: &GitRemote) -> Result<(), Error>;
 
     /// Returns the path of the repository's `info/exclude` file, which holds
     /// the ignore rules that the person keeps outside `.gitignore`. The file

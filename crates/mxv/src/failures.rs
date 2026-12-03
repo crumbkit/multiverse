@@ -5,10 +5,15 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
-use multiverse::{Allow, BadName, Error, SshRefusal};
+use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal};
 
+mod origin;
+mod recovery;
 #[cfg(test)]
 mod tests;
+
+use origin::origin_recovery;
+use recovery::library_recovery;
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line
@@ -133,6 +138,12 @@ pub const REPOSITORY_NO_DEFAULT_BRANCH: Code =
 /// The code of an origin, named in place of a repository, that has no
 /// default branch.
 pub const ORIGIN_NO_DEFAULT_BRANCH: Code = Code::from_spelling("mxv::origin::no_default_branch");
+/// The code of a `--repo` URL that can carry a credential or reach git as
+/// an option, such as one with a password or a query.
+pub const ORIGIN_REFUSED: Code = Code::from_spelling("mxv::origin::refused");
+/// The code of a repository whose `origin` is a URL that mxv does not
+/// fetch from, such as one with a query.
+pub const REPOSITORY_ORIGIN_REFUSED: Code = Code::from_spelling("mxv::repository::origin_refused");
 /// The code of a `git` program that cannot start.
 pub const GIT_NOT_FOUND: Code = Code::from_spelling("mxv::git::not_found");
 /// The code of a git command that failed.
@@ -436,6 +447,12 @@ pub(crate) enum MxvFailure {
         /// The rule it breaks.
         reason: String,
     },
+    /// A `--repo` value is a URL that can carry a credential or reach git
+    /// as an option, which mxv does not take on its command line.
+    OriginRefused {
+        /// Why the URL is refused. It holds no part of the value.
+        refusal: RepoUrlError,
+    },
     /// The workspace has no checkout with the folder.
     CheckoutNotFound {
         /// The workspace's name.
@@ -550,6 +567,7 @@ impl From<Error> for MxvFailure {
             },
             Error::RepositoryNotFound { .. }
             | Error::NoOrigin { .. }
+            | Error::OriginRefused { .. }
             | Error::EmptyOrigin { .. }
             | Error::NoDefaultBranch { .. }
             | Error::OriginNoBranch { .. }
@@ -628,9 +646,11 @@ pub(crate) const CODES: &[Code<'static>] = &[
     CHECKOUT_RESUME_BLOCKED,
     REPOSITORY_NOT_FOUND,
     REPOSITORY_NO_ORIGIN,
+    REPOSITORY_ORIGIN_REFUSED,
     REPOSITORY_EMPTY_ORIGIN,
     REPOSITORY_NO_DEFAULT_BRANCH,
     ORIGIN_NO_DEFAULT_BRANCH,
+    ORIGIN_REFUSED,
     GIT_NOT_FOUND,
     GIT_FAILED,
     GIT_TIMED_OUT,
@@ -783,6 +803,7 @@ impl Failure for MxvFailure {
             Self::BranchExists { .. } => BRANCH_EXISTS,
             Self::FolderTaken { .. } => CHECKOUT_NAME_TAKEN,
             Self::BadFolder { .. } | Self::ExistingFolderInvalid { .. } => CHECKOUT_INVALID_NAME,
+            Self::OriginRefused { .. } => ORIGIN_REFUSED,
             Self::CheckoutNotFound { .. } => CHECKOUT_NOT_FOUND,
             Self::Worktrees { .. } => WORKSPACE_WORKTREE_KIND,
             Self::ManifestNeeded { .. } => MANIFEST_NEEDED,
@@ -797,6 +818,7 @@ impl Failure for MxvFailure {
             Self::Library(error) => match error {
                 Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND,
                 Error::NoOrigin { .. } => REPOSITORY_NO_ORIGIN,
+                Error::OriginRefused { .. } => REPOSITORY_ORIGIN_REFUSED,
                 Error::EmptyOrigin { .. } => REPOSITORY_EMPTY_ORIGIN,
                 Error::NoDefaultBranch { .. } => REPOSITORY_NO_DEFAULT_BRANCH,
                 Error::OriginNoBranch { .. } => ORIGIN_NO_DEFAULT_BRANCH,
@@ -946,6 +968,7 @@ impl Failure for MxvFailure {
             Self::BadFolder { .. } => Recovery::hint(
                 "give the checkout a folder with `--as <FOLDER>` right after its `--repo`, of 1 to 64 lowercase letters, digits, '-', '_' and '.', starting with a letter or a digit, other than mxv.toml",
             ),
+            Self::OriginRefused { refusal } => Recovery::hint(origin_recovery(*refusal)),
             Self::CheckoutNotFound { name, .. } => {
                 Recovery::Run(Call::new(&["show"]).value("names", name))
             }
@@ -1032,6 +1055,7 @@ impl Failure for MxvFailure {
             | Self::BranchExists { .. }
             | Self::FolderTaken { .. }
             | Self::BadFolder { .. }
+            | Self::OriginRefused { .. }
             | Self::CheckoutNotFound { .. }
             | Self::Worktrees { .. }
             | Self::ManifestNeeded { .. }
@@ -1150,6 +1174,7 @@ impl Failure for MxvFailure {
             Self::BadFolder { folder, reason } => {
                 vec![Field::new("folder", folder), Field::new("reason", reason)]
             }
+            Self::OriginRefused { .. } => Vec::new(),
             Self::CheckoutNotFound {
                 name,
                 checkout,
@@ -1194,154 +1219,6 @@ impl Failure for MxvFailure {
     }
 }
 
-/// Returns the next step after a technical failure of the library.
-fn library_recovery(error: &Error) -> Recovery {
-    match error {
-        Error::RepositoryNotFound { .. } => {
-            Recovery::hint("pass --repo the path of a git repository that has a working tree")
-        }
-        Error::NoOrigin { repository } => Recovery::hint(format!(
-            "add a remote named origin to {}",
-            shown(repository)
-        )),
-        Error::EmptyOrigin { repository } => Recovery::hint(format!(
-            "push an initial commit to the default branch of origin, such as with `git commit --allow-empty -m 'Start' && git push -u origin HEAD:main` in {}, and run the command again",
-            shown(repository)
-        )),
-        Error::NoDefaultBranch { repository } => Recovery::hint(format!(
-            "push an initial commit to the default branch of origin, or run `git remote set-head origin --auto` in {} when origin already has one",
-            shown(repository)
-        )),
-        Error::OriginNoBranch { origin, .. } => Recovery::hint(format!(
-            "push a commit to the default branch of {origin}, or check that `git ls-remote --symref {origin} HEAD` names a branch, and run the command again"
-        )),
-        Error::ProgramMissing { .. } => Recovery::hint("install git and put it on PATH"),
-        Error::CommandFailed { .. } => {
-            Recovery::hint("fix the cause that git's message names, and run the command again")
-        }
-        Error::TimedOut { operation, dir, .. } => Recovery::hint(format!(
-            "check that git {operation} can finish in {}, such as that its origin answers and no other git command holds a lock there, and run the command again; when `mxv list` still lists the workspace, `mxv remove <NAME> --force` removes what is left",
-            shown(dir)
-        )),
-        Error::StateUnreadable { path, .. } => {
-            Recovery::hint(format!("make {} readable", shown(path)))
-        }
-        Error::CorruptRecord { path, .. } => Recovery::hint(format!(
-            "repair {} or delete it, which makes mxv forget that workspace",
-            shown(path)
-        )),
-        Error::NewerRecord { .. } => {
-            Recovery::hint("upgrade mxv to the version that wrote the record, or a later one")
-        }
-        Error::Inaccessible { path, .. } => Recovery::hint(format!(
-            "make the directories above {} searchable, and run the command again",
-            shown(path)
-        )),
-        Error::MismatchedRecord { path, .. } => Recovery::hint(format!(
-            "rename {} to the name that it holds, or delete it, which makes mxv forget that workspace",
-            shown(path)
-        )),
-        Error::Unwritable { path, .. } => Recovery::hint(format!(
-            "make {} writable, and run the command again",
-            shown(path)
-        )),
-        Error::ProcessUnstartable { process, .. } => Recovery::hint(format!(
-            "check that the cwd of {process} in mxv.toml exists in the checkout, and run the command again"
-        )),
-        Error::ProcessTable { .. } => Recovery::hint("put ps on PATH, and run the command again"),
-        Error::UnsupportedOs { .. } => Recovery::hint(
-            "run mxv on a version of the operating system whose process table it reads, and report the version and the message",
-        ),
-        Error::NoFreePort { .. } => Recovery::hint(
-            "widen `ports_range` in the config file, or remove workspaces that hold ports you no longer need",
-        ),
-        Error::MirrorBusy { .. } => Recovery::hint(
-            "wait for the other mxv command that fetches the mirror to finish, such as another `mxv new` of the same repository, and run the command again",
-        ),
-        Error::MirrorFetchFailed { origin, .. } => Recovery::hint(format!(
-            "check that the machine is online and that `git ls-remote {origin}` works with your credentials, and run the command again"
-        )),
-        Error::SshRefused {
-            login,
-            port,
-            refusal,
-            ..
-        } => ssh_recovery(error.ssh_host().unwrap_or(login), login, *port, *refusal),
-        Error::TemplateInvalid { path, .. } => Recovery::hint(format!(
-            "fix {} as the README's section on templates describes, with a top-level [template] table that lists its origins, or move it out of the templates directory, and run the command again; `--manifest <FILE>` copies a file of your choice in place of a template",
-            shown(path)
-        )),
-        Error::TemplateAmbiguous { origin, .. } => Recovery::hint(format!(
-            "list {origin} in the [template] table of one template only, or pass `--manifest <FILE>` to choose the file, and run the command again"
-        )),
-        Error::ManifestUntrusted { path, .. } => Recovery::hint(format!(
-            "read {}, copy it to a file of your own outside every git repository and outside the workspaces' root, such as a template in the config directory's `mxv/templates`, and pass that file to `--manifest`",
-            shown(path)
-        )),
-        Error::Busy { .. } | Error::GrantsBusy { .. } | Error::KeychainRefused { .. } => {
-            lock_recovery(error)
-        }
-        Error::DatedNamesTaken { name, last } => Recovery::hint(format!(
-            "rename or remove a workspace or archive that holds a dated name of {name}, such as {last}, then run `mxv repair {name}` again"
-        )),
-        Error::StoppedRestoreHoldsOtherFiles { path, paths, .. } => Recovery::hint(format!(
-            "move or delete these entries of {}, which the stopped restore did not make, and run the command again: {}",
-            shown(path),
-            paths.join(", ")
-        )),
-        Error::DockerMissing { .. } => Recovery::hint(
-            "install docker and put it on PATH, and run the command again; a workspace that has run containers needs docker until `mxv remove` removes it",
-        ),
-        Error::DockerNoAddressPool { .. } => Recovery::hint(
-            "list docker's networks with `docker network ls`, remove the ones nothing uses with `docker network prune`, or add address pools under `default-address-pools` in the docker daemon's settings, and run the command again",
-        ),
-        Error::DockerComposeMissing { .. } => Recovery::hint(
-            "install the docker compose plugin, such as with Docker Desktop or your package manager's docker-compose-plugin, and run the command again",
-        ),
-        Error::DockerUnavailable { .. } => Recovery::hint(
-            "start the docker daemon, such as by opening Docker Desktop, and run the command again",
-        ),
-        Error::DockerFailed { operation, .. } => Recovery::hint(format!(
-            "read docker's message, fix what `docker {operation}` reports, such as an image name that cannot be pulled, and run the command again"
-        )),
-        Error::DockerForeign { kind, name } => Recovery::hint(format!(
-            "find out who made the docker {kind} {name}, rename or remove it with docker if nobody needs it, and run the command again"
-        )),
-        Error::Phase { .. } => Recovery::hint(
-            "read phase's message, fix what it names, and run the command again; `mxv status` shows what runs",
-        ),
-        Error::StateChanged { .. } => Recovery::hint(
-            "another mxv command changed the workspace meanwhile; run the command again",
-        ),
-        Error::TransitionRefused { .. }
-        | Error::MismatchedCheckout { .. }
-        | Error::WrongLock { .. }
-        | Error::HostMismatch { .. } => Recovery::hint(
-            "this is a defect of mxv, and no command should reach it; report it with the command that you ran",
-        ),
-        Error::OtherHost { owner, .. } => Recovery::hint(format!(
-            "the program whose host profile is {owner} made it; change or remove it with that program"
-        )),
-        Error::ArchiveUnfinished { name, readable } => Recovery::hint(if *readable {
-            format!(
-                "run `mxv archive {name}`, which finishes the archive that an older mxv started, or `mxv remove {name}` when that archive refuses"
-            )
-        } else {
-            format!(
-                "read why the archive record of {name} cannot be read in `mxv list --archived`, then move it aside by hand or run `mxv remove {name}`"
-            )
-        }),
-        Error::RecordMissing { .. }
-        | Error::HostDataTooLarge { .. }
-        | Error::HostHookFailed { .. }
-        | Error::HostFileUnkeepable { .. }
-        | Error::HostFilesTooMany { .. }
-        | Error::HostFileTooLarge { .. }
-        | Error::HostFilesTooLarge { .. } => Recovery::Retry,
-        _ => Recovery::Retry,
-    }
-}
-
 /// Returns the recovery of a lock that another command holds, or of a
 /// Keychain that refused to delete a workspace's items.
 fn lock_recovery(error: &Error) -> Recovery {
@@ -1377,11 +1254,26 @@ fn lock_fields(error: &Error) -> Vec<Field<'_>> {
 
 /// Returns the values at fault in a failure that names the origin `origin`
 /// and its mirror `mirror`.
-fn origin_fields<'a>(origin: &'a str, mirror: &std::path::Path) -> Vec<Field<'a>> {
+fn origin_fields<'a>(origin: &multiverse::RepoUrl, mirror: &std::path::Path) -> Vec<Field<'a>> {
     vec![
-        Field::new("origin", origin),
+        Field::new("origin", origin.to_string()),
         Field::new("mirror", shown(mirror)),
     ]
+}
+
+/// Returns the values at fault in a docker command that failed: its
+/// operation, the container when it names one, and docker's message.
+fn docker_fields<'a>(
+    operation: &'a str,
+    container: Option<&'a str>,
+    message: &'a str,
+) -> Vec<Field<'a>> {
+    let mut fields = vec![Field::new("operation", operation)];
+    if let Some(container) = container {
+        fields.push(Field::new("container", container));
+    }
+    fields.push(Field::new("message", message));
+    fields
 }
 
 /// Returns the values at fault in a technical failure of the library.
@@ -1389,6 +1281,7 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
     match error {
         Error::RepositoryNotFound { path } => vec![Field::new("path", shown(path))],
         Error::NoOrigin { repository }
+        | Error::OriginRefused { repository, .. }
         | Error::EmptyOrigin { repository }
         | Error::NoDefaultBranch { repository } => {
             vec![Field::new("repository", shown(repository))]
@@ -1478,7 +1371,7 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
             mirror,
             message,
         } => vec![
-            Field::new("origin", origin),
+            Field::new("origin", origin.to_string()),
             Field::new("mirror", shown(mirror)),
             Field::new("message", message),
         ],
@@ -1488,7 +1381,7 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
             message,
             ..
         } => vec![
-            Field::new("remote", remote),
+            Field::new("remote", remote.to_string()),
             Field::new("host", error.ssh_host().unwrap_or(login)),
             Field::new("message", message),
         ],
@@ -1507,14 +1400,7 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
             container,
             message,
             ..
-        } => {
-            let mut fields = vec![Field::new("operation", operation.as_str())];
-            if let Some(container) = container {
-                fields.push(Field::new("container", container));
-            }
-            fields.push(Field::new("message", message));
-            fields
-        }
+        } => docker_fields(operation, container.as_deref(), message),
         Error::DockerForeign { kind, name } => {
             vec![Field::new("kind", *kind), Field::new("name", name)]
         }
@@ -1533,8 +1419,8 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
         | Error::ProcessTable { .. }
         | Error::UnsupportedOs { .. }
         | Error::NoFreePort { .. }
-        | Error::DockerMissing { .. } => Vec::new(),
-        _ => Vec::new(),
+        | Error::DockerMissing { .. }
+        | _ => Vec::new(),
     }
 }
 
@@ -1596,6 +1482,7 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
         | MxvFailure::BranchExists { .. }
         | MxvFailure::FolderTaken { .. }
         | MxvFailure::BadFolder { .. }
+        | MxvFailure::OriginRefused { .. }
         | MxvFailure::CheckoutNotFound { .. }
         | MxvFailure::Worktrees { .. }
         | MxvFailure::NoHome
@@ -1661,6 +1548,7 @@ fn add_message(failure: &MxvFailure) -> String {
         | MxvFailure::BranchExists { .. }
         | MxvFailure::FolderTaken { .. }
         | MxvFailure::BadFolder { .. }
+        | MxvFailure::OriginRefused { .. }
         | MxvFailure::CheckoutNotFound { .. }
         | MxvFailure::Worktrees { .. }
         | MxvFailure::NoHome
@@ -1680,6 +1568,28 @@ fn replaced(formatter: &mut fmt::Formatter<'_>, name: &str, id: &str) -> fmt::Re
         formatter,
         "the workspace {name} was archived or removed while mxv waited for its lock, and another workspace, with the stable id {id}, took the name, so mxv changed nothing; run the command again to act on the new workspace"
     )
+}
+
+/// Writes why the config file at `path` is invalid, at `line` when the
+/// parser names one.
+fn bad_config(
+    formatter: &mut fmt::Formatter<'_>,
+    path: &Path,
+    line: Option<usize>,
+    reason: &str,
+) -> fmt::Result {
+    match line {
+        Some(line) => write!(
+            formatter,
+            "the config file {} is invalid at line {line}: {reason}",
+            shown(path)
+        ),
+        None => write!(
+            formatter,
+            "the config file {} is invalid: {reason}",
+            shown(path)
+        ),
+    }
 }
 
 impl fmt::Display for MxvFailure {
@@ -1787,6 +1697,7 @@ impl fmt::Display for MxvFailure {
             Self::BadFolder { folder, reason } => {
                 write!(formatter, "`{folder}` is not a folder name: {reason}")
             }
+            Self::OriginRefused { refusal } => origin::fmt_refused(formatter, *refusal),
             Self::CheckoutNotFound {
                 name, checkout, ..
             } => write!(
@@ -1809,14 +1720,7 @@ impl fmt::Display for MxvFailure {
                 "MXV_ROOT is the relative path {}, and mxv needs an absolute path",
                 shown(value)
             ),
-            Self::BadConfig { path, line, reason } => match line {
-                Some(line) => write!(
-                    formatter,
-                    "the config file {} is invalid at line {line}: {reason}",
-                    shown(path)
-                ),
-                None => write!(formatter, "the config file {} is invalid: {reason}", shown(path)),
-            },
+            Self::BadConfig { path, line, reason } => bad_config(formatter, path, *line, reason),
             Self::ConfigUnreadable { path, source } => write!(
                 formatter,
                 "mxv cannot read the config file {}: {source}",
@@ -1853,6 +1757,7 @@ impl std::error::Error for MxvFailure {
             | Self::BranchExists { .. }
             | Self::FolderTaken { .. }
             | Self::BadFolder { .. }
+            | Self::OriginRefused { .. }
             | Self::CheckoutNotFound { .. }
             | Self::Worktrees { .. }
             | Self::ManifestNeeded { .. }

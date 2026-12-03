@@ -47,6 +47,7 @@ mod provision;
 mod proxy;
 mod record;
 mod redacted;
+mod repo_url;
 mod runs;
 mod service;
 mod store;
@@ -56,9 +57,9 @@ mod workspaces;
 pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveHook, ArchiveId, ArchiveOptions,
     ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState,
-    ArchivedCheckout, ArchivedRemoval, Archives, FileStatus, HOST_ARCHIVE_VERSION, HookError,
-    HostFile, IgnoredEntry, IgnoredKind, IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash, KeptWip,
-    LostPin, MOST_HOST_FILE_BYTES, MOST_HOST_FILES, MirrorLoss, NO_HOST_ARCHIVE_VERSION,
+    ArchivedCheckout, ArchivedOrigin, ArchivedRemoval, Archives, FileStatus, HOST_ARCHIVE_VERSION,
+    HookError, HostFile, IgnoredEntry, IgnoredKind, IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash,
+    KeptWip, LostPin, MOST_HOST_FILE_BYTES, MOST_HOST_FILES, MirrorLoss, NO_HOST_ARCHIVE_VERSION,
     OLDER_ARCHIVE_VERSION, PortChange, PutBack, RestoreMark, RestoreOptions, RestoreOutcome,
     RestorePlan, RestorePlanned, RestoreRefusal, Restored, RootEntry, RootKind, Uncommitted,
     Unkeepable, Unkept, UnkeptKind, WIP_MESSAGE,
@@ -120,6 +121,7 @@ pub use crate::record::{
     WORKTREE_RECORD_VERSION, Workspace, WorkspaceKind, WorkspaceState, agents_text,
 };
 pub use crate::redacted::Redacted;
+pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
     Admission, Asked, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Exec, ExecEnd,
     ExecTarget, ExitReason, Footprint, Granting, Kind, LogOutput, MiseListing, MiseTaskName,

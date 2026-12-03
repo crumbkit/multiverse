@@ -60,8 +60,9 @@ use crate::backend::{
 };
 use crate::error::Error;
 use crate::host::Host;
-use crate::mirror::{recorded_origin, redacted};
+use crate::mirror::redacted;
 use crate::process::{deadline_in, ran_to_its_end};
+use crate::repo_url::{GitRemote, RepoUrl};
 use crate::store;
 
 mod archive;
@@ -589,7 +590,8 @@ impl Backend for Git {
         .filter(|origin| origin.status.success())
         .map(|origin| trimmed(&origin.stdout));
         Err(url
-            .and_then(|url| ssh::refused(&url, &fetched.stderr))
+            .and_then(|url| RepoUrl::from_remote(&url).ok())
+            .and_then(|url| ssh::refused(url.url(), &fetched.stderr))
             .unwrap_or_else(|| fetched.failure("fetch origin", repository)))
     }
 
@@ -905,19 +907,21 @@ impl Backend for Git {
         Ok(count(&counted))
     }
 
-    fn origin_url(&self, repository: &Path) -> Result<String, Error> {
+    fn origin_url(&self, repository: &Path) -> Result<GitRemote, Error> {
         let origin = run(
             repository,
             ["remote", "get-url", "origin"],
             "remote get-url",
             LOCAL_DEADLINE,
         )?;
+        let repository = repository.to_path_buf();
         if !origin.status.success() {
-            return Err(Error::NoOrigin {
-                repository: repository.to_path_buf(),
-            });
+            return Err(Error::NoOrigin { repository });
         }
-        Ok(trimmed(&origin.stdout))
+        RepoUrl::from_remote(&trimmed(&origin.stdout)).map_err(|refusal| Error::OriginRefused {
+            repository,
+            refusal,
+        })
     }
 
     fn prepare_mirror(&self, mirror: &Path) -> Result<(), Error> {
@@ -947,7 +951,7 @@ impl Backend for Git {
         Ok(())
     }
 
-    fn fetch_mirror(&self, mirror: &Path, url: &str, default: &str) -> Result<(), Error> {
+    fn fetch_mirror(&self, mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error> {
         let fetched = run_in_mirror(
             mirror,
             [
@@ -955,7 +959,8 @@ impl Backend for Git {
                 "--quiet",
                 "--prune",
                 "--no-auto-gc",
-                url,
+                "--",
+                url.for_git(),
                 "+refs/heads/*:refs/heads/*",
                 "+refs/tags/*:refs/tags/*",
             ],
@@ -963,11 +968,11 @@ impl Backend for Git {
             FETCH_DEADLINE,
         )?;
         if !fetched.status.success() {
-            if let Some(refused) = ssh::refused(url, &fetched.stderr) {
+            if let Some(refused) = ssh::refused(url.url(), &fetched.stderr) {
                 return Err(refused);
             }
             return Err(Error::MirrorFetchFailed {
-                origin: redacted(url),
+                origin: Box::new(url.url().clone()),
                 mirror: mirror.to_path_buf(),
                 message: explanation(fetched.status, &fetched.stderr),
             });
@@ -983,7 +988,7 @@ impl Backend for Git {
         // git writes the URL into `FETCH_HEAD` without its user name, so
         // the mirror keeps its own copy, without a password, for a later
         // fetch of the short form.
-        let recorded = recorded_origin(url);
+        let recorded = url.url().to_string();
         run_in_mirror(
             mirror,
             ["config", MIRROR_ORIGIN_KEY, recorded.as_str()],
@@ -1008,21 +1013,21 @@ impl Backend for Git {
         Ok((found.status.success() && !url.is_empty()).then_some(url))
     }
 
-    fn remote_default(&self, mirror: &Path, url: &str) -> Result<Option<String>, Error> {
+    fn remote_default(&self, mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error> {
         // The origin is read before the mirror may exist, and `ls-remote`
         // needs no repository, so it runs in the root directory.
         let listed = run(
             Path::new("/"),
-            ["ls-remote", "--symref", "--", url, "HEAD"],
+            ["ls-remote", "--symref", "--", url.for_git(), "HEAD"],
             "ls-remote",
             FETCH_DEADLINE,
         )?;
         if !listed.status.success() {
-            if let Some(refused) = ssh::refused(url, &listed.stderr) {
+            if let Some(refused) = ssh::refused(url.url(), &listed.stderr) {
                 return Err(refused);
             }
             return Err(Error::MirrorFetchFailed {
-                origin: redacted(url),
+                origin: Box::new(url.url().clone()),
                 mirror: mirror.to_path_buf(),
                 message: explanation(listed.status, &listed.stderr),
             });
@@ -1060,7 +1065,7 @@ impl Backend for Git {
         Ok(found.status.success().then(|| branch.to_owned()))
     }
 
-    fn clone_mirror(&self, mirror: &Path, checkout: &Path, url: &str) -> Result<(), Error> {
+    fn clone_mirror(&self, mirror: &Path, checkout: &Path, url: &GitRemote) -> Result<(), Error> {
         let parent = checkout.parent().unwrap_or(checkout);
         run(
             parent,
@@ -1080,7 +1085,7 @@ impl Backend for Git {
         .ok("clone --shared", parent)?;
         run(
             checkout,
-            ["remote", "set-url", "origin", url],
+            ["remote", "set-url", "--", "origin", url.for_git()],
             "remote set-url",
             LOCAL_DEADLINE,
         )?

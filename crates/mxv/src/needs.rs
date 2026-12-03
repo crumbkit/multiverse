@@ -277,8 +277,15 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
     let no_origin = || NeedsFailure::NoOrigin {
         dir: root.display().to_string(),
     };
-    let url = Git.origin_url(&root).map_err(MxvFailure::from)?;
-    let origin = RepoOrigin::parse(&url)
+    // A repository whose origin mxv refuses, such as one with a query,
+    // has no origin key either.
+    let url = match Git.origin_url(&root) {
+        Ok(url) => url,
+        Err(Error::OriginRefused { .. }) => return Err(no_origin().into()),
+        Err(error) => return Err(MxvFailure::from(error).into()),
+    };
+    let origin = RepoOrigin::parse(&url.url().to_string())
+        .ok()
         .and_then(|origin| origin.origin_key())
         .ok_or_else(no_origin)?;
     let mut row = NeedsRow {

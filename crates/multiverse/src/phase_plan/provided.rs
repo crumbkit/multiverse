@@ -287,7 +287,7 @@ impl Place {
                     "the need `{}` of {} names the repository {}",
                     need.name,
                     self.needs_file.display(),
-                    shown(origin)
+                    origin
                 );
                 Some(match self.checkout_of(origin) {
                     Some(folder) => {
@@ -612,7 +612,7 @@ fn deployed_target(
     };
     Some(Ok(DeployedTarget {
         folder: deployed.folder.clone(),
-        repo: deployed.repo.as_ref().map(shown),
+        repo: deployed.repo.as_ref().map(ToString::to_string),
         url: url.as_str().to_owned(),
     }))
 }
@@ -654,8 +654,7 @@ fn need_named(
         name: name.to_owned(),
         file: file.to_path_buf(),
         missing_repo: repo.map(|origin| MissingRepo {
-            origin: shown(origin),
-            credential_removed: shown(origin) != origin.as_str(),
+            origin: origin.clone(),
         }),
         deployed: deployed.map(str::to_owned),
     }))
@@ -843,8 +842,7 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
         return Err(Unknown {
             target: need_named(name, &place.needs_file, Some(origin), None),
             ..unknown(format!(
-                "the workspace has no checkout of {}, which the need `{name}` of {file} names",
-                shown(origin)
+                "the workspace has no checkout of {origin}, which the need `{name}` of {file} names"
             ))
         });
     };
@@ -902,15 +900,6 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
         unit,
         port,
     })
-}
-
-/// Returns `origin` as mxv's output names it: without the password, and
-/// the user name of a URL other than SSH, that a URL can carry. An SSH URL
-/// keeps its user name, such as `git@`, which selects the account on the
-/// host and is no secret, so `mxv add --repo` with the shown origin
-/// connects as the same user.
-fn shown(origin: &RepoOrigin) -> String {
-    crate::mirror::recorded_origin(origin.as_str())
 }
 
 /// Returns the ports that `unit` uses: a process's `ports`, its `listen`,
@@ -1289,14 +1278,14 @@ fn skipped_need(
         return without_url(place, name, reference, deployed).map(|table| Skipped {
             variable: name.as_str().to_owned(),
             checkout: deployed.folder.clone(),
-            need: Some((need.to_owned(), shown(origin))),
+            need: Some((need.to_owned(), origin.to_string())),
             deployed: Some(table),
         });
     }
     place.checkout_of(origin).is_none().then(|| Skipped {
         variable: name.as_str().to_owned(),
         checkout: origin.folder().unwrap_or_default(),
-        need: Some((need.to_owned(), shown(origin))),
+        need: Some((need.to_owned(), origin.to_string())),
         deployed: None,
     })
 }

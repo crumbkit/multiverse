@@ -4,7 +4,7 @@
 //! mxv keeps one bare mirror for each origin, in a directory that the
 //! caller of [`Workspaces::with_mirrors`](crate::Workspaces::with_mirrors)
 //! names. A mirror's path below that directory is its origin's
-//! [`Origin::key`], so an `https` URL and an `ssh` URL of the same
+//! [`key`], so an `https` URL and an `ssh` URL of the same
 //! repository share one mirror. Each workspace's checkout is a
 //! `git clone --shared` of the mirror, which reads the mirror's objects
 //! through `.git/objects/info/alternates` and writes its own objects into
@@ -12,7 +12,10 @@
 //! sets `gc.auto=0` and `gc.pruneExpire=never` on it, never runs `git gc`
 //! or `git prune` in it, and never deletes it.
 
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
+
+use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError, scp_like};
 
 #[cfg(test)]
 mod tests;
@@ -21,90 +24,102 @@ mod tests;
 /// the mirrors of origins that are paths on this machine.
 const LOCAL: &str = "local";
 
-/// An origin URL, made absolute, and the path of its mirror below the
-/// mirror directory.
+/// The origin of a person's repository, with a relative path made
+/// absolute, and the path of its mirror below the mirror directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Origin {
-    /// The URL that git fetches from. A relative path is made absolute
+    /// The origin that git fetches from. A relative path is made absolute
     /// against the repository that names it, so it stays the same origin
     /// from the mirror and from each clone.
-    pub(crate) url: String,
+    pub(crate) url: GitRemote,
     /// The mirror's path below the mirror directory, such as
     /// `github.com/acme/app.git`.
     pub(crate) key: PathBuf,
 }
 
 impl Origin {
-    /// Returns the origin `url` of the repository at `repository`, or
-    /// `None` when the URL names no repository path.
-    ///
-    /// The key of a remote URL is its host in lower case, with its port
-    /// when the port is not the scheme's default, followed by its path,
-    /// ending in `.git`. A user name, a password and a scheme are left
-    /// out, so `https://github.com/acme/app`,
-    /// `git@github.com:acme/app.git` and
-    /// `ssh://git@github.com:22/acme/app` share the key
-    /// `github.com/acme/app.git`. The path keeps its case, because some
-    /// hosts tell `Acme/App` and `acme/app` apart.
-    ///
-    /// A local path, or a `file://` URL, has the key `local/` followed by
-    /// its absolute path with each link resolved, and `.git` added to its
-    /// last component, so `/srv/app` and `/srv/app.git`, which are
-    /// different repositories, have mirrors of their own.
-    ///
-    /// Each component is encoded as [`encoded`] describes, and a component
-    /// before the last that ends in `.git` or `.lock` has its last `.`
-    /// encoded too, so no key can leave the mirror directory, two
-    /// different URLs never share a key, and no mirror or mirror lock lies
-    /// inside another mirror's path.
-    pub(crate) fn parse(url: &str, repository: &Path) -> Option<Self> {
-        let url = url.trim();
-        if url.is_empty() {
-            return None;
-        }
-        let (host, path, url) = if let Some((scheme, rest)) = url.split_once("://") {
-            if scheme.eq_ignore_ascii_case("file") {
-                (None, resolved(Path::new(rest))?, url.to_owned())
-            } else {
-                let (authority, path) = rest.split_once('/')?;
-                (
-                    Some(host_of(authority, default_port(scheme))),
-                    path.to_owned(),
-                    url.to_owned(),
-                )
+    /// Returns the origin `remote` of the repository at `repository`, or
+    /// `None` when it names no repository path. Its key is the [`key`] of
+    /// the text that `remote` prints, which leaves out the user name and
+    /// password that [`key`] would leave out of the text that git reads.
+    pub(crate) fn of(remote: GitRemote, repository: &Path) -> Option<Self> {
+        let absolute = match remote.url() {
+            RepoUrl::Local { scheme: None, path } if path.is_relative() => {
+                Some(lexical(&repository.join(path)))
             }
-        } else if let Some((authority, path)) = scp_like(url) {
-            (
-                Some(host_of(authority, None)),
-                path.to_owned(),
-                url.to_owned(),
-            )
-        } else {
-            let absolute = lexical(&repository.join(url));
-            let text = absolute.to_str()?.to_owned();
-            (None, resolved(&absolute)?, text)
+            RepoUrl::Local { .. } | RepoUrl::Remote { .. } => None,
         };
-        let mut components: Vec<String> = path
-            .split('/')
-            .filter(|component| !component.is_empty() && *component != ".")
-            .map(str::to_owned)
-            .collect();
-        let last = components.pop()?;
-        let last = if host.is_some() {
-            last.strip_suffix(".git").unwrap_or(&last).to_owned()
-        } else {
-            last
-        };
-        if last.is_empty() {
-            return None;
-        }
-        let mut key = PathBuf::from(host.map_or_else(|| LOCAL.to_owned(), |host| encoded(&host)));
-        for component in &components {
-            key.push(directory(component));
-        }
-        key.push(format!("{}.git", encoded(&last)));
-        Some(Self { url, key })
+        let remote = absolute.map_or(remote, |path| {
+            GitRemote::from(RepoUrl::Local { scheme: None, path })
+        });
+        let key = key(&remote.url().to_string(), repository)?;
+        Some(Self { url: remote, key })
     }
+}
+
+/// Returns the mirror's path below the mirror directory for the origin
+/// `url` of the repository at `repository`, or `None` when the URL names no
+/// repository path.
+///
+/// The key of a remote URL is its host in lower case, with its port
+/// when the port is not the scheme's default, followed by its path,
+/// ending in `.git`. A user name, a password and a scheme are left
+/// out, so `https://github.com/acme/app`,
+/// `git@github.com:acme/app.git` and
+/// `ssh://git@github.com:22/acme/app` share the key
+/// `github.com/acme/app.git`. The path keeps its case, because some
+/// hosts tell `Acme/App` and `acme/app` apart.
+///
+/// A local path, or a `file://` URL, has the key `local/` followed by
+/// its absolute path with each link resolved, and `.git` added to its
+/// last component, so `/srv/app` and `/srv/app.git`, which are
+/// different repositories, have mirrors of their own.
+///
+/// Each component is encoded as [`encoded`] describes, and a component
+/// before the last that ends in `.git` or `.lock` has its last `.`
+/// encoded too, so no key can leave the mirror directory, two
+/// different URLs never share a key, and no mirror or mirror lock lies
+/// inside another mirror's path.
+pub(crate) fn key(url: &str, repository: &Path) -> Option<PathBuf> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let (host, path) = if let Some((scheme, rest)) = url.split_once("://") {
+        if scheme.eq_ignore_ascii_case("file") {
+            (None, resolved(Path::new(rest))?)
+        } else {
+            let (authority, path) = rest.split_once('/')?;
+            (
+                Some(host_of(authority, default_port(scheme))),
+                path.to_owned(),
+            )
+        }
+    } else if let Some((authority, path)) = scp_like(url) {
+        (Some(host_of(authority, None)), path.to_owned())
+    } else {
+        (None, resolved(&lexical(&repository.join(url)))?)
+    };
+    let mut components: Vec<String> = path
+        .split('/')
+        .filter(|component| !component.is_empty() && *component != ".")
+        .map(str::to_owned)
+        .collect();
+    let last = components.pop()?;
+    let last = if host.is_some() {
+        last.strip_suffix(".git").unwrap_or(&last).to_owned()
+    } else {
+        last
+    };
+    if last.is_empty() {
+        return None;
+    }
+    let mut key = PathBuf::from(host.map_or_else(|| LOCAL.to_owned(), |host| encoded(&host)));
+    for component in &components {
+        key.push(directory(component));
+    }
+    key.push(format!("{}.git", encoded(&last)));
+    Some(key)
 }
 
 /// The schemes of a URL whose origin has a key, because it names a hosted
@@ -112,41 +127,48 @@ impl Origin {
 const HOSTED_SCHEMES: [&str; 4] = ["ssh", "git", "http", "https"];
 
 /// An origin that a person names in place of a repository on this
-/// machine, such as `--repo https://github.com/acme/dispatcher`, which mxv
-/// fetches into its mirror and clones from there.
+/// machine, such as `--repo https://github.com/acme/dispatcher` or a
+/// need's `repo`, which mxv fetches into its mirror and clones from there.
+/// It prints as the person gave it, which [`RepoOrigin::parse`] has checked
+/// holds no credential.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoOrigin {
-    /// The text as the person gave it.
-    given: String,
-    /// The URL that the text names, or `None` for the short form.
-    url: Option<String>,
-    /// The URL that the short form is fetched from when its mirror records
-    /// none, or the URL itself.
-    default_url: String,
+    /// The URL that the text names, or, for the short form, the SSH URL
+    /// that it is fetched from when its mirror records none.
+    url: RepoUrl,
+    /// The short form as the person gave it, such as
+    /// `github.com/acme/dispatcher`, or `None` for a URL.
+    short: Option<String>,
     /// The mirror's path below the mirror directory.
     key: PathBuf,
 }
 
 impl RepoOrigin {
-    /// Returns the origin that `text` names, or `None` when `text` is not
-    /// one. A text with `://`, or in git's scp-like form such as
-    /// `git@github.com:acme/dispatcher.git`, is a URL. A text whose first
-    /// component holds a dot, such as `github.com/acme/dispatcher`, and
-    /// that has at least two more components, is the short form, which is
-    /// fetched from `ssh://git@<host>/<path>` unless its mirror records
-    /// another URL. A text that names a directory on this machine is a
-    /// path, which the caller checks first.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
+    /// Returns the origin that `text` names. A text with `://`, or in git's
+    /// scp-like form such as `git@github.com:acme/dispatcher.git`, is a URL,
+    /// which [`RepoUrl::parse`] reads. A text whose first component holds a
+    /// dot, such as `github.com/acme/dispatcher`, and that has at least two
+    /// more components, is the short form, which is fetched from
+    /// `ssh://git@<host>/<path>` unless its mirror records another URL. A
+    /// text that names a directory on this machine is a path, which the
+    /// caller checks first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepoUrlError::Malformed`] when `text` is neither a URL nor
+    /// the short form, the refusals of [`RepoUrl::parse`] for a URL, and
+    /// [`RepoUrlError::Query`] or [`RepoUrlError::UserInfo`] for a short
+    /// form with a `?`, a `#` or an `@`.
+    pub fn parse(text: &str) -> Result<Self, RepoUrlError> {
         let given = text.trim();
         // A text that starts with `-` would reach git as an option.
         if given.starts_with('-') {
-            return None;
+            return Err(RepoUrlError::Option);
         }
-        let (url, default_url) = if given.contains("://") || scp_like(given).is_some() {
-            (Some(given.to_owned()), given.to_owned())
+        let (url, short) = if given.contains("://") || scp_like(given).is_some() {
+            (RepoUrl::parse(given)?, None)
         } else {
-            let (host, path) = given.split_once('/')?;
+            let (host, path) = given.split_once('/').ok_or(RepoUrlError::Malformed)?;
             let components: Vec<&str> = path.split('/').collect();
             let host_like = host.contains('.')
                 && !host.starts_with('.')
@@ -157,35 +179,23 @@ impl RepoOrigin {
                 || components.len() < 2
                 || components.iter().any(|component| component.is_empty())
             {
-                return None;
+                return Err(RepoUrlError::Malformed);
             }
-            (
-                None,
-                format!("ssh://git@{}/{path}", host.to_ascii_lowercase()),
-            )
+            let url = format!("ssh://git@{}/{path}", host.to_ascii_lowercase());
+            (RepoUrl::parse(&url)?, Some(given.to_owned()))
         };
-        let origin = Origin::parse(&default_url, Path::new("/"))?;
-        Some(Self {
-            given: given.to_owned(),
-            url,
-            default_url,
-            key: origin.key,
-        })
-    }
-
-    /// Returns the text as the person gave it.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.given
+        let key = key(&url.to_string(), Path::new("/")).ok_or(RepoUrlError::Malformed)?;
+        Ok(Self { url, short, key })
     }
 
     /// Returns the name of the checkout's folder: the last component of the
     /// origin's path without `.git`, or `None` when that is empty.
     #[must_use]
     pub fn folder(&self) -> Option<String> {
-        let path = scp_like(&self.default_url)
-            .filter(|_| !self.default_url.contains("://"))
-            .map_or(self.default_url.as_str(), |(_, path)| path);
+        let url = self.url.to_string();
+        let path = scp_like(&url)
+            .filter(|_| !url.contains("://"))
+            .map_or(url.as_str(), |(_, path)| path);
         let last = path.trim_end_matches('/').rsplit('/').next()?;
         let name = last.strip_suffix(".git").unwrap_or(last);
         (!name.is_empty()).then(|| name.to_owned())
@@ -199,23 +209,17 @@ impl RepoOrigin {
     /// Returns the origin's key, which names one repository whatever URL
     /// spells it: the mirror's path below the mirror directory without its
     /// last `.git`, such as `github.com/acme/dispatcher` for
-    /// `https://someone:token@github.com/acme/dispatcher.git` and for
-    /// `git@github.com:acme/dispatcher.git`. It holds no scheme, user name
-    /// or password.
+    /// `https://github.com/acme/dispatcher.git` and for
+    /// `git@github.com:acme/dispatcher.git`. It holds no scheme or user
+    /// name.
     ///
     /// The origin has no key, and this returns `None`, when its URL names
-    /// no hosted repository or could carry a credential that the key would
-    /// keep: a scheme other than ssh, git, http and https, such as
-    /// `file://` or `op://`; a query or a fragment, such as
-    /// `?access_token=...`; or a path that holds `@` or `:`, as a password
-    /// with a `/` in it or an scp-like origin with a password gives, or
-    /// `;` or `%`, as a path parameter or an escaped character gives.
+    /// no hosted repository: a scheme other than ssh, git, http and https,
+    /// such as `file://`; or a path that holds `:`, `;` or `%`, as a path
+    /// parameter or an escaped character gives.
     #[must_use]
     pub fn origin_key(&self) -> Option<String> {
-        let url = self.default_url.as_str();
-        if url.contains(['?', '#']) {
-            return None;
-        }
+        let url = self.url.to_string();
         let path = match url.split_once("://") {
             Some((scheme, rest)) => {
                 if !HOSTED_SCHEMES
@@ -226,7 +230,7 @@ impl RepoOrigin {
                 }
                 rest.split_once('/').map_or("", |(_, path)| path)
             }
-            None => scp_like(url).map_or("", |(_, path)| path),
+            None => scp_like(&url).map_or("", |(_, path)| path),
         };
         if path.contains(['@', ':', ';', '%']) {
             return None;
@@ -238,21 +242,35 @@ impl RepoOrigin {
     /// Returns the URL to fetch: the URL that the person gave, or, for the
     /// short form, `recorded`, the URL that the mirror's config records from
     /// its last fetch, with its SSH user name, or else the SSH URL of the
-    /// host and path.
-    pub(crate) fn url(&self, recorded: Option<String>) -> String {
-        match &self.url {
-            Some(url) => url.clone(),
-            None => recorded.unwrap_or_else(|| self.default_url.clone()),
+    /// host and path. A recorded URL that [`RepoUrl::parse`] refuses is
+    /// passed over.
+    pub(crate) fn url(&self, recorded: Option<String>) -> RepoUrl {
+        if self.short.is_none() {
+            return self.url.clone();
+        }
+        recorded
+            .and_then(|recorded| RepoUrl::parse(&recorded).ok())
+            .unwrap_or_else(|| self.url.clone())
+    }
+}
+
+impl fmt::Display for RepoOrigin {
+    /// Writes the origin as the person gave it: the short form, or the
+    /// URL, which holds no password, query or fragment.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.short {
+            Some(short) => formatter.write_str(short),
+            None => write!(formatter, "{}", self.url),
         }
     }
 }
 
-/// Returns `url` with the user name and password of each `scheme://`
+/// Returns `text` with the user name and password of each `scheme://`
 /// URL in it left out, such as `https://example.com/app.git` for
-/// `https://someone:token@example.com/app.git`, so a credential that a
-/// URL carries never reaches a message, a record or a result. A URL in
-/// git's scp-like form, such as `git@github.com:acme/app`, cannot carry a
-/// password and is left as it is.
+/// `https://someone:token@example.com/app.git`. mxv applies it to free
+/// text that may quote a URL, such as git's standard error, which no
+/// [`RepoUrl`] holds. A URL in git's scp-like form, such as
+/// `git@github.com:acme/app`, is left as it is.
 pub(crate) fn redacted(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -278,28 +296,9 @@ pub(crate) fn redacted(text: &str) -> String {
     out
 }
 
-/// Returns the form of the origin URL `url` that an archive records and a
-/// restore connects with. An SSH URL keeps its user name, which selects the
-/// account on the host and is no secret, and loses only a password. Every
-/// other URL is [`redacted`].
-pub(crate) fn recorded_origin(url: &str) -> String {
-    let is_ssh = ["ssh://", "git+ssh://", "ssh+git://"]
-        .iter()
-        .any(|scheme| url.starts_with(scheme));
-    let Some((scheme, rest)) = url.split_once("://").filter(|_| is_ssh) else {
-        return redacted(url);
-    };
-    let (authority, path) = rest.find('/').map_or((rest, ""), |end| rest.split_at(end));
-    let Some((credential, host)) = authority.rsplit_once('@') else {
-        return url.to_owned();
-    };
-    let user = credential.split(':').next().unwrap_or_default();
-    format!("{scheme}://{user}@{host}{path}")
-}
-
 /// Returns the host of `authority` in lower case, without its user name
 /// and password, and without its port when the port is `default`.
-pub(crate) fn host_of(authority: &str, default: Option<&str>) -> String {
+fn host_of(authority: &str, default: Option<&str>) -> String {
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host)
@@ -340,17 +339,6 @@ pub(crate) fn directory(component: &str) -> String {
         }
     }
     text
-}
-
-/// Returns the host and path of a URL in git's scp-like form, such as
-/// `git@github.com:acme/app.git`, which has a `:` before its first `/`.
-pub(crate) fn scp_like(url: &str) -> Option<(&str, &str)> {
-    let colon = url.find(':')?;
-    if url.find('/').is_some_and(|slash| slash < colon) {
-        return None;
-    }
-    let (authority, path) = (url.get(..colon)?, url.get(colon + 1..)?);
-    (!authority.is_empty()).then_some((authority, path))
 }
 
 /// Returns `path` with each `.` and `..` component resolved by its text,

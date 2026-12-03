@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::ignored::{IGNORED_TAR, IgnoredEntry};
 use crate::archive::root::RootEntry;
 use crate::archive::{
-    ARCHIVE_VERSION, ArchiveHook, HEAD_PIN, HOST_ARCHIVE_VERSION, Hook, HostFile,
+    ARCHIVE_VERSION, ArchiveHook, ArchivedOrigin, HEAD_PIN, HOST_ARCHIVE_VERSION, Hook, HostFile,
     NO_HOST_ARCHIVE_VERSION, RECORD_FILE, WIP_INDEX,
 };
 use crate::backend::RefHolder;
@@ -121,7 +121,7 @@ pub struct ArchivedCheckout {
     pub source: PathBuf,
     /// The URL of the checkout's `origin`, without a password, and without
     /// a user name unless it is an SSH URL, or `None` when it has no origin.
-    pub origin: Option<String>,
+    pub origin: Option<ArchivedOrigin>,
     /// The branch that the checkout had checked out, or the branch that it
     /// was created on when `detached` is set.
     pub branch: String,

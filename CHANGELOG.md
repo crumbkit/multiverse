@@ -76,6 +76,42 @@ workspace may need to act on.
 
 ### Changed
 
+- `mxv new --repo`, a need's `repo` and a `[deployed.<folder>]` table's
+  `repo` refuse a URL that can carry a credential: a user name or a
+  password in an `http`, `https` or `git` URL, a password in an SSH URL or
+  git's scp-like form, a query, a fragment, an `@` in the path, a scheme
+  other than `ssh`, `git`, `http`, `https` and `file`, and a value that
+  starts with `-`. `mxv new --repo https://user:token@...` worked before
+  and now fails with the new code `mxv::origin::refused`; give the URL
+  without the credential and let git's credential helper supply it. An
+  SSH user name, such as `git@`, is still accepted. A need refuses such a
+  `repo` with `mxv::needs::invalid`, and a deployed table with the manifest
+  check's refusal. No refusal quotes the value.
+- `mxv new` and `mxv add` of a repository whose `origin` has a query, a
+  fragment or a scheme that mxv does not fetch from fail with the new code
+  `mxv::repository::origin_refused` before a mirror is prepared, and
+  `mxv archive` of such a checkout fails the same way. `mxv needs` reports
+  such a checkout as `mxv::needs::no_origin`, as before.
+- `mxv restore` of an archive that an older mxv wrote with such an origin
+  for a clone fails with the new code `mxv::archive::origin_refused` and
+  makes nothing. The archive still reads and stays as it is.
+- The recovery of a refused bind no longer says that mxv left a password
+  out of an origin, because no accepted need's `repo` holds one.
+- The multiverse library reads every origin URL as the new type
+  `RepoUrl`, whose `Display` prints no password, query or fragment, with
+  the refusal `RepoUrlError`, and passes a repository's own origin to git
+  as `GitRemote`, which has no `Display`. `RepoOrigin::parse` and
+  `RepoSource::from_argument` return a `Result` with the `RepoUrlError`;
+  `RepoOrigin` implements `Display` in place of `as_str`.
+  `Backend::origin_url` returns a `GitRemote`, and `fetch_mirror`,
+  `remote_default` and `clone_mirror` take one. The `origin` fields of
+  `Error::OriginNoBranch` and `Error::MirrorFetchFailed` and the `remote`
+  of `Error::SshRefused` are `RepoUrl`s. `ArchivedCheckout::origin` is an
+  `ArchivedOrigin`, which reads an older record's refused origin and
+  writes it back unchanged. `Error` gains `OriginRefused` and
+  `RestoreRefusal` gains `OriginRefused`. `MissingRepo::origin` is a
+  `RepoOrigin`, and `MissingRepo::credential_removed` is gone.
+
 - The multiverse library keeps a `[deployed.<folder>]` consumer entry in
   the types the manifest check parsed it into. `Deployed::consumers` maps
   each consumer to a map keyed by `starmap::Name`,
@@ -86,8 +122,8 @@ workspace may need to act on.
   field, `target`, of the new enum `BindTarget`: `Unit` with the unit,
   port and checkout, `Need` with a `NeedTarget` that holds the need's
   name, its manifest file, the folder of a deployed table that gives it,
-  and a `MissingRepo` with the origin and whether a password was left
-  out when the workspace has no checkout of its repository, `Deployed`
+  and a `MissingRepo` with the origin, as a `RepoOrigin`, when the
+  workspace has no checkout of its repository, `Deployed`
   with the deployed table's folder, or `Unread`. The flat fields `app`,
   `port`, `checkout`, `need`, `repo`, `credential_removed` and `file` are
   gone. The `binds` field of mxv's `provided_unknown` failure keeps its

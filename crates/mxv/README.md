@@ -137,10 +137,21 @@ origin without a default branch fails with `mxv::origin::no_default_branch`,
 which names the origin and leaves no workspace. A dry run fetches nothing:
 it reads the default branch from an existing mirror, or asks the origin.
 
-A user name and password in an origin URL, such as
-`https://someone:token@example.com/app.git`, never appear in mxv's output.
-mxv leaves them out of each URL it prints in a failure, in text and in
-JSON, and out of each line of git's standard error that it quotes. The
+`--repo` refuses a URL that can carry a credential, with
+`mxv::origin::refused`, before it prepares a mirror: a user name or a
+password in an `http`, `https` or `git` URL, such as
+`https://someone:token@example.com/app.git`, a password in an SSH URL, a
+query, a fragment, an `@` in the path, a scheme other than `ssh`, `git`,
+`http`, `https` and `file`, and a value that starts with `-`. The refusal
+quotes no part of the value. Give the URL without the credential, and let
+git's credential helper supply the password. An SSH URL keeps its user
+name, such as `ssh://git@github.com/acme/app`.
+
+The origin of a repository on this machine is read from its config. mxv
+leaves a password in it out of every URL it prints and records, and out
+of each line of git's standard error that it quotes, and refuses an
+origin with a query, a fragment or another scheme with
+`mxv::repository::origin_refused`, before it prepares a mirror. The
 clone's `origin` keeps the URL as the person's repository has it, so
 `git push` in the clone works as it does there.
 
@@ -558,7 +569,10 @@ checkout's `origin` remote, such as `github.com/acme/harness`, with no
 scheme, user name, password or `.git`; a checkout whose origin is a path on
 this machine has none, and fails with `mxv::needs::no_origin`, as does an
 origin whose scheme is not ssh, git, http or https, or whose URL has a
-query, a fragment or an `@` or `:` in its path. Each need
+query, a fragment or an `@` or `:` in its path. A need's `repo` that holds
+a user name or a password other than an SSH user name, a query, a
+fragment or a scheme that mxv does not fetch from is refused with
+`mxv::needs::invalid`, in words that quote no part of it. Each need
 lists the provided variables of the checkout's starmap files whose bind
 names it, each with its process, its file and whether local mode requires
 it. The provides list each port, route and unit of the manifest and each
@@ -976,13 +990,12 @@ repositories the workspace has no checkout of, the recovery runs
 `mxv add -w <workspace> --repo <origin>` once for each origin, the last one
 as the command to run and the others in the step before it. That step
 also says to change the binds that are wrong for another reason. With no
-such origin the recovery says how to change the binds. mxv removes the
-password of a URL origin wherever it names one, in the `repo` field, the
-reason, the note and the recovery, and the user name of every URL but an
-SSH one. An SSH URL keeps its user name, such as `git@`, which selects the
-account on the host and is no secret. The recovery's `mxv add` then
-fetches the same mirror as the same user, and when mxv left a password
-out, the recovery says that git's credential helper supplies it. A bind to `<checkout>/<unit>` for a missing checkout names
+such origin the recovery says how to change the binds. No origin in the
+`repo` field, the reason, the note or the recovery holds a password,
+because a need whose `repo` holds one is refused. An SSH URL keeps its
+user name, such as `git@`, which selects the account on the host and is no
+secret, so the recovery's `mxv add` fetches the same mirror as the same
+user. A bind to `<checkout>/<unit>` for a missing checkout names
 no need, but when a need of the process's file names a repository whose
 last name is `<checkout>`, the reason names that repository: as the
 likely one to add, or as the checkout that already holds it under

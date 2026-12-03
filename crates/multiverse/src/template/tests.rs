@@ -18,7 +18,7 @@ fn templates(files: &[(&str, &str)]) -> tempfile::TempDir {
 fn search(dir: &Path, url: &str) -> Result<Found, Error> {
     find(
         dir,
-        url,
+        &crate::RepoUrl::from_remote(url).unwrap().url().clone(),
         Path::new("/home/someone/app"),
         Path::new("/nonexistent/mxv"),
     )
@@ -180,7 +180,7 @@ fn a_template_under_the_root_of_the_workspaces_is_never_copied() {
     write(dir.join("app.toml"), APP);
     let error = find(
         &dir,
-        "https://github.com/acme/app",
+        &crate::RepoUrl::parse("https://github.com/acme/app").unwrap(),
         Path::new("/home/someone/app"),
         root.path(),
     )

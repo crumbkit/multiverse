@@ -47,7 +47,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::manifest::{MOST_MANIFEST_BYTES, Manifest};
-use crate::mirror::{Origin, redacted};
+use crate::repo_url::RepoUrl;
 use crate::store;
 
 #[cfg(test)]
@@ -111,8 +111,8 @@ struct Fault {
 /// `[template]` table, has a `[template]` table that mxv cannot remove
 /// cleanly, is a symbolic link, or lies under `root`. It returns
 /// [`Error::TemplateAmbiguous`] when more than one template matches.
-pub fn find(dir: &Path, url: &str, repository: &Path, root: &Path) -> Result<Found, Error> {
-    let Some(origin) = Origin::parse(url, repository) else {
+pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result<Found, Error> {
+    let Some(key) = crate::mirror::key(&url.to_string(), repository) else {
         return Ok(Found::default());
     };
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -120,14 +120,9 @@ pub fn find(dir: &Path, url: &str, repository: &Path, root: &Path) -> Result<Fou
     let mut skipped = Vec::new();
     for path in files(dir)? {
         match read(&path, dir, &root) {
-            Ok(read) if read.keys.contains(&origin.key) => matched.push(read),
+            Ok(read) if read.keys.contains(&key) => matched.push(read),
             Ok(_) => {}
-            Err(fault)
-                if fault
-                    .keys
-                    .as_ref()
-                    .is_some_and(|keys| keys.contains(&origin.key)) =>
-            {
+            Err(fault) if fault.keys.as_ref().is_some_and(|keys| keys.contains(&key)) => {
                 return Err(fault.error);
             }
             Err(fault) => skipped.push(match fault.error {
@@ -137,6 +132,7 @@ pub fn find(dir: &Path, url: &str, repository: &Path, root: &Path) -> Result<Fou
                 ),
                 other @ (Error::RepositoryNotFound { .. }
                 | Error::NoOrigin { .. }
+                | Error::OriginRefused { .. }
                 | Error::EmptyOrigin { .. }
                 | Error::NoDefaultBranch { .. }
                 | Error::OriginNoBranch { .. }
@@ -189,7 +185,7 @@ pub fn find(dir: &Path, url: &str, repository: &Path, root: &Path) -> Result<Fou
     }
     if matched.len() > 1 {
         return Err(Error::TemplateAmbiguous {
-            origin: redacted(url),
+            origin: url.to_string(),
             templates: matched.into_iter().map(|read| read.path).collect(),
         });
     }
@@ -258,13 +254,13 @@ fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> {
     let mut keys = Vec::new();
     for written in &origins {
         let url = as_url(written);
-        let origin = Origin::parse(&url, dir).ok_or_else(|| {
+        let key = crate::mirror::key(&url, dir).ok_or_else(|| {
             unknown(invalid(
                 path,
                 format!("the origin `{written}` of the [template] table names no repository"),
             ))
         })?;
-        keys.push(origin.key);
+        keys.push(key);
     }
     let known = |error| Fault {
         error,
@@ -327,7 +323,7 @@ fn listed(text: &str, dir: &Path) -> Option<Vec<PathBuf>> {
         .iter()
         .map(|item| {
             let written = item.as_str()?.trim();
-            Origin::parse(&as_url(written), dir).map(|origin| origin.key)
+            crate::mirror::key(&as_url(written), dir)
         })
         .collect()
 }

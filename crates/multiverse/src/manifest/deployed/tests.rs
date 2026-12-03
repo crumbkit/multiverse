@@ -52,7 +52,7 @@ fn a_deployed_table_parses_its_repository_url_and_consumer_entries() {
     let auth = auth();
     assert_eq!(auth.folder, "auth");
     assert_eq!(
-        auth.repo.as_ref().map(RepoOrigin::as_str),
+        auth.repo.as_ref().map(ToString::to_string).as_deref(),
         Some("github.com/acme/auth")
     );
     assert_eq!(

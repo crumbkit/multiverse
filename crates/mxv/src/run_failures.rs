@@ -992,46 +992,37 @@ fn change_binds_hint(variables: &[&str], workspace: &str) -> String {
     )
 }
 
-/// A refused bind as its recovery sees it: the variable, the origin of
+/// A refused bind as its recovery sees it: the variable, and the origin of
 /// the repository that its need names when the workspace has no checkout
-/// of it, and whether mxv left a password out of that origin.
-type BindRepo<'a> = (&'a str, Option<&'a str>, bool);
+/// of it.
+type BindRepo<'a> = (&'a str, Option<String>);
 
 /// Returns the recovery of refused binds of `workspace`. With no origin it
 /// is the hint to change the binds. Otherwise it runs `mxv add` for each
 /// origin, once: `mxv add` takes one repository, so the recovery runs it
 /// for the last origin, after a repair that changes the binds that name no
-/// missing repository and adds the other origins. When mxv left a password
-/// out of an origin, the repair says that git's credential helper
-/// supplies it.
+/// missing repository and adds the other origins. No origin holds a
+/// password, because a need whose repo holds one is refused.
 fn binds_recovery(workspace: &str, binds: &[BindRepo<'_>]) -> Recovery {
     let mut origins: Vec<&str> = Vec::new();
-    let mut without_password: Vec<&str> = Vec::new();
-    for (_, repo, removed) in binds {
-        let Some(origin) = *repo else { continue };
+    for (_, repo) in binds {
+        let Some(origin) = repo.as_deref() else {
+            continue;
+        };
         if !origins.contains(&origin) {
             origins.push(origin);
-        }
-        if *removed && !without_password.contains(&origin) {
-            without_password.push(origin);
         }
     }
     let others: Vec<&str> = binds
         .iter()
-        .filter(|(_, repo, _)| repo.is_none())
-        .map(|(variable, _, _)| *variable)
+        .filter(|(_, repo)| repo.is_none())
+        .map(|(variable, _)| *variable)
         .collect();
     let Some((last, rest)) = origins.split_last() else {
         return Recovery::hint(change_binds_hint(&others, workspace));
     };
     let add = Call::typed(add_words(workspace, last));
     let mut repairs: Vec<String> = Vec::new();
-    if !without_password.is_empty() {
-        repairs.push(format!(
-            "mxv left the password out of {}, so set up git's credential helper to supply it",
-            joined(&without_password)
-        ));
-    }
     if !others.is_empty() {
         repairs.push(format!("{}, as each cause names", change_binds(&others)));
     }
@@ -1065,8 +1056,7 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
                     };
                     (
                         bind.variable.as_str(),
-                        missing.map(|repo| repo.origin.as_str()),
-                        missing.is_some_and(|repo| repo.credential_removed),
+                        missing.map(|repo| repo.origin.to_string()),
                     )
                 })
                 .collect::<Vec<_>>(),

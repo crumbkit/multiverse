@@ -522,8 +522,8 @@ fn stopped_add(setup: &Setup) -> PathBuf {
     planned.source.clone_from(&setup.web.clone);
     planned.path = setup.root.join("triage/web");
     planned.commit = None;
-    let url = setup.web.origin.display().to_string();
-    let origin = crate::mirror::Origin::parse(&url, &setup.web.clone).unwrap();
+    let url = crate::RepoUrl::from_remote(&setup.web.origin.display().to_string()).unwrap();
+    let origin = crate::mirror::Origin::of(url, &setup.web.clone).unwrap();
     let mirrors = setup.state.parent().unwrap().join("mirrors");
     planned.made = Made::clone_of(mirrors.join(origin.key));
     workspace.checkouts.push(planned);

@@ -3306,3 +3306,49 @@ fn restore_and_remove_archived_name_repair_for_an_archive_that_deleted_no_checko
     }
     assert!(setup.archive_record("triage").exists());
 }
+
+#[test]
+fn a_restore_of_an_archive_whose_origin_has_a_query_refuses_before_any_clone() {
+    let setup = Setup::new();
+    setup.archive();
+    let path = setup.root().join("state/mxv/archives/triage/archive.json");
+    let whole = fs::read_to_string(&path).unwrap();
+    let mut record: Value = serde_json::from_str(&whole).unwrap();
+    assert!(record["checkouts"][0]["mirror"].is_string(), "{record}");
+    record["checkouts"][0]["origin"] = Value::from("https://example.invalid/acme/app?token=s3cret");
+    let older = serde_json::to_string_pretty(&record).unwrap();
+    write(&path, &older);
+    let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::archive::origin_refused",
+        "{document}"
+    );
+    assert!(!document.to_string().contains("s3cret"), "{document}");
+    grants::before(
+        &setup.root().join("state/mxv"),
+        &["restore", "triage", "--yes"],
+    );
+    let output = setup
+        .command(&setup.root())
+        .args(["restore", "triage", "--yes"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("error: the archive of triage records an origin with a query or a fragment, which mxv does not fetch from, so restore made nothing"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("code:  mxv::archive::origin_refused"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("s3cret"), "{stderr}");
+    assert!(!setup.workspace().exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), older);
+    write(&path, &whole);
+    let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(setup.checkout().is_dir());
+}

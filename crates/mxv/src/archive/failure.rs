@@ -5,8 +5,8 @@ use std::fmt;
 
 use crumbkit::{Call, Code, Failure, FieldValue, Recovery};
 use multiverse::{
-    ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, Operation, RestoreRefusal, Unkept,
-    UnkeptKind, WorkspaceName,
+    ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, Operation, RepoUrlError, RestoreRefusal,
+    Unkept, UnkeptKind, WorkspaceName,
 };
 
 /// The code of a name that no workspace or archive has.
@@ -46,6 +46,9 @@ pub const ARCHIVE_VOLUMES_IN_USE: Code = Code::from_spelling("mxv::archive::volu
 /// The code of an archive or workspace that another command replaced or
 /// changed after the question of `mxv remove --archived` or `mxv archive`.
 pub const ARCHIVE_CHANGED: Code = Code::from_spelling("mxv::archive::changed");
+/// The code of a restore of an archive that records an origin that mxv
+/// does not fetch from, such as one with a query.
+pub const ARCHIVE_ORIGIN_REFUSED: Code = Code::from_spelling("mxv::archive::origin_refused");
 /// The code of a restore of a name that no archive has.
 pub const RESTORE_NOT_FOUND: Code = Code::from_spelling("mxv::restore::not_found");
 /// The code of a restore whose name or directory something else holds.
@@ -449,6 +452,21 @@ pub(crate) enum ArchiveFailure {
         /// `unknown`.
         owner: String,
     },
+    /// The archive records an origin of a clone that mxv does not fetch
+    /// from, which only an archive written by an older mxv can hold.
+    #[failure(
+        code = ARCHIVE_ORIGIN_REFUSED,
+        hint = "make the workspace again from the repository with `mxv new`, or edit the origin of {folder} in the archive's record to a URL without the query",
+        field(name = name, folder = folder)
+    )]
+    OriginRefused {
+        /// The archive's name.
+        name: String,
+        /// The folder of the clone whose origin it is.
+        folder: String,
+        /// Why the origin is refused. It holds no part of the origin.
+        refusal: RepoUrlError,
+    },
 }
 
 /// Returns the error of `refusal` for the workspace `name`: the failure of
@@ -558,6 +576,11 @@ pub(super) fn restore_refusal(
         RestoreRefusal::HostHookMissing { owner } => ArchiveFailure::HostHookMissing {
             name,
             owner: owner.map_or_else(|| "unknown".to_owned(), |owner| owner.to_string()),
+        },
+        RestoreRefusal::OriginRefused { folder, refusal } => ArchiveFailure::OriginRefused {
+            name,
+            folder,
+            refusal,
         },
         RestoreRefusal::NotFound
         | RestoreRefusal::HostFilesDamaged { .. }
@@ -734,6 +757,15 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the rebuilt workspace already holds {}",
                 paths.join(", ")
+            ),
+            Self::OriginRefused { name, refusal, .. } => write!(
+                formatter,
+                "the archive of {name} records an origin {refusal}{}, so restore made nothing",
+                match refusal {
+                    RepoUrlError::UserInfo | RepoUrlError::Query =>
+                        ", which mxv does not fetch from",
+                    RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "",
+                }
             ),
             Self::HostHookMissing { name, owner } => write!(
                 formatter,

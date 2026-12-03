@@ -22,7 +22,7 @@ clippy.toml denies a direct read of the clock, a read or open of a file, a listi
 ## `mxv new`
 
 1. `main` in `crates/mxv/src/main.rs` reads the environment once into an `Environment`, and `mxv::run` selects the verb.
-2. `verbs::new` in `crates/mxv/src/verbs.rs` parses the name, works out the manifest source through `copied`, and calls `Workspaces::create_repos`.
+2. `verbs::new` in `crates/mxv/src/verbs.rs` parses the name, reads each `--repo` through `RepoSource::from_argument`, works out the manifest source through `copied`, and calls `Workspaces::create_repos`. An origin URL enters the library once, as a `RepoUrl` (`crates/multiverse/src/repo_url.rs`): `RepoUrl::parse` reads a URL that a person wrote and refuses one that can carry a credential, and `RepoUrl::from_remote` reads a repository's own origin from git and removes its password. The `GitRemote` that `from_remote` returns is the only value that holds a password, and only `Git` reads its text, to pass it to git.
 3. `Workspaces::create_repos` in `crates/multiverse/src/workspaces.rs` calls `create_clone`, which writes the record first through `Store::create`, with no commit on any checkout, and then calls `make_clones`. `Store::create` reports `Created::Taken` when the name is in use.
 4. `make_clones` makes the directory and calls `Workspaces::make_clone_at` for each checkout. It takes the mirror's lock, then calls `prepare_mirror`, `fetch_mirror` and `clone_mirror` on the `Backend`. `Git` in `git.rs` implements `Backend`.
 5. `make_clones` writes `AGENTS.md`, the marker `.deadband-workspace` (`crates/multiverse/src/marker.rs`) and the workspace manifest, and `Store::update` records each commit.

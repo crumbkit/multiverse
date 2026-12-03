@@ -32,9 +32,10 @@ pub(crate) struct Repositories {
 }
 
 /// Returns a new directory of repositories: a bare `origin.git`, its clones
-/// `app` and `web`, a repository `plain` without an origin, and a clone
-/// `fresh` of an origin without commits. The clone `app` also holds a
-/// branch named `taken`.
+/// `app` and `web`, a repository `plain` without an origin, a clone
+/// `fresh` of an origin without commits, and a clone `queried` whose
+/// origin is a URL with a query. The clone `app` also holds a branch named
+/// `taken`.
 pub(crate) fn repositories() -> Repositories {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -62,6 +63,16 @@ pub(crate) fn repositories() -> Repositories {
     git(
         &root.join("fresh"),
         &["remote", "set-url", "origin", "../empty.git"],
+    );
+    git(&root, &["clone", "--quiet", "origin.git", "queried"]);
+    git(
+        &root.join("queried"),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/acme/app?ref=main",
+        ],
     );
     let path = root.to_str().unwrap().to_owned();
     Repositories { _dir: dir, path }

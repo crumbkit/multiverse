@@ -926,7 +926,8 @@ fn a_folder_bind_to_a_missing_checkout_names_the_likely_repository_and_keeps_the
 }
 
 #[test]
-fn a_password_in_a_needs_repository_url_never_reaches_the_failure_or_its_recovery() {
+fn a_needs_repository_url_with_a_password_is_refused_and_never_reaches_the_failure_or_its_recovery()
+{
     let setup = Setup::new();
     setup.harness(
         &needs_of(&[(
@@ -942,19 +943,34 @@ fn a_password_in_a_needs_repository_url_never_reaches_the_failure_or_its_recover
     let (exit, document) = setup.json(&["up", "-w", "drive"]);
     assert_ne!(exit, 0, "{document}");
     assert!(!document.to_string().contains("s3cret"), "{document}");
+    assert!(!document.to_string().contains("someone"), "{document}");
+    let (exit, stderr) = setup.text(&["up", "-w", "drive"]);
+    assert_ne!(exit, 0, "{stderr}");
+    assert!(!stderr.contains("s3cret"), "{stderr}");
+    assert!(!stderr.contains("left the password out"), "{stderr}");
+}
+
+#[test]
+fn a_needs_repository_ssh_url_keeps_its_user_name_in_the_recovery() {
+    let setup = Setup::new();
+    setup.harness(
+        &needs_of(&[("ledger-http", "ssh://git@github.com/acme/ledger")]),
+        &provided(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+        ),
+    );
+    setup.workspace_of("drive", &["harness"]);
+    let (exit, document) = setup.json(&["up", "-w", "drive"]);
+    assert_ne!(exit, 0, "{document}");
     assert_eq!(
-        document["fields"]["binds"][0]["repo"], "https://github.com/acme/ledger",
+        document["fields"]["binds"][0]["repo"], "ssh://git@github.com/acme/ledger",
         "{document}"
     );
     let (exit, stderr) = setup.text(&["up", "-w", "drive"]);
     assert_ne!(exit, 0, "{stderr}");
-    assert!(!stderr.contains("s3cret"), "{stderr}");
     assert!(
-        stderr.contains("mxv add -w drive --repo https://github.com/acme/ledger"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("so set up git's credential helper to supply it"),
+        stderr.contains("mxv add -w drive --repo ssh://git@github.com/acme/ledger"),
         "{stderr}"
     );
 }
