@@ -131,6 +131,43 @@ jobs:
           cargo nextest run --locked -p mxv-phase --no-default-features
           -E 'not test(/^engine::container::(runner|exec)::/)'
 
+  # The PostgreSQL tests of mxv against PostgreSQL 18, from the PostgreSQL
+  # project's apt repository, because the multiverse job runs Ubuntu
+  # 24.04's PostgreSQL 16 and the provisioning lists sessions that are still
+  # starting differently on 18. The filter leaves out the Redis and Mailpit
+  # tests, which this job does not install.
+  postgres-18:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # actions/checkout reads the repository.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-nextest@0.9.140
+          fallback: none
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: postgresql 18
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      - name: postgresql version
+        run: postgres --version | grep -q '(PostgreSQL) 18\.'
+      - name: tests
+        run: >-
+          cargo nextest run --locked -p mxv --test native_services
+          -E 'not test(/redis|smtp|inbox/)'
+
   # Reports whether a pull request changes phase's sandbox, whose Seatbelt
   # tests run only on macOS.
   sandbox-changes:
