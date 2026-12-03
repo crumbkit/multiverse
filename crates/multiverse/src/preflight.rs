@@ -231,6 +231,62 @@ impl Approvals {
     }
 }
 
+/// Returns what makes `sign_in` unsafe to print, or `None` when nothing
+/// does. mxv prints an approved `sign_in` raw inside backticks, although
+/// the approval prompt shows it escaped. A control character, such as an
+/// escape, could rewrite what a terminal shows; a Unicode format character,
+/// such as U+202E (right-to-left override) or U+200B (zero-width space),
+/// would print hidden or reordered text; and a backtick would end the
+/// quotation early. The problem names the character by its code point.
+pub(crate) fn sign_in_problem(sign_in: &str) -> Option<String> {
+    let found = sign_in
+        .chars()
+        .find(|found| found.is_control() || *found == '`' || is_format_character(*found))?;
+    let what = if found.is_control() {
+        "a control character, which can rewrite what a terminal shows"
+    } else if found == '`' {
+        "a backtick, which ends the quotation that mxv prints a sign_in in"
+    } else {
+        "a Unicode format character, which can hide or reorder the text that mxv prints"
+    };
+    Some(format!("U+{:04X}, {what}", u32::from(found)))
+}
+
+/// Reports whether `found` is a Unicode format character, general category
+/// Cf, such as a bidirectional control or a zero-width character.
+///
+/// The standard library has no category lookup and the crate takes no
+/// Unicode-tables dependency for one check, so this lists the Cf ranges of
+/// Unicode 16.0 by hand. It misses a Cf character that a later Unicode
+/// version adds; a crate such as `unicode-general-category` replaces the
+/// list once mxv checks categories in more than this one place.
+fn is_format_character(found: char) -> bool {
+    matches!(
+        u32::from(found),
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
 /// One secret with what its check showed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked {
