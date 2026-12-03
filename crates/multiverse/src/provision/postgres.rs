@@ -307,11 +307,13 @@ impl PostgresSpec {
     }
 
     /// Appends the SQL that ends the sessions that `sessions` selects and
-    /// waits for each to exit.
+    /// waits for each to exit. A session that exits between the listing
+    /// and its end makes PostgreSQL warn that its process is not a
+    /// backend, which reads like a fault, so warnings are off meanwhile.
     fn terminate(sql: &mut String, sessions: &str) {
         let _ = writeln!(
             sql,
-            "SELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) {sessions} \\g /dev/null"
+            "SET client_min_messages = error;\nSELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) {sessions} \\g /dev/null\nSET client_min_messages = warning;"
         );
     }
 
@@ -334,10 +336,11 @@ impl PostgresSpec {
     /// session that wants one of these rows waits for the transaction, and
     /// the transaction's later changes of the row do not wait for it, since
     /// they change the row's new version, which only the transaction sees.
+    /// Warnings are off while the sessions end, as in [`Self::terminate`].
     fn locked(sql: &mut String, sessions: &str, statements: &str) {
         let _ = writeln!(
             sql,
-            "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {sessions})) pid; BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
+            "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM set_config('client_min_messages', 'error', true); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {sessions})) pid; PERFORM set_config('client_min_messages', 'warning', true); BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
         );
     }
 

@@ -189,11 +189,12 @@ fn sessions(starting: bool) -> String {
     )
 }
 
-/// The statement that ends the sessions that [`sessions`] selects and
-/// waits for each to exit.
+/// The statements that end the sessions that [`sessions`] selects and
+/// wait for each to exit, with the warning that PostgreSQL gives for a
+/// session that exited before it was ended left out of the log.
 fn terminate(starting: bool) -> String {
     format!(
-        "SELECT pg_terminate_backend(s.pid, 5000) {} \\g /dev/null",
+        "SET client_min_messages = error;\nSELECT pg_terminate_backend(s.pid, 5000) {} \\g /dev/null\nSET client_min_messages = warning;\n",
         sessions(starting)
     )
 }
@@ -206,10 +207,11 @@ fn terminate(starting: bool) -> String {
 /// `pg_stat_clear_snapshot` a later try would not see a session that
 /// logged in after the first. Both lists are built before the first
 /// session is ended, so no scan of the catalogs lies between the
-/// termination and the first change.
+/// termination and the first change. The warning that PostgreSQL gives
+/// for a session that exited before it was ended is left out of the log.
 fn locked(statements: &str) -> String {
     format!(
-        "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {})) pid; BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement;",
+        "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM set_config('client_min_messages', 'error', true); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {})) pid; PERFORM set_config('client_min_messages', 'warning', true); BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement;",
         sessions(false)
     )
 }
