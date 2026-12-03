@@ -1202,6 +1202,91 @@ fn a_change_of_a_database_row_committed_while_the_locking_step_waits_for_it_cann
     assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
 }
 
+/// Waits until a session in the server on `port` waits for a lock of the
+/// catalog `pg_ts_config`.
+fn wait_for_a_text_search_lock_wait(postgres: &Path, port: &str) {
+    let waiting =
+        "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'pg_ts_config'::regclass";
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while run_as(postgres, port, HOLDER, "postgres", HOLDER_PASSWORD, waiting).as_deref() != Ok("1")
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no login waited for pg_ts_config"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_login_still_starting_when_up_runs_cannot_finish_into_the_database_its_role_lost_and_an_idle_session_keeps_running()
+ {
+    let Some(postgres) = postgres_directory("a_login_still_starting_when_up_runs") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-starting";
+    let processes = |web: &[&str]| {
+        format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", web),
+            saving_process("worker", &["db"])
+        )
+    };
+    setup.workspace(name, &processes(&["db", "audit"]));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    add_holder(&setup, &postgres, name);
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    let mut idle = Session::open(&postgres, &port, "worker", "db", &worker);
+    // `web` gives itself a setting that each of its logins applies after
+    // its CONNECT check by looking up a text search configuration. Before
+    // PostgreSQL 18 a login is missing from pg_stat_activity until it has
+    // applied its settings, and a role can make that take seconds, such as
+    // with a long list of tablespaces. Here the holder's lock of
+    // pg_ts_config in `audit` keeps the login of `web` to `audit` at that
+    // point until `up` has run.
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "SET ROLE NONE; ALTER ROLE web SET default_text_search_config = 'pg_catalog.english'",
+    )
+    .unwrap();
+    let mut holder = Session::open(&postgres, &port, HOLDER, "audit", HOLDER_PASSWORD);
+    holder.send("BEGIN;\nLOCK TABLE pg_catalog.pg_ts_config IN ACCESS EXCLUSIVE MODE;\n");
+    assert_eq!(holder.query("SELECT 1"), "1");
+    std::thread::scope(|scope| {
+        let starting = scope.spawn(|| {
+            run_as(
+                &postgres,
+                &port,
+                "web",
+                "audit",
+                &web,
+                "SELECT current_user",
+            )
+        });
+        wait_for_a_text_search_lock_wait(&postgres, &port);
+        fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
+        let (exit, document) = setup.json(&["up", "-w", name]);
+        holder.send("ROLLBACK;\n");
+        assert_eq!(exit, 0, "{document}");
+        let finished = starting.join().unwrap();
+        assert!(
+            finished.is_err(),
+            "the login of web finished into audit: {finished:?}"
+        );
+    });
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    // `worker`'s idle session had finished starting and runs on.
+    assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
+}
+
 /// Stops the workspace `name`, runs `statements` in its cluster's
 /// `postgres` database through the single-user `postgres` of `postgres`,
 /// as the superuser, and returns what it wrote.

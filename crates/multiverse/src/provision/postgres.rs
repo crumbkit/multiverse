@@ -13,10 +13,11 @@
 //! option, and PUBLIC's access to every database, sets NOLOGIN on each
 //! process's role that needs no postgres service any more, and ends every
 //! session of a role that lost any of these, of a role in a database that
-//! the needs do not pair it with, and that holds or waits for a lock of a
-//! row of the role or database catalogs, as `PostgresSpec::revoke_stale`
-//! orders it. A database it creates refuses connections until PUBLIC has
-//! lost its CONNECT. It never drops a role or a database. The SQL
+//! the needs do not pair it with, that holds or waits for a lock of a row
+//! of the role or database catalogs, or that is still starting, as
+//! `PostgresSpec::revoke_stale` orders it. A database it creates refuses
+//! connections until PUBLIC has lost its CONNECT. It never drops a role or
+//! a database. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, sets psql's errors to terse, which print no statement
@@ -231,9 +232,9 @@ impl PostgresSpec {
     /// next. After the commit it ends those sessions again, revokes the
     /// grants again in a second transaction that takes its locks the same
     /// way, so nothing that a session granted before it ended survives,
-    /// ends the sessions a third time, starting ones included, and only
-    /// then empties [`LOST`]. The table is a real one, so a run that dies
-    /// after the commit leaves the next run to end those roles' sessions.
+    /// ends the sessions a third time, and only then empties [`LOST`]. The
+    /// table is a real one, so a run that dies after the commit leaves the
+    /// next run to end those roles' sessions.
     /// Every role of the cluster other than the superuser and PostgreSQL's
     /// own is one that provisioning made, and none is dropped.
     fn revoke_stale(&self, sql: &mut String) {
@@ -270,7 +271,7 @@ impl PostgresSpec {
         let _ = writeln!(sql, "INSERT INTO {LOST} SELECT m.rolname {memberships};");
         let _ = writeln!(sql, "INSERT INTO {LOST} SELECT rolname {logins};");
         let _ = writeln!(sql, "INSERT INTO {LOST} SELECT r.rolname {direct};");
-        let sessions = Self::sessions(&databases, false);
+        let sessions = Self::sessions(&databases);
         Self::locked(
             sql,
             &sessions,
@@ -285,27 +286,26 @@ impl PostgresSpec {
         Self::locked(sql, &sessions, PUBLIC);
         Self::revoke_grants(sql, &direct);
         sql.push_str("COMMIT;\n");
-        Self::terminate(sql, &Self::sessions(&databases, true));
+        Self::terminate(sql, &sessions);
         let _ = writeln!(sql, "DELETE FROM {LOST};");
     }
 
-    /// Returns the clauses that select every client session, other than
-    /// the provisioning's own and a superuser's, of a role in [`LOST`], of
-    /// a role in a database that `databases` does not pair it with, or that
-    /// holds or waits for a lock of a row of `pg_database`, `pg_authid` or
-    /// `pg_auth_members`: a lock of the transaction or subtransaction that
-    /// the row's `xmax` names, or a lock of the row itself. With
-    /// `starting`, they also select each session whose role PostgreSQL has
-    /// not set yet, since it may have passed its CONNECT check before the
-    /// revocation committed.
-    fn sessions(databases: &str, starting: bool) -> String {
-        let starting = if starting {
-            "s.usesysid IS NULL OR "
-        } else {
-            ""
-        };
+    /// Returns the query that selects the pid of every client session,
+    /// other than the provisioning's own and a superuser's, of a role in
+    /// [`LOST`], of a role in a database that `databases` does not pair it
+    /// with, or that holds or waits for a lock of a row of `pg_database`,
+    /// `pg_authid` or `pg_auth_members`: a lock of the transaction or
+    /// subtransaction that the row's `xmax` names, or a lock of the row
+    /// itself. It also selects every session that is still starting, since
+    /// it may have passed its CONNECT check before the revocation committed
+    /// and PostgreSQL has not set its role yet: PostgreSQL 18 lists such a
+    /// session in `pg_stat_activity` with no role, and before 18 it is
+    /// missing from `pg_stat_activity` but already holds the lock of its
+    /// database's object, which every session takes before its CONNECT
+    /// check.
+    fn sessions(databases: &str) -> String {
         format!(
-            "FROM pg_stat_activity s LEFT JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND ({starting}NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM {LOST}) OR (r.rolname, s.datname) NOT IN {databases} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE (l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members)) OR (l.locktype = 'tuple' AND l.relation IN ('pg_database'::regclass, 'pg_authid'::regclass, 'pg_auth_members'::regclass)))))"
+            "SELECT s.pid FROM pg_stat_activity s LEFT JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND (s.usesysid IS NULL OR NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM {LOST}) OR (r.rolname, s.datname) NOT IN {databases} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE (l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members)) OR (l.locktype = 'tuple' AND l.relation IN ('pg_database'::regclass, 'pg_authid'::regclass, 'pg_auth_members'::regclass))))) UNION SELECT l.pid FROM pg_locks l WHERE l.locktype = 'object' AND l.classid = 'pg_database'::regclass AND l.pid <> pg_backend_pid() AND l.pid NOT IN (SELECT a.pid FROM pg_stat_activity a WHERE a.pid IS NOT NULL)"
         )
     }
 
@@ -316,7 +316,7 @@ impl PostgresSpec {
     fn terminate(sql: &mut String, sessions: &str) {
         let _ = writeln!(
             sql,
-            "SET client_min_messages = error;\nSELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) {sessions} \\g /dev/null\nSET client_min_messages = warning;"
+            "SET client_min_messages = error;\nSELECT pg_terminate_backend(pid, {TERMINATE_MILLISECONDS}) FROM ({sessions}) ended (pid) \\g /dev/null\nSET client_min_messages = warning;"
         );
     }
 
@@ -343,7 +343,7 @@ impl PostgresSpec {
     fn locked(sql: &mut String, sessions: &str, statements: &str) {
         let _ = writeln!(
             sql,
-            "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM set_config('client_min_messages', 'error', true); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {sessions})) pid; PERFORM set_config('client_min_messages', 'warning', true); BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
+            "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM set_config('client_min_messages', 'error', true); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY({sessions})) pid; PERFORM set_config('client_min_messages', 'warning', true); BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
         );
     }
 

@@ -187,28 +187,25 @@ fn the_sql_revokes_each_membership_and_login_that_the_needs_no_longer_name() {
     assert!(at < first_create(&sql), "{sql}");
 }
 
-/// Returns the clauses that select the sessions of [`spec`]'s lost and
-/// unpaired roles and every session that holds or waits for a lock of a
-/// role or database catalog row, and with `starting` each session whose
-/// role is not set yet.
-fn sessions(starting: bool) -> String {
-    let starting = if starting {
-        "s.usesysid IS NULL OR "
-    } else {
-        ""
-    };
+/// Returns the query that selects the pid of each session of [`spec`]'s
+/// lost and unpaired roles, every session that holds or waits for a lock of
+/// a role or database catalog row, every session whose role is not set
+/// yet, and every session that holds its database's object lock but is
+/// missing from `pg_stat_activity`, as a session still starting is before
+/// PostgreSQL 18.
+fn sessions() -> String {
     format!(
-        "FROM pg_stat_activity s LEFT JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND ({starting}NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM public.mxv_lost_roles) OR (r.rolname, s.datname) NOT IN {PAIRS} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE (l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members)) OR (l.locktype = 'tuple' AND l.relation IN ('pg_database'::regclass, 'pg_authid'::regclass, 'pg_auth_members'::regclass)))))"
+        "SELECT s.pid FROM pg_stat_activity s LEFT JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND (s.usesysid IS NULL OR NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM public.mxv_lost_roles) OR (r.rolname, s.datname) NOT IN {PAIRS} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE (l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members)) OR (l.locktype = 'tuple' AND l.relation IN ('pg_database'::regclass, 'pg_authid'::regclass, 'pg_auth_members'::regclass))))) UNION SELECT l.pid FROM pg_locks l WHERE l.locktype = 'object' AND l.classid = 'pg_database'::regclass AND l.pid <> pg_backend_pid() AND l.pid NOT IN (SELECT a.pid FROM pg_stat_activity a WHERE a.pid IS NOT NULL)"
     )
 }
 
 /// The statements that end the sessions that [`sessions`] selects and
 /// wait for each to exit, with the warning that PostgreSQL gives for a
 /// session that exited before it was ended left out of the log.
-fn terminate(starting: bool) -> String {
+fn terminate() -> String {
     format!(
-        "SET client_min_messages = error;\nSELECT pg_terminate_backend(s.pid, 5000) {} \\g /dev/null\nSET client_min_messages = warning;\n",
-        sessions(starting)
+        "SET client_min_messages = error;\nSELECT pg_terminate_backend(pid, 5000) FROM ({}) ended (pid) \\g /dev/null\nSET client_min_messages = warning;\n",
+        sessions()
     )
 }
 
@@ -224,8 +221,8 @@ fn terminate(starting: bool) -> String {
 /// for a session that exited before it was ended is left out of the log.
 fn locked(statements: &str) -> String {
     format!(
-        "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM set_config('client_min_messages', 'error', true); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {})) pid; PERFORM set_config('client_min_messages', 'warning', true); BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement;",
-        sessions(false)
+        "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM set_config('client_min_messages', 'error', true); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY({})) pid; PERFORM set_config('client_min_messages', 'warning', true); BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement;",
+        sessions()
     )
 }
 
@@ -284,7 +281,7 @@ fn the_sql_records_each_login_role_that_loses_a_membership_its_login_or_a_direct
     assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{sql}");
     let first_revoke = sql.find("SELECT format('REVOKE").unwrap();
     assert!(at[4] < first_revoke, "{sql}");
-    // The table is emptied only after the last termination, so a run that
+    // The table is emptied only by the last termination, so a run that
     // dies before leaves the next run to end the sessions of its roles.
     let empty = sql.find("DELETE FROM public.mxv_lost_roles;").unwrap();
     assert!(sql.rfind("pg_terminate_backend").unwrap() < empty, "{sql}");
@@ -352,11 +349,11 @@ fn the_sql_ends_the_sessions_and_makes_the_first_change_of_each_row_before_the_o
         2,
         "{sql}"
     );
-    // After the first commit the run ends the sessions and waits for
-    // them; after the second it ends starting sessions too.
-    let ended = sql.find(terminate(false).as_str()).unwrap();
+    // After each commit the run ends the sessions, starting ones included,
+    // and waits for them.
+    let ended = sql.find(terminate().as_str()).unwrap();
     assert!(commits[0] < ended && ended < begins[1], "{sql}");
-    let last = sql.find(terminate(true).as_str()).unwrap();
+    let last = sql.rfind(terminate().as_str()).unwrap();
     let empty = sql.find("DELETE FROM public.mxv_lost_roles;").unwrap();
     assert!(commits[1] < last && last < empty, "{sql}");
     assert!(empty < first_create(&sql), "{sql}");
