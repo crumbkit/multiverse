@@ -83,6 +83,18 @@ const LOCK_WAIT: &str = "500ms";
 /// a session that then committed. A try of the locking step, or of the
 /// step that sets up each database's owner and access, ends with that
 /// error and runs again, and with any other the run fails.
+///
+/// PostgreSQL gives that error the same SQLSTATE as every other internal
+/// error, so this tells them apart by its English message text. That works
+/// only while the server writes its messages in English. It does because
+/// `crate::service::native::postgres` runs `initdb` with `--no-locale`, so
+/// the cluster's `lc_messages` is `C`, and because `mxv-provision` runs
+/// with only the variables of the phase plan, which name no `PGOPTIONS`,
+/// so nothing sets another `lc_messages` for the provisioning's session.
+/// A change that lets the server translate its messages makes such a
+/// commit fail the run in place of retrying it, so that change must also
+/// check `lc_messages` at the start of the run or tell the errors apart
+/// another way.
 const NOT_CONCURRENT: &str = "(SQLSTATE = 'XX000' AND SQLERRM NOT IN ('tuple concurrently updated', 'tuple concurrently deleted'))";
 
 /// The databases and login roles of a workspace's postgres services, and
