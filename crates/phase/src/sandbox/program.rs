@@ -1,4 +1,5 @@
-//! The grant of the program that a sandboxed `exec` names.
+//! The grant of the program that a sandboxed `exec` names, and the
+//! launcher's check of the file that it execs in that program's place.
 //!
 //! From nono 0.82 the macOS profile lets a sandboxed process exec only a
 //! program inside a path it may read, as Landlock's read grant already did
@@ -6,67 +7,184 @@
 //! program, so an `exec` adds read of the program its request names before
 //! the launcher starts it. The grant covers that one file and nothing else
 //! in its directory.
+//!
+//! The spec also names that file as its `program`, and the launcher execs
+//! the file by that canonical path, with the name the command gave as its
+//! first argument. A symbolic link on the way to the program that changes
+//! after phase granted the file, for example one that a sandboxed process
+//! flips between a file it wants to read and a script of its own, then
+//! cannot make the launcher run another file with the grant: the canonical
+//! path holds no link, and the launcher checks just before it execs that
+//! the path is still a regular file that the spec grants.
 
+use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::{SandboxError, SandboxSpec, canonical, check, is_profile_path, link_chain};
+use super::{SandboxError, SandboxSpec, canonical, check, is_profile_path};
+
+/// The most symbolic links that resolving one path follows, as the
+/// kernel's limit.
+const MAX_LINKS: usize = 40;
 
 /// Adds to `spec` read of the file that `program`, the first word of an
 /// `exec`'s command, resolves to, and the metadata of each symbolic link
-/// on the way there, so the macOS profile lets the launcher follow the
-/// links and exec the file. A relative `program` resolves against `dir`,
-/// the directory that the command starts in. Then it checks the spec
-/// again.
+/// that resolving it follows, so the macOS profile lets the launcher reach
+/// and exec the file, and names the file as the spec's `program`. A
+/// relative `program` resolves against `dir`, the absolute directory that
+/// the command starts in. Then it checks the spec again.
 ///
-/// A `program` without a slash is a `PATH` lookup, whose directories the
-/// spec already grants, so it adds nothing. Nor does a `program` that
-/// resolves to no file, such as a missing path or a directory; the
-/// launcher's exec of it then fails.
+/// The spec's `program` is cleared first, because the spec came from the
+/// process's own, whose program is not the `exec`'s. A `program` without
+/// a slash is a `PATH` lookup, whose directories the spec already grants,
+/// so it adds nothing. Nor does a `program` that resolves to no file, such
+/// as a missing path or a directory, whose exec then fails. Nor does a
+/// `program` that resolving reaches through a link inside a path the app
+/// may write: the app could have pointed that link at any file it wanted
+/// to read, so the launcher execs the program by its name with no grant.
 ///
 /// # Errors
 ///
-/// Returns [`SandboxError::Protected`] when the file reaches a protected
-/// path, or lies inside a path that the spec denies and outside every
-/// grant that the profile allows again inside it, and
-/// [`SandboxError::Unwritable`] when a path cannot be written into the
-/// macOS profile.
+/// Returns [`SandboxError::Protected`] when the file or a link on the way
+/// to it lies inside a protected path, or inside a path that the spec
+/// denies and outside every grant that the profile allows again inside
+/// it, and [`SandboxError::Unwritable`] when a path cannot be written into
+/// the macOS profile.
 pub(crate) fn grant_program(
     spec: &mut SandboxSpec,
     program: &str,
     dir: &Path,
 ) -> Result<(), SandboxError> {
-    if !program.contains('/') {
+    spec.program = None;
+    let named = dir.join(program);
+    if !program.contains('/') || !named.is_absolute() {
         return Ok(());
     }
-    let named = dir.join(program);
     let resolved = canonical(&named);
     if !resolved.is_file() {
         return Ok(());
     }
-    if let Some(denied) = denied_by(spec, &resolved) {
-        return Err(SandboxError::Protected {
-            allowed: resolved,
-            protected: denied,
-        });
+    let links = followed_links(&named);
+    for path in links.iter().chain([&resolved]) {
+        if let Some(protected) = protected_by(spec, path).or_else(|| denied_by(spec, path)) {
+            return Err(SandboxError::Protected {
+                allowed: path.clone(),
+                protected,
+            });
+        }
     }
-    let links: Vec<PathBuf> = link_chain(&named)
+    if links
         .iter()
-        .filter(|path| path.is_symlink())
-        .filter_map(|path| Some(canonical(path.parent()?).join(path.file_name()?)))
-        .collect();
+        .any(|link| spec.write.iter().any(|write| link.starts_with(write)))
+    {
+        return Ok(());
+    }
     for path in links.iter().chain([&resolved]) {
         if !is_profile_path(path) {
             return Err(SandboxError::Unwritable(path.clone()));
         }
     }
     spec.metadata.extend(links);
-    spec.read.insert(resolved);
+    spec.read.insert(resolved.clone());
+    spec.program = Some(resolved);
     check(spec)
+}
+
+/// Adds to `read` the path that the first word of `run`, a keeper's
+/// command, resolves to when it is absolute, and returns that path as the
+/// file that the launcher execs in its place when it is a regular file.
+pub(crate) fn keeper_program(read: &mut BTreeSet<PathBuf>, run: &[String]) -> Option<PathBuf> {
+    let program = Path::new(run.first()?);
+    if !program.is_absolute() {
+        return None;
+    }
+    let resolved = canonical(program);
+    read.insert(resolved.clone());
+    resolved.is_file().then_some(resolved)
+}
+
+/// Checks the spec's `program` as the launcher sees it just before it
+/// execs it: the path still resolves to itself, so no symbolic link lies
+/// on it, it is a regular file, and the spec grants read of it.
+///
+/// # Errors
+///
+/// Returns [`SandboxError::Moved`] when the path resolves elsewhere, and
+/// [`SandboxError::Unusable`] when it is not a regular file or the spec
+/// does not grant it.
+pub(crate) fn check_launched(spec: &SandboxSpec) -> Result<(), SandboxError> {
+    let Some(program) = &spec.program else {
+        return Ok(());
+    };
+    let unusable = |reason: &str| SandboxError::Unusable {
+        path: program.clone(),
+        reason: reason.to_owned(),
+    };
+    let now = canonical(program);
+    if &now != program {
+        return Err(SandboxError::Moved {
+            path: program.clone(),
+            now,
+        });
+    }
+    if !std::fs::symlink_metadata(program).is_ok_and(|metadata| metadata.is_file()) {
+        return Err(unusable("it is not a regular file"));
+    }
+    if !spec.read.contains(program) {
+        return Err(unusable("the sandbox does not grant read of it"));
+    }
+    Ok(())
+}
+
+/// Returns each symbolic link that resolving `path`, an absolute path,
+/// follows, in the order the kernel follows them, as its directory
+/// resolved and its own name: the links of the directories on the way as
+/// well as those of the last name. It follows at most [`MAX_LINKS`]. A
+/// name that does not exist is kept as it is.
+fn followed_links(path: &Path) -> Vec<PathBuf> {
+    let mut links = Vec::new();
+    let mut resolved = PathBuf::from("/");
+    let mut pending: VecDeque<OsString> = path
+        .components()
+        .map(|component| component.as_os_str().to_owned())
+        .collect();
+    while let Some(name) = pending.pop_front() {
+        if name == "/" {
+            resolved = PathBuf::from("/");
+        } else if name == ".." {
+            resolved.pop();
+        } else if name != "." {
+            let next = resolved.join(&name);
+            match std::fs::read_link(&next) {
+                Ok(target) if links.len() < MAX_LINKS => {
+                    links.push(next);
+                    for component in target.components().rev() {
+                        pending.push_front(component.as_os_str().to_owned());
+                    }
+                }
+                _ => resolved = next,
+            }
+        }
+    }
+    links
+}
+
+/// Returns the protected path of `spec` that `path` lies inside, outside
+/// that path's exceptions. A link or a file covers no protected path, so
+/// unlike [`check`] this does not ask whether `path` covers one.
+fn protected_by(spec: &SandboxSpec, path: &Path) -> Option<PathBuf> {
+    spec.protected
+        .iter()
+        .find(|found| {
+            path.starts_with(&found.path)
+                && !found.except.iter().any(|except| path.starts_with(except))
+        })
+        .map(|found| found.path.clone())
 }
 
 /// Returns the path of `spec.deny` that holds `file`, unless a read or
 /// write grant inside that path, which the macOS profile allows again,
-/// also holds it. [`check`] judges the protected paths with their
+/// also holds it. [`protected_by`] judges the protected paths with their
 /// exceptions, so this covers the other denied paths, such as
 /// `/usr/local/etc` and an OpenSSL directory's `private`.
 fn denied_by(spec: &SandboxSpec, file: &Path) -> Option<PathBuf> {

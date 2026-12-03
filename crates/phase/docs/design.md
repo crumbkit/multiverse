@@ -1813,20 +1813,48 @@ app's paths, on macOS as on Linux. The spec of a process grants read of
 the process's own program when it is an absolute path. `exec` also
 grants read of the one program that its request names, through
 `sandbox::program::grant_program`: the file that the program resolves to
-goes into the spec's read paths, and each symbolic link on the way into
-its metadata paths, so the launcher can follow the links and exec the
-file. The grant covers that file alone, never its directory, so another
-program beside it stays out of reach. A relative program resolves against
-the process's directory, and a program named without a slash is a
-`PATH` lookup, whose directories the spec already grants. phase checks
-the spec again after the grant, and refuses the `exec` with
-`phase::exec::unstartable` before anything starts when the program
-reaches a protected path, or lies inside a denied path and outside every
-grant that the profile allows again inside it. phase's own Seatbelt
-rules follow the same rule: each deny of a path's contents also denies
-`process-exec*`, and each rule that allows a grant again inside a denied
-path also allows it, so a program inside `/usr/local/etc`, which the read
-grant of `/usr` covers, stays unexecutable.
+goes into the spec's read paths, and each symbolic link that resolving
+it follows, in a directory on the way or at its last name, into its
+metadata paths. The grant covers that file alone, never its directory,
+so another program beside it stays out of reach. A relative program
+resolves against the process's directory, and a program named without a
+slash is a `PATH` lookup, whose directories the spec already grants.
+phase refuses the `exec` with `phase::exec::unstartable` before anything
+starts when the file or one of those links lies inside a protected path,
+outside its exceptions, or inside a denied path and outside every grant
+that the profile allows again inside it, and checks the spec again after
+the grant. When one of those links lies inside a path the app may
+write, `exec` grants nothing, because the app could have pointed the
+link at any file it wanted to read, and the launcher execs the program
+by its name under the app's own grants.
+
+The spec also names the granted file as its `program`, and so does the
+spec of a keeper whose own program is an absolute path that resolves to
+a regular file (`sandbox::program::keeper_program`). The launcher
+(`sandbox::launch`) execs that file by its canonical path, with the name
+the command gave as the program's first argument, so a program that
+reads its first argument, such as a multi-call program, keeps working. Before it applies the sandbox, `sandbox::verify`
+checks through `sandbox::program::check_launched` that the path still
+resolves to itself, is a regular file and is in the spec's read paths,
+and the launcher refuses to start the app when the command's program no
+longer resolves to that file. Without this, a sandboxed process that may
+write the directory of a link on the way could flip the link between a
+file it wants to read, when phase grants the program, and a script of
+its own, when the launcher execs it, and the script would run with read
+of the file. A link that changes after the launcher's check changes
+nothing, because the canonical path holds no link. A script that the
+launcher execs this way sees its canonical path as `$0`, because the
+kernel passes the interpreter the path that was executed. The launch
+digest of a keeper's spec leaves `program` out: the read paths already
+hold the file, so a keeper's digest is what it was before the spec named
+the program.
+
+phase's own Seatbelt rules follow the same rule as nono's profile: each
+deny of a path's contents also denies `process-exec*` and
+`file-map-executable`, and each rule that allows a grant again inside a
+denied path also allows them, so a program inside `/usr/local/etc`,
+which the read grant of `/usr` covers, stays unexecutable, and no file
+there can be mapped executable.
 
 phase refuses to start a sandboxed app whose read or write paths cover or
 lie inside a protected path, or whose write paths cover or lie inside a

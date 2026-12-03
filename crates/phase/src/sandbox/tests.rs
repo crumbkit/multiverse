@@ -1669,7 +1669,8 @@ mod program {
     fn a_bare_program_name_or_a_program_that_is_no_file_adds_no_grant() {
         let fixture = Fixture::new();
         let mut spec = spec(&fixture);
-        let before = spec.clone();
+        let mut before = spec.clone();
+        before.program = None;
         std::fs::create_dir_all(fixture.outside()).unwrap();
 
         grant_program(&mut spec, "tool", &fixture.outside()).unwrap();
@@ -1759,6 +1760,267 @@ mod program {
         grant_program(&mut spec, tool.to_str().unwrap(), Path::new("/")).unwrap();
 
         assert!(spec.read.contains(&tool));
+    }
+
+    #[test]
+    fn a_programs_grant_names_the_resolved_file_as_the_program_the_launcher_execs() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let tool = fixture.outside().join("bin/tool");
+        program_at(&tool);
+        let link = fixture.checkout().join("tool");
+        std::os::unix::fs::symlink(&tool, &link).unwrap();
+
+        grant_program(&mut spec, "./tool", &fixture.checkout()).unwrap();
+
+        assert_eq!(spec.program, Some(tool));
+    }
+
+    #[test]
+    fn a_bare_program_name_leaves_no_program_for_the_launcher_to_exec_in_its_place() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        assert!(spec.program.is_some(), "{spec:?}");
+
+        grant_program(&mut spec, "tool", &fixture.checkout()).unwrap();
+
+        assert_eq!(spec.program, None);
+    }
+
+    #[test]
+    fn a_link_on_the_programs_way_inside_a_protected_path_is_refused() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let tool = fixture.outside().join("bin/tool");
+        program_at(&tool);
+        let link = fixture.home().join(".ssh/tool");
+        std::os::unix::fs::symlink(&tool, &link).unwrap();
+        let before = spec.clone();
+
+        let refused = grant_program(&mut spec, link.to_str().unwrap(), Path::new("/"));
+
+        assert_eq!(
+            refused,
+            Err(SandboxError::Protected {
+                allowed: link,
+                protected: fixture.home().join(".ssh"),
+            })
+        );
+        assert_eq!(spec.read, before.read);
+        assert_eq!(spec.metadata, before.metadata);
+    }
+
+    #[test]
+    fn a_link_on_the_programs_way_outside_every_protected_path_is_admitted() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let tool = fixture.outside().join("bin/tool");
+        program_at(&tool);
+        let link = fixture.outside().join("links/tool");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&tool, &link).unwrap();
+
+        grant_program(&mut spec, link.to_str().unwrap(), Path::new("/")).unwrap();
+
+        assert!(spec.metadata.contains(&link), "{:?}", spec.metadata);
+        assert!(spec.read.contains(&tool), "{:?}", spec.read);
+    }
+
+    #[test]
+    fn a_link_on_the_programs_way_inside_a_denied_path_is_refused_unless_a_grant_inside_it_holds_the_link()
+     {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let etc = fixture.outside().join("etc");
+        let openssl = etc.join("openssl");
+        spec.deny.insert(etc.clone());
+        spec.read.insert(openssl.clone());
+        let tool = fixture.outside().join("bin/tool");
+        program_at(&tool);
+        std::fs::create_dir_all(&openssl).unwrap();
+        let denied = etc.join("tool");
+        let allowed = openssl.join("tool");
+        for link in [&denied, &allowed] {
+            std::os::unix::fs::symlink(&tool, link).unwrap();
+        }
+
+        let refused = grant_program(&mut spec, denied.to_str().unwrap(), Path::new("/"));
+        let admitted = grant_program(&mut spec, allowed.to_str().unwrap(), Path::new("/"));
+
+        assert_eq!(
+            refused,
+            Err(SandboxError::Protected {
+                allowed: denied.clone(),
+                protected: etc,
+            })
+        );
+        assert_eq!(admitted, Ok(()));
+        assert!(spec.metadata.contains(&allowed), "{:?}", spec.metadata);
+        assert!(!spec.metadata.contains(&denied), "{:?}", spec.metadata);
+    }
+
+    #[test]
+    fn a_directory_link_on_the_programs_way_is_followed_and_its_metadata_granted() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let tool = fixture.outside().join("lib/tool");
+        program_at(&tool);
+        let lib = fixture.checkout().join("lib");
+        std::os::unix::fs::symlink(fixture.outside().join("lib"), &lib).unwrap();
+
+        grant_program(&mut spec, "lib/tool", &fixture.checkout()).unwrap();
+
+        assert!(spec.metadata.contains(&lib), "{:?}", spec.metadata);
+        assert!(spec.read.contains(&tool), "{:?}", spec.read);
+        assert_eq!(spec.program, Some(tool));
+    }
+
+    #[test]
+    fn a_program_reached_through_a_link_inside_a_writable_path_gets_no_grant() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let writable = fixture.checkout().join("node_modules");
+        spec.write.insert(writable.clone());
+        let tool = fixture.outside().join("bin/tool");
+        program_at(&tool);
+        let file_link = writable.join(".bin/tool");
+        std::fs::create_dir_all(file_link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&tool, &file_link).unwrap();
+        let dir_link = writable.join("lib");
+        std::os::unix::fs::symlink(fixture.outside().join("bin"), &dir_link).unwrap();
+        let mut before = spec.clone();
+        before.program = None;
+
+        grant_program(&mut spec, file_link.to_str().unwrap(), Path::new("/")).unwrap();
+        grant_program(&mut spec, "node_modules/lib/tool", &fixture.checkout()).unwrap();
+
+        assert_eq!(spec, before);
+    }
+
+    #[test]
+    fn a_program_reached_through_a_link_outside_every_writable_path_is_granted() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        spec.write.insert(fixture.checkout().join("node_modules"));
+        let tool = fixture.outside().join("bin/tool");
+        program_at(&tool);
+        let link = fixture.checkout().join("bin/tool");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&tool, &link).unwrap();
+
+        grant_program(&mut spec, "bin/tool", &fixture.checkout()).unwrap();
+
+        assert!(spec.read.contains(&tool), "{:?}", spec.read);
+        assert_eq!(spec.program, Some(tool));
+    }
+}
+
+/// The launcher's check of the program that a spec names for it to exec.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the tests write the programs and links that the launcher checks"
+)]
+mod launched_program {
+    use std::collections::BTreeSet;
+
+    use super::{Fixture, SandboxError, sh, verify};
+
+    #[test]
+    fn the_launcher_admits_a_program_that_is_a_granted_regular_file_with_no_link_on_its_path() {
+        let fixture = Fixture::new();
+        let api = fixture.app(sh("true"), 41_000);
+        let mut spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        let tool = fixture.outside().join("tool");
+        std::fs::create_dir_all(fixture.outside()).unwrap();
+        std::fs::write(&tool, "").unwrap();
+        spec.read.insert(tool.clone());
+        spec.program = Some(tool);
+
+        assert_eq!(verify(&spec), Ok(()));
+    }
+
+    #[test]
+    fn the_launcher_refuses_a_program_that_the_spec_does_not_grant_or_that_is_no_regular_file_or_that_a_link_moved()
+     {
+        let fixture = Fixture::new();
+        let api = fixture.app(sh("true"), 41_000);
+        let spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        std::fs::create_dir_all(fixture.outside()).unwrap();
+        let ungranted = fixture.outside().join("ungranted");
+        std::fs::write(&ungranted, "").unwrap();
+        let dir = fixture.outside().join("dir");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = fixture.outside().join("target");
+        std::fs::write(&target, "").unwrap();
+        let moved = fixture.outside().join("moved");
+        std::os::unix::fs::symlink(&target, &moved).unwrap();
+        let with = |program: &std::path::Path, granted: bool| {
+            let mut spec = spec.clone();
+            if granted {
+                spec.read.insert(program.to_path_buf());
+            }
+            spec.program = Some(program.to_path_buf());
+            spec
+        };
+
+        let ungranted_result = verify(&with(&ungranted, false));
+        let dir_result = verify(&with(&dir, true));
+        let moved_result = verify(&with(&moved, true));
+
+        assert!(
+            matches!(&ungranted_result, Err(SandboxError::Unusable { path, .. }) if *path == ungranted),
+            "{ungranted_result:?}"
+        );
+        assert!(
+            matches!(&dir_result, Err(SandboxError::Unusable { path, .. }) if *path == dir),
+            "{dir_result:?}"
+        );
+        assert!(
+            matches!(&moved_result, Err(SandboxError::Moved { path, now }) if *path == moved && *now == target),
+            "{moved_result:?}"
+        );
+    }
+}
+
+/// The program that a keeper's spec names for the launcher to exec.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the tests write the programs and links that a keeper's spec names"
+)]
+mod keeper_program {
+    use std::collections::BTreeSet;
+
+    use super::{Fixture, sh};
+
+    #[test]
+    fn a_keepers_spec_names_the_file_its_absolute_program_resolves_to_and_its_launch_digest_leaves_it_out()
+     {
+        let fixture = Fixture::new();
+        let tool = fixture.outside().join("bin/tool");
+        std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        std::fs::write(&tool, "").unwrap();
+        let link = fixture.outside().join("tool");
+        std::os::unix::fs::symlink(&tool, &link).unwrap();
+        let api = fixture.app(vec![link.display().to_string()], 41_000);
+
+        let spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+
+        assert_eq!(spec.program.as_ref(), Some(&tool));
+        assert!(spec.read.contains(&tool));
+        let mut unnamed = spec.clone();
+        unnamed.program = None;
+        assert_eq!(spec.launch_digest(), unnamed.launch_digest());
+    }
+
+    #[test]
+    fn a_keepers_spec_names_no_program_for_a_bare_program_name() {
+        let fixture = Fixture::new();
+        let mut api = fixture.app(sh("true"), 41_000);
+        api.processes[0].run[0] = "sh".to_owned();
+
+        let spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+
+        assert_eq!(spec.program, None);
     }
 }
 
@@ -2595,7 +2857,10 @@ mod seatbelt {
     fn a_launcher_that_cannot_find_the_program_writes_why_and_exits_with_its_status() {
         let fixture = Fixture::new();
         let api = fixture.app(sh("true"), 41_000);
-        let spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        let mut spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        // The command names a program of its own, as an `exec`'s does, so
+        // the spec names no file for the launcher to exec in its place.
+        spec.program = None;
         let mut command = launcher_command(&spec, &["/nonexistent/program".to_owned()]).unwrap();
         command.stdout(Stdio::null()).stderr(Stdio::piped());
 

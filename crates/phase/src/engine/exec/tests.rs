@@ -812,6 +812,245 @@ fn a_sandboxed_apps_own_child_may_exec_a_copy_of_echo_in_its_checkout_and_not_on
     assert!(!lines.contains(&"outside-ran"), "{}", ran.output);
 }
 
+/// Writes, under `base`, a script outside the app's paths whose text holds
+/// a secret and that prints `granted-ran`, and a script in the checkout
+/// that prints that secret when it can read the first script and
+/// `secret-denied` when it cannot. Returns the two scripts.
+#[cfg(target_os = "macos")]
+fn granted_and_evil(base: &Path) -> (PathBuf, PathBuf) {
+    let granted = base.join("outside/granted.sh");
+    script_at(&granted, "# TOPSECRET\necho granted-ran");
+    let evil = checkout_in(base).join("evil.sh");
+    script_at(
+        &evil,
+        &format!(
+            "grep -h TOPSECRET {} 2>/dev/null || echo secret-denied",
+            granted.display()
+        ),
+    );
+    (granted, evil)
+}
+
+/// Points the symbolic link `link` at `target` by renaming a new link over
+/// it, so the link always names one of its targets.
+#[cfg(target_os = "macos")]
+fn retarget(link: &Path, target: &Path) {
+    let next = link.with_extension("next");
+    drop(std::fs::remove_file(&next));
+    std::os::unix::fs::symlink(target, &next).unwrap();
+    std::fs::rename(&next, link).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_of_a_link_in_the_checkout_to_its_own_script_cannot_read_a_file_outside_the_apps_paths()
+ {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, _root) = exec_sandboxed_run(
+        |base| {
+            let (_, evil) = granted_and_evil(base);
+            std::os::unix::fs::symlink(&evil, checkout_in(base).join("tool")).unwrap();
+        },
+        |_| vec!["./tool".into()],
+    );
+
+    assert!(ran.result.unwrap().success(), "{}", ran.output);
+    assert!(
+        ran.output.lines().any(|line| line == "secret-denied"),
+        "{}",
+        ran.output
+    );
+    assert!(!ran.output.contains("TOPSECRET"), "{}", ran.output);
+}
+
+/// Builds the sandboxed exec of `./tool`, a link in the checkout of
+/// [`workspace`]'s app to the granted script of [`granted_and_evil`], points
+/// the link at the evil script when `retargeted`, then runs the command and
+/// returns its status and output.
+#[cfg(target_os = "macos")]
+fn run_built_exec_of_a_link(retargeted: bool) -> (ExitStatus, String) {
+    use crate::engine::keeper::KeeperCommand;
+    use crate::engine::run::Settings;
+
+    let (_phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    let (granted, evil) = granted_and_evil(&base);
+    let link = checkout_in(&base).join("tool");
+    std::os::unix::fs::symlink(&granted, &link).unwrap();
+    let state = base.join("state/mxv");
+    let state_dir = state.join("phase");
+    let keeper = KeeperCommand::new(
+        std::env::current_exe().unwrap(),
+        ["--exact", "--nocapture", "--", KEEPER_ENTRY, "keep"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect(),
+    );
+    let inherited = BTreeMap::from([
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("HOME".to_owned(), state_dir.display().to_string()),
+    ]);
+    let protected = [state];
+    let settings = Settings {
+        state_dir: &state_dir,
+        lock_wait: Duration::from_secs(2),
+        start_grace: Duration::from_millis(30),
+        kill_wait: Duration::from_secs(2),
+        keeper: Some(&keeper),
+        inherited: &inherited,
+        protected: &protected,
+    };
+    let app = &plan.apps()[0];
+    let (command, session) = super::host_command(
+        &settings,
+        &plan,
+        app,
+        &app.processes[0],
+        &["./tool".to_owned()],
+        &greeting(),
+        Instant::now() + Duration::from_secs(10),
+    )
+    .unwrap();
+    if retargeted {
+        retarget(&link, &evil);
+    }
+    let out = base.join("exec.out");
+    let file = File::create(&out).unwrap();
+    let io = ExecIo::Streams {
+        stdin: None,
+        stdout: Some(file.try_clone().unwrap().into()),
+        stderr: Some(file.into()),
+    };
+    let status = run(command, session, io, &Cancel::new(), Duration::from_secs(2)).unwrap();
+    (status, std::fs::read_to_string(&out).unwrap())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_whose_link_is_retargeted_after_the_command_is_built_is_refused_and_reads_nothing()
+ {
+    use crate::sandbox::{Platform, SANDBOX_REFUSED, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+
+    let (status, output) = run_built_exec_of_a_link(true);
+
+    assert!(!output.contains("TOPSECRET"), "{output}");
+    assert_eq!(status.code(), Some(i32::from(SANDBOX_REFUSED)), "{output}");
+    assert!(
+        output.contains("not to") && output.contains("the file that the sandbox grants for it"),
+        "{output}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_whose_link_is_unchanged_after_the_command_is_built_runs_the_granted_file() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+
+    let (status, output) = run_built_exec_of_a_link(false);
+
+    assert!(status.success(), "{output}");
+    assert!(output.lines().any(|line| line == "granted-ran"), "{output}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_never_reads_a_file_outside_the_apps_paths_while_its_link_flips_between_targets()
+{
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::sandbox::{Platform, SANDBOX_REFUSED, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    let (granted, evil) = granted_and_evil(&base);
+    let link = checkout_in(&base).join("tool");
+    std::os::unix::fs::symlink(&granted, &link).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flipper = {
+        let stop = Arc::clone(&stop);
+        let link = link.clone();
+        std::thread::spawn(move || {
+            let mut flips = 0_u64;
+            while !stop.load(Ordering::Relaxed) {
+                let target = if flips.is_multiple_of(2) {
+                    &evil
+                } else {
+                    &granted
+                };
+                retarget(&link, target);
+                flips += 1;
+                std::thread::sleep(Duration::from_micros(300));
+            }
+        })
+    };
+
+    let runs: Vec<Ran> = (0..60)
+        .map(|_| {
+            exec_run_with(
+                &phase,
+                &plan,
+                &greeting(),
+                vec!["./tool".into()],
+                &base,
+                Vec::new(),
+            )
+        })
+        .collect();
+    stop.store(true, Ordering::Relaxed);
+    flipper.join().unwrap();
+
+    // A run whose link changed between the grant and the launcher's check
+    // is refused; every other run executes the file that it granted.
+    for ran in runs {
+        assert!(!ran.output.contains("TOPSECRET"), "{}", ran.output);
+        let status = ran.result.unwrap();
+        assert!(
+            status.success() || status.code() == Some(i32::from(SANDBOX_REFUSED)),
+            "{}",
+            ran.output
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_through_a_link_keeps_the_name_it_was_given_as_its_first_argument() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, _root) = exec_sandboxed_run(
+        |base| {
+            std::os::unix::fs::symlink("/bin/sh", checkout_in(base).join("shell")).unwrap();
+        },
+        |_| vec!["./shell".into(), "-c".into(), "echo zero=$0".into()],
+    );
+
+    assert!(ran.result.unwrap().success(), "{}", ran.output);
+    assert!(
+        ran.output.lines().any(|line| line == "zero=./shell"),
+        "{}",
+        ran.output
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn an_unsandboxed_apps_exec_may_write_outside_its_checkout() {

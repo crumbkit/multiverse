@@ -341,6 +341,14 @@ pub(crate) struct SandboxSpec {
     pub(crate) tmp: PathBuf,
     /// The program that applies the sandbox and then starts the app.
     pub(crate) launcher: Launcher,
+    /// The file that the launcher execs in place of the program its
+    /// command names, canonical, with the name the command gave as its
+    /// first argument: the file that `read` grants for that program, so a
+    /// symbolic link that changes after phase built the spec cannot make
+    /// the launcher exec another file. `None` when phase granted nothing
+    /// for the program, such as for a bare name that `PATH` looks up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) program: Option<PathBuf>,
 }
 
 impl SandboxSpec {
@@ -364,7 +372,11 @@ impl SandboxSpec {
             connect: _,
             tmp: _,
             launcher: _,
+            program,
         } = &mut spec;
+        // `read` already holds the program's file, so the digest leaves the
+        // field out and stays what it was before the launcher named it.
+        *program = None;
         for found in protected.iter_mut() {
             found.except.sort();
         }
@@ -1034,11 +1046,7 @@ pub(crate) fn spec(
         read.insert(dir);
     }
     read.insert(checkout.clone());
-    if let Some(program) = process.run.first().map(Path::new)
-        && program.is_absolute()
-    {
-        read.insert(canonical(program));
-    }
+    let program = program::keeper_program(&mut read, &process.run);
     let mut read_only: BTreeSet<PathBuf> = BTreeSet::new();
     for program in link_chain(&context.launcher.program) {
         if let Some(parent) = program.parent() {
@@ -1098,6 +1106,7 @@ pub(crate) fn spec(
         connect: context.connect.clone(),
         tmp: canonical(&dirs.tmp),
         launcher: context.launcher.clone(),
+        program,
     };
     check(&spec)?;
     for path in &spec.write {
@@ -1171,14 +1180,15 @@ pub(crate) fn check(spec: &SandboxSpec) -> Result<(), SandboxError> {
 
 /// Checks `spec` as the launcher sees it just before it applies it: each
 /// read and write path still resolves to itself, so no symbolic link has
-/// moved it since the engine built the spec, and [`check`] still passes.
-/// Then it creates each write directory that does not exist yet.
+/// moved it since the engine built the spec, [`check`] still passes, and
+/// the spec's `program` is still a regular file that it grants. Then it
+/// creates each write directory that does not exist yet.
 ///
 /// # Errors
 ///
 /// Returns [`SandboxError::Moved`] for a path that resolves elsewhere, the
 /// errors of [`check`], and [`SandboxError::Unusable`] for a directory that
-/// cannot be created.
+/// cannot be created or a `program` that is no granted regular file.
 pub(crate) fn verify(spec: &SandboxSpec) -> Result<(), SandboxError> {
     // The directories are created first, so no directory appears after the
     // check. Each name is created and opened without following a symbolic
@@ -1199,6 +1209,7 @@ pub(crate) fn verify(spec: &SandboxSpec) -> Result<(), SandboxError> {
         }
     }
     check(spec)?;
+    program::check_launched(spec)?;
     for path in &spec.write {
         if let Some(dir) = shared_ancestor(path) {
             return Err(SandboxError::SharedDirectory {

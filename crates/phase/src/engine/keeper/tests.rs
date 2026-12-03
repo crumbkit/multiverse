@@ -823,6 +823,7 @@ fn system_sandbox(tmp: &std::path::Path) -> crate::sandbox::SandboxSpec {
                 .map(str::to_owned)
                 .collect(),
         },
+        program: None,
     }
 }
 

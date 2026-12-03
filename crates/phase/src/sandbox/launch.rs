@@ -17,6 +17,16 @@
 //! controlling terminal, and the launcher goes on only when opening
 //! `/dev/tty` fails with `ENXIO`, which says that the session has none.
 //!
+//! When the spec names a `program`, the file that it grants for the
+//! program that the app command names, the launcher execs that file by its
+//! canonical path, with the name the command gave as the app's first
+//! argument, so a symbolic link that changed since phase built the spec
+//! cannot make it run another file with the grant. [`super::verify`]
+//! checks first that the path is still that granted regular file, and the
+//! launcher refuses to start the app when the command's program no longer
+//! resolves to it. A link that changes after that check changes nothing,
+//! because the launcher execs the file by its own path.
+//!
 //! Just before it replaces itself with the app, the launcher sets
 //! close-on-exec on every descriptor above 2, so the app inherits only its
 //! standard streams. A terminal that the caller left open on a higher
@@ -125,6 +135,17 @@ fn run(args: &[OsString]) -> Result<Infallible, String> {
     // built the sandbox, for example by a restart after the app replaced a
     // directory with a symbolic link, so the launcher checks it again.
     super::verify(&spec).map_err(|error| error.to_string())?;
+    if let Some(file) = &spec.program {
+        let now = super::canonical(std::path::Path::new(program));
+        if &now != file {
+            return Err(format!(
+                "{} now resolves to {}, not to {}, the file that the sandbox grants for it",
+                program.to_string_lossy(),
+                now.display(),
+                file.display()
+            ));
+        }
+    }
     spec.metadata.extend(standard_files());
     apply(&spec)?;
     close_higher_descriptors_on_exec()?;
@@ -132,7 +153,17 @@ fn run(args: &[OsString]) -> Result<Infallible, String> {
         clippy::disallowed_methods,
         reason = "crates/phase/src/sandbox/launch.rs replaces the launcher with the app once the sandbox applies (PROC-1)"
     )]
-    let mut command = Command::new(program);
+    let mut command = match &spec.program {
+        // The spec names the file that it grants for the program, so the
+        // launcher execs that file, which `verify` checked, and keeps the
+        // name the command gave as the app's first argument.
+        Some(file) => {
+            let mut command = Command::new(file);
+            std::os::unix::process::CommandExt::arg0(&mut command, program);
+            command
+        }
+        None => Command::new(program),
+    };
     command.args(rest);
     #[expect(
         clippy::disallowed_methods,
