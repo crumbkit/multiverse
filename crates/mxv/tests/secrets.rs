@@ -276,26 +276,29 @@ impl Setup {
         let name = multiverse::WorkspaceName::try_from("triage".to_owned()).unwrap();
         let workspace = store.read(&name).unwrap().unwrap();
         let secrets = workspace.secrets().unwrap();
-        let secrets: Vec<&multiverse::Secret> =
-            secrets.iter().map(|(_, secret, _)| secret).collect();
+        let secrets: Vec<(&str, &multiverse::Secret)> = secrets
+            .iter()
+            .map(|(name, secret, _)| (name.as_str(), secret))
+            .collect();
         Approvals::in_state(&state, &workspace.approval_scope())
             .approve(&secrets)
             .unwrap();
     }
 
     /// Writes `line` as the only line of the approvals file, with the
-    /// workspace's scope and the check of `[secrets.client_secret]` as the
-    /// fields that `line` gives them, as an earlier approval would have.
-    fn plant_approval(&self, line: impl FnOnce(&str, &[String]) -> Value) {
+    /// workspace's scope, the name of the first `[secrets.*]` table and its
+    /// check as the fields that `line` gives them, as an earlier approval
+    /// would have.
+    fn plant_approval(&self, line: impl FnOnce(&str, &str, &[String]) -> Value) {
         let state = self.root().join("state/mxv");
         let store = Store::new(state.join("workspaces"));
         let name = multiverse::WorkspaceName::try_from("triage".to_owned()).unwrap();
         let workspace = store.read(&name).unwrap().unwrap();
         let secrets = workspace.secrets().unwrap();
-        let (_, secret, _) = &secrets[0];
+        let (name, secret, _) = &secrets[0];
         let text = format!(
             "{}\n",
-            line(&workspace.approval_scope(), secret.check.words())
+            line(&workspace.approval_scope(), name, secret.check.words())
         );
         fs::create_dir_all(&state).unwrap();
         write_text(&state.join("preflight-approved"), &text);
@@ -524,8 +527,8 @@ fn assert_up_withholds_the_sign_in(setup: &Setup, stale: &str) {
 fn up_withholds_the_sign_in_when_the_approval_holds_an_older_sign_in_of_the_same_check() {
     let setup = Setup::new(false);
     setup.grant_secrets();
-    setup.plant_approval(|scope, check| {
-        serde_json::json!({"format": 2, "scope": scope, "check": check, "sign_in": "acme login STALE5"})
+    setup.plant_approval(|scope, name, check| {
+        serde_json::json!({"format": 2, "scope": scope, "secret": name, "check": check, "sign_in": "acme login STALE5"})
     });
     assert_up_withholds_the_sign_in(&setup, "STALE5");
 }
@@ -536,7 +539,7 @@ fn up_withholds_the_sign_in_when_the_approval_is_an_old_line_with_no_format() {
     setup.grant_secrets();
     // The old line holds a sign_in, so the assertion that `up` never quotes
     // it can fail.
-    setup.plant_approval(|scope, check| {
+    setup.plant_approval(|scope, _, check| {
         serde_json::json!({"scope": scope, "check": check, "sign_in": "acme login STALE6"})
     });
     assert_up_withholds_the_sign_in(&setup, "STALE6");
@@ -546,8 +549,8 @@ fn up_withholds_the_sign_in_when_the_approval_is_an_old_line_with_no_format() {
 fn up_quotes_the_sign_in_when_the_planted_approval_holds_the_current_sign_in() {
     let setup = Setup::new(false);
     setup.grant_secrets();
-    setup.plant_approval(|scope, check| {
-        serde_json::json!({"format": 2, "scope": scope, "check": check, "sign_in": "op signin --account acme.1password.com"})
+    setup.plant_approval(|scope, name, check| {
+        serde_json::json!({"format": 2, "scope": scope, "secret": name, "check": check, "sign_in": "op signin --account acme.1password.com"})
     });
     let (exit, document) = setup.json(&["up", "-w", "triage"]);
     assert_eq!(exit, 1, "{document}");

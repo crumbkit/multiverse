@@ -65,7 +65,11 @@ impl Setup {
     /// `text` declares, with its `sign_in`.
     fn approve(&self, text: &str) {
         let manifest = Manifest::parse(text, &self.root().join("mxv.toml")).unwrap();
-        let secrets: Vec<&Secret> = manifest.secrets.values().collect();
+        let secrets: Vec<(&str, &Secret)> = manifest
+            .secrets
+            .iter()
+            .map(|(name, secret)| (name.as_str(), secret))
+            .collect();
         self.approvals().approve(&secrets).unwrap();
     }
 

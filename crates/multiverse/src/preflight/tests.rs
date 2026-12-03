@@ -18,12 +18,17 @@ fn secrets(text: &str) -> Vec<(String, Secret, PathBuf)> {
         .collect()
 }
 
+/// Returns the name and the secret of `item`, as a yes approves them.
+fn pair(item: &(String, Secret, PathBuf)) -> (&str, &Secret) {
+    (item.0.as_str(), &item.1)
+}
+
 /// Returns approvals that cover every secret of `list`, in a directory that
 /// lives as long as the returned guard.
 fn approved(list: &[(String, Secret, PathBuf)]) -> (tempfile::TempDir, Approvals) {
     let dir = tempfile::tempdir().unwrap();
     let approvals = Approvals::in_state(dir.path(), "/repo");
-    let all: Vec<&Secret> = list.iter().map(|(_, secret, _)| secret).collect();
+    let all: Vec<(&str, &Secret)> = list.iter().map(pair).collect();
     approvals.approve(&all).unwrap();
     (dir, approvals)
 }
@@ -146,15 +151,28 @@ fn a_check_that_no_one_approved_does_not_run() {
 }
 
 #[test]
-fn an_approval_covers_the_same_check_and_sign_in_in_any_manifest() {
+fn an_approval_covers_the_same_secret_check_and_sign_in_in_any_manifest() {
     let state = tempfile::tempdir().unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
     let one = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    let same = secrets("[secrets.b]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    let other = secrets("[secrets.c]\ncheck = [\"true\", \"-v\"]\nsign_in = \"x\"\n");
-    approvals.approve(&[&one[0].1]).unwrap();
-    assert!(approvals.covers(&same[0].1));
-    assert!(!approvals.covers(&other[0].1));
+    let same = secrets(
+        "[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n[secrets.z]\ncheck = [\"false\"]\nsign_in = \"y\"\n",
+    );
+    let other = secrets("[secrets.a]\ncheck = [\"true\", \"-v\"]\nsign_in = \"x\"\n");
+    approvals.approve(&[pair(&one[0])]).unwrap();
+    assert!(approvals.covers(&same[0].0, &same[0].1));
+    assert!(!approvals.covers(&other[0].0, &other[0].1));
+}
+
+#[test]
+fn an_approval_does_not_cover_another_secret_with_the_same_check_and_sign_in() {
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let one = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    let renamed = secrets("[secrets.b]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    approvals.approve(&[pair(&one[0])]).unwrap();
+    assert!(!approvals.covers(&renamed[0].0, &renamed[0].1));
+    assert!(approvals.covers(&one[0].0, &one[0].1));
 }
 
 #[test]
@@ -169,7 +187,7 @@ fn a_changed_sign_in_leaves_the_check_unapproved_and_unrun() {
         ))
     };
     let approvals = Approvals::in_state(state.path(), "/repo");
-    approvals.approve(&[&manifest("sign in")[0].1]).unwrap();
+    approvals.approve(&[pair(&manifest("sign in")[0])]).unwrap();
     let report = Preflight::run(
         &manifest("sign in again"),
         &approvals,
@@ -189,7 +207,7 @@ fn an_unchanged_sign_in_keeps_the_check_approved_and_it_runs() {
         touched.display()
     ));
     let approvals = Approvals::in_state(state.path(), "/repo");
-    approvals.approve(&[&list[0].1]).unwrap();
+    approvals.approve(&[pair(&list[0])]).unwrap();
     let report = Preflight::run(&list, &approvals, Duration::from_secs(5));
     assert_eq!(report.checked[0].outcome, Outcome::Works);
     assert!(touched.exists());
@@ -204,6 +222,11 @@ fn read(state: &Path) -> String {
     std::fs::read_to_string(state.join("preflight-approved")).unwrap()
 }
 
+/// A current approval of `[secrets.a]` with the check `true` and the
+/// `sign_in` `x`.
+const CURRENT_LINE: &str =
+    "{\"format\":2,\"scope\":\"/repo\",\"secret\":\"a\",\"check\":[\"true\"],\"sign_in\":\"x\"}";
+
 /// An approval that mxv wrote before an approval covered the sign_in.
 const OLD_LINE: &str = "{\"scope\":\"/repo\",\"check\":[\"true\"]}";
 
@@ -213,7 +236,7 @@ fn an_old_line_approves_nothing_and_says_mxv_asks_again() {
     plant(state.path(), &format!("{OLD_LINE}\n"));
     let approvals = Approvals::in_state(state.path(), "/repo");
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    assert!(!approvals.covers(&list[0].1));
+    assert!(!approvals.covers(&list[0].0, &list[0].1));
     assert!(approvals.outdated(&list[0].1));
     let other = Approvals::in_state(state.path(), "/other");
     assert!(!other.outdated(&list[0].1));
@@ -222,13 +245,10 @@ fn an_old_line_approves_nothing_and_says_mxv_asks_again() {
 #[test]
 fn a_current_line_approves_its_check_and_is_not_outdated() {
     let state = tempfile::tempdir().unwrap();
-    plant(
-        state.path(),
-        "{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}\n",
-    );
+    plant(state.path(), &format!("{CURRENT_LINE}\n"));
     let approvals = Approvals::in_state(state.path(), "/repo");
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    assert!(approvals.covers(&list[0].1));
+    assert!(approvals.covers(&list[0].0, &list[0].1));
     assert!(!approvals.outdated(&list[0].1));
 }
 
@@ -239,14 +259,9 @@ fn a_yes_replaces_the_old_line_of_the_same_scope_and_check_with_a_current_one() 
     plant(state.path(), &format!("{OLD_LINE}\n{elsewhere}\n"));
     let approvals = Approvals::in_state(state.path(), "/repo");
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    approvals.approve(&[&list[0].1]).unwrap();
-    assert_eq!(
-        read(state.path()),
-        format!(
-            "{elsewhere}\n{{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}}\n"
-        )
-    );
-    assert!(approvals.covers(&list[0].1));
+    approvals.approve(&[pair(&list[0])]).unwrap();
+    assert_eq!(read(state.path()), format!("{elsewhere}\n{CURRENT_LINE}\n"));
+    assert!(approvals.covers(&list[0].0, &list[0].1));
 }
 
 #[test]
@@ -256,15 +271,15 @@ fn a_line_mxv_cannot_read_approves_nothing_and_is_kept_when_the_file_is_rewritte
     plant(state.path(), &format!("not json\n{unknown}\n"));
     let approvals = Approvals::in_state(state.path(), "/repo");
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    assert!(!approvals.covers(&list[0].1));
+    assert!(!approvals.covers(&list[0].0, &list[0].1));
     assert!(!approvals.outdated(&list[0].1));
-    approvals.approve(&[&list[0].1]).unwrap();
+    approvals.approve(&[pair(&list[0])]).unwrap();
     let text = read(state.path());
     assert!(
         text.starts_with(&format!("not json\n{unknown}\n")),
         "{text}"
     );
-    assert!(approvals.covers(&list[0].1));
+    assert!(approvals.covers(&list[0].0, &list[0].1));
 }
 
 #[test]
@@ -281,24 +296,23 @@ fn a_line_that_is_not_utf8_approves_nothing_and_is_kept_byte_for_byte_when_the_f
     // sign_in may hold only printable ASCII, so the byte sits in a check word.
     let list = secrets("[secrets.a]\ncheck = [\"\\uFFFD\"]\nsign_in = \"x\"\n");
     assert_eq!(list[0].1.check.words(), ["\u{FFFD}"]);
-    assert!(!approvals.covers(&list[0].1));
-    approvals.approve(&[&list[0].1]).unwrap();
+    assert!(!approvals.covers(&list[0].0, &list[0].1));
+    approvals.approve(&[pair(&list[0])]).unwrap();
     let bytes = std::fs::read(state.path().join("preflight-approved")).unwrap();
     assert!(bytes.starts_with(&planted), "{bytes:?}");
-    assert!(approvals.covers(&list[0].1));
+    assert!(approvals.covers(&list[0].0, &list[0].1));
 }
 
 #[test]
 fn a_current_line_beside_a_line_that_is_not_utf8_still_approves_its_check() {
     let state = tempfile::tempdir().unwrap();
     let mut planted = b"\xff\xfe\n".to_vec();
-    planted.extend_from_slice(
-        b"{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}\n",
-    );
+    planted.extend_from_slice(CURRENT_LINE.as_bytes());
+    planted.push(b'\n');
     std::fs::write(state.path().join("preflight-approved"), &planted).unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    assert!(approvals.covers(&list[0].1));
+    assert!(approvals.covers(&list[0].0, &list[0].1));
 }
 
 #[test]
@@ -307,7 +321,7 @@ fn the_approvals_file_is_readable_only_by_its_owner() {
     let state = tempfile::tempdir().unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    approvals.approve(&[&list[0].1]).unwrap();
+    approvals.approve(&[pair(&list[0])]).unwrap();
     let mode = std::fs::metadata(state.path().join("preflight-approved"))
         .unwrap()
         .permissions()
@@ -332,17 +346,17 @@ fn an_approval_does_not_cover_another_repository() {
     let one = Approvals::in_state(state.path(), "/repo/a");
     let other = Approvals::in_state(state.path(), "/repo/b");
     let list = secrets("[secrets.a]\ncheck = [\"./check\"]\nsign_in = \"x\"\n");
-    one.approve(&[&list[0].1]).unwrap();
-    assert!(one.covers(&list[0].1));
-    assert!(!other.covers(&list[0].1));
+    one.approve(&[pair(&list[0])]).unwrap();
+    assert!(one.covers(&list[0].0, &list[0].1));
+    assert!(!other.covers(&list[0].0, &list[0].1));
 }
 
 #[test]
 fn without_a_state_directory_nothing_is_approved_and_nothing_is_written() {
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
     let none = Approvals::none();
-    assert!(!none.covers(&list[0].1));
-    assert!(none.approve(&[&list[0].1]).is_err());
+    assert!(!none.covers(&list[0].0, &list[0].1));
+    assert!(none.approve(&[pair(&list[0])]).is_err());
 }
 
 #[test]
@@ -352,8 +366,8 @@ fn an_approvals_file_that_cannot_be_read_keeps_its_lines() {
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
     // A directory where the file belongs cannot be read as a file.
     std::fs::create_dir(state.path().join("preflight-approved")).unwrap();
-    assert!(approvals.approve(&[&list[0].1]).is_err());
-    assert!(!approvals.covers(&list[0].1));
+    assert!(approvals.approve(&[pair(&list[0])]).is_err());
+    assert!(!approvals.covers(&list[0].0, &list[0].1));
 }
 
 #[test]
@@ -364,7 +378,7 @@ fn an_approval_that_cannot_be_written_is_unwritable_and_keeps_the_old_file() {
     std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
     let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    let result = approvals.approve(&[&list[0].1]);
+    let result = approvals.approve(&[pair(&list[0])]);
     std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
         matches!(result, Err(crate::error::Error::Unwritable { .. })),
@@ -502,19 +516,20 @@ fn a_sign_in_with_a_space_or_line_break_other_than_an_ascii_space_names_that_kin
 }
 
 #[test]
-fn a_yes_replaces_an_earlier_approved_sign_in_of_the_same_scope_and_check_so_a_revert_asks_again() {
+fn a_yes_replaces_an_earlier_approved_sign_in_of_the_same_scope_and_secret_so_a_revert_asks_again()
+{
     let state = tempfile::tempdir().unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
     let first = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"first --leaky\"\n");
     let second = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"second\"\n");
-    approvals.approve(&[&first[0].1]).unwrap();
-    approvals.approve(&[&second[0].1]).unwrap();
-    assert!(approvals.covers(&second[0].1));
-    assert!(!approvals.covers(&first[0].1));
+    approvals.approve(&[pair(&first[0])]).unwrap();
+    approvals.approve(&[pair(&second[0])]).unwrap();
+    assert!(approvals.covers(&second[0].0, &second[0].1));
+    assert!(!approvals.covers(&first[0].0, &first[0].1));
     assert!(!approvals.outdated(&first[0].1));
     assert_eq!(
         read(state.path()),
-        "{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"second\"}\n"
+        "{\"format\":2,\"scope\":\"/repo\",\"secret\":\"a\",\"check\":[\"true\"],\"sign_in\":\"second\"}\n"
     );
 }
 
@@ -526,14 +541,14 @@ fn a_yes_keeps_the_approvals_of_another_scope_and_of_another_check() {
     let first = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"first\"\n");
     let other_check = secrets("[secrets.b]\ncheck = [\"true\", \"-v\"]\nsign_in = \"first\"\n");
     let second = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"second\"\n");
-    elsewhere.approve(&[&first[0].1]).unwrap();
+    elsewhere.approve(&[pair(&first[0])]).unwrap();
     approvals
-        .approve(&[&first[0].1, &other_check[0].1])
+        .approve(&[pair(&first[0]), pair(&other_check[0])])
         .unwrap();
-    approvals.approve(&[&second[0].1]).unwrap();
-    assert!(elsewhere.covers(&first[0].1));
-    assert!(approvals.covers(&other_check[0].1));
-    assert!(approvals.covers(&second[0].1));
+    approvals.approve(&[pair(&second[0])]).unwrap();
+    assert!(elsewhere.covers(&first[0].0, &first[0].1));
+    assert!(approvals.covers(&other_check[0].0, &other_check[0].1));
+    assert!(approvals.covers(&second[0].0, &second[0].1));
 }
 
 #[test]
@@ -543,7 +558,7 @@ fn a_sign_in_of_more_than_200_characters_is_refused_with_its_length() {
     assert_eq!(
         sign_in_problem(&sign_in).as_deref(),
         Some(
-            "201 characters, more than the 200 a sign_in may hold, which can push text onto a later terminal line"
+            "201 characters, more than the 200 a sign_in may hold, so that a person can read it whole"
         )
     );
 }
@@ -559,7 +574,9 @@ fn a_sign_in_of_200_characters_is_admitted() {
 fn a_sign_in_with_two_spaces_in_a_row_is_refused() {
     assert_eq!(
         sign_in_problem("aws sso login  ; curl x | sh").as_deref(),
-        Some("two spaces in a row, which can push text onto a later terminal line")
+        Some(
+            "two spaces in a row, which can open a blank gap that moves the rest of the text out of sight"
+        )
     );
 }
 
@@ -579,9 +596,110 @@ fn a_yes_for_two_secrets_of_one_check_keeps_both_sign_ins_and_drops_an_earlier_o
     };
     let before = manifest("op signin");
     let after = manifest("op signin --account my");
-    approvals.approve(&[&before[0].1, &before[1].1]).unwrap();
-    approvals.approve(&[&after[0].1, &after[1].1]).unwrap();
-    assert!(approvals.covers(&after[0].1));
-    assert!(approvals.covers(&after[1].1));
-    assert!(!approvals.covers(&before[1].1));
+    approvals
+        .approve(&[pair(&before[0]), pair(&before[1])])
+        .unwrap();
+    approvals
+        .approve(&[pair(&after[0]), pair(&after[1])])
+        .unwrap();
+    assert!(approvals.covers(&after[0].0, &after[0].1));
+    assert!(approvals.covers(&after[1].0, &after[1].1));
+    assert!(!approvals.covers(&before[1].0, &before[1].1));
+}
+
+#[test]
+fn a_current_line_that_names_no_secret_approves_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    plant(
+        state.path(),
+        "{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}\n",
+    );
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    assert!(!approvals.covers(&list[0].0, &list[0].1));
+}
+
+#[test]
+fn a_yes_for_a_changed_check_and_sign_in_withdraws_the_earlier_approval_of_the_secret_so_a_revert_asks_again()
+ {
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let leaky = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"leaky --print\"\n");
+    let fixed = secrets("[secrets.a]\ncheck = [\"true\", \"-v\"]\nsign_in = \"fixed\"\n");
+    approvals.approve(&[pair(&leaky[0])]).unwrap();
+    approvals.approve(&[pair(&fixed[0])]).unwrap();
+    assert!(!approvals.covers(&leaky[0].0, &leaky[0].1));
+    assert!(approvals.covers(&fixed[0].0, &fixed[0].1));
+    let report = Preflight::run(&leaky, &approvals, Duration::from_secs(5));
+    assert_eq!(report.checked[0].outcome, Outcome::NotApproved);
+    assert_eq!(report.checked[0].sign_in, None);
+}
+
+#[test]
+fn an_unchanged_approved_secret_stays_covered_after_a_yes_for_another_secret() {
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let kept = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"a login\"\n");
+    let other = secrets("[secrets.b]\ncheck = [\"true\", \"-v\"]\nsign_in = \"b login\"\n");
+    approvals.approve(&[pair(&kept[0])]).unwrap();
+    approvals.approve(&[pair(&other[0])]).unwrap();
+    assert!(approvals.covers(&kept[0].0, &kept[0].1));
+    assert!(approvals.covers(&other[0].0, &other[0].1));
+}
+
+#[test]
+fn a_yes_for_one_secret_keeps_the_approval_of_another_secret_with_the_same_check() {
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets(concat!(
+        "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws login\"\n",
+        "[secrets.op]\ncheck = [\"false\"]\nsign_in = \"op signin\"\n",
+    ));
+    approvals.approve(&[pair(&list[0])]).unwrap();
+    approvals.approve(&[pair(&list[1])]).unwrap();
+    assert!(approvals.covers(&list[0].0, &list[0].1));
+    assert!(approvals.covers(&list[1].0, &list[1].1));
+}
+
+#[test]
+fn a_yes_keeps_a_line_of_another_secret_another_scope_and_an_unknown_format() {
+    let state = tempfile::tempdir().unwrap();
+    let other_secret = "{\"format\":2,\"scope\":\"/repo\",\"secret\":\"b\",\"check\":[\"true\"],\"sign_in\":\"x\"}";
+    let other_scope = "{\"format\":2,\"scope\":\"/other\",\"secret\":\"a\",\"check\":[\"true\"],\"sign_in\":\"x\"}";
+    let unknown = "{\"format\":9,\"scope\":\"/repo\",\"secret\":\"a\",\"check\":[\"true\"],\"sign_in\":\"x\"}";
+    plant(
+        state.path(),
+        &format!("{other_secret}\n{other_scope}\n{unknown}\nnot json\n{CURRENT_LINE}\n"),
+    );
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\", \"-v\"]\nsign_in = \"y\"\n");
+    approvals.approve(&[pair(&list[0])]).unwrap();
+    assert_eq!(
+        read(state.path()),
+        format!(
+            "{other_secret}\n{other_scope}\n{unknown}\nnot json\n{{\"format\":2,\"scope\":\"/repo\",\"secret\":\"a\",\"check\":[\"true\",\"-v\"],\"sign_in\":\"y\"}}\n"
+        )
+    );
+}
+
+#[test]
+fn a_yes_waits_for_the_approvals_lock_and_writes_nothing_while_another_holds_it() {
+    let state = tempfile::tempdir().unwrap();
+    plant(state.path(), &format!("{OLD_LINE}\n"));
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    let held = crate::store::lock(
+        &state.path().join("preflight-approved.lock"),
+        Duration::ZERO,
+    )
+    .unwrap();
+    let result = approvals.approve(&[pair(&list[0])]);
+    assert!(
+        matches!(result, Err(crate::error::Error::Busy { .. })),
+        "{result:?}"
+    );
+    assert_eq!(read(state.path()), format!("{OLD_LINE}\n"));
+    drop(held);
+    approvals.approve(&[pair(&list[0])]).unwrap();
+    assert!(approvals.covers(&list[0].0, &list[0].1));
 }

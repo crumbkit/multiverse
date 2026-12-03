@@ -192,9 +192,26 @@ fn approve_first(
         return Ok(());
     }
     let approvals = Approvals::in_state(&environment.state()?, &workspace.approval_scope());
+    ask_and_approve(&approvals, secrets, |text| {
+        processes::answer(
+            text,
+            &mut crate::stderr_writer(),
+            &mut crate::stdin_reader(),
+        )
+    })?;
+    Ok(())
+}
+
+/// Lists the secrets of `secrets` whose check and `sign_in` `approvals`
+/// does not cover, puts the question to `ask`, and records a yes.
+fn ask_and_approve(
+    approvals: &Approvals,
+    secrets: &[Checkable],
+    ask: impl FnOnce(&str) -> bool,
+) -> Result<(), MxvFailure> {
     let new: Vec<&Checkable> = secrets
         .iter()
-        .filter(|(_, secret, _)| !approvals.covers(secret))
+        .filter(|(name, secret, _)| !approvals.covers(name, secret))
         .collect();
     if new.is_empty() {
         return Ok(());
@@ -210,15 +227,16 @@ fn approve_first(
             (name.as_str(), secret.check.words(), secret.sign_in.as_str())
         }),
     );
-    if processes::answer(
-        &text,
-        &mut crate::stderr_writer(),
-        &mut crate::stdin_reader(),
-    ) {
-        // Every secret, so a yes keeps the approved sign_in of each other
-        // secret that shares a check with a new one.
-        let secrets: Vec<&Secret> = secrets.iter().map(|(_, secret, _)| secret).collect();
-        approvals.approve(&secrets).map_err(MxvFailure::from)?;
+    if ask(&text) {
+        // Only the secrets the prompt listed. The approval of every other
+        // secret stays as the file holds it when the yes is written, so a
+        // yes never writes back a sign_in that a yes in another workspace
+        // replaced while this prompt waited.
+        let listed: Vec<(&str, &Secret)> = new
+            .iter()
+            .map(|(name, secret, _)| (name.as_str(), secret))
+            .collect();
+        approvals.approve(&listed)?;
     }
     Ok(())
 }
@@ -249,7 +267,8 @@ fn approval_prompt<'a>(
     }
     text.push_str(APPROVAL_WARNING);
     text.push_str("mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n");
-    text.push_str("Run these checks now and in any workspace of these repositories that declares the same commands, and print their sign_in when a check fails? [y/N] ");
+    text.push_str("A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n");
+    text.push_str("Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails? [y/N] ");
     text
 }
 
@@ -293,70 +312,4 @@ pub(crate) fn announce(environment: &Environment, workspace: &Workspace) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{APPROVAL_WARNING, approval_prompt};
-
-    fn words(text: &str) -> Vec<String> {
-        text.split(' ').map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn the_approval_prompt_warns_that_a_check_prints_its_credential_and_must_not_be_run_by_hand() {
-        let words = words("op read op://acme-vault/acme-item/credential");
-
-        let prompt = approval_prompt(&[], [("acme", words.as_slice(), "op signin")]);
-
-        assert!(prompt.contains(APPROVAL_WARNING), "{prompt}");
-        assert!(prompt.contains("do not run one by hand"), "{prompt}");
-        let warning = prompt.find(APPROVAL_WARNING).unwrap();
-        let question = prompt.find("[y/N]").unwrap();
-        assert!(warning < question, "{prompt}");
-    }
-
-    #[test]
-    fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
-        let words = words("aws sts get-caller-identity --profile work");
-
-        let prompt = approval_prompt(
-            &[],
-            [("aws", words.as_slice(), "aws sso login --profile work")],
-        );
-
-        assert_eq!(
-            prompt,
-            concat!(
-                "The manifest declares these secrets. mxv runs each check command on this machine, and prints its sign_in when the check fails:\n",
-                "  aws\n",
-                "    check: [\"aws\", \"sts\", \"get-caller-identity\", \"--profile\", \"work\"]\n",
-                "    sign_in: \"aws sso login --profile work\"\n",
-                "A check command can print the credential it uses, such as `op read` does. mxv discards what a check prints, so do not run one by hand.\n",
-                "mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n",
-                "Run these checks now and in any workspace of these repositories that declares the same commands, and print their sign_in when a check fails? [y/N] ",
-            )
-        );
-    }
-
-    #[test]
-    fn the_approval_prompt_says_first_why_it_asks_again_for_a_check_with_an_old_approval() {
-        let words = words("true");
-
-        let prompt = approval_prompt(&["aws"], [("aws", words.as_slice(), "aws sso login")]);
-
-        assert!(
-            prompt.starts_with(
-                "mxv asks again for aws, because an approval now covers the sign_in as well as the check.\nThe manifest declares these secrets."
-            ),
-            "{prompt}"
-        );
-    }
-
-    #[test]
-    fn the_approval_prompt_gives_no_reason_when_no_check_had_an_old_approval() {
-        let words = words("true");
-
-        let prompt = approval_prompt(&[], [("aws", words.as_slice(), "aws sso login")]);
-
-        assert!(prompt.starts_with("The manifest declares"), "{prompt}");
-        assert!(!prompt.contains("asks again"), "{prompt}");
-    }
-}
+mod tests;

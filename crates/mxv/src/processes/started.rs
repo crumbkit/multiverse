@@ -61,6 +61,9 @@ fn approved_sign_in(context: &Context, failure: &SecretFailure) -> Option<String
     }
     let table = failure.sign_in_table.as_ref()?;
     let secrets = context.workspace.secrets().ok()?;
-    let (_, secret, _) = secrets.into_iter().find(|(name, _, _)| name == table)?;
-    context.approvals.covers(&secret).then_some(secret.sign_in)
+    let (name, secret, _) = secrets.into_iter().find(|(name, _, _)| name == table)?;
+    context
+        .approvals
+        .covers(&name, &secret)
+        .then_some(secret.sign_in)
 }

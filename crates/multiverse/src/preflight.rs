@@ -23,15 +23,14 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-
-use crate::error::Error;
 use crate::manifest::Secret;
 use crate::process::{Ran, run_command};
-use crate::store::{self, write_file_with};
 
+mod approvals;
 #[cfg(test)]
 mod tests;
+
+pub use approvals::Approvals;
 
 /// How long a check may run before mxv stops it: 20 seconds. A check that
 /// is still running then counts as missing, because it is most likely
@@ -53,193 +52,6 @@ pub enum Outcome {
     NotApproved,
 }
 
-/// The checks that a person approved, kept one per line as a JSON object
-/// in a file of mxv's state directory. A current line holds
-/// `"format":2`, a scope, the check command's words and the
-/// secret's `sign_in`, and approves a check only when all three match the
-/// manifest. The scope names the repositories that the workspace holds, so
-/// an approval covers every workspace of those repositories that declares
-/// the same check and `sign_in`, and no other repository, whose files the
-/// command may read. A line written before approvals covered the
-/// `sign_in`, which has no format, a line of another format and a line
-/// that is not JSON approve nothing, and a rewrite keeps them.
-#[derive(Clone, Debug)]
-pub struct Approvals {
-    /// The file, or `None` when mxv has no state directory, in which case
-    /// nothing is approved.
-    path: Option<PathBuf>,
-    scope: String,
-}
-
-/// The format of an approval line that covers a check and its `sign_in`.
-const APPROVAL_FORMAT: u64 = 2;
-
-/// An approval line as mxv reads it. A field that a line lacks reads as
-/// `None`, and a line whose fields have other types does not parse.
-#[derive(Deserialize)]
-struct ReadLine {
-    format: Option<u64>,
-    scope: String,
-    check: Vec<String>,
-    sign_in: Option<String>,
-}
-
-/// An approval line as mxv writes it, in this order of fields.
-#[derive(Serialize)]
-struct WrittenLine<'a> {
-    format: u64,
-    scope: &'a str,
-    check: &'a [String],
-    sign_in: &'a str,
-}
-
-impl Approvals {
-    /// Returns the approvals that `state`, mxv's state directory, holds for
-    /// `scope`, which names the repositories of a workspace.
-    #[must_use]
-    pub fn in_state(state: &Path, scope: &str) -> Self {
-        Self {
-            path: Some(state.join("preflight-approved")),
-            scope: scope.to_owned(),
-        }
-    }
-
-    /// Returns approvals that cover nothing, for when mxv has no state
-    /// directory.
-    #[must_use]
-    pub fn none() -> Self {
-        Self {
-            path: None,
-            scope: String::new(),
-        }
-    }
-
-    /// Reads the lines of the file as bytes, so a line that is not UTF-8
-    /// is one line that approves nothing and a rewrite keeps it byte for
-    /// byte. A missing file holds none.
-    fn lines(&self) -> Result<Vec<Vec<u8>>, Error> {
-        let Some(path) = &self.path else {
-            return Ok(Vec::new());
-        };
-        match store::read(path) {
-            Ok(bytes) => Ok(bytes
-                .split(|byte| *byte == b'\n')
-                .filter(|line| !line.is_empty())
-                .map(<[u8]>::to_vec)
-                .collect()),
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(source) => Err(Error::StateUnreadable {
-                path: path.clone(),
-                source,
-            }),
-        }
-    }
-
-    /// Returns the line of this scope that `line` holds for the check of
-    /// `secret`, or `None` when it holds another scope or check, or does
-    /// not parse, which a line that is not UTF-8 does not.
-    fn read_line(&self, line: &[u8], secret: &Secret) -> Option<ReadLine> {
-        serde_json::from_slice::<ReadLine>(line)
-            .ok()
-            .filter(|read| read.scope == self.scope && read.check == secret.check.words())
-    }
-
-    /// Reports whether `line` approves the check and `sign_in` of `secret`.
-    fn approves(&self, line: &[u8], secret: &Secret) -> bool {
-        self.read_line(line, secret).is_some_and(|read| {
-            read.format == Some(APPROVAL_FORMAT) && read.sign_in.as_ref() == Some(&secret.sign_in)
-        })
-    }
-
-    /// Reports whether `line` is an approval of the check of `secret` that
-    /// mxv wrote before an approval covered the `sign_in`.
-    fn is_old(&self, line: &[u8], secret: &Secret) -> bool {
-        self.read_line(line, secret)
-            .is_some_and(|read| read.format.is_none())
-    }
-
-    /// Reports whether `line` is an old or current line of this scope and
-    /// the check of `secret`, whatever its `sign_in`, which a yes replaces.
-    fn is_replaced(&self, line: &[u8], secret: &Secret) -> bool {
-        self.read_line(line, secret)
-            .is_some_and(|read| read.format.is_none_or(|format| format == APPROVAL_FORMAT))
-    }
-
-    fn line(&self, secret: &Secret) -> Vec<u8> {
-        serde_json::to_vec(&WrittenLine {
-            format: APPROVAL_FORMAT,
-            scope: &self.scope,
-            check: secret.check.words(),
-            sign_in: &secret.sign_in,
-        })
-        .unwrap_or_default()
-    }
-
-    /// Reports whether a person approved the check command line of `secret`
-    /// together with its `sign_in` for this scope. A file that cannot be
-    /// read approves nothing.
-    #[must_use]
-    pub fn covers(&self, secret: &Secret) -> bool {
-        self.lines()
-            .is_ok_and(|lines| lines.iter().any(|line| self.approves(line, secret)))
-    }
-
-    /// Reports whether the file holds an approval of the check of `secret`
-    /// for this scope that mxv wrote before an approval covered the
-    /// `sign_in`, which approves nothing, so mxv can say why it asks again.
-    #[must_use]
-    pub fn outdated(&self, secret: &Secret) -> bool {
-        self.lines()
-            .is_ok_and(|lines| lines.iter().any(|line| self.is_old(line, secret)))
-    }
-
-    /// Approves the check command line and `sign_in` of each of `secrets`,
-    /// which are every secret of a manifest. The new lines replace every
-    /// old or current line of this scope and one of their checks, so an
-    /// earlier approved `sign_in` approves nothing and a manifest reverted
-    /// to it asks again. Every other line stays.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::StateUnreadable`] when the file exists and cannot
-    /// be read, which keeps the earlier approvals, and [`Error::Unwritable`]
-    /// when it cannot be written or mxv has no state directory.
-    pub fn approve(&self, secrets: &[&Secret]) -> Result<(), Error> {
-        use std::io::Write as _;
-        let Some(path) = &self.path else {
-            return Err(Error::Unwritable {
-                path: PathBuf::from("preflight-approved"),
-                source: std::io::Error::other("mxv has no state directory"),
-            });
-        };
-        let mut lines = self.lines()?;
-        lines.retain(|line| !secrets.iter().any(|secret| self.is_replaced(line, secret)));
-        for secret in secrets {
-            let line = self.line(secret);
-            if !lines.contains(&line) {
-                lines.push(line);
-            }
-        }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|source| Error::Unwritable {
-                path: dir.to_path_buf(),
-                source,
-            })?;
-        }
-        write_file_with(path, 0o600, |file| {
-            for line in &lines {
-                file.write_all(line)
-                    .and_then(|()| file.write_all(b"\n"))
-                    .map_err(|source| Error::Unwritable {
-                        path: path.clone(),
-                        source,
-                    })?;
-            }
-            Ok(())
-        })
-    }
-}
-
 /// Returns what makes `sign_in` unsafe to print, or `None` when nothing
 /// does. mxv prints an approved `sign_in` raw inside backticks, for a
 /// person or an agent to run, so a `sign_in` may hold only printable ASCII
@@ -247,13 +59,16 @@ impl Approvals {
 /// characters, and no two spaces in a row. A control character can rewrite
 /// what a terminal shows, a backtick ends the quotation, a character
 /// outside ASCII, even a letter such as `é`, can be invisible, reorder its
-/// neighbours or imitate another, such as a Cyrillic `а`, and a long line
-/// or a run of spaces can push text onto a later terminal line. Whether a
+/// neighbours or imitate another, such as a Cyrillic `а`, and a run of
+/// spaces is a blank gap that can move the rest of the text out of sight.
+/// Every admitted character other than the single space is visible, and
+/// the cap keeps the text short enough to read whole; a 200-character
+/// `sign_in` still wraps on a narrow terminal, and an apostrophe or a
+/// double quote can still imitate where a quoted command ends. Whether a
 /// character is refused reads no Unicode table, so every toolchain admits
 /// the same ones; only the wording of the kind the problem names does.
 pub(crate) fn sign_in_problem(sign_in: &str) -> Option<String> {
     const MAX: usize = 200;
-    const PUSHES: &str = "which can push text onto a later terminal line";
     let Some(found) = sign_in
         .chars()
         .find(|found| *found == '`' || !matches!(found, ' '..='~'))
@@ -262,12 +77,12 @@ pub(crate) fn sign_in_problem(sign_in: &str) -> Option<String> {
         let length = sign_in.len();
         return if length > MAX {
             Some(format!(
-                "{length} characters, more than the {MAX} a sign_in may hold, {PUSHES}"
+                "{length} characters, more than the {MAX} a sign_in may hold, so that a person can read it whole"
             ))
         } else {
             sign_in
                 .contains("  ")
-                .then(|| format!("two spaces in a row, {PUSHES}"))
+                .then(|| "two spaces in a row, which can open a blank gap that moves the rest of the text out of sight".to_owned())
         };
     };
     let what = if found.is_control() {
@@ -314,7 +129,7 @@ impl Preflight {
         let checked = secrets
             .iter()
             .map(|(name, secret, dir)| {
-                let outcome = if approvals.covers(secret) {
+                let outcome = if approvals.covers(name, secret) {
                     check(secret, dir, timeout)
                 } else {
                     Outcome::NotApproved
