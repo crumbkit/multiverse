@@ -1313,38 +1313,19 @@ fn sessions_whose_exit_a_paired_role_holds_up_cannot_make_up_fail_and_up_counts_
     setup.workspace(name, &processes(&["db", "audit"]));
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");
+    add_holder(&setup, &postgres, name);
     let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
     let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
-    // `web`, which is about to lose `audit`, holds sessions in `db` that
-    // each have a temporary child of `parent`. A session drops its
-    // temporary tables as it exits, which waits for `worker`'s lock of
-    // `parent`, since LOCK TABLE locks every child too.
-    run_as(
-        &postgres,
-        &port,
-        "web",
-        "db",
-        &web,
-        "CREATE TABLE parent (i int)",
-    )
-    .unwrap();
-    let children: Vec<Session> = (0..8)
-        .map(|_| {
-            let mut child = Session::open(&postgres, &port, "web", "db", &web);
-            child.send("CREATE TEMPORARY TABLE c () INHERITS (parent);\n");
-            assert_eq!(child.query("SELECT count(*) FROM c"), "0");
-            child
-        })
-        .collect();
-    let mut locker = Session::open(&postgres, &port, "worker", "db", &worker);
-    locker.send("BEGIN;\nLOCK TABLE parent IN ACCESS SHARE MODE;\n");
-    assert_eq!(locker.query("SELECT 1"), "1");
+    let (children, mut locker) = sessions_slow_to_exit(&postgres, &port, &web, &worker);
 
     fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");
     assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
     assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    // The table of lost roles keeps `web`, so the next run ends its
+    // sessions again.
+    assert_eq!(lost_roles(&postgres, &port), "web");
     let logs = setup
         .command(&["logs", "-w", name, "mxv-provision"])
         .output()
@@ -1357,6 +1338,150 @@ fn sessions_whose_exit_a_paired_role_holds_up_cannot_make_up_fail_and_up_counts_
     // `worker`'s session holds no catalog lock and runs on; once it lets
     // `parent` go, the sessions of `web` finish exiting.
     assert_eq!(locker.query("SELECT current_user"), "mxv-db-db");
+    let (ran, stderr) = locker.query_and_close("COMMIT");
+    assert!(ran, "the session of worker ended: {stderr}");
+    for child in children {
+        let (ran, stderr) = child.query_and_close("SELECT 1");
+        assert!(!ran, "a session of web kept running: {stderr}");
+    }
+    // With every session of `web` gone, the next run empties the table.
+    // Provisioning runs only when the databases or roles change, so a new
+    // process starts it.
+    let manifest = format!(
+        "{}{}",
+        processes(&["db"]),
+        saving_process("api", &["audit"])
+    );
+    fs::write(setup.checkout(name).join("mxv.toml"), manifest).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(lost_roles(&postgres, &port), "");
+}
+
+/// Returns the login roles that the table of lost roles in the server on
+/// `port` holds, in order and each once, joined by commas, as
+/// [`HOLDER`] reads them.
+fn lost_roles(postgres: &Path, port: &str) -> String {
+    run_as(
+        postgres,
+        port,
+        HOLDER,
+        "postgres",
+        HOLDER_PASSWORD,
+        "SELECT string_agg(DISTINCT rolname, ',' ORDER BY rolname) FROM public.mxv_lost_roles",
+    )
+    .unwrap()
+}
+
+/// Gives `web`, which logs in with the password `web`, 8 sessions in `db`
+/// of the server on `port` that each have a temporary child of a table
+/// `parent`, and returns them with a session of `worker` that holds a lock
+/// of `parent`. A session drops its temporary tables as it exits, which
+/// waits for that lock, since LOCK TABLE locks every child too, so the
+/// sessions of `web` cannot finish exiting until the session of `worker`
+/// ends its transaction.
+fn sessions_slow_to_exit(
+    postgres: &Path,
+    port: &str,
+    web: &str,
+    worker: &str,
+) -> (Vec<Session>, Session) {
+    run_as(
+        postgres,
+        port,
+        "web",
+        "db",
+        web,
+        "CREATE TABLE parent (i int)",
+    )
+    .unwrap();
+    let children: Vec<Session> = (0..8)
+        .map(|_| {
+            let mut child = Session::open(postgres, port, "web", "db", web);
+            child.send("CREATE TEMPORARY TABLE c () INHERITS (parent);\n");
+            assert_eq!(child.query("SELECT count(*) FROM c"), "0");
+            child
+        })
+        .collect();
+    let mut locker = Session::open(postgres, port, "worker", "db", worker);
+    locker.send("BEGIN;\nLOCK TABLE parent IN ACCESS SHARE MODE;\n");
+    assert_eq!(locker.query("SELECT 1"), "1");
+    (children, locker)
+}
+
+/// Returns the `xmin` of the row of `db` in `pg_database` of the server on
+/// `port`, as [`HOLDER`] reads it: each transaction that changes the row
+/// gives it a new one once it commits. A login that is still starting when
+/// provisioning lists the sessions to end fails, as every such login does.
+fn db_row_version(postgres: &Path, port: &str) -> Result<String, String> {
+    run_as(
+        postgres,
+        port,
+        HOLDER,
+        "postgres",
+        HOLDER_PASSWORD,
+        "SELECT xmin FROM pg_database WHERE datname = 'db'",
+    )
+}
+
+#[test]
+fn a_change_of_a_database_row_committed_while_the_set_up_of_that_database_waits_for_it_cannot_make_up_fail()
+ {
+    let Some(postgres) =
+        postgres_directory("a_change_of_a_database_row_committed_while_the_set_up")
+    else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-set-up-commit";
+    let processes = |web: &[&str]| {
+        format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", web),
+            saving_process("worker", &["db"])
+        )
+    };
+    setup.workspace(name, &processes(&["db", "audit"]));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    add_holder(&setup, &postgres, name);
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    // The sessions of `web` that are slow to exit hold the run in its last
+    // wait for them for 5 seconds after the revocation has committed. In
+    // that time the holder takes `db`'s row, and it commits its change
+    // while the step that sets up `db` waits for the row.
+    let (children, locker) = sessions_slow_to_exit(&postgres, &port, &web, &worker);
+    let before = db_row_version(&postgres, &port).unwrap();
+    fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
+    let (exit, document) = std::thread::scope(|scope| {
+        let up = scope.spawn(|| setup.json(&["up", "-w", name]));
+        // Each of the revocation's two transactions changes `db`'s row.
+        let mut versions = vec![before.clone()];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while versions.len() < 3 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the revocation never committed twice: {versions:?}"
+            );
+            if let Ok(version) = db_row_version(&postgres, &port)
+                && versions.last() != Some(&version)
+            {
+                versions.push(version);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut holder = Session::open(&postgres, &port, HOLDER, "db", HOLDER_PASSWORD);
+        holder.send("BEGIN;\nGRANT CONNECT ON DATABASE db TO \"mxv-db-db\";\n");
+        assert_eq!(holder.query("SELECT 1"), "1");
+        wait_for_provisioning_to_wait(&postgres, &port);
+        holder.send("COMMIT;\n");
+        assert_eq!(holder.query("SELECT 1"), "1");
+        up.join().unwrap()
+    });
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
     let (ran, stderr) = locker.query_and_close("COMMIT");
     assert!(ran, "the session of worker ended: {stderr}");
     for child in children {
