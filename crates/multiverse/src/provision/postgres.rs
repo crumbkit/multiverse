@@ -48,7 +48,8 @@ mod tests;
 /// How long `psql` may wait to connect.
 const CONNECT_SECONDS: &str = "10";
 
-/// How long the provisioning waits for each session it ends to exit.
+/// How long the provisioning waits, in all, for the sessions it ends at
+/// once to exit.
 const TERMINATE_MILLISECONDS: u32 = 5_000;
 
 /// The table in the maintenance database `postgres` that holds each login
@@ -281,12 +282,12 @@ impl PostgresSpec {
         );
         Self::revoke_grants(sql, &direct);
         sql.push_str("COMMIT;\n");
-        Self::terminate(sql, &sessions);
+        Self::terminate(sql, &sessions, "");
         sql.push_str("BEGIN;\n");
         Self::locked(sql, &sessions, PUBLIC);
         Self::revoke_grants(sql, &direct);
         sql.push_str("COMMIT;\n");
-        Self::terminate(sql, &sessions);
+        Self::terminate(sql, &sessions, "");
         let _ = writeln!(sql, "DELETE FROM {LOST};");
     }
 
@@ -309,14 +310,19 @@ impl PostgresSpec {
         )
     }
 
-    /// Appends the SQL that ends the sessions that `sessions` selects and
-    /// waits for each to exit. A session that exits between the listing
-    /// and its end makes PostgreSQL warn that its process is not a
-    /// backend, which reads like a fault, so warnings are off meanwhile.
-    fn terminate(sql: &mut String, sessions: &str) {
+    /// Appends the SQL that ends every session that `sessions` selects at
+    /// once, and then waits for them together, for at most
+    /// [`TERMINATE_MILLISECONDS`] in all, so a session that is slow to exit
+    /// cannot keep the others running or use up the statement's time. A
+    /// session counts as running while `pg_stat_activity` or `pg_locks`
+    /// lists its pid. `then` runs last, with `remaining` holding how many
+    /// are still running. A session that exits between the listing and its
+    /// end makes PostgreSQL warn that its process is not a backend, which
+    /// reads like a fault, so warnings are off meanwhile.
+    fn terminate(sql: &mut String, sessions: &str, then: &str) {
         let _ = writeln!(
             sql,
-            "SET client_min_messages = error;\nSELECT pg_terminate_backend(pid, {TERMINATE_MILLISECONDS}) FROM ({sessions}) ended (pid) \\g /dev/null\nSET client_min_messages = warning;"
+            "DO $mxv$ DECLARE pids integer[]; remaining bigint; started timestamptz := clock_timestamp(); BEGIN PERFORM set_config('client_min_messages', 'error', true); pids := ARRAY({sessions}); PERFORM pg_terminate_backend(pid) FROM unnest(pids) pid; PERFORM set_config('client_min_messages', 'warning', true); LOOP PERFORM pg_stat_clear_snapshot(); remaining := (SELECT count(*) FROM unnest(pids) pid WHERE pid IN (SELECT a.pid FROM pg_stat_activity a UNION SELECT l.pid FROM pg_locks l)); EXIT WHEN remaining = 0 OR clock_timestamp() >= started + interval '{TERMINATE_MILLISECONDS} milliseconds'; PERFORM pg_sleep(0.01); END LOOP;{then} END $mxv$;"
         );
     }
 

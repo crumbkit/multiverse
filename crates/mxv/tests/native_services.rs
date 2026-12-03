@@ -1287,6 +1287,67 @@ fn a_login_still_starting_when_up_runs_cannot_finish_into_the_database_its_role_
     assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
 }
 
+#[test]
+fn sessions_whose_exit_a_paired_role_holds_up_cannot_make_up_fail_and_the_paired_session_keeps_running()
+ {
+    let Some(postgres) = postgres_directory("sessions_whose_exit_a_paired_role_holds_up") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-slow-exit";
+    let processes = |web: &[&str]| {
+        format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", web),
+            saving_process("worker", &["db"])
+        )
+    };
+    setup.workspace(name, &processes(&["db", "audit"]));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    // `web`, which is about to lose `audit`, holds sessions in `db` that
+    // each have a temporary child of `parent`. A session drops its
+    // temporary tables as it exits, which waits for `worker`'s lock of
+    // `parent`, since LOCK TABLE locks every child too.
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "CREATE TABLE parent (i int)",
+    )
+    .unwrap();
+    let children: Vec<Session> = (0..8)
+        .map(|_| {
+            let mut child = Session::open(&postgres, &port, "web", "db", &web);
+            child.send("CREATE TEMPORARY TABLE c () INHERITS (parent);\n");
+            assert_eq!(child.query("SELECT count(*) FROM c"), "0");
+            child
+        })
+        .collect();
+    let mut locker = Session::open(&postgres, &port, "worker", "db", &worker);
+    locker.send("BEGIN;\nLOCK TABLE parent IN ACCESS SHARE MODE;\n");
+    assert_eq!(locker.query("SELECT 1"), "1");
+
+    fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    // `worker`'s session holds no catalog lock and runs on; once it lets
+    // `parent` go, the sessions of `web` finish exiting.
+    assert_eq!(locker.query("SELECT current_user"), "mxv-db-db");
+    let (ran, stderr) = locker.query_and_close("COMMIT");
+    assert!(ran, "the session of worker ended: {stderr}");
+    for child in children {
+        let (ran, stderr) = child.query_and_close("SELECT 1");
+        assert!(!ran, "a session of web kept running: {stderr}");
+    }
+}
+
 /// Stops the workspace `name`, runs `statements` in its cluster's
 /// `postgres` database through the single-user `postgres` of `postgres`,
 /// as the superuser, and returns what it wrote.

@@ -199,12 +199,14 @@ fn sessions() -> String {
     )
 }
 
-/// The statements that end the sessions that [`sessions`] selects and
-/// wait for each to exit, with the warning that PostgreSQL gives for a
-/// session that exited before it was ended left out of the log.
-fn terminate() -> String {
+/// The step that ends every session that [`sessions`] selects without
+/// waiting for any, and then waits for them together for at most 5 seconds
+/// in all, reading `pg_stat_activity` afresh each time, before it runs
+/// `then`. The warning that PostgreSQL gives for a session that exited
+/// before it was ended is left out of the log.
+fn terminate(then: &str) -> String {
     format!(
-        "SET client_min_messages = error;\nSELECT pg_terminate_backend(pid, 5000) FROM ({}) ended (pid) \\g /dev/null\nSET client_min_messages = warning;\n",
+        "DO $mxv$ DECLARE pids integer[]; remaining bigint; started timestamptz := clock_timestamp(); BEGIN PERFORM set_config('client_min_messages', 'error', true); pids := ARRAY({}); PERFORM pg_terminate_backend(pid) FROM unnest(pids) pid; PERFORM set_config('client_min_messages', 'warning', true); LOOP PERFORM pg_stat_clear_snapshot(); remaining := (SELECT count(*) FROM unnest(pids) pid WHERE pid IN (SELECT a.pid FROM pg_stat_activity a UNION SELECT l.pid FROM pg_locks l)); EXIT WHEN remaining = 0 OR clock_timestamp() >= started + interval '5000 milliseconds'; PERFORM pg_sleep(0.01); END LOOP;{then} END $mxv$;\n",
         sessions()
     )
 }
@@ -349,14 +351,15 @@ fn the_sql_ends_the_sessions_and_makes_the_first_change_of_each_row_before_the_o
         2,
         "{sql}"
     );
-    // After each commit the run ends the sessions, starting ones included,
-    // and waits for them.
-    let ended = sql.find(terminate().as_str()).unwrap();
+    // After each commit the run ends the sessions, all of them before it
+    // waits for any.
+    let ended = sql.find(terminate("").as_str()).unwrap();
     assert!(commits[0] < ended && ended < begins[1], "{sql}");
-    let last = sql.rfind(terminate().as_str()).unwrap();
+    let last = sql.rfind(terminate("").as_str()).unwrap();
     let empty = sql.find("DELETE FROM public.mxv_lost_roles;").unwrap();
     assert!(commits[1] < last && last < empty, "{sql}");
     assert!(empty < first_create(&sql), "{sql}");
+    assert!(!sql.contains("pg_terminate_backend(s.pid, 5000)"), "{sql}");
 }
 
 #[test]
