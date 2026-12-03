@@ -485,12 +485,14 @@ pub(crate) fn host_command(
     Ok((command, session))
 }
 
-/// Returns the sandbox of `process` of `app`, as its keeper builds it,
-/// with read of the program that `run` names, or `None` when the process
-/// runs unsandboxed. From nono 0.82 a sandboxed process on macOS may exec
-/// a program only inside a path it may read, as on Linux, so the grant
-/// lets the launcher start a program outside the app's paths.
-/// [`grant_program`] grants that one file and refuses one that reaches a
+/// Returns the sandbox of `process` of `app`, as its keeper builds it but
+/// without read of the keeper's own program, with read of the program
+/// that `run` names, or `None` when the process runs unsandboxed. From
+/// nono 0.82 a sandboxed process on macOS may exec a program only inside a
+/// path it may read, as on Linux, so the grant lets the launcher start a
+/// program outside the app's paths. [`grant_program`] grants that one
+/// file, grants nothing for a file inside a path the app may write, which
+/// that path's grant already covers, and refuses one that reaches a
 /// protected path, before anything starts.
 fn sandbox(
     settings: &Settings<'_>,
@@ -506,8 +508,16 @@ fn sandbox(
         workspace_paths: plan.workspace_paths(),
         ports: &ports,
     };
+    // The spec is built as the process's own with no command, so it grants
+    // no read of the keeper's program, which the exec does not run. The
+    // exec's own program gets its grant below, which covers that same file
+    // when the exec names it.
+    let commandless = ProcessPlan {
+        run: Vec::new(),
+        ..process.clone()
+    };
     let built = || {
-        let mut spec = process_sandbox(settings, &scope, app, process, keeper)?;
+        let mut spec = process_sandbox(settings, &scope, app, &commandless, keeper)?;
         if let (Some(spec), Some(program)) = (&mut spec, run.first()) {
             grant_program(spec, program, &process_dir(app, process))?;
         }

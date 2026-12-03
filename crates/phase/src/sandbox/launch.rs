@@ -136,7 +136,7 @@ fn run(args: &[OsString]) -> Result<Infallible, String> {
     // directory with a symbolic link, so the launcher checks it again.
     super::verify(&spec).map_err(|error| error.to_string())?;
     if let Some(file) = &spec.program {
-        let now = super::canonical(std::path::Path::new(program));
+        let now = super::program::plain(&super::canonical(std::path::Path::new(program)));
         if &now != file {
             return Err(format!(
                 "{} now resolves to {}, not to {}, the file that the sandbox grants for it",

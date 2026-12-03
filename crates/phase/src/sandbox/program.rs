@@ -3,10 +3,13 @@
 //!
 //! From nono 0.82 the macOS profile lets a sandboxed process exec only a
 //! program inside a path it may read, as Landlock's read grant already did
-//! on Linux. The spec of a process grants read of the process's own
-//! program, so an `exec` adds read of the program its request names before
-//! the launcher starts it. The grant covers that one file and nothing else
-//! in its directory.
+//! on Linux. The spec of a keeper grants read of the process's own
+//! program, and an `exec`, whose spec leaves that program out, adds read
+//! of the program its request names before the launcher starts it. Each
+//! grant covers that one file and nothing else in its directory. A program
+//! that is not an executable regular file, or that lies inside a path the
+//! app may write, gets no grant: the first cannot run, and the write
+//! grant already lets the app read and exec the second.
 //!
 //! The spec also names that file as its `program`, and the launcher execs
 //! the file by that canonical path, with the name the command gave as its
@@ -112,13 +115,20 @@ struct Resolved {
 }
 
 /// Resolves `named`, an absolute path, in one walk, and judges the file
-/// and the links that the walk followed against `spec`. Returns `None`,
-/// so the caller grants nothing, when the walk finds no regular file,
-/// when the walk and the kernel's own resolution disagree, which means a
-/// name on the way changed while phase looked, or when a link on the way
-/// lies inside a path the app may write, because the app could have
-/// pointed that link at any file it wanted to read. The file granted and
-/// the links judged therefore come from the same walk.
+/// and the links that the walk followed against `spec`. Each path is
+/// judged and granted by its plain spelling, without macOS's data volume
+/// prefix, as [`plain`] says. The file granted and the links judged come
+/// from the same walk.
+///
+/// Returns `None`, so the caller grants nothing, in four cases. The walk
+/// finds no regular file. The walk and the kernel's own resolution
+/// disagree, which means a name on the way changed while phase looked.
+/// The file or a link on the way lies inside a path the app may write:
+/// the app could point such a link at any file it wants to read, or swap
+/// such a file for a link after the launcher's checks, and the grant of
+/// the path it may write already lets it read and exec a file there. Or
+/// no user may execute the file, so it cannot run, and its read would only
+/// let the app read it.
 ///
 /// # Errors
 ///
@@ -135,6 +145,10 @@ fn resolve(spec: &SandboxSpec, named: &Path) -> Result<Option<Resolved>, Sandbox
     {
         return Ok(None);
     }
+    let walked = Resolved {
+        file: plain(&walked.file),
+        links: walked.links.iter().map(|link| plain(link)).collect(),
+    };
     for path in walked.links.iter().chain([&walked.file]) {
         if let Some(protected) = protected_by(spec, path).or_else(|| denied_by(spec, path)) {
             return Err(SandboxError::Protected {
@@ -146,11 +160,53 @@ fn resolve(spec: &SandboxSpec, named: &Path) -> Result<Option<Resolved>, Sandbox
     if walked
         .links
         .iter()
-        .any(|link| spec.write.iter().any(|write| link.starts_with(write)))
+        .chain([&walked.file])
+        .any(|path| spec.write.iter().any(|write| path.starts_with(write)))
+        || !is_executable(&walked.file)
     {
         return Ok(None);
     }
     Ok(Some(walked))
+}
+
+/// Reports whether `path` is a regular file, not a link, with an execute
+/// bit for some user, so that a process could exec it.
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+/// The prefix of macOS's data volume, through which `realpath` may spell a
+/// path that the system volume's firmlinks also reach, such as
+/// `/System/Volumes/Data/Users/…` for `/Users/…`.
+#[cfg(target_os = "macos")]
+const DATA_VOLUME: &str = "/System/Volumes/Data";
+
+/// Returns `path`, canonical, without macOS's data volume prefix when the
+/// path that remains names the same file, as it does through a firmlink
+/// such as `/Users`. The protected, denied and writable paths are spelled
+/// that way, and Seatbelt matches a file by that spelling, so phase judges
+/// and grants a program by it. A path that the prefix does not start, or
+/// whose plain spelling names another file or none, stays as it is.
+pub(super) fn plain(path: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Ok(rest) = path.strip_prefix(DATA_VOLUME)
+        && !rest.as_os_str().is_empty()
+    {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let plain = Path::new("/").join(rest);
+        let same = std::fs::symlink_metadata(path)
+            .ok()
+            .zip(std::fs::symlink_metadata(&plain).ok())
+            .is_some_and(|(given, found)| given.dev() == found.dev() && given.ino() == found.ino());
+        if same {
+            return plain;
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Checks the spec's `program` as the launcher sees it just before it

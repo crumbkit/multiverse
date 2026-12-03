@@ -971,7 +971,7 @@ fn a_sandboxed_exec_never_reads_a_file_outside_the_apps_paths_while_its_link_fli
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use crate::sandbox::{Platform, SANDBOX_REFUSED, platform};
+    use crate::sandbox::{Platform, platform};
 
     if !matches!(platform(), Platform::Available(_)) {
         return;
@@ -1023,14 +1023,25 @@ fn a_sandboxed_exec_never_reads_a_file_outside_the_apps_paths_while_its_link_fli
         assert!(!ran.output.contains("TOPSECRET"), "{}", ran.output);
         let status = ran.result.unwrap();
         assert!(
-            status.success()
-                || status.code() == Some(i32::from(SANDBOX_REFUSED))
-                || (status.code() == Some(126) && ran.output.contains("Operation not permitted")),
-            "{:?} {}",
-            status.code(),
+            denied_or_ran(&status, &ran.output),
+            "{status:?} {}",
             ran.output
         );
     }
+}
+
+/// Reports whether `status`, with `output`, is that of an exec that ran or
+/// that the sandbox denied: success, the launcher's refusal, a shell's 126
+/// for a program it may not exec, or `SIGKILL`, which macOS sends when it
+/// denies the new program's image after `execve` has replaced the old one.
+#[cfg(target_os = "macos")]
+fn denied_or_ran(status: &ExitStatus, output: &str) -> bool {
+    use crate::sandbox::SANDBOX_REFUSED;
+
+    status.success()
+        || status.code() == Some(i32::from(SANDBOX_REFUSED))
+        || (status.code() == Some(126) && output.contains("Operation not permitted"))
+        || status.signal() == Some(9)
 }
 
 #[cfg(target_os = "macos")]
@@ -1735,4 +1746,314 @@ fn an_exec_of_the_units_own_script_cannot_read_the_file_that_its_keepers_program
     );
     assert!(attack.output.contains("secret-denied"), "{}", attack.output);
     assert!(!attack.output.contains("TOPSECRET"), "{}", attack.output);
+}
+
+/// Returns `plan`, the plan of [`workspace`] whose root is `base`, with its
+/// app changed by `change`.
+#[cfg(target_os = "macos")]
+fn plan_with(plan: &Plan, base: &Path, change: impl FnOnce(&mut AppPlan)) -> Plan {
+    let mut apps = plan.apps().to_vec();
+    change(&mut apps[0]);
+    Plan::new(plan.workspace().clone(), id(), apps)
+        .unwrap()
+        .with_workspace_dir(
+            base.join("data/workspaces/reading-list"),
+            vec![base.join("data/workspaces/reading-list/mxv.toml")],
+        )
+}
+
+/// Returns permissions that let the app write `dir`, a path in its
+/// checkout.
+#[cfg(target_os = "macos")]
+fn writing(dir: &str) -> Option<Permissions> {
+    let mut permissions = Permissions::default();
+    permissions.write.insert(dir.into());
+    Some(permissions)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_never_reads_a_file_outside_the_apps_paths_while_a_program_inside_a_writable_path_flips_to_a_link()
+ {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    let checkout = checkout_in(&base);
+    let secret = base.join("outside/secret.txt");
+    std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+    std::fs::write(&secret, "TOPSECRET\n").unwrap();
+    let evil = checkout.join("w/evil.sh");
+    script_at(
+        &evil,
+        &format!("cat {} 2>/dev/null || echo secret-denied", secret.display()),
+    );
+    let tool = checkout.join("w/tool");
+    std::fs::hard_link(&evil, &tool).unwrap();
+    let plan = plan_with(&plan, &base, |app| app.permissions = writing("w"));
+    let control = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec!["./w/tool".into()],
+        &base,
+        Vec::new(),
+    );
+    assert!(control.result.unwrap().success(), "{}", control.output);
+    assert!(
+        control.output.contains("secret-denied"),
+        "{}",
+        control.output
+    );
+    // The sandboxed unit, which may write w, swaps the program's name for a
+    // link to the secret and back, so that a grant made or applied while it
+    // is a link would name the secret.
+    let stop = Arc::new(AtomicBool::new(false));
+    let flipper = {
+        let stop = Arc::clone(&stop);
+        let (tool, evil, secret) = (tool.clone(), evil.clone(), secret.clone());
+        std::thread::spawn(move || {
+            let next = tool.with_extension("next");
+            while !stop.load(Ordering::Relaxed) {
+                drop(std::fs::remove_file(&next));
+                std::os::unix::fs::symlink(&secret, &next).unwrap();
+                std::fs::rename(&next, &tool).unwrap();
+                std::thread::sleep(Duration::from_micros(100));
+                drop(std::fs::remove_file(&next));
+                std::fs::hard_link(&evil, &next).unwrap();
+                std::fs::rename(&next, &tool).unwrap();
+                std::thread::sleep(Duration::from_micros(400));
+            }
+        })
+    };
+
+    let runs: Vec<Ran> = (0..200)
+        .map(|_| {
+            exec_run_with(
+                &phase,
+                &plan,
+                &greeting(),
+                vec!["./w/tool".into()],
+                &base,
+                Vec::new(),
+            )
+        })
+        .collect();
+    stop.store(true, Ordering::Relaxed);
+    flipper.join().unwrap();
+
+    for ran in runs {
+        assert!(!ran.output.contains("TOPSECRET"), "{}", ran.output);
+        let status = ran.result.unwrap();
+        // A run that execs the link finds no file it may exec, which the
+        // shell reports as 127 or 126.
+        assert!(
+            denied_or_ran(&status, &ran.output) || matches!(status.code(), Some(126 | 127)),
+            "{status:?} {}",
+            ran.output
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_runs_a_script_and_a_binary_that_lie_inside_paths_the_app_may_write() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    let checkout = checkout_in(&base);
+    script_at(&checkout.join(".venv/bin/pytest"), "echo pytest-ran");
+    let binary = checkout.join("target/debug/tool");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::copy("/bin/echo", &binary).unwrap();
+    // macOS kills a copy of a system program that keeps Apple's signature,
+    // so the copy is signed again ad hoc, as a build's own binary is.
+    let signed = Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(signed.status.success(), "{signed:?}");
+    let plan = plan_with(&plan, &base, |app| {
+        let mut permissions = Permissions::default();
+        permissions.write.insert(".venv".into());
+        permissions.write.insert("target".into());
+        app.permissions = Some(permissions);
+    });
+
+    let script = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec![".venv/bin/pytest".into()],
+        &base,
+        Vec::new(),
+    );
+    let built = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec![binary.display().to_string(), "binary-ran".into()],
+        &base,
+        Vec::new(),
+    );
+
+    assert!(script.result.unwrap().success(), "{}", script.output);
+    assert!(
+        script.output.lines().any(|line| line == "pytest-ran"),
+        "{}",
+        script.output
+    );
+    assert!(built.result.unwrap().success(), "{}", built.output);
+    assert!(
+        built.output.lines().any(|line| line == "binary-ran"),
+        "{}",
+        built.output
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_exec_cannot_read_a_file_that_is_no_program_which_its_keepers_command_names() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    let secret = base.join("outside/secret.txt");
+    std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+    std::fs::write(&secret, "TOPSECRET\n").unwrap();
+    script_at(
+        &checkout_in(&base).join("evil.sh"),
+        &format!("cat {} 2>/dev/null || echo secret-denied", secret.display()),
+    );
+    let plan = plan_with(&plan, &base, |app| {
+        app.processes[0].run = vec![secret.display().to_string()];
+    });
+
+    let attack = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec!["./evil.sh".into()],
+        &base,
+        Vec::new(),
+    );
+
+    assert!(attack.result.unwrap().success(), "{}", attack.output);
+    assert!(attack.output.contains("secret-denied"), "{}", attack.output);
+    assert!(!attack.output.contains("TOPSECRET"), "{}", attack.output);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_exec_reads_its_keepers_program_only_when_it_names_that_program() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    let (granted, _) = granted_and_evil(&base);
+    let plan = plan_with(&plan, &base, |app| {
+        app.permissions = Some(Permissions::default());
+        app.processes[0].run = vec![granted.display().to_string()];
+    });
+
+    let other = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec!["./evil.sh".into()],
+        &base,
+        Vec::new(),
+    );
+    let same = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec![granted.display().to_string()],
+        &base,
+        Vec::new(),
+    );
+
+    assert!(other.result.unwrap().success(), "{}", other.output);
+    assert!(other.output.contains("secret-denied"), "{}", other.output);
+    assert!(!other.output.contains("TOPSECRET"), "{}", other.output);
+    assert!(same.result.unwrap().success(), "{}", same.output);
+    assert!(
+        same.output.lines().any(|line| line == "granted-ran"),
+        "{}",
+        same.output
+    );
+}
+
+/// Returns `path` spelled through macOS's data volume, which `realpath`
+/// keeps, such as `/System/Volumes/Data/Users/…` for `/Users/…`.
+#[cfg(target_os = "macos")]
+fn through_data_volume(path: &Path) -> String {
+    Path::new("/System/Volumes/Data")
+        .join(path.strip_prefix("/").unwrap())
+        .display()
+        .to_string()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_of_a_protected_program_spelled_through_the_data_volume_is_refused_and_runs_nothing()
+ {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, root) = exec_sandboxed_run(
+        |base| script_at(&base.join("state/mxv/tool"), "echo ran"),
+        |base| vec![through_data_volume(&base.join("state/mxv/tool"))],
+    );
+
+    let error = ran.result.unwrap_err();
+    assert_eq!(error.code(), "phase::exec::unstartable");
+    let base = root.path().canonicalize().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains(&base.join("state/mxv/tool").display().to_string()),
+        "{error}"
+    );
+    assert!(ran.output.is_empty(), "{}", ran.output);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_of_a_program_outside_the_apps_paths_spelled_through_the_data_volume_runs() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, _root) = exec_sandboxed_run(
+        |base| script_at(&base.join("outside/tool"), "echo aliased-ran"),
+        |base| vec![through_data_volume(&base.join("outside/tool"))],
+    );
+
+    assert!(ran.result.unwrap().success(), "{}", ran.output);
+    assert!(
+        ran.output.lines().any(|line| line == "aliased-ran"),
+        "{}",
+        ran.output
+    );
 }
