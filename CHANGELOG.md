@@ -32,7 +32,12 @@ workspace may need to act on.
   the program's first argument, and refuses to start it when the named
   program no longer resolves to that file, so a link changed after the
   grant cannot make it run another file with the grant. A keeper's own
-  absolute program runs the same way. A program that a sandboxed process
+  absolute program is checked and runs the same way: `up` refuses a
+  keeper whose program is reached through a link inside a protected or
+  denied path with `phase::keeper::unstartable`, and grants nothing for
+  one reached through a link inside a path the app may write, such as the
+  interpreter link of a writable `.venv`, which then starts only when the
+  link's target lies inside the app's paths. A program that a sandboxed process
   starts itself, such as one that a script runs, must now lie inside the
   app's paths on macOS as on Linux. phase's own Seatbelt rules deny exec
   and executable mapping wherever they deny reading a file's contents.

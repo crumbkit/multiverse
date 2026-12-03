@@ -17,8 +17,8 @@
 //! path holds no link, and the launcher checks just before it execs that
 //! the path is still a regular file that the spec grants.
 
-use std::collections::{BTreeSet, VecDeque};
-use std::ffi::OsString;
+use std::collections::VecDeque;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use super::{SandboxError, SandboxSpec, canonical, check, is_profile_path};
@@ -37,11 +37,7 @@ const MAX_LINKS: usize = 40;
 /// The spec's `program` is cleared first, because the spec came from the
 /// process's own, whose program is not the `exec`'s. A `program` without
 /// a slash is a `PATH` lookup, whose directories the spec already grants,
-/// so it adds nothing. Nor does a `program` that resolves to no file, such
-/// as a missing path or a directory, whose exec then fails. Nor does a
-/// `program` that resolving reaches through a link inside a path the app
-/// may write: the app could have pointed that link at any file it wanted
-/// to read, so the launcher execs the program by its name with no grant.
+/// so it adds nothing. [`resolve`] decides what else adds nothing.
 ///
 /// # Errors
 ///
@@ -60,12 +56,86 @@ pub(crate) fn grant_program(
     if !program.contains('/') || !named.is_absolute() {
         return Ok(());
     }
-    let resolved = canonical(&named);
-    if !resolved.is_file() {
+    let Some(Resolved { file, links }) = resolve(spec, &named)? else {
+        return Ok(());
+    };
+    for path in links.iter().chain([&file]) {
+        if !is_profile_path(path) {
+            return Err(SandboxError::Unwritable(path.clone()));
+        }
+    }
+    spec.metadata.extend(links);
+    spec.read.insert(file.clone());
+    spec.program = Some(file);
+    check(spec)
+}
+
+/// Grants `spec`, a keeper's spec that does not yet name its program, the
+/// file that the first word of `run`, the keeper's command, resolves to
+/// when that word is an absolute path: read of the file, and the file as
+/// the spec's `program`, which the launcher execs in its place. It judges
+/// the program as [`grant_program`] does, through [`resolve`], but adds no
+/// link metadata, because the launcher execs the file by its canonical
+/// path and needs none, and the launch digest of a keeper whose program
+/// passes then stays what it was before these checks.
+///
+/// # Errors
+///
+/// Returns [`SandboxError::Protected`] when the file or a link on the way
+/// to it lies inside a protected or denied path, as [`grant_program`]
+/// does.
+pub(crate) fn grant_keeper_program(
+    spec: &mut SandboxSpec,
+    run: &[String],
+) -> Result<(), SandboxError> {
+    let Some(program) = run.first().map(Path::new) else {
+        return Ok(());
+    };
+    if !program.is_absolute() {
         return Ok(());
     }
-    let links = followed_links(&named);
-    for path in links.iter().chain([&resolved]) {
+    if let Some(Resolved { file, .. }) = resolve(spec, program)? {
+        spec.read.insert(file.clone());
+        spec.program = Some(file);
+    }
+    Ok(())
+}
+
+/// The regular file that a program's path resolves to, and the symbolic
+/// links that resolving it followed, from one walk of the path.
+struct Resolved {
+    /// The file, canonical.
+    file: PathBuf,
+    /// Each link, as its directory resolved, in the case the disk
+    /// stores, and its own name.
+    links: Vec<PathBuf>,
+}
+
+/// Resolves `named`, an absolute path, in one walk, and judges the file
+/// and the links that the walk followed against `spec`. Returns `None`,
+/// so the caller grants nothing, when the walk finds no regular file,
+/// when the walk and the kernel's own resolution disagree, which means a
+/// name on the way changed while phase looked, or when a link on the way
+/// lies inside a path the app may write, because the app could have
+/// pointed that link at any file it wanted to read. The file granted and
+/// the links judged therefore come from the same walk.
+///
+/// # Errors
+///
+/// Returns [`SandboxError::Protected`] when the file or a link on the way
+/// lies inside a protected path, outside its exceptions, or inside a path
+/// that the spec denies and outside every grant that the profile allows
+/// again inside it.
+fn resolve(spec: &SandboxSpec, named: &Path) -> Result<Option<Resolved>, SandboxError> {
+    let Some(walked) = walk(named) else {
+        return Ok(None);
+    };
+    if walked.file != canonical(named)
+        || !std::fs::symlink_metadata(&walked.file).is_ok_and(|metadata| metadata.is_file())
+    {
+        return Ok(None);
+    }
+    for path in walked.links.iter().chain([&walked.file]) {
         if let Some(protected) = protected_by(spec, path).or_else(|| denied_by(spec, path)) {
             return Err(SandboxError::Protected {
                 allowed: path.clone(),
@@ -73,34 +143,14 @@ pub(crate) fn grant_program(
             });
         }
     }
-    if links
+    if walked
+        .links
         .iter()
         .any(|link| spec.write.iter().any(|write| link.starts_with(write)))
     {
-        return Ok(());
+        return Ok(None);
     }
-    for path in links.iter().chain([&resolved]) {
-        if !is_profile_path(path) {
-            return Err(SandboxError::Unwritable(path.clone()));
-        }
-    }
-    spec.metadata.extend(links);
-    spec.read.insert(resolved.clone());
-    spec.program = Some(resolved);
-    check(spec)
-}
-
-/// Adds to `read` the path that the first word of `run`, a keeper's
-/// command, resolves to when it is absolute, and returns that path as the
-/// file that the launcher execs in its place when it is a regular file.
-pub(crate) fn keeper_program(read: &mut BTreeSet<PathBuf>, run: &[String]) -> Option<PathBuf> {
-    let program = Path::new(run.first()?);
-    if !program.is_absolute() {
-        return None;
-    }
-    let resolved = canonical(program);
-    read.insert(resolved.clone());
-    resolved.is_file().then_some(resolved)
+    Ok(Some(walked))
 }
 
 /// Checks the spec's `program` as the launcher sees it just before it
@@ -136,12 +186,23 @@ pub(crate) fn check_launched(spec: &SandboxSpec) -> Result<(), SandboxError> {
     Ok(())
 }
 
-/// Returns each symbolic link that resolving `path`, an absolute path,
-/// follows, in the order the kernel follows them, as its directory
-/// resolved and its own name: the links of the directories on the way as
-/// well as those of the last name. It follows at most [`MAX_LINKS`]. A
-/// name that does not exist is kept as it is.
-fn followed_links(path: &Path) -> Vec<PathBuf> {
+/// Resolves `path`, an absolute path, one name at a time, as the kernel
+/// does, and returns the path it reaches with each symbolic link it
+/// follows on the way, in order: the links of the directories on the way
+/// as well as that of the last name. Each name that is not a link is
+/// taken in the case the disk stores, so each link's path is its
+/// directory resolved, in that case, joined with the link's own name, and
+/// compares with the spec's canonical paths. Returns `None` when a name
+/// does not exist, when it follows more than [`MAX_LINKS`] links, or when
+/// a name that was not a link resolves elsewhere a moment later, because
+/// a link replaced it.
+///
+/// Only a name's letter case is matched loosely, and only for a UTF-8
+/// name; a name that the disk stores in another Unicode normalisation
+/// form than the path gives, which APFS also treats as the same name,
+/// makes this return `None`, so the caller grants nothing. Matching it
+/// would need the name the directory stores, which `getattrlist` returns.
+fn walk(path: &Path) -> Option<Resolved> {
     let mut links = Vec::new();
     let mut resolved = PathBuf::from("/");
     let mut pending: VecDeque<OsString> = path
@@ -155,18 +216,41 @@ fn followed_links(path: &Path) -> Vec<PathBuf> {
             resolved.pop();
         } else if name != "." {
             let next = resolved.join(&name);
-            match std::fs::read_link(&next) {
-                Ok(target) if links.len() < MAX_LINKS => {
-                    links.push(next);
-                    for component in target.components().rev() {
-                        pending.push_front(component.as_os_str().to_owned());
-                    }
+            if let Ok(target) = std::fs::read_link(&next) {
+                if links.len() == MAX_LINKS {
+                    return None;
                 }
-                _ => resolved = next,
+                links.push(next);
+                for component in target.components().rev() {
+                    pending.push_front(component.as_os_str().to_owned());
+                }
+            } else {
+                resolved = on_disk(&resolved, &name)?;
             }
         }
     }
-    links
+    Some(Resolved {
+        file: resolved,
+        links,
+    })
+}
+
+/// Returns `dir`, a path that holds no link and is in the case the disk
+/// stores, joined with `name`, a name in it that was not a link, in the
+/// case the disk stores. Returns `None` when the name does not exist or
+/// resolves outside `dir` or to another name, as it does when a link
+/// replaced it after the caller looked.
+fn on_disk(dir: &Path, name: &OsStr) -> Option<PathBuf> {
+    let found = dir.join(name).canonicalize().ok()?;
+    let same = found.parent() == Some(dir)
+        && found.file_name().is_some_and(|stored| {
+            stored == name
+                || stored
+                    .to_str()
+                    .zip(name.to_str())
+                    .is_some_and(|(stored, name)| stored.to_lowercase() == name.to_lowercase())
+        });
+    same.then_some(found)
 }
 
 /// Returns `program` and each path that its chain of symbolic links passes

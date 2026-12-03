@@ -1046,7 +1046,6 @@ pub(crate) fn spec(
         read.insert(dir);
     }
     read.insert(checkout.clone());
-    let program = program::keeper_program(&mut read, &process.run);
     let mut read_only: BTreeSet<PathBuf> = BTreeSet::new();
     for program in program::link_chain(&context.launcher.program) {
         if let Some(parent) = program.parent() {
@@ -1094,7 +1093,7 @@ pub(crate) fn spec(
         .filter_map(|port| app.ports.get(port))
         .map(|port| port.get())
         .collect();
-    let spec = SandboxSpec {
+    let mut spec = SandboxSpec {
         read,
         write,
         path_dirs,
@@ -1106,8 +1105,11 @@ pub(crate) fn spec(
         connect: context.connect.clone(),
         tmp: canonical(&dirs.tmp),
         launcher: context.launcher.clone(),
-        program,
+        program: None,
     };
+    // The keeper's own program is judged against the finished spec, as an
+    // `exec`'s is, so a link the app may write cannot choose the file.
+    program::grant_keeper_program(&mut spec, &process.run)?;
     check(&spec)?;
     for path in &spec.write {
         if let Some(dir) = shared_ancestor(path) {

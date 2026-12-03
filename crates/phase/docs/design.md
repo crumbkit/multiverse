@@ -1810,9 +1810,10 @@ nono 0.82 the macOS profile allows `process-exec*` beside each read
 grant in place of allowing every exec. An app's own child, such as a
 program that a script runs, therefore starts only when it lies inside the
 app's paths, on macOS as on Linux. The spec of a process grants read of
-the process's own program when it is an absolute path. `exec` also
-grants read of the one program that its request names, through
-`sandbox::program::grant_program`: the file that the program resolves to
+the process's own program when it is an absolute path that passes the
+checks below. `exec` also grants read of the one program that its
+request names, through `sandbox::program::grant_program`: the file that
+the program resolves to
 goes into the spec's read paths, and each symbolic link that resolving
 it follows, in a directory on the way or at its last name, into its
 metadata paths. The grant covers that file alone, never its directory,
@@ -1828,9 +1829,34 @@ write, `exec` grants nothing, because the app could have pointed the
 link at any file it wanted to read, and the launcher execs the program
 by its name under the app's own grants.
 
-The spec also names the granted file as its `program`, and so does the
-spec of a keeper whose own program is an absolute path that resolves to
-a regular file (`sandbox::program::keeper_program`). The launcher
+`sandbox::program::resolve` makes these checks from one walk of the
+path (`sandbox::program::walk`), which follows each link as the kernel
+does and records it, so the file granted and the links judged are the
+ones the same walk saw. It grants nothing when that walk finds no
+regular file, or when it and the kernel's resolution of the path
+disagree, as they do when a sandboxed process that may write a
+directory on the way swaps a name between a link and a regular file
+while phase looks. The walk takes each name that is not a link in the
+letter case the disk stores, so each link's path is its directory as the
+disk spells it joined with its own name, and the protected, denied and
+writable paths, which are canonical, compare with it even when the
+program is spelled in another case on a case-insensitive volume. A name
+that the disk stores in another Unicode normalisation form than the
+program gives makes the walk fail, so phase grants nothing.
+
+A keeper's own program, when it is an absolute path, goes through the
+same resolution and checks (`sandbox::program::grant_keeper_program`)
+once the rest of its spec is built: `up` refuses to start the unit, with
+`phase::keeper::unstartable`, when the file or a link on the way lies
+inside a protected or denied path, and the spec grants nothing for the
+program when a link on the way lies inside a path the app may write or
+the path is not a regular file. The keeper's spec gets read of the file
+but no link metadata, so the launch digest of a keeper whose program
+passes is what it was before these checks; a keeper whose program reaches its file through a link the app
+may write loses the read of that file, and its digest changes.
+
+The spec also names the granted file as its `program`, for an `exec` and
+for a keeper alike. The launcher
 (`sandbox::launch`) execs that file by its canonical path, with the name
 the command gave as the program's first argument, so a program that
 reads its first argument, such as a multi-call program, keeps working. Before it applies the sandbox, `sandbox::verify`

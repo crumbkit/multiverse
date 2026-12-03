@@ -1016,13 +1016,18 @@ fn a_sandboxed_exec_never_reads_a_file_outside_the_apps_paths_while_its_link_fli
     flipper.join().unwrap();
 
     // A run whose link changed between the grant and the launcher's check
-    // is refused; every other run executes the file that it granted.
+    // is refused. A run whose link changed while phase resolved it gets no
+    // grant, so the shell's exec of the program by its name is denied and
+    // exits 126. Every other run executes the file that it granted.
     for ran in runs {
         assert!(!ran.output.contains("TOPSECRET"), "{}", ran.output);
         let status = ran.result.unwrap();
         assert!(
-            status.success() || status.code() == Some(i32::from(SANDBOX_REFUSED)),
-            "{}",
+            status.success()
+                || status.code() == Some(i32::from(SANDBOX_REFUSED))
+                || (status.code() == Some(126) && ran.output.contains("Operation not permitted")),
+            "{:?} {}",
+            status.code(),
             ran.output
         );
     }
@@ -1667,4 +1672,67 @@ fn exec_refuses_a_sandboxed_command_when_a_stream_it_is_given_is_a_terminal() {
         drop(slave);
         drop(reader.join().unwrap());
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_exec_of_the_units_own_script_cannot_read_the_file_that_its_keepers_program_link_inside_a_writable_path_names()
+ {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    let checkout = checkout_in(&base);
+    let secret = base.join("outside/secret.txt");
+    std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+    std::fs::write(&secret, "TOPSECRET\n").unwrap();
+    script_at(
+        &checkout.join("evil.sh"),
+        &format!("cat {} 2>/dev/null || echo secret-denied", secret.display()),
+    );
+    let python = checkout.join(".venv/bin/python");
+    std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+    let mut apps = plan.apps().to_vec();
+    let mut permissions = Permissions::default();
+    permissions.write.insert(".venv".into());
+    apps[0].permissions = Some(permissions);
+    apps[0].processes[0].run = vec![python.display().to_string(), "app.py".into()];
+    let plan = Plan::new(plan.workspace().clone(), id(), apps)
+        .unwrap()
+        .with_workspace_dir(
+            base.join("data/workspaces/reading-list"),
+            vec![base.join("data/workspaces/reading-list/mxv.toml")],
+        );
+    std::os::unix::fs::symlink("/usr/bin/python3", &python).unwrap();
+    let control = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec!["./evil.sh".into()],
+        &base,
+        Vec::new(),
+    );
+    // The sandboxed unit, which may write .venv, repoints its interpreter
+    // at the file it wants to read.
+    std::fs::remove_file(&python).unwrap();
+    std::os::unix::fs::symlink(&secret, &python).unwrap();
+    let attack = exec_run_with(
+        &phase,
+        &plan,
+        &greeting(),
+        vec!["./evil.sh".into()],
+        &base,
+        Vec::new(),
+    );
+
+    assert!(
+        control.output.contains("secret-denied"),
+        "{}",
+        control.output
+    );
+    assert!(attack.output.contains("secret-denied"), "{}", attack.output);
+    assert!(!attack.output.contains("TOPSECRET"), "{}", attack.output);
 }
