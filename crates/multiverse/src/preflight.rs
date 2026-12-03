@@ -114,13 +114,19 @@ impl Approvals {
         }
     }
 
-    /// Reads the lines of the file. A missing file holds none.
-    fn lines(&self) -> Result<Vec<String>, Error> {
+    /// Reads the lines of the file as bytes, so a line that is not UTF-8
+    /// is one line that approves nothing and a rewrite keeps it byte for
+    /// byte. A missing file holds none.
+    fn lines(&self) -> Result<Vec<Vec<u8>>, Error> {
         let Some(path) = &self.path else {
             return Ok(Vec::new());
         };
-        match store::read_to_string(path) {
-            Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
+        match store::read(path) {
+            Ok(bytes) => Ok(bytes
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+                .map(<[u8]>::to_vec)
+                .collect()),
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(source) => Err(Error::StateUnreadable {
                 path: path.clone(),
@@ -131,15 +137,15 @@ impl Approvals {
 
     /// Returns the line of this scope that `line` holds for the check of
     /// `secret`, or `None` when it holds another scope or check, or does
-    /// not parse.
-    fn read_line(&self, line: &str, secret: &Secret) -> Option<ReadLine> {
-        serde_json::from_str::<ReadLine>(line)
+    /// not parse, which a line that is not UTF-8 does not.
+    fn read_line(&self, line: &[u8], secret: &Secret) -> Option<ReadLine> {
+        serde_json::from_slice::<ReadLine>(line)
             .ok()
             .filter(|read| read.scope == self.scope && read.check == secret.check.words())
     }
 
     /// Reports whether `line` approves the check and `sign_in` of `secret`.
-    fn approves(&self, line: &str, secret: &Secret) -> bool {
+    fn approves(&self, line: &[u8], secret: &Secret) -> bool {
         self.read_line(line, secret).is_some_and(|read| {
             read.format == Some(APPROVAL_FORMAT) && read.sign_in.as_ref() == Some(&secret.sign_in)
         })
@@ -147,13 +153,13 @@ impl Approvals {
 
     /// Reports whether `line` is an approval of the check of `secret` that
     /// mxv wrote before an approval covered the `sign_in`.
-    fn is_old(&self, line: &str, secret: &Secret) -> bool {
+    fn is_old(&self, line: &[u8], secret: &Secret) -> bool {
         self.read_line(line, secret)
             .is_some_and(|read| read.format.is_none())
     }
 
-    fn line(&self, secret: &Secret) -> String {
-        serde_json::to_string(&WrittenLine {
+    fn line(&self, secret: &Secret) -> Vec<u8> {
+        serde_json::to_vec(&WrittenLine {
             format: APPROVAL_FORMAT,
             scope: &self.scope,
             check: secret.check.words(),
@@ -213,10 +219,12 @@ impl Approvals {
         }
         write_file_with(path, 0o600, |file| {
             for line in &lines {
-                writeln!(file, "{line}").map_err(|source| Error::Unwritable {
-                    path: path.clone(),
-                    source,
-                })?;
+                file.write_all(line)
+                    .and_then(|()| file.write_all(b"\n"))
+                    .map_err(|source| Error::Unwritable {
+                        path: path.clone(),
+                        source,
+                    })?;
             }
             Ok(())
         })

@@ -268,6 +268,36 @@ fn a_line_mxv_cannot_read_approves_nothing_and_is_kept_when_the_file_is_rewritte
 }
 
 #[test]
+fn a_line_that_is_not_utf8_approves_nothing_and_is_kept_byte_for_byte_when_the_file_is_rewritten() {
+    let state = tempfile::tempdir().unwrap();
+    let foreign = b"{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"\xff\"}";
+    let mut planted = b"\xff\xfe\n".to_vec();
+    planted.extend_from_slice(foreign);
+    planted.push(b'\n');
+    std::fs::write(state.path().join("preflight-approved"), &planted).unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    assert!(!approvals.covers(&list[0].1));
+    approvals.approve(&[&list[0].1]).unwrap();
+    let bytes = std::fs::read(state.path().join("preflight-approved")).unwrap();
+    assert!(bytes.starts_with(&planted), "{bytes:?}");
+    assert!(approvals.covers(&list[0].1));
+}
+
+#[test]
+fn a_current_line_beside_a_line_that_is_not_utf8_still_approves_its_check() {
+    let state = tempfile::tempdir().unwrap();
+    let mut planted = b"\xff\xfe\n".to_vec();
+    planted.extend_from_slice(
+        b"{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}\n",
+    );
+    std::fs::write(state.path().join("preflight-approved"), &planted).unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    assert!(approvals.covers(&list[0].1));
+}
+
+#[test]
 fn the_approvals_file_is_readable_only_by_its_owner() {
     use std::os::unix::fs::PermissionsExt as _;
     let state = tempfile::tempdir().unwrap();
