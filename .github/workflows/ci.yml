@@ -3,8 +3,8 @@
 # calls the standards' shared lane, so a pull request shows its check as
 # `lane / lane`. The `multiverse` job runs the steps that the shared lane does
 # not: the MSRV check (LIB-4), the container tests of phase and mxv, the
-# tests of the host servers that mxv runs from PATH, and the tests of
-# mxv-phase without its sandbox feature. The map's `lanes` decision
+# tests of the host servers that mxv runs from PATH, Rustack among them,
+# and the tests of mxv-phase without its sandbox feature. The map's `lanes` decision
 # in rust-standards.toml records every lane. The `uses:` commit is the commit
 # that `standards.commit` names, and the two move together. The step names are
 # the standards' step names, so a failure reads the same in CI and in
@@ -52,7 +52,9 @@ jobs:
   multiverse:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # A run without a cached Rustack builds it first, which takes several
+    # minutes on top of the tests.
+    timeout-minutes: 30
     permissions:
       contents: read # actions/checkout reads the repository.
     steps:
@@ -94,7 +96,8 @@ jobs:
       # Mailpit 1.27.6, mxv's floor, checked against the sha256 of its
       # GitHub release asset. The tests of crates/multiverse/src/host_binary
       # check each one against its floor, and MXV_REQUIRE_HOST_BINARIES makes
-      # a missing one fail them here, where elsewhere it skips them.
+      # a missing one, Rustack included, fail them here, where elsewhere it
+      # skips them.
       - name: host servers
         run: |
           curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
@@ -107,12 +110,35 @@ jobs:
           mkdir -p "$RUNNER_TEMP/host-bin"
           tar -xzf "$RUNNER_TEMP/mailpit.tar.gz" -C "$RUNNER_TEMP/host-bin" mailpit
           echo "$RUNNER_TEMP/host-bin" >> "$GITHUB_PATH"
+      # Rustack, which mxv runs for the s3, sqs, kms and ses kinds, publishes
+      # no release binaries, so the job builds 0.12.2, mxv's floor, with only
+      # those four services, and caches the binary under its version, its
+      # features and the runner image, so a binary built on one image is
+      # never restored on another with a different glibc. A run that finds
+      # the cache skips the build. The runner sets ImageOS and ImageVersion
+      # in each step's environment, which the cache key cannot read
+      # directly, so a step passes them on as an output.
+      - id: image
+        run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: rustack
+        with:
+          path: ${{ runner.temp }}/rustack
+          key: rustack-0.12.2-s3-sqs-kms-ses-${{ runner.os }}-${{ steps.image.outputs.image }}
+      - name: rustack
+        if: steps.rustack.outputs.cache-hit != 'true'
+        run: >-
+          cargo install rustack-cli --locked --version 0.12.2
+          --no-default-features --features s3,sqs,kms,ses
+          --root "$RUNNER_TEMP/rustack"
+      - run: echo "$RUNNER_TEMP/rustack/bin" >> "$GITHUB_PATH"
       - name: host server versions
         run: |
-          command -v postgres initdb psql redis-server mailpit
+          command -v postgres initdb psql redis-server mailpit rustack
           postgres --version
           redis-server --version
           mailpit version --no-release-check
+          rustack --version
       - name: tests
         run: cargo nextest run --locked --workspace --all-features
         env:

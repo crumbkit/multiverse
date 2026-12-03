@@ -219,7 +219,7 @@ fn a_declared_task_runs_in_its_dir_with_the_workspaces_port_variables() {
 fn a_declared_task_receives_the_variables_of_the_services_it_needs() {
     let setup = Setup::new();
     let manifest = format!(
-        "[service.queues]\nkind = \"sqs\"\nqueues.jobs = {{}}\nenv = {{ JOBS_QUEUE = \"set\" }}\n\n{}needs = [\"queues\"]\n\n{}",
+        "[service.queues]\nkind = \"dynamodb\"\ntables.jobs = {{ hash = \"pk:S\" }}\nenv = {{ JOBS_QUEUE = \"set\" }}\n\n{}needs = [\"queues\"]\n\n{}",
         task("needs-it", "echo $JOBS_QUEUE > seen"),
         task("needs-nothing", "echo \"[$JOBS_QUEUE]\" > none"),
     );

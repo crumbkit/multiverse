@@ -19,15 +19,19 @@
 //! kind = "kms"
 //! keys = ["inbox-mail"]
 //!
+//! [service.outbound]
+//! kind = "ses"
+//!
 //! [processes.worker]
 //! argv = ["cargo", "run", "--bin", "worker"]
-//! needs = ["store", "mail", "mail-queue", "keys"]
+//! needs = ["store", "mail", "mail-queue", "keys", "outbound"]
 //! ```
 //!
 //! Every dynamodb service of a workspace shares one in-memory DynamoDB,
 //! which Dynoxide serves in the host app [`SERVICES_APP`], the backend
-//! [`Backend::Services`]. Every s3, sqs and kms service shares one
-//! LocalStack container, the app [`Backend::Aws`]. Each kind listens on
+//! [`Backend::Services`]. Every s3, sqs, kms and ses service shares the
+//! host app `mxv-aws`, the backend [`Backend::Rustack`], which runs the
+//! host's Rustack on one port and needs no container. Each kind listens on
 //! one port of the workspace's port ledger, which [`ServiceKind::port`]
 //! names. The host app [`PROVISION_APP`] creates the declared resources
 //! once the backends are ready. Each kind's facts, such as its backend,
@@ -86,15 +90,10 @@ pub const SERVICES_APP: &str = "mxv-services";
 /// every port, which its readiness check waits for.
 pub const SERVICES_READY: &str = "mxv-services ready";
 
-/// The LocalStack community image, 4.14.0, pinned by its digest. Later
-/// LocalStack releases need an account token, so an upgrade checks first
-/// that the new tag still runs without one.
-pub const LOCALSTACK_IMAGE: &str = "localstack/localstack:4.14.0@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a";
-
 /// The region that every process that needs a service receives.
 pub const REGION: &str = "us-east-1";
 
-/// The account id that LocalStack gives every resource.
+/// The account id that Rustack gives every resource.
 pub const ACCOUNT: &str = "000000000000";
 
 /// The address that every endpoint uses. The AWS SDKs choose S3's path
@@ -289,9 +288,9 @@ pub(crate) fn variables<'a>(
         .collect();
     for (name, service) in &needed {
         let port = ports.get(service.kind.port()).copied();
-        if let Some(endpoint) = service.kind.endpoint_variable() {
+        for endpoint in service.kind.endpoint_variables() {
             variables.insert(
-                endpoint.to_owned(),
+                (*endpoint).to_owned(),
                 Placeholder::Endpoint.render(port, &Urls::default()),
             );
         }
@@ -325,19 +324,4 @@ pub(crate) fn backends<'a>(services: impl IntoIterator<Item = &'a Service>) -> B
         .into_iter()
         .map(|service| service.kind.backend())
         .collect()
-}
-
-/// Returns LocalStack's `SERVICES`, the kinds of `services` that it
-/// serves, joined with commas in the order of [`ServiceKind::ALL`].
-pub(crate) fn localstack_services<'a>(services: impl IntoIterator<Item = &'a Service>) -> String {
-    let kinds: BTreeSet<ServiceKind> = services
-        .into_iter()
-        .map(|service| service.kind)
-        .filter(|kind| kind.backend() == Backend::Aws)
-        .collect();
-    kinds
-        .iter()
-        .map(|kind| kind.as_str())
-        .collect::<Vec<_>>()
-        .join(",")
 }

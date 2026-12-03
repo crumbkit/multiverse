@@ -2,7 +2,8 @@
 //! the host's PATH: `mxv-postgres`, which runs mxv as `mxv phase postgres`
 //! with the host's `postgres`, the workspace's service data and its port,
 //! `mxv-redis`, which runs the host's `redis-server` or `valkey-server`,
-//! and `mxv-smtp`, which runs the host's `mailpit`.
+//! `mxv-smtp`, which runs the host's `mailpit`, and `mxv-aws`, which runs
+//! the host's `rustack` for every s3, sqs, kms and ses service.
 //!
 //! Each server is looked up while the plan is built, before any unit
 //! starts, with the PATH and the other variables that host processes
@@ -34,8 +35,11 @@ use crate::service::native::postgres::{
 use crate::service::native::{redis, smtp};
 use crate::service::{Backend, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
+mod aws;
 #[cfg(test)]
 mod tests;
+
+pub(super) use aws::aws_app;
 
 /// The word that follows the own command on the command line of
 /// [`POSTGRES_APP`].
@@ -71,6 +75,9 @@ pub(crate) struct Native {
     /// The `mailpit` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
     pub(crate) mailpit: Lookup,
+    /// The `rustack` found on PATH or why it was refused, or `None` when
+    /// the plan did not look.
+    pub(crate) rustack: Lookup,
     /// The workspace's service data, or `None` without a workspace.
     pub(crate) data: Option<ServiceData>,
     /// The workspace's secret, or `None` before its first `up`.
@@ -112,6 +119,7 @@ impl Native {
             postgres: look(Backend::Postgres),
             redis: look(Backend::Redis),
             mailpit: look(Backend::Smtp),
+            rustack: look(Backend::Rustack),
             data,
             secret,
         }

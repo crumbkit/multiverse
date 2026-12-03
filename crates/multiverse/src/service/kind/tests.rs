@@ -15,7 +15,7 @@ fn each_kind_reads_its_facts_from_its_row() {
         assert_eq!(kind.family(), row.family, "{kind}");
         assert_eq!(kind.backend(), row.backend, "{kind}");
         assert_eq!(kind.port(), row.port, "{kind}");
-        assert_eq!(kind.endpoint_variable(), row.endpoint_variable, "{kind}");
+        assert_eq!(kind.endpoint_variables(), row.endpoint_variables, "{kind}");
         assert_eq!(kind.resources_key(), row.resources_key, "{kind}");
         assert_eq!(kind.http_port(), row.http_port, "{kind}");
     }
@@ -31,7 +31,7 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 row.family,
                 row.backend,
                 row.port,
-                row.endpoint_variable,
+                row.endpoint_variables,
                 row.resources_key,
             )
         })
@@ -44,39 +44,47 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 Family::Aws,
                 Backend::Services,
                 "mxv-dynamodb",
-                Some("AWS_ENDPOINT_URL_DYNAMODB"),
+                &["AWS_ENDPOINT_URL_DYNAMODB"][..],
                 Some("tables"),
             ),
             (
                 "s3",
                 Family::Aws,
-                Backend::Aws,
+                Backend::Rustack,
                 "mxv-aws",
-                Some("AWS_ENDPOINT_URL_S3"),
+                &["AWS_ENDPOINT_URL_S3"][..],
                 Some("buckets"),
             ),
             (
                 "sqs",
                 Family::Aws,
-                Backend::Aws,
+                Backend::Rustack,
                 "mxv-aws",
-                Some("AWS_ENDPOINT_URL_SQS"),
+                &["AWS_ENDPOINT_URL_SQS"][..],
                 Some("queues"),
             ),
             (
                 "kms",
                 Family::Aws,
-                Backend::Aws,
+                Backend::Rustack,
                 "mxv-aws",
-                Some("AWS_ENDPOINT_URL_KMS"),
+                &["AWS_ENDPOINT_URL_KMS"][..],
                 Some("keys"),
+            ),
+            (
+                "ses",
+                Family::Aws,
+                Backend::Rustack,
+                "mxv-aws",
+                &["AWS_ENDPOINT_URL_SES", "AWS_ENDPOINT_URL_SESV2"][..],
+                None,
             ),
             (
                 "postgres",
                 Family::Native,
                 Backend::Postgres,
                 "mxv-postgres",
-                None,
+                &[][..],
                 None,
             ),
             (
@@ -84,7 +92,7 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 Family::Native,
                 Backend::Redis,
                 "mxv-redis",
-                None,
+                &[][..],
                 None
             ),
             (
@@ -92,7 +100,7 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 Family::Native,
                 Backend::Smtp,
                 "mxv-smtp",
-                None,
+                &[][..],
                 None
             ),
         ]
@@ -116,7 +124,6 @@ fn postgres_redis_and_smtp_are_the_native_kinds_and_each_runs_in_its_own_host_ap
     ] {
         assert_eq!(backend.app(), app);
         assert_eq!(backend.server(), Some(server));
-        assert!(!backend.is_container());
     }
     assert_eq!(Family::Aws.as_str(), "aws");
     assert_eq!(Family::Native.as_str(), "native");
@@ -154,4 +161,28 @@ fn a_name_no_row_holds_parses_to_none() {
     for name in ["memcached", "Redis", "mailpit", "Postgres", ""] {
         assert_eq!(ServiceKind::parse(name), None, "{name}");
     }
+}
+
+#[test]
+fn s3_sqs_kms_and_ses_share_the_host_app_mxv_aws_which_runs_the_hosts_rustack() {
+    let served: Vec<ServiceKind> = ServiceKind::ALL
+        .into_iter()
+        .filter(|kind| kind.backend() == Backend::Rustack)
+        .collect();
+    assert_eq!(
+        served,
+        [
+            ServiceKind::S3,
+            ServiceKind::Sqs,
+            ServiceKind::Kms,
+            ServiceKind::Ses
+        ]
+    );
+    assert_eq!(Backend::Rustack.app(), "mxv-aws");
+    assert_eq!(Backend::Rustack.server(), Some(HostServer::Rustack));
+}
+
+#[test]
+fn kind_ses_parses() {
+    assert_eq!(ServiceKind::parse("ses"), Some(ServiceKind::Ses));
 }

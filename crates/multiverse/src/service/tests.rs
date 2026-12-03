@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::service::{
     AttributeType, Backend, KeyAttribute, Placeholder, Queue, Service, ServiceKind, ServiceValue,
     Table, check_bindings, check_resources, is_bucket_name, is_key_name, is_queue_name,
-    is_table_name, localstack_services, variables,
+    is_table_name, variables,
 };
 
 fn table(hash: &str) -> Table {
@@ -30,7 +30,7 @@ fn each_placeholder_renders_with_the_backends_port_on_the_ip_literal() {
     .unwrap();
     assert_eq!(
         value.render(Some(41_001)),
-        "http://127.0.0.1:41001 41001 127.0.0.1:41001 inbox mail jobs http://127.0.0.1:41001/queue/us-east-1/000000000000/jobs alias/mail"
+        "http://127.0.0.1:41001 41001 127.0.0.1:41001 inbox mail jobs http://127.0.0.1:41001/000000000000/jobs alias/mail"
     );
 }
 
@@ -141,23 +141,19 @@ fn a_process_receives_the_common_variables_each_endpoint_it_needs_and_each_servi
 }
 
 #[test]
-fn dynamodb_runs_in_mxv_services_on_its_own_port_and_the_other_kinds_share_localstack() {
+fn dynamodb_runs_in_mxv_services_on_its_own_port_and_the_other_aws_kinds_share_mxv_aws() {
     assert_eq!(ServiceKind::Dynamodb.backend(), Backend::Services);
     assert_eq!(Backend::Services.app(), "mxv-services");
-    assert!(!Backend::Services.is_container());
     assert_eq!(ServiceKind::Dynamodb.port(), "mxv-dynamodb");
-    for kind in [ServiceKind::S3, ServiceKind::Sqs, ServiceKind::Kms] {
-        assert_eq!(kind.backend(), Backend::Aws);
+    for kind in [
+        ServiceKind::S3,
+        ServiceKind::Sqs,
+        ServiceKind::Kms,
+        ServiceKind::Ses,
+    ] {
+        assert_eq!(kind.backend(), Backend::Rustack);
         assert_eq!(kind.port(), "mxv-aws");
     }
-    assert!(Backend::Aws.is_container());
-    let services = [
-        Service::new(ServiceKind::Kms),
-        Service::new(ServiceKind::Dynamodb),
-        Service::new(ServiceKind::S3),
-        Service::new(ServiceKind::Kms),
-    ];
-    assert_eq!(localstack_services(&services), "s3,kms");
 }
 
 #[test]

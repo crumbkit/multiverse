@@ -2752,8 +2752,8 @@ fn exec_with_no_unit_gives_the_command_the_ports_and_every_services_variables() 
     setup.workspace(
         "triage",
         "ports = [\"web\"]\n\n\
-         [service.queues]\nkind = \"sqs\"\nqueues.jobs = {}\nenv = { JOBS_QUEUE = \"jobs\" }\n\n\
-         [service.events]\nkind = \"sqs\"\nqueues.events = {}\nenv = { EVENTS_QUEUE = \"events\" }\n\n\
+         [service.queues]\nkind = \"dynamodb\"\ntables.jobs = { hash = \"pk:S\" }\nenv = { JOBS_QUEUE = \"jobs\" }\n\n\
+         [service.events]\nkind = \"dynamodb\"\ntables.events = { hash = \"pk:S\" }\nenv = { EVENTS_QUEUE = \"events\" }\n\n\
          [processes.api]\nargv = [\"sleep\", \"60\"]\n",
     );
 
