@@ -103,18 +103,28 @@ impl Host {
 
     /// Returns what a plan of `text` needs of this host.
     fn native_of(&self, text: &str) -> Native {
+        self.native_on(text, "bin")
+    }
+
+    /// Returns what a plan of `text` needs of this host when PATH is the
+    /// directory `bin` of it.
+    fn native_on(&self, text: &str, bin: &str) -> Native {
         let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
         Native::of(
             &manifest,
-            &self.caller(),
+            &self.caller_on(bin),
             &self.path("work"),
             Some(self.data()),
         )
     }
 
     fn caller(&self) -> CallerEnvironment {
+        self.caller_on("bin")
+    }
+
+    fn caller_on(&self, bin: &str) -> CallerEnvironment {
         CallerEnvironment::from_vars([
-            (OsString::from("PATH"), self.path("bin").into_os_string()),
+            (OsString::from("PATH"), self.path(bin).into_os_string()),
             (
                 OsString::from("HOME"),
                 self.dir.path().as_os_str().to_owned(),
@@ -891,6 +901,20 @@ fn a_new_rustack_version_at_the_same_path_changes_the_plan_part_of_mxv_aws() {
         main_of(&before, "mxv-aws").run,
         main_of(&after, "mxv-aws").run
     );
+    assert_ne!(main_of(&before, "mxv-aws"), main_of(&after, "mxv-aws"));
+}
+
+#[test]
+fn a_rustack_of_the_same_version_at_another_path_changes_the_plan_part_of_mxv_aws() {
+    let host = Host::new();
+    host.rustack("0.12.2");
+    let before = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
+    fs::rename(host.path("bin"), host.path("moved")).unwrap();
+    let after = plan_of(OBJECTS, host.native_on(OBJECTS, "moved")).unwrap();
+    assert_eq!(input(&before, "mxv-aws", "version"), "0.12.2");
+    assert_eq!(input(&after, "mxv-aws", "version"), "0.12.2");
+    let program = host.path("moved/rustack").display().to_string();
+    assert_eq!(main_of(&after, "mxv-aws").run, [program.as_str()]);
     assert_ne!(main_of(&before, "mxv-aws"), main_of(&after, "mxv-aws"));
 }
 

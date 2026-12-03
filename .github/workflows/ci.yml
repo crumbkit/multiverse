@@ -112,13 +112,19 @@ jobs:
           echo "$RUNNER_TEMP/host-bin" >> "$GITHUB_PATH"
       # Rustack, which mxv runs for the s3, sqs, kms and ses kinds, publishes
       # no release binaries, so the job builds 0.12.2, mxv's floor, with only
-      # those four services, and caches the binary under its version and
-      # features. A run that finds the cache skips the build.
+      # those four services, and caches the binary under its version, its
+      # features and the runner image, so a binary built on one image is
+      # never restored on another with a different glibc. A run that finds
+      # the cache skips the build. The runner sets ImageOS and ImageVersion
+      # in each step's environment, which the cache key cannot read
+      # directly, so a step passes them on as an output.
+      - id: image
+        run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: rustack
         with:
           path: ${{ runner.temp }}/rustack
-          key: rustack-0.12.2-s3-sqs-kms-ses-${{ runner.os }}
+          key: rustack-0.12.2-s3-sqs-kms-ses-${{ runner.os }}-${{ steps.image.outputs.image }}
       - name: rustack
         if: steps.rustack.outputs.cache-hit != 'true'
         run: >-

@@ -1560,8 +1560,20 @@ CompleteMultipartUpload. It keeps every resource in memory, and writes
 each S3 object over 512 KiB to a temporary file in the `TMPDIR` that
 `mxv up` had, which it deletes when the object goes or when it stops on
 SIGTERM. A killed `mxv-aws` leaves those files for the operating system's
-cleanup. Rustack 0.12.2 serves SES's first API, whose sent messages
-`GET /_aws/ses` lists, and answers each request of SESv2 with an error.
+cleanup. `mxv-aws` receives the `TMPDIR` of the shell that runs `mxv up`,
+so an `up` from a shell with a different `TMPDIR` restarts `mxv-aws`,
+which empties S3, SQS and KMS until `mxv-provision` creates the resources
+again. Run `up` with the same `TMPDIR` each time to keep the data.
+
+A program that uses an `ses` service must use SES's first API, such as
+`VerifyEmailIdentity`, `SendEmail` and `SendRawEmail`, until Rustack
+implements SESv2. Rustack 0.12.2 serves only that API, and
+`GET /_aws/ses` on the `mxv-aws` port lists the messages it accepted. mxv
+gives the process `AWS_ENDPOINT_URL_SESV2` too, so an SESv2 client reaches
+the emulator and fails there, and never sends mail through real AWS. Each
+SESv2 request, such as `SendEmail` on `/v2/email/outbound-emails`, fails at
+once with HTTP status 500 and the JSON body
+`{"__type":"InternalError","message":"Operation SES v2 is not yet implemented"}`.
 
 Dynoxide checks that a DynamoDB request carries an `Authorization` header
 with a credential, signed headers and a signature, and an `X-Amz-Date` or

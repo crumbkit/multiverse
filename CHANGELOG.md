@@ -10,9 +10,12 @@ workspace may need to act on.
 - A `[service.<name>]` of `kind = "ses"` is a local SES. It declares no
   resources, and a process that needs it receives
   `AWS_ENDPOINT_URL_SES` and `AWS_ENDPOINT_URL_SESV2`, both on the
-  `mxv-aws` port. Rustack 0.12.2 serves SES's first API, and
-  `GET /_aws/ses` on that port lists the messages sent; it answers each
-  SESv2 request with an error.
+  `mxv-aws` port. Rustack 0.12.2 serves only SES's first API, and
+  `GET /_aws/ses` on that port lists the messages sent. A program must use
+  that API's calls, such as `VerifyEmailIdentity`, `SendEmail` and
+  `SendRawEmail`, with this kind until Rustack implements SESv2. Each
+  SESv2 request fails with HTTP status 500 and an `InternalError` whose
+  message is `Operation SES v2 is not yet implemented`.
 
 ### Changed
 
@@ -24,13 +27,17 @@ workspace may need to act on.
   `mxv::service::binary_too_old`; both name `cargo install rustack-cli`.
   Install it with that command or mise's `cargo:rustack-cli`. Before the
   first `up` with this mxv, run `mxv down` in a workspace whose LocalStack
-  still runs, because the container holds the `mxv-aws` port.
+  still runs, because the container holds the `mxv-aws` port; otherwise
+  that `up` fails with `mxv::port::taken`, and `mxv down` with this mxv
+  stops the container.
   `mxv-aws` always serves S3, SQS, KMS and SES, so adding one of them
   beside another keeps its data. A new `rustack` restarts it at the next
   `up`, which empties it until `mxv-provision` runs again. Rustack writes
   an S3 object over 512 KiB to a temporary file in the `TMPDIR` that
   `mxv up` had, and deletes it when `mxv-aws` stops on SIGTERM; a killed
-  `mxv-aws` leaves the file. Rustack checks `If-Match` on PutObject but
+  `mxv-aws` leaves the file. An `up` from a shell with a different
+  `TMPDIR` restarts `mxv-aws` and empties it until `mxv-provision` runs
+  again. Rustack checks `If-Match` on PutObject but
   not on CompleteMultipartUpload.
 - `{queue_url.<name>}` renders `http://127.0.0.1:<port>/000000000000/<name>`,
   the URL Rustack gives a queue, in place of LocalStack's

@@ -637,9 +637,11 @@ fn create_table(
 }
 
 /// Creates the bucket `name`, unless it exists, and returns the line that
-/// says what it did. The bucket is looked up first because LocalStack
-/// answers a repeated create in `us-east-1` with success, which would hide
-/// that the bucket existed.
+/// says what it did. The bucket is looked up first so the line says the
+/// bucket existed whatever the backend answers to a repeated create: Rustack
+/// 0.12.2 answers `BucketAlreadyOwnedByYou`, which the create below also
+/// accepts, but S3 in `us-east-1` may answer a repeated create with success,
+/// which would hide that the bucket existed.
 fn create_bucket(
     port: u16,
     name: &str,
@@ -761,8 +763,9 @@ fn create_key(
     }
     // `send` retries after a 5xx answer or a timeout, so a create whose
     // answer was lost can leave a second key without an alias. The extra
-    // key lives in LocalStack's memory and goes on the next `down`; a
-    // retry that checks for the alias first would remove it.
+    // key lives in Rustack's memory, which `mxv-aws` keeps only while it
+    // runs, so it goes on the next `down`; a retry that checks for the
+    // alias first would remove it.
     let created = json_request(
         port,
         "TrentService.CreateKey",

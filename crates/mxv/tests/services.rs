@@ -645,6 +645,76 @@ fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
     assert_eq!(messages[0]["source"], "sender@example.test", "{body}");
 }
 
+/// Pins Rustack's answer to SESv2, which `AWS_ENDPOINT_URL_SESV2` points
+/// at: every request under `/v2/email` fails at once with a JSON
+/// `InternalError` that names SES v2 as not implemented. A Rustack that
+/// starts to serve SESv2, or that stops answering, fails this test, and
+/// the README's SES paragraph then changes with it.
+#[test]
+fn an_sesv2_request_to_an_ses_service_fails_at_once_as_not_implemented() {
+    let Some(rustack) = rustack_directory("an_sesv2_request_to_an_ses_service_fails") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-services-sesv2",
+        "[service.outbound]\nkind = \"ses\"\n",
+        Some(&rustack),
+    );
+    setup.up();
+    let aws = setup.aws();
+
+    let (status, body) = curl(&[
+        "--max-time",
+        "30",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        "Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/ses/aws4_request, SignedHeaders=host, Signature=0",
+        "-d",
+        r#"{"FromEmailAddress":"sender@example.test","Destination":{"ToAddresses":["person@example.test"]},"Content":{"Simple":{"Subject":{"Data":"mxv-test-subject"},"Body":{"Text":{"Data":"Hello"}}}}}"#,
+        &format!("{aws}/v2/email/outbound-emails"),
+    ]);
+
+    assert_eq!(status, "500", "{body}");
+    let error: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(error["__type"], "InternalError", "{body}");
+    assert_eq!(
+        error["message"], "Operation SES v2 is not yet implemented",
+        "{body}"
+    );
+    let (status, body) = curl(&[&format!("{aws}/_aws/ses")]);
+    assert_eq!(status, "200", "{body}");
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(sent["messages"].as_array().unwrap().len(), 0, "{body}");
+}
+
+/// A program that holds the `mxv-aws` port, such as the LocalStack
+/// container of an older mxv, fails `up` with `mxv::port::taken` before
+/// Rustack starts, and `up` starts `mxv-aws` once the port is free.
+#[test]
+fn mxv_aws_whose_port_another_program_holds_fails_up_with_port_taken_and_starts_once_it_is_free() {
+    let Some(rustack) = rustack_directory("mxv_aws_whose_port_another_program_holds") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-taken", FILES, Some(&rustack));
+    setup.up();
+    let port = setup.port("mxv-aws");
+    setup.down();
+    let holder = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+
+    let (exit, document) = setup.json(&["up", "-w", &setup.name]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::port::taken", "{document}");
+    assert_eq!(document["fields"]["number"], port, "{document}");
+    drop(holder);
+    setup.up();
+    let (status, body) = curl(&[&format!("{}/mxv-test-files", setup.aws()), "-I"]);
+    assert_eq!(status, "200", "{body}");
+}
+
 /// Returns the files in `dir` of at least `bytes` bytes.
 fn files_of_at_least(dir: &Path, bytes: u64) -> Vec<PathBuf> {
     fs::read_dir(dir)
