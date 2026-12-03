@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use multiverse::{Approvals, Manifest};
 
-use super::{APPROVAL_WARNING, Checkable, approval_prompt, ask_and_approve};
+use crumbkit::Recovery;
+
+use super::{APPROVAL_WARNING, Checkable, approval_failure, approval_prompt, ask_and_approve};
 use crate::processes;
 
 fn words(text: &str) -> Vec<String> {
@@ -188,4 +190,38 @@ fn a_yes_with_no_other_yes_meanwhile_keeps_the_earlier_approval_and_adds_the_new
 
     assert!(covered(&approvals, &first, 0));
     assert!(covered(&approvals, &first, 1));
+}
+
+#[test]
+fn a_yes_that_meets_the_held_approvals_lock_says_to_run_mxv_preflight_again() {
+    let error = approval_failure(multiverse::Error::Busy {
+        path: PathBuf::from("/state/mxv/preflight-approved.lock"),
+    });
+    let failure = error.failure();
+
+    assert_eq!(failure.code().as_str(), "mxv::workspace::busy");
+    assert_eq!(
+        failure.to_string(),
+        "another `mxv preflight` holds the lock /state/mxv/preflight-approved.lock on the file of approved checks, so mxv recorded no approval"
+    );
+    let Recovery::Hint(hint) = failure.recovery() else {
+        panic!("{error:?} offers no hint");
+    };
+    assert_eq!(
+        hint,
+        "another `mxv preflight` answer, possibly in another workspace, is writing approvals; run `mxv preflight` again and answer the question again"
+    );
+    assert!(!hint.contains("mxv up"), "{hint}");
+}
+
+#[test]
+fn a_yes_that_cannot_write_the_approvals_keeps_the_library_failure_and_its_recovery() {
+    let error = approval_failure(multiverse::Error::Unwritable {
+        path: PathBuf::from("/state/mxv/preflight-approved"),
+        source: std::io::Error::other("disk full"),
+    });
+    let failure = error.failure();
+
+    assert_eq!(failure.code().as_str(), "mxv::file::unwritable");
+    assert!(!failure.to_string().contains("mxv preflight"), "{error:?}");
 }

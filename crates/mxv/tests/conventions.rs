@@ -692,7 +692,7 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     ),
     Unprovoked::new(
         WORKSPACE_BUSY,
-        "Only a second mxv command that runs while the first holds the workspace's lock provokes it; tests/processes.rs provokes it.",
+        "Only a second mxv command that runs while the first holds the workspace's lock, or a yes at `mxv preflight` while another yes holds the lock of the approvals file, provokes it; tests/processes.rs provokes the first, and src/preflight/tests.rs checks the recovery of the second.",
     ),
     Unprovoked::new(
         GRANTS_BUSY,

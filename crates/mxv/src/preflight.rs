@@ -7,15 +7,16 @@
 //! it, because the library discards the check's output.
 
 use std::fmt;
+use std::path::PathBuf;
 
-use crumbkit::{Document, Prose};
+use crumbkit::{Code, Document, Failure, Field, Prose, Recovery};
 use multiverse::{Approvals, CHECK_TIMEOUT, Outcome, Preflight, Secret, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::cli::PreflightArgs;
 use crate::environment::Environment;
-use crate::failures::MxvFailure;
+use crate::failures::{MxvFailure, WORKSPACE_BUSY, shown};
 use crate::processes;
 use crate::run_failures::RunFailure;
 
@@ -164,7 +165,7 @@ fn check(environment: &Environment, workspace: &Workspace, secrets: &[Checkable]
 }
 
 /// A secret with its name and the directory its check runs in.
-type Checkable = (String, Secret, std::path::PathBuf);
+type Checkable = (String, Secret, PathBuf);
 
 /// Returns the approvals that mxv's state directory holds for the
 /// repositories of `workspace`. Without a state directory nothing is
@@ -208,7 +209,7 @@ fn ask_and_approve(
     approvals: &Approvals,
     secrets: &[Checkable],
     ask: impl FnOnce(&str) -> bool,
-) -> Result<(), MxvFailure> {
+) -> Result<(), crumbkit::Error> {
     let new: Vec<&Checkable> = secrets
         .iter()
         .filter(|(name, secret, _)| !approvals.covers(name, secret))
@@ -236,10 +237,57 @@ fn ask_and_approve(
             .iter()
             .map(|(name, secret, _)| (name.as_str(), secret))
             .collect();
-        approvals.approve(&listed)?;
+        approvals.approve(&listed).map_err(approval_failure)?;
     }
     Ok(())
 }
+
+/// Returns the failure of a yes whose approvals `approve` could not write.
+fn approval_failure(error: multiverse::Error) -> crumbkit::Error {
+    if let multiverse::Error::Busy { path } = &error {
+        return crumbkit::Error::from(ApprovalsBusy { path: path.clone() });
+    }
+    crumbkit::Error::from(MxvFailure::from(error))
+}
+
+/// A yes that found the lock of the approvals file held for all of the
+/// lock wait, so it recorded nothing. The lock is one for the whole
+/// machine, so its holder is another `mxv preflight` answer, perhaps in
+/// another workspace, and the recovery names that command and not the
+/// workspace lock's.
+#[derive(Debug)]
+struct ApprovalsBusy {
+    /// The approvals file's lock file.
+    path: PathBuf,
+}
+
+impl Failure for ApprovalsBusy {
+    fn code(&self) -> Code<'_> {
+        WORKSPACE_BUSY
+    }
+
+    fn recovery(&self) -> Recovery {
+        Recovery::hint(
+            "another `mxv preflight` answer, possibly in another workspace, is writing approvals; run `mxv preflight` again and answer the question again",
+        )
+    }
+
+    fn fields(&self) -> Vec<Field<'_>> {
+        vec![Field::new("path", shown(&self.path))]
+    }
+}
+
+impl fmt::Display for ApprovalsBusy {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "another `mxv preflight` holds the lock {} on the file of approved checks, so mxv recorded no approval",
+            shown(&self.path)
+        )
+    }
+}
+
+impl std::error::Error for ApprovalsBusy {}
 
 /// Returns the question that asks a person to approve each check command
 /// of `commands`, given by its secret's name, its words and its `sign_in`.
