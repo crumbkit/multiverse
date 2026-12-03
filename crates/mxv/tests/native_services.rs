@@ -1170,6 +1170,38 @@ fn a_session_that_logs_in_after_the_first_try_and_takes_a_database_row_is_ended_
     assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
 }
 
+#[test]
+fn a_change_of_a_database_row_committed_while_the_locking_step_waits_for_it_cannot_stop_the_revocation_and_an_idle_session_keeps_running()
+ {
+    let Some(postgres) = postgres_directory("a_change_of_a_database_row_committed_while") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-commit";
+    setup.workspace(
+        name,
+        &format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", &["db", "audit"]),
+            saving_process("worker", &["db"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    add_holder(&setup, &postgres, name);
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    let mut idle = Session::open(&postgres, &port, "worker", "db", &worker);
+    // The holder commits its change of `db`'s row while the step waits for
+    // it, which PostgreSQL reports to the step as a row changed under it.
+    let (exit, document) = up_while_a_superuser_holds_db(&setup, &postgres, name, "COMMIT", |_| {});
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    // `worker`'s idle session holds no lock and runs on.
+    assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
+}
+
 /// Stops the workspace `name`, runs `statements` in its cluster's
 /// `postgres` database through the single-user `postgres` of `postgres`,
 /// as the superuser, and returns what it wrote.

@@ -324,9 +324,11 @@ fn the_sql_ends_the_sessions_and_makes_the_first_change_of_each_row_before_the_o
     assert!(commits[0] < begins[1] && begins[1] < second, "{sql}");
     assert!(second < passed_on[1] && passed_on[1] < commits[1], "{sql}");
     // Each locked step ends the sessions, catches only a lock wait that
-    // ran out, and gives up after a bounded number of tries.
+    // ran out and a row that another session changed and committed while
+    // the step waited for it, and gives up after a bounded number of
+    // tries. Any other internal error stops the run.
     assert_eq!(
-        sql.matches("EXCEPTION WHEN lock_not_available THEN IF tries >= 20 THEN RAISE; END IF;")
+        sql.matches("EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= 20 OR (SQLSTATE = 'XX000' AND SQLERRM NOT IN ('tuple concurrently updated', 'tuple concurrently deleted')) THEN RAISE; END IF;")
             .count(),
         2,
         "{sql}"
