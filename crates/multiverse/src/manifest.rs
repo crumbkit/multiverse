@@ -2580,10 +2580,70 @@ fn check_secret(
             ),
         ));
     }
+    // mxv quotes an approved sign_in in backticks. A format character, such
+    // as U+202E (right-to-left override) or U+200B (zero-width space), would
+    // print hidden or reordered text there, although the approval prompt
+    // showed it escaped, and a backtick would end the quotation early, so a
+    // sign_in holds neither.
+    if let Some(found) = raw
+        .sign_in
+        .get_ref()
+        .chars()
+        .find(|found| *found == '`' || is_format_character(*found))
+    {
+        let what = if found == '`' {
+            "a backtick, which ends the quotation that mxv prints a sign_in in"
+        } else {
+            "a Unicode format character, which can hide or reorder the text that mxv prints"
+        };
+        return Err(errors.invalid(
+            &raw.sign_in.span(),
+            format!(
+                "the sign_in of the secret {secret_q} holds U+{code:04X}, {what}",
+                secret_q = quoted(secret),
+                code = u32::from(found)
+            ),
+        ));
+    }
     Ok(Secret {
         check,
         sign_in: raw.sign_in.get_ref().clone(),
     })
+}
+
+/// Reports whether `found` is a Unicode format character, general category
+/// Cf, such as a bidirectional control or a zero-width character.
+///
+/// The standard library has no category lookup and the crate takes no
+/// Unicode-tables dependency for one check, so this lists the Cf ranges of
+/// Unicode 16.0 by hand. It misses a Cf character that a later Unicode
+/// version adds; a crate such as `unicode-general-category` replaces the
+/// list once mxv checks categories in more than this one place.
+fn is_format_character(found: char) -> bool {
+    matches!(
+        u32::from(found),
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
 }
 
 /// The directory that a manifest's paths are relative to, for the checks
