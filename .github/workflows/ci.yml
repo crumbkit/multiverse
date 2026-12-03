@@ -198,9 +198,11 @@ jobs:
   # tests run only on macOS: the sandbox's own files, exec's sandbox and its
   # tests, the keepers' sandbox in engine/run and the keeper's launcher
   # command and its tests in engine/keeper, Cargo.toml and Cargo.lock,
-  # which pin nono, the library that writes the Seatbelt profile, or
+  # which pin nono, the library that writes the Seatbelt profile,
   # crates/phase/Cargo.toml, which turns on nono's features and phase's
-  # sandbox feature.
+  # sandbox feature, or crates/multiverse/Cargo.toml, the one other crate
+  # that depends on phase, whose default features turn the sandbox on for
+  # the mxv binary.
   sandbox-changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -213,7 +215,7 @@ jobs:
       - id: files
         run: |
           if gh pr diff "$PR" --repo "$REPO" --name-only \
-            | grep -qE '^(crates/phase/src/sandbox|crates/phase/src/engine/exec|crates/phase/src/engine/run|crates/phase/src/engine/keeper|crates/phase/Cargo\.toml$|Cargo\.toml$|Cargo\.lock$)'; then
+            | grep -qE '^(crates/phase/src/sandbox|crates/phase/src/engine/exec|crates/phase/src/engine/run|crates/phase/src/engine/keeper|crates/phase/Cargo\.toml$|crates/multiverse/Cargo\.toml$|Cargo\.toml$|Cargo\.lock$)'; then
             echo sandbox=true >> "$GITHUB_OUTPUT"
           else
             echo sandbox=false >> "$GITHUB_OUTPUT"
@@ -229,8 +231,8 @@ jobs:
   # crates/phase/src/sandbox/, crates/phase/src/engine/exec.rs,
   # crates/phase/src/engine/exec/, crates/phase/src/engine/run.rs,
   # crates/phase/src/engine/run/, crates/phase/src/engine/keeper.rs,
-  # crates/phase/src/engine/keeper/, crates/phase/Cargo.toml, Cargo.toml or
-  # Cargo.lock. Other pull requests do not wait for it, because macOS
+  # crates/phase/src/engine/keeper/, crates/phase/Cargo.toml,
+  # crates/multiverse/Cargo.toml, Cargo.toml or Cargo.lock. Other pull requests do not wait for it, because macOS
   # runners queue longer than Linux ones. The container tests skip on this
   # runner, which has no docker daemon.
   macos:
