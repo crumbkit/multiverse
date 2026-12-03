@@ -1437,11 +1437,11 @@ mod rules {
                 .unwrap_or_else(|| panic!("no {wanted} in {rules:?}"))
         };
         let deny = position(format!(
-            "(deny file-read-data file-write* process-exec* (subpath \"{}\"))",
+            "(deny file-read-data file-write* process-exec* file-map-executable (subpath \"{}\"))",
             fixture.workspace_dir().display()
         ));
         let allow = position(format!(
-            "(allow file-read-data process-exec* (subpath \"{}\"))",
+            "(allow file-read-data process-exec* file-map-executable (subpath \"{}\"))",
             fixture.checkout().display()
         ));
         let git = position(format!(
@@ -1503,7 +1503,8 @@ mod rules {
     }
 
     #[test]
-    fn every_deny_of_phases_profile_also_denies_exec_and_every_allow_again_also_allows_it() {
+    fn every_deny_of_phases_profile_also_denies_exec_and_executable_mapping_and_every_allow_again_also_allows_them()
+     {
         let fixture = Fixture::new();
         let spec = spec_with_nested_denies(&fixture);
 
@@ -1521,9 +1522,10 @@ mod rules {
         assert!(allows.len() >= 2, "{rules:?}");
         for rule in denies.iter().chain(&allows) {
             assert!(rule.contains(" process-exec* "), "{rule}");
+            assert!(rule.contains(" file-map-executable "), "{rule}");
         }
         assert!(rules.contains(&format!(
-            "(allow file-read-data process-exec* (subpath \"{}\"))",
+            "(allow file-read-data process-exec* file-map-executable (subpath \"{}\"))",
             fixture.checkout().display()
         )));
     }

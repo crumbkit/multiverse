@@ -51,10 +51,11 @@ pub(crate) const TERMINAL_DEVICES: &str = "^/dev/(ttys[0-9]+|pty[a-z][0-9a-f]+|t
 /// the paths it may only read, allow again the grants that lie inside a
 /// denied path, and allow the metadata of [`ROOT_LINKS`] and of the spec's
 /// `metadata` paths. From nono 0.82 the macOS profile lets a process exec
-/// a program only inside a path it may read, so each deny of a path's
-/// contents also denies `process-exec*`, and each allow again also allows
-/// it. Without that, a program inside a denied directory that a read grant
-/// covers, such as `/usr/local/etc`, would stay executable. A denied path
+/// a program only inside a path it may read, and map a file executable
+/// only there, so each deny of a path's contents also denies
+/// `process-exec*` and `file-map-executable`, and each allow again also
+/// allows them. Without that, a program inside a denied directory that a
+/// read grant covers, such as `/usr/local/etc`, would stay executable. A denied path
 /// that lies inside a grant that the rules allow again, such as the
 /// `private` directory of an OpenSSL directory inside `/usr/local/etc`, is
 /// denied after that allow, because Seatbelt applies the last rule that
@@ -66,7 +67,7 @@ pub(crate) fn rules(spec: &SandboxSpec) -> Vec<String> {
     let quoted = |path: &Path| format!("(subpath \"{}\")", canonical(path).display());
     let deny_rule = |path: &Path| {
         format!(
-            "(deny file-read-data file-write* process-exec* {})",
+            "(deny file-read-data file-write* process-exec* file-map-executable {})",
             quoted(path)
         )
     };
@@ -93,13 +94,13 @@ pub(crate) fn rules(spec: &SandboxSpec) -> Vec<String> {
     }
     for path in spec.read.iter().filter(|path| inside_deny(path)) {
         rules.push(format!(
-            "(allow file-read-data process-exec* {})",
+            "(allow file-read-data process-exec* file-map-executable {})",
             quoted(path)
         ));
     }
     for path in spec.write.iter().filter(|path| inside_deny(path)) {
         rules.push(format!(
-            "(allow file-read-data file-write* process-exec* {})",
+            "(allow file-read-data file-write* process-exec* file-map-executable {})",
             quoted(path)
         ));
     }
