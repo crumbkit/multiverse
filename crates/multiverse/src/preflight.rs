@@ -232,24 +232,24 @@ impl Approvals {
 }
 
 /// Returns what makes `sign_in` unsafe to print, or `None` when nothing
-/// does. The approval prompt shows a `sign_in` through Rust's `Debug`,
-/// which escapes a character it does not print as itself, while mxv
-/// prints an approved `sign_in` raw inside backticks. So a `sign_in` may
-/// hold only characters that `Debug` prints as they are, and the prompt
-/// and every output then show the same text. The rule refuses each
-/// character other than `"`, `'` and `\` whose `char::escape_debug` is more
-/// than the character itself: control characters, such as an escape,
-/// which could rewrite what a terminal shows; Unicode format characters,
-/// such as U+202E (right-to-left override) or U+200B (zero-width space);
-/// line and paragraph separators and every space other than U+0020;
-/// combining marks and variation selectors; private-use and unassigned
-/// code points; and invisible letters such as U+3164. It also refuses a
-/// backtick, which would end the quotation early. The problem names the
-/// character by its code point and says what kind it is.
+/// does. mxv prints an approved `sign_in` raw inside backticks, for a
+/// person or an agent to run, so a `sign_in` may hold only printable ASCII
+/// (U+0020 to U+007E) other than the backtick. Every other character is
+/// refused: control characters, such as an escape, which could rewrite
+/// what a terminal shows; a backtick, which would end the quotation early;
+/// and every character outside ASCII, because such a character can be
+/// invisible, reorder its neighbours in a terminal that applies the
+/// Unicode bidirectional algorithm, or look like another character, such
+/// as a Cyrillic `а` or a fullwidth `／`. Letters outside ASCII, such as `é`,
+/// are refused too, since a sign-in command never needs one. The rule
+/// reads no Unicode table, so every Rust toolchain that builds mxv admits
+/// the same characters. The problem names the character by its code point
+/// and says what kind it is; the kind's wording reads Rust's Unicode
+/// tables, but whether a character is refused does not.
 pub(crate) fn sign_in_problem(sign_in: &str) -> Option<String> {
     let found = sign_in
         .chars()
-        .find(|found| *found == '`' || shown_escaped(*found))?;
+        .find(|found| *found == '`' || !matches!(found, ' '..='~'))?;
     let what = if found.is_control() {
         "a control character, which can rewrite what a terminal shows"
     } else if found == '`' {
@@ -257,16 +257,9 @@ pub(crate) fn sign_in_problem(sign_in: &str) -> Option<String> {
     } else if found.is_whitespace() {
         "a space or line break other than U+0020, which looks like a plain space or breaks the line that mxv prints"
     } else {
-        "a character that the approval prompt shows as an escape, such as a format, combining, private-use or unassigned character, which can hide or change the text that mxv prints"
+        "a character outside printable ASCII, which can hide, reorder or imitate the text that mxv prints"
     };
     Some(format!("U+{:04X}, {what}", u32::from(found)))
-}
-
-/// Reports whether the approval prompt's `Debug` shows `found` as an
-/// escape. `"`, `'` and `\` are escaped with a backslash but still shown, so
-/// they do not count.
-fn shown_escaped(found: char) -> bool {
-    !matches!(found, '"' | '\'' | '\\') && found.escape_debug().nth(1).is_some()
 }
 
 /// One secret with what its check showed.

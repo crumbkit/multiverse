@@ -16,15 +16,18 @@ workspace may need to act on.
   check whose approval covers the current check and `sign_in`, and keep
   today's words for any other check. The `mxv::secret::unavailable`
   failure gains a `sign_in` field in that case.
-- Breaking: the manifest check refuses a `sign_in` that holds a backtick
-  or any character that the approval prompt shows as an escape, and
-  names the character by its code point. That covers control and Unicode
-  format characters, such as U+202E or U+200B, line separators, spaces
-  other than U+0020, combining marks, variation selectors, private-use
-  and unassigned code points. mxv prints an approved `sign_in` raw in
-  backticks, so the rule keeps that text the same as what the prompt
-  showed the person who approved it. Letters outside ASCII, such as `é`,
-  stay allowed.
+- Breaking: a `sign_in` may hold only printable ASCII (U+0020 to U+007E)
+  other than the backtick. The manifest check refuses any other
+  character and names it by its code point: control characters, the
+  backtick, and every character outside ASCII, including letters such as
+  `é` or Cyrillic, right-to-left letters, look-alikes of ASCII
+  punctuation, blank-looking characters, and Unicode format characters
+  such as U+202E or U+200B. mxv prints an approved `sign_in` raw in
+  backticks, so the rule keeps that text free of characters that could
+  hide, reorder or imitate what a shell runs. The rule reads no Unicode
+  table, so every Rust toolchain that builds mxv admits the same
+  characters. A manifest whose `sign_in` holds a refused character no
+  longer loads for any mxv command until the line is fixed.
 - Breaking: an approval in `$XDG_STATE_HOME/mxv/preflight-approved` now
   holds the check's `sign_in` beside its words, so a change to either one
   in the manifest asks again. An approval written by an earlier mxv

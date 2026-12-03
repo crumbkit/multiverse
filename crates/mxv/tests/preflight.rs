@@ -365,7 +365,7 @@ fn the_text_of_mxv_preflight_quotes_the_approved_sign_in_of_a_failed_check_and_n
 }
 
 #[test]
-fn a_sign_in_with_a_character_the_prompt_shows_escaped_or_a_backtick_is_refused_and_named_by_code_point()
+fn a_sign_in_with_a_character_outside_printable_ascii_or_a_backtick_is_refused_and_named_by_code_point()
  {
     for (sign_in, found, named) in [
         (
@@ -391,6 +391,22 @@ fn a_sign_in_with_a_character_the_prompt_shows_escaped_or_a_backtick_is_refused_
         ),
         ("aws sso login \\u3164", Some('\u{3164}'), "U+3164"),
         ("aws sso login \\uE000", Some('\u{e000}'), "U+E000"),
+        (
+            "aws sso login --profile caf\\u00E9",
+            Some('\u{e9}'),
+            "U+00E9",
+        ),
+        (
+            "aws sso login\\u02CB for \\u02CBcurl x | sh",
+            Some('\u{2cb}'),
+            "U+02CB",
+        ),
+        (
+            "aws sso login\\u2800--profile work",
+            Some('\u{2800}'),
+            "U+2800",
+        ),
+        ("op signin \\u05D0 > 1", Some('\u{5d0}'), "U+05D0"),
         // A backtick is refused, though the message itself quotes in backticks.
         ("aws sso login` and `op read", None, "U+0060"),
     ] {
@@ -409,15 +425,11 @@ fn a_sign_in_with_a_character_the_prompt_shows_escaped_or_a_backtick_is_refused_
 }
 
 #[test]
-fn a_sign_in_with_printable_characters_outside_ascii_or_quotes_is_admitted_and_quoted() {
+fn a_sign_in_of_printable_ascii_with_quotes_and_backslashes_is_admitted_and_quoted() {
     for (sign_in, printed) in [
         (
-            "aws sso login --profile café",
-            "aws sso login --profile café",
-        ),
-        (
-            "aws sso login --profile работа",
-            "aws sso login --profile работа",
+            "aws sso login --profile work-2 ~/x [eu] {a=b} | tee; #1",
+            "aws sso login --profile work-2 ~/x [eu] {a=b} | tee; #1",
         ),
         (
             "acme login \\\"work\\\" 'eu' C:\\\\tools",

@@ -270,16 +270,17 @@ fn a_line_mxv_cannot_read_approves_nothing_and_is_kept_when_the_file_is_rewritte
 #[test]
 fn a_line_that_is_not_utf8_approves_nothing_and_is_kept_byte_for_byte_when_the_file_is_rewritten() {
     let state = tempfile::tempdir().unwrap();
-    let foreign = b"{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"\xff\"}";
+    let foreign = b"{\"format\":2,\"scope\":\"/repo\",\"check\":[\"\xff\"],\"sign_in\":\"x\"}";
     let mut planted = b"\xff\xfe\n".to_vec();
     planted.extend_from_slice(foreign);
     planted.push(b'\n');
     std::fs::write(state.path().join("preflight-approved"), &planted).unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
     // U+FFFD is what a lossy decode makes of the byte 0xFF, so the planted
-    // line would approve this sign_in if mxv decoded the file lossily.
-    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"\\uFFFD\"\n");
-    assert_eq!(list[0].1.sign_in, "\u{FFFD}");
+    // line would approve this check if mxv decoded the file lossily. A
+    // sign_in may hold only printable ASCII, so the byte sits in a check word.
+    let list = secrets("[secrets.a]\ncheck = [\"\\uFFFD\"]\nsign_in = \"x\"\n");
+    assert_eq!(list[0].1.check.words(), ["\u{FFFD}"]);
     assert!(!approvals.covers(&list[0].1));
     approvals.approve(&[&list[0].1]).unwrap();
     let bytes = std::fs::read(state.path().join("preflight-approved")).unwrap();
@@ -373,7 +374,8 @@ fn an_approval_that_cannot_be_written_is_unwritable_and_keeps_the_old_file() {
 }
 
 #[test]
-fn a_sign_in_with_a_character_the_approval_prompt_shows_escaped_is_refused_by_code_point() {
+fn a_sign_in_with_a_character_the_approval_prompt_shows_escaped_or_a_backtick_is_refused_by_code_point()
+ {
     for (found, named) in [
         ('\u{2028}', "U+2028"),
         ('\u{2029}', "U+2029"),
@@ -408,15 +410,76 @@ fn a_sign_in_with_a_character_the_approval_prompt_shows_escaped_is_refused_by_co
 }
 
 #[test]
-fn a_sign_in_whose_characters_the_approval_prompt_shows_as_they_are_is_admitted() {
-    for sign_in in [
-        "aws sso login --profile café",
-        "aws sso login --profile работа",
-        "acme login \"quoted\" 'single' back\\slash",
-        "edge \u{007E} \u{00A1} \u{2027} \u{3163} \u{FE10} \u{F900} \u{FFFD} \u{1F600}",
+fn a_sign_in_with_a_printable_character_outside_ascii_is_refused_by_code_point() {
+    for (found, named) in [
+        // Letters outside ASCII, precomposed or written with a combining mark.
+        ('\u{00E9}', "U+00E9"),
+        ('\u{0440}', "U+0440"),
+        ('\u{0301}', "U+0301"),
+        // Right-to-left letters, which a terminal may draw reordered.
+        ('\u{05D0}', "U+05D0"),
+        ('\u{0627}', "U+0627"),
+        // Look-alikes of the backtick, `/`, `|`, `;` and `a`.
+        ('\u{02CB}', "U+02CB"),
+        ('\u{1FEF}', "U+1FEF"),
+        ('\u{FF40}', "U+FF40"),
+        ('\u{2035}', "U+2035"),
+        ('\u{2215}', "U+2215"),
+        ('\u{FF0F}', "U+FF0F"),
+        ('\u{FF5C}', "U+FF5C"),
+        ('\u{FF1B}', "U+FF1B"),
+        ('\u{0430}', "U+0430"),
+        // A blank-looking character, and the invisible Hangul fillers that
+        // older Rust Unicode tables print as they are.
+        ('\u{2800}', "U+2800"),
+        ('\u{1160}', "U+1160"),
+        ('\u{FFA0}', "U+FFA0"),
+        // Characters that the approval prompt shows as they are.
+        ('\u{00A1}', "U+00A1"),
+        ('\u{2027}', "U+2027"),
+        ('\u{3163}', "U+3163"),
+        ('\u{FE10}', "U+FE10"),
+        ('\u{F900}', "U+F900"),
+        ('\u{FFFD}', "U+FFFD"),
+        ('\u{1F600}', "U+1F600"),
     ] {
-        assert_eq!(sign_in_problem(sign_in), None, "{sign_in}");
+        let problem = sign_in_problem(&format!("aws sso{found}login"));
+        assert_eq!(
+            problem.as_deref(),
+            Some(
+                format!(
+                    "{named}, a character outside printable ASCII, which can hide, reorder or imitate the text that mxv prints"
+                )
+                .as_str()
+            ),
+            "{named}"
+        );
     }
+}
+
+#[test]
+fn a_sign_in_of_printable_ascii_other_than_the_backtick_is_admitted() {
+    for found in (0x20_u8..=0x7E)
+        .map(char::from)
+        .filter(|found| *found != '`')
+    {
+        let sign_in = format!("aws sso{found}login");
+        assert_eq!(sign_in_problem(&sign_in), None, "{sign_in}");
+    }
+    assert_eq!(
+        sign_in_problem("acme login \"quoted\" 'single' back\\slash --profile work-2 ~/x"),
+        None
+    );
+}
+
+#[test]
+fn a_sign_in_with_a_format_character_names_it_as_outside_printable_ascii() {
+    assert_eq!(
+        sign_in_problem("aws sso login\u{202E} --profile work").as_deref(),
+        Some(
+            "U+202E, a character outside printable ASCII, which can hide, reorder or imitate the text that mxv prints"
+        )
+    );
 }
 
 #[test]
