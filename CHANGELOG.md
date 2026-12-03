@@ -81,7 +81,11 @@ workspace may need to act on.
   password in an `http`, `https` or `git` URL, a password in an SSH URL or
   git's scp-like form, a query, a fragment, an `@` in the path, a scheme
   other than `ssh`, `git`, `http`, `https` and `file`, and a value that
-  starts with `-`. `mxv new --repo https://user:token@...` worked before
+  starts with `-` or whose bracketed host does. A password is refused even
+  in a URL that names no path or has a bad port, an SSH user name with a
+  `%` is refused, and a `--repo` value with `://` that names no repository
+  fails as `mxv::origin::refused` instead of as a missing path.
+  `mxv new --repo https://user:token@...` worked before
   and now fails with the new code `mxv::origin::refused`; give the URL
   without the credential and let git's credential helper supply it. An
   SSH user name, such as `git@`, is still accepted. A need refuses such a
@@ -91,10 +95,12 @@ workspace may need to act on.
   fragment or a scheme that mxv does not fetch from fail with the new code
   `mxv::repository::origin_refused` before a mirror is prepared, and
   `mxv archive` of such a checkout fails the same way. `mxv needs` reports
-  such a checkout as `mxv::needs::no_origin`, as before.
+  such a checkout as `mxv::needs::no_origin`, as before, and its next step
+  now says to change the origin with `git remote set-url` in place of
+  adding one.
 - `mxv restore` of an archive that an older mxv wrote with such an origin
   for a clone fails with the new code `mxv::archive::origin_refused` and
-  makes nothing. The archive still reads and stays as it is.
+  makes nothing. Its next step names what to remove from the origin. The archive still reads and stays as it is.
 - The recovery of a refused bind no longer says that mxv left a password
   out of an origin, because no accepted need's `repo` holds one.
 - The multiverse library reads every origin URL as the new type

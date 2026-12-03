@@ -243,7 +243,9 @@ fn read(text: &str, credential: Credential) -> Result<RepoUrl, RepoUrlError> {
         if text.contains(['?', '#']) {
             return Err(RepoUrlError::Query);
         }
-        let (authority, path) = rest.split_once('/').ok_or(RepoUrlError::Malformed)?;
+        // A URL with no path still has its user information read, so a
+        // password is refused before the URL is found to name no path.
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
         let ssh = SSH_SCHEMES.contains(&lower.as_str());
         return remote(Some(scheme), authority, path, ssh, credential);
     }
@@ -260,7 +262,12 @@ fn read(text: &str, credential: Credential) -> Result<RepoUrl, RepoUrlError> {
     // git reads a text with a `:` before its first `/` as the scp-like
     // form, which needs a host before the `:`.
     if text.starts_with(':') {
-        return Err(RepoUrlError::Malformed);
+        let authority = text.split('/').next().unwrap_or(text);
+        return Err(if authority.contains('@') {
+            RepoUrlError::UserInfo
+        } else {
+            RepoUrlError::Malformed
+        });
     }
     Ok(RepoUrl::Local {
         scheme: None,
@@ -300,12 +307,22 @@ fn remote(
         Some((userinfo, hostport)) => (Some(userinfo), hostport),
         None => (None, authority),
     };
-    if hostport.starts_with('-') || userinfo.is_some_and(|info| info.starts_with('-')) {
+    // A bracketed host is checked inside its brackets, where git reads it.
+    if hostport.trim_start_matches('[').starts_with('-')
+        || userinfo.is_some_and(|info| info.starts_with('-'))
+    {
         return Err(RepoUrlError::Option);
     }
     if path.contains('@') {
         return Err(RepoUrlError::UserInfo);
     }
+    // User information is read before the host, port and path, so a URL
+    // that holds a password is refused as one even when it names no
+    // repository.
+    let ssh_user = match userinfo {
+        None => None,
+        Some(info) => ssh_user(info, ssh, credential)?,
+    };
     let (host, port) = if scheme.is_some() {
         host_and_port(hostport)?
     } else {
@@ -317,19 +334,6 @@ fn remote(
     if path.split('/').all(|part| part.is_empty() || part == ".") {
         return Err(RepoUrlError::Malformed);
     }
-    let ssh_user = match userinfo {
-        None => None,
-        Some(info) => {
-            let (user, password) = match info.split_once(':') {
-                Some((user, password)) => (user, Some(password)),
-                None => (info, None),
-            };
-            if credential == Credential::Refuse && (!ssh || password.is_some()) {
-                return Err(RepoUrlError::UserInfo);
-            }
-            (ssh && !user.is_empty()).then(|| user.to_owned())
-        }
-    };
     Ok(RepoUrl::Remote {
         scheme: scheme.map(str::to_owned),
         ssh_user,
@@ -337,6 +341,22 @@ fn remote(
         port: port.map(str::to_owned),
         path: path.to_owned(),
     })
+}
+
+/// Returns the user name that the user information `info` keeps: an SSH
+/// user name, or none. A password, any user name of an http, https or git
+/// URL, and a user name with a `%`, which git decodes and so can hide a
+/// `:` and a password, are refused or removed as `credential` says.
+fn ssh_user(info: &str, ssh: bool, credential: Credential) -> Result<Option<String>, RepoUrlError> {
+    let (user, password) = match info.split_once(':') {
+        Some((user, password)) => (user, Some(password)),
+        None => (info, None),
+    };
+    let encoded = user.contains('%');
+    if credential == Credential::Refuse && (!ssh || password.is_some() || encoded) {
+        return Err(RepoUrlError::UserInfo);
+    }
+    Ok((ssh && !user.is_empty() && !encoded).then(|| user.to_owned()))
 }
 
 /// Returns the host and the port of `hostport`, such as `github.com` and

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal};
 
-mod origin;
+pub(crate) mod origin;
 mod recovery;
 #[cfg(test)]
 mod tests;

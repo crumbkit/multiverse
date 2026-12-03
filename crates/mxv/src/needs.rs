@@ -21,15 +21,18 @@
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use crumbkit::{Batch, Children, Code, Document, Failure, Row};
+use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row};
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
-use multiverse::{Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, Unrunnable};
+use multiverse::{
+    Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::cli::NeedsArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::failures::origin::repository_origin_recovery;
 use crate::run_failures::RunFailure;
 
 #[cfg(test)]
@@ -79,6 +82,32 @@ pub(crate) enum NeedsFailure {
         /// The checkout's top directory.
         dir: String,
     },
+    /// The checkout's `origin` remote exists, but mxv refuses its URL, such
+    /// as one with a query, or it names no hosted repository, such as a
+    /// path on this machine.
+    #[failure(
+        code = NEEDS_NO_ORIGIN,
+        recovery = origin_not_hosted(dir, *refusal),
+        field(dir = dir)
+    )]
+    OriginNotHosted {
+        /// The checkout's top directory.
+        dir: String,
+        /// Why mxv refuses the URL, or `None` for a URL that mxv reads but
+        /// that names no hosted repository. It holds no part of the URL.
+        refusal: Option<RepoUrlError>,
+    },
+}
+
+/// Returns what to do about the `origin` of the checkout `dir`, which
+/// exists, so the step changes it with `git remote set-url`.
+fn origin_not_hosted(dir: &str, refusal: Option<RepoUrlError>) -> Recovery {
+    match refusal {
+        Some(refusal) => repository_origin_recovery(Path::new(dir), refusal),
+        None => Recovery::hint(format!(
+            "set the checkout's origin to a hosted URL, such as with `git -C {dir} remote set-url origin https://github.com/<owner>/<repository>`, and run the command again"
+        )),
+    }
 }
 
 impl fmt::Display for NeedsFailure {
@@ -88,7 +117,7 @@ impl fmt::Display for NeedsFailure {
                 formatter,
                 "{dir} is missing or is outside any git checkout, so mxv reads no needs from it"
             ),
-            Self::NoOrigin { dir } => write!(
+            Self::NoOrigin { dir } | Self::OriginNotHosted { dir, .. } => write!(
                 formatter,
                 "the checkout {dir} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot give its origin key"
             ),
@@ -274,20 +303,21 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
         Err(error) => return Err(MxvFailure::from(error).into()),
     };
     let root = repository.root;
-    let no_origin = || NeedsFailure::NoOrigin {
+    let not_hosted = |refusal| NeedsFailure::OriginNotHosted {
         dir: root.display().to_string(),
+        refusal,
     };
     // A repository whose origin mxv refuses, such as one with a query,
     // has no origin key either.
     let url = match Git.origin_url(&root) {
         Ok(url) => url,
-        Err(Error::OriginRefused { .. }) => return Err(no_origin().into()),
+        Err(Error::OriginRefused { refusal, .. }) => return Err(not_hosted(Some(refusal)).into()),
         Err(error) => return Err(MxvFailure::from(error).into()),
     };
     let origin = RepoOrigin::parse(&url.url().to_string())
         .ok()
         .and_then(|origin| origin.origin_key())
-        .ok_or_else(no_origin)?;
+        .ok_or_else(|| not_hosted(None))?;
     let mut row = NeedsRow {
         dir: shown.clone(),
         origin,

@@ -43,14 +43,16 @@ pub(super) const fn origin_recovery(refusal: RepoUrlError) -> &'static str {
 }
 
 /// Returns what to do about the origin of the repository at `repository`,
-/// which `refusal` refuses.
-pub(super) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlError) -> Recovery {
+/// which `refusal` refuses. The origin exists, so the step changes it.
+pub(crate) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlError) -> Recovery {
     Recovery::hint(format!(
         "set {} with `git -C {} remote set-url origin <url>`",
-        if refusal == RepoUrlError::Query {
-            "the origin without the query"
-        } else {
-            "an ssh, git, http or https origin, or a path on this machine,"
+        match refusal {
+            RepoUrlError::Query => "the origin without the query",
+            RepoUrlError::UserInfo => "the origin without the user name and password",
+            RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => {
+                "an ssh, git, http or https origin, or a path on this machine,"
+            }
         },
         shown(repository)
     ))

@@ -456,7 +456,7 @@ pub(crate) enum ArchiveFailure {
     /// from, which only an archive written by an older mxv can hold.
     #[failure(
         code = ARCHIVE_ORIGIN_REFUSED,
-        hint = "make the workspace again from the repository with `mxv new`, or edit the origin of {folder} in the archive's record to a URL without the query",
+        recovery = archived_origin_refused(folder, *refusal),
         field(name = name, folder = folder)
     )]
     OriginRefused {
@@ -587,6 +587,21 @@ pub(super) fn restore_refusal(
         | RestoreRefusal::HostCheckFailed { .. } => ArchiveFailure::RestoreNotFound { name },
         _ => ArchiveFailure::RestoreNotFound { name },
     }
+}
+
+/// Returns the recovery of a restore whose archive records, for the clone
+/// `folder`, an origin that `refusal` refuses, worded from the refusal.
+fn archived_origin_refused(folder: &str, refusal: RepoUrlError) -> Recovery {
+    let to = match refusal {
+        RepoUrlError::UserInfo => "a URL without the user name and password",
+        RepoUrlError::Query => "a URL without the query and fragment",
+        RepoUrlError::Scheme => "an ssh, git, http or https URL or a path on this machine",
+        RepoUrlError::Option => "a URL that does not start with `-`",
+        RepoUrlError::Malformed | _ => "a URL that names a host and a path",
+    };
+    Recovery::hint(format!(
+        "make the workspace again from the repository with `mxv new`, or change the origin that the archive's record holds for the clone {folder} to {to}"
+    ))
 }
 
 /// Returns the recovery of the name `name`, which an archive that got as

@@ -3345,8 +3345,36 @@ fn a_restore_of_an_archive_whose_origin_has_a_query_refuses_before_any_clone() {
         "{stderr}"
     );
     assert!(!stderr.contains("s3cret"), "{stderr}");
+    assert!(
+        stderr.contains("to a URL without the query and fragment"),
+        "{stderr}"
+    );
     assert!(!setup.workspace().exists());
     assert_eq!(fs::read_to_string(&path).unwrap(), older);
+    for (origin, says) in [
+        (
+            "https://someone:s3cret@example.invalid/acme/app",
+            "to a URL without the user name and password",
+        ),
+        (
+            "op://acme-vault/s3cret/field",
+            "to an ssh, git, http or https URL or a path on this machine",
+        ),
+    ] {
+        record["checkouts"][0]["origin"] = Value::from(origin);
+        write(&path, &serde_json::to_string_pretty(&record).unwrap());
+        let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
+        assert_eq!(exit, 1, "{document}");
+        assert_eq!(
+            document["code"], "mxv::archive::origin_refused",
+            "{document}"
+        );
+        let hint = recovery(&document);
+        assert!(hint.contains(says), "{origin}: {hint}");
+        assert!(!hint.contains("without the query"), "{origin}: {hint}");
+        assert!(!document.to_string().contains("s3cret"), "{document}");
+        assert!(!setup.workspace().exists());
+    }
     write(&path, &whole);
     let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");

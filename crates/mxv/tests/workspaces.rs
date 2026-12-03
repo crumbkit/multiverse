@@ -2176,10 +2176,34 @@ fn new_refuses_a_repo_url_that_can_carry_a_credential_before_any_mirror_and_prin
             "-s3cret:x",
             "error: the --repo value is a URL that starts with `-`",
         ),
+        (
+            "https://u:ab's3cret@example.invalid",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "https://u:ab s3cret@example.invalid:x/a",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "ssh://git:ab's3cret@example.invalid",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "ssh://git%3As3cret@example.invalid/acme/app",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "ssh://[-oProxyCommand=s3cret]/acme/app",
+            "error: the --repo value is a URL that starts with `-`",
+        ),
     ] {
         let argument = format!("--repo={url}");
         let (exit, document) = setup.json(&["new", "reading-list", &argument]);
         assert_eq!(exit, 1, "{url}: {document}");
+        let (exit, dry) = setup.json(&["new", "--dry-run", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{url}: {dry}");
+        assert_eq!(dry["code"], "mxv::origin::refused", "{dry}");
+        assert!(!dry.to_string().contains("s3cret"), "{dry}");
         assert_eq!(document["code"], "mxv::origin::refused", "{document}");
         assert!(!document.to_string().contains("s3cret"), "{document}");
         let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", &argument]);

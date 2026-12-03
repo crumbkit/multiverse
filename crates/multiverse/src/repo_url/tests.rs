@@ -242,3 +242,186 @@ fn no_url_prints_a_planted_password_from_its_user_information_query_or_fragment(
         }
     }
 }
+
+#[test]
+fn user_information_is_refused_before_a_url_is_found_to_name_no_host_or_path() {
+    for text in [
+        "https://u:ab'cd@example.invalid",
+        "https://u:ab cd@example.invalid:x/a",
+        "ssh://git:ab'cd@example.invalid",
+        "https://u:s3cret@[::1/a",
+        "https://token@example.invalid",
+        "git://u@example.invalid:port/a",
+        ":s3cret@example.invalid/a",
+    ] {
+        assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::UserInfo), "{text}");
+    }
+    // The twins: the same URLs without the user information still name no
+    // host and path of a repository.
+    for text in [
+        "https://example.invalid",
+        "https://example.invalid:x/a",
+        "ssh://example.invalid",
+        "https://[::1/a",
+        ":example.invalid/a",
+    ] {
+        assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::Malformed), "{text}");
+    }
+}
+
+#[test]
+fn a_percent_sign_in_an_ssh_user_name_is_refused_and_a_plain_user_name_is_kept() {
+    for text in [
+        "ssh://git%3As3cret@example.invalid/acme/app",
+        "git%3As3cret@example.invalid:acme/app",
+    ] {
+        assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::UserInfo), "{text}");
+        let remote = RepoUrl::from_remote(text).unwrap();
+        assert!(!remote.url().to_string().contains(PLANTED), "{text}");
+        assert_eq!(remote.for_git(), text);
+    }
+    assert_eq!(
+        parsed("ssh://git@example.invalid/acme/app").to_string(),
+        "ssh://git@example.invalid/acme/app"
+    );
+}
+
+#[test]
+fn a_bracketed_host_that_starts_with_a_dash_is_refused_and_a_bracketed_address_is_accepted() {
+    for text in [
+        "ssh://[-oProxyCommand=x]/a/b",
+        "ssh://git@[-oProxyCommand=x]:22/a/b",
+        "[-oProxyCommand=x]:a/b",
+    ] {
+        assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::Option), "{text}");
+        assert_eq!(
+            RepoUrl::from_remote(text).unwrap_err(),
+            RepoUrlError::Option,
+            "{text}"
+        );
+    }
+    assert_eq!(parsed("ssh://[::1]/a/b").to_string(), "ssh://[::1]/a/b");
+}
+
+/// A small deterministic generator, so the property test below reads the
+/// same texts on every run and needs no dependency.
+struct Texts(u64);
+
+impl Texts {
+    fn pick<'a>(&mut self, choices: &[&'a str]) -> &'a str {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        let index = usize::try_from(self.0 % choices.len() as u64).unwrap();
+        choices[index]
+    }
+}
+
+/// The parts that the generated texts join. The planted password appears
+/// only in parts that can hold a credential: user information, a query
+/// and a fragment.
+const GEN_SCHEMES: [&str; 9] = [
+    "https://",
+    "http://",
+    "git://",
+    "ssh://",
+    "git+ssh://",
+    "HTTPS://",
+    "file://",
+    "op://",
+    "",
+];
+const GEN_USERS: [&str; 9] = [
+    "",
+    "",
+    "git@",
+    "token@",
+    "u:s3cret@",
+    "u:ab's3cret@",
+    "u:ab s3cret@",
+    "git%3As3cret@",
+    ":s3cret@",
+];
+const GEN_HOSTS: [&str; 6] = [
+    "example.invalid",
+    "EXAMPLE.invalid",
+    "[::1]",
+    "[::1",
+    "-x",
+    "h",
+];
+const GEN_PORTS: [&str; 4] = ["", ":22", ":x", ":"];
+const GEN_PATHS: [&str; 7] = [
+    "/acme/app",
+    "/acme/app.git/",
+    "",
+    "/",
+    ":acme/app",
+    "/a b/c",
+    "/./",
+];
+const GEN_TAILS: [&str; 4] = ["", "", "?s3cret", "#s3cret"];
+const GEN_LOCALS: [&str; 6] = [
+    "/srv/repos/app",
+    "../origin.git",
+    "./app",
+    "relative/dir",
+    "/srv/repo with space",
+    "app",
+];
+
+#[test]
+fn every_generated_url_is_refused_or_prints_no_planted_password_and_reads_back_the_same() {
+    let mut texts = Texts(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..20_000 {
+        let text = [
+            texts.pick(&GEN_SCHEMES),
+            texts.pick(&GEN_USERS),
+            texts.pick(&GEN_HOSTS),
+            texts.pick(&GEN_PORTS),
+            texts.pick(&GEN_PATHS),
+            texts.pick(&GEN_TAILS),
+        ]
+        .concat();
+        // A text with no scheme and no `:` is a path on this machine, which
+        // git reads as a path and mxv prints as given.
+        let path = !text.contains(':');
+        let planted_in_user_info = !path && text.contains("s3cret@");
+        let parsed = RepoUrl::parse(&text);
+        if planted_in_user_info {
+            assert!(
+                matches!(
+                    parsed,
+                    Err(RepoUrlError::UserInfo
+                        | RepoUrlError::Query
+                        | RepoUrlError::Scheme
+                        | RepoUrlError::Option)
+                ),
+                "{text}: {parsed:?}"
+            );
+        }
+        for read in [
+            parsed.clone(),
+            RepoUrl::from_remote(&text).map(|remote| remote.url().clone()),
+        ] {
+            let Ok(url) = read else { continue };
+            if path {
+                assert!(matches!(url, RepoUrl::Local { scheme: None, .. }), "{text}");
+                continue;
+            }
+            assert!(!url.to_string().contains(PLANTED), "{text} -> {url}");
+            assert!(!format!("{url:?}").contains(PLANTED), "{text} -> {url:?}");
+        }
+        if let Ok(url) = parsed {
+            assert_eq!(RepoUrl::parse(&url.to_string()), Ok(url), "{text}");
+        }
+    }
+    for local in GEN_LOCALS {
+        let url = parsed(local);
+        assert!(
+            matches!(url, RepoUrl::Local { scheme: None, .. }),
+            "{local}"
+        );
+        assert_eq!(url.to_string(), local);
+    }
+}

@@ -1374,9 +1374,7 @@ impl<B: Backend> Workspaces<B> {
             RepoSource::Path(path) => match self.backend.repository(path) {
                 Ok(repository) => Ok(Found::Repository(repository)),
                 Err(Error::RepositoryNotFound { path }) => Err(Error::RepositoryNotFound {
-                    path: path.to_str().map_or(path.clone(), |text| {
-                        PathBuf::from(crate::mirror::redacted(text))
-                    }),
+                    path: PathBuf::from(crate::mirror::redacted(&path.to_string_lossy())),
                 }),
                 Err(error) => Err(error),
             },
