@@ -19,8 +19,9 @@
 //! its CONNECT. It never drops a role or a database. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
-//! `mxv-postgres`, and sets psql's errors to terse, which print no
-//! statement text in the log of `mxv-provision`.
+//! `mxv-postgres`, sets psql's errors to terse, which print no statement
+//! text in the log of `mxv-provision`, and resolves names only in
+//! `pg_catalog`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -58,6 +59,12 @@ const LOST: &str = "public.mxv_lost_roles";
 /// fails in the server, so the run fails and rolls back.
 const LIMITS: &str =
     "SET statement_timeout = '30s';\nSET lock_timeout = '5s';\nSET temp_file_limit = '64MB';\n";
+
+/// The search path of the provisioning's session: PostgreSQL's own schema,
+/// so no function, operator or type that a role created in `public` takes
+/// the place of a built-in one, which PostgreSQL would otherwise pick when
+/// its argument types fit better.
+const SEARCH_PATH: &str = "SET search_path = pg_catalog, pg_temp;\n";
 
 /// The databases and login roles of a workspace's postgres services, and
 /// how `mxv-provision` reaches the cluster.
@@ -122,6 +129,7 @@ impl PostgresSpec {
         let mut sql = String::from("SET log_min_error_statement = panic;\n");
         sql.push_str("\\set VERBOSITY terse\n");
         sql.push_str("SET client_min_messages = warning;\n");
+        sql.push_str(SEARCH_PATH);
         sql.push_str(LIMITS);
         self.revoke_stale(&mut sql);
         let create = |sql: &mut String, statement: String, exists: String| {
@@ -189,11 +197,13 @@ impl PostgresSpec {
     /// Appends the SQL that takes away every access that [`Self::logins`]
     /// does not pair, before anything is created or granted.
     ///
-    /// In one transaction, so that a failure revokes nothing, it records in
-    /// [`LOST`] each login role that loses something in this run: a
-    /// membership of a group role that the pairs do not name, its login,
-    /// or CONNECT or TEMPORARY that it holds directly on a database it is
-    /// not paired with. It ends the sessions that [`Self::terminate`]
+    /// It first refuses a [`LOST`] that a role other than the superuser
+    /// owns, which could run code as the superuser when the run writes to
+    /// it. In one transaction, so that a failure revokes nothing, it
+    /// records in [`LOST`] each login role that loses something in this
+    /// run: a membership of a group role that the pairs do not name, its
+    /// login, or CONNECT or TEMPORARY that it holds directly on a database
+    /// it is not paired with. It ends the sessions that [`Self::terminate`]
     /// names, so none holds a lock that the revocations wait for, and
     /// revokes each of these and the grants that [`Self::revoke_grants`]
     /// names. After the commit it ends those sessions again, revokes the
@@ -219,7 +229,7 @@ impl PostgresSpec {
         let (groups, databases) = (pairs(group), pairs(str::to_owned));
         let _ = writeln!(
             sql,
-            "CREATE TABLE IF NOT EXISTS {LOST} (rolname name NOT NULL);\nBEGIN;"
+            "CREATE TABLE IF NOT EXISTS {LOST} (rolname name NOT NULL);\nDO $mxv$ BEGIN IF EXISTS (SELECT FROM pg_class WHERE oid = '{LOST}'::regclass AND (relkind <> 'r' OR relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user))) THEN RAISE EXCEPTION 'the table {LOST} of the postgres database belongs to the role %, and not to the superuser, so provisioning does not write to it; drop it as the superuser and run up again', (SELECT relowner::regrole FROM pg_class WHERE oid = '{LOST}'::regclass); END IF; END $mxv$;\nBEGIN;"
         );
         let memberships = format!(
             "FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, {}) = {} AND (m.rolname, g.rolname) NOT IN {groups}",

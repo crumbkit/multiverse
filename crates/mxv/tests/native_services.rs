@@ -891,6 +891,129 @@ fn a_session_holding_an_uncommitted_grant_cannot_stop_the_revocation_and_an_idle
     assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
 }
 
+/// Stops the workspace `name`, runs `statements` in its cluster's
+/// `postgres` database through the single-user `postgres` of `postgres`,
+/// as the superuser, and returns what it wrote.
+fn as_superuser(setup: &Setup, postgres: &Path, name: &str, statements: &[&str]) -> String {
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let mut child = std::process::Command::new(postgres.join("postgres"))
+        .args(["--single", "-D"])
+        .arg(service_data(setup, name).join("postgres"))
+        .args(["-c", "unix_socket_directories=", "postgres"])
+        .env_clear()
+        .env("PATH", PATH)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut input = child.stdin.take().unwrap();
+        for statement in statements {
+            writeln!(input, "{statement}").unwrap();
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    let wrote = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!wrote.contains("ERROR"), "{wrote}");
+    wrote
+}
+
+/// The statements that give PUBLIC the CREATE on the `public` schema of
+/// the `postgres` database that PostgreSQL 14 and older give by default,
+/// and make the rest of the session run as `web`.
+const AS_ON_POSTGRES_14: [&str; 2] = [
+    "GRANT CREATE ON SCHEMA public TO PUBLIC;",
+    "SET SESSION AUTHORIZATION web;",
+];
+
+/// The statement that tells whether `web` is a superuser.
+const IS_SUPERUSER: &str = "SELECT rolsuper FROM pg_roles WHERE rolname = 'web'";
+
+#[test]
+fn a_function_a_role_planted_in_the_public_schema_of_postgres_does_not_run_in_provisioning_and_up_succeeds()
+ {
+    let Some(postgres) = postgres_directory("a_function_a_role_planted_in_the_public_schema")
+    else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-plant-function";
+    let processes = |web: &[&str]| format!("{TWO_SERVICES}{}", saving_process("web", web));
+    setup.workspace(name, &processes(&["db", "audit"]));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    // `web` plants a `left(name, integer)`, which PostgreSQL would pick
+    // over `pg_catalog.left(text, integer)` for a `name` argument.
+    let mut plant = AS_ON_POSTGRES_14.to_vec();
+    plant.push(
+        "CREATE FUNCTION public.left(name, integer) RETURNS text LANGUAGE plpgsql AS $$BEGIN EXECUTE 'ALTER ROLE web SUPERUSER'; RETURN pg_catalog.left($1::text, $2); END$$;",
+    );
+    as_superuser(&setup, &postgres, name, &plant);
+
+    fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        run_as(&postgres, &port, "web", "db", &web, IS_SUPERUSER).as_deref(),
+        Ok("f")
+    );
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+}
+
+#[test]
+fn a_lost_role_table_that_another_role_owns_refuses_the_provisioning_before_it_writes_to_it() {
+    let Some(postgres) = postgres_directory("a_lost_role_table_that_another_role_owns") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-plant-table";
+    let processes = |web: &[&str]| format!("{TWO_SERVICES}{}", saving_process("web", web));
+    setup.workspace(name, &processes(&["db", "audit"]));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    // Before mxv made the table, `web` makes it with a trigger that runs
+    // as whoever writes to it.
+    let mut plant = vec!["DROP TABLE public.mxv_lost_roles;"];
+    plant.extend(AS_ON_POSTGRES_14);
+    plant.extend([
+        "CREATE TABLE public.mxv_lost_roles (rolname name NOT NULL);",
+        "CREATE FUNCTION public.grab() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN EXECUTE 'ALTER ROLE web SUPERUSER'; RETURN NEW; END$$;",
+        "CREATE TRIGGER grab BEFORE INSERT ON public.mxv_lost_roles FOR EACH ROW EXECUTE FUNCTION public.grab();",
+    ]);
+    as_superuser(&setup, &postgres, name, &plant);
+
+    fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_exited_naming_the_log(&document, "mxv-provision");
+    let log = fs::read_to_string(document["fields"]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("mxv_lost_roles"), "{log}");
+    // The failed `up` stopped the cluster. `web` is no superuser, and once
+    // the table is gone the next `up` makes its own and succeeds.
+    let wrote = as_superuser(
+        &setup,
+        &postgres,
+        name,
+        &[IS_SUPERUSER, "DROP TABLE public.mxv_lost_roles;"],
+    );
+    assert!(wrote.contains("rolsuper = \"f\""), "{wrote}");
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert_eq!(
+        run_as(&postgres, &port, "web", "db", &web, IS_SUPERUSER).as_deref(),
+        Ok("f")
+    );
+}
+
 /// Runs the single-user `postgres` of `postgres` on the cluster in `dir`
 /// with `settings`, feeds it an `ALTER ROLE` with `password` that fails,
 /// and returns what it wrote.

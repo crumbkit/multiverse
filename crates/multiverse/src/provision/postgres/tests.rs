@@ -300,6 +300,32 @@ fn the_sql_ends_the_sessions_before_the_first_revocation_after_the_commit_and_af
     assert!(last_revoke < at[2] && at[2] < first_create(&sql), "{sql}");
 }
 
+#[test]
+fn the_sql_resolves_names_in_postgresql_s_own_schema_before_it_runs_any_query() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let path = sql
+        .find("SET search_path = pg_catalog, pg_temp;\n")
+        .unwrap_or_else(|| panic!("no search_path in\n{sql}"));
+    assert!(path < sql.find("CREATE TABLE").unwrap(), "{sql}");
+    assert!(path < sql.find("SELECT").unwrap(), "{sql}");
+}
+
+#[test]
+fn the_sql_refuses_a_lost_role_table_that_another_role_owns_before_it_writes_to_it() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let check = sql
+        .find("DO $mxv$ BEGIN IF EXISTS (SELECT FROM pg_class WHERE oid = 'public.mxv_lost_roles'::regclass AND (relkind <> 'r' OR relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user))) THEN RAISE EXCEPTION")
+        .unwrap_or_else(|| panic!("no owner check in\n{sql}"));
+    assert!(
+        sql.find("CREATE TABLE IF NOT EXISTS").unwrap() < check,
+        "{sql}"
+    );
+    assert!(check < sql.find("INSERT INTO").unwrap(), "{sql}");
+    assert!(check < sql.find("BEGIN;").unwrap(), "{sql}");
+}
+
 /// Writes a fake `psql` in `dir` that saves its arguments, some of its
 /// environment and its input, and exits with `exit`.
 fn psql(dir: &Path, exit: u8) -> std::path::PathBuf {
