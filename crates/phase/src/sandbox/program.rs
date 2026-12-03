@@ -169,6 +169,26 @@ fn followed_links(path: &Path) -> Vec<PathBuf> {
     links
 }
 
+/// Returns `program` and each path that its chain of symbolic links passes
+/// through, ending at the file it resolves to. A chain longer than 40
+/// links stops there, as the kernel's does.
+pub(super) fn link_chain(program: &Path) -> Vec<PathBuf> {
+    let mut chain = vec![program.to_path_buf()];
+    let mut current = program.to_path_buf();
+    for _ in 0..40 {
+        let Ok(target) = std::fs::read_link(&current) else {
+            break;
+        };
+        current = match current.parent() {
+            Some(parent) if target.is_relative() => parent.join(target),
+            _ => target,
+        };
+        chain.push(current.clone());
+    }
+    chain.push(canonical(program));
+    chain
+}
+
 /// Returns the protected path of `spec` that `path` lies inside, outside
 /// that path's exceptions. A link or a file covers no protected path, so
 /// unlike [`check`] this does not ask whether `path` covers one.

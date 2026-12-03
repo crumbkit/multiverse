@@ -1048,7 +1048,7 @@ pub(crate) fn spec(
     read.insert(checkout.clone());
     let program = program::keeper_program(&mut read, &process.run);
     let mut read_only: BTreeSet<PathBuf> = BTreeSet::new();
-    for program in link_chain(&context.launcher.program) {
+    for program in program::link_chain(&context.launcher.program) {
         if let Some(parent) = program.parent() {
             read_only.insert(canonical(parent));
         }
@@ -1271,26 +1271,6 @@ fn shared_ancestor(path: &Path) -> Option<PathBuf> {
         .filter_map(|dir| Some((dir, std::fs::symlink_metadata(dir).ok()?)))
         .find(|(_, metadata)| metadata.is_dir() && metadata.permissions().mode() & 0o1022 != 0)
         .map(|(dir, _)| dir.to_path_buf())
-}
-
-/// Returns `program` and each path that its chain of symbolic links passes
-/// through, ending at the file it resolves to. A chain longer than 40
-/// links stops there, as the kernel's does.
-fn link_chain(program: &Path) -> Vec<PathBuf> {
-    let mut chain = vec![program.to_path_buf()];
-    let mut current = program.to_path_buf();
-    for _ in 0..40 {
-        let Ok(target) = std::fs::read_link(&current) else {
-            break;
-        };
-        current = match current.parent() {
-            Some(parent) if target.is_relative() => parent.join(target),
-            _ => target,
-        };
-        chain.push(current.clone());
-    }
-    chain.push(canonical(program));
-    chain
 }
 
 /// Returns the system directories that every sandboxed process may read.
