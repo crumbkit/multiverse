@@ -13,10 +13,10 @@
 //! option, and PUBLIC's access to every database, sets NOLOGIN on each
 //! process's role that needs no postgres service any more, and ends every
 //! session of a role that lost any of these, of a role in a database that
-//! the needs do not pair it with, and that holds an uncommitted write to
-//! the role or database catalogs, as `PostgresSpec::revoke_stale` orders
-//! it. A database it creates refuses connections until PUBLIC has lost
-//! its CONNECT. It never drops a role or a database. The SQL
+//! the needs do not pair it with, and that holds or waits for a lock of a
+//! row of the role or database catalogs, as `PostgresSpec::revoke_stale`
+//! orders it. A database it creates refuses connections until PUBLIC has
+//! lost its CONNECT. It never drops a role or a database. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, sets psql's errors to terse, which print no statement
@@ -65,6 +65,16 @@ const LIMITS: &str =
 /// the place of a built-in one, which PostgreSQL would otherwise pick when
 /// its argument types fit better.
 const SEARCH_PATH: &str = "SET search_path = pg_catalog, pg_temp;\n";
+
+/// The statement that selects the revocation of PUBLIC's CONNECT and
+/// TEMPORARY on every database.
+const PUBLIC: &str = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database";
+
+/// How many times a step that takes the locks of the rows it changes ends
+/// the sessions that hold them and tries again, and how long each try
+/// waits for a lock.
+const LOCK_TRIES: u32 = 20;
+const LOCK_WAIT: &str = "500ms";
 
 /// The databases and login roles of a workspace's postgres services, and
 /// how `mxv-provision` reaches the cluster.
@@ -203,16 +213,20 @@ impl PostgresSpec {
     /// records in [`LOST`] each login role that loses something in this
     /// run: a membership of a group role that the pairs do not name, its
     /// login, or CONNECT or TEMPORARY that it holds directly on a database
-    /// it is not paired with. It ends the sessions that [`Self::terminate`]
-    /// names, so none holds a lock that the revocations wait for, and
-    /// revokes each of these and the grants that [`Self::revoke_grants`]
-    /// names. After the commit it ends those sessions again, revokes the
-    /// grants again, so nothing that a session granted before it ended
-    /// survives, ends the sessions a third time, and only then empties
-    /// [`LOST`]. The table is a real one, so a run that dies after the
-    /// commit leaves the next run to end those roles' sessions. Every role
-    /// of the cluster other than the superuser and PostgreSQL's own is one
-    /// that provisioning made, and none is dropped.
+    /// it is not paired with. [`Self::locked`] then ends the sessions that
+    /// [`Self::sessions`] names and makes the first change of every row the
+    /// transaction changes: it revokes each membership and login and
+    /// PUBLIC's access to every database. A session that opens later waits
+    /// for the transaction, so it cannot hold a lock that a revocation
+    /// waits for. The grants that [`Self::revoke_grants`] names are revoked
+    /// next. After the commit it ends those sessions again, revokes the
+    /// grants again in a second transaction that takes its locks the same
+    /// way, so nothing that a session granted before it ended survives,
+    /// ends the sessions a third time, starting ones included, and only
+    /// then empties [`LOST`]. The table is a real one, so a run that dies
+    /// after the commit leaves the next run to end those roles' sessions.
+    /// Every role of the cluster other than the superuser and PostgreSQL's
+    /// own is one that provisioning made, and none is dropped.
     fn revoke_stale(&self, sql: &mut String) {
         let pairs = |name: fn(&str) -> String| -> String {
             let pairs: Vec<String> = self
@@ -247,33 +261,68 @@ impl PostgresSpec {
         let _ = writeln!(sql, "INSERT INTO {LOST} SELECT m.rolname {memberships};");
         let _ = writeln!(sql, "INSERT INTO {LOST} SELECT rolname {logins};");
         let _ = writeln!(sql, "INSERT INTO {LOST} SELECT r.rolname {direct};");
-        Self::terminate(sql, &databases);
-        let _ = writeln!(
+        let sessions = Self::sessions(&databases, false);
+        Self::locked(
             sql,
-            "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) {memberships} \\gexec"
-        );
-        let _ = writeln!(
-            sql,
-            "SELECT format('ALTER ROLE %I NOLOGIN', rolname) {logins} \\gexec"
+            &sessions,
+            &format!(
+                "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) {memberships} UNION ALL SELECT format('ALTER ROLE %I NOLOGIN', rolname) {logins} UNION ALL {PUBLIC}"
+            ),
         );
         Self::revoke_grants(sql, &direct);
         sql.push_str("COMMIT;\n");
-        Self::terminate(sql, &databases);
+        Self::terminate(sql, &sessions);
+        sql.push_str("BEGIN;\n");
+        Self::locked(sql, &sessions, PUBLIC);
         Self::revoke_grants(sql, &direct);
-        Self::terminate(sql, &databases);
+        sql.push_str("COMMIT;\n");
+        Self::terminate(sql, &Self::sessions(&databases, true));
         let _ = writeln!(sql, "DELETE FROM {LOST};");
     }
 
-    /// Appends the SQL that ends every client session, other than a
-    /// superuser's, of a role in [`LOST`], of a role in a database that
-    /// `databases` does not pair it with, or that holds an uncommitted
-    /// change to a row of `pg_database`, `pg_authid` or `pg_auth_members`,
-    /// which a revocation would wait for: the row's `xmax` names the
-    /// transaction or subtransaction, whose lock its session holds.
-    fn terminate(sql: &mut String, databases: &str) {
+    /// Returns the clauses that select every client session, other than
+    /// the provisioning's own and a superuser's, of a role in [`LOST`], of
+    /// a role in a database that `databases` does not pair it with, or that
+    /// holds or waits for a lock of a row of `pg_database`, `pg_authid` or
+    /// `pg_auth_members`: a lock of the transaction or subtransaction that
+    /// the row's `xmax` names, or a lock of the row itself. With
+    /// `starting`, they also select each session whose role PostgreSQL has
+    /// not set yet, since it may have passed its CONNECT check before the
+    /// revocation committed.
+    fn sessions(databases: &str, starting: bool) -> String {
+        let starting = if starting {
+            "s.usesysid IS NULL OR "
+        } else {
+            ""
+        };
+        format!(
+            "FROM pg_stat_activity s LEFT JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND ({starting}NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM {LOST}) OR (r.rolname, s.datname) NOT IN {databases} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE (l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members)) OR (l.locktype = 'tuple' AND l.relation IN ('pg_database'::regclass, 'pg_authid'::regclass, 'pg_auth_members'::regclass)))))"
+        )
+    }
+
+    /// Appends the SQL that ends the sessions that `sessions` selects and
+    /// waits for each to exit.
+    fn terminate(sql: &mut String, sessions: &str) {
         let _ = writeln!(
             sql,
-            "SELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM {LOST}) OR (r.rolname, s.datname) NOT IN {databases} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members))) \\g /dev/null"
+            "SELECT pg_terminate_backend(s.pid, {TERMINATE_MILLISECONDS}) {sessions} \\g /dev/null"
+        );
+    }
+
+    /// Appends the SQL that ends the sessions that `sessions` selects and
+    /// runs each statement that `statements` selects, which make the first
+    /// change of each row the transaction changes. When a statement waits
+    /// longer than [`LOCK_WAIT`] for a lock, a session that opened after
+    /// the termination holds it: the statements are undone, and the
+    /// sessions are ended and the statements run again, at most
+    /// [`LOCK_TRIES`] times, after which the run fails. Once they ran, a
+    /// session that wants one of these rows waits for the transaction, and
+    /// the transaction's later changes of the row do not wait for it, since
+    /// they change the row's new version, which only the transaction sees.
+    fn locked(sql: &mut String, sessions: &str, statements: &str) {
+        let _ = writeln!(
+            sql,
+            "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; PERFORM pg_terminate_backend(s.pid) {sessions}; BEGIN FOR statement IN {statements} LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available THEN IF tries >= {LOCK_TRIES} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
         );
     }
 
@@ -308,9 +357,7 @@ impl PostgresSpec {
             "SELECT format('REVOKE GRANT OPTION FOR CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) {} GROUP BY d.datname, r.rolname \\gexec",
             direct_grants("AND a.is_grantable")
         );
-        sql.push_str(
-            "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database \\gexec\n",
-        );
+        let _ = writeln!(sql, "{PUBLIC} \\gexec");
     }
 }
 

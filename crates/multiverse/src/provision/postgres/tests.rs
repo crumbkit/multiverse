@@ -154,30 +154,58 @@ fn first_create(sql: &str) -> usize {
     sql.find("SELECT 'CREATE ").unwrap()
 }
 
+/// The selection of the memberships and logins that [`spec`]'s needs no
+/// longer name.
+const MEMBERSHIPS_AND_LOGINS: &str = "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db')) UNION ALL SELECT format('ALTER ROLE %I NOLOGIN', rolname) FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker')";
+
+/// The selection of PUBLIC's revocation on every database.
+const PUBLIC: &str = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database";
+
 #[test]
 fn the_sql_revokes_each_membership_and_login_that_the_needs_no_longer_name() {
     let secret = ServiceSecret::from_bytes([5; 32]);
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
-    let revoke = "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db')) \\gexec";
-    let nologin = "SELECT format('ALTER ROLE %I NOLOGIN', rolname) FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker') \\gexec";
-    for line in [revoke, nologin] {
-        assert!(
-            sql.lines().any(|got| got == line),
-            "{line} is not in\n{sql}"
-        );
-    }
+    let first = locked(MEMBERSHIPS_AND_LOGINS);
+    let first = format!("{first} UNION ALL {PUBLIC} LOOP EXECUTE statement;");
+    let at = sql
+        .find(first.as_str())
+        .unwrap_or_else(|| panic!("{first} is not in\n{sql}"));
     // The revocations come before the first create, so a statement that
     // fails later cannot leave stale access behind.
-    assert!(sql.find(revoke).unwrap() < first_create(&sql), "{sql}");
-    assert!(sql.find(nologin).unwrap() < first_create(&sql), "{sql}");
+    assert!(at < first_create(&sql), "{sql}");
 }
 
-/// The statement that ends the sessions of [`spec`]'s lost and unpaired
-/// roles and of every session that holds a write to a role or database
-/// catalog.
-fn terminate() -> String {
+/// Returns the clauses that select the sessions of [`spec`]'s lost and
+/// unpaired roles and every session that holds or waits for a lock of a
+/// role or database catalog row, and with `starting` each session whose
+/// role is not set yet.
+fn sessions(starting: bool) -> String {
+    let starting = if starting {
+        "s.usesysid IS NULL OR "
+    } else {
+        ""
+    };
     format!(
-        "SELECT pg_terminate_backend(s.pid, 5000) FROM pg_stat_activity s JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM public.mxv_lost_roles) OR (r.rolname, s.datname) NOT IN {PAIRS} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members))) \\g /dev/null"
+        "FROM pg_stat_activity s LEFT JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND ({starting}NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM public.mxv_lost_roles) OR (r.rolname, s.datname) NOT IN {PAIRS} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE (l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members)) OR (l.locktype = 'tuple' AND l.relation IN ('pg_database'::regclass, 'pg_authid'::regclass, 'pg_auth_members'::regclass)))))"
+    )
+}
+
+/// The statement that ends the sessions that [`sessions`] selects and
+/// waits for each to exit.
+fn terminate(starting: bool) -> String {
+    format!(
+        "SELECT pg_terminate_backend(s.pid, 5000) {} \\g /dev/null",
+        sessions(starting)
+    )
+}
+
+/// Returns the start of the step that ends the sessions of [`sessions`]
+/// without waiting and then runs the statements that `statements`
+/// selects, up to its `LOOP`.
+fn locked(statements: &str) -> String {
+    format!(
+        "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; PERFORM pg_terminate_backend(s.pid) {}; BEGIN FOR statement IN {statements}",
+        sessions(false)
     )
 }
 
@@ -276,28 +304,38 @@ fn the_sql_revokes_each_passed_on_and_direct_grant_every_grant_option_and_public
 }
 
 #[test]
-fn the_sql_ends_the_sessions_before_the_first_revocation_after_the_commit_and_after_the_last_revocation()
+fn the_sql_ends_the_sessions_and_makes_the_first_change_of_each_row_before_the_other_revocations_of_each_transaction_and_ends_them_after_each_commit()
  {
     let secret = ServiceSecret::from_bytes([5; 32]);
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
-    let terminate = terminate();
-    let at: Vec<usize> = sql
-        .match_indices(terminate.as_str())
-        .map(|(at, _)| at)
-        .collect();
-    assert_eq!(at.len(), 3, "{terminate} is not in\n{sql} three times");
-    let first_revoke = sql.find("SELECT format('REVOKE").unwrap();
-    let commit = sql.find("COMMIT;").unwrap();
-    let last_revoke = sql.rfind("FROM PUBLIC', datname").unwrap();
-    assert!(
-        sql.find("BEGIN;").unwrap() < at[0] && at[0] < first_revoke,
+    let begins: Vec<usize> = sql.match_indices("BEGIN;\n").map(|(at, _)| at).collect();
+    let commits: Vec<usize> = sql.match_indices("COMMIT;\n").map(|(at, _)| at).collect();
+    assert_eq!((begins.len(), commits.len()), (2, 2), "{sql}");
+    let first = sql.find(locked(MEMBERSHIPS_AND_LOGINS).as_str()).unwrap();
+    let second = sql
+        .find(format!("{} LOOP EXECUTE statement;", locked(PUBLIC)).as_str())
+        .unwrap_or_else(|| panic!("no second locked step in\n{sql}"));
+    let passed_on: Vec<usize> = sql.match_indices(PASSED_ON).map(|(at, _)| at).collect();
+    assert!(begins[0] < first && first < passed_on[0], "{sql}");
+    assert!(passed_on[0] < commits[0], "{sql}");
+    assert!(commits[0] < begins[1] && begins[1] < second, "{sql}");
+    assert!(second < passed_on[1] && passed_on[1] < commits[1], "{sql}");
+    // Each locked step ends the sessions, catches only a lock wait that
+    // ran out, and gives up after a bounded number of tries.
+    assert_eq!(
+        sql.matches("EXCEPTION WHEN lock_not_available THEN IF tries >= 20 THEN RAISE; END IF;")
+            .count(),
+        2,
         "{sql}"
     );
-    assert!(
-        commit < at[1] && at[1] < sql.rfind(PASSED_ON).unwrap(),
-        "{sql}"
-    );
-    assert!(last_revoke < at[2] && at[2] < first_create(&sql), "{sql}");
+    // After the first commit the run ends the sessions and waits for
+    // them; after the second it ends starting sessions too.
+    let ended = sql.find(terminate(false).as_str()).unwrap();
+    assert!(commits[0] < ended && ended < begins[1], "{sql}");
+    let last = sql.find(terminate(true).as_str()).unwrap();
+    let empty = sql.find("DELETE FROM public.mxv_lost_roles;").unwrap();
+    assert!(commits[1] < last && last < empty, "{sql}");
+    assert!(empty < first_create(&sql), "{sql}");
 }
 
 #[test]

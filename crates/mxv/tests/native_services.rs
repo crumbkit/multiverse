@@ -891,6 +891,169 @@ fn a_session_holding_an_uncommitted_grant_cannot_stop_the_revocation_and_an_idle
     assert!(logs_in_as(&postgres, &port, "worker", "db", &worker));
 }
 
+/// Sessions that one role opens again and again while a test runs: each
+/// runs `commands` with `psql` and holds what they lock until the server
+/// ends the session or the test stops it, and the next opens at once.
+struct Retakers {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<u32>>,
+}
+
+impl Retakers {
+    /// Starts `count` loops that each open sessions as `role` with
+    /// `password` in `database` of the server on `port`.
+    fn start(
+        postgres: &Path,
+        port: &str,
+        login: (&str, &str, &str),
+        commands: &[&str],
+        count: usize,
+    ) -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (role, database, password) = login;
+        let threads = (0..count)
+            .map(|_| {
+                let stop = std::sync::Arc::clone(&stop);
+                let mut command = std::process::Command::new(postgres.join("psql"));
+                command
+                    .arg("-X")
+                    .args(commands.iter().flat_map(|sql| ["-c", sql]))
+                    .env_clear()
+                    .env("PATH", PATH)
+                    .env("PGHOST", "127.0.0.1")
+                    .env("PGPORT", port)
+                    .env("PGDATABASE", database)
+                    .env("PGUSER", role)
+                    .env("PGPASSWORD", password)
+                    .env("PGCONNECT_TIMEOUT", "10")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                std::thread::spawn(move || Self::retake(&mut command, &stop))
+            })
+            .collect();
+        // Let each loop open its first session and take its lock.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        Self { stop, threads }
+    }
+
+    /// Runs `command` again each time it ends, until `stop` is set, and
+    /// returns how many sessions it opened.
+    fn retake(command: &mut std::process::Command, stop: &std::sync::atomic::AtomicBool) -> u32 {
+        let mut opened = 0;
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            let mut child = command.spawn().unwrap();
+            opened += 1;
+            while child.try_wait().unwrap().is_none() {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        opened
+    }
+
+    /// Stops every loop and returns how many sessions they opened.
+    fn stop(self) -> u32 {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .sum()
+    }
+}
+
+#[test]
+fn a_role_that_reconnects_and_locks_a_database_row_again_cannot_stop_the_revocation_and_an_idle_session_keeps_running()
+ {
+    let Some(postgres) = postgres_directory("a_role_that_reconnects_and_locks_a_database_row")
+    else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-retake-db";
+    let processes = |web: &[&str]| {
+        format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", web),
+            saving_process("worker", &["db"])
+        )
+    };
+    setup.workspace(name, &processes(&["db", "audit"]));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    let mut idle = Session::open(&postgres, &port, "worker", "db", &worker);
+    // `web`, which is about to lose `audit`, opens sessions in `db` again
+    // and again, takes the role of `audit`'s owner and holds an
+    // uncommitted grant, which locks `audit`'s row of `pg_database`.
+    let retakers = Retakers::start(
+        &postgres,
+        &port,
+        ("web", "db", &web),
+        &[
+            "SET ROLE \"mxv-db-audit\"",
+            "BEGIN; GRANT CONNECT ON DATABASE audit TO web; SELECT pg_sleep(30)",
+        ],
+        3,
+    );
+
+    fs::write(setup.checkout(name).join("mxv.toml"), processes(&["db"])).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    let opened = retakers.stop();
+    assert_eq!(exit, 0, "{document}");
+    assert!(opened > 3, "web opened no session after the first {opened}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    // `worker`'s idle session holds no lock and runs on.
+    assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
+}
+
+#[test]
+fn a_role_that_reconnects_and_locks_its_own_role_row_again_cannot_keep_its_login_and_an_idle_session_keeps_running()
+ {
+    let Some(postgres) = postgres_directory("a_role_that_reconnects_and_locks_its_own_role_row")
+    else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-retake-role";
+    let processes = |extra: &str| {
+        format!(
+            "{TWO_SERVICES}{}{extra}",
+            saving_process("web", &["db", "audit"])
+        )
+    };
+    setup.workspace(name, &processes(&saving_process("worker", &["db"])));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    let mut idle = Session::open(&postgres, &port, "web", "db", &web);
+    // `worker`, which is about to need no postgres service, opens sessions
+    // again and again and holds an uncommitted change of its own password,
+    // which locks its row of `pg_authid`.
+    let alter = format!("BEGIN; ALTER ROLE worker PASSWORD '{worker}'; SELECT pg_sleep(30)");
+    let retakers = Retakers::start(&postgres, &port, ("worker", "db", &worker), &[&alter], 8);
+
+    fs::write(setup.checkout(name).join("mxv.toml"), processes("")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    let opened = retakers.stop();
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        opened > 3,
+        "worker opened no session after the first {opened}"
+    );
+    assert!(!logs_in_as(&postgres, &port, "worker", "db", &worker));
+    // `web`'s idle session holds no lock and runs on.
+    assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
+    assert!(logs_in_as(&postgres, &port, "web", "audit", &web));
+}
+
 /// Stops the workspace `name`, runs `statements` in its cluster's
 /// `postgres` database through the single-user `postgres` of `postgres`,
 /// as the superuser, and returns what it wrote.
