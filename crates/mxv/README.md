@@ -1880,10 +1880,15 @@ A `sign_in` may hold only printable ASCII (U+0020 to U+007E) other than
 the backtick, at most 200 characters, and no two spaces in a row. The
 manifest check refuses any other `sign_in` and says why, naming a refused
 character by its code point. mxv prints an approved `sign_in` raw in
-backticks, so the rule keeps control characters, characters outside ASCII
-and a backtick from hiding, reordering or imitating the command a shell
-runs, and keeps a long line or a run of spaces from pushing text onto a
-later terminal line. A
+backticks. The rule keeps out control characters, which can rewrite what
+a terminal shows, characters outside ASCII, which can be invisible,
+reorder their neighbours or imitate another character, and a backtick,
+which ends the quotation. Every character it admits other than a single
+space is visible, so no run of spaces can open a blank gap that moves the
+rest of the text out of sight, and the 200-character cap keeps a `sign_in`
+short enough to read whole. A 200-character `sign_in` still wraps onto a
+second line of a narrow terminal, and an apostrophe or a double quote can
+still look like the end of a quoted command, so read the whole of it. A
 table named after a secret variable of a starmap file, in any
 case, such as `client_secret` for `CLIENT_SECRET`, is the one that the
 recovery of `mxv::secret::unavailable` names when mxv cannot read that
@@ -1919,19 +1924,24 @@ one warning, so a person signs in before the work stalls. `mxv new --dry-run` ru
 
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's
-`sign_in`. At a terminal, `mxv preflight` lists each check and `sign_in`
-that no approval covers and asks `[y/N]`. A yes adds a line of the scope,
-the check's words and the `sign_in` to
+`sign_in`. At a terminal, `mxv preflight` lists each secret whose check and
+`sign_in` no approval covers and asks `[y/N]`. A yes adds a line of the
+scope, the secret's name, the check's words and the `sign_in` to
 `$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
 approval covers every workspace of the same repositories that declares the
-same check and `sign_in`. A change to either one in the manifest leaves the
-check unapproved until a person approves it again. A yes writes a line for
-each secret of the workspace and removes every earlier line of the same
-scope and check, so a `sign_in` approved before and since changed approves
-nothing. A manifest changed back to an earlier `sign_in`, or a workspace of
-the same repositories whose branch still holds it, asks again. A line that mxv wrote
-before an approval covered the `sign_in` approves nothing, and the prompt
-says why it asks again; a yes replaces it. mxv keeps a line it cannot read
+same secret with the same check and `sign_in`. A change to the check or
+the `sign_in` in the manifest, or a renamed table, leaves the check
+unapproved until a person approves it again. A yes writes a line only for
+each secret the prompt listed, and removes every earlier line of the same
+scope and secret, whatever its check and `sign_in`. So a yes withdraws a
+different check or `sign_in` that another branch of the same repositories
+had approved for the same secret, and that branch's workspace asks again.
+A manifest changed back to an earlier check or `sign_in` asks again too.
+The approval of every other secret stays as it is, even one with the same
+check. A yes holds the lock file `preflight-approved.lock` beside the file
+while it reads and rewrites it, so two yeses at once both land. A line
+that mxv wrote before an approval covered the `sign_in` approves nothing,
+and the prompt says why it asks again; a yes replaces it. mxv keeps a line it cannot read
 and approves nothing with it. Without a terminal,
 or with `--no-input`, nothing is approved. `new`, `restore` and `up` never ask and never run an
 unapproved check. Their warning names it, and its `preflight` result gives
