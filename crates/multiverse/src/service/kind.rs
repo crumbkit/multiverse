@@ -4,7 +4,8 @@
 //!
 //! Each kind belongs to a [`Family`]. The `aws` kinds are local stand-ins
 //! for AWS services, which a process reaches through the AWS SDKs'
-//! variables. The `native` kinds run a server from the host's PATH as
+//! variables: dynamodb in `mxv-services`, and s3, sqs, kms and ses in
+//! `mxv-aws`, which runs the host's Rustack on one port for all four. The `native` kinds run a server from the host's PATH as
 //! their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
 //! `mxv-redis` and Mailpit in `mxv-smtp`, which a process reaches through
 //! the connection URL of its service's `env`.
@@ -32,6 +33,8 @@ pub enum ServiceKind {
     Sqs,
     /// KMS, which declares `keys`.
     Kms,
+    /// SES, which declares no resources.
+    Ses,
     /// PostgreSQL, one database of the workspace's cluster, which declares
     /// no resources.
     Postgres,
@@ -73,8 +76,9 @@ pub enum Backend {
     /// The host app [`SERVICES_APP`], which serves every dynamodb service
     /// in memory with Dynoxide.
     Services,
-    /// LocalStack, a container, which serves every s3, sqs and kms service.
-    Aws,
+    /// The host app `mxv-aws`, which runs the host's Rustack and serves
+    /// every s3, sqs, kms and ses service on one port.
+    Rustack,
     /// The host app [`POSTGRES_APP`], which runs the host's PostgreSQL
     /// with one cluster for every postgres service.
     Postgres,
@@ -92,7 +96,7 @@ impl Backend {
     pub const fn app(self) -> &'static str {
         match self {
             Self::Services => SERVICES_APP,
-            Self::Aws => "mxv-aws",
+            Self::Rustack => "mxv-aws",
             Self::Postgres => POSTGRES_APP,
             Self::Redis => REDIS_APP,
             Self::Smtp => SMTP_APP,
@@ -100,21 +104,16 @@ impl Backend {
     }
 
     /// Returns the server on the host's PATH that the backend runs, or
-    /// `None` for a backend that mxv serves itself or runs in a container.
+    /// `None` for a backend that mxv serves itself.
     #[must_use]
     pub const fn server(self) -> Option<HostServer> {
         match self {
             Self::Postgres => Some(HostServer::Postgres),
             Self::Redis => Some(HostServer::Redis),
             Self::Smtp => Some(HostServer::Mailpit),
-            Self::Services | Self::Aws => None,
+            Self::Rustack => Some(HostServer::Rustack),
+            Self::Services => None,
         }
-    }
-
-    /// Reports whether the backend runs in a container.
-    #[must_use]
-    pub const fn is_container(self) -> bool {
-        matches!(self, Self::Aws)
     }
 
     /// Returns the backend's endpoint, `http://127.0.0.1:<port>`.
@@ -138,9 +137,9 @@ pub(crate) struct Row {
     /// The name of the port in the workspace's port ledger that the
     /// backend serves the kind on.
     pub(crate) port: &'static str,
-    /// The AWS SDKs' endpoint variable of the kind, or `None` for a
-    /// native kind.
-    pub(crate) endpoint_variable: Option<&'static str>,
+    /// The AWS SDKs' endpoint variables of the kind, none for a native
+    /// kind.
+    pub(crate) endpoint_variables: &'static [&'static str],
     /// The key of the resources that a service of the kind declares, or
     /// `None` for a kind that declares none.
     pub(crate) resources_key: Option<&'static str>,
@@ -157,7 +156,7 @@ const DYNAMODB: Row = Row {
     family: Family::Aws,
     backend: Backend::Services,
     port: "mxv-dynamodb",
-    endpoint_variable: Some("AWS_ENDPOINT_URL_DYNAMODB"),
+    endpoint_variables: &["AWS_ENDPOINT_URL_DYNAMODB"],
     resources_key: Some("tables"),
     http_port: None,
 };
@@ -167,9 +166,9 @@ const S3: Row = Row {
     kind: ServiceKind::S3,
     name: "s3",
     family: Family::Aws,
-    backend: Backend::Aws,
+    backend: Backend::Rustack,
     port: "mxv-aws",
-    endpoint_variable: Some("AWS_ENDPOINT_URL_S3"),
+    endpoint_variables: &["AWS_ENDPOINT_URL_S3"],
     resources_key: Some("buckets"),
     http_port: None,
 };
@@ -179,9 +178,9 @@ const SQS: Row = Row {
     kind: ServiceKind::Sqs,
     name: "sqs",
     family: Family::Aws,
-    backend: Backend::Aws,
+    backend: Backend::Rustack,
     port: "mxv-aws",
-    endpoint_variable: Some("AWS_ENDPOINT_URL_SQS"),
+    endpoint_variables: &["AWS_ENDPOINT_URL_SQS"],
     resources_key: Some("queues"),
     http_port: None,
 };
@@ -191,10 +190,23 @@ const KMS: Row = Row {
     kind: ServiceKind::Kms,
     name: "kms",
     family: Family::Aws,
-    backend: Backend::Aws,
+    backend: Backend::Rustack,
     port: "mxv-aws",
-    endpoint_variable: Some("AWS_ENDPOINT_URL_KMS"),
+    endpoint_variables: &["AWS_ENDPOINT_URL_KMS"],
     resources_key: Some("keys"),
+    http_port: None,
+};
+
+/// The row of `ses`, whose clients read the endpoint of SES's first API
+/// or of its second, SESv2.
+const SES: Row = Row {
+    kind: ServiceKind::Ses,
+    name: "ses",
+    family: Family::Aws,
+    backend: Backend::Rustack,
+    port: "mxv-aws",
+    endpoint_variables: &["AWS_ENDPOINT_URL_SES", "AWS_ENDPOINT_URL_SESV2"],
+    resources_key: None,
     http_port: None,
 };
 
@@ -205,7 +217,7 @@ const POSTGRES: Row = Row {
     family: Family::Native,
     backend: Backend::Postgres,
     port: POSTGRES_APP,
-    endpoint_variable: None,
+    endpoint_variables: &[],
     resources_key: None,
     http_port: None,
 };
@@ -217,7 +229,7 @@ const REDIS: Row = Row {
     family: Family::Native,
     backend: Backend::Redis,
     port: REDIS_APP,
-    endpoint_variable: None,
+    endpoint_variables: &[],
     resources_key: None,
     http_port: None,
 };
@@ -230,21 +242,22 @@ const SMTP: Row = Row {
     family: Family::Native,
     backend: Backend::Smtp,
     port: SMTP_APP,
-    endpoint_variable: None,
+    endpoint_variables: &[],
     resources_key: None,
     http_port: Some("mxv-smtp-http"),
 };
 
 /// The kind registry, one row per kind in the order of [`ServiceKind::ALL`].
-pub(crate) const KINDS: [Row; 7] = [DYNAMODB, S3, SQS, KMS, POSTGRES, REDIS, SMTP];
+pub(crate) const KINDS: [Row; 8] = [DYNAMODB, S3, SQS, KMS, SES, POSTGRES, REDIS, SMTP];
 
 impl ServiceKind {
     /// Every kind, in the order the manifest documents them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Dynamodb,
         Self::S3,
         Self::Sqs,
         Self::Kms,
+        Self::Ses,
         Self::Postgres,
         Self::Redis,
         Self::Smtp,
@@ -257,6 +270,7 @@ impl ServiceKind {
             Self::S3 => &S3,
             Self::Sqs => &SQS,
             Self::Kms => &KMS,
+            Self::Ses => &SES,
             Self::Postgres => &POSTGRES,
             Self::Redis => &REDIS,
             Self::Smtp => &SMTP,
@@ -292,18 +306,19 @@ impl ServiceKind {
 
     /// Returns the name of the port in the workspace's port ledger that
     /// the kind's backend serves it on: `mxv-dynamodb` for dynamodb, and
-    /// `mxv-aws`, LocalStack's one port, for s3, sqs and kms, and the
+    /// `mxv-aws`, Rustack's one port, for s3, sqs, kms and ses, and the
     /// name of the host app for each native kind, such as `mxv-smtp`.
     #[must_use]
     pub const fn port(self) -> &'static str {
         self.row().port
     }
 
-    /// Returns the AWS SDKs' endpoint variable of the kind, such as
-    /// `AWS_ENDPOINT_URL_DYNAMODB`, or `None` for a native kind.
+    /// Returns the AWS SDKs' endpoint variables of the kind, such as
+    /// `AWS_ENDPOINT_URL_DYNAMODB`, or none for a native kind. ses has two,
+    /// one for each of SES's APIs.
     #[must_use]
-    pub const fn endpoint_variable(self) -> Option<&'static str> {
-        self.row().endpoint_variable
+    pub const fn endpoint_variables(self) -> &'static [&'static str] {
+        self.row().endpoint_variables
     }
 
     /// Returns the key of the resources that a service of this kind

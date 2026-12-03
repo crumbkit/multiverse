@@ -98,3 +98,25 @@ pub(super) const MAILPIT: Facts = Facts {
     floor_numbers: [1, 27, 6],
     install: "install Mailpit 1.27.6 or later with `brew install mailpit`, or with any tool that puts `mailpit` on PATH",
 };
+
+/// The word after `rustack`, as in `rustack 0.12.2`.
+fn rustack_word(text: &str) -> Option<&str> {
+    let mut words = text.split_whitespace();
+    words.find(|word| *word == "rustack")?;
+    words.next()
+}
+
+/// The facts of Rustack, the local stand-in for S3, SQS, KMS and SES.
+pub(super) const RUSTACK: Facts = Facts {
+    title: "Rustack",
+    programs: &[Program {
+        name: "rustack",
+        version_args: &["--version"],
+        version_word: rustack_word,
+        on_error: "",
+    }],
+    companions: &[],
+    floor: "0.12.2",
+    floor_numbers: [0, 12, 2],
+    install: "install Rustack 0.12.2 or later with `cargo install rustack-cli`, or with mise as `cargo:rustack-cli`, or with any tool that puts `rustack` on PATH",
+};

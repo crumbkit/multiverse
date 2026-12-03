@@ -12,12 +12,16 @@
 //! | [`HostServer::Postgres`] | `postgres`, with `initdb` and `psql` beside it | `postgres --version` | 15 |
 //! | [`HostServer::Redis`] | `redis-server` or `valkey-server` | `--version` | 7.2 |
 //! | [`HostServer::Mailpit`] | `mailpit` | `mailpit version --no-release-check` | 1.27.6 |
+//! | [`HostServer::Rustack`] | `rustack` | `rustack --version` | 0.12.2 |
 //!
 //! From PostgreSQL 15 the `public` schema belongs to the database's owner
 //! and PUBLIC cannot create in it. Valkey forked from Redis 7.2, so both
 //! accept the same flags from 7.2. Mailpit's `version` command asks GitHub
 //! for the latest release unless `--no-release-check`, which 1.27.6 added,
 //! turns that off, and 1.27.0 to 1.27.5 fail when the request fails.
+//! Rustack 0.12.2 is the first release whose S3 PutObject checks `If-Match`
+//! and `If-None-Match` under the bucket's write lock; 0.12.1 overwrites an
+//! object that changed after the client read it.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -25,7 +29,7 @@ use std::time::Duration;
 
 use crate::process::{Ran, run_command_in};
 
-use self::facts::{Facts, MAILPIT, POSTGRES, Program, REDIS};
+use self::facts::{Facts, MAILPIT, POSTGRES, Program, REDIS, RUSTACK};
 
 mod facts;
 #[cfg(test)]
@@ -44,6 +48,8 @@ pub enum HostServer {
     Redis,
     /// Mailpit, the SMTP inbox: `mailpit`.
     Mailpit,
+    /// Rustack, the local stand-in for S3, SQS, KMS and SES: `rustack`.
+    Rustack,
 }
 
 impl HostServer {
@@ -53,6 +59,7 @@ impl HostServer {
             Self::Postgres => &POSTGRES,
             Self::Redis => &REDIS,
             Self::Mailpit => &MAILPIT,
+            Self::Rustack => &RUSTACK,
         }
     }
 

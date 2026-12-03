@@ -77,7 +77,7 @@ fn a_manifest_with_services_adds_each_backend_to_the_port_ledger_and_its_apps() 
     let manifest = parse(SERVICES).unwrap();
     assert_eq!(
         manifest.backends().into_iter().collect::<Vec<_>>(),
-        [Backend::Services, Backend::Aws]
+        [Backend::Services, Backend::Rustack]
     );
     assert_eq!(manifest.ledger_ports(), ["api", "mxv-dynamodb", "mxv-aws"]);
     assert_eq!(
@@ -87,7 +87,7 @@ fn a_manifest_with_services_adds_each_backend_to_the_port_ledger_and_its_apps() 
 }
 
 #[test]
-fn a_manifest_of_one_s3_service_runs_only_localstack() {
+fn a_manifest_of_one_s3_service_runs_only_mxv_aws() {
     let manifest = parse("[service.mail]\nkind = \"s3\"\nbuckets = [\"inbox-mail\"]\n").unwrap();
     assert_eq!(manifest.ledger_ports(), ["mxv-aws"]);
     assert_eq!(manifest.service_apps(), ["mxv-aws", "mxv-provision"]);
@@ -125,10 +125,7 @@ fn a_process_that_needs_services_receives_their_variables_and_one_that_needs_non
         ("AWS_SHARED_CREDENTIALS_FILE", "/dev/null"),
         ("INBOX_DYNAMODB_PORT", "41000"),
         ("INBOX_TABLE", "inbox"),
-        (
-            "JOBS_URL",
-            "http://127.0.0.1:41001/queue/us-east-1/000000000000/jobs",
-        ),
+        ("JOBS_URL", "http://127.0.0.1:41001/000000000000/jobs"),
         ("MAIL_BUCKET", "inbox-mail"),
         ("MAIL_KEY", "alias/inbox-mail"),
         ("MAIL_S3", "127.0.0.1:41001"),
@@ -323,6 +320,36 @@ fn an_smtp_service_with_queues_is_refused_with_its_line() {
     let (line, message) = invalid("[service.mail]\nkind = \"smtp\"\nqueues.q = {}\n");
     assert_eq!(line, Some(3));
     assert!(message.contains("declares no resources"), "{message}");
+}
+
+#[test]
+fn a_plain_ses_service_parses() {
+    let manifest =
+        parse("[service.mail]\nkind = \"ses\"\nenv = { SES_URL = \"{endpoint}\" }\n").unwrap();
+    assert_eq!(manifest.services["mail"].kind, ServiceKind::Ses);
+    assert_eq!(manifest.ledger_ports(), ["mxv-aws"]);
+    assert_eq!(manifest.service_apps(), ["mxv-aws", "mxv-provision"]);
+}
+
+#[test]
+fn a_ses_service_with_buckets_is_refused_with_its_line() {
+    let (line, message) = invalid("[service.mail]\nkind = \"ses\"\nbuckets = [\"b\"]\n");
+    assert_eq!(line, Some(3));
+    assert!(message.contains("declares no resources"), "{message}");
+}
+
+#[test]
+fn a_process_that_needs_ses_gets_both_ses_endpoints_on_the_mxv_aws_port() {
+    let manifest = parse(
+        "[service.mail]\nkind = \"ses\"\n\n[processes.worker]\nargv = [\"worker\"]\nneeds = [\"mail\"]\n",
+    )
+    .unwrap();
+    let ports = BTreeMap::from([("mxv-aws".to_owned(), 41_001)]);
+    let login = crate::service::Login::of("worker", None);
+    let worker = manifest.service_variables(&manifest.processes["worker"], &ports, &login);
+    assert_eq!(worker["AWS_ENDPOINT_URL_SES"], "http://127.0.0.1:41001");
+    assert_eq!(worker["AWS_ENDPOINT_URL_SESV2"], "http://127.0.0.1:41001");
+    assert_eq!(worker["AWS_ACCESS_KEY_ID"], "test");
 }
 
 #[test]

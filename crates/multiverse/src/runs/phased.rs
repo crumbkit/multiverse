@@ -763,18 +763,6 @@ impl Runs {
             (Some(Unit::Container(_)), _) => Kind::Container,
             (Some(Unit::Process(_)), _) => Kind::Process,
             (None, Some(row)) if row.runner == RunnerKind::Container => Kind::Container,
-            // A backend of the services that runs in a container is one
-            // whether or not phase still has its row, as after `down`.
-            (None, _)
-                if manifest.is_some_and(|manifest| {
-                    manifest
-                        .backends()
-                        .iter()
-                        .any(|backend| backend.is_container() && backend.app() == name)
-                }) =>
-            {
-                Kind::Container
-            }
             (None, _) => Kind::Process,
         };
         ProcessStatus {
@@ -1367,7 +1355,7 @@ impl Runs {
 
     /// Returns the log file that phase's keeper gives the host process
     /// `unit`, which is a process of `manifest` or one of mxv's own host
-    /// apps, such as [`PROVISION_APP`] or `mxv-services`, when the manifest
+    /// apps, such as [`PROVISION_APP`] or `mxv-aws`, when the manifest
     /// declares services that need it, or `None` for a container, whose
     /// log comes from `docker logs`.
     fn phase_log(&self, id: &WorkspaceId, manifest: &Manifest, unit: &str) -> Option<PathBuf> {
@@ -1375,7 +1363,7 @@ impl Runs {
             || manifest
                 .backends()
                 .iter()
-                .any(|backend| !backend.is_container() && backend.app() == unit);
+                .any(|backend| backend.app() == unit);
         if !own && !manifest.processes.contains_key(unit) {
             return None;
         }
