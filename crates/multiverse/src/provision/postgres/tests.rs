@@ -89,9 +89,8 @@ fn the_sql_creates_what_is_missing_and_sets_every_password_without_dropping_anyt
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
     for line in [
         "SELECT 'CREATE ROLE \"mxv-db-db\" NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'mxv-db-db') \\gexec",
-        "SELECT 'CREATE DATABASE \"db\" OWNER \"mxv-db-db\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'db') \\gexec",
-        "REVOKE CONNECT, TEMPORARY ON DATABASE \"db\" FROM PUBLIC;",
-        "GRANT CONNECT, TEMPORARY ON DATABASE \"db\" TO \"mxv-db-db\";",
+        "SELECT 'CREATE DATABASE \"db\" OWNER \"mxv-db-db\" ALLOW_CONNECTIONS false' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'db') \\gexec",
+        &retried("db"),
         "GRANT \"mxv-db-db\" TO \"worker\";",
         "ALTER ROLE \"worker\" IN DATABASE \"db\" SET role = 'mxv-db-db';",
     ] {
@@ -105,8 +104,43 @@ fn the_sql_creates_what_is_missing_and_sets_every_password_without_dropping_anyt
         secret.password("worker").reveal()
     );
     assert!(sql.lines().any(|got| got == worker), "{sql}");
-    assert!(!sql.contains("DROP"), "{sql}");
+    assert!(!sql.contains("DROP ROLE"), "{sql}");
+    assert!(!sql.contains("DROP DATABASE"), "{sql}");
     assert!(!sql.contains("\"worker\" IN DATABASE \"audit\""), "{sql}");
+}
+
+/// Returns the step that sets the owner of `database`, takes PUBLIC's
+/// access to it, grants it to the owner and lets it accept connections,
+/// in one transaction, and runs the four statements again when a session
+/// commits a change to the database's row while a statement waits for it.
+/// Any other internal error stops the run.
+fn retried(database: &str) -> String {
+    format!(
+        "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN LOOP tries := tries + 1; BEGIN FOREACH statement IN ARRAY ARRAY['ALTER DATABASE \"{database}\" OWNER TO \"mxv-db-{database}\"', 'REVOKE CONNECT, TEMPORARY ON DATABASE \"{database}\" FROM PUBLIC', 'GRANT CONNECT, TEMPORARY ON DATABASE \"{database}\" TO \"mxv-db-{database}\"', 'ALTER DATABASE \"{database}\" ALLOW_CONNECTIONS true'] LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN internal_error THEN IF tries >= 20 OR (SQLSTATE = 'XX000' AND SQLERRM NOT IN ('tuple concurrently updated', 'tuple concurrently deleted')) THEN RAISE; END IF; END; END LOOP; END $mxv$;"
+    )
+}
+
+#[test]
+fn a_new_database_refuses_connections_until_public_has_lost_its_connect() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let create = sql.find("CREATE DATABASE \"audit\"").unwrap();
+    let step = retried("audit");
+    let step_at = sql
+        .find(step.as_str())
+        .unwrap_or_else(|| panic!("{step} is not in\n{sql}"));
+    assert!(create < step_at, "{sql}");
+    // PUBLIC loses its CONNECT before the database accepts connections.
+    assert!(
+        step.find("FROM PUBLIC").unwrap() < step.find("ALLOW_CONNECTIONS true").unwrap(),
+        "{step}"
+    );
+    assert!(
+        sql[create..].starts_with(
+            "CREATE DATABASE \"audit\" OWNER \"mxv-db-audit\" ALLOW_CONNECTIONS false'"
+        ),
+        "{sql}"
+    );
 }
 
 #[test]
@@ -121,23 +155,266 @@ fn the_sql_keeps_failing_statements_out_of_the_server_log_before_it_names_any_pa
     assert!(at > first.len(), "{sql}");
 }
 
+/// The pairs of login role and database of [`spec`].
+const PAIRS: &str = "(VALUES ('mxv-task', 'audit'), ('mxv-task', 'db'), ('web', 'audit'), ('web', 'db'), ('worker', 'db'))";
+
+/// The clauses that select each CONNECT and TEMPORARY that a database's
+/// owner granted to another role that is not a superuser.
+const BY_OWNER: &str = "FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor = d.datdba AND NOT r.rolsuper AND r.oid <> d.datdba";
+
+/// Returns where the first database or role is created in `sql`.
+fn first_create(sql: &str) -> usize {
+    sql.find("SELECT 'CREATE ").unwrap()
+}
+
+/// The selection of the memberships and logins that [`spec`]'s needs no
+/// longer name.
+const MEMBERSHIPS_AND_LOGINS: &str = "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db')) UNION ALL SELECT format('ALTER ROLE %I NOLOGIN', rolname) FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker')";
+
+/// The selection of PUBLIC's revocation on every database.
+const PUBLIC: &str = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database";
+
 #[test]
 fn the_sql_revokes_each_membership_and_login_that_the_needs_no_longer_name() {
     let secret = ServiceSecret::from_bytes([5; 32]);
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
-    let revoke = "SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db')) \\gexec";
-    let nologin = "SELECT format('ALTER ROLE %I NOLOGIN', rolname) FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker') \\gexec";
-    for line in [revoke, nologin] {
+    let first = locked(&format!("{MEMBERSHIPS_AND_LOGINS} UNION ALL {PUBLIC}"));
+    let at = sql
+        .find(first.as_str())
+        .unwrap_or_else(|| panic!("{first} is not in\n{sql}"));
+    // The revocations come before the first create, so a statement that
+    // fails later cannot leave stale access behind.
+    assert!(at < first_create(&sql), "{sql}");
+}
+
+/// Returns the query that selects the pid of each session of [`spec`]'s
+/// lost and unpaired roles, every session that holds or waits for a lock of
+/// a role or database catalog row, every session whose role is not set
+/// yet, and every session that holds its database's object lock but is
+/// missing from `pg_stat_activity`, as a session still starting is before
+/// PostgreSQL 18.
+fn sessions() -> String {
+    format!(
+        "SELECT s.pid FROM pg_stat_activity s LEFT JOIN pg_roles r ON r.oid = s.usesysid WHERE s.backend_type = 'client backend' AND s.pid <> pg_backend_pid() AND (s.usesysid IS NULL OR NOT r.rolsuper AND (r.rolname IN (SELECT rolname FROM public.mxv_lost_roles) OR (r.rolname, s.datname) NOT IN {PAIRS} OR s.pid IN (SELECT l.pid FROM pg_locks l WHERE (l.locktype = 'transactionid' AND l.transactionid IN (SELECT xmax FROM pg_database UNION ALL SELECT xmax FROM pg_authid UNION ALL SELECT xmax FROM pg_auth_members)) OR (l.locktype = 'tuple' AND l.relation IN ('pg_database'::regclass, 'pg_authid'::regclass, 'pg_auth_members'::regclass))))) UNION SELECT l.pid FROM pg_locks l WHERE l.locktype = 'object' AND l.classid = 'pg_database'::regclass AND l.pid <> pg_backend_pid() AND l.pid NOT IN (SELECT a.pid FROM pg_stat_activity a WHERE a.pid IS NOT NULL)"
+    )
+}
+
+/// The step that ends every session that [`sessions`] selects without
+/// waiting for any, and then waits for them together for at most 5 seconds
+/// in all, reading `pg_stat_activity` afresh each time, before it runs
+/// `then`. The warning that PostgreSQL gives for a session that exited
+/// before it was ended is left out of the log.
+fn terminate(then: &str) -> String {
+    format!(
+        "DO $mxv$ DECLARE pids integer[]; remaining bigint; started timestamptz := clock_timestamp(); BEGIN PERFORM set_config('client_min_messages', 'error', true); pids := ARRAY({}); PERFORM pg_terminate_backend(pid) FROM unnest(pids) pid; PERFORM set_config('client_min_messages', 'warning', true); LOOP PERFORM pg_stat_clear_snapshot(); remaining := (SELECT count(*) FROM unnest(pids) pid WHERE pid IN (SELECT a.pid FROM pg_stat_activity a UNION SELECT l.pid FROM pg_locks l)); EXIT WHEN remaining = 0 OR clock_timestamp() >= started + interval '5000 milliseconds'; PERFORM pg_sleep(0.01); END LOOP;{then} END $mxv$;\n",
+        sessions()
+    )
+}
+
+/// What the last termination runs once it has waited: it empties the
+/// table of lost roles only when every session it ended has exited, and
+/// otherwise logs one warning naming how many have not.
+const EMPTY_OR_WARN: &str = " IF remaining = 0 THEN DELETE FROM public.mxv_lost_roles; ELSE RAISE WARNING '% sessions that provisioning ended had not exited after 5000 milliseconds, so public.mxv_lost_roles keeps their roles and the next provisioning run ends their sessions again', remaining; END IF;";
+
+/// Returns the start of the step that, on each try, builds the list of
+/// statements that `statements` selects, reads the sessions afresh, lists
+/// the sessions of [`sessions`], ends them without waiting and then runs
+/// the statements, up to its first `EXECUTE`. PostgreSQL keeps one copy of
+/// `pg_stat_activity` for a whole transaction, so without
+/// `pg_stat_clear_snapshot` a later try would not see a session that
+/// logged in after the first. Both lists are built before the first
+/// session is ended, so no scan of the catalogs lies between the
+/// termination and the first change. The warning that PostgreSQL gives
+/// for a session that exited before it was ended is left out of the log.
+fn locked(statements: &str) -> String {
+    format!(
+        "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM set_config('client_min_messages', 'error', true); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY({})) pid; PERFORM set_config('client_min_messages', 'warning', true); BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement;",
+        sessions()
+    )
+}
+
+/// The statement that revokes each grant a role passed on, as that role.
+const PASSED_ON: &str = "SELECT format('GRANT %1$s ON DATABASE %2$I TO %3$I WITH GRANT OPTION; SET ROLE %3$I; REVOKE %1$s ON DATABASE %2$I FROM %4$s CASCADE; RESET ROLE%5$s', a.privilege_type, d.datname, g.rolname, CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END, CASE WHEN EXISTS (SELECT FROM aclexplode(d.datacl) o WHERE o.grantee = a.grantor AND o.grantor = d.datdba AND o.privilege_type = a.privilege_type) THEN '' ELSE format('; REVOKE %s ON DATABASE %I FROM %I CASCADE', a.privilege_type, d.datname, g.rolname) END) FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles g ON g.oid = a.grantor LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor <> d.datdba AND NOT g.rolsuper \\gexec";
+
+/// Returns where each of `lines` is in `sql`, in order.
+fn positions(sql: &str, lines: &[&str]) -> Vec<usize> {
+    lines
+        .iter()
+        .map(|line| {
+            sql.find(line)
+                .unwrap_or_else(|| panic!("{line} is not in\n{sql}"))
+        })
+        .collect()
+}
+
+#[test]
+fn the_sql_limits_how_long_a_statement_runs_or_waits_and_how_much_it_spills_before_it_revokes_anything()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let at = positions(
+        &sql,
+        &[
+            "SET statement_timeout = '30s';",
+            "SET lock_timeout = '5s';",
+            "SET temp_file_limit = '64MB';",
+        ],
+    );
+    let begin = sql.find("BEGIN;").unwrap();
+    assert!(at.iter().all(|at| *at < begin), "{sql}");
+    // No statement walks the grant graph, so a cycle in it cannot make
+    // one run without end.
+    assert!(!sql.contains("RECURSIVE"), "{sql}");
+}
+
+#[test]
+fn the_sql_records_each_login_role_that_loses_a_membership_its_login_or_a_direct_grant_in_a_table_that_outlives_the_run()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let direct = format!(
+        "INSERT INTO public.mxv_lost_roles SELECT r.rolname {BY_OWNER} AND (r.rolname, d.datname) NOT IN {PAIRS};"
+    );
+    let at = positions(
+        &sql,
+        &[
+            "CREATE TABLE IF NOT EXISTS public.mxv_lost_roles (rolname name NOT NULL);",
+            "BEGIN;",
+            "INSERT INTO public.mxv_lost_roles SELECT m.rolname FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE left(g.rolname, 7) = 'mxv-db-' AND (m.rolname, g.rolname) NOT IN (VALUES ('mxv-task', 'mxv-db-audit'), ('mxv-task', 'mxv-db-db'), ('web', 'mxv-db-audit'), ('web', 'mxv-db-db'), ('worker', 'mxv-db-db'));",
+            "INSERT INTO public.mxv_lost_roles SELECT rolname FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND left(rolname, 3) <> 'pg_' AND rolname NOT IN ('mxv-task', 'web', 'worker');",
+            &direct,
+        ],
+    );
+    assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{sql}");
+    let first_revoke = sql.find("SELECT format('REVOKE").unwrap();
+    assert!(at[4] < first_revoke, "{sql}");
+    // The table is emptied only by the last termination, so a run that
+    // dies before leaves the next run to end the sessions of its roles.
+    let empty = sql.find("DELETE FROM public.mxv_lost_roles;").unwrap();
+    assert!(sql.rfind("pg_terminate_backend").unwrap() < empty, "{sql}");
+    assert!(empty < first_create(&sql), "{sql}");
+    assert!(!sql.contains("TEMPORARY TABLE"), "{sql}");
+}
+
+#[test]
+fn the_sql_revokes_each_passed_on_and_direct_grant_every_grant_option_and_public_inside_the_transaction_and_again_after_it()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let by_owner = format!(
+        "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) {BY_OWNER} AND (r.rolname, d.datname) NOT IN {PAIRS} GROUP BY d.datname, r.rolname \\gexec"
+    );
+    let option = format!(
+        "SELECT format('REVOKE GRANT OPTION FOR CONNECT, TEMPORARY ON DATABASE %I FROM %I CASCADE', d.datname, r.rolname) {BY_OWNER} AND a.is_grantable GROUP BY d.datname, r.rolname \\gexec"
+    );
+    let public = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', datname) FROM pg_database \\gexec";
+    let commit = sql.find("COMMIT;").unwrap();
+    // A grant that a role passed on goes before the grant option it used.
+    assert!(
+        sql.find(PASSED_ON).unwrap() < sql.find(option.as_str()).unwrap(),
+        "{sql}"
+    );
+    for line in [PASSED_ON, by_owner.as_str(), option.as_str(), public] {
+        let at: Vec<usize> = sql.match_indices(line).map(|(at, _)| at).collect();
+        assert_eq!(at.len(), 2, "{line} is not in\n{sql} twice");
+        assert!(at[0] < commit && commit < at[1], "{line} in\n{sql}");
         assert!(
-            sql.lines().any(|got| got == line),
-            "{line} is not in\n{sql}"
+            at[1] < first_create(&sql),
+            "{line} comes after a create in\n{sql}"
         );
     }
-    // The revocations come after every grant, so a membership that the
-    // needs name is never revoked and granted again.
-    let last_grant = sql.rfind("GRANT \"").unwrap();
-    assert!(sql.find(revoke).unwrap() > last_grant, "{sql}");
-    assert!(!sql.contains("DROP"), "{sql}");
+    // Only grants that the owner made are selected for the owner's REVOKE.
+    assert!(!sql.contains("rolsuper)"), "{sql}");
+}
+
+#[test]
+fn the_sql_ends_the_sessions_and_makes_the_first_change_of_each_row_before_the_other_revocations_of_each_transaction_and_ends_them_after_each_commit()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let begins: Vec<usize> = sql.match_indices("BEGIN;\n").map(|(at, _)| at).collect();
+    let commits: Vec<usize> = sql.match_indices("COMMIT;\n").map(|(at, _)| at).collect();
+    assert_eq!((begins.len(), commits.len()), (2, 2), "{sql}");
+    let first = sql
+        .find(locked(&format!("{MEMBERSHIPS_AND_LOGINS} UNION ALL {PUBLIC}")).as_str())
+        .unwrap_or_else(|| panic!("no first locked step in\n{sql}"));
+    let second = sql
+        .find(locked(PUBLIC).as_str())
+        .unwrap_or_else(|| panic!("no second locked step in\n{sql}"));
+    let passed_on: Vec<usize> = sql.match_indices(PASSED_ON).map(|(at, _)| at).collect();
+    assert!(begins[0] < first && first < passed_on[0], "{sql}");
+    assert!(passed_on[0] < commits[0], "{sql}");
+    assert!(commits[0] < begins[1] && begins[1] < second, "{sql}");
+    assert!(second < passed_on[1] && passed_on[1] < commits[1], "{sql}");
+    // Each locked step ends the sessions, catches only a lock wait that
+    // ran out and a row that another session changed and committed while
+    // the step waited for it, and gives up after a bounded number of
+    // tries. Any other internal error stops the run.
+    assert_eq!(
+        sql.matches("EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= 20 OR (SQLSTATE = 'XX000' AND SQLERRM NOT IN ('tuple concurrently updated', 'tuple concurrently deleted')) THEN RAISE; END IF;")
+            .count(),
+        2,
+        "{sql}"
+    );
+    // After each commit the run ends the sessions, all of them before it
+    // waits for any.
+    let ended = sql.find(terminate("").as_str()).unwrap();
+    assert!(commits[0] < ended && ended < begins[1], "{sql}");
+    let last = sql.find(terminate(EMPTY_OR_WARN).as_str()).unwrap();
+    assert!(commits[1] < last && last < first_create(&sql), "{sql}");
+    assert!(!sql.contains("pg_terminate_backend(s.pid, 5000)"), "{sql}");
+}
+
+#[test]
+fn the_sql_empties_the_lost_role_table_only_when_every_ended_session_has_exited_and_otherwise_logs_how_many_have_not()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let last = sql.find(terminate(EMPTY_OR_WARN).as_str()).unwrap();
+    // The only statement that empties the table is the one inside the last
+    // termination, after its count of the sessions still running.
+    assert_eq!(
+        sql.matches("DELETE FROM public.mxv_lost_roles").count(),
+        1,
+        "{sql}"
+    );
+    let empty = sql
+        .find("IF remaining = 0 THEN DELETE FROM public.mxv_lost_roles;")
+        .unwrap();
+    let counted = sql[last..].find("remaining := (SELECT count(*)").unwrap() + last;
+    assert!(last < counted && counted < empty, "{sql}");
+    // Warnings are on again when the count is logged.
+    let warnings_on = sql[last..]
+        .find("PERFORM set_config('client_min_messages', 'warning', true); LOOP")
+        .unwrap()
+        + last;
+    assert!(warnings_on < empty, "{sql}");
+}
+
+#[test]
+fn the_sql_resolves_names_in_postgresql_s_own_schema_before_it_runs_any_query() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let path = sql
+        .find("SET search_path = pg_catalog, pg_temp;\n")
+        .unwrap_or_else(|| panic!("no search_path in\n{sql}"));
+    assert!(path < sql.find("CREATE TABLE").unwrap(), "{sql}");
+    assert!(path < sql.find("SELECT").unwrap(), "{sql}");
+}
+
+#[test]
+fn the_sql_refuses_a_lost_role_table_that_another_role_owns_before_it_writes_to_it() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let check = sql
+        .find("DO $mxv$ BEGIN IF EXISTS (SELECT FROM pg_class WHERE oid = 'public.mxv_lost_roles'::regclass AND (relkind <> 'r' OR relowner <> (SELECT oid FROM pg_roles WHERE rolname = current_user))) THEN RAISE EXCEPTION")
+        .unwrap_or_else(|| panic!("no owner check in\n{sql}"));
+    assert!(
+        sql.find("CREATE TABLE IF NOT EXISTS").unwrap() < check,
+        "{sql}"
+    );
+    assert!(check < sql.find("INSERT INTO").unwrap(), "{sql}");
+    assert!(check < sql.find("BEGIN;").unwrap(), "{sql}");
 }
 
 /// Writes a fake `psql` in `dir` that saves its arguments, some of its
