@@ -534,7 +534,11 @@ fn up_withholds_the_sign_in_when_the_approval_holds_an_older_sign_in_of_the_same
 fn up_withholds_the_sign_in_when_the_approval_is_an_old_line_with_no_format() {
     let setup = Setup::new(false);
     setup.grant_secrets();
-    setup.plant_approval(|scope, check| serde_json::json!({"scope": scope, "check": check}));
+    // The old line holds a sign_in, so the assertion that `up` never quotes
+    // it can fail.
+    setup.plant_approval(|scope, check| {
+        serde_json::json!({"scope": scope, "check": check, "sign_in": "acme login STALE6"})
+    });
     assert_up_withholds_the_sign_in(&setup, "STALE6");
 }
 
