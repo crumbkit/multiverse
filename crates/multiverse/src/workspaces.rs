@@ -18,9 +18,11 @@ use crate::manifest::{Manifest, ManifestError};
 use crate::mirror::{Origin, RepoOrigin};
 use crate::name::WorkspaceName;
 use crate::record::{self, Checkout, HostData, Workspace, WorkspaceKind, WorkspaceState};
-use crate::repo_url::{GitRemote, RepoUrlError};
+use crate::repo_url::GitRemote;
 use crate::store::{self, Created, Records, Store};
 use crate::template::Found as FoundTemplate;
+
+pub use source::RepoSource;
 
 #[cfg(test)]
 mod clone_tests;
@@ -28,6 +30,7 @@ mod clone_tests;
 mod host_tests;
 #[cfg(test)]
 mod multi_tests;
+mod source;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -81,42 +84,6 @@ pub struct Workspaces<B> {
 /// How long `create` waits for another command to finish with a mirror: a
 /// whole fetch and a clone without files, which is what the lock covers.
 pub const MIRROR_WAIT: Duration = FETCH_DEADLINE.saturating_add(LOCAL_DEADLINE);
-
-/// Where the checkout of a [`Repo`] comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RepoSource {
-    /// The person's repository, or any directory inside it.
-    Path(PathBuf),
-    /// An origin, which mxv fetches into its mirror and clones from, with
-    /// no repository of the person's on this machine.
-    Origin(RepoOrigin),
-}
-
-impl RepoSource {
-    /// Returns what `argument`, a `--repo` value, names. A value that names
-    /// an existing directory is a path, so no value that names a
-    /// repository on this machine changes its meaning. Otherwise a URL or
-    /// the short form that [`RepoOrigin::parse`] reads is an origin, and
-    /// any other value is a path, which fails as one that does not exist.
-    ///
-    /// # Errors
-    ///
-    /// Returns why [`RepoOrigin::parse`] refuses a value that is a URL, or
-    /// the short form, that can carry a credential or reach git as an
-    /// option, such as `https://someone:token@github.com/acme/app`.
-    pub fn from_argument(argument: impl Into<PathBuf>) -> Result<Self, RepoUrlError> {
-        let path = argument.into();
-        if path.is_dir() {
-            return Ok(Self::Path(path));
-        }
-        match path.to_str().map(RepoOrigin::parse) {
-            Some(Ok(origin)) => Ok(Self::Origin(origin)),
-            Some(Err(RepoUrlError::Malformed)) | None => Ok(Self::Path(path)),
-            Some(Err(refusal)) => Err(refusal),
-        }
-    }
-}
 
 /// A repository that a workspace checks out, and the folder that holds its
 /// checkout.

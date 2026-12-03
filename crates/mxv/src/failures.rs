@@ -557,6 +557,13 @@ pub(crate) enum MxvFailure {
     Library(Error),
 }
 
+impl From<RepoUrlError> for MxvFailure {
+    /// Reads a refused `--repo` value as [`MxvFailure::OriginRefused`].
+    fn from(refusal: RepoUrlError) -> Self {
+        Self::OriginRefused { refusal }
+    }
+}
+
 impl From<Error> for MxvFailure {
     fn from(error: Error) -> Self {
         match error {

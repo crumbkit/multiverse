@@ -125,9 +125,7 @@ fn repos(args: &NewArgs) -> Result<Vec<Repo>, MxvFailure> {
 /// as [`RepoSource::from_argument`] reads it, with the folder `folder`, when
 /// one is given.
 fn repo_of(path: &std::path::Path, folder: Option<&str>) -> Result<Repo, MxvFailure> {
-    let source =
-        RepoSource::from_argument(path).map_err(|refusal| MxvFailure::OriginRefused { refusal })?;
-    let repo = Repo::of(source);
+    let repo = Repo::of(RepoSource::from_argument(path)?);
     match folder {
         Some(folder) => repo
             .with_folder(folder)
