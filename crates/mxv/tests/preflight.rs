@@ -3,10 +3,6 @@
 //! repository in a temporary directory and runs the built `mxv` binary.
 
 #![cfg(test)]
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the tests read the files and directories that they and the code under test write"
-)]
 
 #[path = "support/git.rs"]
 mod support;
@@ -14,6 +10,7 @@ mod support;
 use std::fs;
 use std::path::PathBuf;
 
+use multiverse::{Approvals, Manifest, Secret};
 use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
@@ -53,27 +50,43 @@ impl Setup {
         path
     }
 
+    /// The directory of mxv's state.
+    fn state(&self) -> PathBuf {
+        self.root().join("state").join("mxv")
+    }
+
+    /// The approvals of the workspaces of the repository `app`.
+    fn approvals(&self) -> Approvals {
+        let scope = self.root().join("app").display().to_string();
+        Approvals::in_state(&self.state(), &scope)
+    }
+
     /// Approves, as a person would at a terminal, every check command that
-    /// `text` declares.
+    /// `text` declares, with its `sign_in`.
     fn approve(&self, text: &str) {
-        let dir = self.root().join("state").join("mxv");
-        fs::create_dir_all(&dir).unwrap();
+        let manifest = Manifest::parse(text, &self.root().join("mxv.toml")).unwrap();
+        let secrets: Vec<&Secret> = manifest.secrets.values().collect();
+        self.approvals().approve(&secrets).unwrap();
+    }
+
+    /// Writes, for every check command that `text` declares, the line that
+    /// mxv wrote before an approval covered the `sign_in`.
+    fn approve_the_old_way(&self, text: &str) {
+        fs::create_dir_all(self.state()).unwrap();
+        let scope = self.root().join("app").display().to_string();
         let lines: String = text
             .lines()
             .filter_map(|line| line.strip_prefix("check = "))
             .map(|array| {
                 let words: Vec<String> = serde_json::from_str(array).unwrap();
-                let scope = self.root().join("app").display().to_string();
                 format!("{}\n", serde_json::json!({"scope": scope, "check": words}))
             })
             .collect();
-        let file = dir.join("preflight-approved");
-        let kept = fs::read_to_string(&file).unwrap_or_default();
         #[expect(
             clippy::disallowed_methods,
-            reason = "the test writes the file that approving at a terminal writes"
+            reason = "the test writes the file that an earlier mxv wrote"
         )]
-        fs::write(file, format!("{kept}{lines}")).unwrap();
+        fs::write(self.state().join("preflight-approved"), lines).unwrap();
     }
 
     fn command(&self) -> Command {
@@ -137,17 +150,66 @@ impl Setup {
 }
 
 #[test]
-fn mxv_new_prints_one_message_naming_the_table_of_every_missing_sign_in() {
+fn mxv_new_prints_one_message_quoting_the_approved_sign_in_of_every_failed_check() {
     let setup = Setup::new();
     let (exit, _, stderr) = setup.new_workspace(MISSING_AND_PRESENT);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(stderr.matches("sign-ins are needed").count(), 1, "{stderr}");
-    assert!(stderr.contains("2 sign-ins are needed"), "{stderr}");
-    assert!(stderr.contains("`[secrets.aws]`"), "{stderr}");
-    assert!(stderr.contains("`[secrets.op]`"), "{stderr}");
-    for quoted in ["aws sso login", "op signin", "never needed"] {
-        assert!(!stderr.contains(quoted), "{quoted} in {stderr}");
-    }
+    assert!(
+        stderr.contains("2 sign-ins are needed before work starts. Run `aws sso login --profile work` for `[secrets.aws]` and `op signin --account my` for `[secrets.op]`, then run `mxv preflight` to check again"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("never needed"), "{stderr}");
+}
+
+#[test]
+fn mxv_new_never_quotes_the_sign_in_of_a_check_that_no_one_approved() {
+    let setup = Setup::new();
+    let manifest = "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login SENTINEL7\"\n";
+    let (exit, _, stderr) = setup.new_unapproved(manifest);
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(stderr.contains("did not run the check of aws"), "{stderr}");
+    assert!(!stderr.contains("SENTINEL7"), "{stderr}");
+    let (exit, stdout, stderr) = setup.text(&["preflight", "-w", "triage"]);
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(
+        stdout.contains("aws: not checked, because no one approved its command"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("SENTINEL7") && !stderr.contains("SENTINEL7"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn an_approval_written_before_it_covered_the_sign_in_approves_nothing() {
+    let setup = Setup::new();
+    let manifest = "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login SENTINEL8\"\n";
+    setup.approve_the_old_way(manifest);
+    let (exit, _, stderr) = setup.new_unapproved(manifest);
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(stderr.contains("did not run the check of aws"), "{stderr}");
+    assert!(!stderr.contains("SENTINEL8"), "{stderr}");
+    let (exit, document) = setup.json(&["preflight", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["data"]["secrets"][0]["reason"], "not_approved");
+    assert_eq!(document["data"]["secrets"][0]["sign_in"], Value::Null);
+}
+
+#[test]
+fn an_approval_written_with_the_sign_in_approves_the_check() {
+    let setup = Setup::new();
+    let manifest = "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login\"\n";
+    setup.approve_the_old_way(manifest);
+    setup.approve(manifest);
+    let (exit, _, stderr) = setup.new_unapproved(manifest);
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(!stderr.contains("did not run the check"), "{stderr}");
+    assert!(
+        stderr.contains("Run `aws sso login` for `[secrets.aws]`"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -201,8 +263,10 @@ fn mxv_up_prints_the_list_once_and_does_not_change_its_result() {
     setup.new_workspace(manifest);
     let (exit, _, stderr) = setup.text(&["up", "-w", "triage"]);
     assert_eq!(stderr.matches("sign-in is needed").count(), 1, "{stderr}");
-    assert!(stderr.contains("`[secrets.aws]`"), "{stderr}");
-    assert!(!stderr.contains("aws sso login"), "{stderr}");
+    assert!(
+        stderr.contains("1 sign-in is needed before work starts. Run `aws sso login` for `[secrets.aws]`, then run `mxv preflight` to check again"),
+        "{stderr}"
+    );
     let working = "[secrets.vault]\ncheck = [\"true\"]\nsign_in = \"never needed\"\n";
     setup.approve(working);
     let path = setup.manifest(working);
@@ -238,7 +302,7 @@ fn mxv_preflight_lists_each_secret_and_every_sign_in_needed() {
     setup.new_workspace(MISSING_AND_PRESENT);
     let (exit, document) = setup.json(&["preflight", "-w", "triage"]);
     assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["schema"], "mxv/preflight/v2", "{document}");
+    assert_eq!(document["schema"], "mxv/preflight/v3", "{document}");
     let data = &document["data"];
     assert_eq!(data["state"], "sign_in_needed", "{document}");
     let secrets = data["secrets"].as_array().unwrap();
@@ -249,12 +313,14 @@ fn mxv_preflight_lists_each_secret_and_every_sign_in_needed() {
         .map(|secret| secret["name"].as_str().unwrap())
         .collect();
     assert_eq!(needing, ["aws", "op"]);
-    assert!(
-        secrets.iter().all(|secret| secret.get("sign_in").is_none()),
-        "{document}"
-    );
-    assert!(
-        !document.to_string().contains("aws sso login"),
+    let sign_ins: Vec<&Value> = secrets.iter().map(|secret| &secret["sign_in"]).collect();
+    assert_eq!(
+        sign_ins,
+        [
+            &Value::from("aws sso login --profile work"),
+            &Value::from("op signin --account my"),
+            &Value::Null,
+        ],
         "{document}"
     );
 }
@@ -280,22 +346,20 @@ fn mxv_preflight_of_a_workspace_without_secrets_is_ready_and_lists_none() {
 }
 
 #[test]
-fn the_text_of_mxv_preflight_names_each_table_and_no_value_or_sign_in_command() {
+fn the_text_of_mxv_preflight_quotes_the_approved_sign_in_of_a_failed_check_and_no_value() {
     let setup = Setup::new();
     setup.new_workspace(
-        "[secrets.leaky]\ncheck = [\"sh\", \"-c\", \"echo hunter2; exit 1\"]\nsign_in = \"op read op://acme-other/acme-item/SENTINEL4\"\n",
+        "[secrets.leaky]\ncheck = [\"sh\", \"-c\", \"echo hunter2; exit 1\"]\nsign_in = \"acme login --profile work\"\n",
     );
     let (exit, stdout, stderr) = setup.text(&["preflight", "-w", "triage"]);
     assert_eq!(exit, 0, "{stderr}");
-    assert!(stdout.contains("`[secrets.leaky]`"), "{stdout}");
     assert!(
-        stdout.contains("the way you normally do, or ask the repository's owner how"),
+        stdout.contains("leaky: sign in with `acme login --profile work` (the check failed)\n"),
         "{stdout}"
     );
-    assert!(!stdout.contains("sign_in"), "{stdout}");
     assert!(
-        !stdout.contains("SENTINEL4") && !stderr.contains("SENTINEL4"),
-        "{stdout}{stderr}"
+        stdout.ends_with("1 sign-in is needed before work starts. Run `acme login --profile work` for `[secrets.leaky]`, then run `mxv preflight` to check again.\n"),
+        "{stdout}"
     );
     assert!(!stdout.contains("hunter2") && !stderr.contains("hunter2"));
 }

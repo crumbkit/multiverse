@@ -33,7 +33,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use multiverse::{Runs, Store};
+use multiverse::{Approvals, Runs, Store};
 use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
@@ -267,6 +267,22 @@ impl Setup {
         );
     }
 
+    /// Approves the check and `sign_in` of every `[secrets.*]` table of the
+    /// workspace, as a person at a terminal would by answering yes to `mxv
+    /// preflight`.
+    fn approve_checks(&self) {
+        let state = self.root().join("state/mxv");
+        let store = Store::new(state.join("workspaces"));
+        let name = multiverse::WorkspaceName::try_from("triage".to_owned()).unwrap();
+        let workspace = store.read(&name).unwrap().unwrap();
+        let secrets = workspace.secrets().unwrap();
+        let secrets: Vec<&multiverse::Secret> =
+            secrets.iter().map(|(_, secret, _)| secret).collect();
+        Approvals::in_state(&state, &workspace.approval_scope())
+            .approve(&secrets)
+            .unwrap();
+    }
+
     /// Returns each file under the state and data directories whose text
     /// holds [`FAKE_VALUE`].
     fn files_holding_the_value(&self) -> Vec<PathBuf> {
@@ -412,7 +428,7 @@ fn an_ungranted_secret_fails_only_its_unit_and_its_dependents_say_why_without_ru
 }
 
 #[test]
-fn a_store_that_cannot_read_a_granted_secret_fails_its_unit_with_the_sign_in_of_its_table() {
+fn a_store_that_cannot_read_a_granted_secret_names_the_table_of_a_sign_in_that_no_one_approved() {
     let setup = Setup::new(false);
     setup.grant_secrets();
 
@@ -440,6 +456,33 @@ fn a_store_that_cannot_read_a_granted_secret_fails_its_unit_with_the_sign_in_of_
     assert!(!recovery.contains("sign_in"), "{document}");
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
     assert!(setup.op_log().exists(), "mxv did not run op");
+}
+
+#[test]
+fn a_store_that_cannot_read_a_granted_secret_quotes_the_approved_sign_in_of_its_table() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.approve_checks();
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert_eq!(
+        failure["fields"]["sign_in_table"], "client_secret",
+        "{document}"
+    );
+    assert_eq!(
+        failure["fields"]["sign_in"], "op signin --account acme.1password.com",
+        "{document}"
+    );
+    let recovery = failure["recovery"].to_string();
+    assert!(
+        recovery.contains("sign in with `op signin --account acme.1password.com`, the sign_in of `[secrets.client_secret]` that you approved"),
+        "{document}"
+    );
+    assert_eq!(row(&document, "notes")["state"], "running", "{document}");
 }
 
 #[test]

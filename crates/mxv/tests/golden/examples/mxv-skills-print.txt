@@ -31,10 +31,11 @@ workspace that holds the current directory. Pass `-w NAME` from anywhere else.
 
 ## Check sign-ins before work starts
 
-A manifest's `[secrets.<name>]` tables give a `check` command and a `sign_in`
-command line. `mxv new`, `mxv restore` and `mxv up` warn once with every
-sign-in that is needed. Pass that list on at once, then run
-`mxv preflight` after they sign in. Only a person approves checks, at a terminal.
+Each `[secrets.<name>]` table gives a `check` and a `sign_in`.
+`mxv new`, `mxv restore` and `mxv up` warn once with every sign-in that is
+needed and its approved `sign_in`. Pass that list on at once, then run
+`mxv preflight` after they sign in. Only a person approves checks, at a
+terminal.
 
 ## Resume a workspace and read its state
 

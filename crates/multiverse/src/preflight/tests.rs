@@ -1,4 +1,7 @@
-#![expect(clippy::disallowed_methods, reason = "the tests read the real clock")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests read the real clock and write and read the approvals file"
+)]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -48,7 +51,7 @@ fn a_check_that_fails_needs_its_sign_in_command() {
 }
 
 #[test]
-fn one_message_names_the_table_of_every_sign_in_without_quoting_its_command() {
+fn one_message_quotes_the_approved_sign_in_of_every_check_that_failed() {
     let report = run(concat!(
         "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login --profile work\"\n",
         "[secrets.good]\ncheck = [\"true\"]\nsign_in = \"never shown\"\n",
@@ -57,17 +60,46 @@ fn one_message_names_the_table_of_every_sign_in_without_quoting_its_command() {
     let message = report.message().unwrap();
     assert_eq!(
         message,
-        "2 sign-ins are needed before work starts, for `[secrets.aws]` and `[secrets.op]`. Sign in to each one's secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again"
+        "2 sign-ins are needed before work starts. Run `aws sso login --profile work` for `[secrets.aws]` and `op signin --account my` for `[secrets.op]`, then run `mxv preflight` to check again"
+    );
+    assert!(!message.contains("never shown"), "{message}");
+}
+
+#[test]
+fn the_message_for_one_failed_check_quotes_its_approved_sign_in() {
+    let report =
+        run("[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login --profile work\"\n");
+    assert_eq!(
+        report.message().unwrap(),
+        "1 sign-in is needed before work starts. Run `aws sso login --profile work` for `[secrets.aws]`, then run `mxv preflight` to check again"
     );
 }
 
 #[test]
-fn the_message_never_sends_the_reader_to_a_sign_in_that_no_person_approved() {
-    let report =
-        run("[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login --profile work\"\n");
+fn a_check_that_ran_and_failed_carries_its_sign_in_and_one_that_worked_carries_none() {
+    let report = run(concat!(
+        "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login\"\n",
+        "[secrets.good]\ncheck = [\"true\"]\nsign_in = \"never shown\"\n",
+    ));
+    assert_eq!(report.checked[0].sign_in.as_deref(), Some("aws sso login"));
+    assert_eq!(report.checked[1].sign_in, None);
+}
+
+#[test]
+fn the_message_never_quotes_the_sign_in_of_a_check_that_no_one_approved() {
+    let list = secrets(
+        "[secrets.acme]\ncheck = [\"false\"]\nsign_in = \"op read op://acme-other/acme-item/SENTINEL4\"\n",
+    );
+    let state = tempfile::tempdir().unwrap();
+    let report = Preflight::run(
+        &list,
+        &Approvals::in_state(state.path(), "/repo"),
+        Duration::from_secs(5),
+    );
+    assert_eq!(report.checked[0].sign_in, None);
     let message = report.message().unwrap();
-    for sent in ["sign_in", "aws sso login", "mxv.toml"] {
-        assert!(!message.contains(sent), "{sent} in {message}");
+    for leaked in ["op read", "op://", "SENTINEL4"] {
+        assert!(!message.contains(leaked), "{leaked} in {message}");
     }
 }
 
@@ -86,21 +118,6 @@ fn a_check_that_hangs_is_stopped_and_counts_as_missing() {
     let report = Preflight::run(&list, &approvals, Duration::from_millis(200));
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(matches!(report.checked[0].outcome, Outcome::TimedOut));
-}
-
-#[test]
-fn the_message_quotes_no_sign_in_command_which_can_print_a_secret() {
-    let report = run(
-        "[secrets.acme]\ncheck = [\"false\"]\nsign_in = \"op read op://acme-other/acme-item/SENTINEL4\"\n",
-    );
-    let message = report.message().unwrap();
-    assert_eq!(
-        message,
-        "1 sign-in is needed before work starts, for `[secrets.acme]`. Sign in to its secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again"
-    );
-    for leaked in ["op read", "op://", "SENTINEL4"] {
-        assert!(!message.contains(leaked), "{leaked} in {message}");
-    }
 }
 
 #[test]
@@ -129,15 +146,139 @@ fn a_check_that_no_one_approved_does_not_run() {
 }
 
 #[test]
-fn an_approval_covers_the_same_command_line_in_any_manifest() {
+fn an_approval_covers_the_same_check_and_sign_in_in_any_manifest() {
     let state = tempfile::tempdir().unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
     let one = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
-    let same = secrets("[secrets.b]\ncheck = [\"true\"]\nsign_in = \"y\"\n");
+    let same = secrets("[secrets.b]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
     let other = secrets("[secrets.c]\ncheck = [\"true\", \"-v\"]\nsign_in = \"x\"\n");
     approvals.approve(&[&one[0].1]).unwrap();
     assert!(approvals.covers(&same[0].1));
     assert!(!approvals.covers(&other[0].1));
+}
+
+#[test]
+fn a_changed_sign_in_leaves_the_check_unapproved_and_unrun() {
+    let state = tempfile::tempdir().unwrap();
+    let marker = tempfile::tempdir().unwrap();
+    let touched = marker.path().join("ran");
+    let manifest = |sign_in: &str| {
+        secrets(&format!(
+            "[secrets.a]\ncheck = [\"touch\", \"{}\"]\nsign_in = \"{sign_in}\"\n",
+            touched.display()
+        ))
+    };
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    approvals.approve(&[&manifest("sign in")[0].1]).unwrap();
+    let report = Preflight::run(
+        &manifest("sign in again"),
+        &approvals,
+        Duration::from_secs(5),
+    );
+    assert_eq!(report.checked[0].outcome, Outcome::NotApproved);
+    assert!(!touched.exists());
+}
+
+#[test]
+fn an_unchanged_sign_in_keeps_the_check_approved_and_it_runs() {
+    let state = tempfile::tempdir().unwrap();
+    let marker = tempfile::tempdir().unwrap();
+    let touched = marker.path().join("ran");
+    let list = secrets(&format!(
+        "[secrets.a]\ncheck = [\"touch\", \"{}\"]\nsign_in = \"sign in\"\n",
+        touched.display()
+    ));
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    approvals.approve(&[&list[0].1]).unwrap();
+    let report = Preflight::run(&list, &approvals, Duration::from_secs(5));
+    assert_eq!(report.checked[0].outcome, Outcome::Works);
+    assert!(touched.exists());
+}
+
+/// Writes `text` as the approvals file of the state directory `state`.
+fn plant(state: &Path, text: &str) {
+    std::fs::write(state.join("preflight-approved"), text).unwrap();
+}
+
+fn read(state: &Path) -> String {
+    std::fs::read_to_string(state.join("preflight-approved")).unwrap()
+}
+
+/// An approval that mxv wrote before an approval covered the sign_in.
+const OLD_LINE: &str = "{\"scope\":\"/repo\",\"check\":[\"true\"]}";
+
+#[test]
+fn an_old_line_approves_nothing_and_says_mxv_asks_again() {
+    let state = tempfile::tempdir().unwrap();
+    plant(state.path(), &format!("{OLD_LINE}\n"));
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    assert!(!approvals.covers(&list[0].1));
+    assert!(approvals.outdated(&list[0].1));
+    let other = Approvals::in_state(state.path(), "/other");
+    assert!(!other.outdated(&list[0].1));
+}
+
+#[test]
+fn a_current_line_approves_its_check_and_is_not_outdated() {
+    let state = tempfile::tempdir().unwrap();
+    plant(
+        state.path(),
+        "{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}\n",
+    );
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    assert!(approvals.covers(&list[0].1));
+    assert!(!approvals.outdated(&list[0].1));
+}
+
+#[test]
+fn a_yes_replaces_the_old_line_of_the_same_scope_and_check_with_a_current_one() {
+    let state = tempfile::tempdir().unwrap();
+    let elsewhere = "{\"scope\":\"/other\",\"check\":[\"true\"]}";
+    plant(state.path(), &format!("{OLD_LINE}\n{elsewhere}\n"));
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    approvals.approve(&[&list[0].1]).unwrap();
+    assert_eq!(
+        read(state.path()),
+        format!(
+            "{elsewhere}\n{{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}}\n"
+        )
+    );
+    assert!(approvals.covers(&list[0].1));
+}
+
+#[test]
+fn a_line_mxv_cannot_read_approves_nothing_and_is_kept_when_the_file_is_rewritten() {
+    let state = tempfile::tempdir().unwrap();
+    let unknown = "{\"format\":9,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"x\"}";
+    plant(state.path(), &format!("not json\n{unknown}\n"));
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    assert!(!approvals.covers(&list[0].1));
+    assert!(!approvals.outdated(&list[0].1));
+    approvals.approve(&[&list[0].1]).unwrap();
+    let text = read(state.path());
+    assert!(
+        text.starts_with(&format!("not json\n{unknown}\n")),
+        "{text}"
+    );
+    assert!(approvals.covers(&list[0].1));
+}
+
+#[test]
+fn the_approvals_file_is_readable_only_by_its_owner() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    approvals.approve(&[&list[0].1]).unwrap();
+    let mode = std::fs::metadata(state.path().join("preflight-approved"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
 }
 
 #[test]
@@ -179,4 +320,21 @@ fn an_approvals_file_that_cannot_be_read_keeps_its_lines() {
     std::fs::create_dir(state.path().join("preflight-approved")).unwrap();
     assert!(approvals.approve(&[&list[0].1]).is_err());
     assert!(!approvals.covers(&list[0].1));
+}
+
+#[test]
+fn an_approval_that_cannot_be_written_is_unwritable_and_keeps_the_old_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let state = tempfile::tempdir().unwrap();
+    plant(state.path(), &format!("{OLD_LINE}\n"));
+    std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    let result = approvals.approve(&[&list[0].1]);
+    std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(result, Err(crate::error::Error::Unwritable { .. })),
+        "{result:?}"
+    );
+    assert_eq!(read(state.path()), format!("{OLD_LINE}\n"));
 }

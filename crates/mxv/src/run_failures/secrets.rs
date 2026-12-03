@@ -8,17 +8,30 @@ use multiverse::{SecretFailure, SecretProblem};
 
 use crate::failures::shown;
 
+/// A unit that `up` or `restart` left out because one of its secrets could
+/// not be read, with the `sign_in` of the `[secrets.*]` table named after
+/// the variable when a person approved it with the table's check.
+#[derive(Debug)]
+pub(crate) struct Withheld {
+    /// The unit, the variable and why, which holds no value.
+    pub(crate) failure: SecretFailure,
+    /// The table's `sign_in`, set only when the store could not give the
+    /// value and the workspace's approvals cover the table's current check
+    /// and `sign_in`.
+    pub(crate) sign_in: Option<String>,
+}
+
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
 /// workspace `workspace`. Only a person at a terminal can grant a
 /// reference, because `up` asks there. A store that could not give the
 /// value, when a `[secrets.*]` table is named after the variable, is signed
-/// in to the way the person normally does, or as the repository's owner
-/// says. The recovery names the table and never sends the reader to its
-/// `sign_in`, which a repository can write as a command that prints a
-/// secret and no person approved. A secret without a bind is saved in the login
-/// Keychain with the `security` command that names its service and
-/// account, which asks for the value.
-pub(super) fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recovery {
+/// in to with the table's `sign_in` when a person approved it, and
+/// otherwise the way the person normally does, or as the repository's
+/// owner says. A secret without a bind is saved in the login Keychain with
+/// the `security` command that names its service and account, which asks
+/// for the value.
+pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery {
+    let failure = &withheld.failure;
     let up = Call::new(&["up"])
         .value("workspace", workspace)
         .value("processes", &failure.unit);
@@ -34,10 +47,15 @@ pub(super) fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recov
             Then::Run(up),
         ),
         (_, Some(table)) => Recovery::after(
-            format!(
-                "sign in to {}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how",
-                failure.source.store()
-            ),
+            match &withheld.sign_in {
+                Some(sign_in) => format!(
+                    "sign in with `{sign_in}`, the sign_in of `[secrets.{table}]` that you approved"
+                ),
+                None => format!(
+                    "sign in to {}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how",
+                    failure.source.store()
+                ),
+            },
             Then::Run(up),
         ),
         (_, None) if failure.keychain.is_some() => {
@@ -68,9 +86,11 @@ pub(super) fn secret_recovery(workspace: &str, failure: &SecretFailure) -> Recov
 /// Returns the fields of [`RunFailure::Secret`]: the workspace, the unit,
 /// the variable, its store and reference, the file that declares it, and
 /// the name of the `[secrets.*]` table whose `sign_in` signs in to the
-/// store when there is one, and the Keychain service and account of a
-/// secret without a bind. None holds a value or a `sign_in`.
-pub(super) fn secret_fields<'a>(workspace: &'a str, failure: &'a SecretFailure) -> Vec<Field<'a>> {
+/// store when there is one, with its `sign_in` when a person approved it,
+/// and the Keychain service and account of a secret without a bind. None
+/// holds a value or an unapproved `sign_in`.
+pub(super) fn secret_fields<'a>(workspace: &'a str, withheld: &'a Withheld) -> Vec<Field<'a>> {
+    let failure = &withheld.failure;
     let mut fields = vec![
         Field::new("workspace", workspace),
         Field::new("unit", &failure.unit),
@@ -83,6 +103,9 @@ pub(super) fn secret_fields<'a>(workspace: &'a str, failure: &'a SecretFailure) 
     fields.push(Field::new("file", shown(&failure.file)));
     if let Some(table) = &failure.sign_in_table {
         fields.push(Field::new("sign_in_table", table));
+    }
+    if let Some(sign_in) = &withheld.sign_in {
+        fields.push(Field::new("sign_in", sign_in));
     }
     if let Some(item) = &failure.keychain {
         fields.push(Field::new("keychain_service", &item.service));

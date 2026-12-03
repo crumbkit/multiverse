@@ -13,13 +13,17 @@
 //! the manifest declares.
 //!
 //! A check is a command that a repository's manifest declares, so mxv runs
-//! it only after a person approved that exact command line at a terminal.
-//! [`Approvals`] keeps the approved command lines in mxv's state directory,
-//! and a check that no approval covers reports [`Outcome::NotApproved`]
-//! without running.
+//! it only after a person approved that exact command line, together with
+//! the secret's `sign_in`, at a terminal. [`Approvals`] keeps the approved
+//! checks in mxv's state directory, and a check that no approval covers
+//! reports [`Outcome::NotApproved`] without running. mxv quotes a
+//! `sign_in` only from a check that ran, so only one that a person
+//! approved.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 use crate::manifest::Secret;
@@ -49,18 +53,44 @@ pub enum Outcome {
     NotApproved,
 }
 
-/// The check command lines that a person approved, kept one per line as a
-/// JSON object of a scope and the command's words in a file of mxv's state
-/// directory. The scope names the repositories that the workspace holds, so
+/// The checks that a person approved, kept one per line as a JSON object
+/// in a file of mxv's state directory. A current line holds
+/// `"format":2`, a scope, the check command's words and the
+/// secret's `sign_in`, and approves a check only when all three match the
+/// manifest. The scope names the repositories that the workspace holds, so
 /// an approval covers every workspace of those repositories that declares
-/// the same command line, and no other repository, whose files the command
-/// may read.
+/// the same check and `sign_in`, and no other repository, whose files the
+/// command may read. A line written before approvals covered the
+/// `sign_in`, which has no format, a line of another format and a line
+/// that is not JSON approve nothing, and a rewrite keeps them.
 #[derive(Clone, Debug)]
 pub struct Approvals {
     /// The file, or `None` when mxv has no state directory, in which case
     /// nothing is approved.
     path: Option<PathBuf>,
     scope: String,
+}
+
+/// The format of an approval line that covers a check and its `sign_in`.
+const APPROVAL_FORMAT: u64 = 2;
+
+/// An approval line as mxv reads it. A field that a line lacks reads as
+/// `None`, and a line whose fields have other types does not parse.
+#[derive(Deserialize)]
+struct ReadLine {
+    format: Option<u64>,
+    scope: String,
+    check: Vec<String>,
+    sign_in: Option<String>,
+}
+
+/// An approval line as mxv writes it, in this order of fields.
+#[derive(Serialize)]
+struct WrittenLine<'a> {
+    format: u64,
+    scope: &'a str,
+    check: &'a [String],
+    sign_in: &'a str,
 }
 
 impl Approvals {
@@ -84,7 +114,7 @@ impl Approvals {
         }
     }
 
-    /// Reads the approved lines. A missing file holds none.
+    /// Reads the lines of the file. A missing file holds none.
     fn lines(&self) -> Result<Vec<String>, Error> {
         let Some(path) = &self.path else {
             return Ok(Vec::new());
@@ -99,19 +129,60 @@ impl Approvals {
         }
     }
 
+    /// Returns the line of this scope that `line` holds for the check of
+    /// `secret`, or `None` when it holds another scope or check, or does
+    /// not parse.
+    fn read_line(&self, line: &str, secret: &Secret) -> Option<ReadLine> {
+        serde_json::from_str::<ReadLine>(line)
+            .ok()
+            .filter(|read| read.scope == self.scope && read.check == secret.check.words())
+    }
+
+    /// Reports whether `line` approves the check and `sign_in` of `secret`.
+    fn approves(&self, line: &str, secret: &Secret) -> bool {
+        self.read_line(line, secret).is_some_and(|read| {
+            read.format == Some(APPROVAL_FORMAT) && read.sign_in.as_ref() == Some(&secret.sign_in)
+        })
+    }
+
+    /// Reports whether `line` is an approval of the check of `secret` that
+    /// mxv wrote before an approval covered the `sign_in`.
+    fn is_old(&self, line: &str, secret: &Secret) -> bool {
+        self.read_line(line, secret)
+            .is_some_and(|read| read.format.is_none())
+    }
+
     fn line(&self, secret: &Secret) -> String {
-        serde_json::json!({"scope": self.scope, "check": secret.check.words()}).to_string()
+        serde_json::to_string(&WrittenLine {
+            format: APPROVAL_FORMAT,
+            scope: &self.scope,
+            check: secret.check.words(),
+            sign_in: &secret.sign_in,
+        })
+        .unwrap_or_default()
     }
 
     /// Reports whether a person approved the check command line of `secret`
-    /// for this scope. A file that cannot be read approves nothing.
+    /// together with its `sign_in` for this scope. A file that cannot be
+    /// read approves nothing.
     #[must_use]
     pub fn covers(&self, secret: &Secret) -> bool {
-        let line = self.line(secret);
-        self.lines().is_ok_and(|lines| lines.contains(&line))
+        self.lines()
+            .is_ok_and(|lines| lines.iter().any(|line| self.approves(line, secret)))
     }
 
-    /// Adds the check command lines of `secrets`.
+    /// Reports whether the file holds an approval of the check of `secret`
+    /// for this scope that mxv wrote before an approval covered the
+    /// `sign_in`, which approves nothing, so mxv can say why it asks again.
+    #[must_use]
+    pub fn outdated(&self, secret: &Secret) -> bool {
+        self.lines()
+            .is_ok_and(|lines| lines.iter().any(|line| self.is_old(line, secret)))
+    }
+
+    /// Approves the check command line and `sign_in` of each of `secrets`.
+    /// Each new line replaces an old line of this scope and the same check,
+    /// and every other line stays.
     ///
     /// # Errors
     ///
@@ -128,6 +199,7 @@ impl Approvals {
         };
         let mut lines = self.lines()?;
         for secret in secrets {
+            lines.retain(|line| !self.is_old(line, secret));
             let line = self.line(secret);
             if !lines.contains(&line) {
                 lines.push(line);
@@ -158,6 +230,9 @@ pub struct Checked {
     pub name: String,
     /// What the check showed.
     pub outcome: Outcome,
+    /// The secret's `sign_in`, set only when the check ran, so a person
+    /// approved it with the check, and did not work.
+    pub sign_in: Option<String>,
 }
 
 /// The result of checking every secret of a workspace.
@@ -179,13 +254,18 @@ impl Preflight {
     ) -> Self {
         let checked = secrets
             .iter()
-            .map(|(name, secret, dir)| Checked {
-                name: name.clone(),
-                outcome: if approvals.covers(secret) {
+            .map(|(name, secret, dir)| {
+                let outcome = if approvals.covers(secret) {
                     check(secret, dir, timeout)
                 } else {
                     Outcome::NotApproved
-                },
+                };
+                let failed = !matches!(outcome, Outcome::Works | Outcome::NotApproved);
+                Checked {
+                    name: name.clone(),
+                    outcome,
+                    sign_in: failed.then(|| secret.sign_in.clone()),
+                }
             })
             .collect();
         Self { checked }
@@ -209,35 +289,37 @@ impl Preflight {
             .collect()
     }
 
-    /// Returns one message that names every sign-in the person must do,
-    /// each by its `[secrets.*]` table, and every check that needs
-    /// approval, or `None` when every check worked. It asks the person to
-    /// sign in the way they normally do, or to ask the repository's owner,
-    /// and never sends them to a table's `sign_in`, because a repository
-    /// can write one that prints a secret and no person approved it.
+    /// Returns one message that quotes the `sign_in` of every check that
+    /// failed, each with its `[secrets.*]` table, and names every check
+    /// that needs approval, or `None` when every check worked. Only a
+    /// check that ran failed, so each quoted `sign_in` is one that a person
+    /// approved with its check.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         let missing = self.missing();
         let unapproved = self.unapproved();
         let mut parts: Vec<String> = Vec::new();
         if !missing.is_empty() {
-            let (plural, whose) = if missing.len() == 1 {
-                ("sign-in is", "its")
+            let plural = if missing.len() == 1 {
+                "sign-in is"
             } else {
-                ("sign-ins are", "each one's")
+                "sign-ins are"
             };
-            let tables: Vec<String> = missing
+            let runs: Vec<String> = missing
                 .iter()
-                .map(|checked| format!("`[secrets.{}]`", checked.name))
+                .map(|checked| match &checked.sign_in {
+                    Some(sign_in) => format!("`{sign_in}` for `[secrets.{}]`", checked.name),
+                    None => format!("the sign_in of `[secrets.{}]`", checked.name),
+                })
                 .collect();
-            let tables = match tables.split_last() {
+            let runs = match runs.split_last() {
                 Some((last, rest)) if !rest.is_empty() => {
                     format!("{} and {last}", rest.join(", "))
                 }
-                _ => tables.concat(),
+                _ => runs.concat(),
             };
             parts.push(format!(
-                "{} {plural} needed before work starts, for {tables}. Sign in to {whose} secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again",
+                "{} {plural} needed before work starts. Run {runs}, then run `mxv preflight` to check again",
                 missing.len(),
             ));
         }

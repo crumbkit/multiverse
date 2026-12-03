@@ -7,6 +7,27 @@ workspace may need to act on.
 
 ### Changed
 
+- Breaking: mxv prints a `[secrets.*]` table's `sign_in` again, but only
+  after a person approves it together with the table's check. The
+  approval prompt of `mxv preflight` shows each check and its `sign_in`,
+  and says that mxv prints the `sign_in` for a person or an agent to run.
+  `mxv preflight`, the warning of `mxv new`, `mxv restore` and `mxv up`,
+  and the recovery of `mxv::secret::unavailable` quote the `sign_in` of a
+  check whose approval covers the current check and `sign_in`, and keep
+  today's words for any other check. The `mxv::secret::unavailable`
+  failure gains a `sign_in` field in that case.
+- Breaking: an approval in `$XDG_STATE_HOME/mxv/preflight-approved` now
+  holds the check's `sign_in` beside its words, so a change to either one
+  in the manifest asks again. An approval written by an earlier mxv
+  approves nothing, and the prompt says why it asks again. Upgrade note:
+  run `mxv preflight` once at a terminal in a workspace of each set of
+  repositories and answer the prompt; until then `mxv new`, `restore` and
+  `up` report those checks as not approved and do not run them.
+- Breaking: the preflight document is now `mxv/preflight/v3`. Each
+  `secrets` row gains `sign_in`, the approved `sign_in` of a check that
+  ran and did not work, or null. The library's `Checked` gains the public
+  field `sign_in`, and `Approvals` gains `outdated`.
+
 - The multiverse library keeps a `[deployed.<folder>]` consumer entry in
   the types the manifest check parsed it into. `Deployed::consumers` maps
   each consumer to a map keyed by `starmap::Name`,

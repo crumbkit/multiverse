@@ -185,6 +185,7 @@ impl Place {
             runs: self.runs(),
             workspace: self.store().read(&Self::name()).unwrap().unwrap(),
             processes: Vec::new(),
+            approvals: multiverse::Approvals::none(),
         }
     }
 }

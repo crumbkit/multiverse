@@ -13,10 +13,9 @@ use std::process::ExitCode;
 use crumbkit::{Batch, Document, Listing, Run, Stream};
 use multiverse::phase::Growth;
 use multiverse::{
-    AskedSecret, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Error, Git, Granting,
-    Manifest, ManifestError, Marker, Needed, ProcessNote, ProcessStatus, Reclaimed, Runs,
-    SecretAsk, Store, SyncMode, UpOutcome, Volumes, Workspace, WorkspaceLock, WorkspaceName,
-    WorkspaceState,
+    Approvals, AskedSecret, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Error, Git,
+    Granting, Manifest, ManifestError, Marker, Needed, Reclaimed, Runs, SecretAsk, Store, SyncMode,
+    UpOutcome, Volumes, Workspace, WorkspaceLock, WorkspaceName, WorkspaceState,
 };
 use std::io::{BufRead, Write};
 use std::time::Duration;
@@ -29,7 +28,9 @@ use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::RunFailure;
 use crate::verbs;
+use started::{not_started, started};
 
+mod started;
 #[cfg(test)]
 mod tests;
 
@@ -96,6 +97,8 @@ pub(crate) struct Context {
     pub(crate) workspace: Workspace,
     /// The processes that the command line names after the workspace.
     processes: Vec<String>,
+    /// The checks and `sign_in`s that a person approved for the workspace.
+    approvals: Approvals,
 }
 
 impl Context {
@@ -212,6 +215,7 @@ pub(crate) fn context(
     Ok(Context {
         store,
         runs,
+        approvals: crate::preflight::approvals(environment, &workspace),
         workspace,
         processes: processes.to_vec(),
     })
@@ -713,7 +717,7 @@ fn start(
     match outcome.map_err(MxvFailure::from)? {
         UpOutcome::Up(statuses) => {
             context.forget_reclaim(named)?;
-            Ok(started(command, &workspace, &statuses, Vec::new()))
+            Ok(started(command, context, &statuses, Vec::new()))
         }
         UpOutcome::Withheld { statuses, withheld } => {
             // The units that did not start stay in the reclaim mark.
@@ -725,7 +729,7 @@ fn start(
             if !ran.is_empty() {
                 context.forget_reclaim(&ran)?;
             }
-            Ok(started(command, &workspace, &statuses, withheld))
+            Ok(started(command, context, &statuses, withheld))
         }
         UpOutcome::Left {
             unstoppable,
@@ -817,40 +821,6 @@ fn start(
         }
         .into()),
     }
-}
-
-/// Reports whether `status` is of a unit that did not start because a unit
-/// it depends on lacks a secret.
-fn not_started(status: &ProcessStatus) -> bool {
-    status
-        .notes
-        .iter()
-        .any(|note| matches!(note, ProcessNote::NotStarted { .. }))
-}
-
-/// Returns the batch of the command `command` in the workspace
-/// `workspace`: a row for each of `statuses`, in order, then a failure for
-/// each unit of `withheld`, keyed by the units' names.
-fn started(
-    command: &'static [&'static str],
-    workspace: &str,
-    statuses: &[ProcessStatus],
-    withheld: Vec<multiverse::SecretFailure>,
-) -> Started {
-    let keys: Vec<&str> = statuses
-        .iter()
-        .map(|status| status.name.as_str())
-        .chain(withheld.iter().map(|failure| failure.unit.as_str()))
-        .collect();
-    let mut batch = Batch::new(command, "processes", &keys);
-    batch.extend(statuses.iter().map(|status| Ok(ProcessRow::from(status))));
-    batch.extend(withheld.into_iter().map(|failure| {
-        Err(RunFailure::Secret {
-            workspace: workspace.to_owned(),
-            failure: Box::new(failure),
-        })
-    }));
-    batch
 }
 
 /// Stops the context's processes, and returns one result for each, in
@@ -1253,6 +1223,7 @@ pub(crate) fn reclaim_stop(
         runs: environment.runs()?,
         workspace: workspace.clone(),
         processes: Vec::new(),
+        approvals: Approvals::none(),
     };
     let lock = match context.lock() {
         Ok(lock) => lock,
