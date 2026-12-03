@@ -276,7 +276,10 @@ fn a_line_that_is_not_utf8_approves_nothing_and_is_kept_byte_for_byte_when_the_f
     planted.push(b'\n');
     std::fs::write(state.path().join("preflight-approved"), &planted).unwrap();
     let approvals = Approvals::in_state(state.path(), "/repo");
-    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"x\"\n");
+    // U+FFFD is what a lossy decode makes of the byte 0xFF, so the planted
+    // line would approve this sign_in if mxv decoded the file lossily.
+    let list = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"\\uFFFD\"\n");
+    assert_eq!(list[0].1.sign_in, "\u{FFFD}");
     assert!(!approvals.covers(&list[0].1));
     approvals.approve(&[&list[0].1]).unwrap();
     let bytes = std::fs::read(state.path().join("preflight-approved")).unwrap();
