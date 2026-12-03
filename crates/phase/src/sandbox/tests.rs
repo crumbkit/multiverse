@@ -1437,11 +1437,11 @@ mod rules {
                 .unwrap_or_else(|| panic!("no {wanted} in {rules:?}"))
         };
         let deny = position(format!(
-            "(deny file-read-data file-write* (subpath \"{}\"))",
+            "(deny file-read-data file-write* process-exec* (subpath \"{}\"))",
             fixture.workspace_dir().display()
         ));
         let allow = position(format!(
-            "(allow file-read-data (subpath \"{}\"))",
+            "(allow file-read-data process-exec* (subpath \"{}\"))",
             fixture.checkout().display()
         ));
         let git = position(format!(
@@ -1486,6 +1486,67 @@ mod rules {
             .collect::<Vec<_>>();
         assert!(!covering.is_empty(), "{rules:?}");
         assert!(covering.iter().all(|&allow| allow < deny), "{rules:?}");
+    }
+
+    /// Returns the spec of the fixture's app with `/usr/local/etc` denied,
+    /// an OpenSSL directory inside it granted again and that directory's
+    /// `private` denied again, and its write directories, which lie inside
+    /// phase's protected state directory.
+    fn spec_with_nested_denies(fixture: &Fixture) -> crate::sandbox::SandboxSpec {
+        let api = fixture.app(sh("true"), 41_000);
+        let mut spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+        let etc = PathBuf::from("/usr/local/etc");
+        let openssl = etc.join("openssl@3");
+        spec.deny.extend([etc, openssl.join("private")]);
+        spec.read.insert(openssl);
+        spec
+    }
+
+    #[test]
+    fn every_deny_of_phases_profile_also_denies_exec_and_every_allow_again_also_allows_it() {
+        let fixture = Fixture::new();
+        let spec = spec_with_nested_denies(&fixture);
+
+        let rules = rules(&spec);
+
+        let denies: Vec<&String> = rules
+            .iter()
+            .filter(|rule| rule.starts_with("(deny file-read-data"))
+            .collect();
+        let allows: Vec<&String> = rules
+            .iter()
+            .filter(|rule| rule.starts_with("(allow file-read-data"))
+            .collect();
+        assert!(denies.len() >= 3, "{rules:?}");
+        assert!(allows.len() >= 2, "{rules:?}");
+        for rule in denies.iter().chain(&allows) {
+            assert!(rule.contains(" process-exec* "), "{rule}");
+        }
+        assert!(rules.contains(&format!(
+            "(allow file-read-data process-exec* (subpath \"{}\"))",
+            fixture.checkout().display()
+        )));
+    }
+
+    #[test]
+    fn a_read_only_rule_of_phases_profile_denies_only_writes() {
+        let fixture = Fixture::new();
+        let spec = spec_with_nested_denies(&fixture);
+
+        let rules = rules(&spec);
+
+        let git = format!(
+            "(deny file-write* (subpath \"{}\"))",
+            fixture.checkout().join(".git").display()
+        );
+        assert!(rules.contains(&git), "{rules:?}");
+        assert!(
+            rules
+                .iter()
+                .filter(|rule| rule.starts_with("(deny file-write*"))
+                .all(|rule| !rule.contains("process-exec")),
+            "{rules:?}"
+        );
     }
 
     #[test]
@@ -1535,6 +1596,167 @@ mod rules {
         ] {
             assert!(rules.iter().any(|rule| rule == wanted), "{wanted}");
         }
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the tests write the programs and links whose grant they check"
+)]
+mod program {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    use super::{Fixture, SandboxError, SandboxSpec, sh};
+    use crate::sandbox::grant_program;
+
+    /// Returns the spec of the fixture's app.
+    fn spec(fixture: &Fixture) -> SandboxSpec {
+        let api = fixture.app(sh("true"), 41_000);
+        fixture
+            .spec_of(&api, "/usr/bin:/bin", BTreeSet::new())
+            .unwrap()
+    }
+
+    /// Writes an executable script at `path`, creating its directory.
+    fn program_at(path: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\necho ran\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_programs_grant_reads_the_file_it_resolves_to_and_the_metadata_of_each_link_on_the_way() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let tool = fixture.outside().join("bin/tool");
+        let sibling = fixture.outside().join("bin/other");
+        program_at(&tool);
+        program_at(&sibling);
+        let link = fixture.checkout().join("tool");
+        std::os::unix::fs::symlink(&tool, &link).unwrap();
+        let before = spec.clone();
+
+        grant_program(&mut spec, link.to_str().unwrap(), Path::new("/")).unwrap();
+
+        assert!(spec.read.contains(&tool), "{:?}", spec.read);
+        assert!(spec.metadata.contains(&link), "{:?}", spec.metadata);
+        assert!(!spec.read.contains(&sibling));
+        assert!(!spec.read.contains(&fixture.outside().join("bin")));
+        assert!(!spec.read.contains(&link));
+        assert_eq!(spec.read.len(), before.read.len() + 1);
+        assert_eq!(spec.metadata.len(), before.metadata.len() + 1);
+        assert_eq!(spec.write, before.write);
+    }
+
+    #[test]
+    fn a_relative_program_resolves_against_the_commands_directory() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let tool = fixture.outside().join("tool");
+        program_at(&tool);
+        std::os::unix::fs::symlink(&tool, fixture.checkout().join("tool")).unwrap();
+
+        grant_program(&mut spec, "./tool", &fixture.checkout()).unwrap();
+
+        assert!(spec.read.contains(&tool), "{:?}", spec.read);
+    }
+
+    #[test]
+    fn a_bare_program_name_or_a_program_that_is_no_file_adds_no_grant() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let before = spec.clone();
+        std::fs::create_dir_all(fixture.outside()).unwrap();
+
+        grant_program(&mut spec, "tool", &fixture.outside()).unwrap();
+        grant_program(
+            &mut spec,
+            fixture.outside().to_str().unwrap(),
+            Path::new("/"),
+        )
+        .unwrap();
+        let missing = fixture.outside().join("missing");
+        grant_program(&mut spec, missing.to_str().unwrap(), Path::new("/")).unwrap();
+
+        assert_eq!(spec, before);
+    }
+
+    #[test]
+    fn a_program_that_reaches_a_protected_path_is_refused() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let tool = fixture.state().join("tool");
+        program_at(&tool);
+        let ssh = fixture.home().join(".ssh/tool");
+        program_at(&ssh);
+
+        let state = grant_program(&mut spec, tool.to_str().unwrap(), Path::new("/"));
+        let home = grant_program(&mut spec, ssh.to_str().unwrap(), Path::new("/"));
+
+        assert!(
+            matches!(&state, Err(SandboxError::Protected { allowed, .. }) if *allowed == tool),
+            "{state:?}"
+        );
+        assert!(
+            matches!(&home, Err(SandboxError::Protected { allowed, .. }) if *allowed == ssh),
+            "{home:?}"
+        );
+    }
+
+    #[test]
+    fn a_program_inside_a_denied_path_is_refused_unless_a_grant_inside_it_holds_the_program() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let etc = fixture.outside().join("etc");
+        let openssl = etc.join("openssl");
+        spec.deny.extend([etc.clone(), openssl.join("private")]);
+        spec.read.insert(openssl.clone());
+        let denied = etc.join("tool");
+        let private = openssl.join("private/tool");
+        let allowed = openssl.join("tool");
+        for path in [&denied, &private, &allowed] {
+            program_at(path);
+        }
+
+        let refused = grant_program(&mut spec, denied.to_str().unwrap(), Path::new("/"));
+        let nested = grant_program(&mut spec, private.to_str().unwrap(), Path::new("/"));
+        let admitted = grant_program(&mut spec, allowed.to_str().unwrap(), Path::new("/"));
+
+        assert_eq!(
+            refused,
+            Err(SandboxError::Protected {
+                allowed: denied.clone(),
+                protected: etc,
+            })
+        );
+        assert!(
+            matches!(nested, Err(SandboxError::Protected { .. })),
+            "{nested:?}"
+        );
+        assert_eq!(admitted, Ok(()));
+        assert!(spec.read.contains(&allowed));
+        assert!(!spec.read.contains(&denied));
+        assert!(!spec.read.contains(&private));
+    }
+
+    #[test]
+    fn a_program_in_the_apps_own_state_directory_is_admitted() {
+        let fixture = Fixture::new();
+        let mut spec = spec(&fixture);
+        let own: PathBuf = spec
+            .write
+            .iter()
+            .find(|path| path.starts_with(fixture.state()))
+            .unwrap()
+            .clone();
+        let tool = own.join("tool");
+        program_at(&tool);
+
+        grant_program(&mut spec, tool.to_str().unwrap(), Path::new("/")).unwrap();
+
+        assert!(spec.read.contains(&tool));
     }
 }
 
@@ -2441,7 +2663,7 @@ mod landlock {
 
     /// Records why Linux reports a process under Landlock as unsandboxed:
     /// it can connect to a Unix socket outside every path it may use,
-    /// because Landlock before ABI 9 cannot restrict `connect` and nono 0.81
+    /// because Landlock before ABI 9 cannot restrict `connect` and nono 0.82
     /// does not. When nono restricts Unix sockets this test fails, and
     /// Linux can report Landlock as a sandbox.
     #[test]

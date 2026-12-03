@@ -64,6 +64,7 @@ use crate::source::Source;
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 mod capabilities;
 mod launch;
+mod program;
 #[cfg(any(all(feature = "sandbox", target_os = "macos"), test))]
 mod seatbelt;
 
@@ -74,6 +75,7 @@ mod tests;
 pub(crate) use capabilities::capabilities;
 pub(crate) use launch::launcher_command;
 pub use launch::{SANDBOX_REFUSED, launch};
+pub(crate) use program::grant_program;
 
 /// Whether a host process runs under the sandbox, as `status` shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,7 +196,7 @@ pub const SEATBELT_PARTIAL: &str =
 
 /// Why Linux reports a process under Landlock as unsandboxed (Luke's
 /// choice, 5 November 2026). Before its ABI 9 Landlock cannot restrict
-/// `connect` to a Unix socket, and nono 0.81 does not enforce
+/// `connect` to a Unix socket, and nono 0.82 does not enforce
 /// `ResolveUnix`, so a process can reach any Unix socket it can name, such
 /// as Docker's, the user's D-Bus bus or an ssh or gpg agent, and leave the
 /// sandbox through it. phase still applies Landlock, which confines files
@@ -1064,12 +1066,10 @@ pub(crate) fn spec(
         }
         read_only.insert(canonical(entry));
         // A `PATH` entry that reaches a protected path, such as the home
-        // directory, lets the app look nothing up in it.
+        // directory, lets the app look nothing up in it and read nothing.
         if !reaches(&canonical(entry)) {
             path_dirs.push(entry.to_path_buf());
         }
-        // A `PATH` entry that reaches a protected path, such as one that
-        // names the home directory, gives the app nothing.
         add_toolchain(
             &mut read,
             &mut read_only,

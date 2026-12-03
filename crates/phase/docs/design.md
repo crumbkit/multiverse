@@ -1804,6 +1804,30 @@ program that a later process runs, and git cannot commit or fetch in a
 sandboxed checkout. git also cannot read objects that a clone borrows from
 mxv's mirrors, which are protected.
 
+A sandboxed process may exec a program only inside a path it may read.
+Landlock's read grant carries the right to execute on Linux, and from
+nono 0.82 the macOS profile allows `process-exec*` beside each read
+grant in place of allowing every exec. An app's own child, such as a
+program that a script runs, therefore starts only when it lies inside the
+app's paths, on macOS as on Linux. The spec of a process grants read of
+the process's own program when it is an absolute path. `exec` also
+grants read of the one program that its request names, through
+`sandbox::program::grant_program`: the file that the program resolves to
+goes into the spec's read paths, and each symbolic link on the way into
+its metadata paths, so the launcher can follow the links and exec the
+file. The grant covers that file alone, never its directory, so another
+program beside it stays out of reach. A relative program resolves against
+the process's directory, and a program named without a slash is a
+`PATH` lookup, whose directories the spec already grants. phase checks
+the spec again after the grant, and refuses the `exec` with
+`phase::exec::unstartable` before anything starts when the program
+reaches a protected path, or lies inside a denied path and outside every
+grant that the profile allows again inside it. phase's own Seatbelt
+rules follow the same rule: each deny of a path's contents also denies
+`process-exec*`, and each rule that allows a grant again inside a denied
+path also allows it, so a program inside `/usr/local/etc`, which the read
+grant of `/usr` covers, stays unexecutable.
+
 phase refuses to start a sandboxed app whose read or write paths cover or
 lie inside a protected path, or whose write paths cover or lie inside a
 read-only path. That check is the only control that Landlock can express.
@@ -1877,7 +1901,7 @@ On Linux `status` shows a process under Landlock as `unsandboxed
 ResolveUnix), so a process could leave the sandbox through Docker or
 D-Bus; phase still applies Landlock to files and TCP ports)`. Luke chose
 this report on 5 November 2026 (P19). Landlock before its ABI 9 cannot restrict `connect` to a Unix
-socket, and nono 0.81 does not enforce one, so a sandboxed app can reach
+socket, and nono 0.82 does not enforce one, so a sandboxed app can reach
 any Unix socket it can name, such as Docker's socket, the user's D-Bus
 bus, which `systemd-run --user` uses to start a process outside the
 sandbox, and the ssh and gpg agents. Landlock does not restrict UDP, and

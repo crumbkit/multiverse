@@ -48,7 +48,7 @@ use crate::error::{NotRunnable, PhaseError};
 use crate::name::{AppName, ProcessName, VariableName};
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
 use crate::record::store::RunStore;
-use crate::sandbox::{launcher_command, sandboxed_environment};
+use crate::sandbox::{grant_program, launcher_command, sandboxed_environment};
 use crate::source::Source;
 
 #[cfg(test)]
@@ -435,7 +435,7 @@ pub(crate) fn host_command(
         })?;
     check_resolved(&environment.names()).map_err(|reason| unstartable(app, process, reason))?;
     let sandbox = match settings.keeper {
-        Some(keeper) => sandbox(settings, plan, app, process, keeper)?,
+        Some(keeper) => sandbox(settings, plan, app, process, run, keeper)?,
         // Without a keeper program there is no launcher, so an app that
         // needs the sandbox cannot run, and phase refuses it rather than
         // run it unsandboxed.
@@ -485,13 +485,19 @@ pub(crate) fn host_command(
     Ok((command, session))
 }
 
-/// Returns the sandbox of `process` of `app`, as its keeper builds it, or
-/// `None` when the process runs unsandboxed.
+/// Returns the sandbox of `process` of `app`, as its keeper builds it,
+/// with read of the program that `run` names, or `None` when the process
+/// runs unsandboxed. From nono 0.82 a sandboxed process on macOS may exec
+/// a program only inside a path it may read, as on Linux, so the grant
+/// lets the launcher start a program outside the app's paths.
+/// [`grant_program`] grants that one file and refuses one that reaches a
+/// protected path, before anything starts.
 fn sandbox(
     settings: &Settings<'_>,
     plan: &Plan,
     app: &AppPlan,
     process: &ProcessPlan,
+    run: &[String],
     keeper: &KeeperCommand,
 ) -> Result<Option<crate::sandbox::SandboxSpec>, PhaseError> {
     let ports: BTreeMap<AppName, BTreeSet<u16>> = app_ports(plan);
@@ -500,7 +506,14 @@ fn sandbox(
         workspace_paths: plan.workspace_paths(),
         ports: &ports,
     };
-    process_sandbox(settings, &scope, app, process, keeper).map_err(|error| {
+    let built = || {
+        let mut spec = process_sandbox(settings, &scope, app, process, keeper)?;
+        if let (Some(spec), Some(program)) = (&mut spec, run.first()) {
+            grant_program(spec, program, &process_dir(app, process))?;
+        }
+        Ok(spec)
+    };
+    built().map_err(|error: crate::sandbox::SandboxError| {
         unstartable(
             app,
             process,

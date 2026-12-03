@@ -130,6 +130,27 @@ fn exec_script_with(
     scratch: &Path,
     variables: Vec<(VariableName, String)>,
 ) -> Ran {
+    exec_run_with(
+        phase,
+        plan,
+        source,
+        vec!["/bin/sh".into(), "-c".into(), script.into()],
+        scratch,
+        variables,
+    )
+}
+
+/// Runs `run` in the context of `api/server` of `plan`, with `source` as
+/// the environment and `variables` added to it, its output in a file in
+/// `scratch`.
+fn exec_run_with(
+    phase: &Phase,
+    plan: &Plan,
+    source: &Listed,
+    run: Vec<String>,
+    scratch: &Path,
+    variables: Vec<(VariableName, String)>,
+) -> Ran {
     let out = scratch.join("exec.out");
     #[expect(
         clippy::disallowed_methods,
@@ -139,7 +160,7 @@ fn exec_script_with(
     let request = ExecRequest::new(
         "api".parse().unwrap(),
         "server".parse().unwrap(),
-        vec!["/bin/sh".into(), "-c".into(), script.into()],
+        run,
         ExecIo::Streams {
             stdin: None,
             stdout: Some(file.try_clone().unwrap().into()),
@@ -623,6 +644,172 @@ fn a_sandboxed_apps_exec_reaches_the_dependency_its_connect_names_and_not_one_it
     assert!(lines.contains(&"named=reached"), "{}", ran.output);
     assert!(lines.contains(&"named-extra=reached"), "{}", ran.output);
     assert!(lines.contains(&"unnamed=denied"), "{}", ran.output);
+}
+
+/// Writes an executable script at `path` that runs `body`, creating its
+/// directory.
+#[cfg(target_os = "macos")]
+fn script_at(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Runs `run` in the context of the sandboxed app of [`workspace`] after
+/// `prepare` has written its files, given the root of the workspace, and
+/// returns what ran and the root.
+#[cfg(target_os = "macos")]
+fn exec_sandboxed_run(
+    prepare: impl FnOnce(&Path),
+    run: impl FnOnce(&Path) -> Vec<String>,
+) -> (Ran, tempfile::TempDir) {
+    let (phase, plan, root) = workspace(true);
+    let base = root.path().canonicalize().unwrap();
+    prepare(&base);
+    let ran = exec_run_with(&phase, &plan, &greeting(), run(&base), &base, Vec::new());
+    (ran, root)
+}
+
+/// The checkout of the app of [`workspace`] whose root is `base`.
+#[cfg(target_os = "macos")]
+fn checkout_in(base: &Path) -> PathBuf {
+    base.join("data/workspaces/reading-list/api")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_runs_a_program_outside_the_apps_paths_that_it_names_and_not_its_sibling() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, _root) = exec_sandboxed_run(
+        |base| {
+            let bin = base.join("outside/bin");
+            script_at(&bin.join("other"), "echo sibling-ran");
+            script_at(
+                &bin.join("tool"),
+                &format!(
+                    "echo ran-$1; {} 2>/dev/null || echo sibling-refused",
+                    bin.join("other").display()
+                ),
+            );
+        },
+        |base| {
+            vec![
+                base.join("outside/bin/tool").display().to_string(),
+                "x".into(),
+            ]
+        },
+    );
+
+    assert!(ran.result.unwrap().success(), "{}", ran.output);
+    let lines: Vec<&str> = ran.output.lines().collect();
+    assert!(lines.contains(&"ran-x"), "{}", ran.output);
+    assert!(lines.contains(&"sibling-refused"), "{}", ran.output);
+    assert!(!lines.contains(&"sibling-ran"), "{}", ran.output);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_of_a_program_inside_phases_protected_state_directory_is_refused_and_runs_nothing()
+ {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, root) = exec_sandboxed_run(
+        |base| {
+            script_at(
+                &base.join("state/mxv/tool"),
+                "echo ran > \"$TMPDIR/ran\"; echo ran",
+            )
+        },
+        |base| vec![base.join("state/mxv/tool").display().to_string()],
+    );
+
+    let error = ran.result.unwrap_err();
+    assert_eq!(error.code(), "phase::exec::unstartable");
+    let base = root.path().canonicalize().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains(&base.join("state/mxv/tool").display().to_string()),
+        "{error}"
+    );
+    assert!(ran.output.is_empty(), "{}", ran.output);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_exec_runs_a_program_outside_the_apps_paths_through_a_link_in_its_checkout() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, _root) = exec_sandboxed_run(
+        |base| {
+            let tool = base.join("outside/tool");
+            script_at(&tool, "echo linked-ran");
+            std::os::unix::fs::symlink(&tool, checkout_in(base).join("tool")).unwrap();
+        },
+        |_| vec!["./tool".into()],
+    );
+
+    assert!(ran.result.unwrap().success(), "{}", ran.output);
+    assert!(
+        ran.output.lines().any(|line| line == "linked-ran"),
+        "{}",
+        ran.output
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_apps_own_child_may_exec_a_copy_of_echo_in_its_checkout_and_not_one_outside_its_paths()
+ {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
+    }
+    let (ran, _root) = exec_sandboxed_run(
+        |base| {
+            for dir in [base.join("outside"), checkout_in(base)] {
+                std::fs::create_dir_all(&dir).unwrap();
+                let echo = dir.join("echo");
+                std::fs::copy("/bin/echo", &echo).unwrap();
+                // macOS kills a copy of a system program that keeps
+                // Apple's signature, so the copy is signed again ad hoc.
+                let signed = Command::new("codesign")
+                    .args(["--force", "--sign", "-"])
+                    .arg(&echo)
+                    .output()
+                    .unwrap();
+                assert!(signed.status.success(), "{signed:?}");
+            }
+        },
+        |base| {
+            vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                format!(
+                    "./echo inside-ran; {}/echo outside-ran 2>/dev/null || echo outside-refused",
+                    base.join("outside").display()
+                ),
+            ]
+        },
+    );
+
+    assert!(ran.result.unwrap().success(), "{}", ran.output);
+    let lines: Vec<&str> = ran.output.lines().collect();
+    assert!(lines.contains(&"inside-ran"), "{}", ran.output);
+    assert!(lines.contains(&"outside-refused"), "{}", ran.output);
+    assert!(!lines.contains(&"outside-ran"), "{}", ran.output);
 }
 
 #[cfg(target_os = "macos")]
