@@ -2567,11 +2567,10 @@ fn check_secret(
             format!("the secret {secret_q} has an empty sign_in, which needs the command line to sign in", secret_q = quoted(secret)),
         ));
     }
-    // mxv prints a sign_in only when `Approvals::covers` matches the
-    // secret's name and its current check and sign_in, so only text a
-    // person approved. `sign_in_problem` keeps out the characters that hide
-    // or reorder that printed line, and the line a person reads in the
-    // manifest, and the runs of spaces that move text out of sight.
+    // mxv prints a sign_in only when `Approvals::covers` matches the secret
+    // and its current check and sign_in, so only text a person approved.
+    // `sign_in_problem` keeps out what hides or reorders that line, and the
+    // line in the manifest, or opens a gap that moves text out of sight.
     if let Some(problem) = crate::preflight::sign_in_problem(raw.sign_in.get_ref()) {
         return Err(errors.invalid(
             &raw.sign_in.span(),
