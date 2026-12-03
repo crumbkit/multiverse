@@ -606,6 +606,69 @@ fn the_real(server: HostServer) {
     }
 }
 
+/// Writes a fake `rustack` in `dir` that prints `version` for `--version`,
+/// as `rustack --version` prints `rustack 0.12.2`.
+fn rustack(dir: &Path, version: &str) -> PathBuf {
+    fake(dir, "rustack", "--version", &format!("rustack {version}"))
+}
+
+#[test]
+fn up_refuses_an_s3_service_when_no_rustack_is_on_path_and_names_how_to_install_it() {
+    let host = Host::new();
+    fs::create_dir_all(host.bin("a")).unwrap();
+    let refusal = refused(host.find(HostServer::Rustack, &["a"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::Missing);
+    assert_eq!(refusal.program, "rustack");
+    assert!(refusal.message.contains("`rustack`"), "{}", refusal.message);
+    assert!(
+        refusal.message.contains("`cargo install rustack-cli`"),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn a_rustack_on_path_is_recorded_with_its_path_and_version() {
+    let host = Host::new();
+    let path = rustack(&host.bin("b"), "0.12.2");
+    let found = admitted(host.find(HostServer::Rustack, &["a", "b"]));
+    assert_eq!(found.server, HostServer::Rustack);
+    assert_eq!(found.program, "rustack");
+    assert_eq!(found.path, path);
+    assert_eq!(found.version.to_string(), "0.12.2");
+    assert!(found.companions.is_empty());
+}
+
+#[test]
+fn rustack_0_12_1_is_refused_as_too_old() {
+    let host = Host::new();
+    let path = rustack(&host.bin("a"), "0.12.1");
+    let refusal = refused(host.find(HostServer::Rustack, &["a"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::TooOld);
+    assert_eq!(refusal.program, "rustack");
+    for part in [
+        path.display().to_string().as_str(),
+        "0.12.1",
+        "Rustack 0.12.2 or later",
+        "`cargo install rustack-cli`",
+    ] {
+        assert!(refusal.message.contains(part), "{}", refusal.message);
+    }
+}
+
+#[test]
+fn rustack_0_12_2_is_admitted() {
+    let host = Host::new();
+    rustack(&host.bin("a"), "0.12.2");
+    let found = admitted(host.find(HostServer::Rustack, &["a"]));
+    assert_eq!(found.version.to_string(), "0.12.2");
+}
+
+#[test]
+fn the_rustack_on_this_machines_path_is_admitted() {
+    the_real(HostServer::Rustack);
+}
+
 #[test]
 fn the_postgres_on_this_machines_path_is_admitted() {
     the_real(HostServer::Postgres);

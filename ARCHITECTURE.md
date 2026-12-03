@@ -61,6 +61,14 @@ A manifest's `redis` services are database indexes of one Redis or Valkey for ea
 2. `phase_plan::native::smtp_app` plans the host app `mxv-smtp`, which runs `mailpit` with SMTP on the ledger port `mxv-smtp` and the inbox's web interface and API on `mxv-smtp-http`, and waits for `/readyz`.
 3. `service::native::urls` in `crates/multiverse/src/service/native.rs` renders `{url}` and `{inbox_url}` for each service a process needs, and `Manifest::service_listing` adds both of an smtp service's URLs to `mxv show`.
 
+## AWS services
+
+A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each workspace, which phase runs from the host's PATH with no `mxv phase` command in between.
+
+1. `phase_plan::native::aws_app` in `crates/multiverse/src/phase_plan/native.rs` plans the host app `mxv-aws`, which runs `rustack` with `GATEWAY_LISTEN` on 127.0.0.1 and the ledger port `mxv-aws`, `SERVICES` set to all four kinds whichever the manifest declares, and the caller's `TMPDIR`, and waits for `/_localstack/health`. Its `inputs` hold the version of `rustack`.
+2. `mxv phase provision` creates the buckets, queues and keys with unsigned HTTP requests (`crates/multiverse/src/provision.rs`), and nothing for an `ses` service.
+3. `service::variables` in `crates/multiverse/src/service.rs` gives a process each needed kind's endpoint variables, which `ServiceKind::endpoint_variables` names, two for `ses`.
+
 ## `mxv run`
 
 1. `run::run` in `crates/mxv/src/run.rs` finds the task, which a manifest's `[tasks.<name>]` declares or `Runs::mise_tasks` lists.

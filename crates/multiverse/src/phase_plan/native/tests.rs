@@ -84,6 +84,11 @@ impl Host {
         );
     }
 
+    /// Writes a fake `rustack` of `version`.
+    fn rustack(&self, version: &str) {
+        self.program("rustack", &format!("rustack {version}"));
+    }
+
     /// Writes a fake `mailpit` of `version`.
     fn mailpit(&self, version: &str) {
         let path = self.path("bin/mailpit");
@@ -144,6 +149,7 @@ fn plan_of(text: &str, native: Native) -> Result<Built, Unrunnable> {
         ("mxv-redis".to_owned(), 41_003),
         ("mxv-smtp".to_owned(), 41_004),
         ("mxv-smtp-http".to_owned(), 41_005),
+        ("mxv-aws".to_owned(), 41_006),
     ]);
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
@@ -775,4 +781,148 @@ fn a_plan_without_a_host_lookup_stands_in_each_server_at_its_floor() {
         "/mailpit"
     );
     assert_eq!(input(&built, "mxv-redis", "version"), "7.2");
+}
+
+const OBJECTS: &str = r#"
+[service.files]
+kind = "s3"
+buckets = ["uploads"]
+
+[processes.web]
+argv = ["web"]
+needs = ["files"]
+"#;
+
+/// [`OBJECTS`] with a queue beside the bucket.
+const OBJECTS_AND_QUEUE: &str = r#"
+[service.files]
+kind = "s3"
+buckets = ["uploads"]
+
+[service.jobs]
+kind = "sqs"
+queues.work = {}
+
+[processes.web]
+argv = ["web"]
+needs = ["files", "jobs"]
+"#;
+
+#[test]
+fn up_refuses_an_s3_service_when_no_rustack_is_on_path_before_any_unit_starts() {
+    let host = Host::new();
+    let unrunnable = refusal(plan_of(OBJECTS, host.native_of(OBJECTS)));
+    assert_eq!(
+        binary_refusal(&unrunnable),
+        (BinaryRefusalCode::Missing, "rustack")
+    );
+    assert_eq!(unrunnable.unit.as_deref(), Some("mxv-aws"));
+    assert!(
+        unrunnable.message.contains("cargo install rustack-cli"),
+        "{}",
+        unrunnable.message
+    );
+}
+
+#[test]
+fn rustack_0_12_1_on_path_is_refused_as_too_old_before_any_unit_starts() {
+    let host = Host::new();
+    host.rustack("0.12.1");
+    let unrunnable = refusal(plan_of(OBJECTS, host.native_of(OBJECTS)));
+    assert_eq!(
+        binary_refusal(&unrunnable),
+        (BinaryRefusalCode::TooOld, "rustack")
+    );
+}
+
+#[test]
+fn mxv_aws_runs_the_hosts_rustack_for_all_four_aws_kinds_on_its_ledger_port() {
+    let host = Host::new();
+    host.rustack("0.12.2");
+    let built = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
+    let aws = built.plan.app(&app("mxv-aws")).unwrap();
+    assert_eq!(aws.runner, phase::RunnerKind::Host);
+    let main = &aws.processes[0];
+    let program = host.path("bin/rustack").display().to_string();
+    assert_eq!(main.run, [program.as_str()]);
+    assert_eq!(
+        main.port.as_ref().map(|port| port.as_str()),
+        Some("mxv-aws")
+    );
+    assert!(main.publish.is_empty());
+    assert!(matches!(
+        &main.ready.as_ref().unwrap().check,
+        ProbeCheck::Http { path, .. } if path == "/_localstack/health"
+    ));
+    assert_eq!(main.stop.signal, StopSignal::Term);
+    assert_eq!(input(&built, "mxv-aws", "version"), "0.12.2");
+    assert_eq!(
+        resolved(&built, "mxv-aws"),
+        BTreeMap::from(
+            [
+                ("GATEWAY_LISTEN", "127.0.0.1:41006"),
+                ("SERVICES", "s3,sqs,kms,ses"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        )
+    );
+    let web = resolved(&built, "web");
+    assert_eq!(web["AWS_ENDPOINT_URL_S3"], "http://127.0.0.1:41006");
+}
+
+#[test]
+fn adding_sqs_beside_s3_plans_mxv_aws_the_same() {
+    let host = Host::new();
+    host.rustack("0.12.2");
+    let before = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
+    let after = plan_of(OBJECTS_AND_QUEUE, host.native_of(OBJECTS_AND_QUEUE)).unwrap();
+    assert_eq!(main_of(&before, "mxv-aws"), main_of(&after, "mxv-aws"));
+    assert_eq!(resolved(&before, "mxv-aws"), resolved(&after, "mxv-aws"));
+}
+
+#[test]
+fn a_new_rustack_version_at_the_same_path_changes_the_plan_part_of_mxv_aws() {
+    let host = Host::new();
+    host.rustack("0.12.2");
+    let before = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
+    host.rustack("0.13.0");
+    let after = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
+    assert_eq!(
+        main_of(&before, "mxv-aws").run,
+        main_of(&after, "mxv-aws").run
+    );
+    assert_ne!(main_of(&before, "mxv-aws"), main_of(&after, "mxv-aws"));
+}
+
+#[test]
+fn a_manifest_with_only_aws_kinds_plans_no_container_app() {
+    let built = plan_of(OBJECTS_AND_QUEUE, Native::default()).unwrap();
+    assert!(
+        built
+            .plan
+            .apps()
+            .iter()
+            .all(|app| app.runner == phase::RunnerKind::Host),
+        "{:?}",
+        built.plan.apps()
+    );
+    assert_eq!(
+        built.plan.app(&app("mxv-aws")).unwrap().processes[0].run[0],
+        "/rustack"
+    );
+    assert_eq!(input(&built, "mxv-aws", "version"), "0.12.2");
+}
+
+#[test]
+fn a_user_container_still_plans_one() {
+    let text = format!("{OBJECTS_AND_QUEUE}\n[containers.cache]\nimage = \"busybox:1.37.0\"\n");
+    let built = plan_of(&text, Native::default()).unwrap();
+    let containers: Vec<&str> = built
+        .plan
+        .apps()
+        .iter()
+        .filter(|app| app.runner == phase::RunnerKind::Container)
+        .map(|app| app.name.as_str())
+        .collect();
+    assert_eq!(containers, ["cache"]);
 }

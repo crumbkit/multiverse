@@ -14,7 +14,6 @@ use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{Built, CallerEnvironment, Inputs, MAIN, build};
 use crate::provision::Spec;
-use crate::service::LOCALSTACK_IMAGE;
 
 const APP: &str = r#"
 ports = ["api"]
@@ -155,55 +154,6 @@ fn dynamodb_runs_in_the_host_app_mxv_services_on_its_ledger_port_until_it_says_i
 }
 
 #[test]
-fn localstack_serves_the_declared_kinds_with_path_queue_urls_on_its_published_address() {
-    let built = plan(APP);
-    let aws = built.plan.app(&app("mxv-aws")).unwrap();
-    assert_eq!(
-        serde_json::to_value(&aws.source).unwrap()["image"]["image"],
-        LOCALSTACK_IMAGE
-    );
-    let main = &aws.processes[0];
-    // LocalStack's entrypoint ignores its arguments, and phase's plan hash
-    // covers them, so a change of kinds replaces the container.
-    assert_eq!(main.run, ["mxv-services=s3,kms"]);
-    assert_eq!(main.port.as_ref().unwrap().as_str(), "mxv-aws");
-    assert!(matches!(
-        &main.ready.as_ref().unwrap().check,
-        ProbeCheck::Http { path, .. } if path == "/_localstack/health"
-    ));
-    assert_eq!(
-        resolved(&built, "mxv-aws"),
-        BTreeMap::from(
-            [
-                ("LOCALSTACK_HOST", "127.0.0.1:41002"),
-                ("SERVICES", "s3,kms"),
-                ("SQS_ENDPOINT_STRATEGY", "path"),
-                ("DISABLE_EVENTS", "1"),
-            ]
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        )
-    );
-}
-
-#[test]
-fn localstacks_environment_writes_the_value_of_services_for_phases_digest() {
-    let built = plan(APP);
-    let applied = built
-        .environment
-        .resolve(
-            &app("mxv-aws"),
-            &ProcessName::try_from(MAIN.to_owned()).unwrap(),
-            Instant::now(),
-        )
-        .unwrap();
-
-    let mut written = Vec::new();
-    applied.write_value("SERVICES", &mut written).unwrap();
-
-    assert_eq!(written, b"s3,kms");
-}
-
-#[test]
 fn the_provisioning_is_a_host_oneshot_that_reruns_and_depends_on_the_backends() {
     let built = plan(APP);
     let provision = built.plan.app(&app("mxv-provision")).unwrap();
@@ -334,4 +284,22 @@ fn a_manifest_without_services_adds_no_app() {
         .map(|app| app.name.as_str())
         .collect();
     assert_eq!(names, ["api"]);
+}
+
+#[test]
+fn mxv_aws_receives_the_callers_tmpdir_where_rustack_writes_large_objects() {
+    let caller = CallerEnvironment::from_vars([
+        (OsString::from("TMPDIR"), OsString::from("/var/tmp/ws")),
+        (OsString::from("RUST_LOG"), OsString::from("trace")),
+    ]);
+    let built = plan_with(APP, &caller, own_command()).unwrap();
+    let aws = resolved(&built, "mxv-aws");
+    assert_eq!(aws.get("TMPDIR").map(String::as_str), Some("/var/tmp/ws"));
+    assert!(!aws.contains_key("RUST_LOG"), "{aws:?}");
+}
+
+#[test]
+fn mxv_aws_without_a_caller_tmpdir_receives_none() {
+    let built = plan(APP);
+    assert!(!resolved(&built, "mxv-aws").contains_key("TMPDIR"));
 }

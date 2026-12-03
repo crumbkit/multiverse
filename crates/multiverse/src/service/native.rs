@@ -101,9 +101,11 @@ pub(crate) fn urls(
             url: Some(smtp::url(&port)),
             inbox_url: Some(smtp::inbox_url(&port_of(service.kind.http_port()))),
         },
-        ServiceKind::Dynamodb | ServiceKind::S3 | ServiceKind::Sqs | ServiceKind::Kms => {
-            Urls::default()
-        }
+        ServiceKind::Dynamodb
+        | ServiceKind::S3
+        | ServiceKind::Sqs
+        | ServiceKind::Kms
+        | ServiceKind::Ses => Urls::default(),
     }
 }
 

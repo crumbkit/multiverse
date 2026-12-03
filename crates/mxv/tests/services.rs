@@ -1,17 +1,17 @@
 //! End-to-end tests of a manifest's local AWS services: `up` starts
 //! `mxv-services`, which serves DynamoDB in memory on the host, and
-//! LocalStack, provisions the declared resources, and gives a process that
-//! needs the services the AWS SDKs' variables. The tests that need
-//! LocalStack skip, with a line that says so, when no docker daemon
-//! answers.
-//! Each test's workspace has a stable id of its own, which labels and
-//! names its containers, and the test removes every container, volume and
-//! network that carries that id, so it never touches another workspace's.
+//! `mxv-aws`, which runs the host's `rustack` for S3, SQS, KMS and SES on
+//! one port, provisions the declared resources, and gives a process that
+//! needs the services the AWS SDKs' variables. No test needs Docker. The
+//! tests that need Rustack use the `rustack` that the test runner's PATH
+//! holds, and skip with a line that says so when it holds none, unless
+//! `MXV_REQUIRE_HOST_BINARIES` is set, as CI sets it after it installs
+//! Rustack.
 
 #![cfg(test)]
 #![expect(
     clippy::disallowed_methods,
-    reason = "the tests read the files and directories that they and the code under test write, and connect to ports that they or the code under test listen on"
+    reason = "the tests read the files and directories that they and the code under test write, read the test runner's PATH, run curl and connect to ports that they or the code under test listen on"
 )]
 #![expect(
     clippy::disallowed_macros,
@@ -22,9 +22,6 @@
 mod grants;
 #[path = "support/git.rs"]
 mod support;
-#[expect(dead_code, reason = "services.rs never leaves a setup behind")]
-#[path = "../../phase/src/test_docker.rs"]
-mod test_docker;
 #[path = "support/ports.rs"]
 mod test_ports;
 
@@ -36,88 +33,66 @@ use snapbox::cmd::Command;
 use tempfile::TempDir;
 
 use crate::support::{GIT_ENV, PATH, repository};
-use crate::test_docker::{OwnerLock, remove_labelled, sweep_left_behind};
 use crate::test_ports::PortBlock;
 
 /// Writes `text` to the file at `path`, as a person working in a checkout
 /// would.
 fn write(path: &Path, text: &str) {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test writes a file that a person would write in a checkout"
-    )]
     fs::write(path, text).unwrap();
 }
 
-/// Runs `docker <args>` and returns its exit status and standard output.
-fn docker(args: &[&str]) -> (bool, String) {
-    match Command::new("docker").args(args).env("PATH", PATH).output() {
-        Ok(output) => (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
-        ),
-        Err(_) => (false, String::new()),
+/// Returns the directory of the test runner's PATH that holds `rustack`,
+/// or `None`, and says that the test skips, when none does and
+/// `MXV_REQUIRE_HOST_BINARIES` is unset.
+fn rustack_directory(test: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&path).find(|dir| dir.join("rustack").is_file());
+    if found.is_none() {
+        assert!(
+            std::env::var_os("MXV_REQUIRE_HOST_BINARIES").is_none(),
+            "{test}: no directory of PATH holds rustack"
+        );
+        println!("skipping {test}: no directory of PATH holds rustack");
     }
+    found
 }
 
-/// Reports whether a docker daemon answers, and says that the test skips
-/// when none does.
-fn docker_runs(test: &str) -> bool {
-    let (answered, version) = docker(&["version", "--format", "{{.Server.Version}}"]);
-    let runs = answered && !version.is_empty();
-    if !runs {
-        println!("skipping {test}: no docker daemon answers");
-    }
-    runs
-}
-
-/// Returns docker's configuration directory as the person who runs the
-/// tests has it, which holds the CLI plugins of a per-user install.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test hands mxv the docker configuration of the person who runs it"
-)]
-fn docker_config() -> PathBuf {
-    std::env::var_os("DOCKER_CONFIG").map_or_else(
-        || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".docker"),
-        PathBuf::from,
-    )
-}
-
-/// A temporary directory with a repository, a workspace root and state
-/// and config directories, and one workspace whose docker objects it
-/// removes when it drops. It finds them only by its own stable id.
+/// A temporary directory with a repository, a workspace root, state and
+/// config directories, a temporary directory for the workspace's apps, and
+/// one workspace, which it stops when it drops.
 struct Setup {
     /// The temporary directory.
     dir: TempDir,
     /// The workspace's name.
     name: String,
+    /// The PATH of each run of mxv: the directory of the host's `rustack`,
+    /// when the test uses one, then git's.
+    path: String,
     /// The block of host ports that the state directory allocates from.
     ports: PortBlock,
-    /// The lock that says the setup's test still runs, so a later setup's
-    /// sweep keeps its objects until its process ends.
-    _owner: OwnerLock,
 }
 
 impl Setup {
-    /// Creates the workspace `name` with `manifest` as its `mxv.toml`.
-    fn new(name: &str, manifest: &str) -> Self {
+    /// Creates the workspace `name` with `manifest` as its `mxv.toml`, whose
+    /// runs of mxv find `rustack` in `rustack`, when it is given.
+    fn new(name: &str, manifest: &str, rustack: Option<&Path>) -> Self {
         // The sandbox denies the per-user temporary directory, so the
         // test's files lie in the build's target directory.
-        let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-        let dir = tempfile::tempdir_in(target_tmp).unwrap();
-        let owner = OwnerLock::take(dir.path());
-        sweep_left_behind(&[target_tmp]);
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         repository(&dir.path().canonicalize().unwrap());
-        let ports = PortBlock::claim();
+        let path = rustack.map_or_else(
+            || PATH.to_owned(),
+            |dir| format!("{}:{PATH}", dir.display()),
+        );
         let setup = Self {
             dir,
             name: name.to_owned(),
-            ports,
-            _owner: owner,
+            path,
+            ports: PortBlock::claim(),
         };
         let config = setup.root().join("config/mxv/config.toml");
         fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::create_dir_all(setup.tmp()).unwrap();
         write(&config, &setup.ports.config_line());
         let (exit, document) = setup.json(&["new", name, "--repo", "app"]);
         assert_eq!(exit, 0, "{document}");
@@ -131,6 +106,11 @@ impl Setup {
 
     fn checkout(&self) -> PathBuf {
         self.root().join("workspaces").join(&self.name).join("app")
+    }
+
+    /// The `TMPDIR` of each run of mxv, which `mxv-aws` receives.
+    fn tmp(&self) -> PathBuf {
+        self.root().join("tmp")
     }
 
     fn write_manifest(&self, manifest: &str) {
@@ -147,14 +127,14 @@ impl Setup {
             .args(args)
             .current_dir(&root)
             .env_clear()
-            .env("PATH", PATH)
+            .env("PATH", &self.path)
             .envs(GIT_ENV.iter().copied())
             .env("HOME", &root)
+            .env("TMPDIR", self.tmp())
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("MXV_ROOT", root.join("workspaces"))
-            .env("DOCKER_CONFIG", docker_config())
             .env("AWS_PROFILE", "production")
             .env("AWS_ACCESS_KEY_ID", "not-a-real-key")
             .env("AWS_REGION", "eu-west-1")
@@ -174,48 +154,69 @@ impl Setup {
         (output.status.code().unwrap(), document)
     }
 
+    /// Runs `mxv up` and asserts that it succeeded.
+    fn up(&self) -> Value {
+        let (exit, document) = self.json(&["up", "-w", &self.name]);
+        assert_eq!(exit, 0, "{document}");
+        document
+    }
+
+    /// Runs `mxv down` and asserts that it succeeded.
+    fn down(&self) -> Value {
+        let (exit, document) = self.json(&["down", "-w", &self.name]);
+        assert_eq!(exit, 0, "{document}");
+        document
+    }
+
     /// Returns the host port that the workspace holds for `port`.
     fn port(&self, port: &str) -> u16 {
         let (_, shown) = self.json(&["show", &self.name]);
         u16::try_from(shown["data"][0]["ports"][port].as_u64().unwrap()).unwrap()
     }
 
-    /// Returns the workspace's stable id, or `None` before its first `up`.
-    fn workspace_id(&self) -> Option<String> {
-        let text = fs::read_to_string(
-            self.root()
-                .join(format!("state/mxv/workspaces/{}.json", self.name)),
-        )
-        .ok()?;
-        let record: Value = serde_json::from_str(&text).unwrap();
-        Some(record["id"].as_str()?.to_owned())
-    }
-
-    /// Returns the names of the docker objects of `kind` (`ps --all`,
-    /// `volume ls` or `network ls`) that carry the workspace's stable id.
-    fn objects(&self, kind: &[&str]) -> Vec<String> {
-        let Some(id) = self.workspace_id() else {
-            return Vec::new();
-        };
-        let filter = format!("label=mxv.workspace-id={id}");
-        let mut args = kind.to_vec();
-        args.extend(["--filter", &filter]);
-        let (_, printed) = docker(&args);
-        printed.lines().map(str::to_owned).collect()
-    }
-
-    fn containers(&self) -> Vec<String> {
-        self.objects(&["ps", "--all", "--format", "{{.Names}}"])
+    /// Returns `http://127.0.0.1:<port>` of the workspace's `mxv-aws`.
+    fn aws(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port("mxv-aws"))
     }
 }
 
 impl Drop for Setup {
     fn drop(&mut self) {
-        if let Some(id) = self.workspace_id() {
-            remove_labelled(&format!("mxv.workspace-id={id}"));
-        }
+        let _ = self.json(&["down", "-w", &self.name]);
     }
 }
+
+/// Runs `curl -sS` with `args` and returns the HTTP status it wrote with
+/// `-w '%{http_code}'` and the body.
+fn curl(args: &[&str]) -> (String, String) {
+    let output = Command::new("curl")
+        .args(["-sS", "-o", "-", "-w", "\n%{http_code}"])
+        .args(args)
+        .env_clear()
+        .env("PATH", PATH)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "curl {args:?}: {output:?}");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let (body, status) = text.rsplit_once('\n').unwrap();
+    (status.to_owned(), body.to_owned())
+}
+
+/// Returns the `ETag` of the object at `url`, as `HEAD` answers it.
+fn etag(url: &str) -> String {
+    let (status, head) = curl(&["-I", url]);
+    assert_eq!(status, "200", "{head}");
+    head.lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("etag")
+                .then(|| value.trim().to_owned())
+        })
+        .unwrap_or_else(|| panic!("no ETag in {head}"))
+}
+
+/// A manifest of one s3 service with the bucket `mxv-test-files`.
+const FILES: &str = "[service.files]\nkind = \"s3\"\nbuckets = [\"mxv-test-files\"]\n";
 
 /// Returns the row of `name` in `document`.
 fn row<'a>(document: &'a Value, name: &str) -> &'a Value {
@@ -230,7 +231,7 @@ fn row<'a>(document: &'a Value, name: &str) -> &'a Value {
 /// The script of the process `check`, which saves its environment and
 /// reaches each backend with plain HTTP through curl: DynamoDB with a date
 /// and an `Authorization` header that carries no real signature, as an
-/// SDK sends them, and LocalStack with no header at all.
+/// SDK sends them, and Rustack with no header at all.
 const CHECK: &str = r#"set -e
 env | sort > env.txt
 curl -sSf -X POST "$AWS_ENDPOINT_URL_DYNAMODB" -H 'X-Amz-Date: 20260101T000000Z' -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/dynamodb/aws4_request, SignedHeaders=host, Signature=0' -H 'X-Amz-Target: DynamoDB_20120810.DescribeTimeToLive' -H 'Content-Type: application/x-amz-json-1.0' -d "{\"TableName\":\"$STORE_TABLE\"}" > dynamodb.json
@@ -309,11 +310,11 @@ fn log_of(setup: &Setup, name: &str) -> String {
 
 #[test]
 fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxvs_aws_variables() {
-    if !docker_runs("up_starts_the_backends") {
+    let Some(rustack) = rustack_directory("up_starts_the_backends") else {
         return;
-    }
+    };
     let name = "mxvtest-services";
-    let setup = Setup::new(name, &manifest(r#""mxv-test-files""#));
+    let setup = Setup::new(name, &manifest(r#""mxv-test-files""#), Some(&rustack));
 
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");
@@ -325,7 +326,7 @@ fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxv
         .collect();
     assert_eq!(names, ["mxv-services", "mxv-aws", "mxv-provision", "check"]);
     assert_eq!(row(&document, "mxv-services")["kind"], "process");
-    assert_eq!(row(&document, "mxv-aws")["kind"], "container");
+    assert_eq!(row(&document, "mxv-aws")["kind"], "process");
     assert_eq!(row(&document, "mxv-provision")["state"], "exited");
     assert_eq!(row(&document, "mxv-provision")["code"], 0);
     assert_eq!(row(&document, "check")["state"], "running");
@@ -368,9 +369,7 @@ fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxv
     assert_eq!(value("FILES_HOST"), Some(format!("127.0.0.1:{aws}")));
     assert_eq!(
         value("JOBS_URL"),
-        Some(format!(
-            "http://127.0.0.1:{aws}/queue/us-east-1/000000000000/mxv-test-jobs"
-        ))
+        Some(format!("http://127.0.0.1:{aws}/000000000000/mxv-test-jobs"))
     );
     assert_eq!(value("KEY_ALIAS").as_deref(), Some("alias/mxv-test-key"));
 
@@ -425,21 +424,22 @@ fn up_starts_the_backends_provisions_every_resource_and_gives_a_process_only_mxv
         assert!(provisioned.contains(line), "{line}: {provisioned}");
     }
 
-    let (exit, document) = setup.json(&["down", "-w", name]);
-    assert_eq!(exit, 0, "{document}");
-    assert!(setup.containers().is_empty(), "{:?}", setup.containers());
+    setup.down();
+    let (_, status) = setup.json(&["status", "-w", name]);
+    assert_eq!(row(&status, "mxv-aws")["state"], "stopped", "{status}");
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", aws)).is_err(),
+        "port {aws} still answers after down"
+    );
 }
 
 #[test]
 fn up_starts_a_manifest_of_services_alone_without_a_warning() {
-    if !docker_runs("up_starts_a_manifest_of_services_alone") {
+    let Some(rustack) = rustack_directory("up_starts_a_manifest_of_services_alone") else {
         return;
-    }
+    };
     let name = "mxvtest-services-alone";
-    let setup = Setup::new(
-        name,
-        "[service.files]\nkind = \"s3\"\nbuckets = [\"mxv-test-alone\"]\n",
-    );
+    let setup = Setup::new(name, FILES, Some(&rustack));
     let output = setup
         .command(&["up", "-w", name, "--json"])
         .output()
@@ -455,36 +455,233 @@ fn up_starts_a_manifest_of_services_alone_without_a_warning() {
         .map(|row| row["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["mxv-aws", "mxv-provision"]);
-    let (exit, document) = setup.json(&["down", "-w", name]);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(row(&document, "mxv-aws")["kind"], "container");
-    assert!(setup.containers().is_empty());
+    let document = setup.down();
+    assert_eq!(row(&document, "mxv-aws")["kind"], "process");
 }
 
 #[test]
-fn a_kind_added_to_a_running_workspace_replaces_localstack_and_up_provisions_it() {
-    if !docker_runs("a_kind_added_to_a_running_workspace") {
-        return;
-    }
-    let name = "mxvtest-services-added";
-    let files = "[service.files]\nkind = \"s3\"\nbuckets = [\"mxv-test-added\"]\n";
-    let setup = Setup::new(name, files);
+fn up_refuses_an_s3_service_when_no_rustack_is_on_path_and_starts_nothing() {
+    let name = "mxvtest-services-no-rustack";
+    let setup = Setup::new(name, FILES, None);
     let (exit, document) = setup.json(&["up", "-w", name]);
-    assert_eq!(exit, 0, "{document}");
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::service::binary_missing",
+        "{document}"
+    );
+    let message = document["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("`rustack`") && message.contains("cargo install rustack-cli"),
+        "{document}"
+    );
+    let (_, status) = setup.json(&["status", "-w", name]);
+    for unit in status["data"].as_array().cloned().unwrap_or_default() {
+        assert_eq!(unit["state"], "stopped", "{status}");
+    }
+}
+
+#[test]
+fn a_kind_added_to_a_running_workspace_keeps_mxv_aws_and_its_objects_and_up_provisions_it() {
+    let Some(rustack) = rustack_directory("a_kind_added_to_a_running_workspace") else {
+        return;
+    };
+    let name = "mxvtest-services-added";
+    let setup = Setup::new(name, FILES, Some(&rustack));
+    setup.up();
+    let object = format!("{}/mxv-test-files/kept.txt", setup.aws());
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
+    assert_eq!(status, "200", "{body}");
 
     setup.write_manifest(&format!(
-        "{files}\n[service.jobs]\nkind = \"sqs\"\nqueues.mxv-test-added = {{}}\n"
+        "{FILES}\n[service.jobs]\nkind = \"sqs\"\nqueues.mxv-test-added = {{}}\n"
     ));
-    let (exit, document) = setup.json(&["up", "-w", name]);
-    assert_eq!(exit, 0, "{document}");
+    setup.up();
     let provisioned = log_of(&setup, "mxv-provision");
     assert!(
         provisioned.contains("created the queue mxv-test-added"),
         "{provisioned}"
     );
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "kept".to_owned()));
+}
 
-    let (exit, document) = setup.json(&["down", "-w", name]);
-    assert_eq!(exit, 0, "{document}");
+#[test]
+fn adding_dynamodb_beside_s3_keeps_s3_objects() {
+    let Some(rustack) = rustack_directory("adding_dynamodb_beside_s3_keeps_s3_objects") else {
+        return;
+    };
+    let name = "mxvtest-services-beside";
+    let setup = Setup::new(name, FILES, Some(&rustack));
+    setup.up();
+    let object = format!("{}/mxv-test-files/kept.txt", setup.aws());
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", "kept", &object]);
+    assert_eq!(status, "200", "{body}");
+
+    setup.write_manifest(&format!(
+        "{FILES}\n[service.store]\nkind = \"dynamodb\"\ntables.mxv-test-beside = {{ hash = \"pk:S\" }}\n"
+    ));
+    let document = setup.up();
+    assert_eq!(row(&document, "mxv-services")["state"], "running");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "kept".to_owned()));
+}
+
+#[test]
+fn a_put_with_a_stale_if_match_fails_with_412_and_keeps_the_object() {
+    let Some(rustack) = rustack_directory("a_put_with_a_stale_if_match") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-stale", FILES, Some(&rustack));
+    setup.up();
+    let object = format!("{}/mxv-test-files/note.txt", setup.aws());
+    curl(&["-X", "PUT", "--data-binary", "first", &object]);
+    let first = etag(&object);
+    curl(&["-X", "PUT", "--data-binary", "second", &object]);
+
+    let stale = format!("If-Match: {first}");
+    let (status, body) = curl(&["-X", "PUT", "-H", &stale, "--data-binary", "third", &object]);
+
+    assert_eq!(status, "412", "{body}");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "second".to_owned()));
+}
+
+#[test]
+fn a_put_with_a_matching_if_match_replaces_the_object() {
+    let Some(rustack) = rustack_directory("a_put_with_a_matching_if_match") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-match", FILES, Some(&rustack));
+    setup.up();
+    let object = format!("{}/mxv-test-files/note.txt", setup.aws());
+    curl(&["-X", "PUT", "--data-binary", "first", &object]);
+    let current = format!("If-Match: {}", etag(&object));
+
+    let (status, body) = curl(&[
+        "-X",
+        "PUT",
+        "-H",
+        &current,
+        "--data-binary",
+        "second",
+        &object,
+    ]);
+
+    assert_eq!(status, "200", "{body}");
+    assert_eq!(curl(&[&object]), ("200".to_owned(), "second".to_owned()));
+}
+
+#[test]
+fn a_created_queue_url_carries_the_workspace_port() {
+    let Some(rustack) = rustack_directory("a_created_queue_url_carries_the_workspace_port") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-services-queue",
+        "[service.jobs]\nkind = \"sqs\"\nqueues.mxv-test-jobs = {}\n",
+        Some(&rustack),
+    );
+    setup.up();
+    let aws = setup.aws();
+
+    let (status, body) = curl(&[
+        "-X",
+        "POST",
+        "-H",
+        "X-Amz-Target: AmazonSQS.CreateQueue",
+        "-H",
+        "Content-Type: application/x-amz-json-1.0",
+        "-d",
+        r#"{"QueueName":"mxv-test-made"}"#,
+        &aws,
+    ]);
+
+    assert_eq!(status, "200", "{body}");
+    let created: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        created["QueueUrl"],
+        format!("{aws}/000000000000/mxv-test-made")
+    );
+}
+
+#[test]
+fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
+    let Some(rustack) = rustack_directory("an_ses_service_accepts_a_verify_request") else {
+        return;
+    };
+    let setup = Setup::new(
+        "mxvtest-services-ses",
+        "[service.outbound]\nkind = \"ses\"\n",
+        Some(&rustack),
+    );
+    setup.up();
+    let aws = setup.aws();
+    // Rustack routes an SES request by the service its Authorization
+    // header names, and checks no signature.
+    let ses = |form: &str| {
+        curl(&[
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/x-www-form-urlencoded",
+            "-H",
+            "Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/ses/aws4_request, SignedHeaders=host, Signature=0",
+            "-d",
+            form,
+            &aws,
+        ])
+    };
+
+    let (status, body) = ses("Action=VerifyEmailIdentity&EmailAddress=sender%40example.test");
+    assert_eq!(status, "200", "{body}");
+    let (status, body) = ses(
+        "Action=SendEmail&Source=sender%40example.test&Destination.ToAddresses.member.1=person%40example.test&Message.Subject.Data=mxv-test-subject&Message.Body.Text.Data=Hello",
+    );
+    assert_eq!(status, "200", "{body}");
+
+    let (status, body) = curl(&[&format!("{aws}/_aws/ses")]);
+    assert_eq!(status, "200", "{body}");
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    let messages = sent["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{body}");
+    assert_eq!(messages[0]["subject"], "mxv-test-subject", "{body}");
+    assert_eq!(messages[0]["source"], "sender@example.test", "{body}");
+}
+
+/// Returns the files in `dir` of at least `bytes` bytes.
+fn files_of_at_least(dir: &Path, bytes: u64) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() >= bytes)
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+#[test]
+fn an_object_over_512_kib_lives_in_tmpdir_until_down_deletes_it() {
+    let Some(rustack) = rustack_directory("an_object_over_512_kib_lives_in_tmpdir") else {
+        return;
+    };
+    let setup = Setup::new("mxvtest-services-spill", FILES, Some(&rustack));
+    setup.up();
+    let large = setup.root().join("large.bin");
+    write(&large, &"x".repeat(600 * 1024));
+    let object = format!("{}/mxv-test-files/large.bin", setup.aws());
+    let upload = format!("@{}", large.display());
+
+    let (status, body) = curl(&["-X", "PUT", "--data-binary", &upload, &object]);
+
+    assert_eq!(status, "200", "{body}");
+    let spilled = files_of_at_least(&setup.tmp(), 600 * 1024);
+    assert_eq!(spilled.len(), 1, "{spilled:?}");
+    setup.down();
+    assert!(
+        !spilled[0].exists(),
+        "{} outlived down",
+        spilled[0].display()
+    );
 }
 
 #[test]
@@ -495,7 +692,7 @@ fn a_table_whose_keys_change_fails_up_with_the_provisioning_log_until_down_reset
             "[service.store]\nkind = \"dynamodb\"\ntables.mxv-test-changed = {{ hash = \"{hash}\" }}\n"
         )
     };
-    let setup = Setup::new(name, &table("pk:S"));
+    let setup = Setup::new(name, &table("pk:S"), None);
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");
 
@@ -559,7 +756,7 @@ ready = {{ log = "^checked$", timeout_seconds = 60 }}
 #[test]
 fn up_serves_dynamodb_from_the_host_app_mxv_services_and_down_stops_it() {
     let name = "mxvtest-services-native";
-    let setup = Setup::new(name, &dynamodb_only());
+    let setup = Setup::new(name, &dynamodb_only(), None);
 
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");
@@ -615,9 +812,11 @@ fn up_serves_dynamodb_from_the_host_app_mxv_services_and_down_stops_it() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_sandboxed_process_that_needs_a_service_reaches_its_backend() {
-    if !docker_runs("a_sandboxed_process_that_needs_a_service_reaches_its_backend") {
+    let Some(rustack) =
+        rustack_directory("a_sandboxed_process_that_needs_a_service_reaches_its_backend")
+    else {
         return;
-    }
+    };
     let name = "mxvtest-services-sandboxed";
     let script = "set -e; curl -sSf -o /dev/null -w '%{http_code}' -I \
         \"$AWS_ENDPOINT_URL_S3/mxv-test-sandboxed\" > out/s3.txt; echo checked; exec sleep 600";
@@ -636,6 +835,7 @@ permissions = {{ write = ["out"] }}
 "#,
             script = toml_string(script)
         ),
+        Some(&rustack),
     );
     fs::create_dir_all(setup.checkout().join("out")).unwrap();
 
@@ -658,13 +858,14 @@ permissions = {{ write = ["out"] }}
 
 #[test]
 fn exec_in_a_process_that_needs_a_service_receives_the_same_service_variables_as_the_process() {
-    if !docker_runs("exec_in_a_process_that_needs_a_service") {
+    let Some(rustack) = rustack_directory("exec_in_a_process_that_needs_a_service") else {
         return;
-    }
+    };
     let name = "mxvtest-services-exec";
     let setup = Setup::new(
         name,
         "[service.files]\nkind = \"s3\"\nbuckets = [\"mxv-test-exec\"]\nenv = { FILES_BUCKET = \"{bucket.mxv-test-exec}\" }\n\n[processes.worker]\nargv = [\"sh\", \"-c\", \"env | sort > env.txt; echo ready; exec sleep 600\"]\nneeds = [\"files\"]\nready = { log = \"^ready$\", timeout_seconds = 120 }\n",
+        Some(&rustack),
     );
     let (exit, document) = setup.json(&["up", "-w", name]);
     assert_eq!(exit, 0, "{document}");

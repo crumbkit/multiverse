@@ -5,7 +5,41 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- A `[service.<name>]` of `kind = "ses"` is a local SES. It declares no
+  resources, and a process that needs it receives
+  `AWS_ENDPOINT_URL_SES` and `AWS_ENDPOINT_URL_SESV2`, both on the
+  `mxv-aws` port. Rustack 0.12.2 serves SES's first API, and
+  `GET /_aws/ses` on that port lists the messages sent; it answers each
+  SESv2 request with an error.
+
 ### Changed
+
+- The `s3`, `sqs` and `kms` kinds run in `mxv-aws`, a host process that
+  runs the `rustack` on PATH, 0.12.2 or later, and no longer in a
+  LocalStack container, so they need no Docker. mxv downloads nothing:
+  without `rustack`, `mxv up` fails with `mxv::service::binary_missing`
+  before any unit starts, and below 0.12.2 with
+  `mxv::service::binary_too_old`; both name `cargo install rustack-cli`.
+  Install it with that command or mise's `cargo:rustack-cli`. Before the
+  first `up` with this mxv, run `mxv down` in a workspace whose LocalStack
+  still runs, because the container holds the `mxv-aws` port.
+  `mxv-aws` always serves S3, SQS, KMS and SES, so adding one of them
+  beside another keeps its data. A new `rustack` restarts it at the next
+  `up`, which empties it until `mxv-provision` runs again. Rustack writes
+  an S3 object over 512 KiB to a temporary file in the `TMPDIR` that
+  `mxv up` had, and deletes it when `mxv-aws` stops on SIGTERM; a killed
+  `mxv-aws` leaves the file. Rustack checks `If-Match` on PutObject but
+  not on CompleteMultipartUpload.
+- `{queue_url.<name>}` renders `http://127.0.0.1:<port>/000000000000/<name>`,
+  the URL Rustack gives a queue, in place of LocalStack's
+  `/queue/us-east-1/000000000000/<name>`.
+- The multiverse library's `ServiceBackend::Aws` is
+  `ServiceBackend::Rustack`, whose `server` is the new
+  `host_binary::HostServer::Rustack`, `ServiceBackend::is_container` and
+  `LOCALSTACK_IMAGE` are gone, and `ServiceKind::endpoint_variable` is
+  `endpoint_variables`, which returns a slice, two for `ses`.
 
 - The multiverse library keeps a `[deployed.<folder>]` consumer entry in
   the types the manifest check parsed it into. `Deployed::consumers` maps
