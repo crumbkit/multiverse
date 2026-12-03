@@ -26,6 +26,19 @@ workspace may need to act on.
   The provisioning session fails a statement after 30 seconds, a lock
   wait after 5 seconds and temporary files over 64 MB. Ending a session
   that has already exited no longer logs a warning.
+- `up` also ends every session that is still starting when it lists the
+  sessions to end. Before PostgreSQL 18 such a session is missing from
+  `pg_stat_activity`, so a login of a role that lost a need, which had
+  passed its CONNECT check before the revocation and was slow to start,
+  could finish into the lost database as its owner after `up` succeeded.
+- After each commit `up` signals every session it ends before it waits
+  for any, and waits for them together for at most 5 seconds. Before,
+  it waited up to 5 seconds for each in turn, so sessions that were slow
+  to exit made `up` fail after the revocation, before it had ended the
+  sessions after them. When sessions are still running after the last
+  wait, `up` logs one warning in the log of `mxv-provision` that names
+  how many, and keeps their roles for the next provisioning run to end
+  again.
 - Each provisioning run also revokes every CONNECT and TEMPORARY on a
   database that a role other than its owner granted, and every grant
   option. A grant that a process passed on to another role, or to
@@ -52,11 +65,14 @@ workspace may need to act on.
   such as a `SECURITY DEFINER` function or a trigger, can grant its role
   the access back after `up` removes the need. SECURITY.md describes the
   limit.
-- Known limit: roles of one process that act together, one of them
-  keeping a need, can still take a catalog row in the moment before each
-  of the 20 tries changes it. If they win all 20, `up` fails and the
-  role that lost the need keeps its access until a run succeeds.
-  SECURITY.md describes the limit.
+- Known limit: the roles of two or more processes that act together, at
+  least one of them keeping a need, can still take a catalog row in the
+  moment before each of the 20 tries changes it. When they win all 20,
+  `up` fails and the role that lost the need keeps its access until a
+  run succeeds. Such an attack won in a quarter to a half of test runs
+  against PostgreSQL 15 and 18. They can also hold their database's row or a role's row to make
+  `up` fail after the revocation has committed. SECURITY.md describes
+  the limit.
 
 ### Changed
 
