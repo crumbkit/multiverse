@@ -1682,9 +1682,26 @@ Each password is the hex HMAC-SHA256 of the workspace's secret and the
 role's name, so two workspaces never share one. `mxv-provision` creates
 each database and role that is missing and sets every password through
 `psql` on each run, and never drops a role or a database. A role can
-connect only to the databases of its services: each run revokes a
-membership that the needs no longer name, and a process that needs no
-postgres service any more loses its login until it needs one again.
+connect only to the databases of its services. Before it creates
+anything, each run revokes a membership that the needs no longer name,
+revokes CONNECT and TEMPORARY that a role holds directly on a database
+that the needs do not pair it with, every CONNECT and TEMPORARY that a
+role other than the database's owner granted, every grant option on
+them, and both from PUBLIC on every database, the maintenance database
+`postgres` and `template1` included. It ends every open session of a
+role that lost a membership, its login or a direct grant, in every
+database, each open session of a role in a database that the needs do
+not pair it with, each session that holds or waits for a lock of a
+database's or a role's row, and each session that is still starting,
+before it revokes and again after, and revokes the grants again after
+the first round of sessions ended. When a session it ended has not
+exited 5 seconds later, the log of `mxv-provision` says how many, and
+the next provisioning run ends them again. A
+process that needs no postgres service any more loses its login until it
+needs one again.
+The provisioning runs again only when the databases or roles change, so
+a grant that a process makes between two such runs lasts until the next
+one.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
