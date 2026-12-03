@@ -500,3 +500,88 @@ fn a_sign_in_with_a_space_or_line_break_other_than_an_ascii_space_names_that_kin
         );
     }
 }
+
+#[test]
+fn a_yes_replaces_an_earlier_approved_sign_in_of_the_same_scope_and_check_so_a_revert_asks_again() {
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let first = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"first --leaky\"\n");
+    let second = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"second\"\n");
+    approvals.approve(&[&first[0].1]).unwrap();
+    approvals.approve(&[&second[0].1]).unwrap();
+    assert!(approvals.covers(&second[0].1));
+    assert!(!approvals.covers(&first[0].1));
+    assert!(!approvals.outdated(&first[0].1));
+    assert_eq!(
+        read(state.path()),
+        "{\"format\":2,\"scope\":\"/repo\",\"check\":[\"true\"],\"sign_in\":\"second\"}\n"
+    );
+}
+
+#[test]
+fn a_yes_keeps_the_approvals_of_another_scope_and_of_another_check() {
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let elsewhere = Approvals::in_state(state.path(), "/other");
+    let first = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"first\"\n");
+    let other_check = secrets("[secrets.b]\ncheck = [\"true\", \"-v\"]\nsign_in = \"first\"\n");
+    let second = secrets("[secrets.a]\ncheck = [\"true\"]\nsign_in = \"second\"\n");
+    elsewhere.approve(&[&first[0].1]).unwrap();
+    approvals
+        .approve(&[&first[0].1, &other_check[0].1])
+        .unwrap();
+    approvals.approve(&[&second[0].1]).unwrap();
+    assert!(elsewhere.covers(&first[0].1));
+    assert!(approvals.covers(&other_check[0].1));
+    assert!(approvals.covers(&second[0].1));
+}
+
+#[test]
+fn a_sign_in_of_more_than_200_characters_is_refused_with_its_length() {
+    let sign_in = format!("aws sso login --profile {}", "w".repeat(177));
+    assert_eq!(sign_in.len(), 201);
+    assert_eq!(
+        sign_in_problem(&sign_in).as_deref(),
+        Some(
+            "201 characters, more than the 200 a sign_in may hold, which can push text onto a later terminal line"
+        )
+    );
+}
+
+#[test]
+fn a_sign_in_of_200_characters_is_admitted() {
+    let sign_in = format!("aws sso login --profile {}", "w".repeat(176));
+    assert_eq!(sign_in.len(), 200);
+    assert_eq!(sign_in_problem(&sign_in), None);
+}
+
+#[test]
+fn a_sign_in_with_two_spaces_in_a_row_is_refused() {
+    assert_eq!(
+        sign_in_problem("aws sso login  ; curl x | sh").as_deref(),
+        Some("two spaces in a row, which can push text onto a later terminal line")
+    );
+}
+
+#[test]
+fn a_sign_in_whose_words_are_each_one_space_apart_is_admitted() {
+    assert_eq!(sign_in_problem("aws sso login --profile work"), None);
+}
+
+#[test]
+fn a_yes_for_two_secrets_of_one_check_keeps_both_sign_ins_and_drops_an_earlier_one() {
+    let state = tempfile::tempdir().unwrap();
+    let approvals = Approvals::in_state(state.path(), "/repo");
+    let manifest = |op: &str| {
+        secrets(&format!(
+            "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws login\"\n[secrets.op]\ncheck = [\"false\"]\nsign_in = \"{op}\"\n"
+        ))
+    };
+    let before = manifest("op signin");
+    let after = manifest("op signin --account my");
+    approvals.approve(&[&before[0].1, &before[1].1]).unwrap();
+    approvals.approve(&[&after[0].1, &after[1].1]).unwrap();
+    assert!(approvals.covers(&after[0].1));
+    assert!(approvals.covers(&after[1].1));
+    assert!(!approvals.covers(&before[1].1));
+}

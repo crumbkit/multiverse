@@ -215,7 +215,9 @@ fn approve_first(
         &mut crate::stderr_writer(),
         &mut crate::stdin_reader(),
     ) {
-        let secrets: Vec<&Secret> = new.iter().map(|(_, secret, _)| secret).collect();
+        // Every secret, so a yes keeps the approved sign_in of each other
+        // secret that shares a check with a new one.
+        let secrets: Vec<&Secret> = secrets.iter().map(|(_, secret, _)| secret).collect();
         approvals.approve(&secrets).map_err(MxvFailure::from)?;
     }
     Ok(())

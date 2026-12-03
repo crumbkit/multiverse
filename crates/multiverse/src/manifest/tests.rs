@@ -1963,6 +1963,32 @@ fn a_sign_in_command_with_a_control_character_fails() {
     );
 }
 
+#[test]
+fn a_sign_in_command_longer_than_200_characters_or_with_two_spaces_in_a_row_fails() {
+    for (sign_in, named) in [
+        ("w".repeat(201), "holds 201 characters, more than the 200"),
+        ("aws  login".to_owned(), "holds two spaces in a row"),
+    ] {
+        let (_, problem) = problem(&format!(
+            "[secrets.aws]\ncheck = [\"true\"]\nsign_in = \"{sign_in}\"\n"
+        ));
+        assert!(
+            matches!(&problem, ManifestProblem::Invalid { message } if message.contains(named)),
+            "{problem:?}"
+        );
+    }
+}
+
+#[test]
+fn a_sign_in_command_of_200_characters_with_single_spaces_parses() {
+    let sign_in = format!("aws login {}", "w".repeat(190));
+    let manifest = parse(&format!(
+        "[secrets.aws]\ncheck = [\"true\"]\nsign_in = \"{sign_in}\"\n"
+    ))
+    .unwrap();
+    assert_eq!(manifest.secrets["aws"].sign_in, sign_in);
+}
+
 /// Returns a manifest of the one process `cli` whose third line sets
 /// `starmap` to `value`, written as TOML.
 fn with_starmap(value: &str) -> String {

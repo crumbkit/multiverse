@@ -158,6 +158,13 @@ impl Approvals {
             .is_some_and(|read| read.format.is_none())
     }
 
+    /// Reports whether `line` is an old or current line of this scope and
+    /// the check of `secret`, whatever its `sign_in`, which a yes replaces.
+    fn is_replaced(&self, line: &[u8], secret: &Secret) -> bool {
+        self.read_line(line, secret)
+            .is_some_and(|read| read.format.is_none_or(|format| format == APPROVAL_FORMAT))
+    }
+
     fn line(&self, secret: &Secret) -> Vec<u8> {
         serde_json::to_vec(&WrittenLine {
             format: APPROVAL_FORMAT,
@@ -186,9 +193,11 @@ impl Approvals {
             .is_ok_and(|lines| lines.iter().any(|line| self.is_old(line, secret)))
     }
 
-    /// Approves the check command line and `sign_in` of each of `secrets`.
-    /// Each new line replaces an old line of this scope and the same check,
-    /// and every other line stays.
+    /// Approves the check command line and `sign_in` of each of `secrets`,
+    /// which are every secret of a manifest. The new lines replace every
+    /// old or current line of this scope and one of their checks, so an
+    /// earlier approved `sign_in` approves nothing and a manifest reverted
+    /// to it asks again. Every other line stays.
     ///
     /// # Errors
     ///
@@ -204,8 +213,8 @@ impl Approvals {
             });
         };
         let mut lines = self.lines()?;
+        lines.retain(|line| !secrets.iter().any(|secret| self.is_replaced(line, secret)));
         for secret in secrets {
-            lines.retain(|line| !self.is_old(line, secret));
             let line = self.line(secret);
             if !lines.contains(&line) {
                 lines.push(line);
@@ -234,22 +243,33 @@ impl Approvals {
 /// Returns what makes `sign_in` unsafe to print, or `None` when nothing
 /// does. mxv prints an approved `sign_in` raw inside backticks, for a
 /// person or an agent to run, so a `sign_in` may hold only printable ASCII
-/// (U+0020 to U+007E) other than the backtick. Every other character is
-/// refused: control characters, such as an escape, which could rewrite
-/// what a terminal shows; a backtick, which would end the quotation early;
-/// and every character outside ASCII, because such a character can be
-/// invisible, reorder its neighbours in a terminal that applies the
-/// Unicode bidirectional algorithm, or look like another character, such
-/// as a Cyrillic `а` or a fullwidth `／`. Letters outside ASCII, such as `é`,
-/// are refused too, since a sign-in command never needs one. The rule
-/// reads no Unicode table, so every Rust toolchain that builds mxv admits
-/// the same characters. The problem names the character by its code point
-/// and says what kind it is; the kind's wording reads Rust's Unicode
-/// tables, but whether a character is refused does not.
+/// (U+0020 to U+007E) other than the backtick, at most 200
+/// characters, and no two spaces in a row. A control character can rewrite
+/// what a terminal shows, a backtick ends the quotation, a character
+/// outside ASCII, even a letter such as `é`, can be invisible, reorder its
+/// neighbours or imitate another, such as a Cyrillic `а`, and a long line
+/// or a run of spaces can push text onto a later terminal line. Whether a
+/// character is refused reads no Unicode table, so every toolchain admits
+/// the same ones; only the wording of the kind the problem names does.
 pub(crate) fn sign_in_problem(sign_in: &str) -> Option<String> {
-    let found = sign_in
+    const MAX: usize = 200;
+    const PUSHES: &str = "which can push text onto a later terminal line";
+    let Some(found) = sign_in
         .chars()
-        .find(|found| *found == '`' || !matches!(found, ' '..='~'))?;
+        .find(|found| *found == '`' || !matches!(found, ' '..='~'))
+    else {
+        // Every character is ASCII, so the length in bytes counts them.
+        let length = sign_in.len();
+        return if length > MAX {
+            Some(format!(
+                "{length} characters, more than the {MAX} a sign_in may hold, {PUSHES}"
+            ))
+        } else {
+            sign_in
+                .contains("  ")
+                .then(|| format!("two spaces in a row, {PUSHES}"))
+        };
+    };
     let what = if found.is_control() {
         "a control character, which can rewrite what a terminal shows"
     } else if found == '`' {
