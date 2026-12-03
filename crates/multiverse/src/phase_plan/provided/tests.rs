@@ -12,8 +12,9 @@ use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::needs::Holder;
 use crate::phase_plan::{
-    Built, CallerEnvironment, CheckoutMirror, CheckoutOrigin, Inputs, MAIN, ProxyUrls, Unrunnable,
-    UnrunnableKind, build, permissions,
+    BindTarget, Built, CallerEnvironment, CheckoutMirror, CheckoutOrigin, Inputs, MAIN,
+    MissingRepo, NeedTarget, ProxyUrls, RefusedBind, Unrunnable, UnrunnableKind, build,
+    permissions,
 };
 use crate::testing::write;
 
@@ -224,7 +225,7 @@ fn a_unit_of_another_checkout_resolves_by_its_merged_name() {
         false,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "api"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "api"),
         "{failure:?}"
     );
 }
@@ -330,7 +331,7 @@ fn a_bind_with_both_process_and_app_fails_with_a_message_that_names_the_unit_and
         false,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "catalogue/api" && binds.first().port == "listen"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "catalogue/api" && unit_and_port(binds.first()).1 == "listen"),
         "{failure:?}"
     );
     assert!(failure.message.contains("both"), "{failure:?}");
@@ -596,7 +597,7 @@ fn the_permissions_check_refuses_a_wrong_bind_with_no_ports_given() {
     };
     let failure = permissions(&inputs, &["shelf-web".to_owned()]).unwrap_err();
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "catalogue/search"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "catalogue/search"),
         "{failure:?}"
     );
 }
@@ -619,7 +620,7 @@ fn a_container_named_without_a_port_fails_because_it_listens_on_no_port() {
         false,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "catalogue/store" && binds.first().port == "listen"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "catalogue/store" && unit_and_port(binds.first()).1 == "listen"),
         "{failure:?}"
     );
     assert!(failure.message.contains("`db`"), "{failure:?}");
@@ -732,7 +733,7 @@ fn a_checkout_that_the_workspace_does_not_have_fails_with_provided_unknown() {
         false,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "library/api"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "library/api"),
         "{failure:?}"
     );
     assert!(
@@ -749,7 +750,7 @@ fn a_merged_name_does_not_name_a_unit_of_another_checkout() {
         false,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "catalogue-api"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "catalogue-api"),
         "{failure:?}"
     );
 }
@@ -812,7 +813,7 @@ fn a_required_variable_bound_to_a_checkout_that_the_workspace_lacks_still_fails_
         false,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "ledger/api"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "ledger/api"),
         "{failure:?}"
     );
 }
@@ -825,7 +826,7 @@ fn an_optional_bind_to_a_unit_that_a_present_checkout_lacks_still_fails_with_pro
         true,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().app == "catalogue/apii"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "catalogue/apii"),
         "{failure:?}"
     );
     let built = shelf_plan(&variable(
@@ -844,7 +845,7 @@ fn an_optional_bind_to_a_port_that_a_present_unit_lacks_still_fails_with_provide
         true,
     ));
     assert!(
-        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if binds.first().port == "grpc"),
+        matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).1 == "grpc"),
         "{failure:?}"
     );
     let built = shelf_plan(&variable(
@@ -887,6 +888,41 @@ fn the_permissions_check_admits_an_optional_bind_to_a_missing_checkout_with_no_p
     assert!(granted.is_ok(), "{:?}", granted.err());
 }
 
+/// Returns the unit and port that `bind` names, or an empty unit and the
+/// port `listen` when it names no unit.
+fn unit_and_port(bind: &RefusedBind) -> (&str, &str) {
+    match &bind.target {
+        BindTarget::Unit { app, port, .. } => (app.as_str(), port.as_str()),
+        BindTarget::Need(_) | BindTarget::Deployed { .. } | BindTarget::Unread => ("", "listen"),
+    }
+}
+
+/// Returns the checkout or deployed folder that `bind` names, if any.
+fn checkout_of(bind: &RefusedBind) -> Option<&str> {
+    match &bind.target {
+        BindTarget::Unit { checkout, .. } => checkout.as_deref(),
+        BindTarget::Need(need) => need.deployed.as_deref(),
+        BindTarget::Deployed { folder } => Some(folder),
+        BindTarget::Unread => None,
+    }
+}
+
+/// Returns the need that `bind` names, if it names one.
+fn need_of(bind: &RefusedBind) -> Option<&NeedTarget> {
+    match &bind.target {
+        BindTarget::Need(need) => Some(need),
+        BindTarget::Unit { .. } | BindTarget::Deployed { .. } | BindTarget::Unread => None,
+    }
+}
+
+/// Returns the origin of the missing repository of the need that `bind`
+/// names, if it names one.
+fn repo_of(bind: &RefusedBind) -> Option<&str> {
+    need_of(bind)
+        .and_then(|need| need.missing_repo.as_ref())
+        .map(|repo| repo.origin.as_str())
+}
+
 /// Returns the variable, unit and port of each bind that `failure` lists,
 /// or panics when it is not [`UnrunnableKind::ProvidedUnknown`].
 fn bind_names(failure: &Unrunnable) -> Vec<(&str, &str, &str)> {
@@ -898,8 +934,8 @@ fn bind_names(failure: &Unrunnable) -> Vec<(&str, &str, &str)> {
         .map(|bind| {
             (
                 bind.variable.as_str(),
-                bind.app.as_str(),
-                bind.port.as_str(),
+                unit_and_port(bind).0,
+                unit_and_port(bind).1,
             )
         })
         .collect()
@@ -962,7 +998,7 @@ fn two_required_binds_to_two_missing_checkouts_fail_once_and_the_failure_lists_b
         assert_eq!(binds.len(), 2);
         for (bind, checkout) in binds.iter().zip(["ledger", "library"]) {
             assert_eq!(bind.unit, "shelf-web", "{bind:?}");
-            assert_eq!(bind.checkout.as_deref(), Some(checkout), "{bind:?}");
+            assert_eq!(checkout_of(bind), Some(checkout), "{bind:?}");
             assert!(
                 bind.reason
                     .contains(&format!("the workspace has no checkout `{checkout}`")),
@@ -1370,8 +1406,8 @@ fn required_need_binds_to_missing_repositories_are_refused_with_their_origins() 
         .map(|bind| {
             (
                 bind.variable.as_str(),
-                bind.need.as_deref(),
-                bind.repo.as_deref(),
+                need_of(bind).map(|need| need.name.as_str()),
+                repo_of(bind),
             )
         })
         .collect();
@@ -1392,24 +1428,24 @@ fn required_need_binds_to_missing_repositories_are_refused_with_their_origins() 
     );
     for bind in &binds {
         assert!(
-            bind.file
-                .as_deref()
+            need_of(bind)
+                .map(|need| need.file.as_path())
                 .is_some_and(|file| file.ends_with("shelf/mxv.toml")),
             "{bind:?}"
         );
-        assert_eq!(bind.checkout, None, "{bind:?}");
+        assert_eq!(checkout_of(bind), None, "{bind:?}");
         assert!(
             bind.message.contains(&format!(
                 "binds {} to the need `{}`",
                 bind.variable,
-                bind.need.as_deref().unwrap()
+                need_of(bind).map(|need| need.name.as_str()).unwrap()
             )),
             "{bind:?}"
         );
         assert!(
             bind.reason.contains(&format!(
                 "the workspace has no checkout of {}",
-                bind.repo.as_deref().unwrap()
+                repo_of(bind).unwrap()
             )),
             "{bind:?}"
         );
@@ -1452,7 +1488,10 @@ fn a_need_beside_app_or_port_is_refused() {
                 .contains("`need` takes no `process`, `app` or `port` beside it"),
             "{binds:?}"
         );
-        assert_eq!(binds[0].need.as_deref(), Some("catalogue-http"));
+        assert_eq!(
+            need_of(&binds[0]).map(|need| need.name.as_str()),
+            Some("catalogue-http")
+        );
     }
 }
 
@@ -1483,7 +1522,7 @@ fn an_undeclared_a_refused_and_a_contract_need_are_refused_and_say_why() {
         );
         assert_eq!(binds.len(), 1, "{binds:?}");
         assert!(binds[0].reason.contains(said), "{need}: {binds:?}");
-        assert_eq!(binds[0].repo, None, "{binds:?}");
+        assert_eq!(repo_of(&binds[0]), None, "{binds:?}");
     }
 }
 
@@ -1505,9 +1544,9 @@ fn a_folder_bind_to_a_missing_checkout_names_the_repository_of_a_need_with_that_
         ),
         "{bind:?}"
     );
-    assert_eq!(bind.repo, None, "{bind:?}");
-    assert_eq!(bind.need, None, "{bind:?}");
-    assert_eq!(bind.checkout.as_deref(), Some("ledger"), "{bind:?}");
+    assert_eq!(repo_of(bind), None, "{bind:?}");
+    assert_eq!(need_of(bind), None, "{bind:?}");
+    assert_eq!(checkout_of(bind), Some("ledger"), "{bind:?}");
 }
 
 #[test]
@@ -1696,7 +1735,7 @@ fn a_mirror_matches_a_need_only_by_its_whole_key() {
                 panic!("{mirror:?}: {failure:?}");
             };
             assert_eq!(
-                binds.first().repo.as_deref(),
+                repo_of(binds.first()),
                 Some("github.com/acme/catalogue"),
                 "{mirror:?}"
             );
@@ -1727,7 +1766,7 @@ fn a_password_in_a_needs_repository_url_reaches_no_refusal_or_note() {
         .iter()
         .find(|bind| bind.variable == "LEDGER_URL")
         .unwrap();
-    assert_eq!(need.repo.as_deref(), Some("https://github.com/acme/ledger"));
+    assert_eq!(repo_of(need), Some("https://github.com/acme/ledger"));
     assert!(
         binds
             .iter()
@@ -1808,8 +1847,14 @@ fn an_ssh_origin_keeps_its_user_name_and_loses_only_its_password() {
             ),
             &needs,
         );
-        assert_eq!(binds[0].repo.as_deref(), Some(shown), "{repo}");
-        assert_eq!(binds[0].credential_removed, removed, "{repo}");
+        assert_eq!(repo_of(&binds[0]), Some(shown), "{repo}");
+        assert_eq!(
+            need_of(&binds[0])
+                .and_then(|need| need.missing_repo.as_ref())
+                .is_some_and(|repo| repo.credential_removed),
+            removed,
+            "{repo}"
+        );
         assert!(binds[0].reason.contains(shown), "{repo}: {binds:?}");
         assert!(!format!("{binds:?}").contains("s3cret"), "{binds:?}");
     }
@@ -1932,7 +1977,7 @@ fn a_need_bind_reaches_a_deployed_table_by_origin_key_or_by_folder_when_it_names
         &LEDGER.replace("github.com/acme/ledger", "github.com/other/ledger"),
     );
     assert_eq!(binds.len(), 1);
-    assert_eq!(binds[0].repo.as_deref(), Some("github.com/acme/ledger"));
+    assert_eq!(repo_of(&binds[0]), Some("github.com/acme/ledger"));
 }
 
 #[test]
@@ -1979,11 +2024,7 @@ fn a_port_bind_and_a_required_bind_with_no_url_to_a_deployed_provider_are_refuse
             .contains("gives no URL for LEDGER_URL of `shelf/web`"),
         "{reasons:?}"
     );
-    assert!(
-        binds
-            .iter()
-            .all(|bind| bind.checkout.as_deref() == Some("ledger"))
-    );
+    assert!(binds.iter().all(|bind| checkout_of(bind) == Some("ledger")));
 }
 
 #[test]
@@ -2015,4 +2056,49 @@ fn an_optional_bind_to_a_deployed_provider_with_no_url_is_left_unset_with_one_no
         assert!(message.contains("[deployed.ledger]"), "{message}");
         assert!(message.contains("no URL"), "{message}");
     }
+}
+
+#[test]
+fn a_refused_need_bind_names_the_need_and_the_missing_repository_and_no_unit() {
+    let binds = need_refusals(
+        &variable(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+            false,
+        ),
+        SHELF_NEEDS,
+    );
+    let BindTarget::Need(need) = &binds[0].target else {
+        panic!("not a need: {binds:?}");
+    };
+    assert_eq!(need.name, "ledger-http");
+    assert!(need.file.ends_with("shelf/mxv.toml"), "{need:?}");
+    assert_eq!(need.deployed, None, "{need:?}");
+    assert_eq!(
+        need.missing_repo,
+        Some(MissingRepo {
+            origin: "github.com/acme/ledger".to_owned(),
+            credential_removed: false,
+        })
+    );
+}
+
+#[test]
+fn a_refused_unit_bind_names_the_unit_port_and_checkout_and_no_need() {
+    let binds = need_refusals(
+        &variable(
+            "LEDGER_URL",
+            r#"{ provided = "multiverse/url", app = "ledger/api" }"#,
+            false,
+        ),
+        SHELF_NEEDS,
+    );
+    assert_eq!(
+        binds[0].target,
+        BindTarget::Unit {
+            app: "ledger/api".to_owned(),
+            port: "listen".to_owned(),
+            checkout: Some("ledger".to_owned()),
+        }
+    );
 }

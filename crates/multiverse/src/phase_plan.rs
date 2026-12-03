@@ -64,6 +64,7 @@ use crate::service::Service;
 mod native;
 mod origins;
 pub(crate) mod provided;
+mod refused;
 pub(crate) mod secrets;
 mod services;
 #[cfg(test)]
@@ -72,6 +73,7 @@ mod urls;
 
 pub(crate) use native::Native;
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
+pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT};
 use services::{service_apps, service_connects, service_depends, service_inputs};
 pub(crate) use urls::ProxyUrls;
@@ -270,94 +272,6 @@ pub struct ProvidedBind {
     pub app: String,
     /// The port that the bind names.
     pub port: String,
-}
-
-/// A bind of a provided variable that names no port of the workspace: the
-/// process that reads it, the variable, the unit and port it names, the
-/// checkout it names, and what is wrong.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RefusedBind {
-    /// The process whose starmap file holds the variable.
-    pub unit: String,
-    /// The variable.
-    pub variable: String,
-    /// The unit that the bind names, as `process` or `app` gives it, or
-    /// empty when the bind names none.
-    pub app: String,
-    /// The port that the bind names, or `listen` when it names none.
-    pub port: String,
-    /// The checkout folder that the bind names as `<checkout>/<unit>`, or
-    /// `None` when it names a unit by its bare name.
-    pub checkout: Option<String>,
-    /// The need that the bind names with `need`, or `None` when it names
-    /// a unit.
-    pub need: Option<String>,
-    /// The origin of the repository that the need names, such as
-    /// `github.com/acme/dispatcher`, when the workspace has no checkout of
-    /// it, and `None` otherwise.
-    pub repo: Option<String>,
-    /// Whether mxv left out of `repo` a password that the need's URL
-    /// carries, so the person's git credential helper must supply it.
-    pub credential_removed: bool,
-    /// The manifest file that declares the needs of the process, which
-    /// should hold the need that the bind names, or `None` when the bind
-    /// names no need.
-    pub file: Option<PathBuf>,
-    /// What is wrong, in a clause.
-    pub reason: String,
-    /// The sentence that names the starmap file, the process, the
-    /// variable, the unit and port or the need, and what is wrong.
-    pub message: String,
-}
-
-/// The binds that a check refused, at least one, in the order of their
-/// process and then their variable.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RefusedBinds {
-    /// The first bind.
-    first: RefusedBind,
-    /// The binds after the first.
-    rest: Vec<RefusedBind>,
-}
-
-impl RefusedBinds {
-    /// Returns the binds of `binds`, sorted by process and then variable,
-    /// or `None` when `binds` is empty.
-    pub(crate) fn sorted(mut binds: Vec<RefusedBind>) -> Option<Self> {
-        binds.sort_by(|left, right| {
-            (&left.unit, &left.variable).cmp(&(&right.unit, &right.variable))
-        });
-        binds.dedup();
-        let mut binds = binds.into_iter();
-        let first = binds.next()?;
-        Some(Self {
-            first,
-            rest: binds.collect(),
-        })
-    }
-
-    /// Returns the first bind.
-    #[must_use]
-    pub fn first(&self) -> &RefusedBind {
-        &self.first
-    }
-
-    /// Returns every bind, the first one first.
-    pub fn iter(&self) -> impl Iterator<Item = &RefusedBind> {
-        std::iter::once(&self.first).chain(&self.rest)
-    }
-
-    /// Returns how many binds there are, at least one.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        1 + self.rest.len()
-    }
-
-    /// Reports whether there are no binds, which is never so.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        false
-    }
 }
 
 /// The kind of problem that stops phase from running a manifest.

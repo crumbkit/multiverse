@@ -960,9 +960,11 @@ host process first, and one failure lists every such bind, so a person who
 lacks three checkouts learns of all three from one `up`. The field `binds`
 holds one object per bind, in the order of the process and then the
 variable, each with `unit`, the process whose file holds the bind,
-`variable`, `app`, the unit as the file writes it, `port`, the port as the
-file writes it or `listen`, `checkout`, the checkout folder that
-`<checkout>/<unit>` names or null, `need`, the need that the bind names or
+`variable`, `app`, the unit as the file writes it, or empty for a bind
+that names a need, `port`, the port as the file writes it, or `listen`
+when it names none or names a need, `checkout`, the checkout folder that
+`<checkout>/<unit>` names, the folder of the `[deployed.<folder>]` table
+that gives a need's provider, or null, `need`, the need that the bind names or
 null, `repo`, the origin of the need's repository when the workspace has
 no checkout of it or null, `file`, the `mxv.toml` that should declare the
 need or null, and `reason`, what is wrong. The fields

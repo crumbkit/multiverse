@@ -59,8 +59,8 @@ use starmap_resolve::{
 };
 
 use super::{
-    CheckoutMirror, CheckoutOrigin, Inputs, ProvidedBind, ProxyUrls, RefusedBind, RefusedBinds,
-    Unrunnable, UnrunnableKind, placed,
+    BindTarget, CheckoutMirror, CheckoutOrigin, Inputs, MissingRepo, NeedTarget, ProvidedBind,
+    ProxyUrls, RefusedBind, RefusedBinds, Unrunnable, UnrunnableKind, placed,
 };
 use crate::manifest::deployed::{Deployed, table_name};
 use crate::manifest::{MANIFEST_FILE, Manifest, Process, ReadyCheck, StarmapFound, Unit};
@@ -561,10 +561,12 @@ fn deployed_target(
             (
                 deployed,
                 Unknown {
-                    app: named.to_owned(),
-                    port: port.unwrap_or(LISTEN).to_owned(),
-                    checkout: Some(checkout.to_owned()),
-                    ..Unknown::default()
+                    target: BindTarget::Unit {
+                        app: named.to_owned(),
+                        port: port.unwrap_or(LISTEN).to_owned(),
+                        checkout: Some(checkout.to_owned()),
+                    },
+                    reason: String::new(),
                 },
             )
         }
@@ -576,10 +578,8 @@ fn deployed_target(
             (
                 deployed,
                 Unknown {
-                    port: LISTEN.to_owned(),
-                    checkout: Some(deployed.folder.clone()),
-                    need: NeedNamed::boxed(need, &place.needs_file, None),
-                    ..Unknown::default()
+                    target: need_named(need, &place.needs_file, None, Some(&deployed.folder)),
+                    reason: String::new(),
                 },
             )
         }
@@ -630,49 +630,35 @@ struct Target {
     shown: String,
 }
 
-/// A bind that names no port of the workspace: the unit and the port it
-/// asks for, or the need, and what is wrong.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// A bind that names no port of the workspace: what it names and what is
+/// wrong.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Unknown {
-    /// The unit that the bind names, or empty when it names none.
-    pub(crate) app: String,
-    /// The port that the bind names, or [`LISTEN`] when it names none.
-    pub(crate) port: String,
-    /// The checkout that the bind names as `<checkout>/<unit>`, or `None`
-    /// when it names a bare unit name or none.
-    pub(crate) checkout: Option<String>,
-    /// The need that the bind names, or `None` when it names a unit.
-    pub(crate) need: Option<Box<NeedNamed>>,
+    /// What the bind names.
+    pub(crate) target: BindTarget,
     /// What is wrong, in a clause.
     pub(crate) reason: String,
 }
 
-/// The need that a refused bind names.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct NeedNamed {
-    /// The need's name.
-    pub(crate) name: String,
-    /// The origin of the need's repository when the workspace has no
-    /// checkout of it.
-    pub(crate) repo: Option<String>,
-    /// Whether `repo` leaves out a password that the need's URL carries.
-    pub(crate) credential_removed: bool,
-    /// The manifest file that should declare the need.
-    pub(crate) file: PathBuf,
-}
-
-impl NeedNamed {
-    /// Returns the need `name` of the manifest file `file`, whose
-    /// repository the workspace has, or `repo` when it has no checkout of
-    /// it.
-    fn boxed(name: &str, file: &Path, repo: Option<&RepoOrigin>) -> Option<Box<Self>> {
-        Some(Box::new(Self {
-            name: name.to_owned(),
-            repo: repo.map(shown),
-            credential_removed: repo.is_some_and(|origin| shown(origin) != origin.as_str()),
-            file: file.to_path_buf(),
-        }))
-    }
+/// Returns the target of a bind that names the need `name` of the manifest
+/// file `file`, with `repo` when the workspace has no checkout of the
+/// need's repository, and with `deployed` when a deployed table gives its
+/// provider.
+fn need_named(
+    name: &str,
+    file: &Path,
+    repo: Option<&RepoOrigin>,
+    deployed: Option<&str>,
+) -> BindTarget {
+    BindTarget::Need(Box::new(NeedTarget {
+        name: name.to_owned(),
+        file: file.to_path_buf(),
+        missing_repo: repo.map(|origin| MissingRepo {
+            origin: shown(origin),
+            credential_removed: shown(origin) != origin.as_str(),
+        }),
+        deployed: deployed.map(str::to_owned),
+    }))
 }
 
 impl Unknown {
@@ -682,11 +668,14 @@ impl Unknown {
     }
 
     /// Returns how a refusal names what the bind asks for: the need, or
-    /// the port of the unit.
+    /// the port of the unit. A bind that names no unit is phrased as the
+    /// listen port of an empty unit name, as it was before the target was
+    /// typed.
     fn phrase(&self) -> String {
-        match &self.need {
-            Some(need) => format!("the need `{}`", need.name),
-            None => port_phrase(&self.app, &self.port),
+        match &self.target {
+            BindTarget::Need(need) => format!("the need `{}`", need.name),
+            BindTarget::Unit { app, port, .. } => port_phrase(app, port),
+            BindTarget::Deployed { .. } | BindTarget::Unread => port_phrase("", LISTEN),
         }
     }
 }
@@ -707,13 +696,14 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
     let port = reference.qualifier("port");
     let asked = port.unwrap_or(LISTEN).to_owned();
     let unknown = |reason: String| Unknown {
-        app: named.clone(),
-        port: asked.clone(),
-        checkout: named
-            .split_once('/')
-            .map(|(checkout, _)| checkout.to_owned()),
+        target: BindTarget::Unit {
+            app: named.clone(),
+            port: asked.clone(),
+            checkout: named
+                .split_once('/')
+                .map(|(checkout, _)| checkout.to_owned()),
+        },
         reason,
-        ..Unknown::default()
     };
     if let Some((key, _)) = reference
         .qualifiers()
@@ -729,11 +719,10 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
             .find(|key| reference.qualifier(key).is_some())
         {
             return Err(Unknown {
-                need: NeedNamed::boxed(need, &place.needs_file, None),
+                target: need_named(need, &place.needs_file, None, None),
                 reason: format!(
                     "the bind names both the need `{need}` and `{key}`, and a need names the unit and port itself, so `need` takes no `process`, `app` or `port` beside it"
                 ),
-                ..unknown(String::new())
             });
         }
         return need_target(manifest, place, need);
@@ -834,10 +823,8 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
 fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target, Unknown> {
     let file = place.needs_file.display();
     let unknown = |reason: String| Unknown {
-        port: LISTEN.to_owned(),
-        need: NeedNamed::boxed(name, &place.needs_file, None),
+        target: need_named(name, &place.needs_file, None, None),
         reason,
-        ..Unknown::default()
     };
     let Some(need) = place.need(name) else {
         return Err(unknown(format!(
@@ -854,7 +841,7 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
     };
     let Some(checkout) = place.checkout_of(origin) else {
         return Err(Unknown {
-            need: NeedNamed::boxed(name, &place.needs_file, Some(origin)),
+            target: need_named(name, &place.needs_file, Some(origin), None),
             ..unknown(format!(
                 "the workspace has no checkout of {}, which the need `{name}` of {file} names",
                 shown(origin)
@@ -1157,17 +1144,6 @@ fn unassigned(name: &str, file: &Path, variable: &Name, found: Target, reason: &
 /// Returns the refused bind of the variable `variable` of the starmap file
 /// `file` of `name`, which `unknown` describes.
 fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> RefusedBind {
-    let (need, repo, needs_file) = unknown.need.as_deref().map_or((None, None, None), |need| {
-        (
-            Some(need.name.clone()),
-            need.repo.clone(),
-            Some(need.file.clone()),
-        )
-    });
-    let credential_removed = unknown
-        .need
-        .as_deref()
-        .is_some_and(|need| need.credential_removed);
     RefusedBind {
         message: format!(
             "the starmap file {} of `{name}` binds {} to {}, and {}",
@@ -1178,13 +1154,7 @@ fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> R
         ),
         unit: name.to_owned(),
         variable: variable.as_str().to_owned(),
-        app: unknown.app,
-        port: unknown.port,
-        checkout: unknown.checkout,
-        need,
-        repo,
-        credential_removed,
-        file: needs_file,
+        target: unknown.target,
         reason: unknown.reason,
     }
 }
@@ -1411,9 +1381,8 @@ fn check_spec(
                 .find(|(variable, _)| **variable == failure.name)
                 .and_then(|(variable, reference)| neighbours.found(variable, reference).err())
                 .unwrap_or_else(|| Unknown {
-                    port: LISTEN.to_owned(),
+                    target: BindTarget::Unread,
                     reason: failure.error.to_string(),
-                    ..Unknown::default()
                 });
             refused_bind(name, file, &failure.name, unknown)
         })
@@ -1507,10 +1476,10 @@ pub(super) fn values(
                 &file,
                 &failure.name,
                 Unknown {
-                    port: LISTEN.to_owned(),
-                    checkout: Some(deployed.folder),
+                    target: BindTarget::Deployed {
+                        folder: deployed.folder,
+                    },
                     reason,
-                    ..Unknown::default()
                 },
             )),
         }

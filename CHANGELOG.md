@@ -13,6 +13,20 @@ workspace may need to act on.
   `ConsumerValue::Secret` holds a `starmap::OnePasswordRef`, and
   `Deployed::url_for` takes the variable as a `starmap::Name`. A caller
   that built these values from text parses the text with `str::parse`.
+- `multiverse::RefusedBind` names what a refused bind targets in one
+  field, `target`, of the new enum `BindTarget`: `Unit` with the unit,
+  port and checkout, `Need` with a `NeedTarget` that holds the need's
+  name, its manifest file, the folder of a deployed table that gives it,
+  and a `MissingRepo` with the origin and whether a password was left
+  out when the workspace has no checkout of its repository, `Deployed`
+  with the deployed table's folder, or `Unread`. The flat fields `app`,
+  `port`, `checkout`, `need`, `repo`, `credential_removed` and `file` are
+  gone. The `binds` field of mxv's `provided_unknown` failure keeps its
+  shape. A bind that names a need beside `process`, `app` or `port` now
+  reports an empty `app`, the port `listen` and no checkout in `binds`,
+  as a need bind with no deployed provider does. When such a bind is the
+  first refused bind, the failure's own `app` and `port` fields read an
+  empty `app` and `listen` too.
 
 ### Fixed
 

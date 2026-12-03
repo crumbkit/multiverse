@@ -99,8 +99,8 @@ pub use crate::phase_plan::secrets::{
     SecretProblem, SecretSource, forget_keychain, keychain_service,
 };
 pub use crate::phase_plan::{
-    CallerEnvironment, MAIN, PASSED_THROUGH, PHASE_SETS, ProvidedBind, RefusedBind, RefusedBinds,
-    Unrunnable, UnrunnableKind,
+    BindTarget, CallerEnvironment, MAIN, MissingRepo, NeedTarget, PASSED_THROUGH, PHASE_SETS,
+    ProvidedBind, RefusedBind, RefusedBinds, Unrunnable, UnrunnableKind,
 };
 pub use crate::ports::DEFAULT_PORT_RANGE;
 pub use crate::preflight::{Approvals, CHECK_TIMEOUT, Checked, Outcome, Preflight};
