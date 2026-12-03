@@ -199,12 +199,15 @@ fn terminate(starting: bool) -> String {
     )
 }
 
-/// Returns the start of the step that ends the sessions of [`sessions`]
-/// without waiting and then runs the statements that `statements`
-/// selects, up to its `LOOP`.
+/// Returns the start of the step that, on each try, reads the sessions
+/// afresh, ends the sessions of [`sessions`] without waiting and then runs
+/// the statements that `statements` selects, up to its `LOOP`.
+/// PostgreSQL keeps one copy of `pg_stat_activity` for a whole
+/// transaction, so without `pg_stat_clear_snapshot` a later try would not
+/// see a session that logged in after the first.
 fn locked(statements: &str) -> String {
     format!(
-        "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; PERFORM pg_terminate_backend(s.pid) {}; BEGIN FOR statement IN {statements}",
+        "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(s.pid) {}; BEGIN FOR statement IN {statements}",
         sessions(false)
     )
 }

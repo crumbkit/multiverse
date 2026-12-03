@@ -606,9 +606,13 @@ impl Session {
         }
     }
 
-    /// Runs `sql`, ends the input and reports whether `psql` exited 0.
+    /// Runs `sql`, ends the input and reports whether `psql` exited 0. A
+    /// `psql` that already exited, because the server ended its session
+    /// while it waited for a statement, does not read `sql`.
     fn query_and_close(mut self, sql: &str) -> (bool, String) {
-        self.send(&format!("{sql};\n"));
+        if let Some(input) = self.child.stdin.as_mut() {
+            let _ = input.write_all(format!("{sql};\n").as_bytes());
+        }
         drop(self.child.stdin.take());
         let output = self.child.wait_with_output().unwrap();
         (
@@ -1052,6 +1056,118 @@ fn a_role_that_reconnects_and_locks_its_own_role_row_again_cannot_keep_its_login
     // `web`'s idle session holds no lock and runs on.
     assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
     assert!(logs_in_as(&postgres, &port, "web", "audit", &web));
+}
+
+/// A superuser that a test adds to a workspace's cluster, and its
+/// password. No termination of the provisioning selects its sessions.
+const HOLDER: &str = "mxvtest-holder";
+const HOLDER_PASSWORD: &str = "holder-password";
+
+/// Adds [`HOLDER`] to the cluster of the workspace `name` and starts the
+/// workspace again.
+fn add_holder(setup: &Setup, postgres: &Path, name: &str) {
+    as_superuser(
+        setup,
+        postgres,
+        name,
+        &[&format!(
+            "CREATE ROLE \"{HOLDER}\" SUPERUSER LOGIN PASSWORD '{HOLDER_PASSWORD}';"
+        )],
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+/// Waits until the provisioning's session in the `postgres` database of
+/// the server on `port` waits for a lock.
+fn wait_for_provisioning_to_wait(postgres: &Path, port: &str) {
+    let waiting = "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE NOT l.granted AND a.usename = 'mxv-admin' AND a.datname = 'postgres'";
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while run_as(postgres, port, HOLDER, "postgres", HOLDER_PASSWORD, waiting).as_deref() != Ok("1")
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the provisioning never waited for a lock"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Starts `up` of the workspace `name` of `setup` with `web` needing only
+/// `db`, while a session of [`HOLDER`], which no termination selects, holds
+/// an uncommitted grant on `db` through the first try of the locking step:
+/// it stands in for a session that took `db`'s row in the moment between
+/// the step's termination and its first change. Once the step waits, `late`
+/// runs with the server's port, and then the holder's session ends its
+/// transaction with `end`. Returns `up`'s exit code and document.
+fn up_while_a_superuser_holds_db(
+    setup: &Setup,
+    postgres: &Path,
+    name: &str,
+    end: &str,
+    late: impl FnOnce(&str),
+) -> (i32, Value) {
+    let (port, _) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let mut holder = Session::open(postgres, &port, HOLDER, "db", HOLDER_PASSWORD);
+    holder.send("BEGIN;\nGRANT CONNECT ON DATABASE db TO \"mxv-db-db\";\n");
+    assert_eq!(holder.query("SELECT 1"), "1");
+    let manifest = format!(
+        "{TWO_SERVICES}{}{}",
+        saving_process("web", &["db"]),
+        saving_process("worker", &["db"])
+    );
+    fs::write(setup.checkout(name).join("mxv.toml"), manifest).unwrap();
+    std::thread::scope(|scope| {
+        let up = scope.spawn(|| setup.json(&["up", "-w", name]));
+        wait_for_provisioning_to_wait(postgres, &port);
+        late(&port);
+        holder.send(&format!("{end};\n"));
+        up.join().unwrap()
+    })
+}
+
+#[test]
+fn a_session_that_logs_in_after_the_first_try_and_takes_a_database_row_is_ended_by_a_later_try_and_an_idle_session_keeps_running()
+ {
+    let Some(postgres) = postgres_directory("a_session_that_logs_in_after_the_first_try") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-late";
+    setup.workspace(
+        name,
+        &format!(
+            "{TWO_SERVICES}{}{}",
+            saving_process("web", &["db", "audit"]),
+            saving_process("worker", &["db"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    add_holder(&setup, &postgres, name);
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "AUDIT_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "DB_URL");
+    let mut idle = Session::open(&postgres, &port, "worker", "db", &worker);
+    let mut joined = None;
+    let (exit, document) =
+        up_while_a_superuser_holds_db(&setup, &postgres, name, "ROLLBACK", |port| {
+            // `worker` logs in only after the first try read the sessions,
+            // and queues for `db`'s row, which it would hold from then on.
+            let mut late = Session::open(&postgres, port, "worker", "db", &worker);
+            late.send("BEGIN;\nGRANT CONNECT ON DATABASE db TO worker;\n");
+            // Let the first try's lock wait run out with `late` queued.
+            std::thread::sleep(std::time::Duration::from_millis(1_500));
+            joined = Some(late);
+        });
+    assert_eq!(exit, 0, "{document}");
+    assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
+    let (ran, stderr) = joined.unwrap().query_and_close("COMMIT");
+    assert!(
+        !ran,
+        "the session that logged in late kept running: {stderr}"
+    );
+    // `worker`'s idle session holds no lock and runs on.
+    assert_eq!(idle.query("SELECT current_user"), "mxv-db-db");
 }
 
 /// Stops the workspace `name`, runs `statements` in its cluster's

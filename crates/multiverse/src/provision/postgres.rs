@@ -315,14 +315,17 @@ impl PostgresSpec {
     /// longer than [`LOCK_WAIT`] for a lock, a session that opened after
     /// the termination holds it: the statements are undone, and the
     /// sessions are ended and the statements run again, at most
-    /// [`LOCK_TRIES`] times, after which the run fails. Once they ran, a
+    /// [`LOCK_TRIES`] times, after which the run fails. Each try reads
+    /// `pg_stat_activity` afresh, since PostgreSQL otherwise keeps the
+    /// first try's copy for the whole transaction and a later try would
+    /// not see a session that logged in after it. Once they ran, a
     /// session that wants one of these rows waits for the transaction, and
     /// the transaction's later changes of the row do not wait for it, since
     /// they change the row's new version, which only the transaction sees.
     fn locked(sql: &mut String, sessions: &str, statements: &str) {
         let _ = writeln!(
             sql,
-            "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; PERFORM pg_terminate_backend(s.pid) {sessions}; BEGIN FOR statement IN {statements} LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available THEN IF tries >= {LOCK_TRIES} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
+            "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(s.pid) {sessions}; BEGIN FOR statement IN {statements} LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available THEN IF tries >= {LOCK_TRIES} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
         );
     }
 
