@@ -26,8 +26,10 @@ workspace may need to act on.
   backticks, so the rule keeps that text free of characters that could
   hide, reorder or imitate what a shell runs. The rule reads no Unicode
   table, so every Rust toolchain that builds mxv admits the same
-  characters. A manifest whose `sign_in` holds a refused character no
-  longer loads for any mxv command until the line is fixed.
+  characters. A `sign_in` may also hold at most 200 characters and no
+  two spaces in a row, so a long line or a run of spaces cannot push text
+  onto a later terminal line. A manifest whose `sign_in` breaks the rule
+  no longer loads for any mxv command until the line is fixed.
 - Breaking: an approval in `$XDG_STATE_HOME/mxv/preflight-approved` now
   holds the check's `sign_in` beside its words, so a change to either one
   in the manifest asks again. An approval written by an earlier mxv

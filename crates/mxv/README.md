@@ -1858,7 +1858,15 @@ sign_in = "op signin --account my.1password.com"
 
 mxv prints a `sign_in` for a person or an agent to run only after a person
 approved it together with the table's check, because a repository can
-write one that prints a secret. Read a `sign_in` before you approve it. A
+write one that prints a secret. Read a `sign_in` before you approve it.
+A `sign_in` may hold only printable ASCII (U+0020 to U+007E) other than
+the backtick, at most 200 characters, and no two spaces in a row. The
+manifest check refuses any other `sign_in` and says why, naming a refused
+character by its code point. mxv prints an approved `sign_in` raw in
+backticks, so the rule keeps control characters, characters outside ASCII
+and a backtick from hiding, reordering or imitating the command a shell
+runs, and keeps a long line or a run of spaces from pushing text onto a
+later terminal line. A
 table named after a secret variable of a starmap file, in any
 case, such as `client_secret` for `CLIENT_SECRET`, is the one that the
 recovery of `mxv::secret::unavailable` names when mxv cannot read that
@@ -1900,7 +1908,11 @@ the check's words and the `sign_in` to
 `$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
 approval covers every workspace of the same repositories that declares the
 same check and `sign_in`. A change to either one in the manifest leaves the
-check unapproved until a person approves it again. A line that mxv wrote
+check unapproved until a person approves it again. A yes writes a line for
+each secret of the workspace and removes every earlier line of the same
+scope and check, so a `sign_in` approved before and since changed approves
+nothing. A manifest changed back to an earlier `sign_in`, or a workspace of
+the same repositories whose branch still holds it, asks again. A line that mxv wrote
 before an approval covered the `sign_in` approves nothing, and the prompt
 says why it asks again; a yes replaces it. mxv keeps a line it cannot read
 and approves nothing with it. Without a terminal,

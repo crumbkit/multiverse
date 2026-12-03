@@ -21,11 +21,12 @@ mxv runs locally as one person.
 - Docker volumes hold what containers wrote.
 - Service data (`$XDG_DATA_HOME/mxv/services/<workspace id>/`, mode 0700) holds a workspace's PostgreSQL cluster and its `secret` file (0600), 32 random bytes from which every PostgreSQL password of the workspace derives. `mxv archive` and `mxv restore` keep it. `mxv remove`, `mxv remove --archived` and `mxv repair --orphans` delete it.
 - Mailpit's temporary database in `TMPDIR` holds the messages that a workspace's processes sent to its smtp services, until `mxv-smtp` stops and deletes it. A workspace's Redis holds its data in memory only.
+- Approvals (`$XDG_STATE_HOME/mxv/preflight-approved`, mode 0600) hold, for each `[secrets.*]` check a person approved, the scope (the workspace's repositories), the check's words and its `sign_in` command line, and never a secret's value. Nothing deletes them; a yes for a changed check or `sign_in` replaces the earlier line of the same scope and check.
 - Grants (`<phase state>/grants/*.json`) hold each repository's checkout paths and what its host units may do, with secret names and never values. Nothing deletes them.
 
 ## Credentials
 
-mxv has no secret store, and a manifest's `secrets` key fails.
+mxv has no secret store. A manifest's `[secrets.*]` table holds no value: it names a `check` command that uses a credential and a `sign_in` command line that obtains it.
 
 Each PostgreSQL role's password is the hex HMAC-SHA256 of the workspace's secret and the role's name. A process receives its own password only through its environment, `mxv-provision` receives the secret in `MXV_SERVICES_SECRET`, and `mxv-postgres` receives the superuser's password in `MXV_POSTGRES_PASSWORD` and removes it from the server's environment. No password appears on a command line or in `mxv show`. The plan's `inputs` of `mxv-postgres`, `mxv-provision` and each process that needs a postgres service hold the secret's fingerprint, the hex HMAC-SHA256 of the secret and a fixed label that no role has, so a new secret restarts them; the fingerprint reveals neither the secret nor a password. The server listens on 127.0.0.1 with SCRAM-SHA-256 and no Unix socket, so any local user who knows a password can log in, and no one else can. `mxv-provision` and the single-user `postgres` that sets the superuser's password both set `log_min_error_statement` to `panic`, so a statement that fails leaves its text, and any password in it, out of the server's log, and `mxv-provision` runs `psql` with terse errors, which print no statement text in its own log.
 
@@ -53,6 +54,7 @@ A repository's `mxv.toml` runs as code. `mxv up` and `restart` run its `argv` an
 - `check_manifest_source` refuses a `--manifest` file under the root of the workspaces or inside a git work tree. Templates must be regular files outside that root.
 - Clones and mirrors start without hooks (`--template=`), but a global `core.hooksPath` still applies.
 - A workspace manifest is trusted only as a regular one-link file that no checkout holds.
+- A `[secrets.*]` check runs, and its `sign_in` is printed for a person or an agent to run, only after a person approved that exact check and `sign_in` for the workspace's repositories at a terminal through `mxv preflight`, because a repository can write a check or a `sign_in` that prints a secret. Without a terminal, or with `--no-input`, nothing is approved, and `new`, `restore` and `up` never ask and never run an unapproved check. A changed check or `sign_in` asks again. mxv discards a check's output. The manifest check refuses a `sign_in` that holds anything but printable ASCII other than the backtick, more than 200 characters, or two spaces in a row, so the printed text cannot hide, reorder or imitate what a shell runs.
 
 Built-in, config-file and trusted workspace-manifest disposable globs need only the prompt or `--yes`. A repository manifest's glob needs the prompt or `--force` (`--disposable` for `clean` and `reclaim`): `clean --yes` and `reclaim --need disk` hold it back; `remove --yes` and `archive --yes` refuse.
 
