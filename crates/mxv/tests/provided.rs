@@ -864,6 +864,33 @@ fn up_refuses_need_binds_to_missing_repositories_and_adds_them_with_mxv_add() {
 }
 
 #[test]
+fn a_need_bind_beside_app_and_port_reports_an_empty_app_the_listen_port_and_no_checkout() {
+    let setup = Setup::new();
+    setup.harness(
+        &needs_of(&[("dispatcher-http", "github.com/acme/dispatcher")]),
+        &provided(
+            "DISPATCHER_URL",
+            r#"{ provided = "multiverse/url", need = "dispatcher-http", app = "dispatcher/api", port = "http" }"#,
+        ),
+    );
+    setup.workspace_of("drive", &["harness"]);
+    let (exit, document) = setup.json(&["up", "-w", "drive"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(
+        document["code"], "mxv::manifest::provided_unknown",
+        "{document}"
+    );
+    let bind = &document["fields"]["binds"][0];
+    assert_eq!(bind["need"], "dispatcher-http", "{document}");
+    assert_eq!(bind["app"], "", "{document}");
+    assert_eq!(bind["port"], "listen", "{document}");
+    assert_eq!(bind["checkout"], Value::Null, "{document}");
+    // The failure's own fields repeat the first bind's unit and port.
+    assert_eq!(document["fields"]["app"], "", "{document}");
+    assert_eq!(document["fields"]["port"], "listen", "{document}");
+}
+
+#[test]
 fn a_folder_bind_to_a_missing_checkout_names_the_likely_repository_and_keeps_the_hint() {
     let setup = Setup::new();
     setup.harness(

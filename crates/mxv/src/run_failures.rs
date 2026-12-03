@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::{
-    Allow, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, RefusedBind, SecretFailure,
+    Allow, BindTarget, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretFailure,
     SecretProblem, UnrunnableKind, Waited,
 };
 
 use crate::failures::{remove_volumes_line, shown};
+use binds::{refused_bind, unit_port};
 use secrets::{fmt_secret, secret_fields, secret_recovery};
 
+mod binds;
 mod secrets;
 #[cfg(test)]
 mod tests;
@@ -852,11 +854,12 @@ fn unrunnable_fields<'a>(
 ) -> Vec<Field<'a>> {
     if let UnrunnableKind::ProvidedUnknown(binds) = kind {
         let first = binds.first();
+        let (app, port) = unit_port(&first.target);
         vec![
             Field::new("unit", unit),
             Field::new("variable", &first.variable),
-            Field::new("app", &first.app),
-            Field::new("port", &first.port),
+            Field::new("app", app),
+            Field::new("port", port),
             Field::new(
                 "binds",
                 FieldValue::List(binds.iter().map(refused_bind).collect()),
@@ -902,30 +905,6 @@ fn unrunnable_fields<'a>(
             Field::new("message", message),
         ]
     }
-}
-
-/// Returns the object of the `binds` field that describes `bind`.
-fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
-    FieldValue::object([
-        ("unit", FieldValue::from(&bind.unit)),
-        ("variable", FieldValue::from(&bind.variable)),
-        ("app", FieldValue::from(&bind.app)),
-        ("port", FieldValue::from(&bind.port)),
-        // A checkout that a message would not quote, such as the folder of
-        // a `[deployed.*]` table shaped like a token, is left out.
-        (
-            "checkout",
-            FieldValue::from(
-                bind.checkout
-                    .as_deref()
-                    .filter(|checkout| multiverse::is_quotable(checkout)),
-            ),
-        ),
-        ("need", FieldValue::from(bind.need.as_deref())),
-        ("repo", FieldValue::from(bind.repo.as_deref())),
-        ("file", FieldValue::from(bind.file.as_deref().map(shown))),
-        ("reason", FieldValue::from(&bind.reason)),
-    ])
 }
 
 /// Returns the object of the `failures` field that describes `failure`.
@@ -1077,10 +1056,17 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
             &binds
                 .iter()
                 .map(|bind| {
+                    let missing = match &bind.target {
+                        BindTarget::Need(need) => need.missing_repo.as_ref(),
+                        BindTarget::Unit { .. }
+                        | BindTarget::Deployed { .. }
+                        | BindTarget::Unread
+                        | _ => None,
+                    };
                     (
                         bind.variable.as_str(),
-                        bind.repo.as_deref(),
-                        bind.credential_removed,
+                        missing.map(|repo| repo.origin.as_str()),
+                        missing.is_some_and(|repo| repo.credential_removed),
                     )
                 })
                 .collect::<Vec<_>>(),
