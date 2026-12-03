@@ -316,3 +316,151 @@ fn an_origin_whose_path_holds_a_path_parameter_or_a_percent_escape_has_no_origin
         assert_eq!(key, None, "{url}");
     }
 }
+
+/// Every URL form that the tests above name, with the mirror key it has on
+/// disk and the origin key that a need or a deployed table matches. A
+/// change to how mxv reads a URL must leave this table as it is, because a
+/// mirror whose key moved would be fetched again under a new directory.
+const KEYS: [(&str, &str, Option<&str>); 22] = [
+    (
+        "https://github.com/acme/app.git",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "git@github.com:acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "ssh://git@github.com/acme/app.git/",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "https://GitHub.com/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "ssh://deploy@git.example.com:2222/team/app.git",
+        "git.example.com%3A2222/team/app.git",
+        Some("git.example.com%3A2222/team/app"),
+    ),
+    (
+        "ssh://git@github.com:22/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "https://github.com:443/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "http://github.com:80/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "git://github.com:9418/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "git+ssh://git@github.com/acme/app",
+        "github.com/acme/app.git",
+        None,
+    ),
+    (
+        "ssh+git://git@github.com/acme/app",
+        "github.com/acme/app.git",
+        None,
+    ),
+    (
+        "HTTPS://github.com/acme/dispatcher",
+        "github.com/acme/dispatcher.git",
+        Some("github.com/acme/dispatcher"),
+    ),
+    (
+        "https://example.com/Acme/App",
+        "example.com/Acme/App.git",
+        Some("example.com/Acme/App"),
+    ),
+    (
+        "https://example.com/a.git/b",
+        "example.com/a%2Egit/b.git",
+        Some("example.com/a%2Egit/b"),
+    ),
+    (
+        "https://example.com/a.git.lock/b",
+        "example.com/a.git%2Elock/b.git",
+        Some("example.com/a.git%2Elock/b"),
+    ),
+    (
+        "https://example.com/./.hidden/b",
+        "example.com/%2Ehidden/b.git",
+        Some("example.com/%2Ehidden/b"),
+    ),
+    (
+        "https://example.com/a b/c",
+        "example.com/a%20b/c.git",
+        Some("example.com/a%20b/c"),
+    ),
+    (
+        "https://example.com/a-b/c",
+        "example.com/a-b/c.git",
+        Some("example.com/a-b/c"),
+    ),
+    (
+        "git@GitHub.com:acme/app.git",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    ("/srv/repos/app", "local/srv/repos/app.git", None),
+    ("/srv/repos/app.git", "local/srv/repos/app.git.git", None),
+    ("file:///srv/repos/app", "local/srv/repos/app.git", None),
+];
+
+/// Returns the mirror key of `url`, the origin of a repository at
+/// `/home/someone/app`, as a clone of that repository keys its mirror.
+fn pinned_mirror_key(url: &str) -> String {
+    Origin::parse(url, Path::new("/home/someone/app"))
+        .unwrap()
+        .key
+        .display()
+        .to_string()
+}
+
+/// Returns the origin key of `url` when a person names it, or `None`.
+fn pinned_origin_key(url: &str) -> Option<String> {
+    RepoOrigin::parse(url).and_then(|origin| origin.origin_key())
+}
+
+#[test]
+fn every_url_form_keeps_its_mirror_key_and_its_origin_key() {
+    for (url, mirror, origin) in KEYS {
+        assert_eq!(pinned_mirror_key(url), mirror, "{url}");
+        assert_eq!(pinned_origin_key(url).as_deref(), origin, "{url}");
+    }
+}
+
+#[test]
+fn a_url_with_a_password_keeps_the_mirror_key_of_the_url_without_it() {
+    for (with, without) in [
+        (
+            "https://someone:token@github.com/acme/app.git",
+            "https://github.com/acme/app.git",
+        ),
+        (
+            "ssh://git:secret@github.com/acme/app",
+            "ssh://git@github.com/acme/app",
+        ),
+    ] {
+        assert_eq!(
+            pinned_mirror_key(with),
+            pinned_mirror_key(without),
+            "{with}"
+        );
+    }
+}
