@@ -283,6 +283,24 @@ impl Setup {
             .unwrap();
     }
 
+    /// Writes `line` as the only line of the approvals file, with the
+    /// workspace's scope and the check of `[secrets.client_secret]` as the
+    /// fields that `line` gives them, as an earlier approval would have.
+    fn plant_approval(&self, line: impl FnOnce(&str, &[String]) -> Value) {
+        let state = self.root().join("state/mxv");
+        let store = Store::new(state.join("workspaces"));
+        let name = multiverse::WorkspaceName::try_from("triage".to_owned()).unwrap();
+        let workspace = store.read(&name).unwrap().unwrap();
+        let secrets = workspace.secrets().unwrap();
+        let (_, secret, _) = &secrets[0];
+        let text = format!(
+            "{}\n",
+            line(&workspace.approval_scope(), secret.check.words())
+        );
+        fs::create_dir_all(&state).unwrap();
+        write_text(&state.join("preflight-approved"), &text);
+    }
+
     /// Returns each file under the state and data directories whose text
     /// holds [`FAKE_VALUE`].
     fn files_holding_the_value(&self) -> Vec<PathBuf> {
@@ -483,6 +501,57 @@ fn a_store_that_cannot_read_a_granted_secret_quotes_the_approved_sign_in_of_its_
         "{document}"
     );
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
+}
+
+/// Asserts that `up` fails the dispatcher for want of its secret, names
+/// the table and quotes no `sign_in`, neither the manifest's nor `stale`.
+fn assert_up_withholds_the_sign_in(setup: &Setup, stale: &str) {
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert_eq!(
+        failure["fields"]["sign_in_table"], "client_secret",
+        "{document}"
+    );
+    assert!(failure["fields"].get("sign_in").is_none(), "{document}");
+    let text = document.to_string();
+    assert!(!text.contains("op signin"), "{document}");
+    assert!(!text.contains(stale), "{document}");
+}
+
+#[test]
+fn up_withholds_the_sign_in_when_the_approval_holds_an_older_sign_in_of_the_same_check() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.plant_approval(|scope, check| {
+        serde_json::json!({"format": 2, "scope": scope, "check": check, "sign_in": "acme login STALE5"})
+    });
+    assert_up_withholds_the_sign_in(&setup, "STALE5");
+}
+
+#[test]
+fn up_withholds_the_sign_in_when_the_approval_is_an_old_line_with_no_format() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.plant_approval(|scope, check| serde_json::json!({"scope": scope, "check": check}));
+    assert_up_withholds_the_sign_in(&setup, "STALE6");
+}
+
+#[test]
+fn up_quotes_the_sign_in_when_the_planted_approval_holds_the_current_sign_in() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.plant_approval(|scope, check| {
+        serde_json::json!({"format": 2, "scope": scope, "check": check, "sign_in": "op signin --account acme.1password.com"})
+    });
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        failure(&document)["fields"]["sign_in"],
+        "op signin --account acme.1password.com",
+        "{document}"
+    );
 }
 
 #[test]
