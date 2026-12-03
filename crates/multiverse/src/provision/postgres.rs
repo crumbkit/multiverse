@@ -315,9 +315,12 @@ impl PostgresSpec {
         );
     }
 
-    /// Appends the SQL that ends the sessions that `sessions` selects and
-    /// runs each statement that `statements` selects, which make the first
-    /// change of each row the transaction changes. When a statement waits
+    /// Appends the SQL that builds the list of statements that `statements`
+    /// selects, which make the first change of each row the transaction
+    /// changes, lists the sessions that `sessions` selects, ends them and
+    /// runs the statements. Both lists are built before the first session
+    /// is ended, so no scan of the catalogs lies between the termination
+    /// and the first change. When a statement waits
     /// longer than [`LOCK_WAIT`] for a lock, a session that opened after
     /// the termination holds it: the statements are undone, and the
     /// sessions are ended and the statements run again, at most
@@ -334,7 +337,7 @@ impl PostgresSpec {
     fn locked(sql: &mut String, sessions: &str, statements: &str) {
         let _ = writeln!(
             sql,
-            "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(s.pid) {sessions}; BEGIN FOR statement IN {statements} LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
+            "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '{LOCK_WAIT}', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {sessions})) pid; BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement; END LOOP; EXIT; EXCEPTION WHEN lock_not_available OR internal_error THEN IF tries >= {LOCK_TRIES} OR {NOT_CONCURRENT} THEN RAISE; END IF; END; END LOOP; PERFORM set_config('lock_timeout', '5s', true); END $mxv$;"
         );
     }
 

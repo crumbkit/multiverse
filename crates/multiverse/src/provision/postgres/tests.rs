@@ -165,8 +165,7 @@ const PUBLIC: &str = "SELECT format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FR
 fn the_sql_revokes_each_membership_and_login_that_the_needs_no_longer_name() {
     let secret = ServiceSecret::from_bytes([5; 32]);
     let sql = spec(Path::new("/bin/psql")).sql(&secret);
-    let first = locked(MEMBERSHIPS_AND_LOGINS);
-    let first = format!("{first} UNION ALL {PUBLIC} LOOP EXECUTE statement;");
+    let first = locked(&format!("{MEMBERSHIPS_AND_LOGINS} UNION ALL {PUBLIC}"));
     let at = sql
         .find(first.as_str())
         .unwrap_or_else(|| panic!("{first} is not in\n{sql}"));
@@ -199,15 +198,18 @@ fn terminate(starting: bool) -> String {
     )
 }
 
-/// Returns the start of the step that, on each try, reads the sessions
-/// afresh, ends the sessions of [`sessions`] without waiting and then runs
-/// the statements that `statements` selects, up to its `LOOP`.
-/// PostgreSQL keeps one copy of `pg_stat_activity` for a whole
-/// transaction, so without `pg_stat_clear_snapshot` a later try would not
-/// see a session that logged in after the first.
+/// Returns the start of the step that, on each try, builds the list of
+/// statements that `statements` selects, reads the sessions afresh, lists
+/// the sessions of [`sessions`], ends them without waiting and then runs
+/// the statements, up to its first `EXECUTE`. PostgreSQL keeps one copy of
+/// `pg_stat_activity` for a whole transaction, so without
+/// `pg_stat_clear_snapshot` a later try would not see a session that
+/// logged in after the first. Both lists are built before the first
+/// session is ended, so no scan of the catalogs lies between the
+/// termination and the first change.
 fn locked(statements: &str) -> String {
     format!(
-        "DO $mxv$ DECLARE statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(s.pid) {}; BEGIN FOR statement IN {statements}",
+        "DO $mxv$ DECLARE statements text[]; statement text; tries integer := 0; BEGIN PERFORM set_config('lock_timeout', '500ms', true); LOOP tries := tries + 1; statements := ARRAY({statements}); PERFORM pg_stat_clear_snapshot(); PERFORM pg_terminate_backend(pid) FROM unnest(ARRAY(SELECT s.pid {})) pid; BEGIN FOREACH statement IN ARRAY statements LOOP EXECUTE statement;",
         sessions(false)
     )
 }
@@ -314,9 +316,11 @@ fn the_sql_ends_the_sessions_and_makes_the_first_change_of_each_row_before_the_o
     let begins: Vec<usize> = sql.match_indices("BEGIN;\n").map(|(at, _)| at).collect();
     let commits: Vec<usize> = sql.match_indices("COMMIT;\n").map(|(at, _)| at).collect();
     assert_eq!((begins.len(), commits.len()), (2, 2), "{sql}");
-    let first = sql.find(locked(MEMBERSHIPS_AND_LOGINS).as_str()).unwrap();
+    let first = sql
+        .find(locked(&format!("{MEMBERSHIPS_AND_LOGINS} UNION ALL {PUBLIC}")).as_str())
+        .unwrap_or_else(|| panic!("no first locked step in\n{sql}"));
     let second = sql
-        .find(format!("{} LOOP EXECUTE statement;", locked(PUBLIC)).as_str())
+        .find(locked(PUBLIC).as_str())
         .unwrap_or_else(|| panic!("no second locked step in\n{sql}"));
     let passed_on: Vec<usize> = sql.match_indices(PASSED_ON).map(|(at, _)| at).collect();
     assert!(begins[0] < first && first < passed_on[0], "{sql}");
