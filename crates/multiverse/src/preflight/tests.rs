@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::manifest::{Manifest, Secret};
-use crate::preflight::{Approvals, Outcome, Preflight};
+use crate::preflight::{Approvals, Outcome, Preflight, sign_in_problem};
 
 fn secrets(text: &str) -> Vec<(String, Secret, PathBuf)> {
     Manifest::parse(text, Path::new("/repo/mxv.toml"))
@@ -367,4 +367,70 @@ fn an_approval_that_cannot_be_written_is_unwritable_and_keeps_the_old_file() {
         "{result:?}"
     );
     assert_eq!(read(state.path()), format!("{OLD_LINE}\n"));
+}
+
+#[test]
+fn a_sign_in_with_a_character_the_approval_prompt_shows_escaped_is_refused_by_code_point() {
+    for (found, named) in [
+        ('\u{2028}', "U+2028"),
+        ('\u{2029}', "U+2029"),
+        ('\u{00A0}', "U+00A0"),
+        ('\u{3000}', "U+3000"),
+        ('\u{FE0F}', "U+FE0F"),
+        ('\u{034F}', "U+034F"),
+        ('\u{20DD}', "U+20DD"),
+        ('\u{3164}', "U+3164"),
+        ('\u{115F}', "U+115F"),
+        ('\u{E000}', "U+E000"),
+        ('\u{F8FF}', "U+F8FF"),
+        ('\u{10FFFD}', "U+10FFFD"),
+        ('\u{0378}', "U+0378"),
+        ('\u{2065}', "U+2065"),
+        ('\u{00AD}', "U+00AD"),
+        ('\u{202E}', "U+202E"),
+        ('\u{200B}', "U+200B"),
+        ('\u{E007F}', "U+E007F"),
+        ('\u{007F}', "U+007F"),
+        ('\u{009F}', "U+009F"),
+        ('`', "U+0060"),
+    ] {
+        let problem = sign_in_problem(&format!("aws sso{found}login"));
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|text| text.starts_with(&format!("{named}, "))),
+            "{named}: {problem:?}"
+        );
+    }
+}
+
+#[test]
+fn a_sign_in_whose_characters_the_approval_prompt_shows_as_they_are_is_admitted() {
+    for sign_in in [
+        "aws sso login --profile café",
+        "aws sso login --profile работа",
+        "acme login \"quoted\" 'single' back\\slash",
+        "edge \u{007E} \u{00A1} \u{2027} \u{3163} \u{FE10} \u{F900} \u{FFFD} \u{1F600}",
+    ] {
+        assert_eq!(sign_in_problem(sign_in), None, "{sign_in}");
+    }
+}
+
+#[test]
+fn a_sign_in_with_a_control_character_is_refused_with_its_code_point_and_kind() {
+    assert_eq!(
+        sign_in_problem("x\u{1b}[2Jy").as_deref(),
+        Some("U+001B, a control character, which can rewrite what a terminal shows")
+    );
+}
+
+#[test]
+fn a_sign_in_with_a_space_or_line_break_other_than_an_ascii_space_names_that_kind() {
+    for found in ['\u{00A0}', '\u{2028}'] {
+        let problem = sign_in_problem(&format!("aws{found}login")).unwrap();
+        assert!(
+            problem.contains("a space or line break other than U+0020"),
+            "{problem}"
+        );
+    }
 }

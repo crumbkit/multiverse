@@ -16,11 +16,15 @@ workspace may need to act on.
   check whose approval covers the current check and `sign_in`, and keep
   today's words for any other check. The `mxv::secret::unavailable`
   failure gains a `sign_in` field in that case.
-- Breaking: the manifest check refuses a `sign_in` that holds a Unicode
-  format character, such as U+202E or U+200B, or a backtick, and names
-  the character by its code point. mxv prints an approved `sign_in` in
-  backticks, where such a character would hide or reorder the text or
-  end the quotation early.
+- Breaking: the manifest check refuses a `sign_in` that holds a backtick
+  or any character that the approval prompt shows as an escape, and
+  names the character by its code point. That covers control and Unicode
+  format characters, such as U+202E or U+200B, line separators, spaces
+  other than U+0020, combining marks, variation selectors, private-use
+  and unassigned code points. mxv prints an approved `sign_in` raw in
+  backticks, so the rule keeps that text the same as what the prompt
+  showed the person who approved it. Letters outside ASCII, such as `é`,
+  stay allowed.
 - Breaking: an approval in `$XDG_STATE_HOME/mxv/preflight-approved` now
   holds the check's `sign_in` beside its words, so a change to either one
   in the manifest asks again. An approval written by an earlier mxv

@@ -365,11 +365,34 @@ fn the_text_of_mxv_preflight_quotes_the_approved_sign_in_of_a_failed_check_and_n
 }
 
 #[test]
-fn a_sign_in_with_a_format_character_or_a_backtick_is_refused_and_named_by_code_point() {
-    for (sign_in, named) in [
-        ("aws sso login\\u202E --profile work", "U+202E"),
-        ("aws sso\\u200Blogin", "U+200B"),
-        ("aws sso login` and `op read", "U+0060"),
+fn a_sign_in_with_a_character_the_prompt_shows_escaped_or_a_backtick_is_refused_and_named_by_code_point()
+ {
+    for (sign_in, found, named) in [
+        (
+            "aws sso login\\u202E --profile work",
+            Some('\u{202e}'),
+            "U+202E",
+        ),
+        ("aws sso\\u200Blogin", Some('\u{200b}'), "U+200B"),
+        (
+            "aws sso login\\u2028--profile work",
+            Some('\u{2028}'),
+            "U+2028",
+        ),
+        (
+            "aws sso login\\u00A0--profile work",
+            Some('\u{a0}'),
+            "U+00A0",
+        ),
+        (
+            "aws sso login --profile work\\uFE0F",
+            Some('\u{fe0f}'),
+            "U+FE0F",
+        ),
+        ("aws sso login \\u3164", Some('\u{3164}'), "U+3164"),
+        ("aws sso login \\uE000", Some('\u{e000}'), "U+E000"),
+        // A backtick is refused, though the message itself quotes in backticks.
+        ("aws sso login` and `op read", None, "U+0060"),
     ] {
         let setup = Setup::new();
         let manifest = format!("[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"{sign_in}\"\n");
@@ -379,22 +402,35 @@ fn a_sign_in_with_a_format_character_or_a_backtick_is_refused_and_named_by_code_
             stderr.contains("the sign_in of the secret `aws` holds") && stderr.contains(named),
             "{sign_in}: {stderr}"
         );
-        assert!(
-            !stderr.contains('\u{202e}') && !stderr.contains('\u{200b}'),
-            "{stderr}"
-        );
+        if let Some(found) = found {
+            assert!(!stderr.contains(found), "{sign_in}: {stderr}");
+        }
     }
 }
 
 #[test]
-fn a_sign_in_with_printable_characters_outside_ascii_is_admitted_and_quoted() {
-    let setup = Setup::new();
-    let manifest =
-        "[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"aws sso login --profile café\"\n";
-    let (exit, _, stderr) = setup.new_workspace(manifest);
-    assert_eq!(exit, 0, "{stderr}");
-    assert!(
-        stderr.contains("Run `aws sso login --profile café` for `[secrets.aws]`"),
-        "{stderr}"
-    );
+fn a_sign_in_with_printable_characters_outside_ascii_or_quotes_is_admitted_and_quoted() {
+    for (sign_in, printed) in [
+        (
+            "aws sso login --profile café",
+            "aws sso login --profile café",
+        ),
+        (
+            "aws sso login --profile работа",
+            "aws sso login --profile работа",
+        ),
+        (
+            "acme login \\\"work\\\" 'eu' C:\\\\tools",
+            "acme login \"work\" 'eu' C:\\tools",
+        ),
+    ] {
+        let setup = Setup::new();
+        let manifest = format!("[secrets.aws]\ncheck = [\"false\"]\nsign_in = \"{sign_in}\"\n");
+        let (exit, _, stderr) = setup.new_workspace(&manifest);
+        assert_eq!(exit, 0, "{sign_in}: {stderr}");
+        assert!(
+            stderr.contains(&format!("Run `{printed}` for `[secrets.aws]`")),
+            "{sign_in}: {stderr}"
+        );
+    }
 }

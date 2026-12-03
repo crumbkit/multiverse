@@ -1958,7 +1958,7 @@ fn a_secret_with_an_unknown_key_fails_with_that_key() {
 fn a_sign_in_command_with_a_control_character_fails() {
     let (_, problem) = problem("[secrets.aws]\ncheck = [\"true\"]\nsign_in = \"x\\u001b[2Jy\"\n");
     assert!(
-        matches!(&problem, ManifestProblem::Invalid { message } if message.contains("control character")),
+        matches!(&problem, ManifestProblem::Invalid { message } if message.contains("holds U+001B, a control character")),
         "{problem:?}"
     );
 }
