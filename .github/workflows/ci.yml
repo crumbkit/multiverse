@@ -196,8 +196,10 @@ jobs:
 
   # Reports whether a pull request changes phase's sandbox, whose Seatbelt
   # tests run only on macOS: the sandbox's own files, exec's sandbox and its
-  # tests, or Cargo.toml and Cargo.lock, which pin nono, the library that
-  # writes the Seatbelt profile.
+  # tests, the keepers' sandbox in engine/run, Cargo.toml and Cargo.lock,
+  # which pin nono, the library that writes the Seatbelt profile, or
+  # crates/phase/Cargo.toml, which turns on nono's features and phase's
+  # sandbox feature.
   sandbox-changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -210,7 +212,7 @@ jobs:
       - id: files
         run: |
           if gh pr diff "$PR" --repo "$REPO" --name-only \
-            | grep -qE '^(crates/phase/src/sandbox|crates/phase/src/engine/exec|Cargo\.toml$|Cargo\.lock$)'; then
+            | grep -qE '^(crates/phase/src/sandbox|crates/phase/src/engine/exec|crates/phase/src/engine/run|crates/phase/Cargo\.toml$|Cargo\.toml$|Cargo\.lock$)'; then
             echo sandbox=true >> "$GITHUB_OUTPUT"
           else
             echo sandbox=false >> "$GITHUB_OUTPUT"
@@ -224,10 +226,11 @@ jobs:
   # process/darwin.rs and the sandbox's Seatbelt tests, daily, on demand,
   # and on a pull request that changes crates/phase/src/sandbox.rs,
   # crates/phase/src/sandbox/, crates/phase/src/engine/exec.rs,
-  # crates/phase/src/engine/exec/, Cargo.toml or Cargo.lock. Other pull
-  # requests do not wait for it, because macOS runners queue longer than
-  # Linux ones. The container tests skip on this runner, which has no
-  # docker daemon.
+  # crates/phase/src/engine/exec/, crates/phase/src/engine/run.rs,
+  # crates/phase/src/engine/run/, crates/phase/Cargo.toml, Cargo.toml or
+  # Cargo.lock. Other pull requests do not wait for it, because macOS
+  # runners queue longer than Linux ones. The container tests skip on this
+  # runner, which has no docker daemon.
   macos:
     needs: sandbox-changes
     # !cancelled() lets the lane run when sandbox-changes was skipped, as it
