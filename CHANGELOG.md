@@ -17,22 +17,36 @@ workspace may need to act on.
   running, even one that had taken the owner's role with `SET ROLE` and
   could grant the access back. `up` takes this access away in one
   transaction before it creates or grants anything, so a statement that
-  fails cannot leave part of it in place, and it first ends each session
-  that holds an uncommitted change to a database or a role, which the
-  revocation would wait for. The provisioning session fails a statement
-  after 30 seconds, a lock wait after 5 seconds and temporary files over
-  64 MB.
+  fails cannot leave part of it in place. It first ends each session
+  that holds or waits for a lock of a database's or a role's row, and
+  makes the first change of each such row before a new session can lock
+  it. When a session that a role opened again wins a lock, `up` ends the
+  sessions and tries again, up to 20 times. The provisioning session
+  fails a statement after 30 seconds, a lock wait after 5 seconds and
+  temporary files over 64 MB.
 - Each provisioning run also revokes every CONNECT and TEMPORARY on a
   database that a role other than its owner granted, and every grant
-  option, so a grant that a process passed on to another role, or to
-  PUBLIC, lasts only until the next run, even while the process keeps its
-  need. A cycle of such grants, or a grant whose grantor has since lost
-  its own grant option, is revoked too and no longer stops the run. A database that `up` creates refuses connections until PUBLIC
-  has lost the CONNECT that PostgreSQL gives it by default.
+  option. A grant that a process passed on to another role, or to
+  PUBLIC, therefore lasts until the next provisioning run, even while
+  the process keeps its need, and provisioning runs only when the
+  databases or roles change. A cycle of such grants, or a grant whose
+  grantor has since lost its own grant option, is revoked too and no
+  longer stops the run.
+- A database that `up` creates refuses connections until PUBLIC has lost
+  the CONNECT that PostgreSQL gives it by default.
 - No process or task role can connect to the maintenance database
   `postgres` or to `template1` any more: `up` revokes PUBLIC's CONNECT
   and TEMPORARY on every database of the cluster. Only `mxv-provision`,
   as the superuser, connects there.
+- The provisioning session looks up functions, operators and types only
+  in PostgreSQL's own schema, and refuses to write to its table of lost
+  roles when a role other than the superuser owns that table, so an
+  object that a role created in the `public` schema of `postgres` does
+  not run as the superuser.
+- Known limit: code that a process created while it had a database need,
+  such as a `SECURITY DEFINER` function or a trigger, can grant its role
+  the access back after `up` removes the need. SECURITY.md describes the
+  limit.
 
 ### Changed
 

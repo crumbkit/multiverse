@@ -1658,10 +1658,11 @@ them, and both from PUBLIC on every database, the maintenance database
 `postgres` and `template1` included. It ends every open session of a
 role that lost a membership, its login or a direct grant, in every
 database, each open session of a role in a database that the needs do
-not pair it with, and each session that holds an uncommitted change to
-a database or a role, before it revokes and again after, and revokes
-the grants again after the first round of sessions ended. A process that needs
-no postgres service any more loses its login until it needs one again.
+not pair it with, and each session that holds or waits for a lock of
+a database's or a role's row, before it revokes and again after, and
+revokes the grants again after the first round of sessions ended. A
+process that needs no postgres service any more loses its login until it
+needs one again.
 The provisioning runs again only when the databases or roles change, so
 a grant that a process makes between two such runs lasts until the next
 one.
