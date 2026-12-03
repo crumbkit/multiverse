@@ -64,6 +64,7 @@ use crate::source::Source;
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 mod capabilities;
 mod launch;
+mod program;
 #[cfg(any(all(feature = "sandbox", target_os = "macos"), test))]
 mod seatbelt;
 
@@ -74,6 +75,7 @@ mod tests;
 pub(crate) use capabilities::capabilities;
 pub(crate) use launch::launcher_command;
 pub use launch::{SANDBOX_REFUSED, launch};
+pub(crate) use program::grant_program;
 
 /// Whether a host process runs under the sandbox, as `status` shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,7 +196,7 @@ pub const SEATBELT_PARTIAL: &str =
 
 /// Why Linux reports a process under Landlock as unsandboxed (Luke's
 /// choice, 5 November 2026). Before its ABI 9 Landlock cannot restrict
-/// `connect` to a Unix socket, and nono 0.81 does not enforce
+/// `connect` to a Unix socket, and nono 0.82 does not enforce
 /// `ResolveUnix`, so a process can reach any Unix socket it can name, such
 /// as Docker's, the user's D-Bus bus or an ssh or gpg agent, and leave the
 /// sandbox through it. phase still applies Landlock, which confines files
@@ -339,6 +341,14 @@ pub(crate) struct SandboxSpec {
     pub(crate) tmp: PathBuf,
     /// The program that applies the sandbox and then starts the app.
     pub(crate) launcher: Launcher,
+    /// The file that the launcher execs in place of the program its
+    /// command names, canonical, with the name the command gave as its
+    /// first argument: the file that `read` grants for that program, so a
+    /// symbolic link that changes after phase built the spec cannot make
+    /// the launcher exec another file. `None` when phase granted nothing
+    /// for the program, such as for a bare name that `PATH` looks up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) program: Option<PathBuf>,
 }
 
 impl SandboxSpec {
@@ -362,7 +372,11 @@ impl SandboxSpec {
             connect: _,
             tmp: _,
             launcher: _,
+            program,
         } = &mut spec;
+        // `read` already holds the program's file, so the digest leaves the
+        // field out and stays what it was before the launcher named it.
+        *program = None;
         for found in protected.iter_mut() {
             found.except.sort();
         }
@@ -1032,13 +1046,8 @@ pub(crate) fn spec(
         read.insert(dir);
     }
     read.insert(checkout.clone());
-    if let Some(program) = process.run.first().map(Path::new)
-        && program.is_absolute()
-    {
-        read.insert(canonical(program));
-    }
     let mut read_only: BTreeSet<PathBuf> = BTreeSet::new();
-    for program in link_chain(&context.launcher.program) {
+    for program in program::link_chain(&context.launcher.program) {
         if let Some(parent) = program.parent() {
             read_only.insert(canonical(parent));
         }
@@ -1064,12 +1073,10 @@ pub(crate) fn spec(
         }
         read_only.insert(canonical(entry));
         // A `PATH` entry that reaches a protected path, such as the home
-        // directory, lets the app look nothing up in it.
+        // directory, lets the app look nothing up in it and read nothing.
         if !reaches(&canonical(entry)) {
             path_dirs.push(entry.to_path_buf());
         }
-        // A `PATH` entry that reaches a protected path, such as one that
-        // names the home directory, gives the app nothing.
         add_toolchain(
             &mut read,
             &mut read_only,
@@ -1086,7 +1093,7 @@ pub(crate) fn spec(
         .filter_map(|port| app.ports.get(port))
         .map(|port| port.get())
         .collect();
-    let spec = SandboxSpec {
+    let mut spec = SandboxSpec {
         read,
         write,
         path_dirs,
@@ -1098,7 +1105,11 @@ pub(crate) fn spec(
         connect: context.connect.clone(),
         tmp: canonical(&dirs.tmp),
         launcher: context.launcher.clone(),
+        program: None,
     };
+    // The keeper's own program is judged against the finished spec, as an
+    // `exec`'s is, so a link the app may write cannot choose the file.
+    program::grant_keeper_program(&mut spec, &process.run)?;
     check(&spec)?;
     for path in &spec.write {
         if let Some(dir) = shared_ancestor(path) {
@@ -1171,14 +1182,15 @@ pub(crate) fn check(spec: &SandboxSpec) -> Result<(), SandboxError> {
 
 /// Checks `spec` as the launcher sees it just before it applies it: each
 /// read and write path still resolves to itself, so no symbolic link has
-/// moved it since the engine built the spec, and [`check`] still passes.
-/// Then it creates each write directory that does not exist yet.
+/// moved it since the engine built the spec, [`check`] still passes, and
+/// the spec's `program` is still a regular file that it grants. Then it
+/// creates each write directory that does not exist yet.
 ///
 /// # Errors
 ///
 /// Returns [`SandboxError::Moved`] for a path that resolves elsewhere, the
 /// errors of [`check`], and [`SandboxError::Unusable`] for a directory that
-/// cannot be created.
+/// cannot be created or a `program` that is no granted regular file.
 pub(crate) fn verify(spec: &SandboxSpec) -> Result<(), SandboxError> {
     // The directories are created first, so no directory appears after the
     // check. Each name is created and opened without following a symbolic
@@ -1199,6 +1211,7 @@ pub(crate) fn verify(spec: &SandboxSpec) -> Result<(), SandboxError> {
         }
     }
     check(spec)?;
+    program::check_launched(spec)?;
     for path in &spec.write {
         if let Some(dir) = shared_ancestor(path) {
             return Err(SandboxError::SharedDirectory {
@@ -1260,26 +1273,6 @@ fn shared_ancestor(path: &Path) -> Option<PathBuf> {
         .filter_map(|dir| Some((dir, std::fs::symlink_metadata(dir).ok()?)))
         .find(|(_, metadata)| metadata.is_dir() && metadata.permissions().mode() & 0o1022 != 0)
         .map(|(dir, _)| dir.to_path_buf())
-}
-
-/// Returns `program` and each path that its chain of symbolic links passes
-/// through, ending at the file it resolves to. A chain longer than 40
-/// links stops there, as the kernel's does.
-fn link_chain(program: &Path) -> Vec<PathBuf> {
-    let mut chain = vec![program.to_path_buf()];
-    let mut current = program.to_path_buf();
-    for _ in 0..40 {
-        let Ok(target) = std::fs::read_link(&current) else {
-            break;
-        };
-        current = match current.parent() {
-            Some(parent) if target.is_relative() => parent.join(target),
-            _ => target,
-        };
-        chain.push(current.clone());
-    }
-    chain.push(canonical(program));
-    chain
 }
 
 /// Returns the system directories that every sandboxed process may read.

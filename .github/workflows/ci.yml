@@ -195,7 +195,14 @@ jobs:
           -E 'not test(/redis|smtp|inbox/)'
 
   # Reports whether a pull request changes phase's sandbox, whose Seatbelt
-  # tests run only on macOS.
+  # tests run only on macOS: the sandbox's own files, exec's sandbox and its
+  # tests, the keepers' sandbox in engine/run and the keeper's launcher
+  # command and its tests in engine/keeper, Cargo.toml and Cargo.lock,
+  # which pin nono, the library that writes the Seatbelt profile,
+  # crates/phase/Cargo.toml, which turns on nono's features and phase's
+  # sandbox feature, or crates/multiverse/Cargo.toml, the one other crate
+  # that depends on phase, whose default features turn the sandbox on for
+  # the mxv binary.
   sandbox-changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -207,7 +214,8 @@ jobs:
     steps:
       - id: files
         run: |
-          if gh pr diff "$PR" --repo "$REPO" --name-only | grep -q '^crates/phase/src/sandbox'; then
+          if gh pr diff "$PR" --repo "$REPO" --name-only \
+            | grep -qE '^(crates/phase/src/sandbox|crates/phase/src/engine/exec|crates/phase/src/engine/run|crates/phase/src/engine/keeper|crates/phase/Cargo\.toml$|crates/multiverse/Cargo\.toml$|Cargo\.toml$|Cargo\.lock$)'; then
             echo sandbox=true >> "$GITHUB_OUTPUT"
           else
             echo sandbox=false >> "$GITHUB_OUTPUT"
@@ -219,10 +227,14 @@ jobs:
 
   # The macOS lane runs the code that only builds on macOS, such as
   # process/darwin.rs and the sandbox's Seatbelt tests, daily, on demand,
-  # and on a pull request that changes crates/phase/src/sandbox.rs or
-  # crates/phase/src/sandbox/. Other pull requests do not wait for it,
-  # because macOS runners queue longer than Linux ones. The container
-  # tests skip on this runner, which has no docker daemon.
+  # and on a pull request that changes crates/phase/src/sandbox.rs,
+  # crates/phase/src/sandbox/, crates/phase/src/engine/exec.rs,
+  # crates/phase/src/engine/exec/, crates/phase/src/engine/run.rs,
+  # crates/phase/src/engine/run/, crates/phase/src/engine/keeper.rs,
+  # crates/phase/src/engine/keeper/, crates/phase/Cargo.toml,
+  # crates/multiverse/Cargo.toml, Cargo.toml or Cargo.lock. Other pull requests do not wait for it, because macOS
+  # runners queue longer than Linux ones. The container tests skip on this
+  # runner, which has no docker daemon.
   macos:
     needs: sandbox-changes
     # !cancelled() lets the lane run when sandbox-changes was skipped, as it

@@ -19,6 +19,31 @@ workspace may need to act on.
 
 ### Security
 
+- mxv-phase now builds on nono 0.82.0, whose macOS profile lets a
+  sandboxed process exec a program only inside a path it may read, as
+  Landlock already did on Linux. `exec` grants read of the one program
+  that its command names, and of nothing else in that program's
+  directory, so a program outside the app's paths still starts, now on
+  Linux too. `exec` refuses a program inside a protected or denied path,
+  or reached through a symbolic link inside one, with
+  `phase::exec::unstartable` before anything starts, and grants nothing
+  for a program reached through a link inside a path the app may write.
+  The launcher runs the granted file itself, keeping the given name as
+  the program's first argument, and refuses to start it when the named
+  program no longer resolves to that file, so a link changed after the
+  grant cannot make it run another file with the grant. A keeper's own
+  absolute program is checked and runs the same way: `up` refuses a
+  keeper whose program is reached through a link inside a protected or
+  denied path with `phase::keeper::unstartable`, and grants nothing for
+  one reached through a link inside a path the app may write, such as the
+  interpreter link of a writable `.venv`, which then starts only when the
+  link's target lies inside the app's paths. A program that a sandboxed process
+  starts itself, such as one that a script runs, must now lie inside the
+  app's paths on macOS as on Linux. phase's own Seatbelt rules deny exec
+  and executable mapping wherever they deny reading a file's contents.
+- dynoxide-rs is now 4.1.0, the library of Dynoxide 1.8.0, and clap,
+  toml, regex, reflink-copy and crumbkit-durable take their latest patch
+  releases.
 - When a process loses a need for a postgres service, `up` now also
   revokes CONNECT and TEMPORARY that its role holds directly on that
   database, with every grant passed on from it, and ends every open

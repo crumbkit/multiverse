@@ -3,9 +3,9 @@
 
 use std::path::Path;
 
-use nono::{AccessMode, CapabilitySet};
+use nono::{AccessMode, CapabilitySet, FsCapability};
 
-use super::SandboxSpec;
+use super::{SandboxError, SandboxSpec};
 
 /// The files under `/dev` that a sandboxed process may also write.
 const DEV_WRITE: &[&str] = &["/dev/null", "/dev/zero", "/dev/tty"];
@@ -17,18 +17,25 @@ const DEV_WRITE: &[&str] = &["/dev/null", "/dev/zero", "/dev/tty"];
 /// blocks the host's DNS resolver, so the process reaches no other host by
 /// name.
 ///
+/// nono resolves each path again when it builds a capability, after the
+/// launcher's own checks, so a path that a sandboxed process replaced with
+/// a symbolic link since then would grant the link's target. Each read and
+/// write capability must therefore resolve to the very path that the spec
+/// names, which [`super::verify`] checked, or the set is refused.
+///
 /// # Errors
 ///
 /// Returns nono's message when a path cannot be granted or a rule is
-/// refused.
+/// refused, and says which path moved when a capability resolves to
+/// another path than the spec's.
 pub(crate) fn capabilities(spec: &SandboxSpec) -> Result<CapabilitySet, String> {
     let fail = |error: nono::NonoError| error.to_string();
     let mut caps = CapabilitySet::new().block_network();
     for path in &spec.read {
-        caps = grant(caps, path, AccessMode::Read).map_err(fail)?;
+        caps.add_fs(granted(path, AccessMode::Read)?);
     }
     for path in &spec.write {
-        caps = grant(caps, path, AccessMode::ReadWrite).map_err(fail)?;
+        caps.add_fs(granted(path, AccessMode::ReadWrite)?);
     }
     for path in DEV_WRITE.iter().map(Path::new).filter(|path| path.exists()) {
         caps = caps.allow_file(path, AccessMode::ReadWrite).map_err(fail)?;
@@ -36,13 +43,23 @@ pub(crate) fn capabilities(spec: &SandboxSpec) -> Result<CapabilitySet, String> 
     platform(caps, spec)
 }
 
-/// Grants `access` to `path`, a directory or a file.
-fn grant(caps: CapabilitySet, path: &Path, access: AccessMode) -> nono::Result<CapabilitySet> {
-    if path.is_dir() {
-        caps.allow_path(path, access)
+/// Returns the capability of `access` to `path`, a directory or a file,
+/// when it resolves to `path` itself.
+fn granted(path: &Path, access: AccessMode) -> Result<FsCapability, String> {
+    let cap = if path.is_dir() {
+        FsCapability::new_dir(path, access)
     } else {
-        caps.allow_file(path, access)
+        FsCapability::new_file(path, access)
     }
+    .map_err(|error| error.to_string())?;
+    if cap.resolved != path {
+        return Err(SandboxError::Moved {
+            path: path.to_path_buf(),
+            now: cap.resolved,
+        }
+        .to_string());
+    }
+    Ok(cap)
 }
 
 /// Adds the rules of macOS: the `PATH` lookups, the explicit denies and
