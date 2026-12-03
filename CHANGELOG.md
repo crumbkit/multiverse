@@ -69,7 +69,7 @@ workspace may need to act on.
   least one of them keeping a need, can still take a catalog row in the
   moment before each of the 20 tries changes it. When they win all 20,
   `up` fails and the role that lost the need keeps its access until a
-  run succeeds. Such an attack won in a quarter to a half of test runs
+  run succeeds. Such an attack won in a quarter to two thirds of test runs
   against PostgreSQL 15 and 18. They can also hold their database's row or a role's row to make
   `up` fail after the revocation has committed. SECURITY.md describes
   the limit.
