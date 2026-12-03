@@ -522,7 +522,7 @@ fn a_fetch_over_ssh_that_would_prompt_fails_at_once_and_names_the_remote() {
     else {
         panic!("{error:?}\n{}", ssh.logged());
     };
-    assert_eq!(remote, SSH_ORIGIN);
+    assert_eq!(remote.to_string(), SSH_ORIGIN);
     assert_eq!(refusal, crate::SshRefusal::AuthenticationFailed);
     let logged = ssh.logged();
     assert!(logged.contains("args: deny "), "{logged}");
@@ -547,7 +547,9 @@ fn a_mirror_fetch_over_ssh_whose_host_key_is_unknown_names_the_host() {
         ],
     );
     let started = std::time::Instant::now();
-    let error = Git.fetch_mirror(&mirror, SSH_ORIGIN, "main").unwrap_err();
+    let error = Git
+        .fetch_mirror(&mirror, &remote(SSH_ORIGIN), "main")
+        .unwrap_err();
     assert!(started.elapsed() < AT_ONCE, "{:?}", started.elapsed());
     assert_eq!(error.ssh_host(), Some("example.invalid"));
     let Error::SshRefused {
@@ -678,7 +680,7 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
     );
     Git.fetch_mirror(
         &mirror,
-        "ssh://deploy:hunter2@example.invalid/acme/app.git",
+        &remote("ssh://deploy:hunter2@example.invalid/acme/app.git"),
         "main",
     )
     .unwrap_or_else(|error| panic!("{error:?}\n{}", ssh.logged()));
@@ -686,7 +688,7 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
         Git.mirror_origin(&mirror).unwrap().as_deref(),
         Some("ssh://deploy@example.invalid/acme/app.git")
     );
-    Git.fetch_mirror(&mirror, "git@example.invalid:acme/app.git", "main")
+    Git.fetch_mirror(&mirror, &remote("git@example.invalid:acme/app.git"), "main")
         .unwrap_or_else(|error| panic!("{error:?}\n{}", ssh.logged()));
     assert_eq!(
         Git.mirror_origin(&mirror).unwrap().as_deref(),
@@ -696,4 +698,10 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
     assert!(!config.contains("hunter2"), "{config}");
     let fetch_head = std::fs::read_to_string(mirror.join("FETCH_HEAD")).unwrap();
     assert!(!fetch_head.contains("hunter2"), "{fetch_head}");
+}
+
+/// Returns the origin `url` of a repository, as `Backend::origin_url` reads
+/// it.
+fn remote(url: &str) -> crate::GitRemote {
+    crate::RepoUrl::from_remote(url).unwrap()
 }

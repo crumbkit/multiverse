@@ -90,7 +90,9 @@ fn a_stopped_restore_beside_the_persons_files_names_them_and_says_to_move_them()
 /// `git.example.com` on port `port`.
 fn ssh_refused(refusal: SshRefusal, port: Option<u16>) -> MxvFailure {
     MxvFailure::from(multiverse::Error::SshRefused {
-        remote: "ssh://git@git.example.com/acme/app.git".to_owned(),
+        remote: Box::new(
+            multiverse::RepoUrl::parse("ssh://git@git.example.com/acme/app.git").unwrap(),
+        ),
         login: "git@git.example.com".to_owned(),
         port,
         refusal,

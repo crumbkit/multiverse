@@ -1,0 +1,24 @@
+//! The text of a repository's origin that mxv refuses.
+
+use std::fmt;
+use std::path::Path;
+
+use crate::repo_url::RepoUrlError;
+
+/// Writes the text of [`Error::OriginRefused`](super::Error::OriginRefused)
+/// for the repository at `repository`, whose origin `refusal` refuses.
+pub(super) fn fmt_refused(
+    formatter: &mut fmt::Formatter<'_>,
+    repository: &Path,
+    refusal: RepoUrlError,
+) -> fmt::Result {
+    let tail = match refusal {
+        RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from",
+        RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed => "",
+    };
+    write!(
+        formatter,
+        "the origin of the repository at {} is a URL {refusal}{tail}",
+        repository.display()
+    )
+}

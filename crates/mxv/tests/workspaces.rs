@@ -2145,3 +2145,157 @@ fn archive_and_restore_of_a_checkout_made_from_an_origin_keep_its_commits() {
         "reading-list"
     );
 }
+
+/// Returns the exit code and standard error of `mxv` with `args`, without
+/// `--json`.
+fn stderr_of(setup: &Setup, args: &[&str]) -> (i32, String) {
+    let output = setup.command(args).output().unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn new_refuses_a_repo_url_that_can_carry_a_credential_before_any_mirror_and_prints_none_of_it() {
+    let setup = Setup::new();
+    for (url, says) in [
+        (
+            "https://someone:s3cret@example.invalid/acme/app",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "https://example.invalid/acme/app?token=s3cret",
+            "error: the --repo value is a URL with a query or a fragment, which can carry a credential, and an origin holds neither",
+        ),
+        (
+            "op://acme-vault/s3cret/field",
+            "error: the --repo value is a URL whose scheme mxv does not fetch from; an origin uses ssh, git, http or https, or is a path on this machine",
+        ),
+        (
+            "-s3cret:x",
+            "error: the --repo value is a URL that starts with `-`",
+        ),
+        (
+            "https://u:ab's3cret@example.invalid",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "https://u:ab s3cret@example.invalid:x/a",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "ssh://git:ab's3cret@example.invalid",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "ssh://git%3As3cret@example.invalid/acme/app",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+        (
+            "ssh://[-oProxyCommand=s3cret]/acme/app",
+            "error: the --repo value is a URL that starts with `-`",
+        ),
+        (
+            "ssh://%2DoProxyCommand=s3cret/a",
+            "error: the --repo value is a URL that starts with `-`",
+        ),
+        (
+            "ssh://git@example.invalid/acme/ledger/https://u%3As3cret%40x.example/y",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
+    ] {
+        let argument = format!("--repo={url}");
+        let (exit, document) = setup.json(&["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{url}: {document}");
+        let (exit, dry) = setup.json(&["new", "--dry-run", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{url}: {dry}");
+        assert_eq!(dry["code"], "mxv::origin::refused", "{dry}");
+        assert!(!dry.to_string().contains("s3cret"), "{dry}");
+        assert_eq!(document["code"], "mxv::origin::refused", "{document}");
+        assert!(!document.to_string().contains("s3cret"), "{document}");
+        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{stderr}");
+        assert!(stderr.contains(says), "{url}: {stderr}");
+        assert!(stderr.contains("code:  mxv::origin::refused"), "{stderr}");
+        assert!(!stderr.contains("s3cret"), "{stderr}");
+    }
+    let (_, stderr) = stderr_of(
+        &setup,
+        &[
+            "new",
+            "reading-list",
+            "--repo",
+            "https://someone:s3cret@example.invalid/acme/app",
+        ],
+    );
+    assert!(
+        stderr.contains("help:  give the URL without the user name and password, such as https://github.com/acme/app, and set up git's credential helper to supply the password"),
+        "{stderr}"
+    );
+    assert!(!setup.root().join("data/mxv/mirrors").exists());
+    assert!(!setup.workspace("reading-list").exists());
+}
+
+#[test]
+fn new_takes_an_ssh_url_with_its_user_name_as_an_origin() {
+    let setup = Setup::new();
+    let (exit, document) = setup.json(&[
+        "new",
+        "reading-list",
+        "--repo",
+        "ssh://git@example.invalid/acme/app",
+        "--dry-run",
+    ]);
+    assert_ne!(document["code"], "mxv::origin::refused", "{document}");
+    assert_ne!(
+        document["code"], "mxv::repository::not_found",
+        "{exit} {document}"
+    );
+}
+
+#[test]
+fn new_refuses_a_repository_whose_origin_has_a_query_before_its_mirror_is_prepared() {
+    let setup = Setup::new();
+    let origin = setup.root().join("origin.git");
+    git(
+        &setup.clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            &format!("file://{}?token=s3cret", origin.display()),
+        ],
+    );
+    let (exit, document) = setup.json(&["new", "reading-list", "--repo", "app"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::repository::origin_refused",
+        "{document}"
+    );
+    assert!(!document.to_string().contains("s3cret"), "{document}");
+    let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", "--repo", "app"]);
+    assert_eq!(exit, 1, "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "error: the origin of the repository at {} is a URL with a query or a fragment, which mxv does not fetch from",
+            setup.clone.display()
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "help:  set the origin without the query with `git -C {} remote set-url origin <url>`",
+            setup.clone.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("s3cret"), "{stderr}");
+    assert!(!setup.root().join("data/mxv/mirrors").exists());
+    assert!(!setup.workspace("reading-list").exists());
+    git(
+        &setup.clone,
+        &["remote", "set-url", "origin", "../origin.git"],
+    );
+    created(&setup, "reading-list");
+}

@@ -1,10 +1,16 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::{git_command, refused};
+use super::git_command;
 use crate::error::{Error, SshRefusal};
 
 const ORIGIN: &str = "ssh://git@example.invalid/acme/app.git";
+
+/// Returns the refusal that ssh reported in `stderr` for the repository
+/// origin `url`.
+fn refused(url: &str, stderr: &str) -> Option<Error> {
+    super::refused(crate::RepoUrl::from_remote(url).unwrap().url(), stderr)
+}
 
 #[test]
 fn a_permission_denied_line_from_ssh_is_an_authentication_failure() {
@@ -25,7 +31,7 @@ fn a_permission_denied_line_from_ssh_is_an_authentication_failure() {
         panic!("{error:?}");
     };
     assert_eq!(refusal, SshRefusal::AuthenticationFailed);
-    assert_eq!(remote, ORIGIN);
+    assert_eq!(remote.to_string(), ORIGIN);
     assert_eq!(login, "git@example.invalid");
     assert_eq!(port, None);
     assert_eq!(
@@ -104,7 +110,7 @@ fn an_ssh_refusal_keeps_the_user_of_the_remote_and_drops_its_password() {
     let Error::SshRefused { remote, .. } = error else {
         panic!("{error:?}");
     };
-    assert_eq!(remote, ORIGIN);
+    assert_eq!(remote.to_string(), ORIGIN);
 }
 
 #[test]

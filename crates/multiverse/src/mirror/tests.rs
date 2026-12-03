@@ -1,13 +1,19 @@
 use std::path::Path;
 
 use super::{Origin, RepoOrigin, redacted};
+use crate::repo_url::{RepoUrl, RepoUrlError};
 
 fn key(url: &str) -> String {
-    Origin::parse(url, Path::new("/home/someone/app"))
+    super::key(url, Path::new("/home/someone/app"))
         .unwrap()
-        .key
         .display()
         .to_string()
+}
+
+/// Returns the origin of a repository at `repository` whose config holds
+/// `url`.
+fn origin(url: &str, repository: &str) -> Option<Origin> {
+    Origin::of(RepoUrl::from_remote(url).unwrap(), Path::new(repository))
 }
 
 #[test]
@@ -37,13 +43,14 @@ fn a_port_and_a_user_name_keep_the_host_apart_only_by_the_port() {
 
 #[test]
 fn a_local_path_is_resolved_against_the_repository_and_kept_under_local() {
-    let origin = Origin::parse("../origin.git", Path::new("/srv/work/app")).unwrap();
-    assert_eq!(origin.url, "/srv/work/origin.git");
+    let origin = origin("../origin.git", "/srv/work/app").unwrap();
+    assert_eq!(origin.url.url().to_string(), "/srv/work/origin.git");
+    assert_eq!(origin.url.for_git(), "/srv/work/origin.git");
     assert_eq!(
         origin.key.display().to_string(),
         "local/srv/work/origin.git.git"
     );
-    let origin = Origin::parse("file:///srv/repos/app", Path::new("/x")).unwrap();
+    let origin = self::origin("file:///srv/repos/app", "/x").unwrap();
     assert_eq!(origin.key.display().to_string(), "local/srv/repos/app.git");
 }
 
@@ -74,8 +81,8 @@ fn two_urls_that_differ_never_share_a_mirror_by_encoding() {
 
 #[test]
 fn a_url_without_a_path_is_refused() {
-    assert!(Origin::parse("https://example.com", Path::new("/x")).is_none());
-    assert!(Origin::parse("", Path::new("/x")).is_none());
+    assert!(super::key("https://example.com", Path::new("/x")).is_none());
+    assert!(super::key("", Path::new("/x")).is_none());
 }
 
 #[test]
@@ -90,8 +97,8 @@ fn a_local_path_through_a_link_shares_the_mirror_of_its_target() {
     std::fs::create_dir(&real).unwrap();
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let through_link = Origin::parse(link.to_str().unwrap(), Path::new("/x")).unwrap();
-    let direct = Origin::parse(real.to_str().unwrap(), Path::new("/x")).unwrap();
+    let through_link = origin(link.to_str().unwrap(), "/x").unwrap();
+    let direct = origin(real.to_str().unwrap(), "/x").unwrap();
     assert_eq!(through_link.key, direct.key);
 }
 
@@ -168,9 +175,9 @@ fn a_git_url_names_an_origin_with_the_folder_and_mirror_of_its_last_component() 
         "ssh://git@github.com/acme/dispatcher",
     ] {
         let origin = RepoOrigin::parse(url).unwrap();
-        assert_eq!(origin.as_str(), url);
+        assert_eq!(origin.to_string(), url);
         assert_eq!(origin.folder().as_deref(), Some("dispatcher"), "{url}");
-        assert_eq!(origin.url(None), url);
+        assert_eq!(origin.url(None).to_string(), url);
         assert_eq!(
             origin.key().display().to_string(),
             "github.com/acme/dispatcher.git",
@@ -189,15 +196,27 @@ fn a_short_form_is_fetched_over_ssh_unless_its_mirror_records_another_url() {
         origin.key().display().to_string(),
         "github.com/acme/dispatcher.git"
     );
-    assert_eq!(origin.url(None), "ssh://git@github.com/acme/dispatcher");
+    assert_eq!(origin.to_string(), "github.com/acme/dispatcher");
     assert_eq!(
-        origin.url(Some("https://github.com/acme/dispatcher".to_owned())),
+        origin.url(None).to_string(),
+        "ssh://git@github.com/acme/dispatcher"
+    );
+    assert_eq!(
+        origin
+            .url(Some("https://github.com/acme/dispatcher".to_owned()))
+            .to_string(),
         "https://github.com/acme/dispatcher"
+    );
+    assert_eq!(
+        origin
+            .url(Some("https://github.com/acme/dispatcher?s3cret".to_owned()))
+            .to_string(),
+        "ssh://git@github.com/acme/dispatcher"
     );
     let with_git = RepoOrigin::parse("GitHub.com/acme/dispatcher.git").unwrap();
     assert_eq!(with_git.key(), origin.key());
     assert_eq!(
-        with_git.url(None),
+        with_git.url(None).to_string(),
         "ssh://git@github.com/acme/dispatcher.git"
     );
 }
@@ -206,7 +225,9 @@ fn a_short_form_is_fetched_over_ssh_unless_its_mirror_records_another_url() {
 fn a_url_names_its_own_origin_even_when_its_mirror_records_another() {
     let origin = RepoOrigin::parse("https://github.com/acme/dispatcher").unwrap();
     assert_eq!(
-        origin.url(Some("ssh://git@github.com/acme/dispatcher".to_owned())),
+        origin
+            .url(Some("ssh://git@github.com/acme/dispatcher".to_owned()))
+            .to_string(),
         "https://github.com/acme/dispatcher"
     );
 }
@@ -223,17 +244,61 @@ fn a_value_that_is_neither_a_url_nor_a_short_form_names_no_origin() {
         "github.com//acme",
         "~/github.com/acme/app",
         "https://github.com",
-        "--upload-pack=touch:x",
         "",
     ] {
-        assert!(RepoOrigin::parse(text).is_none(), "{text}");
+        assert_eq!(
+            RepoOrigin::parse(text),
+            Err(RepoUrlError::Malformed),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_value_that_starts_with_a_dash_is_refused_before_git_reads_it_as_an_option() {
+    for text in ["--upload-pack=touch:x", "-x:y", "-github.com/acme/app"] {
+        assert_eq!(RepoOrigin::parse(text), Err(RepoUrlError::Option), "{text}");
+    }
+}
+
+#[test]
+fn a_short_form_with_a_query_or_an_at_sign_is_refused_and_without_them_is_accepted() {
+    assert_eq!(
+        RepoOrigin::parse("github.com/acme/app?token=s3cret"),
+        Err(RepoUrlError::Query)
+    );
+    assert_eq!(
+        RepoOrigin::parse("github.com/acme/s3cret@x.example/app"),
+        Err(RepoUrlError::UserInfo)
+    );
+    assert!(RepoOrigin::parse("github.com/acme/app").is_ok());
+}
+
+#[test]
+fn a_url_with_a_password_is_refused_and_an_ssh_url_with_its_user_is_accepted() {
+    for text in [
+        "https://u:s3cret@github.com/acme/ledger",
+        "someone:s3cret@github.com:acme/ledger",
+        "ssh://github.com/acme/ledger/https://u:s3cret@x.example/y",
+    ] {
+        assert_eq!(
+            RepoOrigin::parse(text),
+            Err(RepoUrlError::UserInfo),
+            "{text}"
+        );
+    }
+    for text in [
+        "ssh://git@github.com/acme/ledger",
+        "git@github.com:acme/ledger",
+    ] {
+        assert_eq!(RepoOrigin::parse(text).unwrap().to_string(), text);
     }
 }
 
 #[test]
 fn an_origin_key_names_the_host_and_path_without_a_user_a_password_or_git() {
     for url in [
-        "https://someone:hunter2@github.com/acme/dispatcher.git",
+        "https://github.com/acme/dispatcher.git",
         "git@github.com:acme/dispatcher.git",
         "ssh://git@github.com:22/acme/dispatcher",
         "github.com/acme/dispatcher",
@@ -272,7 +337,9 @@ fn an_origin_with_a_query_a_fragment_or_a_credential_in_its_path_has_no_origin_k
         "https://bob:ab/FAKESLASH@github.com/acme/harness.git",
         "https://github.com/acme/FAKECOLON:333/harness.git",
     ] {
-        let key = RepoOrigin::parse(url).and_then(|origin| origin.origin_key());
+        let key = RepoOrigin::parse(url)
+            .ok()
+            .and_then(|origin| origin.origin_key());
         assert_eq!(key, None, "{url}");
     }
 }
@@ -283,7 +350,9 @@ fn an_origin_whose_scheme_is_not_ssh_git_http_or_https_has_no_origin_key() {
         "op://acme-vault/acme-item/field",
         "ftp://files.acme.example/acme/harness.git",
     ] {
-        let key = RepoOrigin::parse(url).and_then(|origin| origin.origin_key());
+        let key = RepoOrigin::parse(url)
+            .ok()
+            .and_then(|origin| origin.origin_key());
         assert_eq!(key, None, "{url}");
     }
 }
@@ -312,7 +381,159 @@ fn an_origin_whose_path_holds_a_path_parameter_or_a_percent_escape_has_no_origin
         "https://github.com/acme/h12%3BFAKESECRET13",
         "git@github.com:acme/h12;FAKESECRET14.git",
     ] {
-        let key = RepoOrigin::parse(url).and_then(|origin| origin.origin_key());
+        let key = RepoOrigin::parse(url)
+            .ok()
+            .and_then(|origin| origin.origin_key());
         assert_eq!(key, None, "{url}");
+    }
+}
+
+/// Every URL form that the tests above name, with the mirror key it has on
+/// disk and the origin key that a need or a deployed table matches. A
+/// change to how mxv reads a URL must leave this table as it is, because a
+/// mirror whose key moved would be fetched again under a new directory.
+const KEYS: [(&str, &str, Option<&str>); 22] = [
+    (
+        "https://github.com/acme/app.git",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "git@github.com:acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "ssh://git@github.com/acme/app.git/",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "https://GitHub.com/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "ssh://deploy@git.example.com:2222/team/app.git",
+        "git.example.com%3A2222/team/app.git",
+        Some("git.example.com%3A2222/team/app"),
+    ),
+    (
+        "ssh://git@github.com:22/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "https://github.com:443/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "http://github.com:80/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "git://github.com:9418/acme/app",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    (
+        "git+ssh://git@github.com/acme/app",
+        "github.com/acme/app.git",
+        None,
+    ),
+    (
+        "ssh+git://git@github.com/acme/app",
+        "github.com/acme/app.git",
+        None,
+    ),
+    (
+        "HTTPS://github.com/acme/dispatcher",
+        "github.com/acme/dispatcher.git",
+        Some("github.com/acme/dispatcher"),
+    ),
+    (
+        "https://example.com/Acme/App",
+        "example.com/Acme/App.git",
+        Some("example.com/Acme/App"),
+    ),
+    (
+        "https://example.com/a.git/b",
+        "example.com/a%2Egit/b.git",
+        Some("example.com/a%2Egit/b"),
+    ),
+    (
+        "https://example.com/a.git.lock/b",
+        "example.com/a.git%2Elock/b.git",
+        Some("example.com/a.git%2Elock/b"),
+    ),
+    (
+        "https://example.com/./.hidden/b",
+        "example.com/%2Ehidden/b.git",
+        Some("example.com/%2Ehidden/b"),
+    ),
+    (
+        "https://example.com/a b/c",
+        "example.com/a%20b/c.git",
+        Some("example.com/a%20b/c"),
+    ),
+    (
+        "https://example.com/a-b/c",
+        "example.com/a-b/c.git",
+        Some("example.com/a-b/c"),
+    ),
+    (
+        "git@GitHub.com:acme/app.git",
+        "github.com/acme/app.git",
+        Some("github.com/acme/app"),
+    ),
+    ("/srv/repos/app", "local/srv/repos/app.git", None),
+    ("/srv/repos/app.git", "local/srv/repos/app.git.git", None),
+    ("file:///srv/repos/app", "local/srv/repos/app.git", None),
+];
+
+/// Returns the mirror key of `url`, the origin of a repository at
+/// `/home/someone/app`, as a clone of that repository keys its mirror.
+fn pinned_mirror_key(url: &str) -> String {
+    origin(url, "/home/someone/app")
+        .unwrap()
+        .key
+        .display()
+        .to_string()
+}
+
+/// Returns the origin key of `url` when a person names it, or `None`.
+fn pinned_origin_key(url: &str) -> Option<String> {
+    RepoOrigin::parse(url)
+        .ok()
+        .and_then(|origin| origin.origin_key())
+}
+
+#[test]
+fn every_url_form_keeps_its_mirror_key_and_its_origin_key() {
+    for (url, mirror, origin) in KEYS {
+        assert_eq!(pinned_mirror_key(url), mirror, "{url}");
+        assert_eq!(pinned_origin_key(url).as_deref(), origin, "{url}");
+    }
+}
+
+#[test]
+fn a_url_with_a_password_keeps_the_mirror_key_of_the_url_without_it() {
+    for (with, without) in [
+        (
+            "https://someone:token@github.com/acme/app.git",
+            "https://github.com/acme/app.git",
+        ),
+        (
+            "ssh://git:secret@github.com/acme/app",
+            "ssh://git@github.com/acme/app",
+        ),
+    ] {
+        assert_eq!(
+            pinned_mirror_key(with),
+            pinned_mirror_key(without),
+            "{with}"
+        );
     }
 }

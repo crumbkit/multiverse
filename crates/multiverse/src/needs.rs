@@ -45,6 +45,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::mirror::RepoOrigin;
+use crate::repo_url::RepoUrlError;
 
 mod binds;
 mod check;
@@ -451,21 +452,26 @@ impl Reader<'_> {
             }
             (true, false) => {
                 let text = table.string("repo", "need").map_err(invalid)?;
-                // A query or a fragment can carry a token, and the origin
-                // reaches the binds of provided_unknown, its `mxv add`
-                // recovery and the note of a skipped bind, so the need is
-                // refused in words that quote no part of it.
-                if text.contains(['?', '#']) {
-                    return Err(invalid(format!(
-                        "the key repo of the need {name_q} holds a query or a fragment, which can carry a credential, and an origin holds neither",
-                        name_q = crate::name::quoted(name)
-                    )));
-                }
-                Provider::Repo(RepoOrigin::parse(text).ok_or_else(|| {
-                    invalid(format!(
-                        "the key repo of the need {name_q} is an origin, such as github.com/acme/dispatcher or a git URL",
-                    name_q = crate::name::quoted(name)
-                    ))
+                // The origin reaches the binds of provided_unknown, its
+                // `mxv add` recovery and the note of a skipped bind, so a
+                // need whose origin can carry a credential is refused in
+                // words that quote no part of it.
+                let name_q = crate::name::quoted(name);
+                Provider::Repo(RepoOrigin::parse(text).map_err(|refusal| {
+                    invalid(match refusal {
+                        RepoUrlError::Query => format!(
+                            "the key repo of the need {name_q} holds a query or a fragment, which can carry a credential, and an origin holds neither"
+                        ),
+                        RepoUrlError::UserInfo => format!(
+                            "the key repo of the need {name_q} holds a user name or a password, which can be a credential, and an origin holds neither"
+                        ),
+                        RepoUrlError::Scheme => format!(
+                            "the key repo of the need {name_q} names a scheme that mxv does not fetch from"
+                        ),
+                        RepoUrlError::Option | RepoUrlError::Malformed => format!(
+                            "the key repo of the need {name_q} is an origin, such as github.com/acme/dispatcher or a git URL"
+                        ),
+                    })
                 })?)
             }
             (false, true) => {

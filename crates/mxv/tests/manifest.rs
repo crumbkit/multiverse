@@ -43,21 +43,21 @@ fn mxv_toml_declares_the_fmt_clippy_and_test_tasks_and_no_unit() {
 fn mxv_toml_needs_the_deadband_socket_by_its_provider_alone() {
     let manifest = Manifest::parse(&declaration().unwrap(), Path::new("mxv.toml")).unwrap();
     let declared = &manifest.needs[&Holder::Workspace];
-    let needs: Vec<(&str, &str, &str)> = declared
+    let needs: Vec<(&str, String, &str)> = declared
         .needs
         .iter()
         .map(|need| {
             let Provider::Repo(origin) = &need.provider else {
                 panic!("the need names no repository: {need:?}");
             };
-            (need.name.as_str(), origin.as_str(), need.from.as_str())
+            (need.name.as_str(), origin.to_string(), need.from.as_str())
         })
         .collect();
     assert_eq!(
         needs,
         [(
             "deadband",
-            "github.com/crumbkit/deadband",
+            "github.com/crumbkit/deadband".to_owned(),
             "deadband-socket"
         )]
     );
