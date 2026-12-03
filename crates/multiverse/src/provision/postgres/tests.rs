@@ -211,6 +211,11 @@ fn terminate(then: &str) -> String {
     )
 }
 
+/// What the last termination runs once it has waited: it empties the
+/// table of lost roles only when every session it ended has exited, and
+/// otherwise logs one warning naming how many have not.
+const EMPTY_OR_WARN: &str = " IF remaining = 0 THEN DELETE FROM public.mxv_lost_roles; ELSE RAISE WARNING '% sessions that provisioning ended had not exited after 5000 milliseconds, so public.mxv_lost_roles keeps their roles and the next provisioning run ends their sessions again', remaining; END IF;";
+
 /// Returns the start of the step that, on each try, builds the list of
 /// statements that `statements` selects, reads the sessions afresh, lists
 /// the sessions of [`sessions`], ends them without waiting and then runs
@@ -355,11 +360,35 @@ fn the_sql_ends_the_sessions_and_makes_the_first_change_of_each_row_before_the_o
     // waits for any.
     let ended = sql.find(terminate("").as_str()).unwrap();
     assert!(commits[0] < ended && ended < begins[1], "{sql}");
-    let last = sql.rfind(terminate("").as_str()).unwrap();
-    let empty = sql.find("DELETE FROM public.mxv_lost_roles;").unwrap();
-    assert!(commits[1] < last && last < empty, "{sql}");
-    assert!(empty < first_create(&sql), "{sql}");
+    let last = sql.find(terminate(EMPTY_OR_WARN).as_str()).unwrap();
+    assert!(commits[1] < last && last < first_create(&sql), "{sql}");
     assert!(!sql.contains("pg_terminate_backend(s.pid, 5000)"), "{sql}");
+}
+
+#[test]
+fn the_sql_empties_the_lost_role_table_only_when_every_ended_session_has_exited_and_otherwise_logs_how_many_have_not()
+ {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let sql = spec(Path::new("/bin/psql")).sql(&secret);
+    let last = sql.find(terminate(EMPTY_OR_WARN).as_str()).unwrap();
+    // The only statement that empties the table is the one inside the last
+    // termination, after its count of the sessions still running.
+    assert_eq!(
+        sql.matches("DELETE FROM public.mxv_lost_roles").count(),
+        1,
+        "{sql}"
+    );
+    let empty = sql
+        .find("IF remaining = 0 THEN DELETE FROM public.mxv_lost_roles;")
+        .unwrap();
+    let counted = sql[last..].find("remaining := (SELECT count(*)").unwrap() + last;
+    assert!(last < counted && counted < empty, "{sql}");
+    // Warnings are on again when the count is logged.
+    let warnings_on = sql[last..]
+        .find("PERFORM set_config('client_min_messages', 'warning', true); LOOP")
+        .unwrap()
+        + last;
+    assert!(warnings_on < empty, "{sql}");
 }
 
 #[test]

@@ -233,9 +233,11 @@ impl PostgresSpec {
     /// next. After the commit it ends those sessions again, revokes the
     /// grants again in a second transaction that takes its locks the same
     /// way, so nothing that a session granted before it ended survives,
-    /// ends the sessions a third time, and only then empties [`LOST`]. The
-    /// table is a real one, so a run that dies after the commit leaves the
-    /// next run to end those roles' sessions.
+    /// and ends the sessions a third time. It empties [`LOST`] only when
+    /// every session it ended has exited; otherwise it logs one warning
+    /// that names how many have not and keeps the table. The table is a
+    /// real one, so a run that dies after the commit, or that leaves a
+    /// session running, leaves the next run to end those roles' sessions.
     /// Every role of the cluster other than the superuser and PostgreSQL's
     /// own is one that provisioning made, and none is dropped.
     fn revoke_stale(&self, sql: &mut String) {
@@ -287,8 +289,13 @@ impl PostgresSpec {
         Self::locked(sql, &sessions, PUBLIC);
         Self::revoke_grants(sql, &direct);
         sql.push_str("COMMIT;\n");
-        Self::terminate(sql, &sessions, "");
-        let _ = writeln!(sql, "DELETE FROM {LOST};");
+        Self::terminate(
+            sql,
+            &sessions,
+            &format!(
+                " IF remaining = 0 THEN DELETE FROM {LOST}; ELSE RAISE WARNING '% sessions that provisioning ended had not exited after {TERMINATE_MILLISECONDS} milliseconds, so {LOST} keeps their roles and the next provisioning run ends their sessions again', remaining; END IF;"
+            ),
+        );
     }
 
     /// Returns the query that selects the pid of every client session,

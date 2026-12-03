@@ -656,6 +656,14 @@ fn every_session_of_a_role_that_lost_access_ends_at_up_and_a_role_that_lost_noth
     assert_eq!(exit, 0, "{document}");
     let (ran, stderr) = lost.query_and_close("SELECT 1");
     assert!(!ran, "the session in audit kept running: {stderr}");
+    // Every session that `up` ended had exited, so it counted none as
+    // still running.
+    let logs = setup
+        .command(&["logs", "-w", name, "mxv-provision"])
+        .output()
+        .unwrap();
+    let logs = String::from_utf8_lossy(&logs.stdout);
+    assert!(!logs.contains("had not exited"), "{logs}");
     // The session that held `audit`'s owner ended, so it cannot give
     // `web` its access back.
     let (ran, stderr) = held.query_and_close("GRANT CONNECT, TEMPORARY ON DATABASE audit TO web");
@@ -1288,7 +1296,7 @@ fn a_login_still_starting_when_up_runs_cannot_finish_into_the_database_its_role_
 }
 
 #[test]
-fn sessions_whose_exit_a_paired_role_holds_up_cannot_make_up_fail_and_the_paired_session_keeps_running()
+fn sessions_whose_exit_a_paired_role_holds_up_cannot_make_up_fail_and_up_counts_them_and_the_paired_session_keeps_running()
  {
     let Some(postgres) = postgres_directory("sessions_whose_exit_a_paired_role_holds_up") else {
         return;
@@ -1337,6 +1345,15 @@ fn sessions_whose_exit_a_paired_role_holds_up_cannot_make_up_fail_and_the_paired
     assert_eq!(exit, 0, "{document}");
     assert!(!logs_in_as(&postgres, &port, "web", "audit", &web));
     assert!(logs_in_as(&postgres, &port, "web", "db", &web));
+    let logs = setup
+        .command(&["logs", "-w", name, "mxv-provision"])
+        .output()
+        .unwrap();
+    let logs = String::from_utf8_lossy(&logs.stdout);
+    assert!(
+        logs.contains("8 sessions that provisioning ended had not exited"),
+        "{logs}"
+    );
     // `worker`'s session holds no catalog lock and runs on; once it lets
     // `parent` go, the sessions of `web` finish exiting.
     assert_eq!(locker.query("SELECT current_user"), "mxv-db-db");
