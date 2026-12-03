@@ -20,10 +20,12 @@ workspace may need to act on.
   fails cannot leave part of it in place. It first ends each session
   that holds or waits for a lock of a database's or a role's row, and
   makes the first change of each such row before a new session can lock
-  it. When a session that a role opened again wins a lock, `up` ends the
-  sessions and tries again, up to 20 times. The provisioning session
-  fails a statement after 30 seconds, a lock wait after 5 seconds and
-  temporary files over 64 MB.
+  it. When a session still takes such a row first, `up` reads the
+  sessions afresh, ends them and tries again, up to 20 times, and it also
+  tries again when a session commits a change of a row it waited for.
+  The provisioning session fails a statement after 30 seconds, a lock
+  wait after 5 seconds and temporary files over 64 MB. Ending a session
+  that has already exited no longer logs a warning.
 - Each provisioning run also revokes every CONNECT and TEMPORARY on a
   database that a role other than its owner granted, and every grant
   option. A grant that a process passed on to another role, or to
@@ -43,10 +45,18 @@ workspace may need to act on.
   roles when a role other than the superuser owns that table, so an
   object that a role created in the `public` schema of `postgres` does
   not run as the superuser.
+- Setting up a database's owner and access runs again when a session
+  commits a change of the database's row meanwhile, so that no longer
+  fails `up`.
 - Known limit: code that a process created while it had a database need,
   such as a `SECURITY DEFINER` function or a trigger, can grant its role
   the access back after `up` removes the need. SECURITY.md describes the
   limit.
+- Known limit: roles of one process that act together, one of them
+  keeping a need, can still take a catalog row in the moment before each
+  of the 20 tries changes it. If they win all 20, `up` fails and the
+  role that lost the need keeps its access until a run succeeds.
+  SECURITY.md describes the limit.
 
 ### Changed
 
