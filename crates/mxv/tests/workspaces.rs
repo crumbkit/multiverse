@@ -2196,6 +2196,14 @@ fn new_refuses_a_repo_url_that_can_carry_a_credential_before_any_mirror_and_prin
             "ssh://[-oProxyCommand=s3cret]/acme/app",
             "error: the --repo value is a URL that starts with `-`",
         ),
+        (
+            "ssh://%2DoProxyCommand=s3cret/a",
+            "error: the --repo value is a URL that starts with `-`",
+        ),
+        (
+            "ssh://git@example.invalid/acme/ledger/https://u%3As3cret%40x.example/y",
+            "error: the --repo value is a URL that holds a user name or a password, which mxv does not take on its command line",
+        ),
     ] {
         let argument = format!("--repo={url}");
         let (exit, document) = setup.json(&["new", "reading-list", &argument]);

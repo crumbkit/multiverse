@@ -425,3 +425,49 @@ fn every_generated_url_is_refused_or_prints_no_planted_password_and_reads_back_t
         assert_eq!(url.to_string(), local);
     }
 }
+
+#[test]
+fn a_percent_encoded_dash_at_the_start_of_a_host_is_refused_and_an_encoded_letter_elsewhere_is_not()
+{
+    for text in [
+        "ssh://%2DoProxyCommand=x/a",
+        "ssh://%2doProxyCommand=x/a",
+        "ssh://git@%2DoProxyCommand=x/a",
+        "ssh://[%2DoProxyCommand=x]/a",
+        "%2DoProxyCommand=x:a/b",
+        "git@%2DoProxyCommand=x:a/b",
+    ] {
+        assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::Option), "{text}");
+        assert_eq!(
+            RepoUrl::from_remote(text).unwrap_err(),
+            RepoUrlError::Option,
+            "{text}"
+        );
+    }
+    parsed("ssh://git@example.invalid/acme/app");
+    parsed("ssh://git@example.invalid/acme/a%2Db");
+}
+
+#[test]
+fn a_percent_encoded_at_sign_in_an_ssh_path_is_refused_and_the_same_path_without_it_is_accepted() {
+    for text in [
+        "ssh://git@example.invalid/acme/ledger/https://u%3As3cret%40x.example/y",
+        "ssh://git@example.invalid/a%40s3cret",
+        "ssh://git@example.invalid/a%40S3cret%2540",
+        "git@example.invalid:acme/a%40s3cret",
+    ] {
+        let refused = RepoUrl::parse(text);
+        assert_eq!(refused, Err(RepoUrlError::UserInfo), "{text}");
+        assert!(!format!("{refused:?}").contains(PLANTED), "{text}");
+        assert_eq!(
+            RepoUrl::from_remote(text).unwrap_err(),
+            RepoUrlError::UserInfo,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        parsed("ssh://git@example.invalid/acme/ledger").to_string(),
+        "ssh://git@example.invalid/acme/ledger"
+    );
+    parsed("ssh://git@example.invalid/acme/a%20b");
+}

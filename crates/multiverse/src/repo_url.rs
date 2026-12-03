@@ -307,13 +307,16 @@ fn remote(
         Some((userinfo, hostport)) => (Some(userinfo), hostport),
         None => (None, authority),
     };
-    // A bracketed host is checked inside its brackets, where git reads it.
-    if hostport.trim_start_matches('[').starts_with('-')
-        || userinfo.is_some_and(|info| info.starts_with('-'))
+    // A bracketed host is checked inside its brackets, where git reads it,
+    // and the host and user are checked as git decodes them, so `%2D` is a
+    // `-`.
+    if decoded(hostport).trim_start_matches('[').starts_with('-')
+        || userinfo.is_some_and(|info| decoded(info).starts_with('-'))
     {
         return Err(RepoUrlError::Option);
     }
-    if path.contains('@') {
+    // git decodes the path of an SSH URL, so `%40` there is an `@`.
+    if path.contains('@') || (ssh && decoded(path).contains('@')) {
         return Err(RepoUrlError::UserInfo);
     }
     // User information is read before the host, port and path, so a URL
@@ -357,6 +360,33 @@ fn ssh_user(info: &str, ssh: bool, credential: Credential) -> Result<Option<Stri
         return Err(RepoUrlError::UserInfo);
     }
     Ok((ssh && !user.is_empty() && !encoded).then(|| user.to_owned()))
+}
+
+/// Returns `text` with each `%` and two hex digits replaced by the byte
+/// they encode, as git decodes the host and path of a URL. A `%` not
+/// followed by two hex digits is kept, and bytes that are not UTF-8 are
+/// replaced, which is enough for the checks of a `-` and an `@` that read
+/// it.
+fn decoded(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let pair = after
+            .get(..2)
+            .filter(|pair| pair.iter().all(u8::is_ascii_hexdigit));
+        let hex = pair
+            .filter(|_| byte == b'%')
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        if let Some(decoded) = hex {
+            out.push(decoded);
+            rest = after.get(2..).unwrap_or_default();
+        } else {
+            out.push(byte);
+            rest = after;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Returns the host and the port of `hostport`, such as `github.com` and
