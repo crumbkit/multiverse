@@ -5,6 +5,75 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Security
+
+- When a process loses a need for a postgres service, `up` now also
+  revokes CONNECT and TEMPORARY that its role holds directly on that
+  database, with every grant passed on from it, and ends every open
+  session of that role, in every database, and each open session of a
+  role in a database that the needs no longer pair it with. Before, a
+  role that had granted itself CONNECT while it was a member of the
+  database's owner kept reaching the database, and an open session kept
+  running, even one that had taken the owner's role with `SET ROLE` and
+  could grant the access back. `up` takes this access away in one
+  transaction before it creates or grants anything, so a statement that
+  fails cannot leave part of it in place. It first ends each session
+  that holds or waits for a lock of a database's or a role's row, and
+  makes the first change of each such row before a new session can lock
+  it. When a session still takes such a row first, `up` reads the
+  sessions afresh, ends them and tries again, up to 20 times, and it also
+  tries again when a session commits a change of a row it waited for.
+  The provisioning session fails a statement after 30 seconds, a lock
+  wait after 5 seconds and temporary files over 64 MB. Ending a session
+  that has already exited no longer logs a warning.
+- `up` also ends every session that is still starting when it lists the
+  sessions to end. Before PostgreSQL 18 such a session is missing from
+  `pg_stat_activity`, so a login of a role that lost a need, which had
+  passed its CONNECT check before the revocation and was slow to start,
+  could finish into the lost database as its owner after `up` succeeded.
+- After each commit `up` signals every session it ends before it waits
+  for any, and waits for them together for at most 5 seconds. Before,
+  it waited up to 5 seconds for each in turn, so sessions that were slow
+  to exit made `up` fail after the revocation, before it had ended the
+  sessions after them. When sessions are still running after the last
+  wait, `up` logs one warning in the log of `mxv-provision` that names
+  how many, and keeps their roles for the next provisioning run to end
+  again.
+- Each provisioning run also revokes every CONNECT and TEMPORARY on a
+  database that a role other than its owner granted, and every grant
+  option. A grant that a process passed on to another role, or to
+  PUBLIC, therefore lasts until the next provisioning run, even while
+  the process keeps its need, and provisioning runs only when the
+  databases or roles change. A cycle of such grants, or a grant whose
+  grantor has since lost its own grant option, is revoked too and no
+  longer stops the run.
+- A database that `up` creates refuses connections until PUBLIC has lost
+  the CONNECT that PostgreSQL gives it by default.
+- No process or task role can connect to the maintenance database
+  `postgres` or to `template1` any more: `up` revokes PUBLIC's CONNECT
+  and TEMPORARY on every database of the cluster. Only `mxv-provision`,
+  as the superuser, connects there.
+- The provisioning session looks up functions, operators and types only
+  in PostgreSQL's own schema, and refuses to write to its table of lost
+  roles when a role other than the superuser owns that table, so an
+  object that a role created in the `public` schema of `postgres` does
+  not run as the superuser.
+- Setting up a database's owner and access runs again when a session
+  commits a change of the database's row meanwhile, so that no longer
+  fails `up`.
+- Known limit: code that a process created while it had a database need,
+  such as a `SECURITY DEFINER` function or a trigger, can grant its role
+  the access back after `up` removes the need. SECURITY.md describes the
+  limit.
+- Known limit: the roles of two or more processes that act together, at
+  least one of them keeping a need, can still take a catalog row in the
+  moment before each of the 20 tries changes it. When they win all 20,
+  `up` fails and the role that lost the need keeps its access until a
+  run succeeds. Such an attack won in a quarter to two thirds of test runs
+  against PostgreSQL 15 and 18. They can also hold their database's row or a role's row to make
+  `up` fail after the revocation has committed. SECURITY.md describes
+  the limit.
+
 ### Changed
 
 - The multiverse library keeps a `[deployed.<folder>]` consumer entry in
