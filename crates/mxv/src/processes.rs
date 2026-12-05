@@ -580,12 +580,10 @@ fn ask_person(
     Ok(())
 }
 
-/// Returns the question that asks a person to let mxv read the secrets
-/// that `ask` names: the repository, then for each secret the unit, the
-/// variable, the store and reference or the source, and the file that
-/// names it, and `Grant them? [y/N] `. It names no value. The repository,
-/// its paths and each file pass through [`printable`], as the permission
-/// question's do, so a folder name cannot rewrite the question.
+/// Returns the question, which names no value, that asks a person to let mxv
+/// read the secrets that `ask` names: the repository, then for each secret the
+/// unit, the variable, the store and reference or the source, and the file
+/// that names it, each escaped with [`printable`], then `Grant them? [y/N] `.
 fn secret_question(ask: &SecretAsk) -> String {
     let paths: Vec<String> = ask
         .paths()
@@ -607,7 +605,7 @@ fn secret_question(ask: &SecretAsk) -> String {
     {
         text.push_str(&format!(
             "  {unit} reads {variable} from {}, as {} says\n",
-            source.granted_words(),
+            printable(&source.granted_words()),
             printable(&shown(file))
         ));
     }

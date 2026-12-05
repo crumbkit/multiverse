@@ -67,6 +67,7 @@ pub(crate) mod provided;
 mod refused;
 pub(crate) mod secrets;
 mod services;
+mod source_program;
 #[cfg(test)]
 mod tests;
 mod urls;
@@ -162,15 +163,14 @@ fn passes(name: &str) -> bool {
     PASSED_THROUGH.contains(&name)
 }
 
-/// The environment that mxv's `main` read, which phase's keepers and the
-/// processes they start receive part of: `PATH` and `HOME`, and the
-/// variables of [`PASSED_THROUGH`]. It also keeps the variables whose names
-/// start with `DOCKER_`, which only phase's `docker exec` receives, and
-/// `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_SESSION_`
-/// variables, which only decide whether `up` reads 1Password through
-/// starmap's agent, and which no process receives. It keeps every other
-/// variable too, which only an `env` secret source that a person granted
-/// reads. A variable whose name or value is not UTF-8 is left out.
+/// The environment that mxv's `main` read. Phase's keepers and the processes
+/// they start receive `PATH`, `HOME` and the variables of [`PASSED_THROUGH`],
+/// and phase's `docker exec` also receives those whose names start with
+/// `DOCKER_`. `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_SESSION_`
+/// variables decide whether `up` reads 1Password through starmap's agent.
+/// A granted `env` source reads any other variable, and the `gh` or `aws` a
+/// source runs receives them all but those its source withholds. A variable
+/// whose name or value is not UTF-8 is left out.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallerEnvironment {
     /// The variables, by name.
@@ -246,21 +246,6 @@ impl CallerEnvironment {
     /// Returns the variables that a host process receives, by name.
     pub(crate) fn passed(&self) -> impl Iterator<Item = (&String, &Redacted)> {
         self.vars.iter().filter(|(name, _)| passes(name))
-    }
-
-    /// Returns the environment of a program that mxv found on the caller's
-    /// `PATH` to read or check a secret source, such as `gh` or `aws`:
-    /// every variable of the caller but those of `withheld`, with `PATH`
-    /// holding only its absolute directories, as
-    /// [`crate::host_binary::absolute_path`] returns them.
-    pub(crate) fn for_source_program(&self, withheld: &[&str]) -> Vec<(String, OsString)> {
-        let path = crate::host_binary::absolute_path(&self.path_dirs());
-        self.vars
-            .iter()
-            .filter(|(name, _)| name.as_str() != "PATH" && !withheld.contains(&name.as_str()))
-            .map(|(name, value)| (name.clone(), OsString::from(value.reveal())))
-            .chain(std::iter::once(("PATH".to_owned(), path)))
-            .collect()
     }
 }
 
