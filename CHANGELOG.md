@@ -91,18 +91,22 @@ workspace may need to act on.
 
 ### Changed
 
-- In a workspace with several checkouts, a postgres service that a
-  checkout's own `mxv.toml` declares is named `<prefix>-<service>`, like
-  the checkout's units, so the service `db` of the checkout `api` has the
-  database `api-db` and `{url}` and `PGDATABASE` name it. Two apps that
-  each declare `[service.db]` no longer share one database. A postgres
-  service of the workspace manifest keeps its name. A prefixed name over
-  56 bytes fails with `mxv::manifest::invalid`. The first `up` after the
-  change, or after `mxv add` gives a one-checkout workspace its second
-  checkout, renames a database that one checkout alone used to its new
-  name and keeps its rows. A database that two checkouts shared keeps its
-  data, each checkout starts with a new empty database, and `up` warns
-  that the old one is unused until `mxv remove` deletes it.
+- Breaking: in a workspace with several checkouts, a postgres service
+  that a checkout's own `mxv.toml` declares is named `<prefix>-<service>`,
+  like the checkout's units, so the service `db` of the checkout `api`
+  has the database `api-db`, and `{url}`, `PGDATABASE` and the `services`
+  keys of `mxv show --json` name it. An app that names its database
+  should read `{database}` or `PGDATABASE`. Two apps that each declare
+  `[service.db]` no longer share one database. A postgres service of the
+  workspace manifest keeps its name. A prefixed name over 56 bytes fails
+  with `mxv::manifest::invalid`. The first `up` after the change, or
+  after `mxv add` gives a one-checkout workspace its second checkout,
+  renames a database whose service one checkout alone declares to its
+  new name, and keeps its rows and default privileges. A database whose
+  service several checkouts declare, including one that a checkout added
+  later also declares, keeps its data, each checkout starts with a new
+  empty database, and `up` warns that the old one is unused until
+  `mxv remove` deletes it.
 
 - Breaking: mxv prints a `[secrets.*]` table's `sign_in` again, but only
   after a person approves it together with the table's check. The

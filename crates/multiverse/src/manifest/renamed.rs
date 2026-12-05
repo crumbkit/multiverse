@@ -13,7 +13,13 @@
 //! workspace with one checkout, the database had the bare service name.
 //! [`FormerDatabases`] names each such database, so `mxv-provision`
 //! renames it once and the data stays with its app, as
-//! `crate::provision` describes.
+//! `crate::provision` describes. It decides from the manifests as they
+//! are now, and records nothing about which checkout used a database.
+//! So a database whose service a checkout added later also declares is
+//! renamed for none of them, even when only the first checkout used it,
+//! and a database that the workspace manifest stops declaring goes to the
+//! one checkout that declares a postgres service of the same name, even
+//! when several apps used it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,14 +35,15 @@ pub struct FormerDatabases {
     /// with its bare name: one checkout alone declared the service, and
     /// no service of the merged manifest has the bare name.
     pub renamed: BTreeMap<String, String>,
-    /// Each bare name that several checkouts declared, so their apps
-    /// shared its database, which no process uses any more. mxv cannot
-    /// tell whose data it holds, so it renames it for none of them.
+    /// Each bare name whose postgres service several checkouts declare.
+    /// Its database may hold the data of any of them, and no process uses
+    /// it any more. mxv cannot tell whose data it holds, so it renames it
+    /// for none of them.
     pub shared: BTreeMap<String, SharedDatabase>,
 }
 
-/// A database that several checkouts' postgres services shared under one
-/// bare name.
+/// A database whose bare name several checkouts' postgres services
+/// declare.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SharedDatabase {

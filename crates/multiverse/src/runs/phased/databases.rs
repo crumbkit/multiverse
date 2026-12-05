@@ -13,8 +13,8 @@ use crate::service::ServiceKind;
 impl Runs {
     /// Returns a warning for each database of `manifest`'s former
     /// databases that the cluster of `workspace` still holds and no
-    /// process uses: a database that several checkouts shared under one
-    /// name, and a former database that stayed beside its new one. It asks
+    /// process uses: a database whose service several checkouts declare,
+    /// and a former database that stayed beside its new one. It asks
     /// the running cluster, so it returns none for a workspace without a
     /// former database, without a cluster, or whose cluster does not
     /// answer.

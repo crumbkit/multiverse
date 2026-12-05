@@ -171,11 +171,15 @@ their data moves with them: the next `mxv up` renames the database
 the new owner role every object that the old one owned inside it, and
 never drops a database. It renames a database only when exactly one file
 declared its service and no service of the merged manifest has the bare
-name. A database that two checkouts shared before mxv gave each checkout
-its own keeps its name and data, because mxv cannot tell whose data it
-holds: each checkout starts with a new empty database, and each `up`
-warns that the old one is unused until `mxv remove` deletes it with the
-workspace. LIFECYCLE.md lists the crash points of the rename.
+name, judged from the manifests as they are now; mxv records nothing
+about which checkout used a database. A database whose service several
+checkouts declare keeps its name and data, because mxv cannot tell whose
+data it holds: each checkout starts with a new empty database, and each
+`up` warns that the old one is unused until `mxv remove` deletes it with
+the workspace. This also happens when the checkout that `mxv add` adds
+declares the first checkout's postgres service, so the first checkout's
+rows stay in the old database. LIFECYCLE.md lists the crash points of
+the rename.
 
 `mxv add` keeps the number of each host port whose name the merged
 manifest declares. A port of the first checkout's `mxv.toml`, such as

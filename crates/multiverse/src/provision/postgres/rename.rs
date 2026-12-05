@@ -11,14 +11,18 @@
 //! `<new>` does not. The step that sets up each database then makes the
 //! new group role its owner, and a last step gives the new group every
 //! object inside it that the former group role `mxv-db-<former>` owns,
-//! so the app's processes keep their tables. A rename that fails, such as
+//! so the app's processes keep their tables. That step also gives the
+//! new group the default privileges of the former, and drops what the
+//! former group still has in the database. A rename that fails, such as
 //! for a superuser's session that is still on `<former>`, fails the run
-//! and changes nothing, and the next run tries again. No step drops a
-//! database or a role.
+//! and changes nothing. Each later run tries again, and fails the same
+//! way until a person closes that session. No step drops a database or a
+//! role.
 //!
 //! A former database that a run leaves, because `<new>` already existed,
-//! and a database that several checkouts shared under one name, keep
-//! their data. `mxv up` names each one that exists in a warning.
+//! and a database whose service several checkouts declare, which mxv
+//! cannot give to one of them, keep their data. `mxv up` names each one
+//! that exists in a warning.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -76,8 +80,27 @@ pub(super) fn reassign(renamed: &BTreeMap<String, String>, sql: &mut String) {
             identifier(&group(former)),
             identifier(&group(new))
         );
+        default_privileges(&group(former), &group(new), sql);
+        let _ = writeln!(sql, "DROP OWNED BY {};", identifier(&group(former)));
         sql.push_str("\\endif\n");
     }
+}
+
+/// Appends the statements that give `new` each default privilege that
+/// `former` set in the current database, which `REASSIGN OWNED` leaves
+/// with `former`, so the objects that `new` creates get the grants that
+/// `former`'s got. A global entry replaces PostgreSQL's built-in defaults,
+/// so its copy first revokes everything from PUBLIC and from `new`; an
+/// entry for one schema only adds grants. A grant to `former` itself goes
+/// to `new`. The `DROP OWNED` that follows removes `former`'s entries, so
+/// a later run copies nothing.
+fn default_privileges(former: &str, new: &str, sql: &mut String) {
+    let kind = "CASE d.defaclobjtype WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS' WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS' WHEN 'L' THEN 'LARGE OBJECTS' END";
+    let (former, new) = (literal(former), literal(new));
+    let _ = writeln!(
+        sql,
+        "SELECT statement FROM (SELECT d.oid, 0 AS step, format('ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE ALL ON %s FROM PUBLIC, %I', {new}, {kind}, {new}) AS statement FROM pg_default_acl d WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = {former}) AND d.defaclnamespace = 0 AND {kind} IS NOT NULL UNION ALL SELECT d.oid, 1, format('ALTER DEFAULT PRIVILEGES FOR ROLE %I%s GRANT %s ON %s TO %s%s', {new}, CASE WHEN d.defaclnamespace = 0 THEN '' ELSE ' IN SCHEMA ' || d.defaclnamespace::regnamespace::text END, a.privilege_type, {kind}, CASE WHEN a.grantee = 0 THEN 'PUBLIC' WHEN a.grantee = d.defaclrole THEN quote_ident({new}) ELSE a.grantee::regrole::text END, CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END) FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = {former}) AND {kind} IS NOT NULL) moved ORDER BY oid, step \\gexec"
+    );
 }
 
 /// Returns which of `names` are databases of the cluster on `port`, which
@@ -135,7 +158,7 @@ pub(crate) fn existing_databases(
 
 /// Returns the warnings of `mxv up` for the former databases of `former`
 /// that `existing` holds, in the workspace `workspace`: each database
-/// that several checkouts shared, and each former database that stayed
+/// whose service several checkouts declare, and each former database that stayed
 /// beside its new one.
 pub(crate) fn warnings(
     former: &FormerDatabases,
@@ -154,7 +177,7 @@ pub(crate) fn warnings(
             .map(|database| format!("`{database}`"))
             .collect();
         found.push(format!(
-            "the checkouts {} {} declared the postgres service `{name}` and shared its database. Each now has its own database, {}, which start empty. The database `{name}` keeps its data and no process uses it; {removed}",
+            "the checkouts {} {} declare the postgres service `{name}`, so mxv cannot tell which of them the database `{name}` belongs to. Each now has its own database, {}, which start empty. The database `{name}` keeps its data and no process uses it; {removed}",
             joined(&shared.checkouts),
             if shared.checkouts.len() == 2 { "both" } else { "all" },
             joined(&databases)

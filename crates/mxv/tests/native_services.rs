@@ -2296,6 +2296,12 @@ fn plant_database(postgres: &Path, port: &str, database: &str) {
 /// Reads `notes` as `api-web` in `api-db` with the password that `api-web`
 /// saved, and returns what it printed.
 fn api_rows(setup: &Setup, postgres: &Path, name: &str) -> Result<String, String> {
+    as_api_web(setup, postgres, name, "SELECT id FROM notes")
+}
+
+/// Runs `sql` as `api-web` in `api-db` with the password that `api-web`
+/// saved, and returns what it printed.
+fn as_api_web(setup: &Setup, postgres: &Path, name: &str, sql: &str) -> Result<String, String> {
     let saved: Vec<(String, String)> =
         fs::read_to_string(checkout_of(setup, name, "api").join("env.txt"))
             .unwrap()
@@ -2309,7 +2315,7 @@ fn api_rows(setup: &Setup, postgres: &Path, name: &str) -> Result<String, String
         "api-web",
         "api-db",
         value(&saved, "PGPASSWORD"),
-        "SELECT id FROM notes",
+        sql,
     )
 }
 
@@ -2478,7 +2484,7 @@ fn a_former_database_beside_an_existing_new_one_is_not_renamed_and_is_named_in_a
 }
 
 #[test]
-fn a_database_two_checkouts_shared_is_kept_and_named_in_a_warning() {
+fn a_database_whose_service_two_checkouts_declare_is_kept_and_named_in_a_warning() {
     let Some(postgres) = postgres_directory("a_database_two_checkouts_shared") else {
         return;
     };
@@ -2497,7 +2503,7 @@ fn a_database_two_checkouts_shared_is_kept_and_named_in_a_warning() {
     assert_eq!(exit, 0, "{document}");
     assert!(
         stderr.contains(&format!(
-            "warning: the checkouts api and web both declared the postgres service `db` and shared its database. Each now has its own database, `api-db` and `web-db`, which start empty. The database `db` keeps its data and no process uses it; `mxv remove {name}` deletes it with the workspace."
+            "warning: the checkouts api and web both declare the postgres service `db`, so mxv cannot tell which of them the database `db` belongs to. Each now has its own database, `api-db` and `web-db`, which start empty. The database `db` keeps its data and no process uses it; `mxv remove {name}` deletes it with the workspace."
         )),
         "{stderr}"
     );
@@ -2505,4 +2511,118 @@ fn a_database_two_checkouts_shared_is_kept_and_named_in_a_warning() {
         as_holder(&postgres, &port, "db", "SELECT id FROM notes"),
         "7"
     );
+}
+
+#[test]
+fn add_of_a_checkout_that_also_declares_db_leaves_the_first_checkouts_rows_in_db_and_names_it() {
+    let Some(postgres) = postgres_directory("add_of_a_checkout_that_also_declares_db") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-add-db";
+    setup.workspace(name, &manifest());
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let saved = setup.saved(name);
+    let (port, password) = (value(&saved, "PGPORT"), value(&saved, "PGPASSWORD"));
+    run_as(
+        &postgres,
+        port,
+        "web",
+        "db",
+        password,
+        "INSERT INTO notes VALUES (7)",
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["add", "-w", name, "--repo", "app", "--as", "other"]);
+    assert_eq!(exit, 0, "{document}");
+    fs::write(
+        checkout_of(&setup, name, "other").join("mxv.toml"),
+        manifest(),
+    )
+    .unwrap();
+    let (exit, document, stderr) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        stderr.contains(&format!(
+            "warning: the checkouts app and other both declare the postgres service `db`, so mxv cannot tell which of them the database `db` belongs to. Each now has its own database, `app-db` and `other-db`, which start empty. The database `db` keeps its data and no process uses it; `mxv remove {name}` deletes it with the workspace."
+        )),
+        "{stderr}"
+    );
+    add_holder(&setup, &postgres, name);
+    let port = postgres_port(&setup, name);
+    assert_eq!(
+        as_holder(&postgres, &port, "db", "SELECT id FROM notes"),
+        "7"
+    );
+    assert_eq!(
+        as_holder(&postgres, &port, "app-db", "SELECT count(*) FROM notes"),
+        "0"
+    );
+}
+
+#[test]
+fn a_renamed_database_gives_the_former_groups_default_privileges_to_the_new_group() {
+    let Some(postgres) = postgres_directory("a_renamed_database_gives_the_former_groups_default")
+    else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-defaults";
+    let port = running_without_db(&setup, &postgres, name);
+    plant_database(&postgres, &port, "db");
+    as_holder(&postgres, &port, "postgres", "CREATE ROLE reader NOLOGIN");
+    as_holder(
+        &postgres,
+        &port,
+        "db",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE \"mxv-db-db\" GRANT SELECT ON TABLES TO reader; \
+         ALTER DEFAULT PRIVILEGES FOR ROLE \"mxv-db-db\" IN SCHEMA public GRANT USAGE ON SEQUENCES TO reader; \
+         ALTER DEFAULT PRIVILEGES FOR ROLE \"mxv-db-db\" REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
+    );
+    fs::write(
+        checkout_of(&setup, name, "api").join("mxv.toml"),
+        manifest(),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    as_api_web(
+        &setup,
+        &postgres,
+        name,
+        "CREATE TABLE fresh (id int); CREATE SEQUENCE fresh_ids; \
+         CREATE FUNCTION fresh_one() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    )
+    .unwrap();
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "api-db",
+            "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'fresh'"
+        ),
+        "mxv-db-api-db"
+    );
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "api-db",
+            "SELECT has_table_privilege('reader', 'fresh', 'SELECT'), has_sequence_privilege('reader', 'fresh_ids', 'USAGE'), has_function_privilege('public', 'fresh_one()', 'EXECUTE')"
+        ),
+        "t|t|f"
+    );
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "api-db",
+            "SELECT count(*) FROM pg_default_acl WHERE defaclrole = (SELECT oid FROM pg_roles WHERE rolname = 'mxv-db-db')"
+        ),
+        "0"
+    );
+    assert_eq!(api_rows(&setup, &postgres, name).as_deref(), Ok("7"));
 }

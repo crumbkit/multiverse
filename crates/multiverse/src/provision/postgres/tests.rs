@@ -539,12 +539,50 @@ fn the_sql_gives_the_former_groups_objects_to_the_new_group_inside_the_renamed_d
 }
 
 #[test]
+fn the_sql_gives_the_former_groups_default_privileges_to_the_new_group_and_then_drops_the_former_groups_own()
+ {
+    let sql = moved_spec().sql(&ServiceSecret::from_bytes([5; 32]));
+    let lines: Vec<&str> = sql.lines().collect();
+    let reassign = lines
+        .iter()
+        .position(|line| *line == "REASSIGN OWNED BY \"mxv-db-db\" TO \"mxv-db-api-db\";")
+        .unwrap_or_else(|| panic!("no reassign in\n{sql}"));
+    let copy = lines
+        .iter()
+        .position(|line| line.contains("FROM pg_default_acl"))
+        .unwrap_or_else(|| panic!("no copy of the default privileges in\n{sql}"));
+    let dropped = lines
+        .iter()
+        .position(|line| *line == "DROP OWNED BY \"mxv-db-db\";")
+        .unwrap_or_else(|| panic!("no drop of the former group's privileges in\n{sql}"));
+    let end = lines[reassign..]
+        .iter()
+        .position(|line| *line == "\\endif")
+        .unwrap()
+        + reassign;
+    assert!(reassign < copy && copy < dropped && dropped < end, "{sql}");
+    let copy = lines[copy];
+    // A global entry replaces the built-in defaults, so it is revoked
+    // before its grants; an entry for a schema only adds grants.
+    assert!(
+        copy.contains("FOR ROLE %I REVOKE ALL ON %s FROM PUBLIC, %I', 'mxv-db-api-db', "),
+        "{copy}"
+    );
+    assert!(copy.contains("GRANT %s ON %s TO %s%s"), "{copy}");
+    assert!(copy.contains("' IN SCHEMA ' || "), "{copy}");
+    assert!(copy.contains("WHERE rolname = 'mxv-db-db'"), "{copy}");
+    assert!(copy.ends_with("ORDER BY oid, step \\gexec"), "{copy}");
+}
+
+#[test]
 fn a_spec_without_a_former_name_renames_nothing() {
     let spec = spec(Path::new("/bin/psql"));
     assert!(spec.renamed.is_empty());
     let sql = spec.sql(&ServiceSecret::from_bytes([5; 32]));
     assert!(!sql.contains("RENAME TO"), "{sql}");
     assert!(!sql.contains("REASSIGN"), "{sql}");
+    assert!(!sql.contains("pg_default_acl"), "{sql}");
+    assert!(!sql.contains("DROP OWNED"), "{sql}");
 }
 
 #[test]
@@ -562,8 +600,8 @@ fn a_former_name_that_a_service_still_uses_is_not_renamed() {
     assert!(spec.renamed.is_empty());
 }
 
-/// Returns the former databases of the workspace `shop`: `db`, which the
-/// checkouts `api` and `web` shared, and `store`, which the checkout
+/// Returns the former databases of the workspace `shop`: `db`, whose
+/// service the checkouts `api` and `web` both declare, and `store`, which the checkout
 /// `admin` alone had before it was named `admin-store`.
 fn former() -> crate::manifest::FormerDatabases {
     let mut former = crate::manifest::FormerDatabases::default();
@@ -581,7 +619,7 @@ fn former() -> crate::manifest::FormerDatabases {
 }
 
 #[test]
-fn a_database_two_checkouts_shared_is_named_in_a_warning_only_while_it_exists() {
+fn a_database_whose_service_two_checkouts_declare_is_named_in_a_warning_only_while_it_exists() {
     let shop = "shop".parse().unwrap();
     assert_eq!(
         super::rename::warnings(&former(), &BTreeSet::new(), &shop),
@@ -590,7 +628,7 @@ fn a_database_two_checkouts_shared_is_named_in_a_warning_only_while_it_exists() 
     assert_eq!(
         super::rename::warnings(&former(), &set(&["db"]), &shop),
         [
-            "the checkouts api and web both declared the postgres service `db` and shared its database. Each now has its own database, `api-db` and `web-db`, which start empty. The database `db` keeps its data and no process uses it; `mxv remove shop` deletes it with the workspace"
+            "the checkouts api and web both declare the postgres service `db`, so mxv cannot tell which of them the database `db` belongs to. Each now has its own database, `api-db` and `web-db`, which start empty. The database `db` keeps its data and no process uses it; `mxv remove shop` deletes it with the workspace"
         ]
     );
 }

@@ -1681,15 +1681,29 @@ database has the bare service name. Before it creates any database, the
 next `up` renames `<service>` to `<prefix>-<service>` when the former
 exists and the new one does not, sets its owner to the new owner role,
 and gives that role every object that the old owner role owned inside
-it, so the app keeps its rows. It renames only a database whose service
-exactly one file declared. A session that the provisioning does not end,
-such as a superuser's, that is still on the old database fails `up`,
-which names the log of `mxv-provision`; the next `up` renames it. A
-database that two checkouts shared keeps its name and data, each
-checkout gets a new empty database, and each `up` warns on standard
-error that no process uses the old one and that `mxv remove` deletes it;
-`up` warns the same way of an old database left beside a new one of the
-new name.
+it, so the app keeps its rows, and the default privileges that the old
+owner role set there. It renames only a database whose service exactly
+one file declares. A session that the provisioning does not end, such as
+a superuser's, that is still on the old database fails `up`, which names
+the log of `mxv-provision`; every `up` fails the same way until a person
+closes that session, and the next `up` renames it.
+
+mxv decides which database to rename from the manifests as they are
+now, and records nothing about which checkout used a database. When
+several checkouts declare the same postgres service, mxv renames its
+bare database for none of them, because it cannot tell whose data it
+holds. That covers checkouts that shared the database before, and a
+checkout added with `mxv add` that also declares the first checkout's
+service, even though only the first checkout used it. The bare database
+keeps its name and data, each checkout gets a new empty database, and
+each `up` warns on standard error that no process uses the old one and
+that `mxv remove` deletes it; `up` warns the same way of an old database
+left beside a new one of the new name. When the workspace manifest stops
+declaring a postgres service that two apps shared, and exactly one
+checkout declares a postgres service of the same name, the next `up`
+renames the shared database to that checkout's prefixed name, so the
+data of both apps moves to that one app and no warning names it. Keep
+the service in the workspace manifest while the apps should share it.
 
 `up` looks for `postgres` on the PATH and in the directory that the
 workspace's host processes receive, and runs `postgres --version` with
