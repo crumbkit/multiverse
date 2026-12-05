@@ -54,6 +54,19 @@ that each mount `data` would share one volume and its data. Containers of
 one checkout that mount one volume still share it. Variable names, such
 as `PORT`, keep their names, because a variable belongs to its process.
 
+A postgres service of a checkout's manifest takes the prefix too, so the
+service `db` of the checkout `api` is `api-db`, with the database `api-db`
+and the owner role `mxv-db-api-db`, and each `needs` entry of that file's
+processes and tasks that names it becomes `api-db`. Two apps that each
+declare `[service.db]` therefore get a database each, and never share
+their tables, migrations or seed data. Every other kind of service keeps
+its name, because two checkouts that use the same table expect the same
+name. A postgres service of the workspace manifest keeps its name, which
+is how two apps share one database on purpose. A prefixed postgres name
+longer than 56 bytes, which with `mxv-db-` would pass PostgreSQL's limit
+of 63, fails with `mxv::manifest::invalid`, and the hint says to give the
+checkout a shorter folder with `--as`.
+
 A checkout's manifest can refer only to its own names. The workspace
 manifest's names carry no prefix, and its units can refer to any merged
 name, such as `depends_on = ["api-server"]` or
@@ -151,6 +164,18 @@ Its hint gives, for each volume, the `docker volume create` with phase's
 labels, the `docker run` that copies the data, and the
 `docker volume rm` of the old volume, and says that deleting the old
 volumes alone drops their data. Once no old volume exists, `mxv add` goes ahead.
+
+The first checkout's postgres services gain their prefix as well, and
+their data moves with them: the next `mxv up` renames the database
+`<service>` to `<prefix>-<service>` before it creates any database, gives
+the new owner role every object that the old one owned inside it, and
+never drops a database. It renames a database only when exactly one file
+declared its service and no service of the merged manifest has the bare
+name. A database that two checkouts shared before mxv gave each checkout
+its own keeps its name and data, because mxv cannot tell whose data it
+holds: each checkout starts with a new empty database, and each `up`
+warns that the old one is unused until `mxv remove` deletes it with the
+workspace. LIFECYCLE.md lists the crash points of the rename.
 
 `mxv add` keeps the number of each host port whose name the merged
 manifest declares. A port of the first checkout's `mxv.toml`, such as

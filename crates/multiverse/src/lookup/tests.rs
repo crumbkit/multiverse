@@ -787,3 +787,146 @@ fn a_workspace_of_one_checkout_holds_the_workspace_manifests_needs_under_the_wor
         [("dispatcher-http".to_owned(), "http".to_owned())]
     );
 }
+
+/// A manifest whose process `web` and task `migrate` need the postgres
+/// service `db`, whose `env` binds `DB_NAME` to its database's name.
+const POSTGRES: &str = "[service.db]\nkind = \"postgres\"\nenv = { DB_NAME = \"{database}\" }\n\n[processes.web]\nargv = [\"web\"]\nneeds = [\"db\"]\n\n[tasks.migrate]\nargv = [\"migrate\"]\nneeds = [\"db\"]\n";
+
+#[test]
+fn two_checkouts_that_each_declare_a_postgres_service_db_get_two_databases() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = several(dir.path(), &["api", "web"]);
+    write(workspace.path.join("api/mxv.toml"), POSTGRES);
+    write(workspace.path.join("web/mxv.toml"), POSTGRES);
+    let manifest = workspace.manifest().unwrap().unwrap();
+    assert_eq!(
+        manifest.services.keys().collect::<Vec<_>>(),
+        ["api-db", "web-db"]
+    );
+    assert_eq!(manifest.processes["api-web"].needs, ["api-db"]);
+    assert_eq!(manifest.processes["web-web"].needs, ["web-db"]);
+    // `db` was the database of both, so neither takes its data.
+    assert!(manifest.former_databases.renamed.is_empty());
+    let shared = &manifest.former_databases.shared["db"];
+    assert_eq!(shared.checkouts, ["api", "web"]);
+    assert_eq!(shared.databases, ["api-db", "web-db"]);
+    let homes = workspace.task_homes().unwrap();
+    let needs: Vec<&[String]> = homes
+        .iter()
+        .map(|home| home.tasks.values().next().unwrap().needs.as_slice())
+        .collect();
+    assert_eq!(needs, [["api-db"], ["web-db"]]);
+}
+
+#[test]
+fn a_postgres_service_of_the_workspace_manifest_keeps_its_name_and_both_checkouts_share_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = several(dir.path(), &["api", "web"]);
+    write(workspace.path.join("api/mxv.toml"), "ports = [\"http\"]\n");
+    write(
+        workspace.path.join("mxv.toml"),
+        "[service.db]\nkind = \"postgres\"\n\n[processes.api]\nargv = [\"api\"]\ncwd = \"api\"\nneeds = [\"db\"]\n\n[processes.site]\nargv = [\"site\"]\ncwd = \"web\"\nneeds = [\"db\"]\n",
+    );
+    let manifest = workspace.manifest().unwrap().unwrap();
+    assert_eq!(manifest.services.keys().collect::<Vec<_>>(), ["db"]);
+    assert_eq!(manifest.processes["api"].needs, ["db"]);
+    assert_eq!(manifest.processes["site"].needs, ["db"]);
+    assert_eq!(
+        manifest.former_databases,
+        crate::manifest::FormerDatabases::default()
+    );
+}
+
+#[test]
+fn a_checkout_that_alone_declared_a_postgres_service_names_its_former_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = several(dir.path(), &["api", "web"]);
+    write(workspace.path.join("api/mxv.toml"), POSTGRES);
+    write(workspace.path.join("web/mxv.toml"), "ports = [\"http\"]\n");
+    let manifest = workspace.manifest().unwrap().unwrap();
+    assert_eq!(
+        manifest.former_databases.renamed,
+        BTreeMap::from([("api-db".to_owned(), "db".to_owned())])
+    );
+    assert!(manifest.former_databases.shared.is_empty());
+}
+
+#[test]
+fn a_bare_name_that_the_workspace_manifest_also_declares_is_no_former_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = several(dir.path(), &["api", "web"]);
+    write(workspace.path.join("api/mxv.toml"), POSTGRES);
+    write(
+        workspace.path.join("mxv.toml"),
+        "[service.db]\nkind = \"postgres\"\n",
+    );
+    let manifest = workspace.manifest().unwrap().unwrap();
+    assert_eq!(
+        manifest.services.keys().collect::<Vec<_>>(),
+        ["api-db", "db"]
+    );
+    assert_eq!(
+        manifest.former_databases,
+        crate::manifest::FormerDatabases::default()
+    );
+}
+
+/// Returns the manifest error of a workspace whose checkouts are a folder
+/// of `bytes` bytes, whose manifest declares the postgres service `db`,
+/// and `web`.
+fn prefixed_postgres(dir: &Path, bytes: usize) -> Result<(), crate::manifest::ManifestError> {
+    let long = "a".repeat(bytes);
+    let workspace = several(dir, &[long.as_str(), "web"]);
+    write(
+        workspace.path.join(&long).join("mxv.toml"),
+        "[service.db]\nkind = \"postgres\"\n",
+    );
+    workspace.manifest().map(drop)
+}
+
+#[test]
+fn a_prefixed_postgres_service_over_56_bytes_is_refused_and_names_as() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder of 54 bytes, a dash and `db` make 57 bytes.
+    let error = prefixed_postgres(dir.path(), 54).unwrap_err();
+    let long = "a".repeat(54);
+    assert_eq!(
+        error.problem,
+        ManifestProblem::PostgresNameTooLong {
+            checkout: long.clone(),
+            service: format!("{long}-db"),
+        }
+    );
+    assert_eq!(
+        error.path,
+        dir.path().join("triage").join(&long).join("mxv.toml")
+    );
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "mxv.toml of the checkout {long}: the postgres service `{long}-db` has a merged name of 57 bytes, more than the 56 that its group role leaves within PostgreSQL's limit of 63"
+        )
+    );
+}
+
+#[test]
+fn a_prefixed_postgres_service_of_56_bytes_parses() {
+    let dir = tempfile::tempdir().unwrap();
+    prefixed_postgres(dir.path(), 53).unwrap();
+}
+
+#[test]
+fn a_one_checkout_workspace_keeps_its_bare_database_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace(dir.path());
+    write(workspace.path.join("app/mxv.toml"), POSTGRES);
+    let manifest = workspace.manifest().unwrap().unwrap();
+    assert_eq!(manifest.services.keys().collect::<Vec<_>>(), ["db"]);
+    assert_eq!(manifest.processes["web"].needs, ["db"]);
+    assert_eq!(
+        manifest.former_databases,
+        crate::manifest::FormerDatabases::default()
+    );
+    let homes = workspace.task_homes().unwrap();
+    assert_eq!(homes[0].tasks.values().next().unwrap().needs, ["db"]);
+}
