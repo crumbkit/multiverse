@@ -223,6 +223,11 @@ impl Store {
         let temp = write_temp(&target, &bytes)?;
         // A hard link fails when the target exists, so it creates the
         // record in one step without replacing another run's record.
+        // write_atomically replaces a record that exists, so it cannot.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "crates/multiverse/src/store.rs creates a record only when none exists, which a hard link does in one step (KIT-DUR-1)"
+        )]
         let linked = fs::hard_link(&temp, &target);
         let _ = fs::remove_file(&temp);
         match linked {

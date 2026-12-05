@@ -49,6 +49,14 @@ workspace may need to act on.
   check, `gh auth status` or `aws sts get-caller-identity`, without an
   approval, and a source that cannot be read fails only its unit with
   `mxv::secret::unavailable` and a hint that names the sign-in.
+- multiverse publishes a compliance report. `standards.toml` adopts the
+  Rust standards and, in `crumbkit-standards.toml`, the rules of
+  crumbkit's standard for the crumbkit crates multiverse uses. CI's `lane`
+  job judges KIT-2, KIT-4, KIT-5, KIT-6, KIT-7, KIT-DUR-1, KIT-DUR-2 and
+  KIT-PROC-1 and its `multiverse` job judges KIT-SKILL-1, through
+  `scripts/compliance-results.sh`, and a review in `standards.toml` judges
+  KIT-1 and KIT-3. Both jobs now also run on the daily schedule, and the
+  `multiverse` job checks the embedded skill's command lines.
 
 ### Security
 
@@ -162,6 +170,7 @@ workspace may need to act on.
 
 ### Changed
 
+- multiverse takes crumbkit 0.6.5.
 - Breaking: in a workspace with several checkouts, a postgres service
   that a checkout's own `mxv.toml` declares is named `<prefix>-<service>`,
   like the checkout's units, so the service `db` of the checkout `api`

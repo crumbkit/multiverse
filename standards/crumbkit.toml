@@ -1,0 +1,31 @@
+# Written by crumbkit/trew's scripts/write-index from crumbkit/crumbkit at
+# `commit`, with crumbkit/standards at `groups_commit`. Each rule id
+# of the standard's profiles names its concern group, [groups] gives
+# each group's title, and each [[pin]] is read from the standard's
+# profiles/pins.toml. Do not edit; run the script.
+schema = "trew/index/v2"
+standard = "crumbkit"
+source = "crumbkit/crumbkit"
+commit = "345875840f1149c9655afd554b6c69e1a499e551"
+groups_commit = "d43f3261290cea722e7283d0df301bbe4111ee4c"
+
+[groups]
+"concurrency" = "Concurrency and deadlines"
+"dependencies" = "Dependencies and pins"
+"effects" = "Effects and configuration"
+"errors" = "Errors and failures"
+"interface" = "Interfaces and compatibility"
+"testing" = "Tests"
+
+[rules]
+"KIT-DUR-1" = "effects"
+"KIT-DUR-2" = "concurrency"
+"KIT-PROC-1" = "effects"
+"KIT-SKILL-1" = "testing"
+"KIT-1" = "interface"
+"KIT-2" = "interface"
+"KIT-3" = "errors"
+"KIT-4" = "interface"
+"KIT-5" = "interface"
+"KIT-6" = "testing"
+"KIT-7" = "dependencies"
