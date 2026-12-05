@@ -168,8 +168,9 @@ fn passes(name: &str) -> bool {
 /// start with `DOCKER_`, which only phase's `docker exec` receives, and
 /// `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_SESSION_`
 /// variables, which only decide whether `up` reads 1Password through
-/// starmap's agent, and which no process receives. A variable whose name
-/// or value is not UTF-8 is left out.
+/// starmap's agent, and which no process receives. It keeps every other
+/// variable too, which only an `env` secret source that a person granted
+/// reads. A variable whose name or value is not UTF-8 is left out.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallerEnvironment {
     /// The variables, by name.
@@ -186,21 +187,20 @@ impl std::fmt::Debug for CallerEnvironment {
 }
 
 impl CallerEnvironment {
-    /// Returns the environment of `vars`, such as `std::env::vars_os()`,
-    /// keeping only the variables that phase or a host process receives.
+    /// Returns the environment of `vars`, such as `std::env::vars_os()`.
+    /// Each reader below picks the variables it gives out by name.
     pub fn from_vars(vars: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
         let vars = vars
             .into_iter()
             .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-            .filter(|(name, _)| {
-                passes(name)
-                    || chooses_docker(name)
-                    || secrets::reads_one_password(name)
-                    || PHASE_SETS.contains(&name.as_str())
-            })
             .map(|(name, value)| (name, Redacted::new(value)))
             .collect();
         Self { vars }
+    }
+
+    /// Returns the variable `name`, which only a granted `env` source reads.
+    pub(crate) fn variable(&self, name: &str) -> Option<&str> {
+        self.vars.get(name).map(Redacted::reveal)
     }
 
     /// Returns the directories of the caller's `PATH`, in order.

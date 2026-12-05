@@ -3,10 +3,12 @@
     reason = "the tests read the real clock and write and read the approvals file"
 )]
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::manifest::{Manifest, Secret};
+use crate::manifest::{HostSource, Manifest, Secret};
+use crate::phase_plan::CallerEnvironment;
 use crate::preflight::{Approvals, Outcome, Preflight, sign_in_problem};
 
 fn secrets(text: &str) -> Vec<(String, Secret, PathBuf)> {
@@ -702,4 +704,138 @@ fn a_yes_waits_for_the_approvals_lock_and_writes_nothing_while_another_holds_it(
     drop(held);
     approvals.approve(&[pair(&list[0])]).unwrap();
     assert!(approvals.covers(&list[0].0, &list[0].1));
+}
+
+/// Writes the executable shell script `body` as `name` in `bin`.
+fn fake(bin: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(bin).unwrap();
+    let path = bin.join(name);
+    crate::testing::write(&path, format!("#!/bin/sh\n{body}"));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Runs the checks of the source tables of `text` with `bin` as the
+/// caller's `PATH` and the variables `vars`.
+fn run_sources(text: &str, bin: &Path, vars: &[(&str, &str)]) -> Preflight {
+    let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
+    let sources: Vec<(String, HostSource, PathBuf)> = manifest
+        .secret_sources
+        .into_values()
+        .flatten()
+        .map(|(name, source)| (name, source, PathBuf::from(".")))
+        .collect();
+    let mut all = vec![(OsString::from("PATH"), bin.as_os_str().to_owned())];
+    all.extend(
+        vars.iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+    );
+    let caller = CallerEnvironment::from_vars(all);
+    Preflight::default().with_sources(&sources, &caller, Duration::from_secs(5))
+}
+
+/// Two AWS variables of one profile and an npm token from the environment.
+const SOURCES: &str = "[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.AWS_SECRET_ACCESS_KEY]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.NPM_TOKEN]\nsource = \"env\"\n\n[secrets.GH_TOKEN]\nsource = \"github-login\"\n";
+
+#[test]
+fn a_source_whose_check_fails_names_mxvs_own_sign_in_once_for_each_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let log = dir.path().join("checks.log");
+    fake(
+        &bin,
+        "aws",
+        &format!("echo \"aws $*\" >> '{}'\nexit 255\n", log.display()),
+    );
+    fake(
+        &bin,
+        "gh",
+        &format!("echo \"gh $*\" >> '{}'\nexit 0\n", log.display()),
+    );
+
+    let report = run_sources(SOURCES, &bin, &[]);
+
+    let outcomes: Vec<(&str, Outcome, Option<&str>)> = report
+        .checked
+        .iter()
+        .map(|checked| {
+            (
+                checked.name.as_str(),
+                checked.outcome,
+                checked.sign_in.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (
+                "AWS_ACCESS_KEY_ID",
+                Outcome::Failed,
+                Some("aws sso login --profile deploy")
+            ),
+            (
+                "AWS_SECRET_ACCESS_KEY",
+                Outcome::Failed,
+                Some("aws sso login --profile deploy")
+            ),
+            ("GH_TOKEN", Outcome::Works, None),
+            ("NPM_TOKEN", Outcome::Failed, None),
+        ]
+    );
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again"
+        )
+    );
+    let checks = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        checks.contains("aws sts get-caller-identity --profile deploy"),
+        "{checks}"
+    );
+    assert!(
+        checks.contains("gh auth status --hostname github.com"),
+        "{checks}"
+    );
+}
+
+#[test]
+fn a_source_whose_check_works_and_a_set_variable_need_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(&bin, "aws", "exit 0\n");
+    fake(&bin, "gh", "exit 0\n");
+
+    let report = run_sources(SOURCES, &bin, &[("NPM_TOKEN", "npm_fake0042")]);
+
+    assert!(report.missing().is_empty(), "{:?}", report.checked);
+    assert_eq!(report.message(), None);
+    assert!(
+        report
+            .checked
+            .iter()
+            .all(|checked| checked.source.is_some()),
+        "{:?}",
+        report.checked
+    );
+}
+
+#[test]
+fn a_source_whose_program_is_not_on_path_is_unrunnable_and_names_the_install() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        &dir.path().join("empty"),
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::Unrunnable);
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "1 sign-in is needed before work starts. Run `gh auth login --hostname github.com` after you install the GitHub CLI, `gh`, then run `mxv preflight` to check again"
+        )
+    );
 }

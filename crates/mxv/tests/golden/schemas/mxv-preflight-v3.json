@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "mxv/preflight/v3",
-  "description": "Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, why when it did not, and the approved `sign_in` of a check that did not work.",
+  "description": "Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, why when it did not, and the approved `sign_in` of a check that did not work. A table with a source names it and the host, profile or variable it reads, and its check and sign-in are mxv's own.",
   "type": "object",
   "properties": {
     "schema": {
@@ -704,7 +704,21 @@
           ]
         },
         "sign_in": {
-          "description": "The `sign_in` of the secret's table, which a person approved with\nits check, when the check ran and did not work, or null otherwise.",
+          "description": "The `sign_in` of the secret's table, which a person approved with\nits check, when the check ran and did not work, or null otherwise.\nFor a table with a source it is mxv's own sign-in, such as `aws sso\nlogin --profile deploy`, and null for a variable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "The table's source, `github-login`, `aws-profile` or `env`, whose\ncheck is mxv's own, or null for a table with a check and a sign_in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reference": {
+          "description": "The host, the profile or the variable that the source reads, or\nnull for a table with a check and a sign_in.",
           "type": [
             "string",
             "null"
@@ -715,7 +729,9 @@
         "name",
         "works",
         "reason",
-        "sign_in"
+        "sign_in",
+        "source",
+        "reference"
       ]
     },
     "Reason": {

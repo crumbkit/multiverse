@@ -1073,6 +1073,11 @@ that process:
   otherwise. mxv never starts the agent. `op` receives mxv's own
   environment, so `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and a session
   that `op signin` printed reach it; no process receives them.
+- A secret that a `[secrets.<NAME>]` table of the manifest gives a
+  `source` is read from a credential the person already has, in place of
+  the starmap file's bind, as
+  [Credentials and the preflight](#credentials-and-the-preflight)
+  describes.
 - A secret without a bind is read from the login Keychain, where a person
   saves it once for each workspace. The item is a generic password whose
   service is `starmap.mxv-<workspace id>` and whose account is
@@ -1107,13 +1112,16 @@ already runs from the current plan, because phase leaves that unit as it
 is. The Keychain exists only on macOS; elsewhere a secret without a
 bind and a generated variable are unavailable.
 
-mxv reads a 1Password reference for a unit only after a person granted it.
-At a terminal, `up` and `restart` ask after the permission question, naming
-each unit, variable, store, reference and the file that chose the
-reference, which is the starmap file or, for a
-[deployed provider](#deployed-providers)'s `secret` entry, the workspace
-manifest, and end with `Grant them? [y/N]`. A yes records the grant for the
-repository, the unit and the reference in
+mxv reads a 1Password reference or a source table's credential for a unit
+only after a person granted it. At a terminal, `up` and `restart` ask after
+the permission question, naming each unit, variable, store, reference and
+the file that chose the reference, which is the starmap file or, for a
+[deployed provider](#deployed-providers)'s `secret` entry or a source
+table, the manifest that holds it, and end with `Grant them? [y/N]`. A
+source table's line names what mxv reads, such as
+"your GitHub login for github.com, through `gh auth token`". A yes records
+the grant for the repository, the unit, the variable, the store and the
+reference in
 `$XDG_STATE_HOME/mxv/phase/grants/<repository>-<hash>.secrets.json`, beside
 the permission grant. The file holds the references and the time of each
 yes, and never a value. The grant covers every workspace of the repository,
@@ -1917,6 +1925,54 @@ check = ["op", "item", "list", "--vault", "Private"]
 sign_in = "op signin --account my.1password.com"
 ```
 
+A table whose name is a secret variable of a starmap file can instead name a
+`source`, a credential the person already has, which mxv reads for that
+variable in place of the starmap file's bind:
+
+```toml
+[secrets.GH_TOKEN]
+source = "github-login"          # gh auth token --hostname github.com
+host = "github.com"              # optional
+
+[secrets.AWS_ACCESS_KEY_ID]
+source = "aws-profile"           # aws configure export-credentials --profile deploy
+profile = "deploy"
+
+[secrets.DEPLOY_SECRET]
+source = "aws-profile"
+profile = "deploy"
+field = "SecretAccessKey"        # AccessKeyId, SecretAccessKey or SessionToken
+
+[secrets.NPM_TOKEN]
+source = "env"                   # the variable of the environment mxv runs in
+variable = "NPM_TOKEN"           # optional, defaults to the table's name
+```
+
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` take
+their field by name; any other variable names one with `field`. A source
+table holds no `check` or `sign_in`, and the manifest check refuses one
+that does, a key of another source, a `host` or `profile` that is not
+plain text, and an `env` variable that phase sets, such as `PATH` and
+`HOME`, that `op` reads, or that starts with `MXV_`. A checkout's table
+applies only to the units of that checkout, and the workspace manifest's
+table applies to every unit; when both name a variable, the checkout's
+table wins. A source table also wins over a deployed provider's `secret`
+entry for the same variable, and a generated variable keeps its own
+source.
+
+mxv reads a source only for a unit a person granted it, as for a 1Password
+reference. It runs `gh` or `aws` from the `PATH` it was started with, with
+standard input closed and standard error discarded, holds at most 64 KiB of
+their standard output in memory, and stops them at the unit's 20 seconds.
+It reads each host's token and each profile's fields once per run. A value
+that cannot be read leaves out only its unit, with
+`mxv::secret::unavailable`, a reason in mxv's own words and a hint: sign in
+with `gh auth login --hostname <host>` or `aws sso login --profile
+<profile>`, install the GitHub CLI or the AWS CLI, give the profile
+temporary credentials when it has no session token, or set the variable in
+the shell mxv runs from. An `env` variable that is set but empty counts as
+unset. mxv never prints, logs or writes the value.
+
 mxv prints a `sign_in` for a person or an agent to run only after a person
 approved it together with the table's check, because a repository can
 write one that prints a secret. Read a `sign_in` before you approve it.
@@ -1965,6 +2021,17 @@ and did not work, or null. It exits with 0 whether or not
 a sign-in is needed, and its `state` is `ready` or `sign_in_needed`. `mxv new`,
 `mxv restore` and `mxv up` run the same checks and print the same message as
 one warning, so a person signs in before the work stalls. `mxv new --dry-run` runs no check.
+
+A source table's check is mxv's own and needs no approval: `gh auth status
+--hostname <host>` for `github-login`, `aws sts get-caller-identity
+--profile <profile>` for `aws-profile`, and whether the variable is set for
+`env`. Its row adds `source` and `reference`, the host, profile or
+variable, which are null for a table with a check and a `sign_in`, and its
+`sign_in` is mxv's own, `gh auth login --hostname <host>` or `aws sso login
+--profile <profile>`, or null for `env`. A program that is not on `PATH`
+asks the person to install it before the sign-in, and an unset variable
+asks them to set it. Two tables with the same source and reference run
+one check.
 
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's

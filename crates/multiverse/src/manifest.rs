@@ -7,7 +7,8 @@
 //! the key when it is a plain name. The top-level section `actions` is reserved for a later version
 //! and fails with [`ManifestProblem::Reserved`]. A `[secrets.<name>]` table
 //! declares a credential with the `check` command that uses it and the
-//! `sign_in` command line that obtains it.
+//! `sign_in` command line that obtains it, or the `source` that supplies a
+//! secret variable, as the `secret_source` module describes.
 //!
 //! Processes and containers share one set of names, and either may depend
 //! on the other.
@@ -127,7 +128,11 @@ use crate::store;
 pub(crate) mod deployed;
 mod ignored;
 mod not_parsed;
+mod secret_source;
 mod services;
+
+pub use secret_source::{AWS_PROFILE, AwsField, ENV, GITHUB_LOGIN, HostSource, Secret};
+use secret_source::{RawSecret, check_secrets};
 #[cfg(test)]
 mod tests;
 
@@ -194,6 +199,9 @@ pub struct Manifest {
     /// command that proves it works and the command that signs in when it
     /// does not. `mxv preflight` runs each check.
     pub secrets: BTreeMap<String, Secret>,
+    /// The `[secrets.*]` tables that name a source, by the file that
+    /// declares them, as [`Manifest::needs`] holds its tables, then by name.
+    pub secret_sources: BTreeMap<Holder, BTreeMap<String, HostSource>>,
     /// One sentence for each top-level table that mxv ignores although
     /// its name is close to one of mxv's own, such as `[proceses.web]`,
     /// or is phase's `[process.*]`, and for each `[needs.*]` or
@@ -237,22 +245,6 @@ impl fmt::Display for TaskName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
     }
-}
-
-/// A credential that a workspace's work needs, declared under
-/// `[secrets.<name>]`. The manifest holds no value: it holds the command
-/// that uses the credential and the command that obtains it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Secret {
-    /// A command that uses the credential for real, such as `aws sts
-    /// get-caller-identity` or `op item list` of the vault that holds the
-    /// item. It succeeds when the credential works. mxv discards its
-    /// output, because a check such as `op read` prints the value.
-    pub check: Command,
-    /// The full command line the person runs to sign in, such as
-    /// `aws sso login --profile work`.
-    pub sign_in: String,
 }
 
 /// A command that `mxv run` runs, declared under `[tasks.<name>]`.
@@ -892,16 +884,6 @@ struct RawManifest {
     /// The providers that the workspace marks as deployed.
     #[serde(default)]
     deployed: BTreeMap<Spanned<String>, deployed::RawDeployed>,
-}
-
-/// One secret as TOML holds it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawSecret {
-    /// The command that uses the credential.
-    check: Spanned<Vec<String>>,
-    /// The command line that signs in.
-    sign_in: Spanned<String>,
 }
 
 /// One task as TOML holds it.
@@ -1811,7 +1793,7 @@ impl Manifest {
             let (task_name, task) = check_task(&errors, name, raw_task, &services, joined)?;
             tasks.insert(task_name, task);
         }
-        let secrets = check_secrets(&errors, &raw.secrets)?;
+        let (secrets, sources) = check_secrets(&errors, &raw.secrets)?;
         let deployed = deployed::check_deployed(&errors, &raw.deployed)?;
         let globs = |raw: &[Spanned<String>],
                      parse: fn(&str) -> Result<PathGlob, BadGlob>,
@@ -1849,6 +1831,7 @@ impl Manifest {
             services,
             tasks,
             secrets,
+            secret_sources: sources,
             needs: needs_of(text, path, &names, &mut warnings),
             warnings,
             deployed,
@@ -1858,9 +1841,9 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// Returns the manifest with the needs and provides of its own file,
-    /// which a manifest read from one file holds under
-    /// [`Holder::Workspace`], held by `holder` in their place. A
+    /// Returns the manifest with the needs and provides and the secret
+    /// sources of its own file, which a manifest read from one file holds
+    /// under [`Holder::Workspace`], held by `holder` in their place. A
     /// checkout's own file marks no provider deployed, because the choice
     /// belongs to the workspace, so its `[deployed.*]` tables are dropped
     /// with a warning.
@@ -1868,6 +1851,9 @@ impl Manifest {
     pub(crate) fn held_by(mut self, holder: Holder) -> Self {
         if let Some(declared) = self.needs.remove(&Holder::Workspace) {
             self.needs.insert(holder.clone(), declared);
+        }
+        if let Some(sources) = self.secret_sources.remove(&Holder::Workspace) {
+            self.secret_sources.insert(holder.clone(), sources);
         }
         if matches!(holder, Holder::Checkout(_))
             && let Some(warning) = deployed::dropped_warning(&self)
@@ -1975,6 +1961,7 @@ impl Manifest {
             services: self.services.clone(),
             tasks: self.tasks.clone(),
             secrets: self.secrets.clone(),
+            secret_sources: self.secret_sources.clone(),
             warnings: self.warnings.clone(),
             needs: self.needs.clone(),
             deployed: self.deployed.clone(),
@@ -2519,71 +2506,6 @@ fn check_task(
             gate: raw.gate.unwrap_or(true),
         },
     ))
-}
-
-/// Checks each raw secret, and returns them by name.
-fn check_secrets(
-    errors: &Errors<'_>,
-    raw: &BTreeMap<Spanned<String>, RawSecret>,
-) -> Result<BTreeMap<String, Secret>, ManifestError> {
-    let mut secrets = BTreeMap::new();
-    for (name, raw_secret) in raw {
-        secrets.insert(
-            name.get_ref().clone(),
-            check_secret(errors, name, raw_secret)?,
-        );
-    }
-    Ok(secrets)
-}
-
-/// Checks one raw secret, and returns it.
-fn check_secret(
-    errors: &Errors<'_>,
-    name: &Spanned<String>,
-    raw: &RawSecret,
-) -> Result<Secret, ManifestError> {
-    let secret = name.get_ref();
-    if !is_unit_name(secret) {
-        return Err(errors.invalid(
-            &name.span(),
-            format!(
-                "{secret_q} is not a secret name, which holds 1 to 64 letters, digits, '-' and '_'",
-                secret_q = quoted(secret)
-            ),
-        ));
-    }
-    let check = Command::new(raw.check.get_ref().clone()).ok_or_else(|| {
-        errors.invalid(
-            &raw.check.span(),
-            format!(
-                "the secret {secret_q} has an empty check, which needs at least the program",
-                secret_q = quoted(secret)
-            ),
-        )
-    })?;
-    if raw.sign_in.get_ref().trim().is_empty() {
-        return Err(errors.invalid(
-            &raw.sign_in.span(),
-            format!("the secret {secret_q} has an empty sign_in, which needs the command line to sign in", secret_q = quoted(secret)),
-        ));
-    }
-    // mxv prints a sign_in only when `Approvals::covers` matches the secret
-    // and its current check and sign_in, so only text a person approved.
-    // `sign_in_problem` keeps out what hides or reorders that line, and the
-    // line in the manifest, or opens a gap that moves text out of sight.
-    if let Some(problem) = crate::preflight::sign_in_problem(raw.sign_in.get_ref()) {
-        return Err(errors.invalid(
-            &raw.sign_in.span(),
-            format!(
-                "the sign_in of the secret {secret_q} holds {problem}",
-                secret_q = quoted(secret)
-            ),
-        ));
-    }
-    Ok(Secret {
-        check,
-        sign_in: raw.sign_in.get_ref().clone(),
-    })
 }
 
 /// The directory that a manifest's paths are relative to, for the checks

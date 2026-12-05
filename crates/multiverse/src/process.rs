@@ -1,6 +1,7 @@
 //! The process table that mxv's `clean` and `reclaim` read, as phase reads
 //! it, and the runner of the programs other than git that the library
 //! starts: the check commands of a manifest's secrets, `gh` and `board`,
+//! the `gh` and `aws` that print the value of a secret's source,
 //! the version commands of the servers on the host's PATH, and the
 //! `initdb`, `postgres` and `psql` of a workspace's postgres services
 //! (PROC-1).
@@ -147,6 +148,69 @@ pub(crate) fn run_command_in(
         // crumbkit-process could not wait for the command or read it, and
         // has killed and reaped it, as a failed wait did before.
         Err(_) => Ran::TimedOut,
+    }
+}
+
+/// What [`read_printed`] gave. It derives no `Debug`, because what the
+/// program printed can be a secret.
+pub(crate) enum Printed {
+    /// The program exited with 0, and printed this on standard output,
+    /// which is zeroed when it is dropped.
+    Output(Zeroizing<Vec<u8>>),
+    /// The program exited with another code or a signal, or printed more
+    /// than [`MOST_KEPT_BYTES`].
+    Failed,
+    /// The program could not be started.
+    Unstartable,
+    /// The program was still running at its deadline, and mxv killed it
+    /// and every process it started.
+    TimedOut,
+}
+
+/// Runs `program` with `arguments`, which no shell reads, until `deadline`,
+/// and returns what it printed on standard output, such as the token that
+/// `gh auth token` prints. Its standard input is closed and its standard
+/// error is discarded, so it can neither prompt nor print a value where a
+/// person sees it. It runs in a process group of its own, which mxv kills
+/// whole at the deadline, so a helper that it started cannot outlive it.
+/// It inherits mxv's own environment, which the GitHub and AWS CLIs read
+/// their configuration from.
+pub(crate) fn read_printed(program: &Path, arguments: &[String], deadline: Instant) -> Printed {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/process.rs starts the programs other than git (PROC-1)"
+    )]
+    let mut command = Command::new(program);
+    command.args(arguments);
+    let options = RunOptions::new()
+        .stdin(Input::Null)
+        .stdout(Capture::whole(MOST_KEPT_BYTES).over(OverLimit::Sink))
+        .stderr(Capture::discard())
+        .scope(Scope::Group)
+        .deadline(deadline);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/process.rs starts the programs other than git (PROC-1)"
+    )]
+    let ran = crumbkit_process::run(command, &options);
+    match ran {
+        Ok(finished) => match ran_to_its_end(&finished) {
+            Some(status) if status.success() => {
+                let (stdout, _) = finished.into_output();
+                let over = stdout.over_limit();
+                let bytes = Zeroizing::new(stdout.into_bytes());
+                if over {
+                    return Printed::Failed;
+                }
+                Printed::Output(bytes)
+            }
+            Some(_) => Printed::Failed,
+            None => Printed::TimedOut,
+        },
+        Err(RunError::Start(_)) => Printed::Unstartable,
+        // crumbkit-process could not wait for the program or read it, and
+        // has killed and reaped its group.
+        Err(_) => Printed::TimedOut,
     }
 }
 

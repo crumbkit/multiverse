@@ -66,11 +66,14 @@ use crate::phase_plan::CallerEnvironment;
 use crate::runs::ProcessNote;
 
 mod scratch;
+mod sources;
 #[cfg(test)]
 mod tests;
 
 pub use scratch::KeychainPlace;
 use scratch::ScratchKeychain;
+pub(crate) use sources::HostReader;
+pub use sources::{SecretSource, SourceFailure};
 
 /// How long the secrets of one unit may take to resolve, from the first
 /// store's read to the last one's answer. A 1Password prompt that waits
@@ -102,48 +105,6 @@ pub(crate) fn reads_one_password(name: &str) -> bool {
     ONE_PASSWORD_VARIABLES.contains(&name) || name.starts_with(ONE_PASSWORD_SESSION)
 }
 
-/// Where the value of a secret variable comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum SecretSource {
-    /// The bind names `reference` in `store`, such as
-    /// `op://acme-staging/auth/credential` in `1password`. mxv reads it
-    /// only for a unit that a person granted it to.
-    Reference {
-        /// The store that holds the value, such as `1password`.
-        store: String,
-        /// The reference the store reads.
-        reference: String,
-    },
-    /// A random value that the Keychain keeps, created on first use.
-    Generated,
-    /// A secret without a bind, which the login Keychain keeps once a
-    /// person saved it under the service and account that
-    /// [`SecretFailure::keychain`] names.
-    Saved,
-}
-
-impl SecretSource {
-    /// Returns the store that holds the value.
-    #[must_use]
-    pub fn store(&self) -> &str {
-        match self {
-            Self::Reference { store, .. } => store,
-            Self::Generated | Self::Saved => KEYCHAIN,
-        }
-    }
-
-    /// Returns the reference the store reads, or `None` for a value that
-    /// the Keychain keeps under the workspace.
-    #[must_use]
-    pub fn reference(&self) -> Option<&str> {
-        match self {
-            Self::Reference { reference, .. } => Some(reference),
-            Self::Generated | Self::Saved => None,
-        }
-    }
-}
-
 /// Why a unit did not start because of one of its secret variables.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -162,6 +123,8 @@ pub enum SecretProblem {
     /// unit's starmap file declares `source = "secret"`, so mxv neither
     /// reads the secret nor lets the value stand in for it.
     SetInManifest,
+    /// A `[secrets.*]` table's source that a person granted gave no value.
+    Source(SourceFailure),
 }
 
 /// A unit that `up` left out because of one of its secret variables, which
@@ -231,8 +194,11 @@ pub struct AskedSecret {
     pub store: String,
     /// The reference.
     pub reference: String,
+    /// Where the value comes from, which the question names.
+    pub source: SecretSource,
     /// The file that chose the reference: the starmap file that names it,
-    /// or the workspace manifest whose `[deployed.*]` table gives it.
+    /// the workspace manifest whose `[deployed.*]` table gives it, or the
+    /// `mxv.toml` whose `[secrets.*]` table names its source.
     pub file: PathBuf,
 }
 
@@ -291,8 +257,6 @@ struct Chosen {
 pub(crate) struct UnitSecrets {
     /// The unit.
     unit: String,
-    /// The starmap file.
-    file: PathBuf,
     /// The file's spec.
     spec: Spec,
     /// The directory that the unit's source is.
@@ -453,6 +417,7 @@ fn of_spec(
 ) -> Result<Option<UnitSecrets>, Unrunnable> {
     let chosen = chosen(inputs, name, process, &spec, &file)?;
     let spec = with_chosen(name, spec, &chosen)?;
+    let tables = sources::tables(inputs, name, process)?;
     let declared: Vec<Declared> = spec
         .variables()
         .filter(|(variable, _)| {
@@ -460,17 +425,34 @@ fn of_spec(
                 && !process.ports.contains_key(variable.as_str())
         })
         .filter_map(|(variable, declared)| {
+            let source = secret_source(declared.source())?;
+            // A table's source replaces a secret's bind, as a deployed
+            // table's reference does; a generated value keeps its own.
+            let table = tables
+                .get(variable.as_str())
+                .filter(|_| source != SecretSource::Generated);
             Some(Declared {
                 name: variable.clone(),
-                source: secret_source(declared.source())?,
+                source: table.map_or(source, |(table, _)| SecretSource::Host(table.clone())),
                 fallback: Fallback::of(declared),
-                chosen_by: chosen
-                    .iter()
-                    .find(|chosen| chosen.variable == *variable)
-                    .map_or_else(|| file.clone(), |chosen| chosen.file.clone()),
+                chosen_by: table
+                    .map(|(_, file)| file.clone())
+                    .or_else(|| {
+                        chosen
+                            .iter()
+                            .find(|chosen| chosen.variable == *variable)
+                            .map(|chosen| chosen.file.clone())
+                    })
+                    .unwrap_or_else(|| file.clone()),
             })
         })
         .collect();
+    let hosted: Vec<&str> = declared
+        .iter()
+        .filter(|declared| matches!(declared.source, SecretSource::Host(_)))
+        .map(|declared| declared.name.as_str())
+        .collect();
+    let spec = sources::without(name, spec, &hosted)?;
     if declared.is_empty() {
         return Ok(None);
     }
@@ -490,7 +472,6 @@ fn of_spec(
     let (source, _) = placed(inputs, name, process)?;
     Ok(Some(UnitSecrets {
         unit: name.to_owned(),
-        file,
         spec,
         source,
         declared,
@@ -666,11 +647,9 @@ impl UnitSecrets {
     pub(crate) fn reads(&self) -> Vec<SecretRead> {
         self.declared
             .iter()
-            .filter_map(|declared| match &declared.source {
-                SecretSource::Reference { store, reference } => {
-                    Some(SecretRead::new(declared.name.as_str(), store, reference))
-                }
-                SecretSource::Generated | SecretSource::Saved => None,
+            .filter_map(|declared| {
+                let (store, reference) = (declared.source.store(), declared.source.reference()?);
+                Some(SecretRead::new(declared.name.as_str(), store, reference))
             })
             .collect()
     }
@@ -680,24 +659,21 @@ impl UnitSecrets {
     pub(crate) fn asked(&self, reads: &[SecretRead]) -> Vec<AskedSecret> {
         reads
             .iter()
-            .map(|read| AskedSecret {
-                unit: self.unit.clone(),
-                variable: read.variable().to_owned(),
-                store: read.store().to_owned(),
-                reference: read.reference().to_owned(),
-                file: self.chosen_by(read.variable()).to_path_buf(),
+            .filter_map(|read| {
+                let declared = self
+                    .declared
+                    .iter()
+                    .find(|declared| declared.name.as_str() == read.variable())?;
+                Some(AskedSecret {
+                    unit: self.unit.clone(),
+                    variable: read.variable().to_owned(),
+                    store: read.store().to_owned(),
+                    reference: read.reference().to_owned(),
+                    source: declared.source.clone(),
+                    file: declared.chosen_by.clone(),
+                })
             })
             .collect()
-    }
-
-    /// Returns the file that chose the reference of `variable`: the
-    /// workspace manifest for a deployed table's entry, and otherwise the
-    /// starmap file.
-    fn chosen_by(&self, variable: &str) -> &Path {
-        self.declared
-            .iter()
-            .find(|declared| declared.name.as_str() == variable)
-            .map_or(self.file.as_path(), |declared| declared.chosen_by.as_path())
     }
 
     /// Returns the failure of the first required variable of `missing`,
@@ -766,10 +742,12 @@ impl UnitSecrets {
         &self,
         id: &WorkspaceId,
         resolvers: &[&dyn Resolver],
+        host: &HostReader<'_>,
         granted: &[SecretRead],
         deadline: Instant,
         manifest: &Manifest,
     ) -> Resolved {
+        let mut hosted = sources::read(host, &self.declared, granted, deadline);
         let allowed: BTreeSet<&str> = granted.iter().map(SecretRead::reference).collect();
         let guards: Vec<Guarded<'_>> = resolvers
             .iter()
@@ -794,9 +772,15 @@ impl UnitSecrets {
         let mut values = Vec::new();
         let mut notes = Vec::new();
         for declared in &self.declared {
-            let problem = if let Some(Bound::Secret(secret)) =
-                resolution.bindings.get(&declared.name)
-            {
+            let problem = if let Some(read) = hosted.remove(declared.name.as_str()) {
+                match read {
+                    Ok(secret) => {
+                        values.push((declared.name.as_str().to_owned(), secret));
+                        continue;
+                    }
+                    Err(problem) => problem,
+                }
+            } else if let Some(Bound::Secret(secret)) = resolution.bindings.get(&declared.name) {
                 values.push((declared.name.as_str().to_owned(), secret.duplicate()));
                 continue;
             } else if declared
@@ -845,15 +829,8 @@ impl UnitSecrets {
     /// Returns the warning that `declared` fell back, as `did` says,
     /// because of `problem`.
     fn fell_back(&self, declared: &Declared, problem: &SecretProblem, did: &str) -> ProcessNote {
-        let why = match problem {
-            SecretProblem::NotGranted => "no person granted it".to_owned(),
-            SecretProblem::Unavailable { reason } => reason.clone(),
-            SecretProblem::SetInManifest => "the manifest's env writes a value for it".to_owned(),
-        };
-        let from = declared.source.reference().map_or_else(
-            || format!("the {}", declared.source.store()),
-            |reference| reference.to_owned(),
-        );
+        let why = problem.why(&declared.source);
+        let from = declared.source.described();
         ProcessNote::SecretDefaulted {
             variable: declared.name.as_str().to_owned(),
             message: format!(

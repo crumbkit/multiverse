@@ -16,8 +16,33 @@ workspace may need to act on.
   `SendRawEmail`, with this kind until Rustack implements SESv2. Each
   SESv2 request fails with HTTP status 500 and an `InternalError` whose
   message is `Operation SES v2 is not yet implemented`.
+- A `[secrets.<NAME>]` table may name a `source`, which gives a host
+  process the variable NAME from a credential the person already has:
+  `github-login` reads `gh auth token --hostname <host>` (`host` defaults
+  to `github.com`), `aws-profile` reads one field of
+  `aws configure export-credentials --profile <profile>`, and `env` reads
+  a variable of the environment mxv runs in (`variable` defaults to NAME).
+  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`
+  take their field by name, and any other variable names one with
+  `field`. A source table needs no `check` or `sign_in`. A checkout's
+  table applies to its own units, the workspace manifest's to every unit,
+  and the table's source replaces the starmap file's bind. Each read
+  needs a person's grant for the unit, variable, store and reference, as
+  a 1Password reference does. `mxv preflight` runs each source's own
+  check, `gh auth status` or `aws sts get-caller-identity`, without an
+  approval, and a source that cannot be read fails only its unit with
+  `mxv::secret::unavailable` and a hint that names the sign-in.
 
 ### Security
+
+- mxv never prints, logs or writes a value that a source table reads. It
+  runs `gh` and `aws` with standard input closed, standard error
+  discarded and at most 64 KiB of standard output held in memory, within
+  the unit's 20 seconds, and quotes nothing they print. The manifest
+  check refuses an `env` source that names `PATH`, `HOME`, a variable
+  that `op` reads or one that starts with `MXV_`, and a `host` or
+  `profile` that is not plain text, so neither can become another
+  argument.
 
 - When a process loses a need for a postgres service, `up` now also
   revokes CONNECT and TEMPORARY that its role holds directly on that
@@ -129,8 +154,10 @@ workspace may need to act on.
   `up` report those checks as not approved and do not run them.
 - Breaking: the preflight document is now `mxv/preflight/v3`. Each
   `secrets` row gains `sign_in`, the approved `sign_in` of a check that
-  ran and did not work, or null. The library's `Checked` gains the public
-  field `sign_in`, and `Approvals` gains `outdated`. `Approvals::covers`
+  ran and did not work, or null, and `source` and `reference`, which name a
+  source table's source and its host, profile or variable, or null. The
+  library's `Checked` gains the public fields `sign_in` and `source`, and
+  `Approvals` gains `outdated`. `Approvals::covers`
   takes the secret's name before the secret, and `Approvals::approve`
   takes each secret with its name and can fail with `Error::Busy` while
   another yes holds the lock.

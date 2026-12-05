@@ -227,9 +227,11 @@ fn granted() -> Vec<SecretRead> {
 }
 
 fn resolve_with(unit: &UnitSecrets, fake: &Fake, granted: &[SecretRead]) -> Resolved {
+    let caller = CallerEnvironment::default();
     unit.resolve(
         &id(),
         &[fake],
+        &super::HostReader::new(&caller),
         granted,
         Instant::now() + Duration::from_secs(5),
         &manifest(),

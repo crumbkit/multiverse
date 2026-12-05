@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use multiverse::{Approvals, Manifest};
+use multiverse::{Approvals, Checked, Manifest, Outcome, Preflight};
 
 use crumbkit::Recovery;
 
-use super::{APPROVAL_WARNING, Checkable, approval_failure, approval_prompt, ask_and_approve};
+use super::{
+    APPROVAL_WARNING, Checkable, PreflightResult, approval_failure, approval_prompt,
+    ask_and_approve,
+};
 use crate::processes;
 
 fn words(text: &str) -> Vec<String> {
@@ -224,4 +227,113 @@ fn a_yes_that_cannot_write_the_approvals_keeps_the_library_failure_and_its_recov
 
     assert_eq!(failure.code().as_str(), "mxv::file::unwritable");
     assert!(!failure.to_string().contains("mxv preflight"), "{error:?}");
+}
+
+/// Returns the row of the source table `name` whose check showed
+/// `outcome`.
+fn source_row(name: &str, source: multiverse::HostSource, outcome: Outcome) -> Checked {
+    Checked {
+        name: name.to_owned(),
+        outcome,
+        sign_in: (outcome != Outcome::Works)
+            .then(|| source.sign_in())
+            .flatten(),
+        source: Some(source),
+    }
+}
+
+/// The sources of the preflight mockup: a GitHub login, two variables of
+/// one AWS profile, and an npm token from the environment.
+fn mockup_sources(github: Outcome) -> Preflight {
+    let aws = |field| multiverse::HostSource::AwsProfile {
+        profile: "deploy".to_owned(),
+        field,
+    };
+    Preflight {
+        checked: vec![
+            source_row(
+                "AWS_ACCESS_KEY_ID",
+                aws(multiverse::AwsField::AccessKeyId),
+                Outcome::Failed,
+            ),
+            source_row(
+                "AWS_SECRET_ACCESS_KEY",
+                aws(multiverse::AwsField::SecretAccessKey),
+                Outcome::Failed,
+            ),
+            source_row(
+                "GH_TOKEN",
+                multiverse::HostSource::GithubLogin {
+                    host: "github.com".to_owned(),
+                },
+                github,
+            ),
+            source_row(
+                "NPM_TOKEN",
+                multiverse::HostSource::Env {
+                    variable: "NPM_TOKEN".to_owned(),
+                },
+                Outcome::Failed,
+            ),
+        ],
+    }
+}
+
+#[test]
+fn the_report_of_source_tables_names_mxvs_own_sign_in_and_check_as_the_mockup_shows() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Works)));
+
+    assert_eq!(
+        report.to_string(),
+        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+         GH_TOKEN: works\n\
+         NPM_TOKEN: set NPM_TOKEN in the environment you run mxv in (it is not set)\n\
+         2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again.\n"
+    );
+}
+
+#[test]
+fn a_source_row_whose_program_is_missing_names_the_install() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Unrunnable)));
+    let text = report.to_string();
+
+    assert!(
+        text.contains("GH_TOKEN: install the GitHub CLI, `gh`, which mxv did not find on PATH\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_json_row_of_a_source_table_names_its_source_and_reference() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Works)));
+    let json = serde_json::to_value(&report).unwrap();
+
+    let rows = json["secrets"].as_array().unwrap();
+    assert_eq!(rows[0]["source"], "aws-profile");
+    assert_eq!(rows[0]["reference"], "deploy");
+    assert_eq!(rows[2]["source"], "github-login");
+    assert_eq!(rows[2]["reference"], "github.com");
+    assert_eq!(rows[3]["source"], "env");
+    assert_eq!(rows[3]["reference"], "NPM_TOKEN");
+}
+
+#[test]
+fn the_json_row_of_a_table_with_a_check_names_no_source() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![Checked {
+                name: "aws".to_owned(),
+                outcome: Outcome::Works,
+                sign_in: None,
+                source: None,
+            }],
+        },
+    ));
+    let json = serde_json::to_value(&report).unwrap();
+
+    assert_eq!(json["secrets"][0]["source"], serde_json::Value::Null);
+    assert_eq!(json["secrets"][0]["reference"], serde_json::Value::Null);
+    assert_eq!(report.to_string(), "aws: works\nEvery sign-in works.\n");
 }

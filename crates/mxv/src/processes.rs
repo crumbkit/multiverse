@@ -582,8 +582,8 @@ fn ask_person(
 
 /// Returns the question that asks a person to let mxv read the secrets
 /// that `ask` names: the repository, then for each secret the unit, the
-/// variable, the store, the reference and the file that names it, and
-/// `Grant them? [y/N] `. It names no value.
+/// variable, the store and reference or the source, and the file that
+/// names it, and `Grant them? [y/N] `. It names no value.
 fn secret_question(ask: &SecretAsk) -> String {
     let paths: Vec<String> = ask
         .paths()
@@ -598,14 +598,14 @@ fn secret_question(ask: &SecretAsk) -> String {
     for AskedSecret {
         unit,
         variable,
-        store,
-        reference,
+        source,
         file,
         ..
     } in ask.secrets()
     {
         text.push_str(&format!(
-            "  {unit} reads {variable} from {reference} in {store}, as {} says\n",
+            "  {unit} reads {variable} from {}, as {} says\n",
+            source.granted_words(),
             file.display()
         ));
     }
