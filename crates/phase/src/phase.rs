@@ -13,7 +13,7 @@ use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Engine, Settings};
 use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
-use crate::grants::{GrantScope, Grants, Growth, SecretGrants, SecretRead};
+use crate::grants::{GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead};
 use crate::logs::{LineSink, LogRequest};
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::Plan;
@@ -409,6 +409,29 @@ impl Phase {
     /// [`PhaseError::StateUnwritable`] when the file cannot be written.
     pub fn grant(&self, scope: &GrantScope, growth: &Growth) -> Result<Grants, PhaseError> {
         crate::grants::grant(&self.state_dir, scope, growth, self.lock_wait)
+    }
+
+    /// Reports whether `scope` holds a permission grant or a secret grant.
+    /// It takes no lock and writes nothing, so a host that acts on the
+    /// answer still takes each grant's lock, as [`Phase::revoke`] does.
+    #[must_use]
+    pub fn holds(&self, scope: &GrantScope) -> bool {
+        crate::grants::holds(&self.state_dir, scope)
+    }
+
+    /// Removes the permission grant and the secret grant of `scope`, which
+    /// a host calls only when a person asked for it, and reports which of
+    /// the two existed. Each removal holds its file's lock, waiting up to
+    /// the lock wait, and syncs the directory after it. Apps that run keep
+    /// running; the next comparison finds no grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock
+    /// for all of the lock wait, and [`PhaseError::StateUnwritable`] when a
+    /// file cannot be removed.
+    pub fn revoke(&self, scope: &GrantScope) -> Result<Revoked, PhaseError> {
+        crate::grants::revoke(&self.state_dir, scope, self.lock_wait)
     }
 
     /// Returns the secrets that a person let a host read for the apps of

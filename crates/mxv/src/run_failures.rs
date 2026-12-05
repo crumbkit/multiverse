@@ -14,10 +14,13 @@ use multiverse::{
 
 use crate::failures::{remove_volumes_line, shown};
 use binds::{refused_bind, unit_port};
+use grants::fmt_not_granted;
+pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
 use manifest::{manifest_fields, manifest_recovery};
 use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
 
 mod binds;
+mod grants;
 mod manifest;
 pub(crate) mod secrets;
 #[cfg(test)]
@@ -493,6 +496,10 @@ impl Failure for RunFailure {
                 SecretProblem::Unavailable { .. } | _ => SECRET_UNAVAILABLE,
             },
         }
+    }
+
+    fn alternatives(&self) -> Vec<Recovery> {
+        grants::alternatives(self)
     }
 
     fn causes(&self) -> Vec<String> {
@@ -1262,31 +1269,6 @@ fn down_all(workspace: &str, unit: &str, by: &[String]) -> Recovery {
     )
 }
 
-/// Writes the message of [`RunFailure::PermissionsNotGranted`].
-fn fmt_not_granted(
-    formatter: &mut fmt::Formatter<'_>,
-    repository: &str,
-    paths: &[PathBuf],
-    asks: &[String],
-    declined: bool,
-) -> fmt::Result {
-    let paths: Vec<String> = paths.iter().map(|path| shown(path)).collect();
-    if declined {
-        write!(
-            formatter,
-            "the answer was not yes, so mxv granted nothing to the repository {repository} ({}) and started, stopped and ran nothing",
-            paths.join(", ")
-        )
-    } else {
-        write!(
-            formatter,
-            "the repository {repository} ({}) asks for permissions that no person has granted, so mxv started, stopped and ran nothing: {}",
-            paths.join(", "),
-            asks.join("; ")
-        )
-    }
-}
-
 /// Writes the message of [`RunFailure::StillNeeded`].
 fn fmt_still_needed(
     formatter: &mut fmt::Formatter<'_>,
@@ -1311,23 +1293,6 @@ fn fmt_still_needed(
 }
 
 impl RunFailure {
-    /// Returns the failure of the workspace `workspace`, whose units ask
-    /// for what `ask` names, which no person granted. `declined` says that
-    /// a person at a terminal answered something other than yes.
-    pub(crate) fn not_granted(
-        workspace: &str,
-        ask: &multiverse::PermissionAsk,
-        declined: bool,
-    ) -> Self {
-        Self::PermissionsNotGranted {
-            workspace: workspace.to_owned(),
-            repository: ask.repository().to_owned(),
-            paths: ask.paths().to_vec(),
-            asks: ask.growth().sentences(),
-            declined,
-        }
-    }
-
     /// Returns the fields of a failure that phase's running of the
     /// workspace's apps added.
     fn transition_fields(&self) -> Vec<Field<'_>> {

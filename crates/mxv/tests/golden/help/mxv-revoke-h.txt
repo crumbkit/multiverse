@@ -1,0 +1,17 @@
+Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts
+
+Usage: mxv revoke [OPTIONS] <WORKSPACE>...
+
+Arguments:
+  <WORKSPACE>...  The workspaces whose repositories' grants to remove, separated by spaces
+
+Options:
+      --yes   Proceed without asking for confirmation
+  -h, --help  Print help (see more with '--help')
+
+Examples:
+  mxv revoke reading-list --yes
+
+Effects: destructive, idempotent, closed-world.
+Writes: reports each item and exits 1 when any item fails.
+Global flags: --json, --no-input. `mxv revoke --help` describes them.

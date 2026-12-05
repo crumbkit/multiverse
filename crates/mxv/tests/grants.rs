@@ -1,0 +1,304 @@
+//! The end-to-end tests of `mxv grant` and `mxv revoke`, which run the built
+//! binary without a terminal, as an agent runs it.
+//!
+//! No test here can answer the grant question, because it is asked only at
+//! a terminal and no flag answers it. A test that needs a grant writes it
+//! through the library with `support/grants.rs`, as a person's yes would.
+//! The unit tests in `src/grants/tests.rs` answer the question.
+
+#![cfg(test)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests read the files and directories that they and the code under test write"
+)]
+
+#[path = "support/grants.rs"]
+#[expect(
+    dead_code,
+    reason = "the tests grant every workspace through grant_all, never through before"
+)]
+mod grants;
+#[path = "support/git.rs"]
+mod support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::Value;
+use snapbox::cmd::Command;
+use tempfile::TempDir;
+
+use crate::support::{GIT_ENV, PATH, repository};
+
+/// How long a run may take before the test fails.
+const DEADLINE: Duration = Duration::from_secs(60);
+
+/// A unit that runs outside the sandbox until it is stopped.
+const IDLE: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\n";
+
+/// A temporary directory with a repository `app` and the workspaces
+/// `triage` and `triage-2` of it, whose checkouts declare [`IDLE`].
+struct Setup {
+    dir: TempDir,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let setup = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        repository(&setup.root());
+        for name in ["triage", "triage-2"] {
+            let (exit, document) = setup.json(&["new", name, "--repo", "app", "--no-sweep"]);
+            assert_eq!(exit, 0, "{document}");
+            fs::write(
+                setup.root().join("mxv").join(name).join("app/mxv.toml"),
+                IDLE,
+            )
+            .unwrap();
+        }
+        setup
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap()
+    }
+
+    fn state(&self) -> PathBuf {
+        self.root().join("state/mxv")
+    }
+
+    /// Returns the grant files, permission and secret, that phase holds.
+    fn grant_files(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(self.state().join("phase/grants")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// Grants what every workspace asks for, as a person's yes would, and
+    /// plants a secret grant beside the permission grant.
+    fn granted(&self) {
+        grants::grant_all(&self.state());
+        let files = self.grant_files();
+        assert_eq!(files.len(), 1, "{files:?}");
+        let grant: Value = serde_json::from_str(&fs::read_to_string(&files[0]).unwrap()).unwrap();
+        let secrets = serde_json::json!({
+            "schema": "phase/secret-grants/v1",
+            "paths": grant["paths"],
+            "apps": {},
+        });
+        fs::write(files[0].with_extension("secrets.json"), secrets.to_string()).unwrap();
+    }
+
+    /// Runs `mxv` with `args` and `--json`, with standard input from a
+    /// pipe, and returns the exit code and the document that it printed.
+    fn json(&self, args: &[&str]) -> (i32, Value) {
+        let root = self.root();
+        let at = |name: &str| root.join(name).display().to_string();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mxv"))
+            .current_dir(&root)
+            .env_clear()
+            .env("HOME", at("home"))
+            .env("PATH", PATH)
+            .env("MXV_ROOT", at("mxv"))
+            .env("XDG_CONFIG_HOME", at("config"))
+            .env("XDG_STATE_HOME", at("state"))
+            .env("XDG_DATA_HOME", at("data"))
+            .env("XDG_CACHE_HOME", at("cache"))
+            .env("DEADBAND_SOCKET", "/nonexistent/deadband.sock");
+        for (name, value) in GIT_ENV {
+            command = command.env(name, value);
+        }
+        let output = command
+            .args(args)
+            .arg("--json")
+            .timeout(DEADLINE)
+            .output()
+            .unwrap_or_else(|error| panic!("{args:?}: {error}"));
+        let document = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!(
+                "{args:?}: {error}: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+        (output.status.code().unwrap(), document)
+    }
+}
+
+/// Returns the paths of `files`, for an assertion's message.
+fn shown(files: &[PathBuf]) -> Vec<&Path> {
+    files.iter().map(PathBuf::as_path).collect()
+}
+
+#[test]
+fn grant_list_names_each_waiting_repository_once_with_its_workspaces_and_writes_nothing() {
+    let setup = Setup::new();
+
+    let (exit, document) = setup.json(&["grant", "--list"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["schema"], "mxv/grant-list/v1", "{document}");
+    let repositories = document["data"]["repositories"].as_array().unwrap();
+    assert_eq!(repositories.len(), 1, "{document}");
+    assert_eq!(repositories[0]["repository"], "app");
+    assert_eq!(
+        repositories[0]["workspaces"],
+        serde_json::json!(["triage", "triage-2"])
+    );
+    assert_eq!(document["data"]["granted"], false);
+    assert!(
+        setup.grant_files().is_empty(),
+        "{:?}",
+        shown(&setup.grant_files())
+    );
+}
+
+#[test]
+fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_nothing() {
+    let setup = Setup::new();
+
+    let (exit, document) = setup.json(&["grant", "--all"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::permissions::not_granted");
+    assert_eq!(document["recovery"]["kind"], "terminal", "{document}");
+    assert_eq!(
+        document["recovery"]["call"], "mxv grant --all",
+        "{document}"
+    );
+    let message = document["message"].as_str().unwrap();
+    assert!(message.contains("1 repository waits: app"), "{message}");
+    assert!(
+        setup.grant_files().is_empty(),
+        "{:?}",
+        shown(&setup.grant_files())
+    );
+}
+
+#[test]
+fn up_refusal_offers_mxv_grant_list_beside_the_terminal_step() {
+    let setup = Setup::new();
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::permissions::not_granted");
+    let alternatives = document["alternatives"].as_array().unwrap();
+    assert!(
+        alternatives
+            .iter()
+            .any(|alternative| alternative["call"] == "mxv grant --list"),
+        "{document}"
+    );
+}
+
+#[test]
+fn revoke_without_a_terminal_or_yes_refuses_and_keeps_the_grant() {
+    let setup = Setup::new();
+    setup.granted();
+    let before = setup.grant_files();
+
+    let (exit, document) = setup.json(&["revoke", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::confirmation::needs_yes",
+        "{document}"
+    );
+    assert_eq!(setup.grant_files(), before);
+}
+
+#[test]
+fn revoke_with_yes_removes_both_files_and_the_next_up_asks_again() {
+    let setup = Setup::new();
+    setup.granted();
+    assert_eq!(setup.grant_files().len(), 2);
+
+    let (exit, document) = setup.json(&["revoke", "triage", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let revoked = &document["data"]["repositories"][0];
+    assert_eq!(revoked["repository"], "app", "{document}");
+    assert_eq!(revoked["permissions"], true, "{document}");
+    assert_eq!(revoked["secrets"], true, "{document}");
+    assert!(
+        setup.grant_files().is_empty(),
+        "{:?}",
+        shown(&setup.grant_files())
+    );
+    let (up, refused) = setup.json(&["up", "-w", "triage-2"]);
+    assert_eq!(up, 1, "{refused}");
+    assert_eq!(refused["code"], "mxv::permissions::not_granted");
+}
+
+#[test]
+fn revoke_of_a_repository_without_a_grant_revokes_nothing_and_succeeds() {
+    let setup = Setup::new();
+
+    let (exit, document) = setup.json(&["revoke", "triage", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let revoked = &document["data"]["repositories"][0];
+    assert_eq!(revoked["permissions"], false, "{document}");
+    assert_eq!(revoked["secrets"], false, "{document}");
+}
+
+#[test]
+fn revoke_of_a_repository_without_a_grant_asks_nothing_and_succeeds_without_a_terminal_or_yes() {
+    let setup = Setup::new();
+
+    let (exit, document) = setup.json(&["revoke", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let revoked = &document["data"]["repositories"][0];
+    assert_eq!(revoked["repository"], "app", "{document}");
+    assert_eq!(revoked["permissions"], false, "{document}");
+    assert_eq!(revoked["secrets"], false, "{document}");
+    assert!(setup.grant_files().is_empty());
+}
+
+#[test]
+fn grant_of_a_selection_where_nothing_waits_reports_nothing_granted() {
+    let setup = Setup::new();
+    setup.granted();
+
+    let (exit, document) = setup.json(&["grant", "--all"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["data"]["granted"], false, "{document}");
+    assert_eq!(
+        document["data"]["repositories"],
+        serde_json::json!([]),
+        "{document}"
+    );
+}
+
+#[test]
+fn a_revoked_repository_keeps_its_running_units_and_the_next_up_asks_again() {
+    let setup = Setup::new();
+    setup.granted();
+    let (up, started) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(up, 0, "{started}");
+
+    let (exit, document) = setup.json(&["revoke", "triage", "--yes"]);
+    let (_, status) = setup.json(&["status", "-w", "triage"]);
+    let (again, refused) = setup.json(&["up", "-w", "triage"]);
+    let (down, stopped) = setup.json(&["down", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(status["data"][0]["state"], "running", "{status}");
+    assert_eq!(again, 1, "{refused}");
+    assert_eq!(refused["code"], "mxv::permissions::not_granted");
+    assert_eq!(down, 0, "{stopped}");
+}

@@ -74,11 +74,11 @@ other heavy job with `deadband run --label <label> -- <command>`.
 
 ## When mxv up asks for permissions
 
-`mxv up` and `mxv restart` refuse with `mxv::permissions::not_granted` when a
-unit is new or asks for more permissions than a person has granted to the
-repository, and they change nothing. Only a person can grant, by running
-`mxv up` in a terminal and answering yes, so hand that step to the person and
-quote the permissions the failure lists. `mxv exec UNIT` refuses the same way.
+`mxv up`, `mxv restart` and `mxv exec UNIT` refuse with
+`mxv::permissions::not_granted` when a unit is new or asks for more
+permissions than a person granted its repository, and change nothing. Only a
+person at a terminal can grant, with `mxv up` or `mxv grant --all`, so hand
+that step to the person and quote what the failure lists.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too to stop them all.
 

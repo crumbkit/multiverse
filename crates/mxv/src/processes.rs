@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crumbkit::{Batch, Document, Listing, Run, Stream};
-use multiverse::phase::Growth;
 use multiverse::{
     Approvals, AskedSecret, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Error, Git,
     Granting, Manifest, ManifestError, Marker, Needed, Reclaimed, Runs, SecretAsk, Store, SyncMode,
@@ -24,6 +23,7 @@ use crate::admission::Deadband;
 use crate::cli::{LogsArgs, PortsResetArgs, ProcessesArgs, StatusArgs};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::grants::question;
 use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::RunFailure;
@@ -608,26 +608,6 @@ fn secret_question(ask: &SecretAsk) -> String {
             source.granted_words(),
             file.display()
         ));
-    }
-    text.push_str("Grant them? [y/N] ");
-    text
-}
-
-/// Returns the question that asks a person to grant `growth` to the
-/// repository `repository` at `paths`: the repository, each unit and what
-/// it asks for in plain words, and `Grant them? [y/N] `. It shows no hash.
-fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> String {
-    let paths: Vec<String> = paths
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect();
-    let mut text = format!(
-        "Repository {repository} ({}) asks for these permissions:\n",
-        paths.join(", ")
-    );
-    for line in growth.lines() {
-        text.push_str(&line);
-        text.push('\n');
     }
     text.push_str("Grant them? [y/N] ");
     text
