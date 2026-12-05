@@ -381,6 +381,27 @@ fn a_yes_to_the_secret_question_after_the_permission_question_grants_the_referen
 }
 
 #[test]
+fn the_secret_question_shows_a_bidi_override_in_a_reference_as_its_unicode_escape() {
+    let place = Place::new();
+    let spec = SECRET_SPEC.replace("client/credential", "client\u{202e}/credential");
+    write(place.dir.path().join("triage/starmap.toml"), &spec);
+    let context = place.context();
+
+    let mut prompt = Vec::new();
+    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
+        Vec::new()
+    });
+
+    assert!(asked.is_ok(), "{asked:?}");
+    let prompt = String::from_utf8(prompt).unwrap();
+    assert!(!prompt.contains('\u{202e}'), "{prompt:?}");
+    assert!(
+        prompt.contains("op://acme-staging/client\\u{202e}/credential in 1password"),
+        "{prompt:?}"
+    );
+}
+
+#[test]
 fn a_no_to_the_secret_question_fails_nothing_and_grants_nothing() {
     let (_place, context) = with_secret();
 

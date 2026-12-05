@@ -164,13 +164,13 @@ fn passes(name: &str) -> bool {
 }
 
 /// The environment that mxv's `main` read. Phase's keepers and the processes
-/// they start receive `PATH`, `HOME` and the variables of [`PASSED_THROUGH`],
-/// and phase's `docker exec` also receives those whose names start with
-/// `DOCKER_`. `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_SESSION_`
-/// variables decide whether `up` reads 1Password through starmap's agent.
-/// A granted `env` source reads any other variable, and the `gh` or `aws` a
-/// source runs receives them all but those its source withholds. A variable
-/// whose name or value is not UTF-8 is left out.
+/// they start receive `PATH`, `HOME` and the variables of [`PASSED_THROUGH`];
+/// phase's `docker exec` receives only `PATH`, `HOME` and the `DOCKER_`
+/// variables. `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_SESSION_`
+/// variables decide whether `up` reads 1Password through starmap's agent. A
+/// granted `env` source reads any other variable. The `gh` or `aws` a source
+/// runs receives every variable but those its source withholds, with `PATH`
+/// cut to its absolute directories. Non-UTF-8 variables are left out.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallerEnvironment {
     /// The variables, by name.
