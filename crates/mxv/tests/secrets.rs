@@ -102,6 +102,12 @@ impl Setup {
     /// Returns the setup of [`Setup::new`] whose dispatcher's starmap file
     /// is `spec`.
     fn with_spec(works: bool, spec: &str) -> Self {
+        Self::with_files(works, MANIFEST, spec)
+    }
+
+    /// Returns the setup of [`Setup::new`] whose repository holds the
+    /// manifest `manifest` and the dispatcher's starmap file `spec`.
+    fn with_files(works: bool, manifest: &str, spec: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let setup = Self {
             dir,
@@ -112,7 +118,7 @@ impl Setup {
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         write_text(&config, &setup.ports.config_line());
         setup.fake_op(works);
-        setup.repository(spec);
+        setup.repository(manifest, spec);
         let (exit, document) = setup.json(&["new", "triage", "--repo", "dispatch"]);
         assert_eq!(exit, 0, "{document}");
         setup
@@ -163,12 +169,12 @@ impl Setup {
     /// Makes the clone `dispatch` of a bare origin `dispatch.git`, whose
     /// one commit on `main` holds the manifest and the dispatcher's starmap
     /// file `spec`.
-    fn repository(&self, spec: &str) {
+    fn repository(&self, manifest: &str, spec: &str) {
         let root = self.root();
         let seed = root.join("dispatch-seed");
         fs::create_dir_all(&seed).unwrap();
         git(&seed, &["init", "--quiet", "--initial-branch=main"]);
-        for (path, text) in [("mxv.toml", MANIFEST), ("dispatcher/starmap.toml", spec)] {
+        for (path, text) in [("mxv.toml", manifest), ("dispatcher/starmap.toml", spec)] {
             fs::create_dir_all(seed.join(path).parent().unwrap()).unwrap();
             write_text(&seed.join(path), text);
             git(&seed, &["add", path]);
@@ -220,7 +226,18 @@ impl Setup {
     /// Runs `mxv` with `args` and `--json`, and returns the exit code and
     /// the JSON document.
     fn json(&self, args: &[&str]) -> (i32, Value) {
-        let output = self.command(args).arg("--json").output().unwrap();
+        self.json_with(args, &[])
+    }
+
+    /// Runs `mxv` with `args`, `--json` and the variables `vars` added to
+    /// its environment, and returns the exit code and the JSON document.
+    fn json_with(&self, args: &[&str], vars: &[(&str, &str)]) -> (i32, Value) {
+        let output = self
+            .command(args)
+            .envs(vars.iter().copied())
+            .arg("--json")
+            .output()
+            .unwrap();
         let document = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
             panic!(
                 "printed no JSON ({error}): {}{}",
@@ -1088,5 +1105,610 @@ fn a_mistyped_manifest_value_reaches_no_output_of_the_commands_that_read_the_man
     assert!(
         !setup.op_log().exists(),
         "mxv ran op for a manifest it could not read"
+    );
+}
+
+/// The fake token that the fake `gh` prints.
+const FAKE_TOKEN: &str = "gho_faketoken0042";
+
+/// The fake key id, secret key and session token that the fake `aws`
+/// prints.
+const FAKE_AWS: [&str; 3] = [
+    "AKIAFAKE0042",
+    "fake-aws-secret-0042",
+    "fake-aws-session-0042",
+];
+
+/// The fake value of the variable that the `env` source reads.
+const FAKE_NPM: &str = "npm_fake0042";
+
+/// A starmap variable `name` that is a required secret without a bind.
+fn secret_variable(name: &str) -> String {
+    format!(
+        "[variables.{name}]\npurpose = \"A credential the dispatcher uses.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n\n"
+    )
+}
+
+/// [`MANIFEST`] with `tables` in place of its `[secrets.client_secret]`
+/// table.
+fn manifest_with(tables: &str) -> String {
+    let units = MANIFEST
+        .split_once("[secrets.client_secret]")
+        .map_or(MANIFEST, |(units, _)| units);
+    format!("{units}{tables}")
+}
+
+impl Setup {
+    /// Returns a setup whose dispatcher reads the secrets `variables`, each
+    /// from the source that the table of `tables` named after it gives.
+    /// It writes a fake `gh` and `aws` that fail, first on `PATH`, so no
+    /// test reaches a real CLI in `/usr/bin`, as a CI runner has; a test
+    /// that needs a value writes its own fake over them.
+    fn with_sources(variables: &[&str], tables: &str) -> Self {
+        let spec: String = variables.iter().map(|name| secret_variable(name)).collect();
+        let setup = Self::with_files(true, &manifest_with(tables), &spec);
+        for program in SOURCE_PROGRAMS {
+            setup.fake_program(program, "exit 1\n");
+        }
+        setup
+    }
+
+    /// Writes the fake program `name`, first on `PATH`, that appends its
+    /// arguments to `<name>.log` and then runs the shell text `body`.
+    fn fake_program(&self, name: &str, body: &str) {
+        let log = self.root().join(format!("{name}.log"));
+        let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}", log.display());
+        let path = self.bin().join(name);
+        write_text(&path, &script);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Returns the runs that the fake program `name` logged that read a
+    /// value, leaving out the checks that `mxv preflight` and `up`'s
+    /// announcement run, `gh auth status` and `aws sts`.
+    fn runs_of(&self, name: &str) -> Vec<String> {
+        fs::read_to_string(self.root().join(format!("{name}.log")))
+            .map(|text| {
+                text.lines()
+                    .filter(|line| !line.starts_with("auth status") && !line.starts_with("sts "))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns the checks that the fake program `name` logged.
+    fn checks_of(&self, name: &str) -> Vec<String> {
+        fs::read_to_string(self.root().join(format!("{name}.log")))
+            .map(|text| {
+                text.lines()
+                    .filter(|line| line.starts_with("auth status") || line.starts_with("sts "))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns the variables that the dispatcher wrote to `seen.txt`.
+    fn seen(&self) -> String {
+        fs::read_to_string(self.checkout().join("seen.txt")).unwrap()
+    }
+
+    /// Returns each entry of the secret grant files under the state
+    /// directory, as JSON.
+    fn secret_grant_entries(&self) -> Vec<Value> {
+        let mut files = Vec::new();
+        holding_text(
+            &self.root().join("state"),
+            "phase/secret-grants/v1",
+            &mut files,
+        );
+        files
+            .iter()
+            .flat_map(|path| {
+                let document: Value =
+                    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+                // `apps` holds each app's entries.
+                document["apps"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|apps| apps.values())
+                    .flat_map(|entries| entries.as_array().cloned().unwrap_or_default())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// Returns each file under the state and data directories that holds
+    /// one of `values`.
+    fn files_holding(&self, values: &[&str]) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for value in values {
+            for dir in ["state", "data"] {
+                holding_text(&self.root().join(dir), value, &mut found);
+            }
+        }
+        found
+    }
+}
+
+/// Adds each file under `dir` whose bytes hold `text` to `found`.
+fn holding_text(dir: &Path, text: &str, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            holding_text(&path, text, found);
+        } else if kind.is_file()
+            && fs::read(&path).is_ok_and(|bytes| {
+                bytes
+                    .windows(text.len())
+                    .any(|window| window == text.as_bytes())
+            })
+        {
+            found.push(path);
+        }
+    }
+}
+
+/// The programs that the `github-login` and `aws-profile` sources run.
+const SOURCE_PROGRAMS: [&str; 2] = ["gh", "aws"];
+
+/// Returns the first file named `program` in the directories of the
+/// `PATH` text `path`, as a shell finds it.
+fn first_on_path(path: &str, program: &str) -> Option<PathBuf> {
+    path.split(':')
+        .map(|dir| Path::new(dir).join(program))
+        .find(|candidate| candidate.is_file())
+}
+
+/// The table of a GitHub token from the GitHub CLI's login.
+const GITHUB_TABLE: &str = "[secrets.GH_TOKEN]\nsource = \"github-login\"\n";
+
+/// The tables of the three AWS variables from the profile `deploy`.
+const AWS_TABLES: &str = "[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.AWS_SECRET_ACCESS_KEY]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.AWS_SESSION_TOKEN]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n";
+
+/// The three AWS variables.
+const AWS_VARIABLES: [&str; 3] = [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+];
+
+/// The table of an npm token that the dispatcher receives as `NPM_TOKEN`
+/// from the variable `SHELL_NPM_TOKEN` of mxv's environment.
+const ENV_TABLE: &str = "[secrets.NPM_TOKEN]\nsource = \"env\"\nvariable = \"SHELL_NPM_TOKEN\"\n";
+
+/// The body of a fake `aws` that prints [`FAKE_AWS`] as credentials.
+fn aws_body() -> String {
+    format!(
+        "printf '%s' '{{\"Version\": 1, \"AccessKeyId\": \"{}\", \"SecretAccessKey\": \"{}\", \"SessionToken\": \"{}\"}}'\n",
+        FAKE_AWS[0], FAKE_AWS[1], FAKE_AWS[2]
+    )
+}
+
+#[test]
+fn a_setup_with_sources_finds_its_fake_gh_and_aws_before_any_real_one() {
+    let setup = Setup::with_sources(&["GH_TOKEN"], GITHUB_TABLE);
+    let path = format!("{}:{PATH}", setup.bin().display());
+
+    for program in SOURCE_PROGRAMS {
+        assert_eq!(
+            first_on_path(&path, program),
+            Some(setup.bin().join(program)),
+            "a test of a source could run the real {program}"
+        );
+    }
+}
+
+#[test]
+fn a_signed_in_gh_token_reaches_the_process_and_no_file_holds_it() {
+    let setup = Setup::with_sources(&["GH_TOKEN"], GITHUB_TABLE);
+    setup.fake_program("gh", &format!("printf '%s\\n' '{FAKE_TOKEN}'\n"));
+    setup.grant_references(1);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        setup
+            .seen()
+            .lines()
+            .any(|line| line == format!("GH_TOKEN={FAKE_TOKEN}")),
+        "the dispatcher did not receive the token"
+    );
+    assert_eq!(setup.runs_of("gh"), ["auth token --hostname github.com"]);
+    assert_eq!(setup.files_holding(&[FAKE_TOKEN]), Vec::<PathBuf>::new());
+    assert!(!document.to_string().contains(FAKE_TOKEN));
+}
+
+#[test]
+fn a_gh_that_is_not_signed_in_fails_only_its_unit_and_prints_no_output_of_gh() {
+    let setup = Setup::with_sources(&["GH_TOKEN"], GITHUB_TABLE);
+    setup.fake_program(
+        "gh",
+        &format!("echo 'leaked {FAKE_TOKEN}'\necho 'You are not logged into any GitHub hosts {FAKE_TOKEN}' >&2\nexit 1\n"),
+    );
+    setup.grant_references(1);
+
+    let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert_eq!(failure["fields"]["store"], "github-login", "{document}");
+    assert_eq!(failure["fields"]["reference"], "github.com", "{document}");
+    let file = setup.checkout().join("mxv.toml");
+    assert_eq!(
+        failure["message"],
+        format!(
+            "mxv could not read the secret GH_TOKEN of the unit dispatcher from your GitHub login for github.com, which {} names, because `gh auth token` exited with an error, so mxv did not start dispatcher",
+            file.display()
+        ),
+        "{document}"
+    );
+    let recovery = failure["recovery"].to_string();
+    assert!(
+        recovery.contains("sign in with `gh auth login --hostname github.com`"),
+        "{document}"
+    );
+    assert_eq!(row(&document, "notes")["state"], "running", "{document}");
+    for text in [
+        document.to_string(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ] {
+        assert!(!text.contains(FAKE_TOKEN), "{text}");
+        assert!(!text.contains("not logged into"), "{text}");
+    }
+}
+
+#[test]
+fn each_field_of_an_aws_profile_reaches_its_variable() {
+    let setup = Setup::with_sources(&AWS_VARIABLES, AWS_TABLES);
+    setup.fake_program("aws", &aws_body());
+    setup.grant_references(3);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let seen = setup.seen();
+    for (variable, value) in AWS_VARIABLES.iter().zip(FAKE_AWS) {
+        assert!(
+            seen.lines()
+                .any(|line| line == format!("{variable}={value}")),
+            "the dispatcher did not receive {variable}"
+        );
+    }
+    assert_eq!(
+        setup.runs_of("aws"),
+        ["configure export-credentials --profile deploy --format process"],
+        "mxv ran aws more than once for one profile"
+    );
+    assert_eq!(
+        setup.checks_of("aws"),
+        ["sts get-caller-identity --profile deploy"],
+        "the announcement checked one profile more than once"
+    );
+}
+
+#[test]
+fn an_expired_aws_profile_fails_only_its_unit_and_prints_no_output_of_aws() {
+    let setup = Setup::with_sources(&AWS_VARIABLES, AWS_TABLES);
+    setup.fake_program(
+        "aws",
+        &format!("echo '{}' \necho 'Error when retrieving token from sso: Token has expired {}' >&2\nexit 255\n", FAKE_AWS[1], FAKE_AWS[1]),
+    );
+    setup.grant_references(3);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert_eq!(failure["fields"]["store"], "aws-profile", "{document}");
+    assert_eq!(
+        failure["fields"]["reference"], "deploy#AccessKeyId",
+        "{document}"
+    );
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("from the AWS profile deploy, which "),
+        "{document}"
+    );
+    assert!(
+        failure["message"].as_str().unwrap().contains(
+            "because `aws configure export-credentials` exited with an error, so mxv did not start dispatcher"
+        ),
+        "{document}"
+    );
+    assert!(
+        failure["recovery"]
+            .to_string()
+            .contains("sign in with `aws sso login --profile deploy`"),
+        "{document}"
+    );
+    assert_eq!(row(&document, "notes")["state"], "running", "{document}");
+    let text = document.to_string();
+    assert!(!text.contains(FAKE_AWS[1]), "{text}");
+    assert!(!text.contains("Token has expired"), "{text}");
+}
+
+#[test]
+fn a_profile_without_a_session_token_names_the_temporary_credentials_it_needs() {
+    let setup = Setup::with_sources(&AWS_VARIABLES, AWS_TABLES);
+    setup.fake_program(
+        "aws",
+        &format!(
+            "printf '%s' '{{\"Version\": 1, \"AccessKeyId\": \"{}\", \"SecretAccessKey\": \"{}\"}}'\n",
+            FAKE_AWS[0], FAKE_AWS[1]
+        ),
+    );
+    setup.grant_references(3);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(
+        failure["fields"]["variable"], "AWS_SESSION_TOKEN",
+        "{document}"
+    );
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("because the profile gives no session token"),
+        "{document}"
+    );
+    assert!(
+        failure["recovery"].to_string().contains(
+            "give the profile deploy temporary credentials, or make AWS_SESSION_TOKEN optional in starmap.toml"
+        ),
+        "{document}"
+    );
+}
+
+#[test]
+fn an_env_source_passes_the_value_under_the_declared_name() {
+    let setup = Setup::with_sources(&["NPM_TOKEN"], ENV_TABLE);
+    setup.grant_references(1);
+
+    let (exit, document) =
+        setup.json_with(&["up", "-w", "triage"], &[("SHELL_NPM_TOKEN", FAKE_NPM)]);
+
+    assert_eq!(exit, 0, "{document}");
+    let seen = setup.seen();
+    assert!(
+        seen.lines()
+            .any(|line| line == format!("NPM_TOKEN={FAKE_NPM}")),
+        "the dispatcher did not receive NPM_TOKEN"
+    );
+    assert!(!seen.contains("SHELL_NPM_TOKEN"), "{seen}");
+}
+
+#[test]
+fn an_unset_env_source_fails_only_its_unit() {
+    let setup = Setup::with_sources(&["NPM_TOKEN"], "[secrets.NPM_TOKEN]\nsource = \"env\"\n");
+    setup.grant_references(1);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert_eq!(
+        failure["message"],
+        "mxv could not read the secret NPM_TOKEN of the unit dispatcher from the variable NPM_TOKEN of the environment mxv runs in, because it is not set, so mxv did not start dispatcher",
+        "{document}"
+    );
+    assert!(
+        failure["recovery"]
+            .to_string()
+            .contains("set NPM_TOKEN in the shell you run mxv from"),
+        "{document}"
+    );
+    assert_eq!(row(&document, "notes")["state"], "running", "{document}");
+}
+
+#[test]
+fn an_ungranted_source_fails_its_unit_without_running_gh() {
+    let setup = Setup::with_sources(&["GH_TOKEN"], GITHUB_TABLE);
+    setup.fake_program("gh", &format!("printf '%s\\n' '{FAKE_TOKEN}'\n"));
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
+    assert_eq!(failure["fields"]["store"], "github-login", "{document}");
+    assert!(setup.runs_of("gh").is_empty(), "mxv ran gh without a grant");
+}
+
+#[test]
+fn a_yes_to_a_github_login_source_records_its_store_and_host_and_no_value() {
+    let setup = Setup::with_sources(&["GH_TOKEN"], GITHUB_TABLE);
+    setup.fake_program("gh", &format!("printf '%s\\n' '{FAKE_TOKEN}'\n"));
+
+    setup.grant_references(1);
+
+    let entries = setup.secret_grant_entries();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["variable"], "GH_TOKEN");
+    assert_eq!(entries[0]["store"], "github-login");
+    assert_eq!(entries[0]["reference"], "github.com");
+    assert!(setup.runs_of("gh").is_empty(), "a grant ran gh");
+    assert_eq!(setup.files_holding(&[FAKE_TOKEN]), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_changed_aws_profile_asks_again_and_the_old_grant_does_not_cover_it() {
+    let setup = Setup::with_sources(&AWS_VARIABLES, AWS_TABLES);
+    setup.fake_program("aws", &aws_body());
+    setup.grant_references(3);
+    write_text(
+        &setup.checkout().join("mxv.toml"),
+        &manifest_with(&AWS_TABLES.replace("\"deploy\"", "\"other\"")),
+    );
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
+    assert_eq!(
+        failure["fields"]["reference"], "other#AccessKeyId",
+        "{document}"
+    );
+    assert!(
+        setup.runs_of("aws").is_empty(),
+        "mxv ran aws for an ungranted profile"
+    );
+    let references: Vec<String> = setup
+        .secret_grant_entries()
+        .iter()
+        .map(|entry| entry["reference"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        references,
+        [
+            "deploy#AccessKeyId",
+            "deploy#SecretAccessKey",
+            "deploy#SessionToken"
+        ]
+    );
+    setup.grant_references(3);
+}
+
+/// The table of a deploy key that reads the field `field` of the AWS
+/// profile `deploy`.
+fn deploy_key_table(field: &str) -> String {
+    format!(
+        "[secrets.DEPLOY_KEY]\nsource = \"aws-profile\"\nprofile = \"deploy\"\nfield = \"{field}\"\n"
+    )
+}
+
+#[test]
+fn a_changed_aws_field_asks_again_and_the_old_grant_does_not_cover_it() {
+    let setup = Setup::with_sources(&["DEPLOY_KEY"], &deploy_key_table("AccessKeyId"));
+    setup.fake_program("aws", &aws_body());
+    setup.grant_references(1);
+    write_text(
+        &setup.checkout().join("mxv.toml"),
+        &manifest_with(&deploy_key_table("SecretAccessKey")),
+    );
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
+    assert_eq!(
+        failure["fields"]["reference"], "deploy#SecretAccessKey",
+        "{document}"
+    );
+    assert!(
+        setup.runs_of("aws").is_empty(),
+        "mxv ran aws for an ungranted field"
+    );
+}
+
+#[test]
+fn an_unchanged_aws_field_stays_granted_and_reaches_the_process() {
+    let setup = Setup::with_sources(&["DEPLOY_KEY"], &deploy_key_table("SecretAccessKey"));
+    setup.fake_program("aws", &aws_body());
+    setup.grant_references(1);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(setup.runs_of("aws").len(), 1);
+}
+
+#[test]
+fn no_file_under_the_state_and_data_directories_holds_a_source_value() {
+    let mut variables = vec!["GH_TOKEN", "NPM_TOKEN"];
+    variables.extend(AWS_VARIABLES);
+    let setup = Setup::with_sources(
+        &variables,
+        &format!("{GITHUB_TABLE}\n{AWS_TABLES}\n{ENV_TABLE}"),
+    );
+    setup.fake_program("gh", &format!("printf '%s\\n' '{FAKE_TOKEN}'\n"));
+    setup.fake_program("aws", &aws_body());
+    setup.grant_references(5);
+
+    let (exit, document) =
+        setup.json_with(&["up", "-w", "triage"], &[("SHELL_NPM_TOKEN", FAKE_NPM)]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json_with(
+        &["restart", "-w", "triage", "dispatcher"],
+        &[("SHELL_NPM_TOKEN", FAKE_NPM)],
+    );
+    assert_eq!(exit, 0, "{document}");
+
+    let mut values = vec![FAKE_TOKEN, FAKE_NPM];
+    values.extend(FAKE_AWS);
+    assert_eq!(setup.files_holding(&values), Vec::<PathBuf>::new());
+    let seen = setup.seen();
+    for value in values {
+        assert!(
+            seen.contains(value),
+            "the dispatcher did not receive {value}"
+        );
+        assert!(!document.to_string().contains(value), "{document}");
+    }
+}
+
+#[test]
+fn a_helper_that_aws_starts_by_name_never_runs_from_a_relative_path_entry_of_the_checkout_mxv_runs_in()
+ {
+    let setup = Setup::with_sources(&AWS_VARIABLES, AWS_TABLES);
+    setup.fake_program("aws", &format!("credential-helper\n{}", aws_body()));
+    setup.fake_program("credential-helper", "");
+    let stray = setup.root().join("stray.log");
+    let tools = setup.checkout().join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let helper = tools.join("credential-helper");
+    write_text(
+        &helper,
+        &format!("#!/bin/sh\necho ran >> '{}'\n", stray.display()),
+    );
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    setup.grant_references(3);
+
+    let output = setup
+        .command(&["up", "-w", "triage", "--json"])
+        .current_dir(setup.checkout())
+        .env("PATH", format!("tools:{}:{PATH}", setup.bin().display()))
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !stray.exists(),
+        "the checkout's tools/credential-helper ran"
+    );
+    assert!(
+        !setup.runs_of("credential-helper").is_empty(),
+        "aws did not start the helper of the absolute PATH entry"
+    );
+    let seen = setup.seen();
+    assert!(
+        seen.lines()
+            .any(|line| line == format!("AWS_ACCESS_KEY_ID={}", FAKE_AWS[0])),
+        "the dispatcher did not receive AWS_ACCESS_KEY_ID"
     );
 }

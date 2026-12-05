@@ -253,6 +253,7 @@ fn verdicts(
     let started = clock::now();
     let workspaces = configured(environment)?;
     let records = workspaces.list().map_err(MxvFailure::from)?;
+    let github = GitHub::on_path(environment.caller().path_dirs());
     let mut found = Vec::new();
     for workspace in records
         .workspaces
@@ -271,7 +272,7 @@ fn verdicts(
             continue;
         }
         let verdict = workspaces
-            .merge_verdict(&workspace, &GitHub)
+            .merge_verdict(&workspace, &github)
             .unwrap_or_else(|error| Verdict::Kept(format!("mxv could not read it: {error}")));
         found.push((workspace, verdict));
     }

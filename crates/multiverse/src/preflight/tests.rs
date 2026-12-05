@@ -3,10 +3,12 @@
     reason = "the tests read the real clock and write and read the approvals file"
 )]
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::manifest::{Manifest, Secret};
+use crate::manifest::{HostSource, Manifest, Secret};
+use crate::phase_plan::CallerEnvironment;
 use crate::preflight::{Approvals, Outcome, Preflight, sign_in_problem};
 
 fn secrets(text: &str) -> Vec<(String, Secret, PathBuf)> {
@@ -702,4 +704,385 @@ fn a_yes_waits_for_the_approvals_lock_and_writes_nothing_while_another_holds_it(
     drop(held);
     approvals.approve(&[pair(&list[0])]).unwrap();
     assert!(approvals.covers(&list[0].0, &list[0].1));
+}
+
+/// Writes the executable shell script `body` as `name` in `bin`.
+fn fake(bin: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(bin).unwrap();
+    let path = bin.join(name);
+    crate::testing::write(&path, format!("#!/bin/sh\n{body}"));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Runs the checks of the source tables of `text` with `bin` as the
+/// caller's `PATH` and the variables `vars`.
+fn run_sources(text: &str, bin: &Path, vars: &[(&str, &str)]) -> Preflight {
+    let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
+    let sources: Vec<(String, HostSource, PathBuf)> = manifest
+        .secret_sources
+        .into_values()
+        .flatten()
+        .map(|(name, source)| (name, source, PathBuf::from("/work/shop/mxv.toml")))
+        .collect();
+    let mut all = vec![(OsString::from("PATH"), bin.as_os_str().to_owned())];
+    all.extend(
+        vars.iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+    );
+    let caller = CallerEnvironment::from_vars(all);
+    Preflight::default().with_sources(
+        &sources,
+        Path::new("/work/shop"),
+        &caller,
+        Duration::from_secs(5),
+    )
+}
+
+/// Two AWS variables of one profile and an npm token from the environment.
+const SOURCES: &str = "[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.AWS_SECRET_ACCESS_KEY]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.NPM_TOKEN]\nsource = \"env\"\n\n[secrets.GH_TOKEN]\nsource = \"github-login\"\n";
+
+#[test]
+fn a_source_whose_check_fails_names_mxvs_own_sign_in_once_for_each_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let log = dir.path().join("checks.log");
+    fake(
+        &bin,
+        "aws",
+        &format!("echo \"aws $*\" >> '{}'\nexit 255\n", log.display()),
+    );
+    fake(
+        &bin,
+        "gh",
+        &format!("echo \"gh $*\" >> '{}'\nexit 0\n", log.display()),
+    );
+
+    let report = run_sources(SOURCES, &bin, &[]);
+
+    let outcomes: Vec<(&str, Outcome, Option<&str>)> = report
+        .checked
+        .iter()
+        .map(|checked| {
+            (
+                checked.name.as_str(),
+                checked.outcome,
+                checked.sign_in.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (
+                "AWS_ACCESS_KEY_ID",
+                Outcome::Failed,
+                Some("aws sso login --profile deploy")
+            ),
+            (
+                "AWS_SECRET_ACCESS_KEY",
+                Outcome::Failed,
+                Some("aws sso login --profile deploy")
+            ),
+            ("GH_TOKEN", Outcome::Works, None),
+            ("NPM_TOKEN", Outcome::Failed, None),
+        ]
+    );
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again"
+        )
+    );
+    let checks = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        checks.contains("aws sts get-caller-identity --profile deploy"),
+        "{checks}"
+    );
+    assert!(
+        checks.contains("gh auth status --hostname github.com"),
+        "{checks}"
+    );
+}
+
+#[test]
+fn a_source_whose_check_works_and_a_set_variable_need_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(&bin, "aws", "exit 0\n");
+    fake(&bin, "gh", "exit 0\n");
+
+    let report = run_sources(SOURCES, &bin, &[("NPM_TOKEN", "npm_fake0042")]);
+
+    assert!(report.missing().is_empty(), "{:?}", report.checked);
+    assert_eq!(report.message(), None);
+    assert!(
+        report
+            .checked
+            .iter()
+            .all(|checked| checked.source.is_some()),
+        "{:?}",
+        report.checked
+    );
+}
+
+#[test]
+fn a_source_whose_program_is_not_on_path_is_not_found_and_names_the_install() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        &dir.path().join("empty"),
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::NotFound);
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "1 sign-in is needed before work starts. Run `gh auth login --hostname github.com` after you install the GitHub CLI, `gh`, then run `mxv preflight` to check again"
+        )
+    );
+}
+
+#[test]
+fn a_source_program_in_a_relative_path_directory_is_not_run() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let log = dir.path().join("ran.log");
+    fake(
+        dir.path(),
+        "gh",
+        &format!("echo ran >> '{}'\nexit 0\n", fs_path(&log)),
+    );
+    let relative = PathBuf::from(dir.path().file_name().unwrap());
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        &relative,
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::NotFound);
+    assert!(!log.exists(), "mxv ran the gh of a relative PATH entry");
+}
+
+#[test]
+fn a_source_program_in_an_absolute_path_directory_runs() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let log = dir.path().join("ran.log");
+    fake(
+        dir.path(),
+        "gh",
+        &format!("echo ran >> '{}'\nexit 0\n", fs_path(&log)),
+    );
+    let absolute = std::fs::canonicalize(dir.path()).unwrap();
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        &absolute,
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::Works);
+    assert!(log.exists());
+}
+
+#[test]
+fn a_source_program_that_is_found_but_cannot_start_is_unrunnable_and_names_no_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = bin.join("gh");
+    crate::testing::write(&path, "#!/no/such/interpreter\n");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let report = run_sources("[secrets.GH_TOKEN]\nsource = \"github-login\"\n", &bin, &[]);
+
+    assert_eq!(report.checked[0].outcome, Outcome::Unrunnable);
+    let message = report.message().unwrap();
+    assert!(!message.contains("install"), "{message}");
+    assert!(
+        message.contains("gh auth login --hostname github.com"),
+        "{message}"
+    );
+}
+
+/// Returns `path` as text for a shell script.
+fn fs_path(path: &Path) -> String {
+    std::fs::canonicalize(path.parent().unwrap())
+        .unwrap()
+        .join(path.file_name().unwrap())
+        .display()
+        .to_string()
+}
+
+#[test]
+fn a_source_check_runs_at_the_root_with_only_the_absolute_path_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let log = root.join("helper.log");
+    fake(&root.join("bin"), "gh", "helper\nexit 0\n");
+    fake(
+        &root.join("tools"),
+        "helper",
+        &format!("pwd >> '{}'\n", log.display()),
+    );
+    let repository = tempfile::tempdir_in(".").unwrap();
+    let stray = std::fs::canonicalize(repository.path())
+        .unwrap()
+        .join("stray.log");
+    fake(
+        repository.path(),
+        "helper",
+        &format!("echo ran >> '{}'\n", stray.display()),
+    );
+    let relative = PathBuf::from(repository.path().file_name().unwrap());
+    let path = std::env::join_paths([
+        relative,
+        PathBuf::new(),
+        root.join("tools"),
+        root.join("bin"),
+    ])
+    .unwrap();
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        Path::new(&path),
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::Works);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "/\n");
+    assert!(
+        !stray.exists(),
+        "gh's helper ran from a relative PATH entry"
+    );
+}
+
+/// Returns the checkout of each row when the workspace `workspace` holds
+/// tables in the `mxv.toml` of the directories `dirs`.
+fn checkouts(workspace: &str, dirs: &[&str]) -> Vec<Option<String>> {
+    let sources: Vec<(String, HostSource, PathBuf)> = dirs
+        .iter()
+        .map(|dir| {
+            (
+                "NPM_TOKEN".to_owned(),
+                HostSource::Env {
+                    variable: "NPM_TOKEN".to_owned(),
+                },
+                Path::new(dir).join("mxv.toml"),
+            )
+        })
+        .collect();
+    let caller = CallerEnvironment::from_vars([(OsString::from("NPM_TOKEN"), OsString::from("x"))]);
+    Preflight::default()
+        .with_sources(
+            &sources,
+            Path::new(workspace),
+            &caller,
+            Duration::from_secs(5),
+        )
+        .checked
+        .into_iter()
+        .map(|checked| checked.checkout)
+        .collect()
+}
+
+#[test]
+fn a_rows_checkout_comes_from_its_path_so_a_checkout_named_as_the_workspace_is_still_named() {
+    assert_eq!(
+        checkouts("/work/web", &["/work/web", "/work/web/web"]),
+        [None, Some("web".to_owned())]
+    );
+}
+
+#[test]
+fn a_row_of_the_workspace_directory_names_no_checkout_whatever_the_folder_is_called() {
+    assert_eq!(checkouts("/work/other-name", &["/work/other-name"]), [None]);
+}
+
+/// A GitHub login for a host other than github.com.
+const ENTERPRISE: &str =
+    "[secrets.GH_TOKEN]\nsource = \"github-login\"\nhost = \"ghe.acme.example\"\n";
+
+#[test]
+fn a_github_login_check_never_passes_on_a_token_from_the_environment_mxv_runs_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(
+        &bin,
+        "gh",
+        "[ -n \"$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN\" ] && exit 0\nexit 1\n",
+    );
+
+    for variable in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ] {
+        let report = run_sources(ENTERPRISE, &bin, &[(variable, "env_token_0042")]);
+
+        assert_eq!(report.checked[0].outcome, Outcome::Failed, "{variable}");
+    }
+}
+
+#[test]
+fn a_github_login_check_passes_on_the_login_that_gh_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let config = dir.path().join("gh-config");
+    std::fs::create_dir_all(&config).unwrap();
+    crate::testing::write(config.join("hosts.yml"), "ghe.acme.example:\n");
+    fake(
+        &bin,
+        "gh",
+        "[ -f \"$GH_CONFIG_DIR/hosts.yml\" ] && exit 0\nexit 1\n",
+    );
+    let config_dir = config.display().to_string();
+
+    let report = run_sources(ENTERPRISE, &bin, &[("GH_CONFIG_DIR", config_dir.as_str())]);
+
+    assert_eq!(report.checked[0].outcome, Outcome::Works);
+}
+
+#[test]
+fn the_sign_in_for_a_host_other_than_github_com_says_a_repository_chose_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(&bin, "gh", "exit 1\n");
+
+    let report = run_sources(ENTERPRISE, &bin, &[]);
+
+    assert_eq!(report.checked[0].chosen_host(), Some("ghe.acme.example"));
+    assert_eq!(
+        report.checked[0].file.as_deref(),
+        Some(Path::new("/work/shop/mxv.toml"))
+    );
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "1 sign-in is needed before work starts. Run `gh auth login --hostname ghe.acme.example` for the host that a repository chose, then run `mxv preflight` to check again"
+        )
+    );
+}
+
+#[test]
+fn the_sign_in_for_github_com_names_no_chosen_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(&bin, "gh", "exit 1\n");
+
+    let report = run_sources("[secrets.GH_TOKEN]\nsource = \"github-login\"\n", &bin, &[]);
+
+    assert_eq!(report.checked[0].chosen_host(), None);
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "1 sign-in is needed before work starts. Run `gh auth login --hostname github.com`, then run `mxv preflight` to check again"
+        )
+    );
 }

@@ -22,8 +22,8 @@ use std::time::Duration;
 use crate::admission::Deadband;
 use crate::cli::{LogsArgs, PortsResetArgs, ProcessesArgs, StatusArgs};
 use crate::environment::Environment;
-use crate::failures::MxvFailure;
-use crate::grants::question;
+use crate::failures::{MxvFailure, shown};
+use crate::grants::{printable, question};
 use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::RunFailure;
@@ -580,33 +580,33 @@ fn ask_person(
     Ok(())
 }
 
-/// Returns the question that asks a person to let mxv read the secrets
-/// that `ask` names: the repository, then for each secret the unit, the
-/// variable, the store, the reference and the file that names it, and
-/// `Grant them? [y/N] `. It names no value.
+/// Returns the question, which names no value, that asks a person to let mxv
+/// read the secrets that `ask` names: the repository, then each secret's unit,
+/// variable, source and file, then `Grant them? [y/N] `. [`printable`] escapes
+/// all but the unit and the variable, which are validated names.
 fn secret_question(ask: &SecretAsk) -> String {
     let paths: Vec<String> = ask
         .paths()
         .iter()
-        .map(|path| path.display().to_string())
+        .map(|path| printable(&shown(path)))
         .collect();
     let mut text = format!(
         "Repository {} ({}) asks mxv to read these secrets:\n",
-        ask.repository(),
+        printable(ask.repository()),
         paths.join(", ")
     );
     for AskedSecret {
         unit,
         variable,
-        store,
-        reference,
+        source,
         file,
         ..
     } in ask.secrets()
     {
         text.push_str(&format!(
-            "  {unit} reads {variable} from {reference} in {store}, as {} says\n",
-            file.display()
+            "  {unit} reads {variable} from {}, as {} says\n",
+            printable(&source.granted_words()),
+            printable(&shown(file))
         ));
     }
     text.push_str("Grant them? [y/N] ");

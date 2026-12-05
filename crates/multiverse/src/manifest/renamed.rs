@@ -242,6 +242,7 @@ impl Manifest {
                 })
                 .collect(),
             secrets: self.secrets.clone(),
+            secret_sources: self.secret_sources.clone(),
             warnings: self.warnings.clone(),
             needs: self.needs.clone(),
             deployed: self.deployed.clone(),

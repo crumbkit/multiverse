@@ -450,3 +450,72 @@ fn a_sign_in_of_printable_ascii_with_quotes_and_backslashes_is_admitted_and_quot
         );
     }
 }
+
+/// The source tables of the preflight mockup: a GitHub login, two
+/// variables of the AWS profile `deploy` and an npm token from the
+/// environment.
+const SOURCES: &str = concat!(
+    "[secrets.GH_TOKEN]\nsource = \"github-login\"\n\n",
+    "[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n",
+    "[secrets.AWS_SECRET_ACCESS_KEY]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n",
+    "[secrets.NPM_TOKEN]\nsource = \"env\"\n",
+);
+
+impl Setup {
+    /// Writes a fake `gh` that exits with 0 and a fake `aws` that exits
+    /// with 255, as a signed-in GitHub CLI and an expired AWS profile do,
+    /// in a directory that comes first on `PATH`.
+    fn fake_clis(&self) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let bin = self.root().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for (name, body) in [("gh", "exit 0\n"), ("aws", "echo expired >&2\nexit 255\n")] {
+            let path = bin.join(name);
+            #[expect(clippy::disallowed_methods, reason = "the test writes a fake program")]
+            fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        bin
+    }
+}
+
+#[test]
+fn mxv_preflight_runs_mxvs_own_check_of_each_source_without_an_approval() {
+    let setup = Setup::new();
+    let bin = setup.fake_clis();
+    let path = format!("{}:{PATH}", bin.display());
+    let (exit, _, stderr) = setup.new_unapproved(SOURCES);
+    assert_eq!(exit, 0, "{stderr}");
+
+    let output = setup
+        .command()
+        .env("PATH", &path)
+        .args(["preflight", "-w", "triage"])
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+         GH_TOKEN: works\n\
+         NPM_TOKEN: set NPM_TOKEN in the environment you run mxv in (it is not set)\n\
+         2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again.\n"
+    );
+
+    let output = setup
+        .command()
+        .env("PATH", &path)
+        .env("NPM_TOKEN", "npm_fake0042")
+        .args(["preflight", "-w", "triage", "--json"])
+        .output()
+        .unwrap();
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = document["data"]["secrets"].as_array().unwrap();
+    let npm = rows.iter().find(|row| row["name"] == "NPM_TOKEN").unwrap();
+    assert_eq!(npm["works"], true, "{document}");
+    assert_eq!(npm["source"], "env", "{document}");
+    assert_eq!(npm["reference"], "NPM_TOKEN", "{document}");
+    assert!(!document.to_string().contains("npm_fake0042"), "{document}");
+}

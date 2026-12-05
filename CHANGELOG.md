@@ -33,8 +33,65 @@ workspace may need to act on.
   `SendRawEmail`, with this kind until Rustack implements SESv2. Each
   SESv2 request fails with HTTP status 500 and an `InternalError` whose
   message is `Operation SES v2 is not yet implemented`.
+- A `[secrets.<NAME>]` table may name a `source`, which gives a host
+  process the variable NAME from a credential the person already has:
+  `github-login` reads `gh auth token --hostname <host>` (`host` defaults
+  to `github.com`), `aws-profile` reads one field of
+  `aws configure export-credentials --profile <profile>`, and `env` reads
+  a variable of the environment mxv runs in (`variable` defaults to NAME).
+  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`
+  take their field by name, and any other variable names one with
+  `field`. A source table needs no `check` or `sign_in`. A checkout's
+  table applies to its own units, the workspace manifest's to every unit,
+  and the table's source replaces the starmap file's bind. Each read
+  needs a person's grant for the unit, variable, store and reference, as
+  a 1Password reference does. `mxv preflight` runs each source's own
+  check, `gh auth status` or `aws sts get-caller-identity`, without an
+  approval, and a source that cannot be read fails only its unit with
+  `mxv::secret::unavailable` and a hint that names the sign-in.
 
 ### Security
+
+- mxv never prints, logs or writes a value that a source table reads. It
+  runs `gh` and `aws` with standard input closed, standard error
+  discarded and at most 64 KiB of standard output held in memory, within
+  the unit's 20 seconds, and quotes nothing they print. The manifest
+  check refuses an `env` source that names `PATH`, `HOME`, or a variable
+  whose name starts with `OP_` or `MXV_`, and a `host` or `profile` that
+  is not plain text, so neither can become another argument. mxv runs
+  `gh` and `aws` only from an absolute directory of `PATH`, as an
+  executable file, so a relative or empty `PATH` entry cannot make it run
+  a repository's own `bin/gh`. An AWS grant names the profile and the
+  field, so a changed field asks again. `mxv preflight` and the
+  announcement of `mxv new`, `mxv restore` and `mxv up` run `gh auth
+  status` and `aws sts get-caller-identity` without a grant, because
+  they give mxv no value; they still run a profile's `credential_process`
+  and its prompts for any profile a manifest names, and each host and
+  profile adds up to 20 seconds when its program hangs.
+- A `github-login` source reads only the login that `gh auth login`
+  stored. mxv runs `gh auth token` and `gh auth status` without
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and
+  `GITHUB_ENTERPRISE_TOKEN`, so a repository that names a host of its own
+  never receives an enterprise token that the shell exports. To pass a
+  token from the environment, use an `env` source.
+- mxv runs `gh` and `aws`, and its checks of them, in `/` with `PATH`
+  reduced to its absolute directories, so a helper they start by name is
+  not found in a repository. A relative `AWS_CONFIG_FILE`,
+  `AWS_SHARED_CREDENTIALS_FILE` or `GH_CONFIG_DIR` now resolves against
+  `/`, and a `PATH` entry that is not absolute, such as an unexpanded
+  `~/bin`, is dropped for them.
+- mxv no longer runs `op` by bare name. It runs the `op` of the first
+  absolute directory of `PATH` that holds one, so an `op` that only a
+  relative `PATH` entry holds is not found.
+- `mxv sweep`, and the sweep that `mxv new` runs first, run the `gh` of the
+  first absolute directory of `PATH` that holds one, with `PATH` reduced to
+  its absolute directories, so a checkout's own `bin/gh` never runs.
+- The secret question of `mxv up` and `mxv restart` prints control
+  characters in a repository's folder name, its paths and its files as
+  escapes, such as `\u{1b}`, as the permission questions do.
+- For a GitHub host other than github.com, the sign-in line of
+  `mxv preflight` names the `mxv.toml` that chose the host, and its
+  summary says that a repository chose it.
 
 - When a process loses a need for a postgres service, `up` now also
   revokes CONNECT and TEMPORARY that its role holds directly on that
@@ -163,8 +220,18 @@ workspace may need to act on.
   `up` report those checks as not approved and do not run them.
 - Breaking: the preflight document is now `mxv/preflight/v3`. Each
   `secrets` row gains `sign_in`, the approved `sign_in` of a check that
-  ran and did not work, or null. The library's `Checked` gains the public
-  field `sign_in`, and `Approvals` gains `outdated`. `Approvals::covers`
+  ran and did not work, or null, and `source`, `reference` and `checkout`,
+  which name a source table's source, its host, profile or variable, and
+  the checkout whose own `mxv.toml` names it, or null. The reason gains
+  `not_found`, for a source's program on no absolute directory of `PATH`.
+  The library's `Checked` gains the public fields `sign_in`, `source`,
+  `checkout` and `file`, and `Outcome` gains `NotFound`, so a caller that
+  builds `Checked` with a struct literal or matches `Outcome` exhaustively
+  must change; `Preflight::with_sources` takes the workspace's directory
+  and each source with the manifest file that names it, which
+  `Workspace::secret_sources` returns. `GitHub` is built with
+  `GitHub::on_path` and the directories of the caller's `PATH`.
+  `Approvals` gains `outdated`. `Approvals::covers`
   takes the secret's name before the secret, and `Approvals::approve`
   takes each secret with its name and can fail with `Error::Busy` while
   another yes holds the lock.

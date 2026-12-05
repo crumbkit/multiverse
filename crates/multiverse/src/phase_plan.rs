@@ -67,6 +67,7 @@ pub(crate) mod provided;
 mod refused;
 pub(crate) mod secrets;
 mod services;
+mod source_program;
 #[cfg(test)]
 mod tests;
 mod urls;
@@ -162,14 +163,14 @@ fn passes(name: &str) -> bool {
     PASSED_THROUGH.contains(&name)
 }
 
-/// The environment that mxv's `main` read, which phase's keepers and the
-/// processes they start receive part of: `PATH` and `HOME`, and the
-/// variables of [`PASSED_THROUGH`]. It also keeps the variables whose names
-/// start with `DOCKER_`, which only phase's `docker exec` receives, and
-/// `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_SESSION_`
-/// variables, which only decide whether `up` reads 1Password through
-/// starmap's agent, and which no process receives. A variable whose name
-/// or value is not UTF-8 is left out.
+/// The environment that mxv's `main` read, less any variable whose name or
+/// value is not UTF-8. Each reader takes its own part of it: a manifest's
+/// processes get [`PASSED_THROUGH`], `docker_environment` is what a
+/// `docker` command that clears its environment gets, an `env` source reads
+/// what the manifest's parser allows, and `for_source_program` is
+/// what a source's `gh` or `aws` gets. Programs mxv starts without clearing
+/// their environment, such as `op` and most `docker` commands, inherit
+/// mxv's whole environment, not this value.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallerEnvironment {
     /// The variables, by name.
@@ -186,21 +187,20 @@ impl std::fmt::Debug for CallerEnvironment {
 }
 
 impl CallerEnvironment {
-    /// Returns the environment of `vars`, such as `std::env::vars_os()`,
-    /// keeping only the variables that phase or a host process receives.
+    /// Returns the environment of `vars`, such as `std::env::vars_os()`.
+    /// Each reader below picks the variables it gives out by name.
     pub fn from_vars(vars: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
         let vars = vars
             .into_iter()
             .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-            .filter(|(name, _)| {
-                passes(name)
-                    || chooses_docker(name)
-                    || secrets::reads_one_password(name)
-                    || PHASE_SETS.contains(&name.as_str())
-            })
             .map(|(name, value)| (name, Redacted::new(value)))
             .collect();
         Self { vars }
+    }
+
+    /// Returns the variable `name`, which only a granted `env` source reads.
+    pub(crate) fn variable(&self, name: &str) -> Option<&str> {
+        self.vars.get(name).map(Redacted::reveal)
     }
 
     /// Returns the directories of the caller's `PATH`, in order.

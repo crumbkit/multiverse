@@ -45,7 +45,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::manifest::{
-    FormerDatabases, Joined, Manifest, ManifestError, ManifestProblem, Secret, Task, TaskName,
+    FormerDatabases, HostSource, Joined, Manifest, ManifestError, ManifestProblem, Secret, Task,
+    TaskName,
 };
 use crate::name::MOST_NAME_BYTES;
 use crate::needs::Holder;
@@ -409,6 +410,9 @@ fn absorb(into: &mut Manifest, from: Manifest, root: &Path) {
     into.warnings.extend(from.warnings);
     // Each file's needs are held by their own file, so no two collide.
     into.needs.extend(from.needs);
+    // Each file's secret sources are held by their own file too, so a
+    // checkout's table reaches only its own units.
+    into.secret_sources.extend(from.secret_sources);
     // Only the workspace manifest keeps its deployed tables, because
     // `held_by` drops a checkout's.
     into.deployed.extend(from.deployed);
@@ -679,21 +683,8 @@ impl Workspace {
     ///
     /// Returns the [`ManifestError`] of a file.
     pub fn secrets(&self) -> Result<Vec<(String, Secret, PathBuf)>, ManifestError> {
-        let mut files: Vec<(Manifest, PathBuf)> = Vec::new();
-        if self.has_several_checkouts() {
-            if let Some(manifest) = self.workspace_manifest()? {
-                files.push((manifest, self.path.clone()));
-            }
-            for checkout in &self.checkouts {
-                if let Some(manifest) = Manifest::read_as(&checkout.path, &self.names)? {
-                    files.push((manifest, checkout.path.clone()));
-                }
-            }
-        } else if let Some(manifest) = self.manifest()? {
-            files.push((manifest, self.manifest_root().to_path_buf()));
-        }
         let mut found: Vec<(String, Secret, PathBuf)> = Vec::new();
-        for (manifest, dir) in files {
+        for (manifest, dir) in self.secret_files()? {
             for (name, secret) in manifest.secrets {
                 match found.iter().find(|(known, _, _)| *known == name) {
                     None => found.push((name, secret, dir.clone())),
@@ -714,6 +705,53 @@ impl Workspace {
         }
         found.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(found)
+    }
+
+    /// Returns each `[secrets.*]` table with a source that the workspace's
+    /// manifest files declare, with the path of its file, in name
+    /// order, as [`Workspace::secrets`] reads the files. A table that two
+    /// files declare with the same source appears once, and a name that
+    /// two files give different sources appears once for each, because
+    /// each checkout's table applies to its own units.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`ManifestError`] of a file.
+    pub fn secret_sources(&self) -> Result<Vec<(String, HostSource, PathBuf)>, ManifestError> {
+        let mut found: Vec<(String, HostSource, PathBuf)> = Vec::new();
+        for (manifest, dir) in self.secret_files()? {
+            for (name, source) in manifest.secret_sources.into_values().flatten() {
+                if !found
+                    .iter()
+                    .any(|(known, same, _)| *known == name && *same == source)
+                {
+                    found.push((name, source, dir.join(&*self.names.file)));
+                }
+            }
+        }
+        found.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        Ok(found)
+    }
+
+    /// Returns the manifest files that declare the workspace's secrets,
+    /// each with its directory: the workspace manifest and each
+    /// checkout's own `mxv.toml` of a workspace with several checkouts,
+    /// and the one manifest of any other.
+    fn secret_files(&self) -> Result<Vec<(Manifest, PathBuf)>, ManifestError> {
+        let mut files: Vec<(Manifest, PathBuf)> = Vec::new();
+        if self.has_several_checkouts() {
+            if let Some(manifest) = self.workspace_manifest()? {
+                files.push((manifest, self.path.clone()));
+            }
+            for checkout in &self.checkouts {
+                if let Some(manifest) = Manifest::read_as(&checkout.path, &self.names)? {
+                    files.push((manifest, checkout.path.clone()));
+                }
+            }
+        } else if let Some(manifest) = self.manifest()? {
+            files.push((manifest, self.manifest_root().to_path_buf()));
+        }
+        Ok(files)
     }
 
     /// Returns the workspace manifest alone, with its paths checked
@@ -909,6 +947,7 @@ fn emptied(manifest: &Manifest) -> Manifest {
     empty.services.clear();
     empty.tasks.clear();
     empty.secrets.clear();
+    empty.secret_sources.clear();
     empty.warnings.clear();
     empty.needs.clear();
     empty.deployed.clear();

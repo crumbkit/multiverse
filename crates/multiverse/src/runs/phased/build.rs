@@ -63,7 +63,7 @@ use crate::error::Error;
 use crate::manifest::{Command, Manifest};
 use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::{
-    AskedSecret, Resolved, SECRET_WAIT, SecretFailure, SecretValues, UnitSecrets,
+    AskedSecret, HostReader, Resolved, SECRET_WAIT, SecretFailure, SecretValues, UnitSecrets,
 };
 use crate::phase_plan::{self, Built, Unrunnable};
 use crate::record::Workspace;
@@ -799,6 +799,9 @@ impl Runs {
         let stores = self.stores.resolvers(&self.caller);
         let resolvers: Vec<&dyn starmap_resolve::Resolver> =
             stores.iter().map(AsRef::as_ref).collect();
+        // One reader for every unit, so `up` runs `gh` or `aws` at most once
+        // for a host or profile that several units read.
+        let host = HostReader::new(&self.caller);
         for unit in &units {
             let Some(app) = app(unit.unit()) else {
                 continue;
@@ -838,7 +841,7 @@ impl Runs {
                 }
             };
             let deadline = clock::now() + SECRET_WAIT;
-            match unit.resolve(id, &resolvers, &allowed, deadline, manifest) {
+            match unit.resolve(id, &resolvers, &host, &allowed, deadline, manifest) {
                 Resolved::Ready {
                     values: found,
                     notes: fell_back,

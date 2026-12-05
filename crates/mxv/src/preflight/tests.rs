@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use multiverse::{Approvals, Manifest};
+use multiverse::{Approvals, Checked, Manifest, Outcome, Preflight};
 
 use crumbkit::Recovery;
 
-use super::{APPROVAL_WARNING, Checkable, approval_failure, approval_prompt, ask_and_approve};
+use super::{
+    APPROVAL_WARNING, Checkable, PreflightResult, approval_failure, approval_prompt,
+    ask_and_approve,
+};
 use crate::processes;
 
 fn words(text: &str) -> Vec<String> {
@@ -224,4 +227,262 @@ fn a_yes_that_cannot_write_the_approvals_keeps_the_library_failure_and_its_recov
 
     assert_eq!(failure.code().as_str(), "mxv::file::unwritable");
     assert!(!failure.to_string().contains("mxv preflight"), "{error:?}");
+}
+
+/// Returns the row of the source table `name` whose check showed
+/// `outcome`.
+fn source_row(name: &str, source: multiverse::HostSource, outcome: Outcome) -> Checked {
+    Checked {
+        name: name.to_owned(),
+        outcome,
+        sign_in: (outcome != Outcome::Works)
+            .then(|| source.sign_in())
+            .flatten(),
+        source: Some(source),
+        checkout: None,
+        file: Some(PathBuf::from("/work/shop/mxv.toml")),
+    }
+}
+
+/// The sources of the preflight mockup: a GitHub login, two variables of
+/// one AWS profile, and an npm token from the environment.
+fn mockup_sources(github: Outcome) -> Preflight {
+    let aws = |field| multiverse::HostSource::AwsProfile {
+        profile: "deploy".to_owned(),
+        field,
+    };
+    Preflight {
+        checked: vec![
+            source_row(
+                "AWS_ACCESS_KEY_ID",
+                aws(multiverse::AwsField::AccessKeyId),
+                Outcome::Failed,
+            ),
+            source_row(
+                "AWS_SECRET_ACCESS_KEY",
+                aws(multiverse::AwsField::SecretAccessKey),
+                Outcome::Failed,
+            ),
+            source_row(
+                "GH_TOKEN",
+                multiverse::HostSource::GithubLogin {
+                    host: "github.com".to_owned(),
+                },
+                github,
+            ),
+            source_row(
+                "NPM_TOKEN",
+                multiverse::HostSource::Env {
+                    variable: "NPM_TOKEN".to_owned(),
+                },
+                Outcome::Failed,
+            ),
+        ],
+    }
+}
+
+#[test]
+fn the_report_of_source_tables_names_mxvs_own_sign_in_and_check_as_the_mockup_shows() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Works)));
+
+    assert_eq!(
+        report.to_string(),
+        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+         GH_TOKEN: works\n\
+         NPM_TOKEN: set NPM_TOKEN in the environment you run mxv in (it is not set)\n\
+         2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again.\n"
+    );
+}
+
+#[test]
+fn a_source_row_whose_program_is_missing_names_the_install() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::NotFound)));
+    let text = report.to_string();
+
+    assert!(
+        text.contains("GH_TOKEN: install the GitHub CLI, `gh`, which mxv did not find on PATH\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_json_row_of_a_source_table_names_its_source_and_reference() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Works)));
+    let json = serde_json::to_value(&report).unwrap();
+
+    let rows = json["secrets"].as_array().unwrap();
+    assert_eq!(rows[0]["source"], "aws-profile");
+    assert_eq!(rows[0]["reference"], "deploy");
+    assert_eq!(rows[2]["source"], "github-login");
+    assert_eq!(rows[2]["reference"], "github.com");
+    assert_eq!(rows[3]["source"], "env");
+    assert_eq!(rows[3]["reference"], "NPM_TOKEN");
+}
+
+#[test]
+fn the_json_row_of_a_table_with_a_check_names_no_source() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![Checked {
+                name: "aws".to_owned(),
+                outcome: Outcome::Works,
+                sign_in: None,
+                source: None,
+                checkout: None,
+                file: None,
+            }],
+        },
+    ));
+    let json = serde_json::to_value(&report).unwrap();
+
+    assert_eq!(json["secrets"][0]["source"], serde_json::Value::Null);
+    assert_eq!(json["secrets"][0]["reference"], serde_json::Value::Null);
+    assert_eq!(report.to_string(), "aws: works\nEvery sign-in works.\n");
+}
+
+#[test]
+fn a_source_row_whose_program_cannot_start_names_its_check_and_no_install() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Unrunnable)));
+    let text = report.to_string();
+
+    assert!(
+        text.contains("GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` could not start)\n"),
+        "{text}"
+    );
+    assert!(!text.contains("did not find"), "{text}");
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["secrets"][2]["reason"], "unrunnable");
+}
+
+#[test]
+fn a_source_row_whose_program_is_missing_has_the_reason_not_found() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::NotFound)));
+    let json = serde_json::to_value(&report).unwrap();
+
+    assert_eq!(json["secrets"][2]["reason"], "not_found");
+}
+
+/// Returns a GitHub row of the table that the file of `checkout`, or the
+/// workspace manifest, names.
+fn github_row(host: &str, checkout: Option<&str>) -> Checked {
+    let mut row = source_row(
+        "GH_TOKEN",
+        multiverse::HostSource::GithubLogin {
+            host: host.to_owned(),
+        },
+        Outcome::Works,
+    );
+    row.checkout = checkout.map(str::to_owned);
+    row
+}
+
+#[test]
+fn two_rows_of_one_name_from_two_files_name_the_checkout_or_the_workspace_manifest() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![
+                github_row("github.com", None),
+                github_row("github.example.com", Some("web")),
+            ],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN (the workspace manifest): works\n\
+         GH_TOKEN (the checkout web): works\n\
+         Every sign-in works.\n"
+    );
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["secrets"][0]["checkout"], serde_json::Value::Null);
+    assert_eq!(json["secrets"][1]["checkout"], "web");
+}
+
+#[test]
+fn a_row_whose_name_no_other_row_shares_names_no_file_in_its_text() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![github_row("github.com", Some("web"))],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN: works\nEvery sign-in works.\n"
+    );
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["secrets"][0]["checkout"], "web");
+}
+
+/// Returns a GitHub row for `host` whose check failed, from the table of
+/// the file `file`.
+fn failed_github_row(host: &str, file: &str) -> Checked {
+    let mut row = source_row(
+        "GH_TOKEN",
+        multiverse::HostSource::GithubLogin {
+            host: host.to_owned(),
+        },
+        Outcome::Failed,
+    );
+    row.file = Some(PathBuf::from(file));
+    row
+}
+
+#[test]
+fn a_failed_row_for_a_host_other_than_github_com_names_the_file_that_chose_the_host() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![failed_github_row(
+                "ghe.acme.example",
+                "/work/shop/web/mxv.toml",
+            )],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN: sign in with `gh auth login --hostname ghe.acme.example` (the check `gh auth status --hostname ghe.acme.example` failed); /work/shop/web/mxv.toml chose this host, so sign in only if you know it\n\
+         1 sign-in is needed before work starts. Run `gh auth login --hostname ghe.acme.example` for the host that a repository chose, then run `mxv preflight` to check again.\n"
+    );
+}
+
+#[test]
+fn a_failed_row_for_github_com_names_no_file() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![failed_github_row("github.com", "/work/shop/web/mxv.toml")],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` failed)\n\
+         1 sign-in is needed before work starts. Run `gh auth login --hostname github.com`, then run `mxv preflight` to check again.\n"
+    );
+}
+
+#[test]
+fn the_file_that_chose_a_host_is_shown_with_its_control_characters_escaped() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![failed_github_row(
+                "ghe.acme.example",
+                "/work/sh\u{1b}[2Jop/mxv.toml",
+            )],
+        },
+    ));
+    let text = report.to_string();
+
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(
+        text.contains("; /work/sh\\u{1b}[2Jop/mxv.toml chose this host"),
+        "{text:?}"
+    );
 }

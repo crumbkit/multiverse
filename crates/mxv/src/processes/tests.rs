@@ -129,9 +129,12 @@ struct Place {
 
 impl Place {
     fn new() -> Self {
-        let place = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        Self::in_dir(tempfile::tempdir().unwrap())
+    }
+
+    /// Returns the place in `dir`, whose path can hold any character.
+    fn in_dir(dir: tempfile::TempDir) -> Self {
+        let place = Self { dir };
         place.create();
         place
     }
@@ -378,6 +381,27 @@ fn a_yes_to_the_secret_question_after_the_permission_question_grants_the_referen
 }
 
 #[test]
+fn the_secret_question_shows_a_bidi_override_in_a_reference_as_its_unicode_escape() {
+    let place = Place::new();
+    let spec = SECRET_SPEC.replace("client/credential", "client\u{202e}/credential");
+    write(place.dir.path().join("triage/starmap.toml"), &spec);
+    let context = place.context();
+
+    let mut prompt = Vec::new();
+    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
+        Vec::new()
+    });
+
+    assert!(asked.is_ok(), "{asked:?}");
+    let prompt = String::from_utf8(prompt).unwrap();
+    assert!(!prompt.contains('\u{202e}'), "{prompt:?}");
+    assert!(
+        prompt.contains("op://acme-staging/client\\u{202e}/credential in 1password"),
+        "{prompt:?}"
+    );
+}
+
+#[test]
 fn a_no_to_the_secret_question_fails_nothing_and_grants_nothing() {
     let (_place, context) = with_secret();
 
@@ -389,4 +413,75 @@ fn a_no_to_the_secret_question_fails_nothing_and_grants_nothing() {
     assert!(asked.is_ok(), "{asked:?}");
     assert!(String::from_utf8(prompt).unwrap().contains("these secrets"));
     assert!(secret_asks(&context));
+}
+
+/// The starmap file of the unit `api` whose secrets come from the sources
+/// of [`SOURCES_MANIFEST`].
+const SOURCES_SPEC: &str = "[variables.GH_TOKEN]\npurpose = \"The GitHub token.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n\n[variables.AWS_ACCESS_KEY_ID]\npurpose = \"The AWS key.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n\n[variables.NPM_TOKEN]\npurpose = \"The npm token.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n";
+
+/// [`UNSANDBOXED`] with a source for each secret of [`SOURCES_SPEC`].
+const SOURCES_MANIFEST: &str = "[processes.api]\nargv = [\"true\"]\n\n[secrets.GH_TOKEN]\nsource = \"github-login\"\n\n[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n\n[secrets.NPM_TOKEN]\nsource = \"env\"\n";
+
+#[test]
+fn the_secret_question_names_each_source_by_what_it_reads_and_the_file_that_names_it() {
+    let place = Place::new();
+    let dir = place.dir.path().join("triage");
+    write(dir.join("mxv.toml"), SOURCES_MANIFEST);
+    write(dir.join("starmap.toml"), SOURCES_SPEC);
+    let context = place.context();
+
+    let mut prompt = Vec::new();
+    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
+        Vec::new()
+    });
+
+    assert!(asked.is_ok(), "{asked:?}");
+    let prompt = String::from_utf8(prompt).unwrap();
+    let file = dir.join("mxv.toml").display().to_string();
+    let secrets = prompt
+        .split_once("asks mxv to read these secrets:\n")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("no secret question: {prompt}"));
+    assert_eq!(
+        secrets,
+        format!(
+            "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as {file} says\n\
+             \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as {file} says\n\
+             \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as {file} says\n\
+             Grant them? [y/N] "
+        )
+    );
+    assert!(!secret_asks(&context));
+}
+
+#[test]
+fn the_secret_question_shows_an_escape_sequence_in_a_checkout_path_as_its_unicode_escape() {
+    let place = Place::in_dir(
+        tempfile::Builder::new()
+            .prefix("shop\u{1b}[2J")
+            .tempdir()
+            .unwrap(),
+    );
+    let dir = place.dir.path().join("triage");
+    write(dir.join("mxv.toml"), SOURCES_MANIFEST);
+    write(dir.join("starmap.toml"), SOURCES_SPEC);
+    let context = place.context();
+
+    let mut prompt = Vec::new();
+    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
+        Vec::new()
+    });
+
+    assert!(asked.is_ok(), "{asked:?}");
+    let prompt = String::from_utf8(prompt).unwrap();
+    let secrets = prompt
+        .split_once("Grant them? [y/N] ")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("no secret question: {prompt:?}"));
+    assert!(
+        secrets.contains("asks mxv to read these secrets"),
+        "{secrets:?}"
+    );
+    assert!(!secrets.contains('\u{1b}'), "{secrets:?}");
+    assert!(secrets.contains("shop\\u{1b}[2J"), "{secrets:?}");
 }

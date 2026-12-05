@@ -4,7 +4,7 @@
 use std::fmt;
 
 use crumbkit::{Call, Field, Recovery, Then};
-use multiverse::{SecretFailure, SecretProblem};
+use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource};
 
 use crate::failures::shown;
 
@@ -29,7 +29,8 @@ pub(crate) struct Withheld {
 /// otherwise the way the person normally does, or as the repository's
 /// owner says. A secret without a bind is saved in the login Keychain with
 /// the `security` command that names its service and account, which asks
-/// for the value.
+/// for the value. A `[secrets.*]` table's source that gave no value is
+/// fixed with mxv's own words for that source, such as its sign-in.
 pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery {
     let failure = &withheld.failure;
     let up = Call::new(&["up"])
@@ -37,6 +38,14 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         .value("processes", &failure.unit);
     match (&failure.problem, &failure.sign_in_table) {
         (SecretProblem::NotGranted, _) => Recovery::Terminal(up),
+        (SecretProblem::Source(kind), _) => Recovery::after(
+            if let SecretSource::Host(host) = &failure.source {
+                kind.remedy(host, &failure.variable)
+            } else {
+                format!("make the source of {} give its value", failure.variable)
+            },
+            Then::Run(up),
+        ),
         (SecretProblem::SetInManifest, _) => Recovery::after(
             format!(
                 "remove {} from the env of the process {} in mxv.toml, so mxv reads it from {}",
@@ -128,6 +137,7 @@ pub(super) fn fmt_secret(
         ..
     } = failure;
     let from = match (source.reference(), &failure.keychain) {
+        _ if matches!(source, SecretSource::Host(_)) => source.described(),
         (Some(reference), _) => format!("{reference} in {}", source.store()),
         (None, Some(item)) => format!(
             "the login Keychain item of service {} and account {}",
@@ -146,6 +156,26 @@ pub(super) fn fmt_secret(
             "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {reason}, so mxv did not start {unit}",
             shown(file)
         ),
+        SecretProblem::Source(kind) => {
+            let SecretSource::Host(host) = source else {
+                return write!(
+                    formatter,
+                    "mxv could not read the secret {variable} of the unit {unit} from {from}, so mxv did not start {unit}"
+                );
+            };
+            // A variable of mxv's environment is named by no file of the
+            // repository's own, so the message names none.
+            let named = if matches!(host, HostSource::Env { .. }) {
+                String::new()
+            } else {
+                format!(", which {} names", shown(file))
+            };
+            write!(
+                formatter,
+                "mxv could not read the secret {variable} of the unit {unit} from {from}{named}, because {}, so mxv did not start {unit}",
+                kind.reason(host)
+            )
+        }
         SecretProblem::SetInManifest => write!(
             formatter,
             "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret, so mxv did not start {unit}; remove {variable} from the env so mxv reads it from {from}",
