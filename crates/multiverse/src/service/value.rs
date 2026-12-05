@@ -21,6 +21,10 @@ pub enum Placeholder {
     /// password, `redis://127.0.0.1:<port>/<index>` or
     /// `smtp://127.0.0.1:<port>`.
     Url,
+    /// `{database}`, the name of a postgres service's database, which is
+    /// the service's name in the workspace's merged manifest, such as
+    /// `api-db` for the service `db` of the checkout `api`.
+    Database,
     /// `{inbox_url}`, the URL of an smtp service's inbox,
     /// `http://127.0.0.1:<port>`, whose web interface a person browses and
     /// whose API, such as `/api/v1/messages`, a test reads.
@@ -46,6 +50,7 @@ impl Placeholder {
             "port" => return Some(Self::Port),
             "host_port" => return Some(Self::HostPort),
             "url" => return Some(Self::Url),
+            "database" => return Some(Self::Database),
             "inbox_url" => return Some(Self::InboxUrl),
             _ => {}
         }
@@ -73,6 +78,7 @@ impl Placeholder {
             Self::Port => "{port}".to_owned(),
             Self::HostPort => "{host_port}".to_owned(),
             Self::Url => "{url}".to_owned(),
+            Self::Database => "{database}".to_owned(),
             Self::InboxUrl => "{inbox_url}".to_owned(),
             Self::Table(name) => format!("{{table.{name}}}"),
             Self::Bucket(name) => format!("{{bucket.{name}}}"),
@@ -84,12 +90,16 @@ impl Placeholder {
 
     /// Returns the value of the placeholder with the backend's host port
     /// `port`, or with `<port>` in its place when it is `None`, and with
-    /// `urls` for `{url}` and `{inbox_url}`, or `<url>` and `<inbox_url>`
-    /// when they are `None`.
+    /// `urls` for `{url}`, `{database}` and `{inbox_url}`, or `<url>`,
+    /// `<database>` and `<inbox_url>` when they are `None`.
     pub(super) fn render(&self, port: Option<u16>, urls: &Urls) -> String {
         let port = port.map_or_else(|| "<port>".to_owned(), |port| port.to_string());
         match self {
             Self::Url => urls.url.clone().unwrap_or_else(|| "<url>".to_owned()),
+            Self::Database => urls
+                .database
+                .clone()
+                .unwrap_or_else(|| "<database>".to_owned()),
             Self::InboxUrl => urls
                 .inbox_url
                 .clone()

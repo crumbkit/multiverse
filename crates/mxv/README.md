@@ -1500,6 +1500,7 @@ The placeholders of a service's `env` are these.
 | --- | --- |
 | `{endpoint}` | `http://127.0.0.1:<port>`, the backend's endpoint, for the AWS kinds. |
 | `{url}` | The connection URL, for the `postgres`, `redis` and `smtp` kinds. |
+| `{database}` | The name of a `postgres` service's database, such as `api-db` for the service `db` of the checkout `api`. |
 | `{inbox_url}` | `http://127.0.0.1:<port>`, the inbox's web interface and API, for the `smtp` kind. |
 | `{port}` | The backend's host port. |
 | `{host_port}` | `127.0.0.1:<port>`, for a client that takes a host and a port with no scheme. |
@@ -1508,8 +1509,8 @@ The placeholders of a service's `env` are these.
 | `{key.<name>}` | `alias/<name>`. |
 
 A placeholder must name a resource that its own service declares, and
-`{endpoint}`, `{url}` and `{inbox_url}` only appear in a kind that has
-them. `{{`
+`{endpoint}`, `{url}`, `{database}` and `{inbox_url}` only appear in a
+kind that has them. `{{`
 and `}}` write a literal brace.
 
 Each process that needs a service receives these variables, and its
@@ -1677,7 +1678,40 @@ needs = ["db"]
 A `postgres` service declares no resources. Its name, at most 56
 characters and none of `postgres`, `template0` and `template1`, which every
 cluster holds for itself, names its database, and its `env` takes
-`{url}`, `{port}` and `{host_port}`.
+`{url}`, `{database}`, `{port}` and `{host_port}`. In a workspace with
+several checkouts, a checkout's postgres service has the database
+`<prefix>-<service>`, such as `api-db`, so two apps that each declare
+`db` never share one.
+
+When a workspace with one checkout gains a second, or an mxv before
+per-checkout databases ran a workspace with several, a checkout's
+database has the bare service name. Before it creates any database, the
+next `up` renames `<service>` to `<prefix>-<service>` when the former
+exists and the new one does not, sets its owner to the new owner role,
+and gives that role every object that the old owner role owned inside
+it, so the app keeps its rows, and the default privileges that the old
+owner role set there. It renames only a database whose service exactly
+one file declares. A session that the provisioning does not end, such as
+a superuser's, that is still on the old database fails `up`, which names
+the log of `mxv-provision`; every `up` fails the same way until a person
+closes that session, and the next `up` renames it.
+
+mxv decides which database to rename from the manifests as they are
+now, and records nothing about which checkout used a database. When
+several checkouts declare the same postgres service, mxv renames its
+bare database for none of them, because it cannot tell whose data it
+holds. That covers checkouts that shared the database before, and a
+checkout added with `mxv add` that also declares the first checkout's
+service, even though only the first checkout used it. The bare database
+keeps its name and data, each checkout gets a new empty database, and
+each `up` warns on standard error that no process uses the old one and
+that `mxv remove` deletes it; `up` warns the same way of an old database
+left beside a new one of the new name. When the workspace manifest stops
+declaring a postgres service that two apps shared, and exactly one
+checkout declares a postgres service of the same name, the next `up`
+renames the shared database to that checkout's prefixed name, so the
+data of both apps moves to that one app and no warning names it. Keep
+the service in the workspace manifest while the apps should share it.
 
 `up` looks for `postgres` on the PATH and in the directory that the
 workspace's host processes receive, and runs `postgres --version` with
@@ -1731,7 +1765,7 @@ manifest that sets a variable that starts with `PG` fails with
 `mxv::manifest::invalid` and its line. A process that needs only
 `postgres` services receives no `AWS_` variable.
 
-`{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<service>`. The
+`{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<database>`. The
 password reaches the process only through its environment, and `mxv show`
 prints `<password>` in its place.
 
@@ -2269,7 +2303,17 @@ reports `merged`, with every file it read in `manifest_paths`.
 - The `listen` ports and `connect` units of a checkout's `permissions`
   follow the new names too, and its write paths stay relative to its own
   checkout.
-- Services keep their names, because two checkouts that use the same
+- A postgres service takes the prefix, so the service `db` of the
+  checkout `api` has the database `api-db`, and each `needs` entry of that
+  file that names it becomes `api-db`; two apps that each declare
+  `[service.db]` get a database each. A postgres service of the workspace
+  manifest keeps its name, which is how two apps share one database. A
+  prefixed postgres name longer than 56 bytes fails with
+  `mxv::manifest::invalid`, and the hint says to give the checkout a
+  shorter folder with `--as`. When `mxv add` gives a postgres service of
+  the first checkout its prefix, the next `up` renames its database and
+  keeps its data, as [Local PostgreSQL](#local-postgresql) describes.
+- Every other service keeps its name, because two checkouts that use the same
   table expect the same name. A service that two files declare
   identically is one service, which processes of both files may need. A
   service that two files declare differently fails with

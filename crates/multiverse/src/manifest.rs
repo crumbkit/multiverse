@@ -115,6 +115,7 @@ use toml::Spanned;
 
 pub use self::ignored::{IgnoredTable, ignored_tables};
 use self::not_parsed::Stage;
+pub use self::renamed::{FormerDatabases, SharedDatabase};
 
 use crate::braces::{self, Piece};
 use crate::disposable::{BadGlob, PathGlob};
@@ -128,6 +129,7 @@ use crate::store;
 pub(crate) mod deployed;
 mod ignored;
 mod not_parsed;
+mod renamed;
 mod secret_source;
 mod services;
 
@@ -220,6 +222,11 @@ pub struct Manifest {
     /// drops its tables with a warning: only the workspace manifest marks
     /// a provider as deployed.
     pub deployed: BTreeMap<String, deployed::Deployed>,
+    /// The databases that the postgres services of a workspace's checkouts
+    /// had before the workspace gained its second checkout or before mxv
+    /// gave each checkout's postgres service its prefix. Only a merged
+    /// manifest holds any.
+    pub former_databases: FormerDatabases,
 }
 
 /// The name of a task of a manifest, which follows the rule of a unit's
@@ -572,31 +579,6 @@ impl EnvValue {
         })
     }
 
-    /// Returns the value with each placeholder's port renamed by `rename`,
-    /// and its text written again to match, with each literal brace
-    /// doubled.
-    fn renamed(&self, rename: &dyn Fn(&str) -> String) -> Self {
-        let mut text = String::new();
-        let parts = self
-            .parts
-            .iter()
-            .map(|part| match part {
-                Part::Text(literal) => {
-                    text.push_str(&literal.replace('{', "{{").replace('}', "}}"));
-                    Part::Text(literal.clone())
-                }
-                Part::Port(port) => {
-                    let port = rename(port);
-                    text.push_str("{port.");
-                    text.push_str(&port);
-                    text.push('}');
-                    Part::Port(port)
-                }
-            })
-            .collect();
-        Self { text, parts }
-    }
-
     /// Reads `text`, or returns `None` when a brace is neither doubled nor
     /// part of a `{port.<name>}` placeholder whose name is a port name.
     fn parse(text: &str) -> Option<Self> {
@@ -713,6 +695,14 @@ pub enum ManifestProblem {
         /// What clashes, in a sentence.
         message: String,
     },
+    /// A postgres service of a checkout's own file has a merged name that
+    /// leaves its group role no room within PostgreSQL's limit of 63 bytes.
+    PostgresNameTooLong {
+        /// The checkout's folder.
+        checkout: String,
+        /// The service's merged name, `<prefix>-<service>`.
+        service: String,
+    },
     /// The file that a process's `starmap` key names is missing, is a
     /// symbolic link, is not a regular file, reaches outside its checkout
     /// through a linked directory, or cannot be checked.
@@ -800,6 +790,16 @@ impl fmt::Display for ManifestError {
                 "{place}: the workspace's merged manifest has two units or two ports named {name_q}, one from this file and one from {}",
                 other.display(),
                 name_q = quoted(name)
+            ),
+            ManifestProblem::PostgresNameTooLong { checkout, service } => write!(
+                formatter,
+                "{} of the checkout {checkout}: the postgres service `{service}` has a merged name of {} bytes, more than the {} that its group role leaves within PostgreSQL's limit of {}",
+                self.path
+                    .file_name()
+                    .map_or(path, |file| Path::new(file).display()),
+                service.len(),
+                crate::service::native::postgres::most_service_bytes(),
+                crate::service::native::postgres::MOST_NAME_BYTES
             ),
             ManifestProblem::StarmapFile { unit, file, found } => {
                 let what = match found {
@@ -1835,6 +1835,7 @@ impl Manifest {
             needs: needs_of(text, path, &names, &mut warnings),
             warnings,
             deployed,
+            former_databases: FormerDatabases::default(),
         };
         check_cycle(&errors, &raw, &manifest)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
@@ -1871,101 +1872,6 @@ impl Manifest {
             .get(name)
             .map(Unit::Process)
             .or_else(|| self.containers.get(name).map(Unit::Container))
-    }
-
-    /// Returns the manifest with each process, container and port renamed
-    /// by `rename`, and every reference to them rewritten to match: a
-    /// process's `ports` values, `listen`, `ready.port`, `{port.<name>}`
-    /// placeholders and `depends_on`, and a container's published ports,
-    /// `ready.port` and `depends_on`. Variable names and volume names keep
-    /// their names. A workspace with several checkouts reads each
-    /// checkout's manifest renamed this way, so two checkouts can declare
-    /// the same name.
-    #[must_use]
-    pub fn renamed(&self, rename: &dyn Fn(&str) -> String) -> Self {
-        let ready = |ready: &Option<Ready>| {
-            ready.as_ref().map(|ready| Ready {
-                check: match &ready.check {
-                    ReadyCheck::Port(port) => ReadyCheck::Port(rename(port)),
-                    ReadyCheck::Log(pattern) => ReadyCheck::Log(pattern.clone()),
-                },
-                timeout: ready.timeout,
-            })
-        };
-        let names = |names: &[String]| names.iter().map(|name| rename(name)).collect();
-        let processes = self
-            .processes
-            .iter()
-            .map(|(name, process)| {
-                let renamed = Process {
-                    argv: process.argv.clone(),
-                    cwd: process.cwd.clone(),
-                    env: process
-                        .env
-                        .iter()
-                        .map(|(variable, value)| (variable.clone(), value.renamed(rename)))
-                        .collect(),
-                    ports: process
-                        .ports
-                        .iter()
-                        .map(|(variable, port)| (variable.clone(), rename(port)))
-                        .collect(),
-                    listen: process.listen.as_deref().map(rename),
-                    ready: ready(&process.ready),
-                    depends_on: names(&process.depends_on),
-                    permissions: process.permissions.as_ref().map(|permissions| Permissions {
-                        write: permissions.write.clone(),
-                        listen: permissions.listen.iter().map(|port| rename(port)).collect(),
-                        connect: permissions
-                            .connect
-                            .iter()
-                            .map(|unit| rename(unit))
-                            .collect(),
-                    }),
-                    needs: process.needs.clone(),
-                    build: process.build.clone(),
-                    hosts: process.hosts.clone(),
-                    starmap: process.starmap.clone(),
-                };
-                (rename(name), renamed)
-            })
-            .collect();
-        let containers = self
-            .containers
-            .iter()
-            .map(|(name, container)| {
-                let mut renamed = container.clone();
-                for published in &mut renamed.ports {
-                    published.port = rename(&published.port);
-                }
-                renamed.ready = ready(&container.ready);
-                renamed.depends_on = names(&container.depends_on);
-                // phase names a volume `<workspace>.<volume>` for every app
-                // of the workspace, so a volume keeps its file's prefix
-                // to stay apart from another checkout's volume.
-                renamed.volumes = container
-                    .volumes
-                    .iter()
-                    .map(|(volume, mount)| (rename(volume), mount.clone()))
-                    .collect();
-                (rename(name), renamed)
-            })
-            .collect();
-        Self {
-            ports: names(&self.ports),
-            routes: names(&self.routes),
-            processes,
-            containers,
-            disposable: self.disposable.clone(),
-            clone_on_new: self.clone_on_new.clone(),
-            services: self.services.clone(),
-            tasks: self.tasks.clone(),
-            secrets: self.secrets.clone(),
-            secret_sources: self.secret_sources.clone(),
-            warnings: self.warnings.clone(),
-            needs: self.needs.clone(),
-            deployed: self.deployed.clone(),
-        }
     }
 
     /// Returns the name of the process or container that listens on or

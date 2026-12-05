@@ -45,8 +45,7 @@ pub(super) const BUILD_WAIT: Duration = Duration::from_secs(3600);
 /// timeouts, which covers pulling an image and starting each keeper.
 const START_MARGIN: Duration = Duration::from_secs(600);
 
-/// How long `down` gives phase for each selected unit beyond its stop
-/// grace and phase's kill wait.
+/// How long `down` gives phase for each unit beyond its grace and kill wait.
 const STOP_MARGIN: Duration = Duration::from_secs(30);
 
 /// The file of a workspace's run directory that says phase has run one of
@@ -55,6 +54,7 @@ const STOP_MARGIN: Duration = Duration::from_secs(30);
 const CONTAINERS_RAN: &str = ".containers";
 
 mod build;
+mod databases;
 mod exec;
 mod task;
 #[cfg(test)]

@@ -84,11 +84,11 @@ pub use crate::lifecycle::{
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};
 pub use crate::manifest::{
-    AWS_PROFILE, AwsField, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue, GITHUB_LOGIN,
-    HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE, MANIFEST_VERSION,
-    MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError, ManifestProblem, Permissions,
-    Process, Published, Ready, ReadyCheck, Secret, StarmapFound, Task, TaskName, Unit,
-    ignored_tables,
+    AWS_PROFILE, AwsField, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
+    FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
+    MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
+    ManifestProblem, Permissions, Process, Published, Ready, ReadyCheck, Secret, SharedDatabase,
+    StarmapFound, Task, TaskName, Unit, ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{GitHub, HELPER_DEADLINE, PullRequests, Verdict, update_board_mount};
