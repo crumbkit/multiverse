@@ -1,0 +1,121 @@
+# multiverse's adoption map of crumbkit's standard (docs/standards/adoption.md
+# of https://github.com/crumbkit/crumbkit). `standards` names the crumbkit
+# version that multiverse's packages name and that version's release tag
+# commit, which is also the commit of the committed index,
+# standards/crumbkit.toml. Taking a new crumbkit release moves Cargo.toml,
+# Cargo.lock, this table and the index together, as tests/standards.rs of
+# crates/mxv checks.
+
+schema = "crumbkit/adoption/v1"
+standards = { version = "0.6.5", commit = "345875840f1149c9655afd554b6c69e1a499e551" }
+
+# crates/mxv/Cargo.toml names crumbkit and crumbkit-skills,
+# crates/multiverse/Cargo.toml and crates/phase/Cargo.toml name
+# crumbkit-durable and crumbkit-process, and crates/mxv/Cargo.toml names
+# crumbkit-test as a dev-dependency, which the crumbkit profile covers.
+# crumbkit-usage has no profile (KIT-7).
+profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills"]
+
+# One binding for each rule of the adopted profiles, so `trew report` lists
+# each rule with where multiverse meets it. CI's `lane` job judges every
+# rule but KIT-1, KIT-3 and KIT-SKILL-1, and its `multiverse` job judges
+# KIT-SKILL-1, through scripts/compliance-results.sh. A review in
+# standards.toml judges KIT-1 and KIT-3. mxv's convention suite skips no
+# crumbkit-test check; its opt-outs are Allow entries with reasons.
+
+[[binding]]
+rule = "KIT-1"
+owners = ["crates/mxv/src/lib.rs", "crates/mxv/src/cli.rs"]
+checks = [
+  "check_mounts, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs",
+  "`mxv commands list --json --full --all --no-input`, `mxv schemas list --json --full --all --no-input` and `mxv schemas show --json --no-input -- <id>...` exit with 0, and `flightdeck open mxv` loads mxv",
+]
+note = "lib.rs mounts crumbkit's commands list, schemas list and schemas show with crumbkit's argument types and documents, and `mxv --version`, which flightdeck runs first, prints the version."
+
+[[binding]]
+rule = "KIT-2"
+owners = ["crates/mxv/src/lib.rs", "crates/mxv/src/main.rs"]
+checks = ["check_help, check_document_ids and check_listings, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs"]
+note = "`mxv::run` parses with crumbkit::parse_from and prints every command's result through crumbkit::finish, crumbkit::stream for `mxv logs`, or crumbkit_skills::run, which calls finish. `mxv exec` and `mxv run` hand the terminal to a command, as the exception below says."
+
+[[binding]]
+rule = "KIT-3"
+owners = ["crates/mxv/src/failures.rs", "crates/mxv/src/run_failures.rs", "crates/mxv/src/run_failures/grants.rs", "crates/mxv/src/archive/failure.rs", "crates/mxv/src/exec.rs", "crates/mxv/src/run.rs", "crates/mxv/src/needs.rs", "crates/mxv/src/proxy.rs", "crates/mxv/src/preflight.rs"]
+checks = ["check_recoveries and check_twins, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs, and review of each new code's area"]
+note = "Each failure derives or implements crumbkit's Failure, and each new code's area is a noun from mxv's domain, such as archive, checkout, manifest, permissions, process, proxy or workspace. The older areas that name a command or a verb are listed in the exception below."
+
+[[binding]]
+rule = "KIT-4"
+owners = ["crates/mxv/tests/golden/schemas"]
+checks = ["check_schema_goldens, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs"]
+note = "Each document's schema is pinned in a golden file under crates/mxv/tests/golden/schemas."
+
+[[binding]]
+rule = "KIT-5"
+owners = ["crates/mxv/src/cli.rs"]
+checks = ["check_help, check_effects and check_examples, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs"]
+note = "mxv's Help gives every visible leaf an example, its effects and its document. The examples that need a live checkout, a terminal or the machine's usage log are opt-outs with a reason in tests/conventions.rs."
+
+[[binding]]
+rule = "KIT-6"
+owners = ["crates/mxv/tests/conventions.rs"]
+checks = ["crumbkit_test::conventions! runs every crumbkit-test check, and check_opt_outs pins the opt-outs in crates/mxv/tests/golden/opt-outs.txt"]
+note = "One Suite holds every check's inputs, and each opt-out is an Allow or an Unprovoked entry with a reason. The suite skips no check."
+
+[[binding]]
+rule = "KIT-7"
+owners = ["crumbkit-standards.toml", "crates/multiverse/Cargo.toml", "crates/mxv/Cargo.toml", "crates/phase/Cargo.toml"]
+checks = ["crates/mxv/tests/standards.rs compares `profiles` with the crumbkit crates with a profile that `cargo metadata --format-version 1 --no-deps` lists as normal or build dependencies, and requires a binding for each rule of the adopted profiles"]
+note = "profiles names crumbkit, crumbkit-durable, crumbkit-process and crumbkit-skills, the crumbkit crates with a profile that multiverse's packages name."
+
+[[binding]]
+rule = "KIT-DUR-1"
+owners = ["crates/multiverse/src/store.rs", "crates/phase/src/record/store.rs"]
+checks = ["the KIT-DUR-1 entries of clippy.toml, which DUR-1's entries and the std::fs::hard_link entry make up"]
+note = "Both store modules replace a file whose bytes they hold through crumbkit_durable::write_atomically: multiverse's in replace_file and phase's in its record writes. multiverse's copy_file, write_from and write_file_with stream their bytes, so they replace the file through their own temporary file, sync and rename, as the exception below says. store.rs and crates/phase/src/env/digest.rs create a file only when none exists with a hard link. Each of these calls carries #[expect] with a reason."
+
+[[binding]]
+rule = "KIT-DUR-2"
+owners = ["crates/multiverse/src/store.rs", "crates/phase/src/record/store.rs"]
+checks = ["the DUR-2 entries of clippy.toml, which are the KIT-DUR-2 entries"]
+note = "Both store modules take file locks through crumbkit_durable::PathLock with a deadline."
+
+[[binding]]
+rule = "KIT-PROC-1"
+owners = ["crates/multiverse/src/process.rs", "crates/multiverse/src/git.rs", "crates/phase/src/engine/probe/command.rs", "crates/phase/src/engine/container/command.rs"]
+checks = ["the PROC-1 entries of clippy.toml, which cover the KIT-PROC-1 entries and also refuse std::process::Command::new outside the process owners"]
+note = "The one-shot children, such as git, docker, gh and probe commands, run through crumbkit_process::run with a deadline and bounded output. The children that outlive a call, or that take the terminal, start otherwise, as the exception below says."
+
+[[binding]]
+rule = "KIT-SKILL-1"
+owners = ["crates/mxv/skill/SKILL.md"]
+checks = ["`cargo crumbkit tool-skill check --bin mxv`, the `skill check` step of the `multiverse` job in .github/workflows/ci.yml"]
+note = "Every command line in mxv's embedded skill parses against mxv's command tree."
+
+[[exception]]
+rule = "KIT-2"
+paths = ["crates/mxv/src/admission.rs", "crates/mxv/src/exec.rs", "crates/mxv/src/run.rs", "crates/phase/src/engine/exec.rs"]
+owner = "the owner"
+reason = "`mxv exec` and `mxv run TASK` hand the terminal to the command or task and exit with its exit code. phase starts the command itself, sandboxed or in a container, and mxv tells crumbkit through crumbkit::events::handed_over, in place of crumbkit_child::hand_over, because crumbkit-child is not in multiverse's graph and cannot start a sandboxed or container command."
+correction = "a later multiverse change takes crumbkit-child for the unsandboxed host command, or crumbkit's standard comes to cover a command that a supervisor starts"
+
+[[exception]]
+rule = "KIT-3"
+paths = ["crates/mxv/src/failures.rs", "crates/mxv/src/exec.rs", "crates/mxv/src/archive/failure.rs", "crates/mxv/src/run_failures.rs"]
+owner = "the owner"
+reason = "Some codes that predate this adoption have an area that names a command or a verb: mxv::remove::in_use, mxv::repair::changed and mxv::repair::names_taken in failures.rs, mxv::exec::unstartable and mxv::exec::sandboxed_terminal in exec.rs, the mxv::restore:: codes in failures.rs and archive/failure.rs, and the mxv::build:: codes in run_failures.rs. Callers match on these codes, so renaming them is a breaking change."
+correction = "a later multiverse change renames these areas to nouns from mxv's domain, such as workspace, archive or command, in a breaking release"
+
+[[exception]]
+rule = "KIT-PROC-1"
+paths = ["crates/multiverse/src/git/detached.rs", "crates/multiverse/src/process.rs", "crates/multiverse/src/proxy/process.rs", "crates/phase/src/engine/exec.rs", "crates/phase/src/engine/keeper/spawn.rs", "crates/phase/src/engine/keeper/supervise.rs", "crates/phase/src/engine/container/command.rs", "crates/phase/src/sandbox/launch.rs"]
+owner = "the owner"
+reason = "These children do not fit crumbkit_process::run, which waits for a one-shot child within a deadline: phase's keeper and the apps it supervises run until they are stopped, `mxv exec` and `caddy trust` take the terminal, `mxv phase postgres` and the sandbox launcher replace their own process, git's `log` and `patch-id` pipeline joins two children with a pipe, and the docker runs whose output streams hold their child. Each start carries #[expect] with a reason naming its owning module, and PROC-1's entries refuse a start anywhere else."
+correction = "a later multiverse change moves each one-shot start here to crumbkit_process::run, or crumbkit's standard comes to cover a supervised or piped child"
+
+[[exception]]
+rule = "KIT-DUR-1"
+paths = ["crates/multiverse/src/store.rs"]
+owner = "the owner"
+reason = "copy_file, write_from and write_file_with replace a file through their own temporary file, sync, rename and directory sync, each under #[expect] with a reason, because they stream the bytes and hash them as they go, and crumbkit_durable::write_atomically takes the whole file as one byte slice."
+correction = "a later multiverse change moves these writes to crumbkit-durable once it offers a streamed atomic write, or crumbkit's standard comes to cover one"

@@ -123,6 +123,10 @@ fn a_workspace_manifest_that_links_to_the_checkouts_is_read_and_not_trusted() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test links the manifest a second time to build the untrusted case (KIT-DUR-1)"
+)]
 fn a_workspace_manifest_with_a_second_hard_link_is_not_trusted() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = workspace(dir.path());

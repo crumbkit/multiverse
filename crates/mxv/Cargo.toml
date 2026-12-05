@@ -104,6 +104,10 @@ rustix = { workspace = true, features = ["pty", "termios"] }
 # check that it declares the variables that mxv reads. mxv itself does not
 # link it.
 starmap = { workspace = true }
+# tests/standards.rs reads standards.toml, the adoption maps, their indexes
+# and Cargo.lock. mxv already links toml, and the test needs its `std`,
+# `serde` and `parse` features to parse a whole file into a table.
+toml = { workspace = true, features = ["std", "parse", "serde"] }
 
 [lints]
 workspace = true
