@@ -91,8 +91,8 @@ pub const KEYCHAIN: &str = "keychain";
 const OP: &str = "op";
 
 /// The variables of mxv's own environment that tell `op` which account to
-/// use or that it need not prompt, which starmap's agent reads. No process
-/// receives them.
+/// use or that it need not prompt, which starmap's agent reads. No unit's
+/// process receives them.
 const ONE_PASSWORD_VARIABLES: &[&str] = &["OP_ACCOUNT", "OP_SERVICE_ACCOUNT_TOKEN"];
 
 /// The prefix of the variables that hold a session that `op signin`
@@ -100,7 +100,7 @@ const ONE_PASSWORD_VARIABLES: &[&str] = &["OP_ACCOUNT", "OP_SERVICE_ACCOUNT_TOKE
 const ONE_PASSWORD_SESSION: &str = "OP_SESSION_";
 
 /// Reports whether `name` is a variable of mxv's environment that `op` and
-/// starmap's agent read, which no process receives.
+/// starmap's agent read, which no unit's process receives.
 pub(crate) fn reads_one_password(name: &str) -> bool {
     ONE_PASSWORD_VARIABLES.contains(&name) || name.starts_with(ONE_PASSWORD_SESSION)
 }

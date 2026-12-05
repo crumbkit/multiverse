@@ -163,14 +163,14 @@ fn passes(name: &str) -> bool {
     PASSED_THROUGH.contains(&name)
 }
 
-/// The environment that mxv's `main` read. Phase's keepers and the processes
-/// they start receive `PATH`, `HOME` and the variables of [`PASSED_THROUGH`];
-/// phase's `docker exec` receives only `PATH`, `HOME` and the `DOCKER_`
-/// variables. `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and the `OP_SESSION_`
-/// variables decide whether `up` reads 1Password through starmap's agent. A
-/// granted `env` source reads any other variable. The `gh` or `aws` a source
-/// runs receives every variable but those its source withholds, with `PATH`
-/// cut to its absolute directories. Non-UTF-8 variables are left out.
+/// The environment that mxv's `main` read, less any variable whose name or
+/// value is not UTF-8. Each reader takes its own part of it: a manifest's
+/// processes get [`PASSED_THROUGH`], `docker_environment` is what a
+/// `docker` command that clears its environment gets, an `env` source reads
+/// what the manifest's parser allows, and `for_source_program` is
+/// what a source's `gh` or `aws` gets. Programs mxv starts without clearing
+/// their environment, such as `op` and most `docker` commands, inherit
+/// mxv's whole environment, not this value.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallerEnvironment {
     /// The variables, by name.
