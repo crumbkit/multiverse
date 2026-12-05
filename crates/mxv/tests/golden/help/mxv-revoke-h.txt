@@ -1,4 +1,4 @@
-Remove the permission grant and the secret grant of the repositories of the named workspaces
+Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts
 
 Usage: mxv revoke [OPTIONS] <WORKSPACE>...
 

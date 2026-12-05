@@ -15,8 +15,12 @@ workspace may need to act on.
   fails with `mxv::permissions::not_granted` and writes nothing. The
   refusal of `mxv up` and `mxv restart` now also names `mxv grant --list`.
 - `mxv revoke WORKSPACE` removes the permission grant and the secret grant
-  of the workspace's repository after a question that `--yes` answers.
-  Units that run keep running, and the next `mxv up` asks again.
+  of the workspace's current set of checkouts after a question that `--yes`
+  answers, and asks nothing when there is no grant to remove. Units that
+  run keep running, and the next `mxv up` asks again.
+- The permission questions of `mxv up`, `mxv restart` and `mxv grant` print
+  control characters in a repository's folder name, its paths and a skip
+  reason as escapes, such as `\u{1b}`.
 
 - A `[service.<name>]` of `kind = "ses"` is a local SES. It declares no
   resources, and a process that needs it receives

@@ -7,9 +7,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use multiverse::{Checkout, Granting, Made, Runs, Store, Workspace, WorkspaceState};
+use multiverse::{Checkout, Granting, Made, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
 
-use super::{Selected, grant_with, waiting};
+use super::{
+    GrantList, Selected, Skipped, batch_question, grant_with, question, revoke_with, waiting,
+};
 use crate::testing::write;
 
 /// A unit that runs outside the sandbox.
@@ -48,13 +50,20 @@ impl Place {
     /// Creates the live workspace `name` of the repository `repository`,
     /// whose checkout's mxv.toml is `manifest`.
     fn workspace(&self, name: &str, repository: &str, manifest: &str) {
+        self.workspace_at(name, repository, repository, manifest);
+    }
+
+    /// Creates the live workspace `name` whose checkout `repository` has
+    /// the source directory `/nowhere/<folder>`, which names the
+    /// repository that its grant belongs to.
+    fn workspace_at(&self, name: &str, repository: &str, folder: &str, manifest: &str) {
         let path = self.dir.path().join("mxv").join(name);
         let checkout_path = path.join(repository);
         fs::create_dir_all(&checkout_path).unwrap();
         write(checkout_path.join("mxv.toml"), manifest);
         let mut checkout = Checkout::new(
             repository.to_owned(),
-            &Path::new("/nowhere").join(repository),
+            &Path::new("/nowhere").join(folder),
             checkout_path,
             name.to_owned(),
             "origin/main".to_owned(),
@@ -128,6 +137,52 @@ impl Place {
     /// person.
     fn grant_all(&self, can_answer: bool, reply: &str) -> (Option<String>, String) {
         self.grant(&Selected::All, can_answer, reply, &self.runs())
+    }
+
+    /// Revokes the grants of the workspaces `names`, answering yes, and
+    /// returns how many times it asked, with the code of its failure, or
+    /// `None`.
+    fn revoke(&self, names: &[&str], runs: &Runs) -> (usize, Option<String>) {
+        let mut asked = 0;
+        let names: Vec<WorkspaceName> = names.iter().map(|name| name.parse().unwrap()).collect();
+        let revoked = revoke_with(
+            &mut |_| {
+                asked += 1;
+                Ok(())
+            },
+            runs,
+            &self.store(),
+            &names,
+        );
+        (
+            asked,
+            revoked
+                .err()
+                .map(|error| error.failure().code().as_str().to_owned()),
+        )
+    }
+
+    /// Holds the lock of the permission grant file whose name starts with
+    /// `repository`, which a grant wrote, and returns the open file.
+    fn hold(&self, repository: &str) -> fs::File {
+        let lock = self
+            .grant_files()
+            .into_iter()
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(&format!("{repository}-"))
+            })
+            .unwrap()
+            .with_extension("lock");
+        let held = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&lock)
+            .unwrap();
+        held.lock().unwrap();
+        held
     }
 
     fn grant(
@@ -408,5 +463,183 @@ fn a_busy_scope_stops_the_batch_and_names_the_scopes_left() {
         "{message}"
     );
     assert!(place.covered("mail"));
+    assert!(!place.covered("shop"));
+}
+
+#[test]
+fn grant_with_nothing_waiting_reports_that_it_granted_nothing() {
+    let place = Place::new();
+    place.workspace("shop", "web", UNSANDBOXED);
+    place.without_id("shop");
+
+    let listed = grant_with(
+        &mut Vec::new(),
+        &mut "".as_bytes(),
+        false,
+        &place.runs(),
+        &place.store(),
+        &Selected::All,
+    )
+    .unwrap();
+
+    assert!(!listed.value().granted);
+    assert!(listed.value().repositories.is_empty());
+}
+
+#[test]
+fn grant_that_writes_every_listed_repository_reports_that_it_granted_them() {
+    let place = Place::new();
+    place.workspace("shop", "web", UNSANDBOXED);
+
+    let listed = grant_with(
+        &mut Vec::new(),
+        &mut "y\n".as_bytes(),
+        true,
+        &place.runs(),
+        &place.store(),
+        &Selected::All,
+    )
+    .unwrap();
+
+    assert!(listed.value().granted);
+    assert_eq!(listed.value().repositories.len(), 1);
+}
+
+#[test]
+fn the_listing_lines_up_the_workspaces_of_each_repository_without_a_comma() {
+    let place = Place::new();
+    place.workspace("search", "search", WRITES_TARGET);
+    place.workspace("shop", "web", UNSANDBOXED);
+    place.workspace("shop-2", "web", UNSANDBOXED);
+    let listed = waiting(&place.runs(), &place.store(), &Selected::All, false).unwrap();
+
+    let text = GrantList::new(listed, false, &Selected::All).to_string();
+
+    assert!(
+        text.contains("  search (/nowhere/search)  workspace search\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  web (/nowhere/web)        workspaces shop, shop-2\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reason_escaped() {
+    let place = Place::new();
+    place.workspace_at("shop", "web", "web\u{1b}[8m", UNSANDBOXED);
+    let mut listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
+    listed.skipped.push(Skipped {
+        workspace: "mail".to_owned(),
+        reason: "its manifest says \u{1b}[2J".to_owned(),
+    });
+    let ask = &listed.repositories.first().unwrap().ask;
+
+    let one = question(ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(&listed);
+
+    for text in [&one, &batch] {
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(
+            text.contains("web\\u{1b}[8m (/nowhere/web\\u{1b}[8m)"),
+            "{text}"
+        );
+    }
+    assert!(batch.contains("its manifest says \\u{1b}[2J"), "{batch}");
+}
+
+#[test]
+fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
+    let place = Place::new();
+    place.workspace("shop", "web", UNSANDBOXED);
+    let mut listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
+    listed.skipped.push(Skipped {
+        workspace: "mail".to_owned(),
+        reason: "its manifest says \"no\"".to_owned(),
+    });
+    let ask = &listed.repositories.first().unwrap().ask;
+
+    let one = question(ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(&listed);
+
+    assert!(one.contains("Repository web (/nowhere/web) asks"), "{one}");
+    assert!(batch.contains("  web (/nowhere/web), for shop"), "{batch}");
+    assert!(batch.contains("its manifest says \"no\""), "{batch}");
+}
+
+#[test]
+fn revoking_repositories_that_hold_no_grant_asks_nothing_and_revokes_nothing() {
+    let place = Place::new();
+    place.workspace("shop", "web", UNSANDBOXED);
+    place.workspace("mail", "mail", UNSANDBOXED);
+
+    let (asked, code) = place.revoke(&["shop", "mail"], &place.runs());
+
+    assert_eq!((asked, code), (0, None));
+    assert!(place.grant_files().is_empty());
+}
+
+#[test]
+fn revoking_where_one_named_repository_holds_a_grant_asks_once_and_removes_it() {
+    let place = Place::new();
+    place.workspace("shop", "web", UNSANDBOXED);
+    place.workspace("mail", "mail", UNSANDBOXED);
+    let (code, _) = place.grant(
+        &Selected::Named(vec!["shop".parse().unwrap()]),
+        true,
+        "y\n",
+        &place.runs(),
+    );
+    assert_eq!(code, None);
+
+    let (asked, code) = place.revoke(&["shop", "mail"], &place.runs());
+
+    assert_eq!((asked, code), (1, None));
+    assert!(place.grant_files().is_empty());
+}
+
+#[test]
+fn a_revoke_whose_second_repository_is_busy_names_the_repositories_revoked_and_left() {
+    let place = Place::new();
+    place.workspace("mail", "mail", UNSANDBOXED);
+    place.workspace("shop", "web", UNSANDBOXED);
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+    let held = place.hold("web");
+    let names: Vec<WorkspaceName> = vec!["mail".parse().unwrap(), "shop".parse().unwrap()];
+
+    let refused = revoke_with(
+        &mut |_| Ok(()),
+        &place.runs().with_lock_wait(Duration::from_millis(20)),
+        &place.store(),
+        &names,
+    )
+    .unwrap_err();
+    drop(held);
+
+    let failure = refused.failure();
+    assert_eq!(failure.code().as_str(), "mxv::grants::busy");
+    let message = failure.to_string();
+    assert!(
+        message.contains("revoked mail") && message.contains("not web"),
+        "{message}"
+    );
+    assert!(!place.covered("mail"));
+    assert!(place.covered("shop"));
+}
+
+#[test]
+fn a_revoke_of_two_repositories_whose_locks_are_free_removes_both() {
+    let place = Place::new();
+    place.workspace("mail", "mail", UNSANDBOXED);
+    place.workspace("shop", "web", UNSANDBOXED);
+    let (code, _) = place.grant_all(true, "y\n");
+    assert_eq!(code, None);
+
+    let (asked, code) = place.revoke(&["mail", "shop"], &place.runs());
+
+    assert_eq!((asked, code), (1, None));
+    assert!(!place.covered("mail"));
     assert!(!place.covered("shop"));
 }

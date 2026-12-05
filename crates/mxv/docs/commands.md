@@ -20,7 +20,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv restart`](#mxv-restart): Build a workspace's units through deadband, then stop them and start them again
 - [`mxv status`](#mxv-status): Report whether each unit of a workspace is running, exited or stopped
 - [`mxv grant`](#mxv-grant): Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list
-- [`mxv revoke`](#mxv-revoke): Remove the permission grant and the secret grant of the repositories of the named workspaces
+- [`mxv revoke`](#mxv-revoke): Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts
 - [`mxv logs`](#mxv-logs): Print the last lines of a unit's log, and follow it with --follow
 - [`mxv exec`](#mxv-exec): Run a one-off command in a workspace or in the context of a running unit, and exit with its exit code
 - [`mxv run`](#mxv-run): Run a task of a workspace through deadband, or list its tasks
@@ -475,7 +475,7 @@ Children: one indented line under a unit for each note of `up` or `restart`, whi
 
 Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list.
 
-mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. Without a terminal, or with --no-input, it fails with mxv::permissions::not\_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
+mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, or with --no-input, it fails with mxv::permissions::not\_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
 
 ### Arguments
 
@@ -497,9 +497,9 @@ Writes: reports each item and exits 1 when any item fails.
 
 ## `mxv revoke`
 
-Remove the permission grant and the secret grant of the repositories of the named workspaces.
+Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts.
 
-Every workspace of a repository shares its grants, so a revoke covers them all. Units that run keep running, and the next `mxv up` or `mxv restart` asks again. mxv asks before it removes anything, and --yes revokes without asking.
+A grant belongs to a workspace's current set of checkouts, and every workspace with the same set shares it, so a revoke covers them all. A grant of another set, such as one checkout of the same repository without the others, stays. Units that run keep running, and the next `mxv up` or `mxv restart` asks again. mxv asks before it removes anything, and --yes revokes without asking. When no named workspace's checkouts hold a grant, mxv asks nothing and removes nothing. When another grant holds a lock, mxv stops with mxv::grants::busy and names the repositories it revoked and those left.
 
 ### Arguments
 

@@ -15,7 +15,7 @@ use multiverse::{
 use crate::failures::{remove_volumes_line, shown};
 use binds::{refused_bind, unit_port};
 use grants::fmt_not_granted;
-pub(crate) use grants::{GrantCall, GrantFailure};
+pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
 use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
 
 mod binds;

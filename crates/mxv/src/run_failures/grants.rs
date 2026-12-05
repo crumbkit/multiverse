@@ -1,7 +1,7 @@
 //! The failures of the grant of wider permissions: the refusal of `mxv up`
 //! and `mxv restart`, which [`RunFailure::PermissionsNotGranted`] holds,
-//! and the failures of `mxv grant`, which grants many repositories at one
-//! yes.
+//! the failures of `mxv grant`, which grants many repositories at one
+//! yes, and the failure of `mxv revoke`.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -10,6 +10,7 @@ use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
 
 use super::{PERMISSIONS_NOT_GRANTED, RunFailure};
 use crate::failures::{GRANTS_BUSY, shown};
+use crate::grants::printable;
 
 impl RunFailure {
     /// Returns the failure of the workspace `workspace`, whose units ask
@@ -48,7 +49,8 @@ pub(super) fn fmt_not_granted(
     asks: &[String],
     declined: bool,
 ) -> fmt::Result {
-    let paths: Vec<String> = paths.iter().map(|path| shown(path)).collect();
+    let repository = printable(repository);
+    let paths: Vec<String> = paths.iter().map(|path| printable(&shown(path))).collect();
     if declined {
         write!(
             formatter,
@@ -123,12 +125,17 @@ pub(crate) enum GrantFailure {
     },
 }
 
-/// Returns `repositories` joined by commas, or `none` when it is empty.
+/// Returns `repositories` joined by commas, each with its control
+/// characters escaped, or `none` when it is empty.
 fn joined(repositories: &[String]) -> String {
     if repositories.is_empty() {
         "none".to_owned()
     } else {
-        repositories.join(", ")
+        repositories
+            .iter()
+            .map(|repository| printable(repository))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -206,6 +213,84 @@ impl Failure for GrantFailure {
                 ..
             } => vec![
                 Field::new("granted", FieldValue::list(granted.iter())),
+                Field::new("left", FieldValue::list(left.iter())),
+                Field::new("path", shown(path)),
+            ],
+        }
+    }
+}
+
+/// A failure of `mxv revoke`.
+#[derive(Debug)]
+pub(crate) enum RevokeFailure {
+    /// Another grant held a grant file's lock of one repository for the
+    /// whole lock wait, so mxv revoked the grants of the repositories
+    /// before it and none from it on.
+    Busy {
+        /// The repositories whose grants mxv removed.
+        revoked: Vec<String>,
+        /// The repositories whose grants mxv did not remove, the busy one
+        /// first.
+        left: Vec<String>,
+        /// The lock file that another grant held.
+        path: PathBuf,
+        /// The named workspaces of the repositories left, which the
+        /// recovery revokes.
+        workspaces: Vec<String>,
+    },
+}
+
+impl fmt::Display for RevokeFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy {
+                revoked,
+                left,
+                path,
+                ..
+            } => write!(
+                formatter,
+                "another grant held the lock {} for the whole wait, so mxv revoked {} and not {}",
+                shown(path),
+                joined(revoked),
+                joined(left)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RevokeFailure {}
+
+impl Failure for RevokeFailure {
+    fn code(&self) -> Code<'_> {
+        match self {
+            Self::Busy { .. } => GRANTS_BUSY,
+        }
+    }
+
+    // A revoke grants nothing, so an agent may run it again.
+    fn recovery(&self) -> Recovery {
+        match self {
+            Self::Busy { workspaces, .. } => Recovery::Run(
+                workspaces
+                    .iter()
+                    .fold(Call::new(&["revoke"]), |call, name| {
+                        call.value("workspaces", name)
+                    })
+                    .flag("yes"),
+            ),
+        }
+    }
+
+    fn fields(&self) -> Vec<Field<'_>> {
+        match self {
+            Self::Busy {
+                revoked,
+                left,
+                path,
+                ..
+            } => vec![
+                Field::new("revoked", FieldValue::list(revoked.iter())),
                 Field::new("left", FieldValue::list(left.iter())),
                 Field::new("path", shown(path)),
             ],

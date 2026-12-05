@@ -255,6 +255,36 @@ fn revoke_of_a_repository_without_a_grant_revokes_nothing_and_succeeds() {
 }
 
 #[test]
+fn revoke_of_a_repository_without_a_grant_asks_nothing_and_succeeds_without_a_terminal_or_yes() {
+    let setup = Setup::new();
+
+    let (exit, document) = setup.json(&["revoke", "triage"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let revoked = &document["data"]["repositories"][0];
+    assert_eq!(revoked["repository"], "app", "{document}");
+    assert_eq!(revoked["permissions"], false, "{document}");
+    assert_eq!(revoked["secrets"], false, "{document}");
+    assert!(setup.grant_files().is_empty());
+}
+
+#[test]
+fn grant_of_a_selection_where_nothing_waits_reports_nothing_granted() {
+    let setup = Setup::new();
+    setup.granted();
+
+    let (exit, document) = setup.json(&["grant", "--all"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["data"]["granted"], false, "{document}");
+    assert_eq!(
+        document["data"]["repositories"],
+        serde_json::json!([]),
+        "{document}"
+    );
+}
+
+#[test]
 fn a_revoked_repository_keeps_its_running_units_and_the_next_up_asks_again() {
     let setup = Setup::new();
     setup.granted();

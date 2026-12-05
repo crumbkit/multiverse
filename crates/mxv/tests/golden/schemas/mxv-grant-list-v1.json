@@ -636,7 +636,7 @@
       "type": "object",
       "properties": {
         "granted": {
-          "description": "Whether the run wrote the grant of every listed repository. It is\nfalse for `--list`, which grants nothing.",
+          "description": "Whether the run wrote the grant of every listed repository. It is\nfalse for `--list`, which grants nothing, and when no repository\nwaits, because the run then wrote nothing.",
           "type": "boolean"
         },
         "repositories": {

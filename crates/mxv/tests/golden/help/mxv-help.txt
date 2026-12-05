@@ -21,7 +21,7 @@ Run a workspace's app
   run         Run a task of a workspace through deadband, or list its tasks
   ports       Manage the host ports that a workspace holds
   grant       Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list
-  revoke      Remove the permission grant and the secret grant of the repositories of the named workspaces
+  revoke      Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts
 
 Serve a workspace at a stable name
   proxy       Serve the routes that workspaces declare at stable names

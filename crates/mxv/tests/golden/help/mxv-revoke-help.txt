@@ -1,6 +1,6 @@
-Remove the permission grant and the secret grant of the repositories of the named workspaces.
+Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts.
 
-Every workspace of a repository shares its grants, so a revoke covers them all. Units that run keep running, and the next `mxv up` or `mxv restart` asks again. mxv asks before it removes anything, and --yes revokes without asking.
+A grant belongs to a workspace's current set of checkouts, and every workspace with the same set shares it, so a revoke covers them all. A grant of another set, such as one checkout of the same repository without the others, stays. Units that run keep running, and the next `mxv up` or `mxv restart` asks again. mxv asks before it removes anything, and --yes revokes without asking. When no named workspace's checkouts hold a grant, mxv asks nothing and removes nothing. When another grant holds a lock, mxv stops with mxv::grants::busy and names the repositories it revoked and those left.
 
 Usage: mxv revoke [OPTIONS] <WORKSPACE>...
 

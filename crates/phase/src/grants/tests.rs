@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{
     Asked, Grant, GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead, grant,
-    grant_secrets, path, read, read_secrets, revoke, secrets_path,
+    grant_secrets, holds, path, read, read_secrets, revoke, secrets_path,
 };
 use crate::error::PhaseError;
 use crate::name::AppName;
@@ -569,6 +569,29 @@ fn a_revoke_whose_lock_another_grant_holds_is_grants_busy_and_removes_nothing() 
     );
     assert!(read(state.path(), &scope()).unwrap().is_some());
     assert!(read_secrets(state.path(), &scope()).unwrap().is_some());
+}
+
+#[test]
+fn holds_reports_a_repository_with_a_permission_grant_or_only_a_secret_grant() {
+    let state = tempfile::tempdir().unwrap();
+    let other = GrantScope::new("mail", [PathBuf::from("/src/mail")]);
+    granted_both(state.path(), &scope());
+    granted_both(state.path(), &other);
+    std::fs::remove_file(path(state.path(), &other)).unwrap();
+
+    assert!(holds(state.path(), &scope()));
+    assert!(holds(state.path(), &other));
+}
+
+#[test]
+fn holds_reports_no_grant_for_a_repository_without_either_file_and_writes_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    let other = GrantScope::new("mail", [PathBuf::from("/src/mail")]);
+
+    assert!(!holds(state.path(), &scope()));
+    assert!(!state.path().join("grants").exists());
+    granted_both(state.path(), &other);
+    assert!(!holds(state.path(), &scope()));
 }
 
 #[test]

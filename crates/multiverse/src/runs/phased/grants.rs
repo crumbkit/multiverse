@@ -267,6 +267,13 @@ impl Runs {
             .map_err(|error| Error::of_phase(error, PathBuf::new()))
     }
 
+    /// Reports whether `repository` holds a permission grant or a secret
+    /// grant. It takes no lock and writes nothing.
+    #[must_use]
+    pub fn holds(&self, repository: &GrantRepository) -> bool {
+        self.phase.holds(&repository.scope)
+    }
+
     /// Removes the permission grant and the secret grant of `repository`,
     /// which mxv calls only when a person asked for it, and reports which
     /// of the two existed. Units that run keep running, and the next `up`

@@ -411,6 +411,14 @@ impl Phase {
         crate::grants::grant(&self.state_dir, scope, growth, self.lock_wait)
     }
 
+    /// Reports whether `scope` holds a permission grant or a secret grant.
+    /// It takes no lock and writes nothing, so a host that acts on the
+    /// answer still takes each grant's lock, as [`Phase::revoke`] does.
+    #[must_use]
+    pub fn holds(&self, scope: &GrantScope) -> bool {
+        crate::grants::holds(&self.state_dir, scope)
+    }
+
     /// Removes the permission grant and the secret grant of `scope`, which
     /// a host calls only when a person asked for it, and reports which of
     /// the two existed. Each removal holds its file's lock, waiting up to

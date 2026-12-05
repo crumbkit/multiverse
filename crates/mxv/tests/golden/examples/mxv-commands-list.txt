@@ -12,7 +12,7 @@ mxv down       Stop a workspace's units with SIGTERM, then SIGKILL after 10 seco
 mxv restart    Build a workspace's units through deadband, then stop them and start them again
 mxv status     Report whether each unit of a workspace is running, exited or stopped
 mxv grant      Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list
-mxv revoke     Remove the permission grant and the secret grant of the repositories of the named workspaces
+mxv revoke     Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts
 mxv logs       Print the last lines of a unit's log, and follow it with --follow
 mxv exec       Run a one-off command in a workspace or in the context of a running unit, and exit with its exit code
 mxv run        Run a task of a workspace through deadband, or list its tasks

@@ -660,6 +660,21 @@ pub(crate) fn revoke(
     })
 }
 
+/// Reports whether `scope` under `state_dir` holds a permission grant or a
+/// secret grant file. It takes no lock and writes nothing, so a grant that
+/// another process writes or removes meanwhile may be missed. A file whose
+/// presence cannot be read counts as held, so the caller still asks.
+pub(crate) fn holds(state_dir: &Path, scope: &GrantScope) -> bool {
+    [path(state_dir, scope), secrets_path(state_dir, scope)]
+        .iter()
+        .any(|file| {
+            !matches!(
+                file.symlink_metadata(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound
+            )
+        })
+}
+
 /// Removes the file `target` while it holds the lock `lock_path`, waiting
 /// at most `wait`, syncs its directory, and reports whether the file
 /// existed. It takes no lock when the directory does not exist, because no
