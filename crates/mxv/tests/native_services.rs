@@ -2207,3 +2207,422 @@ fn a_secret_deleted_while_postgres_runs_is_replaced_and_every_process_logs_in_wi
     assert!(logs_in_as(&postgres, &port, "late", "db", &late));
     assert!(logs_in_as(&postgres, &port, "web", "db", &web));
 }
+
+/// Returns the checkout `folder` of the workspace `name` of `setup`.
+fn checkout_of(setup: &Setup, name: &str, folder: &str) -> PathBuf {
+    setup.root().join("workspaces").join(name).join(folder)
+}
+
+/// Creates the workspace `name` of the checkouts `api` and `web`, two
+/// clones of the test's repository, with `api` and `web` as their
+/// `mxv.toml` files.
+fn two_checkouts(setup: &Setup, name: &str, api: &str, web: &str) {
+    let (exit, document) = setup.json(&[
+        "new", name, "--repo", "app", "--as", "api", "--repo", "app", "--as", "web",
+    ]);
+    assert_eq!(exit, 0, "{document}");
+    fs::write(checkout_of(setup, name, "api").join("mxv.toml"), api).unwrap();
+    fs::write(checkout_of(setup, name, "web").join("mxv.toml"), web).unwrap();
+}
+
+/// Runs `mxv up -w name --json`, and returns the exit code, the JSON
+/// document and standard error, where the warnings go.
+fn up_warning(setup: &Setup, name: &str) -> (i32, Value, String) {
+    let output = setup
+        .command(&["up", "-w", name, "--json"])
+        .output()
+        .unwrap();
+    let document = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    (
+        output.status.code().unwrap(),
+        document,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// Returns the host port of the workspace `name`'s cluster, from its record.
+fn postgres_port(setup: &Setup, name: &str) -> String {
+    let record = fs::read_to_string(
+        setup
+            .root()
+            .join(format!("state/mxv/workspaces/{name}.json")),
+    )
+    .unwrap();
+    let record: Value = serde_json::from_str(&record).unwrap();
+    record["ports"]["mxv-postgres"].to_string()
+}
+
+/// Runs `sql` as [`HOLDER`] in `database` of the cluster on `port`.
+fn as_holder(postgres: &Path, port: &str, database: &str, sql: &str) -> String {
+    run_as(postgres, port, HOLDER, database, HOLDER_PASSWORD, sql)
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+}
+
+/// Starts the workspace `name` of `api` and `web`, whose `api` declares
+/// only the postgres service `cache`, so the cluster runs and no database
+/// is named after `db`, and adds [`HOLDER`]. Returns the cluster's port.
+fn running_without_db(setup: &Setup, postgres: &Path, name: &str) -> String {
+    two_checkouts(setup, name, "[service.cache]\nkind = \"postgres\"\n", "");
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    add_holder(setup, postgres, name);
+    postgres_port(setup, name)
+}
+
+/// Makes the database `database` owned by the group role `mxv-db-db`, as
+/// an earlier mxv made `db`, with the table `notes` that the group owns
+/// and the row 7.
+fn plant_database(postgres: &Path, port: &str, database: &str) {
+    as_holder(
+        postgres,
+        port,
+        "postgres",
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'mxv-db-db') THEN CREATE ROLE \"mxv-db-db\" NOLOGIN; END IF; END $$",
+    );
+    as_holder(
+        postgres,
+        port,
+        "postgres",
+        &format!("CREATE DATABASE \"{database}\" OWNER \"mxv-db-db\""),
+    );
+    as_holder(
+        postgres,
+        port,
+        database,
+        "CREATE TABLE notes (id int); ALTER TABLE notes OWNER TO \"mxv-db-db\"; INSERT INTO notes VALUES (7)",
+    );
+}
+
+/// Reads `notes` as `api-web` in `api-db` with the password that `api-web`
+/// saved, and returns what it printed.
+fn api_rows(setup: &Setup, postgres: &Path, name: &str) -> Result<String, String> {
+    as_api_web(setup, postgres, name, "SELECT id FROM notes")
+}
+
+/// Runs `sql` as `api-web` in `api-db` with the password that `api-web`
+/// saved, and returns what it printed.
+fn as_api_web(setup: &Setup, postgres: &Path, name: &str, sql: &str) -> Result<String, String> {
+    let saved: Vec<(String, String)> =
+        fs::read_to_string(checkout_of(setup, name, "api").join("env.txt"))
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(variable, value)| (variable.to_owned(), value.to_owned()))
+            .collect();
+    run_as(
+        postgres,
+        value(&saved, "PGPORT"),
+        "api-web",
+        "api-db",
+        value(&saved, "PGPASSWORD"),
+        sql,
+    )
+}
+
+#[test]
+fn two_apps_each_create_the_same_table_without_a_clash() {
+    let Some(postgres) = postgres_directory("two_apps_each_create_the_same_table") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-apps";
+    two_checkouts(&setup, name, &manifest(), &manifest());
+    let (exit, document, stderr) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!stderr.contains("warning"), "{stderr}");
+    for (folder, who) in [
+        ("api", "api-web api-db mxv-db-api-db"),
+        ("web", "web-web web-db mxv-db-web-db"),
+    ] {
+        let got = fs::read_to_string(checkout_of(&setup, name, folder).join("who.txt")).unwrap();
+        assert_eq!(got.trim(), who);
+    }
+}
+
+#[test]
+fn add_keeps_the_first_checkouts_rows_under_its_prefixed_database() {
+    let Some(postgres) = postgres_directory("add_keeps_the_first_checkouts_rows") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-add";
+    setup.workspace(name, &manifest());
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let saved = setup.saved(name);
+    let (port, password) = (value(&saved, "PGPORT"), value(&saved, "PGPASSWORD"));
+    run_as(
+        &postgres,
+        port,
+        "web",
+        "db",
+        password,
+        "INSERT INTO notes VALUES (7)",
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["add", "-w", name, "--repo", "app", "--as", "other"]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document, stderr) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!stderr.contains("warning"), "{stderr}");
+    let who = fs::read_to_string(setup.checkout(name).join("who.txt")).unwrap();
+    assert_eq!(who.trim(), "app-web app-db mxv-db-app-db");
+    let saved = setup.saved(name);
+    let read = |sql: &str| {
+        run_as(
+            &postgres,
+            value(&saved, "PGPORT"),
+            "app-web",
+            "app-db",
+            value(&saved, "PGPASSWORD"),
+            sql,
+        )
+    };
+    assert_eq!(read("SELECT id FROM notes").as_deref(), Ok("7"));
+    assert_eq!(
+        read("SELECT count(*) FROM pg_database WHERE datname = 'db'").as_deref(),
+        Ok("0")
+    );
+}
+
+#[test]
+fn a_session_left_on_the_former_database_fails_the_rename_and_the_next_up_renames_it() {
+    let Some(postgres) = postgres_directory("a_session_left_on_the_former_database") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-left";
+    let port = running_without_db(&setup, &postgres, name);
+    plant_database(&postgres, &port, "db");
+    // A superuser's session, which no revocation ends, stays on `db`.
+    let mut holder = Session::open(&postgres, &port, HOLDER, "db", HOLDER_PASSWORD);
+    fs::write(
+        checkout_of(&setup, name, "api").join("mxv.toml"),
+        manifest(),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_ne!(exit, 0, "{document}");
+    assert!(document.to_string().contains("mxv-provision"), "{document}");
+    // `db` keeps its data, and no `api-db` took its place.
+    assert_eq!(holder.query("SELECT id FROM notes"), "7");
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "postgres",
+            "SELECT count(*) FROM pg_database WHERE datname = 'api-db'"
+        ),
+        "0"
+    );
+    let (closed, _) = holder.query_and_close("SELECT 1");
+    assert!(closed);
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(api_rows(&setup, &postgres, name).as_deref(), Ok("7"));
+}
+
+#[test]
+fn a_renamed_database_whose_owner_did_not_change_gets_its_owner_at_the_next_up() {
+    let Some(postgres) = postgres_directory("a_renamed_database_whose_owner_did_not_change") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-owner";
+    let port = running_without_db(&setup, &postgres, name);
+    // A run renamed `db` and died before it changed the owner.
+    plant_database(&postgres, &port, "api-db");
+    fs::write(
+        checkout_of(&setup, name, "api").join("mxv.toml"),
+        manifest(),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let who = fs::read_to_string(checkout_of(&setup, name, "api").join("who.txt")).unwrap();
+    assert_eq!(who.trim(), "api-web api-db mxv-db-api-db");
+    assert_eq!(api_rows(&setup, &postgres, name).as_deref(), Ok("7"));
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "postgres",
+            "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'api-db'"
+        ),
+        "mxv-db-api-db"
+    );
+}
+
+#[test]
+fn a_former_database_beside_an_existing_new_one_is_not_renamed_and_is_named_in_a_warning() {
+    let Some(postgres) = postgres_directory("a_former_database_beside_an_existing_new_one") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-both";
+    let port = running_without_db(&setup, &postgres, name);
+    plant_database(&postgres, &port, "db");
+    as_holder(&postgres, &port, "postgres", "CREATE DATABASE \"api-db\"");
+    fs::write(
+        checkout_of(&setup, name, "api").join("mxv.toml"),
+        manifest(),
+    )
+    .unwrap();
+    let (exit, document, stderr) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        stderr.contains("warning: the database `db` still exists beside `api-db`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains(&format!("`mxv remove {name}`")), "{stderr}");
+    assert_eq!(
+        as_holder(&postgres, &port, "db", "SELECT id FROM notes"),
+        "7"
+    );
+}
+
+#[test]
+fn a_database_whose_service_two_checkouts_declare_is_kept_and_named_in_a_warning() {
+    let Some(postgres) = postgres_directory("a_database_two_checkouts_shared") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-shared";
+    two_checkouts(&setup, name, &manifest(), &manifest());
+    let (exit, document, stderr) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    // No warning while no database `db` exists.
+    assert!(!stderr.contains("warning"), "{stderr}");
+    add_holder(&setup, &postgres, name);
+    let port = postgres_port(&setup, name);
+    // An earlier mxv gave both checkouts the one database `db`.
+    plant_database(&postgres, &port, "db");
+    let (exit, document, stderr) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        stderr.contains(&format!(
+            "warning: the checkouts api and web both declare the postgres service `db`, so mxv cannot tell which of them the database `db` belongs to. Each now has its own database, `api-db` and `web-db`, which start empty. The database `db` keeps its data and no process uses it; `mxv remove {name}` deletes it with the workspace."
+        )),
+        "{stderr}"
+    );
+    assert_eq!(
+        as_holder(&postgres, &port, "db", "SELECT id FROM notes"),
+        "7"
+    );
+}
+
+#[test]
+fn add_of_a_checkout_that_also_declares_db_leaves_the_first_checkouts_rows_in_db_and_names_it() {
+    let Some(postgres) = postgres_directory("add_of_a_checkout_that_also_declares_db") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-add-db";
+    setup.workspace(name, &manifest());
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let saved = setup.saved(name);
+    let (port, password) = (value(&saved, "PGPORT"), value(&saved, "PGPASSWORD"));
+    run_as(
+        &postgres,
+        port,
+        "web",
+        "db",
+        password,
+        "INSERT INTO notes VALUES (7)",
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["add", "-w", name, "--repo", "app", "--as", "other"]);
+    assert_eq!(exit, 0, "{document}");
+    fs::write(
+        checkout_of(&setup, name, "other").join("mxv.toml"),
+        manifest(),
+    )
+    .unwrap();
+    let (exit, document, stderr) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        stderr.contains(&format!(
+            "warning: the checkouts app and other both declare the postgres service `db`, so mxv cannot tell which of them the database `db` belongs to. Each now has its own database, `app-db` and `other-db`, which start empty. The database `db` keeps its data and no process uses it; `mxv remove {name}` deletes it with the workspace."
+        )),
+        "{stderr}"
+    );
+    add_holder(&setup, &postgres, name);
+    let port = postgres_port(&setup, name);
+    assert_eq!(
+        as_holder(&postgres, &port, "db", "SELECT id FROM notes"),
+        "7"
+    );
+    assert_eq!(
+        as_holder(&postgres, &port, "app-db", "SELECT count(*) FROM notes"),
+        "0"
+    );
+}
+
+#[test]
+fn a_renamed_database_gives_the_former_groups_default_privileges_to_the_new_group() {
+    let Some(postgres) = postgres_directory("a_renamed_database_gives_the_former_groups_default")
+    else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-defaults";
+    let port = running_without_db(&setup, &postgres, name);
+    plant_database(&postgres, &port, "db");
+    as_holder(&postgres, &port, "postgres", "CREATE ROLE reader NOLOGIN");
+    as_holder(
+        &postgres,
+        &port,
+        "db",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE \"mxv-db-db\" GRANT SELECT ON TABLES TO reader; \
+         ALTER DEFAULT PRIVILEGES FOR ROLE \"mxv-db-db\" IN SCHEMA public GRANT USAGE ON SEQUENCES TO reader; \
+         ALTER DEFAULT PRIVILEGES FOR ROLE \"mxv-db-db\" REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
+    );
+    fs::write(
+        checkout_of(&setup, name, "api").join("mxv.toml"),
+        manifest(),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    as_api_web(
+        &setup,
+        &postgres,
+        name,
+        "CREATE TABLE fresh (id int); CREATE SEQUENCE fresh_ids; \
+         CREATE FUNCTION fresh_one() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    )
+    .unwrap();
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "api-db",
+            "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'fresh'"
+        ),
+        "mxv-db-api-db"
+    );
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "api-db",
+            "SELECT has_table_privilege('reader', 'fresh', 'SELECT'), has_sequence_privilege('reader', 'fresh_ids', 'USAGE'), has_function_privilege('public', 'fresh_one()', 'EXECUTE')"
+        ),
+        "t|t|f"
+    );
+    assert_eq!(
+        as_holder(
+            &postgres,
+            &port,
+            "api-db",
+            "SELECT count(*) FROM pg_default_acl WHERE defaclrole = (SELECT oid FROM pg_roles WHERE rolname = 'mxv-db-db')"
+        ),
+        "0"
+    );
+    assert_eq!(api_rows(&setup, &postgres, name).as_deref(), Ok("7"));
+}

@@ -204,3 +204,26 @@ fn two_roles_get_different_passwords_and_one_role_the_same_each_time() {
     assert_eq!(url("web"), url("web"));
     assert_ne!(url("web"), url("worker"));
 }
+
+#[test]
+fn the_database_placeholder_and_pgdatabase_carry_the_prefixed_name() {
+    let db = bound(ServiceKind::Postgres, "DB_NAME", "{database}");
+    let workspace = all(&[("api-db", &db)]);
+    let name = "api-db".to_owned();
+    let got = variables(
+        [(&name, &db)],
+        &workspace,
+        &ports(),
+        &Login::of("api-web", Some(&secret())),
+    );
+    assert_eq!(got["DB_NAME"], "api-db");
+    assert_eq!(got["PGDATABASE"], "api-db");
+}
+
+#[test]
+fn only_a_postgres_service_declares_the_database_placeholder() {
+    let placeholder = crate::service::Placeholder::Database;
+    assert!(Service::new(ServiceKind::Postgres).declares(&placeholder));
+    assert!(!Service::new(ServiceKind::Redis).declares(&placeholder));
+    assert_eq!(placeholder.text(), "{database}");
+}
