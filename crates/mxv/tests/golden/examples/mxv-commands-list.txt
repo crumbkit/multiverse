@@ -11,6 +11,8 @@ mxv up         Build a workspace's units through deadband, then start them from 
 mxv down       Stop a workspace's units with SIGTERM, then SIGKILL after 10 seconds
 mxv restart    Build a workspace's units through deadband, then stop them and start them again
 mxv status     Report whether each unit of a workspace is running, exited or stopped
+mxv grant      Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list
+mxv revoke     Remove the permission grant and the secret grant of the repositories of the named workspaces
 mxv logs       Print the last lines of a unit's log, and follow it with --follow
 mxv exec       Run a one-off command in a workspace or in the context of a running unit, and exit with its exit code
 mxv run        Run a task of a workspace through deadband, or list its tasks
@@ -22,5 +24,3 @@ mxv clean      Delete the disposable directories, such as target/ and node_modul
 mxv sweep      Archive the workspaces whose change has merged, delete their build output and docker volumes, and report the disk space that this freed
 mxv reclaim    Stop idle workspaces to free memory, or delete their build output to free disk, until the need is met
 mxv pin        Keep mxv reclaim from stopping a workspace
-mxv unpin      Let mxv reclaim stop a workspace again while it is idle
-mxv ports      Manage the host ports that a workspace holds

@@ -16,6 +16,7 @@ mod config;
 mod environment;
 mod exec;
 mod failures;
+mod grants;
 mod needs;
 mod postgres;
 mod preflight;
@@ -231,6 +232,8 @@ where
             let result = reclaim::reclaim(&mut output, environment, &args);
             crumbkit::finish(output, reclaim::RECLAIM, result)
         }
+        Verb::Grant(args) => grants::finish_grant(output, environment, &args),
+        Verb::Revoke(args) => grants::finish_revoke(output, environment, &args),
         Verb::Pin(args) => {
             let result = reclaim::pin(environment, &args, true);
             crumbkit::finish(output, reclaim::PIN, result)

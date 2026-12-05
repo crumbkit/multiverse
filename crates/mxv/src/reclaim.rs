@@ -25,14 +25,14 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crumbkit::{Age, Batch, Document, Prose, Row, Run};
+use clap::Args;
+use crumbkit::{Age, Batch, Document, DryRun, Prose, Row, Run};
 use multiverse::phase::host::TableEntry;
 use multiverse::{Footprint, Git, Runs, Workspace, Workspaces};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::clean::{self, CleanState, Holder, Limit, Selection};
-use crate::cli::{PinArgs, ReclaimArgs};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -111,6 +111,36 @@ pub(crate) const UNPIN: Document<Prose<PinResult>> = Document::new(
     1,
     "The workspace and whether it is pinned, which it is not after the run.",
 );
+
+/// The arguments of `mxv reclaim`.
+#[derive(Debug, Args)]
+pub(crate) struct ReclaimArgs {
+    /// What to free: memory=SIZE or disk=SIZE, such as memory=2GiB
+    #[arg(long, value_name = "NEED", value_parser = parse_need)]
+    pub(crate) need: Need,
+
+    /// How long a workspace must go unused to count as idle, at least 10m, such as 2h; it defaults to the config file's stop_idle, or else 2h, for memory, and to clean_idle, or else 7d, for disk
+    #[arg(long, value_name = "AGE", value_parser = parse_idle)]
+    pub(crate) idle: Option<std::time::Duration>,
+
+    /// With a disk need, also delete the paths that only mxv.toml declares disposable
+    ///
+    /// Without it, reclaim keeps each path that only a repository's own mxv.toml declares disposable, because no person confirmed it. A memory need deletes nothing, so it ignores this flag.
+    #[arg(long)]
+    pub(crate) disposable: bool,
+
+    /// Print what the command would stop or delete, and change nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+}
+
+/// The arguments of `mxv pin` and `mxv unpin`.
+#[derive(Debug, Args)]
+pub(crate) struct PinArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+}
 
 /// What a reclaim must free.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

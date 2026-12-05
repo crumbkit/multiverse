@@ -1,0 +1,18 @@
+Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list
+
+Usage: mxv grant [OPTIONS] <WORKSPACE|--all|--list>
+
+Arguments:
+  [WORKSPACE]...  The workspaces whose repositories to grant, separated by spaces
+
+Options:
+      --all   Grant the repositories of every live workspace
+      --list  Print the repositories that wait for a grant, of the named workspaces or of every live workspace, and grant nothing
+  -h, --help  Print help (see more with '--help')
+
+Examples:
+  mxv grant --list
+
+Effects: additive, idempotent, closed-world.
+Writes: reports each item and exits 1 when any item fails.
+Global flags: --json, --no-input. `mxv grant --help` describes them.

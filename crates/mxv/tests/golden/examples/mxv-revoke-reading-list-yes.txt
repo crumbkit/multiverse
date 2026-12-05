@@ -1,0 +1,1 @@
+app held no grant, so nothing was revoked.

@@ -1,0 +1,214 @@
+//! The failures of the grant of wider permissions: the refusal of `mxv up`
+//! and `mxv restart`, which [`RunFailure::PermissionsNotGranted`] holds,
+//! and the failures of `mxv grant`, which grants many repositories at one
+//! yes.
+
+use std::fmt;
+use std::path::PathBuf;
+
+use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
+
+use super::{PERMISSIONS_NOT_GRANTED, RunFailure};
+use crate::failures::{GRANTS_BUSY, shown};
+
+impl RunFailure {
+    /// Returns the failure of the workspace `workspace`, whose units ask
+    /// for what `ask` names, which no person granted. `declined` says that
+    /// a person at a terminal answered something other than yes.
+    pub(crate) fn not_granted(
+        workspace: &str,
+        ask: &multiverse::PermissionAsk,
+        declined: bool,
+    ) -> Self {
+        Self::PermissionsNotGranted {
+            workspace: workspace.to_owned(),
+            repository: ask.repository().to_owned(),
+            paths: ask.paths().to_vec(),
+            asks: ask.growth().sentences(),
+            declined,
+        }
+    }
+}
+
+/// Returns the other steps of `failure`: for a unit that no person granted,
+/// `mxv grant --list`, which lists every repository that waits for a grant.
+pub(super) fn alternatives(failure: &RunFailure) -> Vec<Recovery> {
+    if matches!(failure, RunFailure::PermissionsNotGranted { .. }) {
+        vec![Recovery::Run(Call::new(&["grant"]).flag("list"))]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Writes the message of [`RunFailure::PermissionsNotGranted`].
+pub(super) fn fmt_not_granted(
+    formatter: &mut fmt::Formatter<'_>,
+    repository: &str,
+    paths: &[PathBuf],
+    asks: &[String],
+    declined: bool,
+) -> fmt::Result {
+    let paths: Vec<String> = paths.iter().map(|path| shown(path)).collect();
+    if declined {
+        write!(
+            formatter,
+            "the answer was not yes, so mxv granted nothing to the repository {repository} ({}) and started, stopped and ran nothing",
+            paths.join(", ")
+        )
+    } else {
+        write!(
+            formatter,
+            "the repository {repository} ({}) asks for permissions that no person has granted, so mxv started, stopped and ran nothing: {}",
+            paths.join(", "),
+            asks.join("; ")
+        )
+    }
+}
+
+/// The workspaces that a run of `mxv grant` named, which its recovery runs
+/// again: every live workspace, or the named ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GrantCall {
+    /// `mxv grant --all`.
+    All,
+    /// `mxv grant <workspace>...`.
+    Named(Vec<String>),
+}
+
+impl GrantCall {
+    /// Returns the command that a person runs at a terminal.
+    fn call(&self) -> Call {
+        match self {
+            Self::All => Call::new(&["grant"]).flag("all"),
+            Self::Named(names) => names.iter().fold(Call::new(&["grant"]), |call, name| {
+                call.value("workspaces", name)
+            }),
+        }
+    }
+}
+
+/// A failure of `mxv grant`. Each one leaves every repository that it
+/// names without the grant it asked for.
+#[derive(Debug)]
+pub(crate) enum GrantFailure {
+    /// No person can answer, because standard input or standard error is
+    /// no terminal or the run has `--no-input`, so mxv asked nothing and
+    /// wrote nothing.
+    NeedsPerson {
+        /// The repositories that wait, by name.
+        repositories: Vec<String>,
+        /// The command that a person runs.
+        call: GrantCall,
+    },
+    /// The person answered something other than yes, so mxv wrote nothing.
+    Declined {
+        /// The repositories that the question listed, by name.
+        repositories: Vec<String>,
+        /// The command that a person runs.
+        call: GrantCall,
+    },
+    /// Another grant held the grant file's lock of one repository for the
+    /// whole lock wait, so mxv wrote the grants before it and none from it
+    /// on.
+    Busy {
+        /// The repositories whose grant mxv wrote.
+        granted: Vec<String>,
+        /// The repositories whose grant mxv did not write, the busy one
+        /// first.
+        left: Vec<String>,
+        /// The lock file that another grant held.
+        path: PathBuf,
+        /// The command that a person runs.
+        call: GrantCall,
+    },
+}
+
+/// Returns `repositories` joined by commas, or `none` when it is empty.
+fn joined(repositories: &[String]) -> String {
+    if repositories.is_empty() {
+        "none".to_owned()
+    } else {
+        repositories.join(", ")
+    }
+}
+
+/// Returns `1 repository waits` or `<n> repositories wait`.
+fn waits(count: usize) -> String {
+    if count == 1 {
+        "1 repository waits".to_owned()
+    } else {
+        format!("{count} repositories wait")
+    }
+}
+
+impl fmt::Display for GrantFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NeedsPerson { repositories, .. } => write!(
+                formatter,
+                "only a person at a terminal can grant permissions, and {}: {}",
+                waits(repositories.len()),
+                joined(repositories)
+            ),
+            Self::Declined { repositories, .. } => write!(
+                formatter,
+                "the answer was not yes, so mxv granted nothing to the repositories {}",
+                joined(repositories)
+            ),
+            Self::Busy {
+                granted,
+                left,
+                path,
+                ..
+            } => write!(
+                formatter,
+                "another grant held the lock {} for the whole wait, so mxv granted {} and not {}",
+                shown(path),
+                joined(granted),
+                joined(left)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for GrantFailure {}
+
+impl Failure for GrantFailure {
+    fn code(&self) -> Code<'_> {
+        match self {
+            Self::NeedsPerson { .. } | Self::Declined { .. } => PERMISSIONS_NOT_GRANTED,
+            Self::Busy { .. } => GRANTS_BUSY,
+        }
+    }
+
+    // Only a person at a terminal can grant, because no flag or variable
+    // answers the question.
+    fn recovery(&self) -> Recovery {
+        match self {
+            Self::NeedsPerson { call, .. }
+            | Self::Declined { call, .. }
+            | Self::Busy { call, .. } => Recovery::Terminal(call.call()),
+        }
+    }
+
+    fn fields(&self) -> Vec<Field<'_>> {
+        match self {
+            Self::NeedsPerson { repositories, .. } | Self::Declined { repositories, .. } => {
+                vec![Field::new(
+                    "repositories",
+                    FieldValue::list(repositories.iter()),
+                )]
+            }
+            Self::Busy {
+                granted,
+                left,
+                path,
+                ..
+            } => vec![
+                Field::new("granted", FieldValue::list(granted.iter())),
+                Field::new("left", FieldValue::list(left.iter())),
+                Field::new("path", shown(path)),
+            ],
+        }
+    }
+}

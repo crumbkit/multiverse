@@ -124,10 +124,10 @@ pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
     Admission, Asked, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Exec, ExecEnd,
-    ExecTarget, ExitReason, Footprint, Granting, Kind, LogOutput, MiseListing, MiseTaskName,
-    Needed, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState, ProcessStatus,
-    RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd, TaskServices, TaskStart,
-    Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
+    ExecTarget, ExitReason, Footprint, GrantRepository, Granting, Kind, LogOutput, MiseListing,
+    MiseTaskName, Needed, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState,
+    ProcessStatus, RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd, TaskServices,
+    TaskStart, Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
 };
 pub use crate::service::native::postgres::{
     Cluster as PostgresCluster, ClusterError as PostgresClusterError,

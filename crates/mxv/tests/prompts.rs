@@ -14,8 +14,8 @@
 //! The comparison with the command tree finds only the prompts that `--yes`
 //! answers. Two questions have no flag that answers them, because only a
 //! person may answer them, so this file lists them by hand: the grant of
-//! wider permissions that `up` and `restart` ask for, and the trust of the
-//! proxy's certificate authority, which also raises the system's password
+//! wider permissions that `up`, `restart` and `grant` ask for, and the
+//! trust of the proxy's certificate authority, which also raises the system's password
 //! prompt. Their tests expect each to fail with its own code and a
 //! recovery that a person runs at a terminal. A new prompt without `--yes`
 //! needs a test here that the tree comparison does not ask for. `mxv preflight` asks only at a terminal and never fails for
@@ -27,6 +27,12 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "support/grants.rs"]
+#[expect(
+    dead_code,
+    reason = "the tests grant every workspace through grant_all, never through before"
+)]
+mod grants;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/terminal.rs"]
@@ -224,6 +230,28 @@ fn orphan(setup: &Setup) -> PathBuf {
 
 fn nothing(_: &Setup) {}
 
+/// Gives the checkout a unit and grants it, as a person's yes would, so
+/// `mxv revoke` has a grant to remove.
+fn granted(setup: &Setup) {
+    write(
+        &setup.checkout().join("mxv.toml"),
+        "[processes.idle]\nargv = [\"sleep\", \"60\"]\n",
+    );
+    grants::grant_all(&setup.root().join("state/mxv"));
+}
+
+/// Returns the grant file that [`granted`] wrote.
+fn grant_file(setup: &Setup) -> PathBuf {
+    fs::read_dir(setup.root().join("state/mxv/phase/grants"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .unwrap()
+}
+
 /// Every command that `--yes` answers, each in a state that makes it ask.
 const ANSWERED: &[Answered] = &[
     Answered {
@@ -273,6 +301,12 @@ const ANSWERED: &[Answered] = &[
         args: &["repair", "--orphans"],
         prepare: orphaned_run_files,
         kept: orphan,
+    },
+    Answered {
+        command: "revoke",
+        args: &["revoke", "triage"],
+        prepare: granted,
+        kept: grant_file,
     },
 ];
 
@@ -380,4 +414,33 @@ fn proxy_trust_with_no_input_refuses_at_a_terminal() {
         setup.at_terminal(&args),
         "mxv::proxy::trust_needs_terminal",
     );
+}
+
+#[test]
+fn grant_refuses_without_a_terminal_and_takes_no_answering_flag() {
+    let setup = Setup::new();
+    write(
+        &setup.checkout().join("mxv.toml"),
+        "[processes.idle]\nargv = [\"sleep\", \"60\"]\n",
+    );
+    let args = ["grant", "--all"];
+    let code = "mxv::permissions::not_granted";
+    refused_for_a_person(&args, "from a pipe", setup.piped(&args), code);
+    refused_for_a_person(
+        &args,
+        "with --no-input at a terminal",
+        setup.at_terminal(&args),
+        code,
+    );
+    let mut command = mxv::Cli::command();
+    command.build();
+    let grant = command
+        .get_subcommands()
+        .find(|sub| sub.get_name() == "grant")
+        .unwrap();
+    let flags: Vec<&str> = grant
+        .get_arguments()
+        .filter_map(clap::Arg::get_long)
+        .collect();
+    assert!(!flags.contains(&"yes"), "{flags:?}");
 }

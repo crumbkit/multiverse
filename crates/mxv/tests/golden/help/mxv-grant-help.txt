@@ -1,0 +1,32 @@
+Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list.
+
+mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. Without a terminal, or with --no-input, it fails with mxv::permissions::not_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
+
+Usage: mxv grant [OPTIONS] <WORKSPACE|--all|--list>
+
+Arguments:
+  [WORKSPACE]...
+          The workspaces whose repositories to grant, separated by spaces
+
+Options:
+      --all
+          Grant the repositories of every live workspace
+
+      --list
+          Print the repositories that wait for a grant, of the named workspaces or of every live workspace, and grant nothing
+
+      --json
+          Print the result as a JSON document. The default prints text.
+
+      --no-input
+          Fail instead of asking a question
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  mxv grant --list
+          List the repositories whose units wait for a person's grant
+
+Effects: additive, idempotent, closed-world.
+Writes: reports each item and exits 1 when any item fails.

@@ -41,7 +41,7 @@ use sha2::{Digest as _, Sha256};
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::{Permissions, STATE};
-use crate::record::store::{self, Unreplaced, replace_file, secure_dir, take_lock};
+use crate::record::store::{self, Unreplaced, replace_file, secure_dir, sync_directory, take_lock};
 
 #[cfg(test)]
 mod tests;
@@ -346,6 +346,24 @@ impl Asked {
         }
     }
 
+    /// Returns what this and `other` ask for together. Both compare the
+    /// same app with one grant, so both are new or both are not; a new
+    /// app's union stays new.
+    fn union(self, other: &Self) -> Self {
+        let new = matches!(self, Self::New(_)) || matches!(other, Self::New(_));
+        let grant = |asked: &Self| match asked {
+            Self::New(grant) => grant.clone(),
+            Self::Unsandboxed => Grant::Unsandboxed,
+            Self::More(more) => Grant::Sandboxed(more.clone()),
+        };
+        let both = grant(&self).with(other);
+        match both {
+            _ if new => Self::New(both),
+            Grant::Unsandboxed => Self::Unsandboxed,
+            Grant::Sandboxed(more) => Self::More(more),
+        }
+    }
+
     /// Returns how the app's heading describes it: `a new unit`, or `more
     /// than it was granted`.
     const fn heading(&self) -> &'static str {
@@ -375,6 +393,29 @@ impl Growth {
     /// Returns what each app asks for, in name order.
     pub fn apps(&self) -> impl Iterator<Item = (&AppName, &Asked)> {
         self.apps.iter()
+    }
+
+    /// Adds what `other` asks for, such as the growth of another workspace
+    /// of the same repositories, so each app asks for what either asked
+    /// for. An app that either would run outside the sandbox asks for that.
+    pub fn merge(&mut self, other: &Self) {
+        for (app, asked) in &other.apps {
+            let merged = match self.apps.remove(app) {
+                None => asked.clone(),
+                Some(mine) => mine.union(asked),
+            };
+            self.apps.insert(app.clone(), merged);
+        }
+    }
+
+    /// Returns how many apps would run outside the sandbox if this growth
+    /// were granted.
+    #[must_use]
+    pub fn unsandboxed(&self) -> usize {
+        self.apps
+            .values()
+            .filter(|asked| matches!(asked, Asked::New(Grant::Unsandboxed) | Asked::Unsandboxed))
+            .count()
     }
 
     /// Returns the plain words that a question and a refusal print: for
@@ -574,6 +615,80 @@ pub(crate) fn grant(
     bytes.push(b'\n');
     replace_file(&target, &bytes).map_err(Unreplaced::into_error)?;
     Ok(grants)
+}
+
+/// What [`Phase::revoke`](crate::Phase::revoke) removed of one scope.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Revoked {
+    /// Whether a permission grant file was removed.
+    pub permissions: bool,
+    /// Whether a secret grant file was removed.
+    pub secrets: bool,
+}
+
+/// Removes the permission grant of `scope` under `state_dir`, while it
+/// holds that file's lock, then the secret grant, while it holds that
+/// file's lock, each waiting at most `wait`, and syncs the directory after
+/// each removal. A file that does not exist is left absent. A crash
+/// between the two removals leaves the secret grant, which the next revoke
+/// removes.
+///
+/// # Errors
+///
+/// Returns [`PhaseError::GrantsBusy`] when another grant holds a lock for
+/// all of `wait`, and [`PhaseError::StateUnwritable`] when a file cannot
+/// be removed or the directory cannot be synced.
+pub(crate) fn revoke(
+    state_dir: &Path,
+    scope: &GrantScope,
+    wait: Duration,
+) -> Result<Revoked, PhaseError> {
+    let dir = state_dir.join(GRANTS_DIR);
+    let permissions = remove_locked(
+        &path(state_dir, scope),
+        &dir.join(format!("{}.lock", scope.stem())),
+        wait,
+    )?;
+    let secrets = remove_locked(
+        &secrets_path(state_dir, scope),
+        &dir.join(format!("{}.{SECRETS_EXTENSION}.lock", scope.stem())),
+        wait,
+    )?;
+    Ok(Revoked {
+        permissions,
+        secrets,
+    })
+}
+
+/// Removes the file `target` while it holds the lock `lock_path`, waiting
+/// at most `wait`, syncs its directory, and reports whether the file
+/// existed. It takes no lock when the directory does not exist, because no
+/// grant was ever written there.
+fn remove_locked(target: &Path, lock_path: &Path, wait: Duration) -> Result<bool, PhaseError> {
+    let Some(dir) = target.parent() else {
+        return Ok(false);
+    };
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    let Some(_lock) = take_lock(lock_path, wait, &|| false)? else {
+        return Err(PhaseError::GrantsBusy {
+            path: lock_path.to_path_buf(),
+            waited: wait,
+        });
+    };
+    match std::fs::remove_file(target) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => {
+            return Err(PhaseError::StateUnwritable {
+                path: target.to_path_buf(),
+                source,
+            });
+        }
+    }
+    sync_directory(dir)?;
+    Ok(true)
 }
 
 /// One secret that a host reads for an app: the variable that receives

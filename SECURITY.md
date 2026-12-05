@@ -22,7 +22,7 @@ mxv runs locally as one person.
 - Service data (`$XDG_DATA_HOME/mxv/services/<workspace id>/`, mode 0700) holds a workspace's PostgreSQL cluster and its `secret` file (0600), 32 random bytes from which every PostgreSQL password of the workspace derives. `mxv archive` and `mxv restore` keep it. `mxv remove`, `mxv remove --archived` and `mxv repair --orphans` delete it.
 - Mailpit's temporary database in `TMPDIR` holds the messages that a workspace's processes sent to its smtp services, until `mxv-smtp` stops and deletes it. A workspace's Redis holds its data in memory only.
 - Approvals (`$XDG_STATE_HOME/mxv/preflight-approved`, mode 0600) hold, for each `[secrets.*]` check a person approved, the scope (the workspace's repositories), the secret's name, the check's words and its `sign_in` command line, and never a secret's value. Nothing deletes them; a yes for a secret replaces every earlier line of the same scope and secret, whatever its check and `sign_in`. A yes holds `preflight-approved.lock` beside the file while it reads and rewrites it.
-- Grants (`<phase state>/grants/*.json`) hold each repository's checkout paths and what its host units may do, with secret names and never values. Nothing deletes them.
+- Grants (`<phase state>/grants/*.json`) hold each repository's checkout paths and what its host units may do, with secret names and never values. Only `mxv revoke` deletes them, with the repository's secret grant beside them.
 
 ## Credentials
 
@@ -84,7 +84,7 @@ Caddy listens on `proxy_http` and `proxy_https`, by default 127.0.0.1:80 and 127
 
 A process runs under nono only when it declares `[permissions]`. Seatbelt is partial, and Linux reports Landlock as unsandboxed. On an older kernel or a build without the `sandbox` feature, a declaring app runs unsandboxed.
 
-`up`, `restart` and `exec` refuse a host unit whose permissions exceed its repository's grant, with `mxv::permissions::not_granted`, and change nothing. Only a person who answers yes at a terminal widens a grant; no flag or variable does. The check makes a widening visible. It does not stop a process that runs with the person's own access, outside the sandbox, from editing a grant file. The sandbox denies phase's state, so a sandboxed process cannot.
+`up`, `restart` and `exec` refuse a host unit whose permissions exceed its repository's grant, with `mxv::permissions::not_granted`, and change nothing. Only a person who answers yes at a terminal widens a grant; no flag or variable does. `mxv grant` asks one question about many repositories at once: it lists each repository, its paths, its workspaces and what each unit asks for, and a yes writes each listed repository's grant with exactly what it printed. A repository that the question did not list, such as one created after the yes, asks again at `up`. `mxv revoke` removes a repository's grants after a question that `--yes` answers, so an agent can revoke but not grant. The check makes a widening visible. It does not stop a process that runs with the person's own access, outside the sandbox, from editing a grant file. The sandbox denies phase's state, so a sandboxed process cannot.
 
 ## Reporting a problem
 

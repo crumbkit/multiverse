@@ -7,6 +7,17 @@ workspace may need to act on.
 
 ### Added
 
+- `mxv grant --list` lists each repository whose units wait for a person's
+  grant, once, with its workspaces and what each unit asks for, and writes
+  nothing. `mxv grant --all`, or `mxv grant` with workspace names, asks a
+  person at a terminal one question about all of them, and a yes writes each
+  repository's grant with what the question printed. Without a terminal it
+  fails with `mxv::permissions::not_granted` and writes nothing. The
+  refusal of `mxv up` and `mxv restart` now also names `mxv grant --list`.
+- `mxv revoke WORKSPACE` removes the permission grant and the secret grant
+  of the workspace's repository after a question that `--yes` answers.
+  Units that run keep running, and the next `mxv up` asks again.
+
 - A `[service.<name>]` of `kind = "ses"` is a local SES. It declares no
   resources, and a process that needs it receives
   `AWS_ENDPOINT_URL_SES` and `AWS_ENDPOINT_URL_SESV2`, both on the

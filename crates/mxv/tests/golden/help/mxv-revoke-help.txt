@@ -1,0 +1,29 @@
+Remove the permission grant and the secret grant of the repositories of the named workspaces.
+
+Every workspace of a repository shares its grants, so a revoke covers them all. Units that run keep running, and the next `mxv up` or `mxv restart` asks again. mxv asks before it removes anything, and --yes revokes without asking.
+
+Usage: mxv revoke [OPTIONS] <WORKSPACE>...
+
+Arguments:
+  <WORKSPACE>...
+          The workspaces whose repositories' grants to remove, separated by spaces
+
+Options:
+      --yes
+          Proceed without asking for confirmation
+
+      --json
+          Print the result as a JSON document. The default prints text.
+
+      --no-input
+          Fail instead of asking a question
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  mxv revoke reading-list --yes
+          Remove what a person granted the repository of reading-list
+
+Effects: destructive, idempotent, closed-world.
+Writes: reports each item and exits 1 when any item fails.
