@@ -17,7 +17,9 @@
 //! of the role or database catalogs, or that is still starting, as
 //! `PostgresSpec::revoke_stale` orders it. A database it creates refuses
 //! connections until PUBLIC has lost its CONNECT. It never drops a role or
-//! a database. The SQL
+//! a database. Before it creates any database, it renames each database
+//! that a checkout's postgres service had under its former name, as the
+//! `rename` module describes. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, sets psql's errors to terse, which print no statement
@@ -42,8 +44,11 @@ use crate::service::native::postgres::{
 };
 use crate::service::{HOST, ServiceKind};
 
+mod rename;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use rename::{existing_databases, warnings as database_warnings};
 
 /// How long `psql` may wait to connect.
 const CONNECT_SECONDS: &str = "10";
@@ -112,6 +117,11 @@ pub struct PostgresSpec {
     pub databases: BTreeSet<String>,
     /// The login roles, each with the databases it may use.
     pub logins: BTreeMap<String, BTreeSet<String>>,
+    /// The databases that move from a former name, each by its new name
+    /// with its former name, as [`crate::manifest::FormerDatabases`] names
+    /// them. No former name is a database of [`Self::databases`].
+    #[serde(default)]
+    pub renamed: BTreeMap<String, String>,
 }
 
 impl PostgresSpec {
@@ -146,23 +156,30 @@ impl PostgresSpec {
             }
         }
         logins.insert(TASK_ROLE.to_owned(), databases.clone());
+        let renamed = manifest
+            .former_databases
+            .renamed
+            .iter()
+            .filter(|(new, former)| databases.contains(*new) && !databases.contains(*former))
+            .map(|(new, former)| (new.clone(), former.clone()))
+            .collect();
         Some(Self {
             port: ports.get(ServiceKind::Postgres.port()).copied(),
             psql: psql.to_path_buf(),
             databases,
             logins,
+            renamed,
         })
     }
 
-    /// Returns the SQL that creates the databases and roles and sets every
-    /// login role's password from `secret`, for `psql`'s standard input.
+    /// Returns the SQL that renames each database of [`Self::renamed`],
+    /// creates the databases and roles and sets every login role's password
+    /// from `secret`, for `psql`'s standard input.
     pub(crate) fn sql(&self, secret: &ServiceSecret) -> String {
-        let mut sql = String::from("SET log_min_error_statement = panic;\n");
-        sql.push_str("\\set VERBOSITY terse\n");
-        sql.push_str("SET client_min_messages = warning;\n");
-        sql.push_str(SEARCH_PATH);
-        sql.push_str(LIMITS);
+        let mut sql = String::new();
+        session_settings(&mut sql);
         self.revoke_stale(&mut sql);
+        rename::rename(&self.renamed, &mut sql);
         let create = |sql: &mut String, statement: String, exists: String| {
             let _ = writeln!(
                 sql,
@@ -224,6 +241,7 @@ impl PostgresSpec {
                 );
             }
         }
+        rename::reassign(&self.renamed, &mut sql);
         sql
     }
 
@@ -405,6 +423,18 @@ impl PostgresSpec {
         );
         let _ = writeln!(sql, "{PUBLIC} \\gexec");
     }
+}
+
+/// Appends the settings of each session of the provisioning: a statement
+/// that fails leaves its text out of the server's log, psql's errors are
+/// terse, notices stay quiet, names resolve only in `pg_catalog`, and the
+/// [`LIMITS`] apply.
+fn session_settings(sql: &mut String) {
+    sql.push_str("SET log_min_error_statement = panic;\n");
+    sql.push_str("\\set VERBOSITY terse\n");
+    sql.push_str("SET client_min_messages = warning;\n");
+    sql.push_str(SEARCH_PATH);
+    sql.push_str(LIMITS);
 }
 
 /// Returns the `FROM` and `WHERE` clauses that select each CONNECT and

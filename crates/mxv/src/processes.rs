@@ -625,8 +625,7 @@ pub(crate) fn answer(text: &str, prompt: &mut dyn Write, input: &mut dyn BufRead
     reply.eq_ignore_ascii_case("y") || reply.eq_ignore_ascii_case("yes")
 }
 
-/// Starts the processes that `args` names, and their dependencies, after
-/// their builds pass.
+/// Starts the units that `args` names and their dependencies, then warns of unused databases.
 pub(crate) fn up(
     output: &Run,
     environment: &Environment,
@@ -649,6 +648,7 @@ pub(crate) fn up(
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let rows = start(&mut context, passed, &manifest, &args.processes, &["up"])?;
+    crate::warn(&context.runs.unused_databases(&context.workspace, &manifest));
     sync_proxy(environment, &context, SyncMode::Start, served);
     Ok(Ok(rows))
 }

@@ -37,6 +37,7 @@ mod postgres;
 mod tests;
 
 pub use postgres::PostgresSpec;
+pub(crate) use postgres::{database_warnings, existing_databases};
 
 /// The most bytes of a backend's response that the provisioning reads.
 /// A longer response fails as unreadable.

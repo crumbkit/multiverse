@@ -2235,3 +2235,23 @@ fn an_ignored_table_whose_name_is_not_a_plain_name_is_not_quoted() {
     };
     assert!(!table.message.contains("nee:s"), "{ignored:?}");
 }
+
+#[test]
+fn a_checkout_needs_entry_names_its_prefixed_service() {
+    let manifest = parse(
+        "[service.db]\nkind = \"postgres\"\n\n[service.store]\nkind = \"dynamodb\"\n\n[processes.web]\nargv = [\"web\"]\nneeds = [\"db\", \"store\"]\n\n[tasks.migrate]\nargv = [\"migrate\"]\nneeds = [\"db\"]\n",
+    )
+    .unwrap();
+    let renamed = manifest.renamed(&|name| format!("api-{name}"));
+    // Only a postgres service takes the prefix: every other kind shares
+    // its backend's resources by name.
+    assert_eq!(
+        renamed.services.keys().collect::<Vec<_>>(),
+        ["api-db", "store"]
+    );
+    assert_eq!(renamed.processes["api-web"].needs, ["api-db", "store"]);
+    assert_eq!(
+        renamed.tasks[&TaskName::new("migrate").unwrap()].needs,
+        ["api-db"]
+    );
+}

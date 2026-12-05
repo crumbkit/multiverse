@@ -16,10 +16,12 @@ use crate::failures::{remove_volumes_line, shown};
 use binds::{refused_bind, unit_port};
 use grants::fmt_not_granted;
 pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
+use manifest::{manifest_fields, manifest_recovery};
 use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
 
 mod binds;
 mod grants;
+mod manifest;
 pub(crate) mod secrets;
 #[cfg(test)]
 mod tests;
@@ -468,7 +470,9 @@ impl Failure for RunFailure {
                 // The library marks the problem non-exhaustive, so a
                 // problem that a later version adds reads as invalid until
                 // mxv gives it a code of its own.
-                ManifestProblem::Invalid { .. } => MANIFEST_INVALID,
+                ManifestProblem::Invalid { .. } | ManifestProblem::PostgresNameTooLong { .. } => {
+                    MANIFEST_INVALID
+                }
                 _ => MANIFEST_INVALID,
             },
             Self::UnknownProcess { .. } => PROCESS_NOT_FOUND,
@@ -1093,114 +1097,6 @@ fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
         UnrunnableKind::Plan => Recovery::hint("fix what the message names in the manifest"),
         _ => Recovery::hint("fix what the message names in the manifest"),
     }
-}
-
-/// Returns the recovery of a manifest that cannot be used.
-fn manifest_recovery(error: &ManifestError) -> Recovery {
-    match &error.problem {
-        ManifestProblem::UnknownKey { key } => Recovery::hint(match key {
-            Some(key) => format!(
-                "remove or rename `{key}` in {}, because the manifest schema does not declare it",
-                shown(&error.path)
-            ),
-            // A key that is not a plain name can be a secret, so the hint
-            // names its line in place of the key.
-            None => format!(
-                "remove or rename the unknown key on the line that the error names in {}, because the manifest schema does not declare it",
-                shown(&error.path)
-            ),
-        }),
-        ManifestProblem::Newer { .. } => {
-            Recovery::hint("upgrade mxv to a version that reads this manifest version")
-        }
-        ManifestProblem::Reserved { section } => Recovery::hint(format!(
-            "remove the section `{section}` from {}, because this version of mxv does not run it",
-            shown(&error.path)
-        )),
-        ManifestProblem::Unreadable { .. } => {
-            Recovery::hint(format!("make {} readable", shown(&error.path)))
-        }
-        ManifestProblem::UnitName { name } => Recovery::hint(format!(
-            "rename the unit {} in {} to 1 to 64 lowercase letters, digits, `-` and `_`, starting with a letter or a digit",
-            multiverse::quoted(name),
-            shown(&error.path)
-        )),
-        ManifestProblem::NameClash { name, other } => Recovery::hint(format!(
-            "rename {} in {} or in {}, or give one of the checkouts another folder, whose name prefixes its names, with `--as`",
-            multiverse::quoted(name),
-            shown(&error.path),
-            shown(other)
-        )),
-        ManifestProblem::ServiceClash { name, .. } => Recovery::hint(format!(
-            "declare `{name}` the same way in every service of the workspace, or rename it in one of them, in {}",
-            shown(&error.path)
-        )),
-        // The file's path is relative to the directory that the manifest's
-        // paths start from, which is the workspace directory for the
-        // workspace manifest of several checkouts, so the hint names that
-        // directory and never the checkout.
-        ManifestProblem::StarmapFile { unit, file, .. } => Recovery::hint(format!(
-            "create the regular file {} below the directory that the paths of {} are relative to, or change or remove the `starmap` key of {} in that manifest",
-            multiverse::quoted_path(file),
-            shown(&error.path),
-            multiverse::quoted(unit)
-        )),
-        _ if error.line.is_some() => Recovery::hint(format!(
-            "fix the line of {} that the message names",
-            shown(&error.path)
-        )),
-        ManifestProblem::Invalid { .. } | ManifestProblem::Unrunnable { .. } => Recovery::hint(
-            format!("fix what the message names in {}", shown(&error.path)),
-        ),
-        _ => Recovery::hint(format!(
-            "fix what the message names in {}",
-            shown(&error.path)
-        )),
-    }
-}
-
-/// Returns the values at fault in a manifest that cannot be used.
-fn manifest_fields(error: &ManifestError) -> Vec<Field<'_>> {
-    let mut fields = vec![Field::new("path", shown(&error.path))];
-    if let Some(line) = error.line {
-        fields.push(Field::new("line", line));
-    }
-    match &error.problem {
-        ManifestProblem::UnknownKey { key } => {
-            fields.extend(key.as_ref().map(|key| Field::new("key", key)));
-        }
-        ManifestProblem::Reserved { section } => fields.push(Field::new("section", section)),
-        ManifestProblem::Newer { version } => fields.push(Field::new("version", *version)),
-        // A name or a file that a message would not quote is left out of
-        // the fields too, because a consumer prints what they hold.
-        ManifestProblem::UnitName { name } => {
-            fields.extend(multiverse::is_quotable(name).then(|| Field::new("unit", name)));
-        }
-        ManifestProblem::Invalid { message }
-        | ManifestProblem::Unreadable { message }
-        | ManifestProblem::Unrunnable { message } => {
-            fields.push(Field::new("message", message));
-        }
-        ManifestProblem::NameClash { name, other } => {
-            fields.extend(multiverse::is_quotable(name).then(|| Field::new("name", name)));
-            fields.push(Field::new("other", shown(other)));
-        }
-        ManifestProblem::ServiceClash { name, message } => {
-            fields.push(Field::new("name", name));
-            fields.push(Field::new("message", message));
-        }
-        ManifestProblem::StarmapFile { unit, file, found } => {
-            fields.extend(multiverse::is_quotable(unit).then(|| Field::new("unit", unit)));
-            fields.extend(
-                multiverse::quoted_path(file)
-                    .is_quotable()
-                    .then(|| Field::new("file", file.display().to_string())),
-            );
-            fields.push(Field::new("found", found.as_str()));
-        }
-        _ => {}
-    }
-    fields
 }
 
 impl fmt::Display for RunFailure {

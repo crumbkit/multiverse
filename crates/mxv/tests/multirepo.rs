@@ -924,3 +924,51 @@ fn the_result_of_new_names_the_manifest_of_a_checkout_made_from_an_origin() {
     let row = &document["data"];
     assert_eq!(row["manifest"], "merged", "{row}");
 }
+
+/// Makes the workspace `triage` of `api`, in a folder of `bytes` bytes,
+/// and `web`, and gives the folder a manifest with the postgres service
+/// `db`. Returns the folder's name.
+fn long_postgres_folder(setup: &Setup, bytes: usize) -> String {
+    let folder = "a".repeat(bytes);
+    let (exit, document) = setup.json(&[
+        "new", "triage", "--repo", "api", "--as", &folder, "--repo", "web",
+    ]);
+    assert_eq!(exit, 0, "{document}");
+    fs::write(
+        setup.workspace("triage").join(&folder).join("mxv.toml"),
+        "[service.db]\nkind = \"postgres\"\n",
+    )
+    .unwrap();
+    folder
+}
+
+#[test]
+fn a_prefixed_postgres_name_over_56_bytes_refuses_up_and_says_to_use_as() {
+    let setup = Setup::new();
+    let folder = long_postgres_folder(&setup, 54);
+    let (exit, _, stderr) = setup.text(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "mxv.toml of the checkout {folder}: the postgres service `{folder}-db` has a merged name of 57 bytes, more than the 56 that its group role leaves within PostgreSQL's limit of 63"
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("mxv::manifest::invalid"), "{stderr}");
+    assert!(
+        stderr.contains("give the checkout a shorter folder name with `--as`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_prefixed_postgres_name_of_56_bytes_is_listed_by_show() {
+    let setup = Setup::new();
+    let folder = long_postgres_folder(&setup, 53);
+    let (exit, document) = setup.json(&["show", "triage", "--long"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        document.to_string().contains(&format!("\"{folder}-db\"")),
+        "{document}"
+    );
+}
