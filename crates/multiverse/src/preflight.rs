@@ -28,10 +28,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::host_binary::find_program;
+use crate::clock;
+use crate::host_binary::{absolute_path, find_program};
 use crate::manifest::{HostSource, Secret};
-use crate::phase_plan::CallerEnvironment;
-use crate::process::{Ran, run_command};
+use crate::phase_plan::{CallerEnvironment, lexical};
+use crate::process::{Printed, Ran, read_printed, run_command};
 
 mod approvals;
 #[cfg(test)]
@@ -120,9 +121,10 @@ pub struct Checked {
     pub sign_in: Option<String>,
     /// The table's source, when it names one, whose check is mxv's own.
     pub source: Option<HostSource>,
-    /// The directory of the manifest file that names a source table, such
-    /// as a checkout's, or `None` for a table with a check.
-    pub dir: Option<PathBuf>,
+    /// The folder of the checkout whose own manifest names a source
+    /// table, or `None` for the workspace manifest's table and for a table
+    /// with a check.
+    pub checkout: Option<String>,
 }
 
 /// The result of checking every secret of a workspace.
@@ -156,7 +158,7 @@ impl Preflight {
                     outcome,
                     sign_in: failed.then(|| secret.sign_in.clone()),
                     source: None,
-                    dir: None,
+                    checkout: None,
                 }
             })
             .collect();
@@ -175,6 +177,7 @@ impl Preflight {
     pub fn with_sources(
         mut self,
         sources: &[(String, HostSource, PathBuf)],
+        workspace: &Path,
         caller: &CallerEnvironment,
         timeout: Duration,
     ) -> Self {
@@ -188,7 +191,7 @@ impl Preflight {
                     other.check() == source.check() && other.reads() == source.reads()
                 })
                 .map(|(_, outcome)| *outcome);
-            let outcome = seen.unwrap_or_else(|| check_source(source, dir, caller, timeout));
+            let outcome = seen.unwrap_or_else(|| check_source(source, caller, timeout));
             known.push((source, outcome));
             self.checked.push(Checked {
                 name: name.clone(),
@@ -197,7 +200,12 @@ impl Preflight {
                     .then(|| source.sign_in())
                     .flatten(),
                 source: Some(source.clone()),
-                dir: Some(dir.clone()),
+                checkout: (lexical(dir) != lexical(workspace))
+                    .then(|| {
+                        dir.file_name()
+                            .map(|folder| folder.to_string_lossy().into_owned())
+                    })
+                    .flatten(),
             });
         }
         self.checked.sort_by(|a, b| a.name.cmp(&b.name));
@@ -297,15 +305,11 @@ impl Preflight {
     }
 }
 
-/// Runs mxv's own check of `source` in `dir` for at most `timeout`, with
-/// its program found on `caller`'s `PATH`, or checks that `caller` sets a
-/// variable, and returns what it showed.
-fn check_source(
-    source: &HostSource,
-    dir: &Path,
-    caller: &CallerEnvironment,
-    timeout: Duration,
-) -> Outcome {
+/// Runs mxv's own check of `source` for at most `timeout`, with its
+/// program found on `caller`'s `PATH` and run as a source's read runs, at
+/// the root with only the absolute directories of `PATH`, or checks that
+/// `caller` sets a variable, and returns what it showed.
+fn check_source(source: &HostSource, caller: &CallerEnvironment, timeout: Duration) -> Outcome {
     let Some(check) = source.check() else {
         let set = caller
             .variable(source.reads())
@@ -315,12 +319,17 @@ fn check_source(
     let Some((program, arguments)) = check.words().split_first() else {
         return Outcome::Unrunnable;
     };
-    let Some(found) = find_program(&caller.path_dirs(), program) else {
+    let dirs = caller.path_dirs();
+    let Some(found) = find_program(&dirs, program) else {
         return Outcome::NotFound;
     };
-    let mut words = vec![found.display().to_string()];
-    words.extend(arguments.iter().cloned());
-    ran(run_command(&words, dir, timeout, false))
+    let deadline = clock::now() + timeout;
+    match read_printed(&found, arguments, &absolute_path(&dirs), deadline) {
+        Printed::Output(_) => Outcome::Works,
+        Printed::Failed => Outcome::Failed,
+        Printed::Unstartable => Outcome::Unrunnable,
+        Printed::TimedOut => Outcome::TimedOut,
+    }
 }
 
 /// Returns `items` joined with commas, and `and` before the last.

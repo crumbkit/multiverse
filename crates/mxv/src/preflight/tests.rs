@@ -239,7 +239,7 @@ fn source_row(name: &str, source: multiverse::HostSource, outcome: Outcome) -> C
             .then(|| source.sign_in())
             .flatten(),
         source: Some(source),
-        dir: None,
+        checkout: None,
     }
 }
 
@@ -329,7 +329,7 @@ fn the_json_row_of_a_table_with_a_check_names_no_source() {
                 outcome: Outcome::Works,
                 sign_in: None,
                 source: None,
-                dir: None,
+                checkout: None,
             }],
         },
     ));
@@ -362,8 +362,9 @@ fn a_source_row_whose_program_is_missing_has_the_reason_not_found() {
     assert_eq!(json["secrets"][2]["reason"], "not_found");
 }
 
-/// Returns a GitHub row of the table that the file in `dir` names.
-fn github_row(host: &str, dir: &str) -> Checked {
+/// Returns a GitHub row of the table that the file of `checkout`, or the
+/// workspace manifest, names.
+fn github_row(host: &str, checkout: Option<&str>) -> Checked {
     let mut row = source_row(
         "GH_TOKEN",
         multiverse::HostSource::GithubLogin {
@@ -371,7 +372,7 @@ fn github_row(host: &str, dir: &str) -> Checked {
         },
         Outcome::Works,
     );
-    row.dir = Some(PathBuf::from(dir));
+    row.checkout = checkout.map(str::to_owned);
     row
 }
 
@@ -381,8 +382,8 @@ fn two_rows_of_one_name_from_two_files_name_the_checkout_or_the_workspace_manife
         "shop",
         &Preflight {
             checked: vec![
-                github_row("github.com", "/work/shop"),
-                github_row("github.example.com", "/work/shop/web"),
+                github_row("github.com", None),
+                github_row("github.example.com", Some("web")),
             ],
         },
     ));
@@ -403,7 +404,7 @@ fn a_row_whose_name_no_other_row_shares_names_no_file_in_its_text() {
     let report = PreflightResult::from((
         "shop",
         &Preflight {
-            checked: vec![github_row("github.com", "/work/shop/web")],
+            checked: vec![github_row("github.com", Some("web"))],
         },
     ));
 

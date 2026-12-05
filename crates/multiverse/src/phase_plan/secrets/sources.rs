@@ -29,7 +29,7 @@ use serde::Deserialize;
 use starmap::{Secret, Source, Spec};
 
 use super::{Declared, KEYCHAIN, SECRET_WAIT, SecretProblem};
-use crate::host_binary::find_program;
+use crate::host_binary::{absolute_path, find_program};
 use crate::manifest::{AwsField, HostSource, MANIFEST_FILE, Process};
 use crate::needs::Holder;
 use crate::phase_plan::{CallerEnvironment, Inputs, Unrunnable, UnrunnableKind, lexical, placed};
@@ -140,6 +140,10 @@ pub enum SourceFailure {
     /// The program had not answered when the unit's [`SECRET_WAIT`] ran
     /// out, so mxv killed it and every process it started.
     TimedOut,
+    /// An earlier unit of the run read the same host or profile, and the
+    /// program had not answered when that unit's deadline ran out, so mxv
+    /// did not run it again.
+    TimedOutBefore,
     /// The program printed output that mxv could not read as a value.
     Unreadable,
     /// The AWS profile's credentials have no such field, as long-term
@@ -164,6 +168,9 @@ impl SourceFailure {
             Self::TimedOut => format!(
                 "`{command}` did not answer before the unit's {} seconds to read its secrets ran out",
                 SECRET_WAIT.as_secs()
+            ),
+            Self::TimedOutBefore => format!(
+                "`{command}` did not answer for an earlier unit of this run, so mxv did not run it again"
             ),
             Self::Unreadable => format!("`{command}` printed output that mxv could not read"),
             Self::NoField(field) => format!("the profile gives no {}", field.described()),
@@ -373,9 +380,8 @@ type Fields = BTreeMap<AwsField, Secret>;
 
 /// The reader of the host's sources for one `up`, which runs `gh` and
 /// `aws` from the caller's `PATH` and reads variables of the caller's
-/// environment. It keeps what each host and profile gave, so `up` runs
-/// each program at most once for it, except a read that timed out, which
-/// the next unit tries again within its own deadline.
+/// environment. It keeps what each host and profile gave, a timeout
+/// included, so `up` runs each program at most once for it.
 pub(crate) struct HostReader<'a> {
     /// The environment that mxv's `main` read.
     caller: &'a CallerEnvironment,
@@ -444,10 +450,11 @@ impl<'a> HostReader<'a> {
         let Some((program, arguments)) = words.split_first() else {
             return Err(SourceFailure::NotInstalled);
         };
-        let Some(found) = find_program(&self.caller.path_dirs(), program) else {
+        let dirs = self.caller.path_dirs();
+        let Some(found) = find_program(&dirs, program) else {
             return Err(SourceFailure::NotInstalled);
         };
-        match read_printed(&found, arguments, deadline) {
+        match read_printed(&found, arguments, &absolute_path(&dirs), deadline) {
             Printed::Output(bytes) => Ok(bytes),
             Printed::Failed => Err(SourceFailure::Failed),
             Printed::Unstartable => Err(SourceFailure::NotInstalled),
@@ -457,8 +464,9 @@ impl<'a> HostReader<'a> {
 }
 
 /// Returns what `cache` keeps for `key`, or what `read` gives, which it
-/// keeps unless the read timed out, because a timeout is the deadline of
-/// one unit, and the next unit's read has a deadline of its own.
+/// keeps. A read that timed out is kept as [`SourceFailure::TimedOutBefore`],
+/// so the next unit of the run says that an earlier read timed out and
+/// does not wait for the program again.
 fn kept<'c, T>(
     cache: &'c mut BTreeMap<String, Result<T, SourceFailure>>,
     key: &str,
@@ -467,6 +475,7 @@ fn kept<'c, T>(
     if !cache.contains_key(key) {
         let result = read();
         if result.as_ref().err() == Some(&SourceFailure::TimedOut) {
+            cache.insert(key.to_owned(), Err(SourceFailure::TimedOutBefore));
             return Err(SourceFailure::TimedOut);
         }
         cache.insert(key.to_owned(), result);

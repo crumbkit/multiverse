@@ -35,7 +35,8 @@ fn fake(bin: &Path, name: &str, body: &str) {
 }
 
 /// Returns the caller's environment whose `PATH` is `bin` alone, with the
-/// variables `vars`.
+/// variables `vars`. A fake therefore names any program it runs by its
+/// absolute path, such as `/bin/sleep`, and no real `gh` or `aws` is found.
 fn caller(bin: &Path, vars: &[(&str, &str)]) -> CallerEnvironment {
     let mut all = vec![(OsString::from("PATH"), bin.as_os_str().to_owned())];
     all.extend(
@@ -275,7 +276,7 @@ fn a_gh_that_outlives_the_deadline_times_out_and_its_child_is_killed_with_it() {
     fake(
         &bin,
         "gh",
-        &format!("sleep 30 &\necho $! > '{}'\nwait\n", pid.display()),
+        &format!("/bin/sleep 30 &\necho $! > '{}'\nwait\n", pid.display()),
     );
     let caller = caller(&bin, &[]);
 
@@ -593,26 +594,32 @@ fn a_gh_on_an_absolute_path_entry_after_a_relative_one_is_run() {
 }
 
 #[test]
-fn a_timed_out_read_is_not_kept_so_the_next_unit_runs_gh_with_its_own_deadline() {
+fn a_timed_out_read_is_kept_for_the_run_and_the_next_unit_says_an_earlier_read_timed_out() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     let log = dir.path().join("gh.log");
     fake(
         &bin,
         "gh",
-        &format!("echo ran >> '{}'\nsleep 30\n", log.display()),
+        &format!("echo ran >> '{}'\n/bin/sleep 30\n", log.display()),
     );
     let caller = caller(&bin, &[]);
     let reader = HostReader::new(&caller);
 
-    for _ in 0..2 {
-        let failure = reader
-            .read(&github(), Instant::now() + Duration::from_millis(500))
-            .unwrap_err();
-        assert_eq!(failure, SourceFailure::TimedOut);
-    }
+    let first = reader
+        .read(&github(), Instant::now() + Duration::from_millis(500))
+        .unwrap_err();
+    let started = Instant::now();
+    let second = reader.read(&github(), soon()).unwrap_err();
 
-    assert_eq!(runs(&log).len(), 2);
+    assert_eq!(first, SourceFailure::TimedOut);
+    assert_eq!(second, SourceFailure::TimedOutBefore);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(runs(&log).len(), 1);
+    assert_eq!(
+        second.reason(&github()),
+        "`gh auth token` did not answer for an earlier unit of this run, so mxv did not run it again"
+    );
 }
 
 #[test]
@@ -759,5 +766,109 @@ fn a_source_table_for_a_variable_the_unit_does_not_keep_secret_is_ignored_with_a
         warnings.iter().any(|warning| warning
             == "mxv ignored the source of `[secrets.GH_TOKEN]` because the starmap file of web does not declare GH_TOKEN a secret"),
         "{warnings:?}"
+    );
+}
+
+/// Writes a fake `aws` in `bin` that starts the program `helper` by its
+/// bare name, as a profile's `credential_process` does, and then prints
+/// [`FAKE_CREDENTIALS`].
+fn aws_with_helper(bin: &Path) {
+    fake(
+        bin,
+        "aws",
+        &format!("helper\nprintf '%s' '{FAKE_CREDENTIALS}'\n"),
+    );
+}
+
+/// Writes the helper in `dir`, which appends the directory it runs in to
+/// `log`.
+fn helper(dir: &Path, log: &Path) {
+    fake(dir, "helper", &format!("pwd >> '{}'\n", log.display()));
+}
+
+#[test]
+fn a_helper_that_aws_starts_by_name_from_a_relative_path_entry_does_not_run() {
+    let work = tempfile::tempdir().unwrap();
+    let bin = work.path().canonicalize().unwrap().join("bin");
+    aws_with_helper(&bin);
+    let repository = tempfile::tempdir_in(".").unwrap();
+    let log = std::fs::canonicalize(repository.path())
+        .unwrap()
+        .join("helper.log");
+    helper(repository.path(), &log);
+    let relative = PathBuf::from(repository.path().file_name().unwrap());
+    let path = std::env::join_paths([relative, PathBuf::new(), bin]).unwrap();
+    let caller = CallerEnvironment::from_vars([(OsString::from("PATH"), path)]);
+
+    let value = HostReader::new(&caller)
+        .read(&aws(AwsField::AccessKeyId), soon())
+        .unwrap();
+
+    assert_eq!(value.expose(), "AKIAFAKE0042");
+    assert!(
+        runs(&log).is_empty(),
+        "aws ran a helper from a relative PATH entry"
+    );
+}
+
+#[test]
+fn a_helper_that_aws_starts_by_name_from_an_absolute_path_entry_runs_outside_any_checkout() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path().canonicalize().unwrap();
+    aws_with_helper(&root.join("bin"));
+    let log = root.join("helper.log");
+    helper(&root.join("tools"), &log);
+    let path = std::env::join_paths([root.join("tools"), root.join("bin")]).unwrap();
+    let caller = CallerEnvironment::from_vars([(OsString::from("PATH"), path)]);
+
+    HostReader::new(&caller)
+        .read(&aws(AwsField::AccessKeyId), soon())
+        .unwrap();
+
+    assert_eq!(runs(&log), ["/"]);
+}
+
+#[test]
+fn op_is_never_taken_from_a_relative_path_entry() {
+    let repository = tempfile::tempdir_in(".").unwrap();
+    fake(repository.path(), "op", "exit 0\n");
+    let relative = PathBuf::from(repository.path().file_name().unwrap());
+    let caller = CallerEnvironment::from_vars([(
+        OsString::from("PATH"),
+        std::env::join_paths([relative, PathBuf::new()]).unwrap(),
+    )]);
+
+    let program = super::super::op_program(&caller);
+
+    assert!(program.is_absolute(), "{}", program.display());
+    assert!(!program.exists(), "{}", program.display());
+}
+
+#[test]
+fn op_is_taken_from_an_absolute_path_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().canonicalize().unwrap().join("bin");
+    fake(&bin, "op", "exit 0\n");
+    let caller = caller(&bin, &[]);
+
+    assert_eq!(super::super::op_program(&caller), bin.join("op"));
+}
+
+/// A starmap file whose only variable, GH_TOKEN, is a setting.
+const SETTING_ONLY_SPEC: &str = "[variables.GH_TOKEN]\npurpose = \"A setting.\"\ntype = \"string\"\nunset = { default = \"plain\" }\nshow = \"shown\"\nsource = \"setting\"\n";
+
+#[test]
+fn a_source_table_for_a_unit_with_no_secret_at_all_still_warns() {
+    let workspace = Workspace::with_spec(
+        SETTING_ONLY_SPEC,
+        &[(Holder::Workspace, "GH_TOKEN", github())],
+    );
+
+    let warnings = warnings(&workspace);
+    assert_eq!(
+        warnings,
+        [
+            "mxv ignored the source of `[secrets.GH_TOKEN]` because the starmap file of web does not declare GH_TOKEN a secret"
+        ]
     );
 }

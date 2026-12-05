@@ -731,7 +731,12 @@ fn run_sources(text: &str, bin: &Path, vars: &[(&str, &str)]) -> Preflight {
             .map(|(name, value)| (OsString::from(name), OsString::from(value))),
     );
     let caller = CallerEnvironment::from_vars(all);
-    Preflight::default().with_sources(&sources, &caller, Duration::from_secs(5))
+    Preflight::default().with_sources(
+        &sources,
+        Path::new("/work/shop"),
+        &caller,
+        Duration::from_secs(5),
+    )
 }
 
 /// Two AWS variables of one profile and an npm token from the environment.
@@ -912,4 +917,89 @@ fn fs_path(path: &Path) -> String {
         .join(path.file_name().unwrap())
         .display()
         .to_string()
+}
+
+#[test]
+fn a_source_check_runs_at_the_root_with_only_the_absolute_path_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let log = root.join("helper.log");
+    fake(&root.join("bin"), "gh", "helper\nexit 0\n");
+    fake(
+        &root.join("tools"),
+        "helper",
+        &format!("pwd >> '{}'\n", log.display()),
+    );
+    let repository = tempfile::tempdir_in(".").unwrap();
+    let stray = std::fs::canonicalize(repository.path())
+        .unwrap()
+        .join("stray.log");
+    fake(
+        repository.path(),
+        "helper",
+        &format!("echo ran >> '{}'\n", stray.display()),
+    );
+    let relative = PathBuf::from(repository.path().file_name().unwrap());
+    let path = std::env::join_paths([
+        relative,
+        PathBuf::new(),
+        root.join("tools"),
+        root.join("bin"),
+    ])
+    .unwrap();
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        Path::new(&path),
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::Works);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "/\n");
+    assert!(
+        !stray.exists(),
+        "gh's helper ran from a relative PATH entry"
+    );
+}
+
+/// Returns the checkout of each row when the workspace `workspace` holds
+/// tables in the directories `dirs`.
+fn checkouts(workspace: &str, dirs: &[&str]) -> Vec<Option<String>> {
+    let sources: Vec<(String, HostSource, PathBuf)> = dirs
+        .iter()
+        .map(|dir| {
+            (
+                "NPM_TOKEN".to_owned(),
+                HostSource::Env {
+                    variable: "NPM_TOKEN".to_owned(),
+                },
+                PathBuf::from(dir),
+            )
+        })
+        .collect();
+    let caller = CallerEnvironment::from_vars([(OsString::from("NPM_TOKEN"), OsString::from("x"))]);
+    Preflight::default()
+        .with_sources(
+            &sources,
+            Path::new(workspace),
+            &caller,
+            Duration::from_secs(5),
+        )
+        .checked
+        .into_iter()
+        .map(|checked| checked.checkout)
+        .collect()
+}
+
+#[test]
+fn a_rows_checkout_comes_from_its_path_so_a_checkout_named_as_the_workspace_is_still_named() {
+    assert_eq!(
+        checkouts("/work/web", &["/work/web", "/work/web/web"]),
+        [None, Some("web".to_owned())]
+    );
+}
+
+#[test]
+fn a_row_of_the_workspace_directory_names_no_checkout_whatever_the_folder_is_called() {
+    assert_eq!(checkouts("/work/other-name", &["/work/other-name"]), [None]);
 }

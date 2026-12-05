@@ -1995,7 +1995,12 @@ table wins. A source table also wins over a deployed provider's `secret`
 entry for the same variable. A generated variable keeps its own source, and
 a variable that the unit's starmap file declares but not as a secret, such
 as a setting, keeps its own value; for each, `up` warns under the unit that
-mxv ignored the table's source.
+mxv ignored the table's source, also when the unit has no other secret. The
+warning is shown only with a unit that starts: a unit that fails for want
+of another secret shows its failure alone. A secret that the process's
+`env` sets fails the unit with `mxv::secret::set_in_manifest` and gives no
+such warning, and a table whose variable the unit's starmap file does not
+declare at all is for other units and gives this one no warning.
 
 mxv reads a source only for a unit a person granted it, as for a 1Password
 reference. The grant of an AWS profile names the field too, such as
@@ -2004,11 +2009,14 @@ access key of the AWS profile deploy", so a changed field asks again. mxv
 runs `gh` or `aws` only from an absolute directory of the `PATH` it was
 started with, as an executable file, and skips a relative directory and an
 empty element of `PATH`, so a repository's own `bin/gh` never runs. It runs
-them with standard input closed and standard error discarded, holds at most
-64 KiB of their standard output in memory, and stops them when the unit's
-20 seconds run out. It reads each host's token and each profile's fields
-once per run; a read that timed out is tried again for the next unit,
-within that unit's own 20 seconds. A value
+them in `/` with `PATH` reduced to its absolute directories, so a helper
+that they start by name, such as an AWS profile's `credential_process`,
+is not found in a repository either, with standard input closed and
+standard error discarded, holds at most 64 KiB of their standard output in
+memory, and stops them when the unit's 20 seconds run out. It reads each
+host's token and each profile's fields once per run. When a read times
+out, later units of the same run that read that host or profile fail at
+once, with a reason that says an earlier read timed out. A value
 that cannot be read leaves out only its unit, with
 `mxv::secret::unavailable`, a reason in mxv's own words and a hint: sign in
 with `gh auth login --hostname <host>` or `aws sso login --profile

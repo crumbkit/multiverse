@@ -23,6 +23,7 @@
 //! and `If-None-Match` under the bucket's write lock; 0.12.1 overwrites an
 //! object that changed after the client read it.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -326,6 +327,19 @@ pub(crate) fn find_program(dirs: &[PathBuf], program: &str) -> Option<PathBuf> {
         .map(|dir| dir.join(program))
         .find(|candidate| is_executable(candidate))
 }
+
+/// Returns a `PATH` of the absolute directories of `dirs`, in order, for a
+/// program that [`find_program`] found, so that a helper it starts by its
+/// bare name, such as an AWS profile's `credential_process`, is not found
+/// through a relative directory or an empty element either.
+pub(crate) fn absolute_path(dirs: &[PathBuf]) -> OsString {
+    std::env::join_paths(dirs.iter().filter(|dir| dir.is_absolute())).unwrap_or_default()
+}
+
+/// The directory that `gh` and `aws` run in: the root, which no
+/// repository controls, so a helper they start by a relative path finds
+/// nothing of a checkout's.
+pub(crate) const HOST_PROGRAM_DIR: &str = "/";
 
 /// Reports whether `path` is a file with any execute bit set, for its owner,
 /// its group or others; it does not check that the current user may run it.

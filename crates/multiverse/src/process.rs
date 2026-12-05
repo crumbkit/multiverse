@@ -6,6 +6,7 @@
 //! `initdb`, `postgres` and `psql` of a workspace's postgres services
 //! (PROC-1).
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
@@ -174,14 +175,25 @@ pub(crate) enum Printed {
 /// person sees it. It runs in a process group of its own, which mxv kills
 /// whole at the deadline, so a helper that it started cannot outlive it.
 /// It inherits mxv's own environment, which the GitHub and AWS CLIs read
-/// their configuration from.
-pub(crate) fn read_printed(program: &Path, arguments: &[String], deadline: Instant) -> Printed {
+/// their configuration from, with `PATH` replaced by `path`, which holds
+/// only absolute directories, and runs in
+/// [`crate::host_binary::HOST_PROGRAM_DIR`], so nothing it starts by name
+/// or by a relative path resolves into a repository.
+pub(crate) fn read_printed(
+    program: &Path,
+    arguments: &[String],
+    path: &OsStr,
+    deadline: Instant,
+) -> Printed {
     #[expect(
         clippy::disallowed_methods,
         reason = "crates/multiverse/src/process.rs starts the programs other than git (PROC-1)"
     )]
     let mut command = Command::new(program);
-    command.args(arguments);
+    command
+        .args(arguments)
+        .env("PATH", path)
+        .current_dir(crate::host_binary::HOST_PROGRAM_DIR);
     let options = RunOptions::new()
         .stdin(Input::Null)
         .stdout(Capture::whole(MOST_KEPT_BYTES).over(OverLimit::Sink))

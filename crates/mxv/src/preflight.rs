@@ -152,12 +152,7 @@ impl From<(&str, &Preflight)> for PreflightResult {
                         .source
                         .as_ref()
                         .and_then(|source| fix(source, checked.outcome)),
-                    checkout: checked
-                        .dir
-                        .as_ref()
-                        .and_then(|dir| dir.file_name())
-                        .map(|folder| folder.to_string_lossy().into_owned())
-                        .filter(|folder| folder != workspace),
+                    checkout: checked.checkout.clone(),
                 })
                 .collect(),
             message,
@@ -258,6 +253,7 @@ fn check(
 ) -> Preflight {
     Preflight::run(secrets, &approvals(environment, workspace), CHECK_TIMEOUT).with_sources(
         sources,
+        &workspace.path,
         environment.caller(),
         CHECK_TIMEOUT,
     )

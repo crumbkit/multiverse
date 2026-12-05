@@ -452,7 +452,7 @@ fn of_spec(
         })
         .collect();
     let spec = sources::without(name, spec, &declared)?;
-    if declared.is_empty() {
+    if declared.is_empty() && notes.is_empty() {
         return Ok(None);
     }
     if let Some(variable) = declared
@@ -1166,14 +1166,23 @@ impl SecretStores {
 /// agent is never started here, so a resolution that finds none reads
 /// from `op`.
 fn one_password(caller: &CallerEnvironment) -> Box<dyn Resolver> {
-    let program = caller
-        .path_dirs()
-        .into_iter()
-        .map(|dir| dir.join(OP))
-        .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| PathBuf::from(OP));
+    let program = op_program(caller);
     agent(&program, caller).unwrap_or_else(|| Box::new(starmap_resolve::OnePassword::new(program)))
 }
+
+/// Returns the `op` that mxv runs: the first executable `op` in an
+/// absolute directory of the caller's `PATH`, or, when there is none, an
+/// absolute path that holds none, whose start fails as an `op` that is not
+/// on `PATH` does. It never names the bare `op`, which a start would look
+/// up through a relative directory of `PATH` too.
+pub(super) fn op_program(caller: &CallerEnvironment) -> PathBuf {
+    crate::host_binary::find_program(&caller.path_dirs(), OP)
+        .unwrap_or_else(|| PathBuf::from(MISSING_OP))
+}
+
+/// The path that [`op_program`] gives when no `op` is found, which no
+/// machine holds.
+const MISSING_OP: &str = "/nonexistent/mxv-found-no-op/op";
 
 /// Returns starmap's agent for `program` and `caller`, or `None` when it
 /// cannot be used, as [`one_password`] says.

@@ -180,9 +180,14 @@ workspace may need to act on.
   `up` report those checks as not approved and do not run them.
 - Breaking: the preflight document is now `mxv/preflight/v3`. Each
   `secrets` row gains `sign_in`, the approved `sign_in` of a check that
-  ran and did not work, or null, and `source` and `reference`, which name a
-  source table's source and its host, profile or variable, or null. The
-  library's `Checked` gains the public fields `sign_in` and `source`, and
+  ran and did not work, or null, and `source`, `reference` and `checkout`,
+  which name a source table's source, its host, profile or variable, and
+  the checkout whose own `mxv.toml` names it, or null. The reason gains
+  `not_found`, for a source's program on no absolute directory of `PATH`.
+  The library's `Checked` gains the public fields `sign_in`, `source` and
+  `checkout`, and `Outcome` gains `NotFound`, so a caller that builds
+  `Checked` with a struct literal or matches `Outcome` exhaustively must
+  change; `Preflight::with_sources` takes the workspace's directory.
   `Approvals` gains `outdated`. `Approvals::covers`
   takes the secret's name before the secret, and `Approvals::approve`
   takes each secret with its name and can fail with `Error::Busy` while
