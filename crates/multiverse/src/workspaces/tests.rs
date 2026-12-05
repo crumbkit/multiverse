@@ -866,16 +866,25 @@ impl Backend for Scripted {
     fn stray_commits(&self, dir: &Path, revision: &str) -> Result<u32, Error> {
         Git.stray_commits(dir, revision)
     }
-    fn origin_url(&self, repository: &Path) -> Result<String, Error> {
+    fn origin_url(&self, repository: &Path) -> Result<crate::GitRemote, Error> {
         Git.origin_url(repository)
     }
     fn prepare_mirror(&self, mirror: &Path) -> Result<(), Error> {
         Git.prepare_mirror(mirror)
     }
-    fn fetch_mirror(&self, mirror: &Path, url: &str, default: &str) -> Result<(), Error> {
+    fn fetch_mirror(
+        &self,
+        mirror: &Path,
+        url: &crate::GitRemote,
+        default: &str,
+    ) -> Result<(), Error> {
         Git.fetch_mirror(mirror, url, default)
     }
-    fn remote_default(&self, mirror: &Path, url: &str) -> Result<Option<String>, Error> {
+    fn remote_default(
+        &self,
+        mirror: &Path,
+        url: &crate::GitRemote,
+    ) -> Result<Option<String>, Error> {
         Git.remote_default(mirror, url)
     }
     fn mirror_origin(&self, mirror: &Path) -> Result<Option<String>, Error> {
@@ -884,7 +893,12 @@ impl Backend for Scripted {
     fn mirror_default(&self, mirror: &Path) -> Result<Option<String>, Error> {
         Git.mirror_default(mirror)
     }
-    fn clone_mirror(&self, mirror: &Path, checkout: &Path, url: &str) -> Result<(), Error> {
+    fn clone_mirror(
+        &self,
+        mirror: &Path,
+        checkout: &Path,
+        url: &crate::GitRemote,
+    ) -> Result<(), Error> {
         Git.clone_mirror(mirror, checkout, url)
     }
     fn exclude_file(&self, repository: &Path) -> Result<PathBuf, Error> {

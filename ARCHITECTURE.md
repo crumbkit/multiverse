@@ -22,7 +22,7 @@ clippy.toml denies a direct read of the clock, a read or open of a file, a listi
 ## `mxv new`
 
 1. `main` in `crates/mxv/src/main.rs` reads the environment once into an `Environment`, and `mxv::run` selects the verb.
-2. `verbs::new` in `crates/mxv/src/verbs.rs` parses the name, works out the manifest source through `copied`, and calls `Workspaces::create_repos`.
+2. `verbs::new` in `crates/mxv/src/verbs.rs` parses the name, reads each `--repo` through `RepoSource::from_argument`, works out the manifest source through `copied`, and calls `Workspaces::create_repos`. An origin URL enters the library once, as a `RepoUrl` (`crates/multiverse/src/repo_url.rs`): `RepoUrl::parse` reads a URL that a person wrote and refuses one that can carry a credential, and `RepoUrl::from_remote` reads a repository's own origin from git and removes its password. The `GitRemote` that `from_remote` returns is the only value that holds a password, and only `Git` reads its text, to pass it to git.
 3. `Workspaces::create_repos` in `crates/multiverse/src/workspaces.rs` calls `create_clone`, which writes the record first through `Store::create`, with no commit on any checkout, and then calls `make_clones`. `Store::create` reports `Created::Taken` when the name is in use.
 4. `make_clones` makes the directory and calls `Workspaces::make_clone_at` for each checkout. It takes the mirror's lock, then calls `prepare_mirror`, `fetch_mirror` and `clone_mirror` on the `Backend`. `Git` in `git.rs` implements `Backend`.
 5. `make_clones` writes `AGENTS.md`, the marker `.deadband-workspace` (`crates/multiverse/src/marker.rs`) and the workspace manifest, and `Store::update` records each commit.
@@ -60,6 +60,14 @@ A manifest's `redis` services are database indexes of one Redis or Valkey for ea
 1. `phase_plan::native::redis_app` in `crates/multiverse/src/phase_plan/native.rs` plans the host app `mxv-redis`, which runs `redis-server` or `valkey-server` on 127.0.0.1 with no persistence and with `--databases` set to the number of redis services and `--dir` set to the unwritable `redis/` directory of the workspace's service data. `service::native::redis::index` in `crates/multiverse/src/service/native/redis.rs` gives each service its index in the order of the names. phase compares no environment value of a host process, so the plan puts what must restart a process in its `inputs`, which phase compares: each server's version, the redis services in index order for `mxv-redis`, and `redis::index_inputs`, the index of each redis service that a process needs.
 2. `phase_plan::native::smtp_app` plans the host app `mxv-smtp`, which runs `mailpit` with SMTP on the ledger port `mxv-smtp` and the inbox's web interface and API on `mxv-smtp-http`, and waits for `/readyz`.
 3. `service::native::urls` in `crates/multiverse/src/service/native.rs` renders `{url}` and `{inbox_url}` for each service a process needs, and `Manifest::service_listing` adds both of an smtp service's URLs to `mxv show`.
+
+## AWS services
+
+A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each workspace, which phase runs from the host's PATH with no `mxv phase` command in between.
+
+1. `phase_plan::native::aws_app` in `crates/multiverse/src/phase_plan/native/aws.rs`, which `native.rs` re-exports, plans the host app `mxv-aws`, which runs `rustack` with `GATEWAY_LISTEN` on 127.0.0.1 and the ledger port `mxv-aws`, `SERVICES` set to all four kinds whichever the manifest declares, and the caller's `TMPDIR`, and waits for `/_localstack/health`. Its `inputs` hold the version of `rustack`.
+2. `mxv phase provision` creates the buckets, queues and keys with unsigned HTTP requests (`crates/multiverse/src/provision.rs`), and nothing for an `ses` service.
+3. `service::variables` in `crates/multiverse/src/service.rs` gives a process each needed kind's endpoint variables, which `ServiceKind::endpoint_variables` names, two for `ses`.
 
 ## `mxv run`
 

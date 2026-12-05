@@ -698,7 +698,7 @@ fn a_fetch_failure_never_shows_the_credentials_of_the_origin_url() {
     let Error::MirrorFetchFailed { ref origin, .. } = error else {
         panic!("{error:?}");
     };
-    assert_eq!(origin, "http://127.0.0.1:9/app.git");
+    assert_eq!(origin.to_string(), "http://127.0.0.1:9/app.git");
     assert!(!error.to_string().contains("s3cr3t"), "{error}");
     assert!(!format!("{error:?}").contains("s3cr3t"), "{error:?}");
 }
@@ -1044,7 +1044,7 @@ fn a_clone_creation_that_finishes_leaves_the_record_live() {
 /// `file://` URL, as `--repo file:///…/origin.git` does.
 fn origin_repo(setup: &Setup) -> crate::workspaces::Repo {
     let url = format!("file://{}", setup.fixture.origin.display());
-    let source = crate::workspaces::RepoSource::from_argument(url);
+    let source = crate::workspaces::RepoSource::from_argument(url).unwrap();
     assert!(
         matches!(source, crate::workspaces::RepoSource::Origin(_)),
         "{source:?}"
@@ -1145,7 +1145,8 @@ fn an_origin_without_a_default_branch_fails_naming_the_origin_and_leaves_no_reco
         &["init", "--quiet", "--bare", "empty.git"],
     );
     let url = format!("file://{}", empty.display());
-    let repo = crate::workspaces::Repo::of(crate::workspaces::RepoSource::from_argument(&url));
+    let repo =
+        crate::workspaces::Repo::of(crate::workspaces::RepoSource::from_argument(&url).unwrap());
     for mode in [Mode::DryRun, Mode::Change] {
         let error = setup
             .workspaces
@@ -1160,7 +1161,7 @@ fn an_origin_without_a_default_branch_fails_naming_the_origin_and_leaves_no_reco
         let Error::OriginNoBranch { origin, .. } = &error else {
             panic!("{error:?}");
         };
-        assert_eq!(origin, &url);
+        assert_eq!(origin.to_string(), url);
         assert!(error.to_string().contains(&url), "{error}");
     }
     assert!(
@@ -1199,9 +1200,10 @@ fn adding_an_origin_to_a_workspace_clones_it_beside_the_first_checkout() {
     created(&setup, "reading-list");
     let other = crate::testing::fixture_named("dispatcher");
     let url = format!("file://{}", other.origin.display());
-    let repo = crate::workspaces::Repo::of(crate::workspaces::RepoSource::from_argument(&url))
-        .with_folder("dispatcher")
-        .unwrap();
+    let repo =
+        crate::workspaces::Repo::of(crate::workspaces::RepoSource::from_argument(&url).unwrap())
+            .with_folder("dispatcher")
+            .unwrap();
     let outcome = setup
         .workspaces
         .add(&name("reading-list"), &repo, Mode::Change, None)

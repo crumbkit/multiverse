@@ -1639,7 +1639,7 @@ impl DeployedRow {
                 // The manifest refuses a `repo` with a user name, a
                 // password, a query or a fragment, so the origin printed
                 // here carries none of them.
-                .map(|repo| repo.as_str().to_owned()),
+                .map(ToString::to_string),
             url: deployed.url.as_ref().map(ToString::to_string),
             consumers: deployed
                 .consumers

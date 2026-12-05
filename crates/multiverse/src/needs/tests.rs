@@ -28,7 +28,7 @@ fn needs_of(text: &str) -> Vec<(String, String, String)> {
         .iter()
         .map(|need: &Need| {
             let provider = match &need.provider {
-                Provider::Repo(origin) => origin.as_str().to_owned(),
+                Provider::Repo(origin) => origin.to_string(),
                 Provider::Contract(contract) => format!("contract {contract}"),
             };
             (need.name.clone(), provider, need.from.clone())

@@ -9,8 +9,15 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::repo_url::{RepoUrl, RepoUrlError};
+
+mod origin;
+mod ssh;
 #[cfg(test)]
 mod tests;
+
+pub use ssh::SshRefusal;
+use ssh::ssh_host;
 
 /// A technical failure of a workspace operation.
 #[derive(Debug)]
@@ -26,6 +33,14 @@ pub enum Error {
     NoOrigin {
         /// The repository's top-level directory.
         repository: PathBuf,
+    },
+    /// The URL of the repository's `origin` is one that mxv does not fetch
+    /// from, such as one with a query, so mxv made nothing.
+    OriginRefused {
+        /// The repository's top-level directory.
+        repository: PathBuf,
+        /// Why the URL is refused.
+        refusal: RepoUrlError,
     },
     /// The repository's copy of `origin` holds no branch, which is the case
     /// for a new `origin` that has no commits yet.
@@ -43,8 +58,8 @@ pub enum Error {
     /// default branch to start a checkout from, as an origin without
     /// commits has.
     OriginNoBranch {
-        /// The origin's URL, without a user name or password.
-        origin: String,
+        /// The origin's URL, which holds no password.
+        origin: Box<RepoUrl>,
         /// The mirror's directory.
         mirror: PathBuf,
     },
@@ -335,8 +350,8 @@ pub enum Error {
     /// The fetch of a mirror from its origin failed, such as when the
     /// origin does not answer or refuses the person's credentials.
     MirrorFetchFailed {
-        /// The origin's URL.
-        origin: String,
+        /// The origin's URL, which holds no password.
+        origin: Box<RepoUrl>,
         /// The mirror's directory.
         mirror: PathBuf,
         /// The line of git's standard error that says what failed.
@@ -348,7 +363,7 @@ pub enum Error {
     /// a person who may not be there.
     SshRefused {
         /// The origin's URL, with its user name and without a password.
-        remote: String,
+        remote: Box<RepoUrl>,
         /// Where ssh logs in: `user@host` when the URL names a user, and
         /// `host` otherwise, with the host name in lower case and without
         /// a port. [`Error::ssh_host`] returns the host alone.
@@ -468,86 +483,6 @@ pub enum Error {
     },
 }
 
-/// Returns the host of `login`, an [`Error::SshRefused`] login of the form
-/// `user@host` or `host`.
-fn ssh_host(login: &str) -> &str {
-    login.rsplit_once('@').map_or(login, |(_, host)| host)
-}
-
-impl Error {
-    /// Returns the host that ssh refused to connect to, for an
-    /// [`Error::SshRefused`], and `None` for every other failure.
-    #[must_use]
-    pub fn ssh_host(&self) -> Option<&str> {
-        match self {
-            Self::SshRefused { login, .. } => Some(ssh_host(login)),
-            Self::RepositoryNotFound { .. }
-            | Self::NoOrigin { .. }
-            | Self::EmptyOrigin { .. }
-            | Self::NoDefaultBranch { .. }
-            | Self::OriginNoBranch { .. }
-            | Self::ProgramMissing { .. }
-            | Self::CommandFailed { .. }
-            | Self::TimedOut { .. }
-            | Self::StateUnreadable { .. }
-            | Self::Unwritable { .. }
-            | Self::CorruptRecord { .. }
-            | Self::Inaccessible { .. }
-            | Self::MismatchedRecord { .. }
-            | Self::RecordMissing { .. }
-            | Self::StateChanged { .. }
-            | Self::TransitionRefused { .. }
-            | Self::MismatchedCheckout { .. }
-            | Self::WrongLock { .. }
-            | Self::HostMismatch { .. }
-            | Self::OtherHost { .. }
-            | Self::HostDataTooLarge { .. }
-            | Self::HostHookFailed { .. }
-            | Self::HostFileUnkeepable { .. }
-            | Self::HostFilesTooMany { .. }
-            | Self::HostFileTooLarge { .. }
-            | Self::HostFilesTooLarge { .. }
-            | Self::ArchiveUnfinished { .. }
-            | Self::NewerRecord { .. }
-            | Self::ProcessUnstartable { .. }
-            | Self::ProcessTable { .. }
-            | Self::UnsupportedOs { .. }
-            | Self::Busy { .. }
-            | Self::GrantsBusy { .. }
-            | Self::KeychainRefused { .. }
-            | Self::DatedNamesTaken { .. }
-            | Self::StoppedRestoreHoldsOtherFiles { .. }
-            | Self::MirrorBusy { .. }
-            | Self::MirrorFetchFailed { .. }
-            | Self::TemplateInvalid { .. }
-            | Self::TemplateAmbiguous { .. }
-            | Self::ManifestUntrusted { .. }
-            | Self::NoFreePort { .. }
-            | Self::DockerMissing { .. }
-            | Self::DockerComposeMissing { .. }
-            | Self::DockerNoAddressPool { .. }
-            | Self::DockerUnavailable { .. }
-            | Self::DockerFailed { .. }
-            | Self::DockerForeign { .. }
-            | Self::Phase { .. } => None,
-        }
-    }
-}
-
-/// Why ssh refused to connect to the host of an SSH origin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SshRefusal {
-    /// The host accepted none of the keys that ssh offered, such as when
-    /// the only key has a passphrase and no ssh-agent holds it.
-    AuthenticationFailed,
-    /// The known hosts file has no key for the host, and ssh would have
-    /// asked whether to trust the key that the host showed.
-    HostKeyUnverified,
-    /// The host showed a key that differs from the one in the known hosts
-    /// file.
-    HostKeyChanged,
-}
-
 /// Returns `message` after `: `, or nothing when it is empty, for the end
 /// of a failure's text.
 fn detail(message: &str) -> String {
@@ -608,6 +543,7 @@ impl Error {
             }
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
+            | Self::OriginRefused { .. }
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::ProgramMissing { .. }
@@ -727,6 +663,7 @@ impl Error {
             ),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
+            | Self::OriginRefused { .. }
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
@@ -790,6 +727,7 @@ impl Error {
             ),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
+            | Self::OriginRefused { .. }
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
@@ -864,6 +802,7 @@ impl Error {
             ),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
+            | Self::OriginRefused { .. }
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
@@ -957,6 +896,7 @@ impl Error {
             ),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
+            | Self::OriginRefused { .. }
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
@@ -1048,6 +988,10 @@ impl fmt::Display for Error {
                 "the repository {} has no remote named origin",
                 repository.display()
             ),
+            Self::OriginRefused {
+                repository,
+                refusal,
+            } => origin::fmt_refused(formatter, repository, *refusal),
             Self::EmptyOrigin { repository } => write!(
                 formatter,
                 "the origin of {} has no commits, so a workspace has nothing to branch from",
@@ -1323,6 +1267,7 @@ impl Error {
             },
             other @ (Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
+            | Self::OriginRefused { .. }
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }
@@ -1471,6 +1416,7 @@ impl std::error::Error for Error {
             Self::CorruptRecord { source, .. } => Some(source),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
+            | Self::OriginRefused { .. }
             | Self::EmptyOrigin { .. }
             | Self::NoDefaultBranch { .. }
             | Self::OriginNoBranch { .. }

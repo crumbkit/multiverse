@@ -22,7 +22,8 @@ use std::process::Command;
 
 use super::GIT;
 use crate::error::{Error, SshRefusal};
-use crate::mirror::{host_of, recorded_origin, redacted, scp_like};
+use crate::mirror::redacted;
+use crate::repo_url::RepoUrl;
 
 #[cfg(test)]
 mod tests;
@@ -79,31 +80,32 @@ struct Target {
 /// a URL with the scheme `ssh`, `git+ssh` or `ssh+git`, or git's scp-like
 /// form, such as `git@github.com:acme/app.git`. Returns `None` for any
 /// other URL, such as `https://` or a local path.
-fn target(url: &str) -> Option<Target> {
-    let authority = if let Some((scheme, rest)) = url.split_once("://") {
+fn target(url: &RepoUrl) -> Option<Target> {
+    let RepoUrl::Remote {
+        scheme,
+        ssh_user,
+        host,
+        port,
+        ..
+    } = url
+    else {
+        return None;
+    };
+    let ssh = scheme.as_ref().is_none_or(|scheme| {
         let scheme = scheme.to_ascii_lowercase();
-        if !matches!(scheme.as_str(), "ssh" | "git+ssh" | "ssh+git") {
-            return None;
-        }
-        rest.split_once('/')
-            .map_or(rest, |(authority, _)| authority)
-    } else {
-        scp_like(url)?.0
-    };
-    let user = authority
-        .rsplit_once('@')
-        .map(|(credential, _)| credential.split(':').next().unwrap_or_default())
-        .filter(|user| !user.is_empty())
-        .map(str::to_owned);
-    let host = host_of(authority, Some("22"));
-    // A port follows the last `:` outside the brackets of an IPv6 address.
-    let (host, port) = match host.rsplit_once(':') {
-        Some((name, port)) if !name.is_empty() && !port.contains(']') => {
-            (name.to_owned(), port.parse().ok())
-        }
-        _ => (host, None),
-    };
-    Some(Target { user, host, port })
+        matches!(scheme.as_str(), "ssh" | "git+ssh" | "ssh+git")
+    });
+    if !ssh {
+        return None;
+    }
+    Some(Target {
+        user: ssh_user.clone(),
+        host: host.to_ascii_lowercase(),
+        port: port
+            .as_deref()
+            .and_then(|port| port.parse().ok())
+            .filter(|port| *port != 22),
+    })
 }
 
 /// Returns the refusal that ssh reported in `stderr`, the standard error of
@@ -111,7 +113,7 @@ fn target(url: &str) -> Option<Target> {
 /// `stderr` holds none of the lines of [`REFUSALS`]. A failure that ssh
 /// words differently, such as one from an older ssh, keeps git's own
 /// failure.
-pub(super) fn refused(url: &str, stderr: &str) -> Option<Error> {
+pub(super) fn refused(url: &RepoUrl, stderr: &str) -> Option<Error> {
     let Target { user, host, port } = target(url)?;
     let (line, refusal) = REFUSALS.iter().find_map(|(marker, refusal)| {
         stderr
@@ -123,7 +125,7 @@ pub(super) fn refused(url: &str, stderr: &str) -> Option<Error> {
     let message = line.trim().trim_matches('@').trim().to_owned();
     let login = user.map_or_else(|| host.clone(), |user| format!("{user}@{host}"));
     Some(Error::SshRefused {
-        remote: recorded_origin(url),
+        remote: Box::new(url.clone()),
         login,
         port,
         refusal,

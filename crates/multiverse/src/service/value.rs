@@ -2,7 +2,7 @@
 //! as `{endpoint}`, `{url}` or `{table.<name>}`, which render with the
 //! host port of the service's backend and the URLs of a native kind.
 
-use super::{ACCOUNT, HOST, REGION, Urls};
+use super::{ACCOUNT, HOST, Urls};
 use crate::braces::{self, BadBrace, Piece};
 
 /// A placeholder of a service's `env` value.
@@ -98,7 +98,7 @@ impl Placeholder {
             Self::Port => port,
             Self::HostPort => format!("{HOST}:{port}"),
             Self::Table(name) | Self::Bucket(name) | Self::Queue(name) => name.clone(),
-            Self::QueueUrl(name) => format!("http://{HOST}:{port}/queue/{REGION}/{ACCOUNT}/{name}"),
+            Self::QueueUrl(name) => format!("http://{HOST}:{port}/{ACCOUNT}/{name}"),
             Self::Key(name) => format!("alias/{name}"),
         }
     }

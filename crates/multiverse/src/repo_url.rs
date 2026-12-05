@@ -1,0 +1,421 @@
+//! The URL of a repository's origin, read once where it enters mxv.
+//!
+//! A person writes an origin to mxv in three places: `mxv new --repo`, the
+//! `repo` key of a need and the `repo` key of a deployed table. Each is read
+//! by [`RepoUrl::parse`], which refuses a URL that can carry a credential.
+//! The origin of the person's own repository is read from git by
+//! [`RepoUrl::from_remote`], which removes a password, because git already
+//! keeps that URL in the repository's config. No [`RepoUrl`] holds a
+//! password, a query or a fragment, so printing one never shows a
+//! credential.
+//!
+//! This module depends on the standard library only.
+
+use std::fmt;
+use std::path::PathBuf;
+
+#[cfg(test)]
+mod tests;
+
+/// The schemes of an SSH URL, whose user name selects the account on the
+/// host and is kept.
+const SSH_SCHEMES: [&str; 3] = ["ssh", "git+ssh", "ssh+git"];
+
+/// The schemes of a hosted repository that mxv fetches from.
+const REMOTE_SCHEMES: [&str; 6] = ["ssh", "git+ssh", "ssh+git", "git", "http", "https"];
+
+/// The scheme of a repository on this machine.
+const FILE_SCHEME: &str = "file";
+
+/// The URL of a repository: a hosted repository, or a path on this machine.
+///
+/// Its `Display` prints the URL as it was given, without the user
+/// information of an http, https or git URL; an SSH URL and the scp-like
+/// form keep their user name. No method returns the text it was read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RepoUrl {
+    /// A hosted repository, such as `https://github.com/acme/app` or
+    /// `git@github.com:acme/app.git`.
+    Remote {
+        /// The scheme as given, such as `https` or `HTTPS`, or `None` for
+        /// git's scp-like form `user@host:path`.
+        scheme: Option<String>,
+        /// The user name of an SSH URL or of the scp-like form, such as
+        /// `git`. An http, https or git URL has none.
+        ssh_user: Option<String>,
+        /// The host as given, such as `GitHub.com` or `[::1]`.
+        host: String,
+        /// The port as given, such as `2222`, when the URL names one.
+        port: Option<String>,
+        /// The path after the host and its `/` or `:`, such as
+        /// `acme/app.git`.
+        path: String,
+    },
+    /// A repository on this machine, named by a path or a `file://` URL.
+    Local {
+        /// `file` as given, such as `file` or `FILE`, for a `file://` URL, or
+        /// `None` for a path.
+        scheme: Option<String>,
+        /// The path, which may be relative to the repository that names it.
+        path: PathBuf,
+    },
+}
+
+/// Why a text is not a repository URL that mxv takes. It holds no part of
+/// the text, so a refusal never shows the credential it refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RepoUrlError {
+    /// The URL holds user information that can be a credential: a user name
+    /// or a password in an http, https or git URL, a password in an SSH URL
+    /// or the scp-like form, or an `@` in its path, as another URL's
+    /// credential written into the path gives.
+    UserInfo,
+    /// The URL has a query or a fragment, which can carry a token.
+    Query,
+    /// The URL's scheme is not one mxv fetches from: ssh, git+ssh, ssh+git,
+    /// git, http, https or file. git's `<transport>::<address>` form counts
+    /// as another scheme.
+    Scheme,
+    /// The text or its host starts with `-`, which git would read as an
+    /// option.
+    Option,
+    /// The URL names no host or no path of a repository.
+    Malformed,
+}
+
+/// The origin of the person's own repository, as git's config holds it,
+/// which mxv passes to git and prints only as its [`RepoUrl`].
+///
+/// It has no `Display`, and its `Debug` prints `GitRemote(..)`, because
+/// the text may hold the password that git's config keeps.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GitRemote {
+    /// The URL without its password.
+    url: RepoUrl,
+    /// The text that git reads.
+    text: String,
+}
+
+/// What reading a URL does with a password or another credential in its
+/// user information.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Credential {
+    /// Refuses the URL.
+    Refuse,
+    /// Removes it and keeps the URL.
+    Remove,
+}
+
+impl RepoUrl {
+    /// Returns the URL that `text`, written by a person to mxv, names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepoUrlError::UserInfo`] for a user name or password in an
+    /// http, https or git URL, a password in an SSH URL or the scp-like
+    /// form, or an `@` in the path; [`RepoUrlError::Query`] for a query or a
+    /// fragment; [`RepoUrlError::Scheme`] for any other scheme;
+    /// [`RepoUrlError::Option`] for a text or host that starts with `-`; and
+    /// [`RepoUrlError::Malformed`] for a URL with no host or path.
+    pub fn parse(text: &str) -> Result<Self, RepoUrlError> {
+        read(text, Credential::Refuse)
+    }
+
+    /// Returns the origin that git's config holds as `text`, for the
+    /// person's own repository. A password, and the user name of an http,
+    /// https or git URL, is left out of the [`RepoUrl`] and kept in the
+    /// [`GitRemote`] that git reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`RepoUrl::parse`] other than for user
+    /// information, which an `@` in the path still gives.
+    pub fn from_remote(text: &str) -> Result<GitRemote, RepoUrlError> {
+        let text = text.trim();
+        let url = read(text, Credential::Remove)?;
+        Ok(GitRemote {
+            url,
+            text: text.to_owned(),
+        })
+    }
+}
+
+impl GitRemote {
+    /// Returns the URL without its password, which is what mxv prints and
+    /// records.
+    #[must_use]
+    pub const fn url(&self) -> &RepoUrl {
+        &self.url
+    }
+
+    /// Returns the text that git reads, which may hold a password from the
+    /// person's repository config. It goes only on git's command line,
+    /// after `--` wherever git takes one.
+    #[must_use]
+    pub fn for_git(&self) -> &str {
+        &self.text
+    }
+}
+
+impl From<RepoUrl> for GitRemote {
+    /// Returns the remote that git reads as the text `url` prints.
+    fn from(url: RepoUrl) -> Self {
+        let text = url.to_string();
+        Self { url, text }
+    }
+}
+
+impl fmt::Debug for GitRemote {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("GitRemote(..)")
+    }
+}
+
+impl fmt::Display for RepoUrl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Remote {
+                scheme,
+                ssh_user,
+                host,
+                port,
+                path,
+            } => {
+                if let Some(scheme) = scheme {
+                    write!(formatter, "{scheme}://")?;
+                }
+                if let Some(user) = ssh_user {
+                    write!(formatter, "{user}@")?;
+                }
+                formatter.write_str(host)?;
+                if let Some(port) = port {
+                    write!(formatter, ":{port}")?;
+                }
+                let separator = if scheme.is_some() { '/' } else { ':' };
+                write!(formatter, "{separator}{path}")
+            }
+            Self::Local { scheme, path } => {
+                if let Some(scheme) = scheme {
+                    write!(formatter, "{scheme}://")?;
+                }
+                write!(formatter, "{}", path.display())
+            }
+        }
+    }
+}
+
+impl fmt::Display for RepoUrlError {
+    /// Writes what is wrong as a phrase that follows "a URL", such as "with
+    /// a query or a fragment".
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::UserInfo => "that holds a user name or a password",
+            Self::Query => "with a query or a fragment",
+            Self::Scheme => "whose scheme mxv does not fetch from",
+            Self::Option => "that starts with `-`, which git would read as an option",
+            Self::Malformed => "that names no host and path of a repository",
+        })
+    }
+}
+
+impl std::error::Error for RepoUrlError {}
+
+/// Returns the URL that `text` names, treating a credential in its user
+/// information as `credential` says.
+fn read(text: &str, credential: Credential) -> Result<RepoUrl, RepoUrlError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(RepoUrlError::Malformed);
+    }
+    if text.starts_with('-') {
+        return Err(RepoUrlError::Option);
+    }
+    if let Some((scheme, rest)) = text.split_once("://") {
+        let lower = scheme.to_ascii_lowercase();
+        if lower == FILE_SCHEME {
+            return local(scheme, rest);
+        }
+        if !REMOTE_SCHEMES.contains(&lower.as_str()) {
+            return Err(RepoUrlError::Scheme);
+        }
+        if text.contains(['?', '#']) {
+            return Err(RepoUrlError::Query);
+        }
+        // A URL with no path still has its user information read, so a
+        // password is refused before the URL is found to name no path.
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let ssh = SSH_SCHEMES.contains(&lower.as_str());
+        return remote(Some(scheme), authority, path, ssh, credential);
+    }
+    if let Some((authority, path)) = scp_like(text) {
+        // git reads `<transport>::<address>` as a remote helper.
+        if path.starts_with(':') {
+            return Err(RepoUrlError::Scheme);
+        }
+        if text.contains(['?', '#']) {
+            return Err(RepoUrlError::Query);
+        }
+        return remote(None, authority, path, true, credential);
+    }
+    // git reads a text with a `:` before its first `/` as the scp-like
+    // form, which needs a host before the `:`.
+    if text.starts_with(':') {
+        let authority = text.split('/').next().unwrap_or(text);
+        return Err(if authority.contains('@') {
+            RepoUrlError::UserInfo
+        } else {
+            RepoUrlError::Malformed
+        });
+    }
+    Ok(RepoUrl::Local {
+        scheme: None,
+        path: PathBuf::from(text),
+    })
+}
+
+/// Returns the `file://` URL whose scheme is `scheme` and whose path is
+/// `rest`. git reads no host or user information in such a URL, so an `@`
+/// in it can only be a credential written there.
+fn local(scheme: &str, rest: &str) -> Result<RepoUrl, RepoUrlError> {
+    if rest.contains(['?', '#']) {
+        return Err(RepoUrlError::Query);
+    }
+    if rest.contains('@') {
+        return Err(RepoUrlError::UserInfo);
+    }
+    if rest.is_empty() {
+        return Err(RepoUrlError::Malformed);
+    }
+    Ok(RepoUrl::Local {
+        scheme: Some(scheme.to_owned()),
+        path: PathBuf::from(rest),
+    })
+}
+
+/// Returns the hosted URL of `scheme`, `authority` and `path`. `ssh` says
+/// whether a user name is kept.
+fn remote(
+    scheme: Option<&str>,
+    authority: &str,
+    path: &str,
+    ssh: bool,
+    credential: Credential,
+) -> Result<RepoUrl, RepoUrlError> {
+    let (userinfo, hostport) = match authority.rsplit_once('@') {
+        Some((userinfo, hostport)) => (Some(userinfo), hostport),
+        None => (None, authority),
+    };
+    // A bracketed host is checked inside its brackets, where git reads it,
+    // and the host and user are checked as git decodes them, so `%2D` is a
+    // `-`.
+    if decoded(hostport).trim_start_matches('[').starts_with('-')
+        || userinfo.is_some_and(|info| decoded(info).starts_with('-'))
+    {
+        return Err(RepoUrlError::Option);
+    }
+    // git decodes the path of an SSH URL, so `%40` there is an `@`.
+    if path.contains('@') || (ssh && decoded(path).contains('@')) {
+        return Err(RepoUrlError::UserInfo);
+    }
+    // User information is read before the host, port and path, so a URL
+    // that holds a password is refused as one even when it names no
+    // repository.
+    let ssh_user = match userinfo {
+        None => None,
+        Some(info) => ssh_user(info, ssh, credential)?,
+    };
+    let (host, port) = if scheme.is_some() {
+        host_and_port(hostport)?
+    } else {
+        (hostport, None)
+    };
+    if host.is_empty() {
+        return Err(RepoUrlError::Malformed);
+    }
+    if path.split('/').all(|part| part.is_empty() || part == ".") {
+        return Err(RepoUrlError::Malformed);
+    }
+    Ok(RepoUrl::Remote {
+        scheme: scheme.map(str::to_owned),
+        ssh_user,
+        host: host.to_owned(),
+        port: port.map(str::to_owned),
+        path: path.to_owned(),
+    })
+}
+
+/// Returns the user name that the user information `info` keeps: an SSH
+/// user name, or none. A password, any user name of an http, https or git
+/// URL, and a user name with a `%`, which git decodes and so can hide a
+/// `:` and a password, are refused or removed as `credential` says.
+fn ssh_user(info: &str, ssh: bool, credential: Credential) -> Result<Option<String>, RepoUrlError> {
+    let (user, password) = match info.split_once(':') {
+        Some((user, password)) => (user, Some(password)),
+        None => (info, None),
+    };
+    let encoded = user.contains('%');
+    if credential == Credential::Refuse && (!ssh || password.is_some() || encoded) {
+        return Err(RepoUrlError::UserInfo);
+    }
+    Ok((ssh && !user.is_empty() && !encoded).then(|| user.to_owned()))
+}
+
+/// Returns `text` with each `%` and two hex digits replaced by the byte
+/// they encode, as git decodes the host and path of a URL. A `%` not
+/// followed by two hex digits is kept, and bytes that are not UTF-8 are
+/// replaced, which is enough for the checks of a `-` and an `@` that read
+/// it.
+fn decoded(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let pair = after
+            .get(..2)
+            .filter(|pair| pair.iter().all(u8::is_ascii_hexdigit));
+        let hex = pair
+            .filter(|_| byte == b'%')
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        if let Some(decoded) = hex {
+            out.push(decoded);
+            rest = after.get(2..).unwrap_or_default();
+        } else {
+            out.push(byte);
+            rest = after;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Returns the host and the port of `hostport`, such as `github.com` and
+/// `2222` for `github.com:2222`, or `[::1]` and `8443` for `[::1]:8443`.
+fn host_and_port(hostport: &str) -> Result<(&str, Option<&str>), RepoUrlError> {
+    let digits = |port: &str| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+    if hostport.starts_with('[') {
+        let end = hostport.find(']').ok_or(RepoUrlError::Malformed)?;
+        let (host, rest) = hostport.split_at(end + 1);
+        return match rest.strip_prefix(':') {
+            None if rest.is_empty() => Ok((host, None)),
+            Some(port) if digits(port) => Ok((host, Some(port))),
+            _ => Err(RepoUrlError::Malformed),
+        };
+    }
+    match hostport.split_once(':') {
+        None => Ok((hostport, None)),
+        Some((host, port)) if digits(port) => Ok((host, Some(port))),
+        Some(_) => Err(RepoUrlError::Malformed),
+    }
+}
+
+/// Returns the authority and path of a URL in git's scp-like form, such as
+/// `git@github.com:acme/app.git`, which has a `:` before its first `/`.
+pub(crate) fn scp_like(url: &str) -> Option<(&str, &str)> {
+    let colon = url.find(':')?;
+    if url.find('/').is_some_and(|slash| slash < colon) {
+        return None;
+    }
+    let (authority, path) = (url.get(..colon)?, url.get(colon + 1..)?);
+    (!authority.is_empty()).then_some((authority, path))
+}

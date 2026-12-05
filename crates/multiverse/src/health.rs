@@ -566,6 +566,7 @@ fn record_path(error: &Error) -> Option<&Path> {
         | Error::StateUnreadable { path, .. } => Some(path.as_path()),
         Error::RepositoryNotFound { .. }
         | Error::NoOrigin { .. }
+        | Error::OriginRefused { .. }
         | Error::EmptyOrigin { .. }
         | Error::NoDefaultBranch { .. }
         | Error::OriginNoBranch { .. }

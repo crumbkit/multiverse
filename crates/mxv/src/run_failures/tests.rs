@@ -56,7 +56,7 @@ fn add(origin: &str) -> Call {
 
 #[test]
 fn binds_with_no_repository_keep_the_hint() {
-    let Recovery::Hint(hint) = binds_recovery("drive", &[("AUTH_URL", None, false)]) else {
+    let Recovery::Hint(hint) = binds_recovery("drive", &[("AUTH_URL", None)]) else {
         panic!("not a hint");
     };
     assert!(
@@ -70,7 +70,10 @@ fn one_missing_repository_is_added_with_mxv_add() {
     assert_eq!(
         binds_recovery(
             "drive",
-            &[("DISPATCHER_URL", Some("github.com/acme/dispatcher"), false)]
+            &[(
+                "DISPATCHER_URL",
+                Some("github.com/acme/dispatcher".to_owned())
+            )]
         ),
         Recovery::Run(add("github.com/acme/dispatcher"))
     );
@@ -82,8 +85,14 @@ fn two_binds_that_name_one_repository_add_it_once() {
         binds_recovery(
             "drive",
             &[
-                ("DISPATCHER_URL", Some("github.com/acme/dispatcher"), false),
-                ("DISPATCHER_PORT", Some("github.com/acme/dispatcher"), false),
+                (
+                    "DISPATCHER_URL",
+                    Some("github.com/acme/dispatcher".to_owned())
+                ),
+                (
+                    "DISPATCHER_PORT",
+                    Some("github.com/acme/dispatcher".to_owned())
+                ),
             ]
         ),
         Recovery::Run(add("github.com/acme/dispatcher"))
@@ -96,8 +105,11 @@ fn two_missing_repositories_are_added_one_after_the_other() {
         binds_recovery(
             "drive",
             &[
-                ("DISPATCHER_URL", Some("github.com/acme/dispatcher"), false),
-                ("AGENT_PORT", Some("github.com/acme/agent"), false),
+                (
+                    "DISPATCHER_URL",
+                    Some("github.com/acme/dispatcher".to_owned())
+                ),
+                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
             ]
         ),
         Recovery::after(
@@ -113,8 +125,11 @@ fn a_bind_wrong_for_another_reason_keeps_its_change_beside_mxv_add() {
         binds_recovery(
             "drive",
             &[
-                ("CATALOGUE_URL", None, false),
-                ("DISPATCHER_URL", Some("github.com/acme/dispatcher"), false),
+                ("CATALOGUE_URL", None),
+                (
+                    "DISPATCHER_URL",
+                    Some("github.com/acme/dispatcher".to_owned())
+                ),
             ]
         ),
         Recovery::after(
@@ -125,16 +140,16 @@ fn a_bind_wrong_for_another_reason_keeps_its_change_beside_mxv_add() {
 }
 
 #[test]
-fn an_origin_whose_password_mxv_left_out_names_git_s_credential_helper() {
+fn an_https_origin_is_added_with_mxv_add_and_no_repair_about_a_password() {
     assert_eq!(
         binds_recovery(
             "drive",
-            &[("LEDGER_URL", Some("https://github.com/acme/ledger"), true)]
+            &[(
+                "LEDGER_URL",
+                Some("https://github.com/acme/ledger".to_owned())
+            )]
         ),
-        Recovery::after(
-            "mxv left the password out of https://github.com/acme/ledger, so set up git's credential helper to supply it",
-            Then::Run(add("https://github.com/acme/ledger"))
-        )
+        Recovery::Run(add("https://github.com/acme/ledger"))
     );
 }
 

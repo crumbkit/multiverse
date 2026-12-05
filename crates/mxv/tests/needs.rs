@@ -843,6 +843,9 @@ fn a_checkout_whose_origin_carries_a_query_a_credential_in_its_path_or_another_s
     assert_eq!(failures.len(), UNKEYED_ORIGINS.len(), "{document}");
     for failure in failures {
         assert_eq!(failure["code"], "mxv::needs::no_origin", "{document}");
+        let hint = failure["recovery"]["text"].as_str().unwrap();
+        assert!(hint.contains("remote set-url origin"), "{hint}");
+        assert!(!hint.contains("remote add"), "{hint}");
     }
     for (url, token) in UNKEYED_ORIGINS {
         assert!(!said.contains(token), "{token} of {url} in {said}");
@@ -1433,4 +1436,38 @@ fn a_misspelt_top_level_table_and_a_checkout_s_own_deployed_table_are_warnings_o
     for (_, text) in &said {
         assert!(!text.contains("auth.acme.example"), "{text}");
     }
+}
+
+#[test]
+fn a_checkout_with_no_origin_is_told_to_add_one_and_one_with_a_refused_origin_to_change_it() {
+    let setup = Setup::new();
+    setup.repository("bare-shelf", &[("README.md", "Notes.\n")]);
+    git(
+        &setup.root().join("bare-shelf"),
+        &["remote", "remove", "origin"],
+    );
+    setup.repository("query-shelf", &[("README.md", "Notes.\n")]);
+    setup.origin(
+        "query-shelf",
+        "https://example.invalid/acme/app?token=FAKEQ1",
+    );
+    let (document, said) =
+        setup.needs_said(&["needs", "--repo", "bare-shelf", "--repo", "query-shelf"]);
+    let failures = document["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 2, "{document}");
+    let hints: Vec<&str> = failures
+        .iter()
+        .map(|failure| failure["recovery"]["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        hints.iter().any(|hint| hint.contains("remote add origin")),
+        "{document}"
+    );
+    assert!(
+        hints.iter().any(
+            |hint| hint.contains("remote set-url origin") && hint.contains("without the query")
+        ),
+        "{document}"
+    );
+    assert!(!said.contains("FAKEQ1"), "{said}");
 }

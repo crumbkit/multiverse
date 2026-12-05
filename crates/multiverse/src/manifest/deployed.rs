@@ -46,6 +46,7 @@ use toml::Spanned;
 use super::{Errors, Manifest, ManifestError, ManifestProblem, Process};
 use crate::mirror::RepoOrigin;
 use crate::name::{is_quotable, is_unit_name, quoted};
+use crate::repo_url::RepoUrlError;
 
 #[cfg(test)]
 mod tests;
@@ -302,19 +303,18 @@ fn check_table(
                     format!("the repo of {} {reason}", table_name(name)),
                 )
             };
-            if repo.get_ref().contains(['?', '#']) {
-                return Err(refuse(
-                    "holds a query or a fragment, which can carry a credential, and a credential goes in a `secret` entry",
-                ));
-            }
-            let origin = RepoOrigin::parse(repo.get_ref())
-                .ok_or_else(|| refuse("is not a repository origin"))?;
-            if crate::mirror::recorded_origin(origin.as_str()) != origin.as_str() {
-                return Err(refuse(
-                    "holds a user name or a password, and a credential goes in a `secret` entry",
-                ));
-            }
-            Ok(origin)
+            RepoOrigin::parse(repo.get_ref()).map_err(|refusal| {
+                refuse(match refusal {
+                    RepoUrlError::Query => {
+                        "holds a query or a fragment, which can carry a credential, and a credential goes in a `secret` entry"
+                    }
+                    RepoUrlError::UserInfo => {
+                        "holds a user name or a password, and a credential goes in a `secret` entry"
+                    }
+                    RepoUrlError::Scheme => "names a scheme that mxv does not fetch from",
+                    RepoUrlError::Option | RepoUrlError::Malformed => "is not a repository origin",
+                })
+            })
         })
         .transpose()?;
     let url = table

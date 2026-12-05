@@ -38,6 +38,7 @@ use crate::mirror::directory;
 mod admit;
 mod host_files;
 mod ignored;
+mod origin;
 mod record;
 mod restore;
 mod retire;
@@ -52,6 +53,7 @@ pub use admit::{
 pub(crate) use host_files::Hook;
 pub use host_files::{ArchiveHook, HookError, HostFile, MOST_HOST_FILE_BYTES, MOST_HOST_FILES};
 pub use ignored::{IgnoredEntry, IgnoredKind, IgnoredSource};
+pub use origin::ArchivedOrigin;
 pub use record::{
     Archive, ArchiveId, ArchiveRecords, ArchiveState, ArchivedCheckout, Archives, Kept, KeptStash,
     KeptWip, OLDER_ARCHIVE_VERSION, RestoreMark,

@@ -409,6 +409,7 @@ fn record_name(problem: &Error) -> String {
             .unwrap_or_default(),
         Error::RepositoryNotFound { .. }
         | Error::NoOrigin { .. }
+        | Error::OriginRefused { .. }
         | Error::EmptyOrigin { .. }
         | Error::NoDefaultBranch { .. }
         | Error::OriginNoBranch { .. }

@@ -917,10 +917,10 @@ fn need_of(bind: &RefusedBind) -> Option<&NeedTarget> {
 
 /// Returns the origin of the missing repository of the need that `bind`
 /// names, if it names one.
-fn repo_of(bind: &RefusedBind) -> Option<&str> {
+fn repo_of(bind: &RefusedBind) -> Option<String> {
     need_of(bind)
         .and_then(|need| need.missing_repo.as_ref())
-        .map(|repo| repo.origin.as_str())
+        .map(|repo| repo.origin.to_string())
 }
 
 /// Returns the variable, unit and port of each bind that `failure` lists,
@@ -1401,7 +1401,7 @@ fn required_need_binds_to_missing_repositories_are_refused_with_their_origins() 
         )),
         SHELF_NEEDS,
     );
-    let found: Vec<(&str, Option<&str>, Option<&str>)> = binds
+    let found: Vec<(&str, Option<&str>, Option<String>)> = binds
         .iter()
         .map(|bind| {
             (
@@ -1417,12 +1417,12 @@ fn required_need_binds_to_missing_repositories_are_refused_with_their_origins() 
             (
                 "LEDGER_URL",
                 Some("ledger-http"),
-                Some("github.com/acme/ledger")
+                Some("github.com/acme/ledger".to_owned())
             ),
             (
                 "LIBRARY_PORT",
                 Some("library-http"),
-                Some("github.com/acme/library")
+                Some("github.com/acme/library".to_owned())
             ),
         ]
     );
@@ -1735,7 +1735,7 @@ fn a_mirror_matches_a_need_only_by_its_whole_key() {
                 panic!("{mirror:?}: {failure:?}");
             };
             assert_eq!(
-                repo_of(binds.first()),
+                repo_of(binds.first()).as_deref(),
                 Some("github.com/acme/catalogue"),
                 "{mirror:?}"
             );
@@ -1766,16 +1766,7 @@ fn a_password_in_a_needs_repository_url_reaches_no_refusal_or_note() {
         .iter()
         .find(|bind| bind.variable == "LEDGER_URL")
         .unwrap();
-    assert_eq!(repo_of(need), Some("https://github.com/acme/ledger"));
-    assert!(
-        binds
-            .iter()
-            .find(|bind| bind.variable == "LEDGER_API")
-            .unwrap()
-            .reason
-            .contains("names the repository https://github.com/acme/ledger, which is likely"),
-        "{binds:?}"
-    );
+    assert_eq!(repo_of(need), None, "{binds:?}");
     let (built, _) = with_needs(
         &variable(
             "LEDGER_URL",
@@ -1785,11 +1776,10 @@ fn a_password_in_a_needs_repository_url_reaches_no_refusal_or_note() {
         SECRET_NEEDS,
         origins_with("catalogue"),
     );
-    let notes = built.unwrap().notes.get("shelf-web").cloned().unwrap();
-    assert_eq!(
-        notes[0].message(),
-        "left LEDGER_URL unset, because the workspace has no checkout of https://github.com/acme/ledger, which the need `ledger-http` names"
-    );
+    let Err(refused) = built else {
+        panic!("a need whose repo holds a password is refused, so its bind is too");
+    };
+    assert!(!format!("{refused:?}").contains("s3cret"), "{refused:?}");
 }
 
 #[test]
@@ -1820,42 +1810,25 @@ fn a_folder_bind_names_the_checkout_that_already_holds_a_needs_repository() {
 }
 
 #[test]
-fn an_ssh_origin_keeps_its_user_name_and_loses_only_its_password() {
-    for (repo, shown, removed) in [
-        (
-            "ssh://git@github.com/acme/ledger",
-            "ssh://git@github.com/acme/ledger",
-            false,
-        ),
-        (
-            "ssh://git:s3cret@github.com/acme/ledger",
-            "ssh://git@github.com/acme/ledger",
-            true,
-        ),
-        (
-            "https://someone:s3cret@github.com/acme/ledger",
-            "https://github.com/acme/ledger",
-            true,
-        ),
+fn an_ssh_origin_keeps_its_user_name_and_a_need_whose_repo_holds_a_password_prints_none() {
+    let bind = variable(
+        "LEDGER_URL",
+        r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
+        false,
+    );
+    let needs = |repo: &str| format!("[needs.ledger-http]\nrepo = \"{repo}\"\nfrom = \"http\"\n");
+    let shown = "ssh://git@github.com/acme/ledger";
+    let binds = need_refusals(&bind, &needs(shown));
+    assert_eq!(repo_of(&binds[0]).as_deref(), Some(shown));
+    assert!(binds[0].reason.contains(shown), "{binds:?}");
+    for repo in [
+        "ssh://git:s3cret@github.com/acme/ledger",
+        "https://someone:s3cret@github.com/acme/ledger",
+        "someone:s3cret@github.com:acme/ledger",
+        "ssh://github.com/acme/ledger/https://u:s3cret@x.example/y",
     ] {
-        let needs = format!("[needs.ledger-http]\nrepo = \"{repo}\"\nfrom = \"http\"\n");
-        let binds = need_refusals(
-            &variable(
-                "LEDGER_URL",
-                r#"{ provided = "multiverse/url", need = "ledger-http" }"#,
-                false,
-            ),
-            &needs,
-        );
-        assert_eq!(repo_of(&binds[0]), Some(shown), "{repo}");
-        assert_eq!(
-            need_of(&binds[0])
-                .and_then(|need| need.missing_repo.as_ref())
-                .is_some_and(|repo| repo.credential_removed),
-            removed,
-            "{repo}"
-        );
-        assert!(binds[0].reason.contains(shown), "{repo}: {binds:?}");
+        let binds = need_refusals(&bind, &needs(repo));
+        assert_eq!(repo_of(&binds[0]), None, "{repo}");
         assert!(!format!("{binds:?}").contains("s3cret"), "{binds:?}");
     }
 }
@@ -1977,7 +1950,10 @@ fn a_need_bind_reaches_a_deployed_table_by_origin_key_or_by_folder_when_it_names
         &LEDGER.replace("github.com/acme/ledger", "github.com/other/ledger"),
     );
     assert_eq!(binds.len(), 1);
-    assert_eq!(repo_of(&binds[0]), Some("github.com/acme/ledger"));
+    assert_eq!(
+        repo_of(&binds[0]).as_deref(),
+        Some("github.com/acme/ledger")
+    );
 }
 
 #[test]
@@ -2077,8 +2053,7 @@ fn a_refused_need_bind_names_the_need_and_the_missing_repository_and_no_unit() {
     assert_eq!(
         need.missing_repo,
         Some(MissingRepo {
-            origin: "github.com/acme/ledger".to_owned(),
-            credential_removed: false,
+            origin: crate::RepoOrigin::parse("github.com/acme/ledger").unwrap(),
         })
     );
 }

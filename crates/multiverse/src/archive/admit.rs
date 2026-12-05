@@ -11,15 +11,14 @@ use crate::archive::ignored::{self, IgnoredEntry, IgnoredKind, IgnoredSource};
 use crate::archive::record::now;
 use crate::archive::root::{self, RootEntry, RootKind, Scanned};
 use crate::archive::{
-    ARCHIVE_MAX_FILE, Archive, ArchiveId, ArchiveState, ArchivedCheckout, Archives, DIGEST_LENGTH,
-    Kept, KeptStash, NO_HOST_ARCHIVE_VERSION, RECORD_FILE, pin_ref,
+    ARCHIVE_MAX_FILE, Archive, ArchiveId, ArchiveState, ArchivedCheckout, ArchivedOrigin, Archives,
+    DIGEST_LENGTH, Kept, KeptStash, NO_HOST_ARCHIVE_VERSION, RECORD_FILE, pin_ref,
 };
 use crate::backend::{Backend, Concealed, Head, Operation, RefHolder};
 use crate::disk::DisposablePath;
 use crate::disposable::DisposableSet;
 use crate::error::Error;
 use crate::health::{ArchiveCase, archive_case, pins_gone};
-use crate::mirror::recorded_origin;
 use crate::name::WorkspaceName;
 use crate::record::{Made, Workspace, WorkspaceKind, WorkspaceState};
 use crate::store::{self, MOST_RECORD_BYTES};
@@ -1083,7 +1082,7 @@ impl<B: Backend> Workspaces<B> {
         let detached = head.branch.is_none();
         let branch = head.branch.unwrap_or_else(|| checkout.branch.clone());
         let origin = match self.backend.origin_url(&checkout.path) {
-            Ok(url) => Some(recorded_origin(&url)),
+            Ok(url) => Some(ArchivedOrigin::from(url.url().clone())),
             Err(Error::NoOrigin { .. }) => None,
             Err(error) => return Err(error),
         };

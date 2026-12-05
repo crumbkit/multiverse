@@ -5,6 +5,18 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- A `[service.<name>]` of `kind = "ses"` is a local SES. It declares no
+  resources, and a process that needs it receives
+  `AWS_ENDPOINT_URL_SES` and `AWS_ENDPOINT_URL_SESV2`, both on the
+  `mxv-aws` port. Rustack 0.12.2 serves only SES's first API, and
+  `GET /_aws/ses` on that port lists the messages sent. A program must use
+  that API's calls, such as `VerifyEmailIdentity`, `SendEmail` and
+  `SendRawEmail`, with this kind until Rustack implements SESv2. Each
+  SESv2 request fails with HTTP status 500 and an `InternalError` whose
+  message is `Operation SES v2 is not yet implemented`.
+
 ### Security
 
 - When a process loses a need for a postgres service, `up` now also
@@ -122,6 +134,75 @@ workspace may need to act on.
   takes the secret's name before the secret, and `Approvals::approve`
   takes each secret with its name and can fail with `Error::Busy` while
   another yes holds the lock.
+- `mxv new --repo`, a need's `repo` and a `[deployed.<folder>]` table's
+  `repo` refuse a URL that can carry a credential: a user name or a
+  password in an `http`, `https` or `git` URL, a password in an SSH URL or
+  git's scp-like form, a query, a fragment, an `@` in the path, a scheme
+  other than `ssh`, `git`, `http`, `https` and `file`, and a value that
+  starts with `-` or whose bracketed host does. A password is refused even
+  in a URL that names no path or has a bad port, an SSH user name with a
+  `%` is refused, and a `--repo` value with `://` that names no repository
+  fails as `mxv::origin::refused` instead of as a missing path.
+  `mxv new --repo https://user:token@...` worked before
+  and now fails with the new code `mxv::origin::refused`; give the URL
+  without the credential and let git's credential helper supply it. An
+  SSH user name, such as `git@`, is still accepted. A need refuses such a
+  `repo` with `mxv::needs::invalid`, and a deployed table with the manifest
+  check's refusal. No refusal quotes the value.
+- `mxv new` and `mxv add` of a repository whose `origin` has a query, a
+  fragment or a scheme that mxv does not fetch from fail with the new code
+  `mxv::repository::origin_refused` before a mirror is prepared, and
+  `mxv archive` of such a checkout fails the same way. `mxv needs` reports
+  such a checkout as `mxv::needs::no_origin`, as before, and its next step
+  now says to change the origin with `git remote set-url` in place of
+  adding one.
+- `mxv restore` of an archive that an older mxv wrote with such an origin
+  for a clone fails with the new code `mxv::archive::origin_refused` and
+  makes nothing. Its next step names what to remove from the origin. The archive still reads and stays as it is.
+- The recovery of a refused bind no longer says that mxv left a password
+  out of an origin, because no accepted need's `repo` holds one.
+- The multiverse library reads every origin URL as the new type
+  `RepoUrl`, whose `Display` prints no password, query or fragment, with
+  the refusal `RepoUrlError`, and passes a repository's own origin to git
+  as `GitRemote`, which has no `Display`. `RepoOrigin::parse` and
+  `RepoSource::from_argument` return a `Result` with the `RepoUrlError`;
+  `RepoOrigin` implements `Display` in place of `as_str`.
+  `Backend::origin_url` returns a `GitRemote`, and `fetch_mirror`,
+  `remote_default` and `clone_mirror` take one. The `origin` fields of
+  `Error::OriginNoBranch` and `Error::MirrorFetchFailed` and the `remote`
+  of `Error::SshRefused` are `RepoUrl`s. `ArchivedCheckout::origin` is an
+  `ArchivedOrigin`, which reads an older record's refused origin and
+  writes it back unchanged. `Error` gains `OriginRefused` and
+  `RestoreRefusal` gains `OriginRefused`. `MissingRepo::origin` is a
+  `RepoOrigin`, and `MissingRepo::credential_removed` is gone.
+- The `s3`, `sqs` and `kms` kinds run in `mxv-aws`, a host process that
+  runs the `rustack` on PATH, 0.12.2 or later, and no longer in a
+  LocalStack container, so they need no Docker. mxv downloads nothing:
+  without `rustack`, `mxv up` fails with `mxv::service::binary_missing`
+  before any unit starts, and below 0.12.2 with
+  `mxv::service::binary_too_old`; both name `cargo install rustack-cli`.
+  Install it with that command or mise's `cargo:rustack-cli`. Before the
+  first `up` with this mxv, run `mxv down` in a workspace whose LocalStack
+  still runs, because the container holds the `mxv-aws` port; otherwise
+  that `up` fails with `mxv::port::taken`, and `mxv down` with this mxv
+  stops the container.
+  `mxv-aws` always serves S3, SQS, KMS and SES, so adding one of them
+  beside another keeps its data. A new `rustack` restarts it at the next
+  `up`, which empties it until `mxv-provision` runs again. Rustack writes
+  an S3 object over 512 KiB to a temporary file in the `TMPDIR` that
+  `mxv up` had, and deletes it when `mxv-aws` stops on SIGTERM; a killed
+  `mxv-aws` leaves the file. An `up` from a shell with a different
+  `TMPDIR` restarts `mxv-aws` and empties it until `mxv-provision` runs
+  again. Rustack checks `If-Match` on PutObject but
+  not on CompleteMultipartUpload.
+- `{queue_url.<name>}` renders `http://127.0.0.1:<port>/000000000000/<name>`,
+  the URL Rustack gives a queue, in place of LocalStack's
+  `/queue/us-east-1/000000000000/<name>`.
+- The multiverse library's `ServiceBackend::Aws` is
+  `ServiceBackend::Rustack`, whose `server` is the new
+  `host_binary::HostServer::Rustack`, `ServiceBackend::is_container` and
+  `LOCALSTACK_IMAGE` are gone, and `ServiceKind::endpoint_variable` is
+  `endpoint_variables`, which returns a slice, two for `ses`.
 
 - The multiverse library keeps a `[deployed.<folder>]` consumer entry in
   the types the manifest check parsed it into. `Deployed::consumers` maps
@@ -133,8 +214,8 @@ workspace may need to act on.
   field, `target`, of the new enum `BindTarget`: `Unit` with the unit,
   port and checkout, `Need` with a `NeedTarget` that holds the need's
   name, its manifest file, the folder of a deployed table that gives it,
-  and a `MissingRepo` with the origin and whether a password was left
-  out when the workspace has no checkout of its repository, `Deployed`
+  and a `MissingRepo` with the origin, as a `RepoOrigin`, when the
+  workspace has no checkout of its repository, `Deployed`
   with the deployed table's folder, or `Unread`. The flat fields `app`,
   `port`, `checkout`, `need`, `repo`, `credential_removed` and `file` are
   gone. The `binds` field of mxv's `provided_unknown` failure keeps its

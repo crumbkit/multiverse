@@ -1681,7 +1681,7 @@ fn a_pin_keeps_a_commit_through_a_mirror_fetch_with_prune() {
     let commit = setup.commit_locally();
     let archive = setup.archive();
     let mirror = archive.checkouts[0].mirror.clone().unwrap();
-    let origin = setup.fixture.origin.to_string_lossy().into_owned();
+    let origin = crate::RepoUrl::from_remote(&setup.fixture.origin.to_string_lossy()).unwrap();
     Git.fetch_mirror(&mirror, &origin, "main").unwrap();
     git(&mirror, &["reflog", "expire", "--expire=now", "--all"]);
     git(&mirror, &["gc", "--quiet", "--prune=now"]);
@@ -2613,18 +2613,27 @@ fn an_error_after_the_rename_puts_the_checkout_back_under_its_own_name() {
 
 #[test]
 fn a_password_leaves_an_ssh_origin_and_its_user_name_stays() {
-    assert_eq!(
-        crate::mirror::recorded_origin("ssh://git:secret@example.com/app.git"),
-        "ssh://git@example.com/app.git"
-    );
-    assert_eq!(
-        crate::mirror::recorded_origin("ssh://git@example.com/app.git"),
-        "ssh://git@example.com/app.git"
-    );
-    assert_eq!(
-        crate::mirror::recorded_origin("https://token@example.com/app.git"),
-        "https://example.com/app.git"
-    );
+    for (text, recorded) in [
+        (
+            "ssh://git:secret@example.com/app.git",
+            "ssh://git@example.com/app.git",
+        ),
+        (
+            "ssh://git@example.com/app.git",
+            "ssh://git@example.com/app.git",
+        ),
+        (
+            "https://token@example.com/app.git",
+            "https://example.com/app.git",
+        ),
+    ] {
+        let remote = crate::RepoUrl::from_remote(text).unwrap();
+        let origin = crate::ArchivedOrigin::from(remote.url().clone());
+        assert_eq!(
+            serde_json::to_value(&origin).unwrap(),
+            serde_json::Value::String(recorded.to_owned())
+        );
+    }
 }
 
 #[test]
