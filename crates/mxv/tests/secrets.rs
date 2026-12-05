@@ -1141,9 +1141,16 @@ fn manifest_with(tables: &str) -> String {
 impl Setup {
     /// Returns a setup whose dispatcher reads the secrets `variables`, each
     /// from the source that the table of `tables` named after it gives.
+    /// It writes a fake `gh` and `aws` that fail, first on `PATH`, so no
+    /// test reaches a real CLI in `/usr/bin`, as a CI runner has; a test
+    /// that needs a value writes its own fake over them.
     fn with_sources(variables: &[&str], tables: &str) -> Self {
         let spec: String = variables.iter().map(|name| secret_variable(name)).collect();
-        Self::with_files(true, &manifest_with(tables), &spec)
+        let setup = Self::with_files(true, &manifest_with(tables), &spec);
+        for program in SOURCE_PROGRAMS {
+            setup.fake_program(program, "exit 1\n");
+        }
+        setup
     }
 
     /// Writes the fake program `name`, first on `PATH`, that appends its
@@ -1249,19 +1256,15 @@ fn holding_text(dir: &Path, text: &str, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Panics unless no directory of [`PATH`] holds a real `gh` or `aws`, so a
-/// test that leaves out the fake one can never run the real CLI.
-fn assert_no_real_cli_is_on_path() {
-    for dir in PATH.split(':') {
-        for program in ["gh", "aws"] {
-            let real = Path::new(dir).join(program);
-            assert!(
-                !real.exists(),
-                "{} lies on the test PATH, so a test could run the real {program}",
-                real.display()
-            );
-        }
-    }
+/// The programs that the `github-login` and `aws-profile` sources run.
+const SOURCE_PROGRAMS: [&str; 2] = ["gh", "aws"];
+
+/// Returns the first file named `program` in the directories of the
+/// `PATH` text `path`, as a shell finds it.
+fn first_on_path(path: &str, program: &str) -> Option<PathBuf> {
+    path.split(':')
+        .map(|dir| Path::new(dir).join(program))
+        .find(|candidate| candidate.is_file())
 }
 
 /// The table of a GitHub token from the GitHub CLI's login.
@@ -1290,8 +1293,17 @@ fn aws_body() -> String {
 }
 
 #[test]
-fn the_test_path_holds_no_real_gh_or_aws() {
-    assert_no_real_cli_is_on_path();
+fn a_setup_with_sources_finds_its_fake_gh_and_aws_before_any_real_one() {
+    let setup = Setup::with_sources(&["GH_TOKEN"], GITHUB_TABLE);
+    let path = format!("{}:{PATH}", setup.bin().display());
+
+    for program in SOURCE_PROGRAMS {
+        assert_eq!(
+            first_on_path(&path, program),
+            Some(setup.bin().join(program)),
+            "a test of a source could run the real {program}"
+        );
+    }
 }
 
 #[test]

@@ -31,8 +31,7 @@ workspace that holds the current directory. Pass `-w NAME` from anywhere else.
 
 ## Check sign-ins before work starts
 
-Each `[secrets.<name>]` table gives a `check` and a `sign_in`, or a
-`source` (`github-login`, `aws-profile` or `env`) whose check is mxv's own.
+Each `[secrets.<name>]` table gives a `check` and a `sign_in`.
 `mxv new`, `mxv restore` and `mxv up` warn once with every sign-in that is
 needed and its approved `sign_in`. Pass that list on at once, then run
 `mxv preflight` after they sign in. Only a person approves checks, at a
