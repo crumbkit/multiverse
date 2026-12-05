@@ -240,6 +240,7 @@ fn source_row(name: &str, source: multiverse::HostSource, outcome: Outcome) -> C
             .flatten(),
         source: Some(source),
         checkout: None,
+        file: Some(PathBuf::from("/work/shop/mxv.toml")),
     }
 }
 
@@ -330,6 +331,7 @@ fn the_json_row_of_a_table_with_a_check_names_no_source() {
                 sign_in: None,
                 source: None,
                 checkout: None,
+                file: None,
             }],
         },
     ));
@@ -414,4 +416,73 @@ fn a_row_whose_name_no_other_row_shares_names_no_file_in_its_text() {
     );
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["secrets"][0]["checkout"], "web");
+}
+
+/// Returns a GitHub row for `host` whose check failed, from the table of
+/// the file `file`.
+fn failed_github_row(host: &str, file: &str) -> Checked {
+    let mut row = source_row(
+        "GH_TOKEN",
+        multiverse::HostSource::GithubLogin {
+            host: host.to_owned(),
+        },
+        Outcome::Failed,
+    );
+    row.file = Some(PathBuf::from(file));
+    row
+}
+
+#[test]
+fn a_failed_row_for_a_host_other_than_github_com_names_the_file_that_chose_the_host() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![failed_github_row(
+                "ghe.acme.example",
+                "/work/shop/web/mxv.toml",
+            )],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN: sign in with `gh auth login --hostname ghe.acme.example` (the check `gh auth status --hostname ghe.acme.example` failed); /work/shop/web/mxv.toml chose this host, so sign in only if you know it\n\
+         1 sign-in is needed before work starts. Run `gh auth login --hostname ghe.acme.example` for the host that a repository chose, then run `mxv preflight` to check again.\n"
+    );
+}
+
+#[test]
+fn a_failed_row_for_github_com_names_no_file() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![failed_github_row("github.com", "/work/shop/web/mxv.toml")],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` failed)\n\
+         1 sign-in is needed before work starts. Run `gh auth login --hostname github.com`, then run `mxv preflight` to check again.\n"
+    );
+}
+
+#[test]
+fn the_file_that_chose_a_host_is_shown_with_its_control_characters_escaped() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![failed_github_row(
+                "ghe.acme.example",
+                "/work/sh\u{1b}[2Jop/mxv.toml",
+            )],
+        },
+    ));
+    let text = report.to_string();
+
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(
+        text.contains("; /work/sh\\u{1b}[2Jop/mxv.toml chose this host"),
+        "{text:?}"
+    );
 }

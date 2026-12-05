@@ -11,11 +11,14 @@
 //! mxv reads a source only for a unit that a person granted the variable,
 //! the store and the reference to, as it reads a 1Password reference, and
 //! never prints or writes the value. [`HostReader`] runs `gh` and `aws`
-//! from the caller's `PATH` with standard input closed, standard error
-//! discarded and standard output held in memory, in a process group that
-//! it kills at the unit's deadline. It runs each once per `up` for one
-//! host or profile, and keeps the answer in memory, zeroed on drop, until
-//! the `up` ends.
+//! from an absolute directory of the caller's `PATH`, with the caller's
+//! environment less the variables that
+//! [`HostSource::withheld_variables`] names, so `gh` reads only its stored
+//! login, with standard input closed, standard error discarded and
+//! standard output held in memory, in a process group that it kills at the
+//! unit's deadline. It runs each once per `up` for one host or profile,
+//! and keeps the answer in memory, zeroed on drop, until the `up` ends; a
+//! read that the deadline stopped before it started is not kept.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -29,7 +32,8 @@ use serde::Deserialize;
 use starmap::{Secret, Source, Spec};
 
 use super::{Declared, KEYCHAIN, SECRET_WAIT, SecretProblem};
-use crate::host_binary::{absolute_path, find_program};
+use crate::clock;
+use crate::host_binary::find_program;
 use crate::manifest::{AwsField, HostSource, MANIFEST_FILE, Process};
 use crate::needs::Holder;
 use crate::phase_plan::{CallerEnvironment, Inputs, Unrunnable, UnrunnableKind, lexical, placed};
@@ -138,7 +142,8 @@ pub enum SourceFailure {
     /// or a session expired.
     Failed,
     /// The program had not answered when the unit's [`SECRET_WAIT`] ran
-    /// out, so mxv killed it and every process it started.
+    /// out, so mxv killed it and every process it started, or the unit's
+    /// time had run out before the program started, so it did not run.
     TimedOut,
     /// An earlier unit of the run read the same host or profile, and the
     /// program had not answered when that unit's deadline ran out, so mxv
@@ -380,8 +385,9 @@ type Fields = BTreeMap<AwsField, Secret>;
 
 /// The reader of the host's sources for one `up`, which runs `gh` and
 /// `aws` from the caller's `PATH` and reads variables of the caller's
-/// environment. It keeps what each host and profile gave, a timeout
-/// included, so `up` runs each program at most once for it.
+/// environment. It keeps what each host and profile gave, a timeout of a
+/// program that ran included, so `up` runs each program at most once for
+/// it.
 pub(crate) struct HostReader<'a> {
     /// The environment that mxv's `main` read.
     caller: &'a CallerEnvironment,
@@ -412,14 +418,14 @@ impl<'a> HostReader<'a> {
         match source {
             HostSource::GithubLogin { host } => {
                 let mut tokens = self.tokens.borrow_mut();
-                let token = kept(&mut tokens, host, || {
+                let token = kept(&mut tokens, host, deadline, || {
                     self.printed(source, deadline).and_then(token_of)
                 });
                 token.map(|token| token.duplicate())
             }
             HostSource::AwsProfile { profile, field } => {
                 let mut profiles = self.profiles.borrow_mut();
-                let fields = kept(&mut profiles, profile, || {
+                let fields = kept(&mut profiles, profile, deadline, || {
                     self.printed(source, deadline).and_then(fields_of)
                 });
                 match fields {
@@ -450,11 +456,11 @@ impl<'a> HostReader<'a> {
         let Some((program, arguments)) = words.split_first() else {
             return Err(SourceFailure::NotInstalled);
         };
-        let dirs = self.caller.path_dirs();
-        let Some(found) = find_program(&dirs, program) else {
+        let Some(found) = find_program(&self.caller.path_dirs(), program) else {
             return Err(SourceFailure::NotInstalled);
         };
-        match read_printed(&found, arguments, &absolute_path(&dirs), deadline) {
+        let env = self.caller.for_source_program(source.withheld_variables());
+        match read_printed(&found, arguments, &env, deadline) {
             Printed::Output(bytes) => Ok(bytes),
             Printed::Failed => Err(SourceFailure::Failed),
             Printed::Unstartable => Err(SourceFailure::NotInstalled),
@@ -463,16 +469,23 @@ impl<'a> HostReader<'a> {
     }
 }
 
-/// Returns what `cache` keeps for `key`, or what `read` gives, which it
-/// keeps. A read that timed out is kept as [`SourceFailure::TimedOutBefore`],
-/// so the next unit of the run says that an earlier read timed out and
-/// does not wait for the program again.
+/// Returns what `cache` keeps for `key`, or what `read` gives by
+/// `deadline`, which it keeps. A read that ran until the deadline is kept
+/// as [`SourceFailure::TimedOutBefore`], so the next unit of the run says
+/// that an earlier read timed out and does not wait for the program again.
+/// When the deadline has already passed, as when an earlier source of the
+/// same unit used up the unit's time, the program does not run, the read
+/// times out, and nothing is kept, so a later unit runs it.
 fn kept<'c, T>(
     cache: &'c mut BTreeMap<String, Result<T, SourceFailure>>,
     key: &str,
+    deadline: Instant,
     read: impl FnOnce() -> Result<T, SourceFailure>,
 ) -> Result<&'c T, SourceFailure> {
     if !cache.contains_key(key) {
+        if clock::now() >= deadline {
+            return Err(SourceFailure::TimedOut);
+        }
         let result = read();
         if result.as_ref().err() == Some(&SourceFailure::TimedOut) {
             cache.insert(key.to_owned(), Err(SourceFailure::TimedOutBefore));

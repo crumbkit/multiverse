@@ -708,7 +708,7 @@ impl Workspace {
     }
 
     /// Returns each `[secrets.*]` table with a source that the workspace's
-    /// manifest files declare, with the directory of its file, in name
+    /// manifest files declare, with the path of its file, in name
     /// order, as [`Workspace::secrets`] reads the files. A table that two
     /// files declare with the same source appears once, and a name that
     /// two files give different sources appears once for each, because
@@ -725,7 +725,7 @@ impl Workspace {
                     .iter()
                     .any(|(known, same, _)| *known == name && *same == source)
                 {
-                    found.push((name, source, dir.clone()));
+                    found.push((name, source, dir.join(&*self.names.file)));
                 }
             }
         }

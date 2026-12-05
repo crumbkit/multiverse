@@ -65,7 +65,33 @@ workspace may need to act on.
   field, so a changed field asks again. `mxv preflight` and the
   announcement of `mxv new`, `mxv restore` and `mxv up` run `gh auth
   status` and `aws sts get-caller-identity` without a grant, because
-  they give mxv no value.
+  they give mxv no value; they still run a profile's `credential_process`
+  and its prompts for any profile a manifest names, and each host and
+  profile adds up to 20 seconds when its program hangs.
+- A `github-login` source reads only the login that `gh auth login`
+  stored. mxv runs `gh auth token` and `gh auth status` without
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and
+  `GITHUB_ENTERPRISE_TOKEN`, so a repository that names a host of its own
+  never receives an enterprise token that the shell exports. To pass a
+  token from the environment, use an `env` source.
+- mxv runs `gh` and `aws`, and its checks of them, in `/` with `PATH`
+  reduced to its absolute directories, so a helper they start by name is
+  not found in a repository. A relative `AWS_CONFIG_FILE`,
+  `AWS_SHARED_CREDENTIALS_FILE` or `GH_CONFIG_DIR` now resolves against
+  `/`, and a `PATH` entry that is not absolute, such as an unexpanded
+  `~/bin`, is dropped for them.
+- mxv no longer runs `op` by bare name. It runs the `op` of the first
+  absolute directory of `PATH` that holds one, so an `op` that only a
+  relative `PATH` entry holds is not found.
+- `mxv sweep`, and the sweep that `mxv new` runs first, run the `gh` of the
+  first absolute directory of `PATH` that holds one, with `PATH` reduced to
+  its absolute directories, so a checkout's own `bin/gh` never runs.
+- The secret question of `mxv up` and `mxv restart` prints control
+  characters in a repository's folder name, its paths and its files as
+  escapes, such as `\u{1b}`, as the permission questions do.
+- For a GitHub host other than github.com, the sign-in line of
+  `mxv preflight` names the `mxv.toml` that chose the host, and its
+  summary says that a repository chose it.
 
 - When a process loses a need for a postgres service, `up` now also
   revokes CONNECT and TEMPORARY that its role holds directly on that
@@ -198,10 +224,13 @@ workspace may need to act on.
   which name a source table's source, its host, profile or variable, and
   the checkout whose own `mxv.toml` names it, or null. The reason gains
   `not_found`, for a source's program on no absolute directory of `PATH`.
-  The library's `Checked` gains the public fields `sign_in`, `source` and
-  `checkout`, and `Outcome` gains `NotFound`, so a caller that builds
-  `Checked` with a struct literal or matches `Outcome` exhaustively must
-  change; `Preflight::with_sources` takes the workspace's directory.
+  The library's `Checked` gains the public fields `sign_in`, `source`,
+  `checkout` and `file`, and `Outcome` gains `NotFound`, so a caller that
+  builds `Checked` with a struct literal or matches `Outcome` exhaustively
+  must change; `Preflight::with_sources` takes the workspace's directory
+  and each source with the manifest file that names it, which
+  `Workspace::secret_sources` returns. `GitHub` is built with
+  `GitHub::on_path` and the directories of the caller's `PATH`.
   `Approvals` gains `outdated`. `Approvals::covers`
   takes the secret's name before the secret, and `Approvals::approve`
   takes each secret with its name and can fail with `Error::Busy` while

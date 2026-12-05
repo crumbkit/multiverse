@@ -129,9 +129,12 @@ struct Place {
 
 impl Place {
     fn new() -> Self {
-        let place = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        Self::in_dir(tempfile::tempdir().unwrap())
+    }
+
+    /// Returns the place in `dir`, whose path can hold any character.
+    fn in_dir(dir: tempfile::TempDir) -> Self {
+        let place = Self { dir };
         place.create();
         place
     }
@@ -428,4 +431,36 @@ fn the_secret_question_names_each_source_by_what_it_reads_and_the_file_that_name
         )
     );
     assert!(!secret_asks(&context));
+}
+
+#[test]
+fn the_secret_question_shows_an_escape_sequence_in_a_checkout_path_as_its_unicode_escape() {
+    let place = Place::in_dir(
+        tempfile::Builder::new()
+            .prefix("shop\u{1b}[2J")
+            .tempdir()
+            .unwrap(),
+    );
+    let dir = place.dir.path().join("triage");
+    write(dir.join("mxv.toml"), SOURCES_MANIFEST);
+    write(dir.join("starmap.toml"), SOURCES_SPEC);
+    let context = place.context();
+
+    let mut prompt = Vec::new();
+    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
+        Vec::new()
+    });
+
+    assert!(asked.is_ok(), "{asked:?}");
+    let prompt = String::from_utf8(prompt).unwrap();
+    let secrets = prompt
+        .split_once("Grant them? [y/N] ")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("no secret question: {prompt:?}"));
+    assert!(
+        secrets.contains("asks mxv to read these secrets"),
+        "{secrets:?}"
+    );
+    assert!(!secrets.contains('\u{1b}'), "{secrets:?}");
+    assert!(secrets.contains("shop\\u{1b}[2J"), "{secrets:?}");
 }

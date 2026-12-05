@@ -106,6 +106,15 @@ pub const AWS_PROFILE: &str = "aws-profile";
 /// The store of [`HostSource::Env`] in a secret grant.
 pub const ENV: &str = "env";
 
+/// The variables whose token `gh` uses in place of a stored login, which
+/// [`HostSource::withheld_variables`] keeps from it.
+const GH_TOKEN_VARIABLES: [&str; 4] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+];
+
 /// The fields of [`AwsField`], with the JSON key and the variable name
 /// that take each.
 const AWS_FIELDS: [(AwsField, &str, &str); 3] = [
@@ -243,6 +252,21 @@ impl HostSource {
             Self::GithubLogin { .. } => Some(("gh", "the GitHub CLI")),
             Self::AwsProfile { .. } => Some(("aws", "the AWS CLI")),
             Self::Env { .. } => None,
+        }
+    }
+
+    /// Returns the variables that the program of the source never
+    /// receives. `gh auth token` and `gh auth status` print or check a
+    /// token from `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or
+    /// `GITHUB_ENTERPRISE_TOKEN` in place of a stored login, the enterprise
+    /// ones for any host other than github.com, so a `github-login` source
+    /// withholds them and reads only the login that `gh auth login` stored.
+    /// An `env` source is the way to pass a token from the environment.
+    #[must_use]
+    pub fn withheld_variables(&self) -> &'static [&'static str] {
+        match self {
+            Self::GithubLogin { .. } => &GH_TOKEN_VARIABLES,
+            Self::AwsProfile { .. } | Self::Env { .. } => &[],
         }
     }
 

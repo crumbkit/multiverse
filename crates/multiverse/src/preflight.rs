@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::clock;
-use crate::host_binary::{absolute_path, find_program};
+use crate::host_binary::find_program;
 use crate::manifest::{HostSource, Secret};
 use crate::phase_plan::{CallerEnvironment, lexical};
 use crate::process::{Printed, Ran, read_printed, run_command};
@@ -125,6 +125,22 @@ pub struct Checked {
     /// table, or `None` for the workspace manifest's table and for a table
     /// with a check.
     pub checkout: Option<String>,
+    /// The manifest file that names a source table, or `None` for a table
+    /// with a check.
+    pub file: Option<PathBuf>,
+}
+
+impl Checked {
+    /// Returns the host of a `github-login` source other than github.com,
+    /// which a repository's manifest chose, so that the person can judge
+    /// the host before signing in to it, or `None`.
+    #[must_use]
+    pub fn chosen_host(&self) -> Option<&str> {
+        match &self.source {
+            Some(HostSource::GithubLogin { host }) if host != "github.com" => Some(host),
+            _ => None,
+        }
+    }
 }
 
 /// The result of checking every secret of a workspace.
@@ -159,6 +175,7 @@ impl Preflight {
                     sign_in: failed.then(|| secret.sign_in.clone()),
                     source: None,
                     checkout: None,
+                    file: None,
                 }
             })
             .collect();
@@ -166,7 +183,8 @@ impl Preflight {
     }
 
     /// Returns the report with a row for each of `sources`, a table that
-    /// names a source, in name order with the rest. It runs mxv's own check
+    /// names a source with the manifest file that names it, in name order
+    /// with the rest. It runs mxv's own check
     /// of each source from `caller`'s `PATH`, for at most `timeout`, or for
     /// a variable checks that `caller` sets it. A program that is on no
     /// absolute directory of `PATH`, as an executable file, is not found
@@ -184,7 +202,8 @@ impl Preflight {
         // Several tables can read one profile, host or variable, whose
         // check runs once.
         let mut known: Vec<(&HostSource, Outcome)> = Vec::new();
-        for (name, source, dir) in sources {
+        for (name, source, file) in sources {
+            let dir = file.parent().unwrap_or(file);
             let seen = known
                 .iter()
                 .find(|(other, _)| {
@@ -206,6 +225,7 @@ impl Preflight {
                             .map(|folder| folder.to_string_lossy().into_owned())
                     })
                     .flatten(),
+                file: Some(file.clone()),
             });
         }
         self.checked.sort_by(|a, b| a.name.cmp(&b.name));
@@ -255,7 +275,13 @@ impl Preflight {
                             format!("`{sign_in}` after you install {tool}, `{program}`"),
                         )
                     }
-                    (Some(_), Some(sign_in)) => (&mut runs, format!("`{sign_in}`")),
+                    (Some(_), Some(sign_in)) => match checked.chosen_host() {
+                        Some(_) => (
+                            &mut runs,
+                            format!("`{sign_in}` for the host that a repository chose"),
+                        ),
+                        None => (&mut runs, format!("`{sign_in}`")),
+                    },
                     (_, Some(sign_in)) => (
                         &mut runs,
                         format!("`{sign_in}` for `[secrets.{}]`", checked.name),
@@ -319,12 +345,12 @@ fn check_source(source: &HostSource, caller: &CallerEnvironment, timeout: Durati
     let Some((program, arguments)) = check.words().split_first() else {
         return Outcome::Unrunnable;
     };
-    let dirs = caller.path_dirs();
-    let Some(found) = find_program(&dirs, program) else {
+    let Some(found) = find_program(&caller.path_dirs(), program) else {
         return Outcome::NotFound;
     };
     let deadline = clock::now() + timeout;
-    match read_printed(&found, arguments, &absolute_path(&dirs), deadline) {
+    let env = caller.for_source_program(source.withheld_variables());
+    match read_printed(&found, arguments, &env, deadline) {
         Printed::Output(_) => Outcome::Works,
         Printed::Failed => Outcome::Failed,
         Printed::Unstartable => Outcome::Unrunnable,

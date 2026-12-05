@@ -2018,7 +2018,12 @@ declare at all is for other units and gives this one no warning.
 mxv reads a source only for a unit a person granted it, as for a 1Password
 reference. The grant of an AWS profile names the field too, such as
 `deploy#SecretAccessKey`, and its line in the prompt reads "the secret
-access key of the AWS profile deploy", so a changed field asks again. mxv
+access key of the AWS profile deploy", so a changed field asks again. A
+`github-login` source reads only the login that `gh auth login` stored:
+`gh auth token` and `gh auth status` run without `GH_TOKEN`,
+`GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`, which
+`gh` would otherwise use in place of the login. To pass a token from the
+environment, use an `env` source. mxv
 runs `gh` or `aws` only from an absolute directory of the `PATH` it was
 started with, as an executable file, and skips a relative directory and an
 empty element of `PATH`, so a repository's own `bin/gh` never runs. It runs
@@ -2026,10 +2031,17 @@ them in `/` with `PATH` reduced to its absolute directories, so a helper
 that they start by name, such as an AWS profile's `credential_process`,
 is not found in a repository either, with standard input closed and
 standard error discarded, holds at most 64 KiB of their standard output in
-memory, and stops them when the unit's 20 seconds run out. It reads each
+memory, and stops them when the unit's 20 seconds run out. Because they run
+in `/`, a relative `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` or
+`GH_CONFIG_DIR` resolves against `/`, so set these to absolute paths, and a
+`PATH` entry that is not absolute, such as an unexpanded `~/bin`, is
+dropped. It reads each
 host's token and each profile's fields once per run. When a read times
 out, later units of the same run that read that host or profile fail at
-once, with a reason that says an earlier read timed out. A value
+once, with a reason that says an earlier read timed out. A read whose
+unit's 20 seconds ran out before it started, because an earlier read of
+the same unit used them up, does not run and fails that unit as timed
+out, and a later unit runs it. A value
 that cannot be read leaves out only its unit, with
 `mxv::secret::unavailable`, a reason in mxv's own words and a hint: sign in
 with `gh auth login --hostname <host>` or `aws sso login --profile
@@ -2104,7 +2116,12 @@ names it when two rows share a name. These checks give mxv no value, so
 they need no grant, and `mxv new`, `mxv restore` and each `mxv up` run
 them too: one `gh auth status` for each host and one `aws sts
 get-caller-identity`, which calls AWS STS, for each profile, one after
-another, each for at most 20 seconds.
+another, each for at most 20 seconds. They run before any grant, for every
+host and profile that a manifest names, so `aws sts get-caller-identity`
+can run a profile's `credential_process` and the prompts it shows, and
+the result shows whether you have that profile or login. For a host other
+than github.com, the sign-in line names the `mxv.toml` that chose the
+host, so you can judge the host before you sign in to it.
 
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's
@@ -2960,7 +2977,10 @@ A workspace counts as merged when all of these hold:
   the checkout's `HEAD`. A branch is also merged when `gh pr list --state
   merged --base <base>` shows a pull request of that branch, merged into the
   branch that the checkout started from, whose head is the checkout's `HEAD`,
-  which is how a squash merge appears. A branch that nobody pushed to origin
+  which is how a squash merge appears. mxv runs that `gh` in the checkout,
+  taken from the first absolute directory of `PATH` that holds one, with
+  `PATH` reduced to its absolute directories, so a checkout's own `bin/gh`
+  never runs. A branch that nobody pushed to origin
   and that only moved along its base, such as after `git pull`, is not
   merged.
 

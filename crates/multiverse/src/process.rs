@@ -6,7 +6,7 @@
 //! `initdb`, `postgres` and `psql` of a workspace's postgres services
 //! (PROC-1).
 
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
@@ -99,6 +99,27 @@ pub(crate) fn run_command(
     run_command_in(words, dir, None, deadline, keep_stdout)
 }
 
+/// Runs `words` as [`run_command`] does, with mxv's own environment and
+/// `PATH` replaced by `path`.
+pub(crate) fn run_on_path(
+    words: &[String],
+    dir: &Path,
+    path: &std::ffi::OsStr,
+    deadline: Duration,
+    keep_stdout: bool,
+) -> Ran {
+    let Some((program, arguments)) = words.split_first() else {
+        return Ran::Unstartable;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/process.rs starts the programs other than git (PROC-1)"
+    )]
+    let mut command = Command::new(program);
+    command.args(arguments).current_dir(dir).env("PATH", path);
+    run_built(command, deadline, keep_stdout)
+}
+
 /// Runs `words` as [`run_command`] does, with only the variables of `env`
 /// when it is `Some`, as phase gives a host process its environment, and
 /// with mxv's own environment otherwise.
@@ -123,6 +144,12 @@ pub(crate) fn run_command_in(
             .env_clear()
             .envs(env.iter().map(|(name, value)| (name, value)));
     }
+    run_built(command, deadline, keep_stdout)
+}
+
+/// Runs `command` as [`run_command`] describes, until `deadline`, keeping
+/// the first 64 KiB of its standard output when `keep_stdout` is set.
+fn run_built(command: Command, deadline: Duration, keep_stdout: bool) -> Ran {
     let stdout = if keep_stdout {
         Capture::from(Capture::whole(MOST_KEPT_BYTES).over(OverLimit::Sink))
     } else {
@@ -174,15 +201,16 @@ pub(crate) enum Printed {
 /// error is discarded, so it can neither prompt nor print a value where a
 /// person sees it. It runs in a process group of its own, which mxv kills
 /// whole at the deadline, so a helper that it started cannot outlive it.
-/// It inherits mxv's own environment, which the GitHub and AWS CLIs read
-/// their configuration from, with `PATH` replaced by `path`, which holds
-/// only absolute directories, and runs in
-/// [`crate::host_binary::HOST_PROGRAM_DIR`], so nothing it starts by name
-/// or by a relative path resolves into a repository.
+/// It receives only the variables of `env`, which
+/// [`crate::phase_plan::CallerEnvironment::for_source_program`] returns:
+/// the environment that mxv runs in, which the GitHub and AWS CLIs read
+/// their configuration from, with a `PATH` of only absolute directories.
+/// It runs in [`crate::host_binary::HOST_PROGRAM_DIR`], so nothing it
+/// starts by name or by a relative path resolves into a repository.
 pub(crate) fn read_printed(
     program: &Path,
     arguments: &[String],
-    path: &OsStr,
+    env: &[(String, OsString)],
     deadline: Instant,
 ) -> Printed {
     #[expect(
@@ -192,7 +220,8 @@ pub(crate) fn read_printed(
     let mut command = Command::new(program);
     command
         .args(arguments)
-        .env("PATH", path)
+        .env_clear()
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .current_dir(crate::host_binary::HOST_PROGRAM_DIR);
     let options = RunOptions::new()
         .stdin(Input::Null)

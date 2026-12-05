@@ -723,7 +723,7 @@ fn run_sources(text: &str, bin: &Path, vars: &[(&str, &str)]) -> Preflight {
         .secret_sources
         .into_values()
         .flatten()
-        .map(|(name, source)| (name, source, PathBuf::from(".")))
+        .map(|(name, source)| (name, source, PathBuf::from("/work/shop/mxv.toml")))
         .collect();
     let mut all = vec![(OsString::from("PATH"), bin.as_os_str().to_owned())];
     all.extend(
@@ -963,7 +963,7 @@ fn a_source_check_runs_at_the_root_with_only_the_absolute_path_entries() {
 }
 
 /// Returns the checkout of each row when the workspace `workspace` holds
-/// tables in the directories `dirs`.
+/// tables in the `mxv.toml` of the directories `dirs`.
 fn checkouts(workspace: &str, dirs: &[&str]) -> Vec<Option<String>> {
     let sources: Vec<(String, HostSource, PathBuf)> = dirs
         .iter()
@@ -973,7 +973,7 @@ fn checkouts(workspace: &str, dirs: &[&str]) -> Vec<Option<String>> {
                 HostSource::Env {
                     variable: "NPM_TOKEN".to_owned(),
                 },
-                PathBuf::from(dir),
+                Path::new(dir).join("mxv.toml"),
             )
         })
         .collect();
@@ -1002,4 +1002,87 @@ fn a_rows_checkout_comes_from_its_path_so_a_checkout_named_as_the_workspace_is_s
 #[test]
 fn a_row_of_the_workspace_directory_names_no_checkout_whatever_the_folder_is_called() {
     assert_eq!(checkouts("/work/other-name", &["/work/other-name"]), [None]);
+}
+
+/// A GitHub login for a host other than github.com.
+const ENTERPRISE: &str =
+    "[secrets.GH_TOKEN]\nsource = \"github-login\"\nhost = \"ghe.acme.example\"\n";
+
+#[test]
+fn a_github_login_check_never_passes_on_a_token_from_the_environment_mxv_runs_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(
+        &bin,
+        "gh",
+        "[ -n \"$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN\" ] && exit 0\nexit 1\n",
+    );
+
+    for variable in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ] {
+        let report = run_sources(ENTERPRISE, &bin, &[(variable, "env_token_0042")]);
+
+        assert_eq!(report.checked[0].outcome, Outcome::Failed, "{variable}");
+    }
+}
+
+#[test]
+fn a_github_login_check_passes_on_the_login_that_gh_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let config = dir.path().join("gh-config");
+    std::fs::create_dir_all(&config).unwrap();
+    crate::testing::write(config.join("hosts.yml"), "ghe.acme.example:\n");
+    fake(
+        &bin,
+        "gh",
+        "[ -f \"$GH_CONFIG_DIR/hosts.yml\" ] && exit 0\nexit 1\n",
+    );
+    let config_dir = config.display().to_string();
+
+    let report = run_sources(ENTERPRISE, &bin, &[("GH_CONFIG_DIR", config_dir.as_str())]);
+
+    assert_eq!(report.checked[0].outcome, Outcome::Works);
+}
+
+#[test]
+fn the_sign_in_for_a_host_other_than_github_com_says_a_repository_chose_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(&bin, "gh", "exit 1\n");
+
+    let report = run_sources(ENTERPRISE, &bin, &[]);
+
+    assert_eq!(report.checked[0].chosen_host(), Some("ghe.acme.example"));
+    assert_eq!(
+        report.checked[0].file.as_deref(),
+        Some(Path::new("/work/shop/mxv.toml"))
+    );
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "1 sign-in is needed before work starts. Run `gh auth login --hostname ghe.acme.example` for the host that a repository chose, then run `mxv preflight` to check again"
+        )
+    );
+}
+
+#[test]
+fn the_sign_in_for_github_com_names_no_chosen_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(&bin, "gh", "exit 1\n");
+
+    let report = run_sources("[secrets.GH_TOKEN]\nsource = \"github-login\"\n", &bin, &[]);
+
+    assert_eq!(report.checked[0].chosen_host(), None);
+    assert_eq!(
+        report.message().as_deref(),
+        Some(
+            "1 sign-in is needed before work starts. Run `gh auth login --hostname github.com`, then run `mxv preflight` to check again"
+        )
+    );
 }

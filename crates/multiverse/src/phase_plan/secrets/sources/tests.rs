@@ -872,3 +872,94 @@ fn a_source_table_for_a_unit_with_no_secret_at_all_still_warns() {
         ]
     );
 }
+
+/// The variables that the real `gh auth token` prints in place of a
+/// stored login.
+const GH_TOKEN_VARIABLES: [&str; 4] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+];
+
+/// A fake `gh` that prints the first of [`GH_TOKEN_VARIABLES`] that is
+/// set, as the real `gh` does, and otherwise its stored login's token.
+const GH_THAT_PREFERS_THE_ENVIRONMENT: &str = "for token in \"$GH_TOKEN\" \"$GITHUB_TOKEN\" \"$GH_ENTERPRISE_TOKEN\" \"$GITHUB_ENTERPRISE_TOKEN\"; do\n  if [ -n \"$token\" ]; then printf '%s\\n' \"$token\"; exit 0; fi\ndone\nprintf '%s\\n' 'gho_faketoken0042'\n";
+
+fn enterprise() -> HostSource {
+    HostSource::GithubLogin {
+        host: "ghe.acme.example".to_owned(),
+    }
+}
+
+#[test]
+fn a_github_login_read_never_returns_a_token_from_the_environment_mxv_runs_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fake(&bin, "gh", GH_THAT_PREFERS_THE_ENVIRONMENT);
+
+    for variable in GH_TOKEN_VARIABLES {
+        let caller = caller(&bin, &[(variable, "env_token_0042")]);
+
+        let token = HostReader::new(&caller)
+            .read(&enterprise(), soon())
+            .unwrap();
+
+        assert_eq!(token.expose(), FAKE_TOKEN, "{variable} reached gh");
+    }
+}
+
+#[test]
+fn a_github_login_read_returns_the_stored_login_and_gh_still_receives_its_other_variables() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let config = dir.path().join("gh-config");
+    std::fs::create_dir_all(&config).unwrap();
+    write(config.join("token"), format!("{FAKE_TOKEN}\n"));
+    fake(&bin, "gh", "/bin/cat \"$GH_CONFIG_DIR/token\"\n");
+    let config_dir = config.display().to_string();
+    let caller = caller(&bin, &[("GH_CONFIG_DIR", config_dir.as_str())]);
+
+    let token = HostReader::new(&caller)
+        .read(&enterprise(), soon())
+        .unwrap();
+
+    assert_eq!(token.expose(), FAKE_TOKEN);
+}
+
+#[test]
+fn a_read_that_starts_after_the_units_deadline_does_not_run_and_a_later_unit_runs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let log = dir.path().join("aws.log");
+    fake(&bin, "gh", "/bin/sleep 30\n");
+    fake(
+        &bin,
+        "aws",
+        &format!(
+            "echo ran >> '{}'\nprintf '%s\\n' '{FAKE_CREDENTIALS}'\n",
+            log.display()
+        ),
+    );
+    let caller = caller(&bin, &[]);
+    let reader = HostReader::new(&caller);
+    let deadline = Instant::now() + Duration::from_millis(500);
+
+    let token = reader.read(&github(), deadline).unwrap_err();
+    let key = reader
+        .read(&aws(AwsField::AccessKeyId), deadline)
+        .unwrap_err();
+
+    assert_eq!(token, SourceFailure::TimedOut);
+    assert_eq!(key, SourceFailure::TimedOut);
+    assert!(runs(&log).is_empty(), "aws ran after the deadline");
+
+    let later = reader.read(&aws(AwsField::AccessKeyId), soon()).unwrap();
+
+    assert_eq!(later.expose(), "AKIAFAKE0042");
+    assert_eq!(runs(&log), ["ran"]);
+    assert_eq!(
+        reader.read(&github(), soon()).unwrap_err(),
+        SourceFailure::TimedOutBefore
+    );
+}

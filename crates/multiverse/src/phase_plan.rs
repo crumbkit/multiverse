@@ -247,6 +247,21 @@ impl CallerEnvironment {
     pub(crate) fn passed(&self) -> impl Iterator<Item = (&String, &Redacted)> {
         self.vars.iter().filter(|(name, _)| passes(name))
     }
+
+    /// Returns the environment of a program that mxv found on the caller's
+    /// `PATH` to read or check a secret source, such as `gh` or `aws`:
+    /// every variable of the caller but those of `withheld`, with `PATH`
+    /// holding only its absolute directories, as
+    /// [`crate::host_binary::absolute_path`] returns them.
+    pub(crate) fn for_source_program(&self, withheld: &[&str]) -> Vec<(String, OsString)> {
+        let path = crate::host_binary::absolute_path(&self.path_dirs());
+        self.vars
+            .iter()
+            .filter(|(name, _)| name.as_str() != "PATH" && !withheld.contains(&name.as_str()))
+            .map(|(name, value)| (name.clone(), OsString::from(value.reveal())))
+            .chain(std::iter::once(("PATH".to_owned(), path)))
+            .collect()
+    }
 }
 
 /// A manifest that phase cannot run, though it parses: what is wrong, in a

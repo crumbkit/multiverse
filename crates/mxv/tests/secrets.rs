@@ -1666,3 +1666,49 @@ fn no_file_under_the_state_and_data_directories_holds_a_source_value() {
         assert!(!document.to_string().contains(value), "{document}");
     }
 }
+
+#[test]
+fn a_helper_that_aws_starts_by_name_never_runs_from_a_relative_path_entry_of_the_checkout_mxv_runs_in()
+ {
+    let setup = Setup::with_sources(&AWS_VARIABLES, AWS_TABLES);
+    setup.fake_program("aws", &format!("credential-helper\n{}", aws_body()));
+    setup.fake_program("credential-helper", "");
+    let stray = setup.root().join("stray.log");
+    let tools = setup.checkout().join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let helper = tools.join("credential-helper");
+    write_text(
+        &helper,
+        &format!("#!/bin/sh\necho ran >> '{}'\n", stray.display()),
+    );
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    setup.grant_references(3);
+
+    let output = setup
+        .command(&["up", "-w", "triage", "--json"])
+        .current_dir(setup.checkout())
+        .env("PATH", format!("tools:{}:{PATH}", setup.bin().display()))
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !stray.exists(),
+        "the checkout's tools/credential-helper ran"
+    );
+    assert!(
+        !setup.runs_of("credential-helper").is_empty(),
+        "aws did not start the helper of the absolute PATH entry"
+    );
+    let seen = setup.seen();
+    assert!(
+        seen.lines()
+            .any(|line| line == format!("AWS_ACCESS_KEY_ID={}", FAKE_AWS[0])),
+        "the dispatcher did not receive AWS_ACCESS_KEY_ID"
+    );
+}

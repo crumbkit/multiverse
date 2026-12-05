@@ -17,6 +17,7 @@ use serde::Serialize;
 use crate::cli::PreflightArgs;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, WORKSPACE_BUSY, shown};
+use crate::grants::printable;
 use crate::processes;
 use crate::run_failures::RunFailure;
 
@@ -92,6 +93,11 @@ pub(crate) struct SecretRow {
     /// its variable is not set, or null.
     #[serde(skip)]
     fix: Option<String>,
+    /// The manifest file, as a person reads it, that chose a GitHub host
+    /// other than github.com, so the person can judge the host before
+    /// signing in to it, or null.
+    #[serde(skip)]
+    chosen_by: Option<String>,
 }
 
 /// What `mxv preflight` found.
@@ -153,6 +159,10 @@ impl From<(&str, &Preflight)> for PreflightResult {
                         .as_ref()
                         .and_then(|source| fix(source, checked.outcome)),
                     checkout: checked.checkout.clone(),
+                    chosen_by: checked
+                        .chosen_host()
+                        .and(checked.file.as_deref())
+                        .map(|file| printable(&shown(file))),
                 })
                 .collect(),
             message,
@@ -183,7 +193,7 @@ impl fmt::Display for PreflightResult {
                 )?,
                 Some(reason) => writeln!(
                     formatter,
-                    "{name}: sign in with {} (the check {}{})",
+                    "{name}: sign in with {} (the check {}{}){}",
                     secret.sign_in.as_ref().map_or_else(
                         || format!("the sign_in of `[secrets.{}]`", secret.name),
                         |sign_in| format!("`{sign_in}`"),
@@ -196,7 +206,13 @@ impl fmt::Display for PreflightResult {
                         Reason::Unrunnable | Reason::NotFound => "could not start",
                         Reason::TimedOut => "did not finish in time",
                         Reason::Failed | Reason::NotApproved => "failed",
-                    }
+                    },
+                    secret
+                        .chosen_by
+                        .as_ref()
+                        .map_or_else(String::new, |file| format!(
+                            "; {file} chose this host, so sign in only if you know it"
+                        )),
                 )?,
             }
         }

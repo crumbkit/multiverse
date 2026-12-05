@@ -22,8 +22,8 @@ use std::time::Duration;
 use crate::admission::Deadband;
 use crate::cli::{LogsArgs, PortsResetArgs, ProcessesArgs, StatusArgs};
 use crate::environment::Environment;
-use crate::failures::MxvFailure;
-use crate::grants::question;
+use crate::failures::{MxvFailure, shown};
+use crate::grants::{printable, question};
 use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::RunFailure;
@@ -583,16 +583,18 @@ fn ask_person(
 /// Returns the question that asks a person to let mxv read the secrets
 /// that `ask` names: the repository, then for each secret the unit, the
 /// variable, the store and reference or the source, and the file that
-/// names it, and `Grant them? [y/N] `. It names no value.
+/// names it, and `Grant them? [y/N] `. It names no value. The repository,
+/// its paths and each file pass through [`printable`], as the permission
+/// question's do, so a folder name cannot rewrite the question.
 fn secret_question(ask: &SecretAsk) -> String {
     let paths: Vec<String> = ask
         .paths()
         .iter()
-        .map(|path| path.display().to_string())
+        .map(|path| printable(&shown(path)))
         .collect();
     let mut text = format!(
         "Repository {} ({}) asks mxv to read these secrets:\n",
-        ask.repository(),
+        printable(ask.repository()),
         paths.join(", ")
     );
     for AskedSecret {
@@ -606,7 +608,7 @@ fn secret_question(ask: &SecretAsk) -> String {
         text.push_str(&format!(
             "  {unit} reads {variable} from {}, as {} says\n",
             source.granted_words(),
-            file.display()
+            printable(&shown(file))
         ));
     }
     text.push_str("Grant them? [y/N] ");
