@@ -8,16 +8,16 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::{
-    Allow, BindTarget, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretFailure,
-    SecretProblem, UnrunnableKind, Waited,
+    Allow, BindTarget, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem,
+    UnrunnableKind, Waited,
 };
 
 use crate::failures::{remove_volumes_line, shown};
 use binds::{refused_bind, unit_port};
-use secrets::{fmt_secret, secret_fields, secret_recovery};
+use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
 
 mod binds;
-mod secrets;
+pub(crate) mod secrets;
 #[cfg(test)]
 mod tests;
 
@@ -370,8 +370,8 @@ pub(crate) enum RunFailure {
     Secret {
         /// The workspace's name.
         workspace: String,
-        /// The unit, the variable and why, which holds no value.
-        failure: Box<SecretFailure>,
+        /// The unit, the variable, why, and an approved `sign_in`.
+        failure: Box<Withheld>,
     },
     /// The workspace has docker volumes, which may hold data, so `remove`
     /// keeps the workspace unless `--delete-volumes` allows deleting them.
@@ -481,7 +481,7 @@ impl Failure for RunFailure {
             Self::UnknownPort { .. } => PORT_NOT_FOUND,
             Self::PermissionsNotGranted { .. } => PERMISSIONS_NOT_GRANTED,
             Self::StillNeeded { .. } => PROCESS_STILL_NEEDED,
-            Self::Secret { failure, .. } => match failure.problem {
+            Self::Secret { failure, .. } => match failure.failure.problem {
                 SecretProblem::NotGranted => SECRET_NOT_GRANTED,
                 SecretProblem::SetInManifest => SECRET_SET_IN_MANIFEST,
                 // The library marks the problem non-exhaustive, so a
@@ -1346,7 +1346,7 @@ impl fmt::Display for RunFailure {
             Self::StillNeeded {
                 unit, by, unknown, ..
             } => fmt_still_needed(formatter, unit, by, unknown),
-            Self::Secret { failure, .. } => fmt_secret(formatter, failure),
+            Self::Secret { failure, .. } => fmt_secret(formatter, &failure.failure),
         }
     }
 }

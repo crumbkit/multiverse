@@ -88,6 +88,52 @@ workspace may need to act on.
 
 ### Changed
 
+- Breaking: mxv prints a `[secrets.*]` table's `sign_in` again, but only
+  after a person approves it together with the table's check. The
+  approval prompt of `mxv preflight` shows each check and its `sign_in`,
+  and says that mxv prints the `sign_in` for a person or an agent to run.
+  `mxv preflight`, the warning of `mxv new`, `mxv restore` and `mxv up`,
+  and the recovery of `mxv::secret::unavailable` quote the `sign_in` of a
+  check whose approval covers the current check and `sign_in`, and keep
+  today's words for any other check. The `mxv::secret::unavailable`
+  failure gains a `sign_in` field in that case.
+- Breaking: a `sign_in` may hold only printable ASCII (U+0020 to U+007E)
+  other than the backtick. The manifest check refuses any other
+  character and names it by its code point: control characters, the
+  backtick, and every character outside ASCII, including letters such as
+  `é` or Cyrillic, right-to-left letters, look-alikes of ASCII
+  punctuation, blank-looking characters, and Unicode format characters
+  such as U+202E or U+200B. mxv prints an approved `sign_in` raw in
+  backticks, so the rule keeps that text free of characters that can
+  rewrite, hide or reorder it or imitate another character. The rule
+  reads no Unicode table, so every Rust toolchain that builds mxv admits
+  the same characters. A `sign_in` may also hold at most 200 characters
+  and no two spaces in a row, so no run of spaces opens a blank gap that
+  moves text out of sight and the text stays short enough to read whole.
+  A 200-character `sign_in` can still wrap on a narrow terminal, and an
+  apostrophe or a double quote can still look like the end of the quoted
+  command. A manifest whose `sign_in` breaks the rule
+  no longer loads for any mxv command until the line is fixed.
+- Breaking: an approval in `$XDG_STATE_HOME/mxv/preflight-approved` now
+  holds the secret's name and the check's `sign_in` beside its words, so a
+  change to the check or the `sign_in`, or a renamed table, asks again. A
+  yes replaces every earlier approval of the same secret for the same
+  repositories, whatever its check and `sign_in`, so it withdraws a
+  different `sign_in` that another branch had approved for that secret,
+  and a manifest changed back to an earlier one asks again. It keeps the
+  approval of every other secret, and holds a lock file,
+  `preflight-approved.lock`, while it rewrites the file. An approval written by an earlier mxv
+  approves nothing, and the prompt says why it asks again. Upgrade note:
+  run `mxv preflight` once at a terminal in a workspace of each set of
+  repositories and answer the prompt; until then `mxv new`, `restore` and
+  `up` report those checks as not approved and do not run them.
+- Breaking: the preflight document is now `mxv/preflight/v3`. Each
+  `secrets` row gains `sign_in`, the approved `sign_in` of a check that
+  ran and did not work, or null. The library's `Checked` gains the public
+  field `sign_in`, and `Approvals` gains `outdated`. `Approvals::covers`
+  takes the secret's name before the secret, and `Approvals::approve`
+  takes each secret with its name and can fail with `Error::Busy` while
+  another yes holds the lock.
 - `mxv new --repo`, a need's `repo` and a `[deployed.<folder>]` table's
   `repo` refuse a URL that can carry a credential: a user name or a
   password in an `http`, `https` or `git` URL, a password in an SSH URL or

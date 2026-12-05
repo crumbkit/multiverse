@@ -33,7 +33,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use multiverse::{Runs, Store};
+use multiverse::{Approvals, Runs, Store};
 use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
@@ -267,6 +267,43 @@ impl Setup {
         );
     }
 
+    /// Approves the check and `sign_in` of every `[secrets.*]` table of the
+    /// workspace, as a person at a terminal would by answering yes to `mxv
+    /// preflight`.
+    fn approve_checks(&self) {
+        let state = self.root().join("state/mxv");
+        let store = Store::new(state.join("workspaces"));
+        let name = multiverse::WorkspaceName::try_from("triage".to_owned()).unwrap();
+        let workspace = store.read(&name).unwrap().unwrap();
+        let secrets = workspace.secrets().unwrap();
+        let secrets: Vec<(&str, &multiverse::Secret)> = secrets
+            .iter()
+            .map(|(name, secret, _)| (name.as_str(), secret))
+            .collect();
+        Approvals::in_state(&state, &workspace.approval_scope())
+            .approve(&secrets)
+            .unwrap();
+    }
+
+    /// Writes `line` as the only line of the approvals file, with the
+    /// workspace's scope, the name of the first `[secrets.*]` table and its
+    /// check as the fields that `line` gives them, as an earlier approval
+    /// would have.
+    fn plant_approval(&self, line: impl FnOnce(&str, &str, &[String]) -> Value) {
+        let state = self.root().join("state/mxv");
+        let store = Store::new(state.join("workspaces"));
+        let name = multiverse::WorkspaceName::try_from("triage".to_owned()).unwrap();
+        let workspace = store.read(&name).unwrap().unwrap();
+        let secrets = workspace.secrets().unwrap();
+        let (name, secret, _) = &secrets[0];
+        let text = format!(
+            "{}\n",
+            line(&workspace.approval_scope(), name, secret.check.words())
+        );
+        fs::create_dir_all(&state).unwrap();
+        write_text(&state.join("preflight-approved"), &text);
+    }
+
     /// Returns each file under the state and data directories whose text
     /// holds [`FAKE_VALUE`].
     fn files_holding_the_value(&self) -> Vec<PathBuf> {
@@ -412,7 +449,7 @@ fn an_ungranted_secret_fails_only_its_unit_and_its_dependents_say_why_without_ru
 }
 
 #[test]
-fn a_store_that_cannot_read_a_granted_secret_fails_its_unit_with_the_sign_in_of_its_table() {
+fn a_store_that_cannot_read_a_granted_secret_names_the_table_of_a_sign_in_that_no_one_approved() {
     let setup = Setup::new(false);
     setup.grant_secrets();
 
@@ -440,6 +477,88 @@ fn a_store_that_cannot_read_a_granted_secret_fails_its_unit_with_the_sign_in_of_
     assert!(!recovery.contains("sign_in"), "{document}");
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
     assert!(setup.op_log().exists(), "mxv did not run op");
+}
+
+#[test]
+fn a_store_that_cannot_read_a_granted_secret_quotes_the_approved_sign_in_of_its_table() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.approve_checks();
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert_eq!(
+        failure["fields"]["sign_in_table"], "client_secret",
+        "{document}"
+    );
+    assert_eq!(
+        failure["fields"]["sign_in"], "op signin --account acme.1password.com",
+        "{document}"
+    );
+    let recovery = failure["recovery"].to_string();
+    assert!(
+        recovery.contains("sign in with `op signin --account acme.1password.com`, the sign_in of `[secrets.client_secret]` that you approved"),
+        "{document}"
+    );
+    assert_eq!(row(&document, "notes")["state"], "running", "{document}");
+}
+
+/// Asserts that `up` fails the dispatcher for want of its secret, names
+/// the table and quotes no `sign_in`, neither the manifest's nor `stale`.
+fn assert_up_withholds_the_sign_in(setup: &Setup, stale: &str) {
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    assert_eq!(
+        failure["fields"]["sign_in_table"], "client_secret",
+        "{document}"
+    );
+    assert!(failure["fields"].get("sign_in").is_none(), "{document}");
+    let text = document.to_string();
+    assert!(!text.contains("op signin"), "{document}");
+    assert!(!text.contains(stale), "{document}");
+}
+
+#[test]
+fn up_withholds_the_sign_in_when_the_approval_holds_an_older_sign_in_of_the_same_check() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.plant_approval(|scope, name, check| {
+        serde_json::json!({"format": 2, "scope": scope, "secret": name, "check": check, "sign_in": "acme login STALE5"})
+    });
+    assert_up_withholds_the_sign_in(&setup, "STALE5");
+}
+
+#[test]
+fn up_withholds_the_sign_in_when_the_approval_is_an_old_line_with_no_format() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    // The old line holds a sign_in, so the assertion that `up` never quotes
+    // it can fail.
+    setup.plant_approval(|scope, _, check| {
+        serde_json::json!({"scope": scope, "check": check, "sign_in": "acme login STALE6"})
+    });
+    assert_up_withholds_the_sign_in(&setup, "STALE6");
+}
+
+#[test]
+fn up_quotes_the_sign_in_when_the_planted_approval_holds_the_current_sign_in() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.plant_approval(|scope, name, check| {
+        serde_json::json!({"format": 2, "scope": scope, "secret": name, "check": check, "sign_in": "op signin --account acme.1password.com"})
+    });
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        failure(&document)["fields"]["sign_in"],
+        "op signin --account acme.1password.com",
+        "{document}"
+    );
 }
 
 #[test]

@@ -2567,15 +2567,15 @@ fn check_secret(
             format!("the secret {secret_q} has an empty sign_in, which needs the command line to sign in", secret_q = quoted(secret)),
         ));
     }
-    // mxv never prints a sign_in: its messages name the `[secrets.*]` table,
-    // and the person runs the line from the manifest. The check keeps the
-    // line safe for a person who reads the manifest in a terminal, where a
-    // control character such as an escape could rewrite what they read.
-    if raw.sign_in.get_ref().chars().any(char::is_control) {
+    // mxv prints a sign_in only when `Approvals::covers` matches the secret
+    // and its current check and sign_in, so only text a person approved.
+    // `sign_in_problem` keeps out what hides or reorders that line, and the
+    // line in the manifest, or opens a gap that moves text out of sight.
+    if let Some(problem) = crate::preflight::sign_in_problem(raw.sign_in.get_ref()) {
         return Err(errors.invalid(
             &raw.sign_in.span(),
             format!(
-                "the sign_in of the secret {secret_q} holds a control character",
+                "the sign_in of the secret {secret_q} holds {problem}",
                 secret_q = quoted(secret)
             ),
         ));

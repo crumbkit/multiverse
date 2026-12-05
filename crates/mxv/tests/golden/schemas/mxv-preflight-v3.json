@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "mxv/preflight/v2",
-  "description": "Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, and why when it did not.",
+  "title": "mxv/preflight/v3",
+  "description": "Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, why when it did not, and the approved `sign_in` of a check that did not work.",
   "type": "object",
   "properties": {
     "schema": {
       "description": "The id of this document.",
-      "const": "mxv/preflight/v2"
+      "const": "mxv/preflight/v3"
     },
     "dry_run": {
       "description": "Present, and true, when the run was a dry run that changed nothing.",
@@ -651,7 +651,7 @@
           }
         },
         "message": {
-          "description": "One message that names every sign-in the person must do, each by\nits `[secrets.*]` table, and asks the person to sign in the way they\nnormally do or to ask the repository's owner, or null when none is\nneeded. It never sends the person to a table's `sign_in`, which a\nrepository can write as a command that prints a secret.",
+          "description": "One message that quotes the approved `sign_in` of every check that\ndid not work, with its `[secrets.*]` table, and names every check\nthat no one approved, or null when none is needed. It never quotes\nthe `sign_in` of a check that no one approved.",
           "type": [
             "string",
             "null"
@@ -702,12 +702,20 @@
               "type": "null"
             }
           ]
+        },
+        "sign_in": {
+          "description": "The `sign_in` of the secret's table, which a person approved with\nits check, when the check ran and did not work, or null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "name",
         "works",
-        "reason"
+        "reason",
+        "sign_in"
       ]
     },
     "Reason": {

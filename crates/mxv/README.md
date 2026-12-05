@@ -1133,13 +1133,13 @@ affects only its unit:
   file and, as `sign_in_table`, the name of the manifest's `[secrets.*]`
   table whose name is the variable's, in any case. mxv matches the table
   by its name only, so a table of another variable never gives this one
-  its sign-in. The recovery of `not_granted` is `mxv up` at a terminal,
-  and the recovery of `unavailable` asks the reader to sign in to the
-  secret store of that table the way they normally do, or to ask the
-  repository's owner how, and then to run `mxv up`. The recovery never
-  quotes the table's `sign_in` or sends the reader to it, because a
-  repository can write a `sign_in` that prints a secret, and no person
-  approves a `sign_in`. When the
+  its sign-in. The recovery of `not_granted` is `mxv up` at a terminal.
+  The recovery of `unavailable` quotes the table's `sign_in` when a person
+  approved it with the table's current check, adds it to the fields as
+  `sign_in`, and then runs `mxv up`. Otherwise it asks the reader to sign
+  in to the secret store of that table the way they normally do, or to ask
+  the repository's owner how, and quotes no `sign_in`, because a
+  repository can write a `sign_in` that prints a secret. When the
   1Password CLI fails, the message says so in mxv's own words and does not
   quote what `op` printed, which can name another variable's reference.
   An `op` that is not on PATH, an `op` that cannot start, and output that
@@ -1917,10 +1917,23 @@ check = ["op", "item", "list", "--vault", "Private"]
 sign_in = "op signin --account my.1password.com"
 ```
 
-`sign_in` is for the people who read the manifest. mxv never prints it
-and never asks anyone to run it, because no person approves it and a
-repository can write one that prints a secret. Read a `sign_in` before you
-run it. A table named after a secret variable of a starmap file, in any
+mxv prints a `sign_in` for a person or an agent to run only after a person
+approved it together with the table's check, because a repository can
+write one that prints a secret. Read a `sign_in` before you approve it.
+A `sign_in` may hold only printable ASCII (U+0020 to U+007E) other than
+the backtick, at most 200 characters, and no two spaces in a row. The
+manifest check refuses any other `sign_in` and says why, naming a refused
+character by its code point. mxv prints an approved `sign_in` raw in
+backticks. The rule keeps out control characters, which can rewrite what
+a terminal shows, characters outside ASCII, which can be invisible,
+reorder their neighbours or imitate another character, and a backtick,
+which ends the quotation. Every character it admits other than a single
+space is visible, so no run of spaces can open a blank gap that moves the
+rest of the text out of sight, and the 200-character cap keeps a `sign_in`
+short enough to read whole. A 200-character `sign_in` still wraps onto a
+second line of a narrow terminal, and an apostrophe or a double quote can
+still look like the end of a quoted command, so read the whole of it. A
+table named after a secret variable of a starmap file, in any
 case, such as `client_secret` for `CLIENT_SECRET`, is the one that the
 recovery of `mxv::secret::unavailable` names when mxv cannot read that
 variable. mxv matches a table to a variable by its name only.
@@ -1943,21 +1956,37 @@ start, or runs for more than 20 seconds does not work, and mxv stops it at
 
 `mxv preflight` runs each check of the workspace's manifest files and prints
 every secret with its result. It lists each sign-in that is needed in one
-message, each by its `[secrets.<name>]` table, and asks the person to sign
-in to each one's secret store the way they normally do, or to ask the
-repository's owner how. It never quotes a `sign_in` or sends the person to
-one. Its document is `mxv/preflight/v2`, whose `secrets` rows hold each
-table's name, whether its check worked and why not. It exits with 0 whether or not
+message, which quotes each failed check's `sign_in` with its
+`[secrets.<name>]` table. Only a check that ran can fail, so each quoted
+`sign_in` is one that a person approved. Its document is
+`mxv/preflight/v3`, whose `secrets` rows hold each table's name, whether
+its check worked, why not, and the approved `sign_in` of a check that ran
+and did not work, or null. It exits with 0 whether or not
 a sign-in is needed, and its `state` is `ready` or `sign_in_needed`. `mxv new`,
 `mxv restore` and `mxv up` run the same checks and print the same message as
 one warning, so a person signs in before the work stalls. `mxv new --dry-run` runs no check.
 
 A check is a command that the repository declares, so mxv runs it only after
-a person approved that exact command line. At a terminal, `mxv preflight`
-lists each command that no approval covers and asks `[y/N]`. A yes adds the
-command lines to `$XDG_STATE_HOME/mxv/preflight-approved`, and the approval
-covers every workspace of the same repositories that declares the same
-command. Without a terminal,
+a person approved that exact command line together with the table's
+`sign_in`. At a terminal, `mxv preflight` lists each secret whose check and
+`sign_in` no approval covers and asks `[y/N]`. A yes adds a line of the
+scope, the secret's name, the check's words and the `sign_in` to
+`$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
+approval covers every workspace of the same repositories that declares the
+same secret with the same check and `sign_in`. A change to the check or
+the `sign_in` in the manifest, or a renamed table, leaves the check
+unapproved until a person approves it again. A yes writes a line only for
+each secret the prompt listed, and removes every earlier line of the same
+scope and secret, whatever its check and `sign_in`. So a yes withdraws a
+different check or `sign_in` that another branch of the same repositories
+had approved for the same secret, and that branch's workspace asks again.
+A manifest changed back to an earlier check or `sign_in` asks again too.
+The approval of every other secret stays as it is, even one with the same
+check. A yes holds the lock file `preflight-approved.lock` beside the file
+while it reads and rewrites it, so two yeses at once both land. A line
+that mxv wrote before an approval covered the `sign_in` approves nothing,
+and the prompt says why it asks again; a yes replaces it. mxv keeps a line it cannot read
+and approves nothing with it. Without a terminal,
 or with `--no-input`, nothing is approved. `new`, `restore` and `up` never ask and never run an
 unapproved check. Their warning names it, and its `preflight` result gives
 the reason `not_approved`. A workspace with several checkouts reads the

@@ -13,21 +13,24 @@
 //! the manifest declares.
 //!
 //! A check is a command that a repository's manifest declares, so mxv runs
-//! it only after a person approved that exact command line at a terminal.
-//! [`Approvals`] keeps the approved command lines in mxv's state directory,
-//! and a check that no approval covers reports [`Outcome::NotApproved`]
-//! without running.
+//! it only after a person approved that exact command line, together with
+//! the secret's `sign_in`, at a terminal. [`Approvals`] keeps the approved
+//! checks in mxv's state directory, and a check that no approval covers
+//! reports [`Outcome::NotApproved`] without running. mxv quotes a
+//! `sign_in` only from a check that ran, so only one that a person
+//! approved.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::error::Error;
 use crate::manifest::Secret;
 use crate::process::{Ran, run_command};
-use crate::store::{self, write_file_with};
 
+mod approvals;
 #[cfg(test)]
 mod tests;
+
+pub use approvals::Approvals;
 
 /// How long a check may run before mxv stops it: 20 seconds. A check that
 /// is still running then counts as missing, because it is most likely
@@ -49,106 +52,49 @@ pub enum Outcome {
     NotApproved,
 }
 
-/// The check command lines that a person approved, kept one per line as a
-/// JSON object of a scope and the command's words in a file of mxv's state
-/// directory. The scope names the repositories that the workspace holds, so
-/// an approval covers every workspace of those repositories that declares
-/// the same command line, and no other repository, whose files the command
-/// may read.
-#[derive(Clone, Debug)]
-pub struct Approvals {
-    /// The file, or `None` when mxv has no state directory, in which case
-    /// nothing is approved.
-    path: Option<PathBuf>,
-    scope: String,
-}
-
-impl Approvals {
-    /// Returns the approvals that `state`, mxv's state directory, holds for
-    /// `scope`, which names the repositories of a workspace.
-    #[must_use]
-    pub fn in_state(state: &Path, scope: &str) -> Self {
-        Self {
-            path: Some(state.join("preflight-approved")),
-            scope: scope.to_owned(),
-        }
-    }
-
-    /// Returns approvals that cover nothing, for when mxv has no state
-    /// directory.
-    #[must_use]
-    pub fn none() -> Self {
-        Self {
-            path: None,
-            scope: String::new(),
-        }
-    }
-
-    /// Reads the approved lines. A missing file holds none.
-    fn lines(&self) -> Result<Vec<String>, Error> {
-        let Some(path) = &self.path else {
-            return Ok(Vec::new());
+/// Returns what makes `sign_in` unsafe to print, or `None` when nothing
+/// does. mxv prints an approved `sign_in` raw inside backticks, for a
+/// person or an agent to run, so a `sign_in` may hold only printable ASCII
+/// (U+0020 to U+007E) other than the backtick, at most 200
+/// characters, and no two spaces in a row. A control character can rewrite
+/// what a terminal shows, a backtick ends the quotation, a character
+/// outside ASCII, even a letter such as `é`, can be invisible, reorder its
+/// neighbours or imitate another, such as a Cyrillic `а`, and a run of
+/// spaces is a blank gap that can move the rest of the text out of sight.
+/// Every admitted character other than the single space is visible, and
+/// the cap keeps the text short enough to read whole; a 200-character
+/// `sign_in` still wraps on a narrow terminal, and an apostrophe or a
+/// double quote can still imitate where a quoted command ends. Whether a
+/// character is refused reads no Unicode table, so every toolchain admits
+/// the same ones; only the wording of the kind the problem names does.
+pub(crate) fn sign_in_problem(sign_in: &str) -> Option<String> {
+    const MAX: usize = 200;
+    let Some(found) = sign_in
+        .chars()
+        .find(|found| *found == '`' || !matches!(found, ' '..='~'))
+    else {
+        // Every character is ASCII, so the length in bytes counts them.
+        let length = sign_in.len();
+        return if length > MAX {
+            Some(format!(
+                "{length} characters, more than the {MAX} a sign_in may hold, so that a person can read it whole"
+            ))
+        } else {
+            sign_in
+                .contains("  ")
+                .then(|| "two spaces in a row, which can open a blank gap that moves the rest of the text out of sight".to_owned())
         };
-        match store::read_to_string(path) {
-            Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(source) => Err(Error::StateUnreadable {
-                path: path.clone(),
-                source,
-            }),
-        }
-    }
-
-    fn line(&self, secret: &Secret) -> String {
-        serde_json::json!({"scope": self.scope, "check": secret.check.words()}).to_string()
-    }
-
-    /// Reports whether a person approved the check command line of `secret`
-    /// for this scope. A file that cannot be read approves nothing.
-    #[must_use]
-    pub fn covers(&self, secret: &Secret) -> bool {
-        let line = self.line(secret);
-        self.lines().is_ok_and(|lines| lines.contains(&line))
-    }
-
-    /// Adds the check command lines of `secrets`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::StateUnreadable`] when the file exists and cannot
-    /// be read, which keeps the earlier approvals, and [`Error::Unwritable`]
-    /// when it cannot be written or mxv has no state directory.
-    pub fn approve(&self, secrets: &[&Secret]) -> Result<(), Error> {
-        use std::io::Write as _;
-        let Some(path) = &self.path else {
-            return Err(Error::Unwritable {
-                path: PathBuf::from("preflight-approved"),
-                source: std::io::Error::other("mxv has no state directory"),
-            });
-        };
-        let mut lines = self.lines()?;
-        for secret in secrets {
-            let line = self.line(secret);
-            if !lines.contains(&line) {
-                lines.push(line);
-            }
-        }
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|source| Error::Unwritable {
-                path: dir.to_path_buf(),
-                source,
-            })?;
-        }
-        write_file_with(path, 0o600, |file| {
-            for line in &lines {
-                writeln!(file, "{line}").map_err(|source| Error::Unwritable {
-                    path: path.clone(),
-                    source,
-                })?;
-            }
-            Ok(())
-        })
-    }
+    };
+    let what = if found.is_control() {
+        "a control character, which can rewrite what a terminal shows"
+    } else if found == '`' {
+        "a backtick, which ends the quotation that mxv prints a sign_in in"
+    } else if found.is_whitespace() {
+        "a space or line break other than U+0020, which looks like a plain space or breaks the line that mxv prints"
+    } else {
+        "a character outside printable ASCII, which can hide, reorder or imitate the text that mxv prints"
+    };
+    Some(format!("U+{:04X}, {what}", u32::from(found)))
 }
 
 /// One secret with what its check showed.
@@ -158,6 +104,9 @@ pub struct Checked {
     pub name: String,
     /// What the check showed.
     pub outcome: Outcome,
+    /// The secret's `sign_in`, set only when the check ran, so a person
+    /// approved it with the check, and did not work.
+    pub sign_in: Option<String>,
 }
 
 /// The result of checking every secret of a workspace.
@@ -179,13 +128,18 @@ impl Preflight {
     ) -> Self {
         let checked = secrets
             .iter()
-            .map(|(name, secret, dir)| Checked {
-                name: name.clone(),
-                outcome: if approvals.covers(secret) {
+            .map(|(name, secret, dir)| {
+                let outcome = if approvals.covers(name, secret) {
                     check(secret, dir, timeout)
                 } else {
                     Outcome::NotApproved
-                },
+                };
+                let failed = !matches!(outcome, Outcome::Works | Outcome::NotApproved);
+                Checked {
+                    name: name.clone(),
+                    outcome,
+                    sign_in: failed.then(|| secret.sign_in.clone()),
+                }
             })
             .collect();
         Self { checked }
@@ -209,35 +163,37 @@ impl Preflight {
             .collect()
     }
 
-    /// Returns one message that names every sign-in the person must do,
-    /// each by its `[secrets.*]` table, and every check that needs
-    /// approval, or `None` when every check worked. It asks the person to
-    /// sign in the way they normally do, or to ask the repository's owner,
-    /// and never sends them to a table's `sign_in`, because a repository
-    /// can write one that prints a secret and no person approved it.
+    /// Returns one message that quotes the `sign_in` of every check that
+    /// failed, each with its `[secrets.*]` table, and names every check
+    /// that needs approval, or `None` when every check worked. Only a
+    /// check that ran failed, so each quoted `sign_in` is one that a person
+    /// approved with its check.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         let missing = self.missing();
         let unapproved = self.unapproved();
         let mut parts: Vec<String> = Vec::new();
         if !missing.is_empty() {
-            let (plural, whose) = if missing.len() == 1 {
-                ("sign-in is", "its")
+            let plural = if missing.len() == 1 {
+                "sign-in is"
             } else {
-                ("sign-ins are", "each one's")
+                "sign-ins are"
             };
-            let tables: Vec<String> = missing
+            let runs: Vec<String> = missing
                 .iter()
-                .map(|checked| format!("`[secrets.{}]`", checked.name))
+                .map(|checked| match &checked.sign_in {
+                    Some(sign_in) => format!("`{sign_in}` for `[secrets.{}]`", checked.name),
+                    None => format!("the sign_in of `[secrets.{}]`", checked.name),
+                })
                 .collect();
-            let tables = match tables.split_last() {
+            let runs = match runs.split_last() {
                 Some((last, rest)) if !rest.is_empty() => {
                     format!("{} and {last}", rest.join(", "))
                 }
-                _ => tables.concat(),
+                _ => runs.concat(),
             };
             parts.push(format!(
-                "{} {plural} needed before work starts, for {tables}. Sign in to {whose} secret store the way you normally do, or ask the repository's owner how, then run `mxv preflight` to check again",
+                "{} {plural} needed before work starts. Run {runs}, then run `mxv preflight` to check again",
                 missing.len(),
             ));
         }
