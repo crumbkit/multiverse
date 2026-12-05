@@ -645,8 +645,7 @@ pub(crate) fn answer(text: &str, prompt: &mut dyn Write, input: &mut dyn BufRead
     reply.eq_ignore_ascii_case("y") || reply.eq_ignore_ascii_case("yes")
 }
 
-/// Starts the processes that `args` names, and their dependencies, after
-/// their builds pass, and warns of each database that no process uses.
+/// Starts the units that `args` names and their dependencies, then warns of unused databases.
 pub(crate) fn up(
     output: &Run,
     environment: &Environment,

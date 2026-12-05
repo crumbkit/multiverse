@@ -16,9 +16,6 @@ existing checkout.
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
 repository. Each repository becomes a folder inside the workspace directory.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
-Each repository's own postgres service gets a database of its own, named
-`<folder>-<service>`, which `{url}`, `{database}` and `PGDATABASE` carry;
-a postgres service of the workspace's `mxv.toml` is shared by every app.
 
 `mxv up`, `mxv run`, `mxv exec`, `mxv status` and `mxv logs` act on the
 workspace that holds the current directory. Pass `-w NAME` from anywhere else.
