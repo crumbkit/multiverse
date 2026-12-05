@@ -169,7 +169,7 @@ fn an_aws_session_token_takes_its_field_by_name() {
         }
     );
     assert_eq!(found.store(), "aws-profile");
-    assert_eq!(found.reference(), "deploy");
+    assert_eq!(found.reference(), "deploy#SessionToken");
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn an_aws_profile_of_letters_digits_dots_and_hyphens_parses() {
         "AWS_ACCESS_KEY_ID",
     );
 
-    assert_eq!(found.reference(), "acme.deploy-2_b");
+    assert_eq!(found.reads(), "acme.deploy-2_b");
 }
 
 #[test]
@@ -318,4 +318,45 @@ fn a_checkout_holds_its_source_tables_under_its_folder() {
 
     assert!(!manifest.secret_sources.contains_key(&Holder::Workspace));
     assert!(manifest.secret_sources[&Holder::Checkout("web".to_owned())].contains_key("GH_TOKEN"));
+}
+
+#[test]
+fn an_env_source_naming_any_variable_that_op_reads_is_refused() {
+    for variable in [
+        "OP_CONNECT_TOKEN",
+        "OP_CONNECT_HOST",
+        "OP_CONFIG_DIR",
+        "OP_BIOMETRIC_UNLOCK_ENABLED",
+    ] {
+        let (line, message) = refused(&format!(
+            "[secrets.TOKEN]\nsource = \"env\"\nvariable = \"{variable}\"\n"
+        ));
+
+        assert_eq!(line, Some(3), "{variable}");
+        assert!(
+            message.contains("which mxv keeps for itself"),
+            "{variable}: {message}"
+        );
+    }
+}
+
+#[test]
+fn an_env_source_whose_name_only_starts_with_the_letters_op_parses() {
+    let found = source(
+        "[secrets.TOKEN]\nsource = \"env\"\nvariable = \"OPTION_TOKEN\"\n",
+        "TOKEN",
+    );
+
+    assert_eq!(found.reference(), "OPTION_TOKEN");
+}
+
+#[test]
+fn an_aws_source_reads_its_profile_and_grants_the_profile_with_its_field() {
+    let found = source(
+        "[secrets.DEPLOY_KEY]\nsource = \"aws-profile\"\nprofile = \"deploy\"\nfield = \"SessionToken\"\n",
+        "DEPLOY_KEY",
+    );
+
+    assert_eq!(found.reads(), "deploy");
+    assert_eq!(found.reference(), "deploy#SessionToken");
 }

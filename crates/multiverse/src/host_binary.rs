@@ -313,6 +313,20 @@ fn version(
     })
 }
 
+/// Returns the first executable file named `program` in an absolute
+/// directory of `dirs`, such as the caller's `PATH`, or `None`. A relative
+/// directory or an empty element of `PATH` is skipped, because it resolves
+/// against the current directory, which can be a repository's, so a
+/// repository's own `bin/gh` never runs in place of the person's. The
+/// secret sources and the preflight's checks of them both find their
+/// program here.
+pub(crate) fn find_program(dirs: &[PathBuf], program: &str) -> Option<PathBuf> {
+    dirs.iter()
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|candidate| is_executable(candidate))
+}
+
 /// Reports whether `path` is a file with any execute bit set, for its owner,
 /// its group or others; it does not check that the current user may run it.
 pub(crate) fn is_executable(path: &Path) -> bool {

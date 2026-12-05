@@ -17,21 +17,24 @@
 //! host or profile, and keeps the answer in memory, zeroed on drop, until
 //! the `up` ends.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crumbkit_process::Zeroizing;
 use phase::SecretRead;
 use serde::Deserialize;
-use starmap::{Secret, Spec};
+use starmap::{Secret, Source, Spec};
 
 use super::{Declared, KEYCHAIN, SECRET_WAIT, SecretProblem};
+use crate::host_binary::find_program;
 use crate::manifest::{AwsField, HostSource, MANIFEST_FILE, Process};
 use crate::needs::Holder;
 use crate::phase_plan::{CallerEnvironment, Inputs, Unrunnable, UnrunnableKind, lexical, placed};
 use crate::process::{Printed, read_printed};
+use crate::runs::ProcessNote;
 
 #[cfg(test)]
 mod tests;
@@ -72,11 +75,12 @@ impl SecretSource {
     }
 
     /// Returns the reference the store reads, or `None` for a value that
-    /// the Keychain keeps under the workspace.
+    /// the Keychain keeps under the workspace. A source's reference is the
+    /// one its grant names, such as `deploy#SecretAccessKey`.
     #[must_use]
-    pub fn reference(&self) -> Option<&str> {
+    pub fn reference(&self) -> Option<Cow<'_, str>> {
         match self {
-            Self::Reference { reference, .. } => Some(reference),
+            Self::Reference { reference, .. } => Some(Cow::Borrowed(reference)),
             Self::Generated | Self::Saved => None,
             Self::Host(source) => Some(source.reference()),
         }
@@ -91,21 +95,30 @@ impl SecretSource {
             Self::Host(source) => source.described(),
             Self::Reference { .. } | Self::Generated | Self::Saved => self
                 .reference()
-                .map_or_else(|| format!("the {}", self.store()), str::to_owned),
+                .map_or_else(|| format!("the {}", self.store()), Cow::into_owned),
         }
     }
 
     /// Returns what a person grants mxv to read, as the grant prompt names
     /// it: a reference and its store, such as `op://vault/item/field in
     /// 1password`, or a source and the command that reads it, such as
-    /// ``your GitHub login for github.com, through `gh auth token` ``.
+    /// ``your GitHub login for github.com, through `gh auth token` ``. An
+    /// AWS profile's words name the field, which its grant names too.
     #[must_use]
     pub fn granted_words(&self) -> String {
         match self {
-            Self::Host(source) => match source.read_command() {
-                Some(command) => format!("{}, through `{command}`", source.described()),
-                None => source.described(),
-            },
+            Self::Host(source) => {
+                let described = match source {
+                    HostSource::AwsProfile { field, .. } => {
+                        format!("the {} of {}", field.described(), source.described())
+                    }
+                    HostSource::GithubLogin { .. } | HostSource::Env { .. } => source.described(),
+                };
+                match source.read_command() {
+                    Some(command) => format!("{described}, through `{command}`"),
+                    None => described,
+                }
+            }
             Self::Reference { .. } | Self::Generated | Self::Saved => {
                 format!("{} in {}", self.described(), self.store())
             }
@@ -124,8 +137,8 @@ pub enum SourceFailure {
     /// The program exited with an error, such as when no one is signed in
     /// or a session expired.
     Failed,
-    /// The program did not answer within [`SECRET_WAIT`], so mxv killed it
-    /// and every process it started.
+    /// The program had not answered when the unit's [`SECRET_WAIT`] ran
+    /// out, so mxv killed it and every process it started.
     TimedOut,
     /// The program printed output that mxv could not read as a value.
     Unreadable,
@@ -149,7 +162,7 @@ impl SourceFailure {
             ),
             Self::Failed => format!("`{command}` exited with an error"),
             Self::TimedOut => format!(
-                "`{command}` did not answer within {} seconds",
+                "`{command}` did not answer before the unit's {} seconds to read its secrets ran out",
                 SECRET_WAIT.as_secs()
             ),
             Self::Unreadable => format!("`{command}` printed output that mxv could not read"),
@@ -238,8 +251,8 @@ pub(super) fn tables(
     Ok(found)
 }
 
-/// Returns `spec` without the variables `variables`, so starmap reads no
-/// store for a variable whose value a `[secrets.*]` table's source gives.
+/// Returns `spec` without each variable of `declared` whose value a
+/// `[secrets.*]` table's source gives, so starmap reads no store for it.
 ///
 /// starmap 0.4 cannot remove a variable from a parsed [`Spec`], so this
 /// edits the spec's TOML and parses it again, as the deployed tables'
@@ -249,7 +262,12 @@ pub(super) fn tables(
 ///
 /// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] when the spec
 /// without them does not parse.
-pub(super) fn without(name: &str, spec: Spec, variables: &[&str]) -> Result<Spec, Unrunnable> {
+pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<Spec, Unrunnable> {
+    let variables: Vec<&str> = declared
+        .iter()
+        .filter(|declared| matches!(declared.source, SecretSource::Host(_)))
+        .map(|declared| declared.name.as_str())
+        .collect();
     if variables.is_empty() {
         return Ok(spec);
     }
@@ -274,6 +292,39 @@ pub(super) fn without(name: &str, spec: Spec, variables: &[&str]) -> Result<Spec
     Spec::parse(&text).map_err(|error| failed(error.to_string()))
 }
 
+/// Returns a warning for each of `tables` whose variable the starmap file
+/// `spec` of the unit `name` declares but does not read through it: one
+/// the host generates, which keeps its own source, or one that is no
+/// secret, such as a setting. A table whose variable the file does not
+/// declare is for other units and gives this one no warning.
+pub(super) fn ignored(
+    name: &str,
+    spec: &Spec,
+    tables: &BTreeMap<String, (HostSource, PathBuf)>,
+) -> Vec<ProcessNote> {
+    spec.variables()
+        .filter(|(variable, _)| tables.contains_key(variable.as_str()))
+        .filter_map(|(variable, declared)| {
+            let why = match declared.source() {
+                Source::Secret { .. } => return None,
+                Source::Generated { .. } => format!("generates {}", variable.as_str()),
+                // starmap marks the source non-exhaustive; a source that a
+                // later starmap adds is no secret of mxv's either.
+                Source::Setting { .. } | Source::Inherited | Source::Provided(_) | _ => {
+                    format!("does not declare {} a secret", variable.as_str())
+                }
+            };
+            Some(ProcessNote::SecretDefaulted {
+                variable: variable.as_str().to_owned(),
+                message: format!(
+                    "mxv ignored the source of `[secrets.{}]` because the starmap file of {name} {why}",
+                    variable.as_str()
+                ),
+            })
+        })
+        .collect()
+}
+
 /// Returns the value of each variable of `declared` whose source is a
 /// `[secrets.*]` table's, read through `reader` by `deadline`, or why it
 /// has none. A variable that `granted` does not name with its store and
@@ -291,7 +342,7 @@ pub(super) fn read(
                 return None;
             };
             let variable = declared.name.as_str();
-            let read = SecretRead::new(variable, source.store(), source.reference());
+            let read = SecretRead::new(variable, source.store(), &source.reference());
             let value = if granted.contains(&read) {
                 reader.read(source, deadline).map_err(SecretProblem::Source)
             } else {
@@ -323,7 +374,8 @@ type Fields = BTreeMap<AwsField, Secret>;
 /// The reader of the host's sources for one `up`, which runs `gh` and
 /// `aws` from the caller's `PATH` and reads variables of the caller's
 /// environment. It keeps what each host and profile gave, so `up` runs
-/// each program at most once for it.
+/// each program at most once for it, except a read that timed out, which
+/// the next unit tries again within its own deadline.
 pub(crate) struct HostReader<'a> {
     /// The environment that mxv's `main` read.
     caller: &'a CallerEnvironment,
@@ -354,25 +406,22 @@ impl<'a> HostReader<'a> {
         match source {
             HostSource::GithubLogin { host } => {
                 let mut tokens = self.tokens.borrow_mut();
-                let token = tokens
-                    .entry(host.clone())
-                    .or_insert_with(|| self.printed(source, deadline).and_then(token_of));
-                token
-                    .as_ref()
-                    .map(Secret::duplicate)
-                    .map_err(|error| *error)
+                let token = kept(&mut tokens, host, || {
+                    self.printed(source, deadline).and_then(token_of)
+                });
+                token.map(|token| token.duplicate())
             }
             HostSource::AwsProfile { profile, field } => {
                 let mut profiles = self.profiles.borrow_mut();
-                let fields = profiles
-                    .entry(profile.clone())
-                    .or_insert_with(|| self.printed(source, deadline).and_then(fields_of));
+                let fields = kept(&mut profiles, profile, || {
+                    self.printed(source, deadline).and_then(fields_of)
+                });
                 match fields {
                     Ok(fields) => fields
                         .get(field)
                         .map(Secret::duplicate)
                         .ok_or(SourceFailure::NoField(*field)),
-                    Err(error) => Err(*error),
+                    Err(error) => Err(error),
                 }
             }
             HostSource::Env { variable } => self
@@ -395,7 +444,7 @@ impl<'a> HostReader<'a> {
         let Some((program, arguments)) = words.split_first() else {
             return Err(SourceFailure::NotInstalled);
         };
-        let Some(found) = find(&self.caller.path_dirs(), program) else {
+        let Some(found) = find_program(&self.caller.path_dirs(), program) else {
             return Err(SourceFailure::NotInstalled);
         };
         match read_printed(&found, arguments, deadline) {
@@ -407,11 +456,22 @@ impl<'a> HostReader<'a> {
     }
 }
 
-/// Returns the first `program` in `dirs` that is a file, or `None`.
-fn find(dirs: &[PathBuf], program: &str) -> Option<PathBuf> {
-    dirs.iter()
-        .map(|dir| dir.join(program))
-        .find(|candidate| Path::is_file(candidate))
+/// Returns what `cache` keeps for `key`, or what `read` gives, which it
+/// keeps unless the read timed out, because a timeout is the deadline of
+/// one unit, and the next unit's read has a deadline of its own.
+fn kept<'c, T>(
+    cache: &'c mut BTreeMap<String, Result<T, SourceFailure>>,
+    key: &str,
+    read: impl FnOnce() -> Result<T, SourceFailure>,
+) -> Result<&'c T, SourceFailure> {
+    if !cache.contains_key(key) {
+        let result = read();
+        if result.as_ref().err() == Some(&SourceFailure::TimedOut) {
+            return Err(SourceFailure::TimedOut);
+        }
+        cache.insert(key.to_owned(), result);
+    }
+    cache[key].as_ref().map_err(|error| *error)
 }
 
 /// Returns the token that `gh auth token` printed: one line of UTF-8 text

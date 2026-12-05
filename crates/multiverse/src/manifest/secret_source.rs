@@ -27,6 +27,7 @@
 //! that phase sets for every process, one that `op` reads, or one whose
 //! name starts with `MXV_`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -169,9 +170,20 @@ impl HostSource {
     }
 
     /// Returns the reference that a secret grant names for the source:
-    /// the host, the profile or the variable.
+    /// the host, the variable, or the profile with the field it gives, such
+    /// as `deploy#SecretAccessKey`, so a grant of one field covers no
+    /// other. A profile holds no `#`, so the reference reads one way.
     #[must_use]
-    pub fn reference(&self) -> &str {
+    pub fn reference(&self) -> Cow<'_, str> {
+        match self {
+            Self::AwsProfile { profile, field } => Cow::Owned(format!("{profile}#{}", field.key())),
+            Self::GithubLogin { .. } | Self::Env { .. } => Cow::Borrowed(self.reads()),
+        }
+    }
+
+    /// Returns the host, the profile or the variable that the source reads.
+    #[must_use]
+    pub fn reads(&self) -> &str {
         match self {
             Self::GithubLogin { host } => host,
             Self::AwsProfile { profile, .. } => profile,
@@ -553,9 +565,11 @@ fn is_variable_name(name: &str) -> bool {
 
 /// Reports whether mxv keeps the variable `name` of its environment for
 /// itself, so no `env` source may give it to a process: phase sets it for
-/// every process, `op` reads it, or its name starts with `MXV_`.
+/// every process, or its name starts with `OP_`, as every variable that
+/// `op` reads does, such as `OP_SERVICE_ACCOUNT_TOKEN` and
+/// `OP_CONNECT_TOKEN`, or with `MXV_`.
 fn kept_by_mxv(name: &str) -> bool {
     crate::phase_plan::PHASE_SETS.contains(&name)
-        || crate::phase_plan::secrets::reads_one_password(name)
+        || name.starts_with("OP_")
         || name.starts_with("MXV_")
 }

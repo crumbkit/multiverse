@@ -1413,7 +1413,10 @@ fn an_expired_aws_profile_fails_only_its_unit_and_prints_no_output_of_aws() {
     let failure = failure(&document);
     assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
     assert_eq!(failure["fields"]["store"], "aws-profile", "{document}");
-    assert_eq!(failure["fields"]["reference"], "deploy", "{document}");
+    assert_eq!(
+        failure["fields"]["reference"], "deploy#AccessKeyId",
+        "{document}"
+    );
     assert!(
         failure["message"]
             .as_str()
@@ -1561,7 +1564,10 @@ fn a_changed_aws_profile_asks_again_and_the_old_grant_does_not_cover_it() {
     assert_eq!(exit, 1, "{document}");
     let failure = failure(&document);
     assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
-    assert_eq!(failure["fields"]["reference"], "other", "{document}");
+    assert_eq!(
+        failure["fields"]["reference"], "other#AccessKeyId",
+        "{document}"
+    );
     assert!(
         setup.runs_of("aws").is_empty(),
         "mxv ran aws for an ungranted profile"
@@ -1571,8 +1577,60 @@ fn a_changed_aws_profile_asks_again_and_the_old_grant_does_not_cover_it() {
         .iter()
         .map(|entry| entry["reference"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(references, ["deploy", "deploy", "deploy"]);
+    assert_eq!(
+        references,
+        [
+            "deploy#AccessKeyId",
+            "deploy#SecretAccessKey",
+            "deploy#SessionToken"
+        ]
+    );
     setup.grant_references(3);
+}
+
+/// The table of a deploy key that reads the field `field` of the AWS
+/// profile `deploy`.
+fn deploy_key_table(field: &str) -> String {
+    format!(
+        "[secrets.DEPLOY_KEY]\nsource = \"aws-profile\"\nprofile = \"deploy\"\nfield = \"{field}\"\n"
+    )
+}
+
+#[test]
+fn a_changed_aws_field_asks_again_and_the_old_grant_does_not_cover_it() {
+    let setup = Setup::with_sources(&["DEPLOY_KEY"], &deploy_key_table("AccessKeyId"));
+    setup.fake_program("aws", &aws_body());
+    setup.grant_references(1);
+    write_text(
+        &setup.checkout().join("mxv.toml"),
+        &manifest_with(&deploy_key_table("SecretAccessKey")),
+    );
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
+    assert_eq!(
+        failure["fields"]["reference"], "deploy#SecretAccessKey",
+        "{document}"
+    );
+    assert!(
+        setup.runs_of("aws").is_empty(),
+        "mxv ran aws for an ungranted field"
+    );
+}
+
+#[test]
+fn an_unchanged_aws_field_stays_granted_and_reaches_the_process() {
+    let setup = Setup::with_sources(&["DEPLOY_KEY"], &deploy_key_table("SecretAccessKey"));
+    setup.fake_program("aws", &aws_body());
+    setup.grant_references(1);
+
+    let (exit, document) = setup.json(&["up", "-w", "triage", "--no-input"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(setup.runs_of("aws").len(), 1);
 }
 
 #[test]

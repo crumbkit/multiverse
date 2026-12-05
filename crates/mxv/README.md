@@ -1953,18 +1953,28 @@ their field by name; any other variable names one with `field`. A source
 table holds no `check` or `sign_in`, and the manifest check refuses one
 that does, a key of another source, a `host` or `profile` that is not
 plain text, and an `env` variable that phase sets, such as `PATH` and
-`HOME`, that `op` reads, or that starts with `MXV_`. A checkout's table
+`HOME`, or whose name starts with `OP_`, as every variable that `op` reads
+does, or with `MXV_`. A checkout's table
 applies only to the units of that checkout, and the workspace manifest's
 table applies to every unit; when both name a variable, the checkout's
 table wins. A source table also wins over a deployed provider's `secret`
-entry for the same variable, and a generated variable keeps its own
-source.
+entry for the same variable. A generated variable keeps its own source, and
+a variable that the unit's starmap file declares but not as a secret, such
+as a setting, keeps its own value; for each, `up` warns under the unit that
+mxv ignored the table's source.
 
 mxv reads a source only for a unit a person granted it, as for a 1Password
-reference. It runs `gh` or `aws` from the `PATH` it was started with, with
-standard input closed and standard error discarded, holds at most 64 KiB of
-their standard output in memory, and stops them at the unit's 20 seconds.
-It reads each host's token and each profile's fields once per run. A value
+reference. The grant of an AWS profile names the field too, such as
+`deploy#SecretAccessKey`, and its line in the prompt reads "the secret
+access key of the AWS profile deploy", so a changed field asks again. mxv
+runs `gh` or `aws` only from an absolute directory of the `PATH` it was
+started with, as an executable file, and skips a relative directory and an
+empty element of `PATH`, so a repository's own `bin/gh` never runs. It runs
+them with standard input closed and standard error discarded, holds at most
+64 KiB of their standard output in memory, and stops them when the unit's
+20 seconds run out. It reads each host's token and each profile's fields
+once per run; a read that timed out is tried again for the next unit,
+within that unit's own 20 seconds. A value
 that cannot be read leaves out only its unit, with
 `mxv::secret::unavailable`, a reason in mxv's own words and a hint: sign in
 with `gh auth login --hostname <host>` or `aws sso login --profile
@@ -2030,8 +2040,16 @@ variable, which are null for a table with a check and a `sign_in`, and its
 `sign_in` is mxv's own, `gh auth login --hostname <host>` or `aws sso login
 --profile <profile>`, or null for `env`. A program that is not on `PATH`
 asks the person to install it before the sign-in, and an unset variable
-asks them to set it. Two tables with the same source and reference run
-one check.
+asks them to set it. A program that mxv finds but cannot start is reported
+as `unrunnable`, and one on no absolute directory of `PATH` as
+`not_found`. Two tables with the same source and reference run one check.
+A source row's `checkout` names the checkout whose own `mxv.toml` names the
+table, or is null for the workspace manifest's, and a line of the text
+names it when two rows share a name. These checks give mxv no value, so
+they need no grant, and `mxv new`, `mxv restore` and each `mxv up` run
+them too: one `gh auth status` for each host and one `aws sts
+get-caller-identity`, which calls AWS STS, for each profile, one after
+another, each for at most 20 seconds.
 
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's

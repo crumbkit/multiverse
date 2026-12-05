@@ -239,6 +239,7 @@ fn source_row(name: &str, source: multiverse::HostSource, outcome: Outcome) -> C
             .then(|| source.sign_in())
             .flatten(),
         source: Some(source),
+        dir: None,
     }
 }
 
@@ -295,7 +296,7 @@ fn the_report_of_source_tables_names_mxvs_own_sign_in_and_check_as_the_mockup_sh
 
 #[test]
 fn a_source_row_whose_program_is_missing_names_the_install() {
-    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Unrunnable)));
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::NotFound)));
     let text = report.to_string();
 
     assert!(
@@ -328,6 +329,7 @@ fn the_json_row_of_a_table_with_a_check_names_no_source() {
                 outcome: Outcome::Works,
                 sign_in: None,
                 source: None,
+                dir: None,
             }],
         },
     ));
@@ -336,4 +338,79 @@ fn the_json_row_of_a_table_with_a_check_names_no_source() {
     assert_eq!(json["secrets"][0]["source"], serde_json::Value::Null);
     assert_eq!(json["secrets"][0]["reference"], serde_json::Value::Null);
     assert_eq!(report.to_string(), "aws: works\nEvery sign-in works.\n");
+}
+
+#[test]
+fn a_source_row_whose_program_cannot_start_names_its_check_and_no_install() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::Unrunnable)));
+    let text = report.to_string();
+
+    assert!(
+        text.contains("GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` could not start)\n"),
+        "{text}"
+    );
+    assert!(!text.contains("did not find"), "{text}");
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["secrets"][2]["reason"], "unrunnable");
+}
+
+#[test]
+fn a_source_row_whose_program_is_missing_has_the_reason_not_found() {
+    let report = PreflightResult::from(("shop", &mockup_sources(Outcome::NotFound)));
+    let json = serde_json::to_value(&report).unwrap();
+
+    assert_eq!(json["secrets"][2]["reason"], "not_found");
+}
+
+/// Returns a GitHub row of the table that the file in `dir` names.
+fn github_row(host: &str, dir: &str) -> Checked {
+    let mut row = source_row(
+        "GH_TOKEN",
+        multiverse::HostSource::GithubLogin {
+            host: host.to_owned(),
+        },
+        Outcome::Works,
+    );
+    row.dir = Some(PathBuf::from(dir));
+    row
+}
+
+#[test]
+fn two_rows_of_one_name_from_two_files_name_the_checkout_or_the_workspace_manifest() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![
+                github_row("github.com", "/work/shop"),
+                github_row("github.example.com", "/work/shop/web"),
+            ],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN (the workspace manifest): works\n\
+         GH_TOKEN (the checkout web): works\n\
+         Every sign-in works.\n"
+    );
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["secrets"][0]["checkout"], serde_json::Value::Null);
+    assert_eq!(json["secrets"][1]["checkout"], "web");
+}
+
+#[test]
+fn a_row_whose_name_no_other_row_shares_names_no_file_in_its_text() {
+    let report = PreflightResult::from((
+        "shop",
+        &Preflight {
+            checked: vec![github_row("github.com", "/work/shop/web")],
+        },
+    ));
+
+    assert_eq!(
+        report.to_string(),
+        "GH_TOKEN: works\nEvery sign-in works.\n"
+    );
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["secrets"][0]["checkout"], "web");
 }

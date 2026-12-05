@@ -822,7 +822,7 @@ fn a_source_whose_check_works_and_a_set_variable_need_no_sign_in() {
 }
 
 #[test]
-fn a_source_whose_program_is_not_on_path_is_unrunnable_and_names_the_install() {
+fn a_source_whose_program_is_not_on_path_is_not_found_and_names_the_install() {
     let dir = tempfile::tempdir().unwrap();
 
     let report = run_sources(
@@ -831,11 +831,85 @@ fn a_source_whose_program_is_not_on_path_is_unrunnable_and_names_the_install() {
         &[],
     );
 
-    assert_eq!(report.checked[0].outcome, Outcome::Unrunnable);
+    assert_eq!(report.checked[0].outcome, Outcome::NotFound);
     assert_eq!(
         report.message().as_deref(),
         Some(
             "1 sign-in is needed before work starts. Run `gh auth login --hostname github.com` after you install the GitHub CLI, `gh`, then run `mxv preflight` to check again"
         )
     );
+}
+
+#[test]
+fn a_source_program_in_a_relative_path_directory_is_not_run() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let log = dir.path().join("ran.log");
+    fake(
+        dir.path(),
+        "gh",
+        &format!("echo ran >> '{}'\nexit 0\n", fs_path(&log)),
+    );
+    let relative = PathBuf::from(dir.path().file_name().unwrap());
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        &relative,
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::NotFound);
+    assert!(!log.exists(), "mxv ran the gh of a relative PATH entry");
+}
+
+#[test]
+fn a_source_program_in_an_absolute_path_directory_runs() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let log = dir.path().join("ran.log");
+    fake(
+        dir.path(),
+        "gh",
+        &format!("echo ran >> '{}'\nexit 0\n", fs_path(&log)),
+    );
+    let absolute = std::fs::canonicalize(dir.path()).unwrap();
+
+    let report = run_sources(
+        "[secrets.GH_TOKEN]\nsource = \"github-login\"\n",
+        &absolute,
+        &[],
+    );
+
+    assert_eq!(report.checked[0].outcome, Outcome::Works);
+    assert!(log.exists());
+}
+
+#[test]
+fn a_source_program_that_is_found_but_cannot_start_is_unrunnable_and_names_no_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = bin.join("gh");
+    crate::testing::write(&path, "#!/no/such/interpreter\n");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let report = run_sources("[secrets.GH_TOKEN]\nsource = \"github-login\"\n", &bin, &[]);
+
+    assert_eq!(report.checked[0].outcome, Outcome::Unrunnable);
+    let message = report.message().unwrap();
+    assert!(!message.contains("install"), "{message}");
+    assert!(
+        message.contains("gh auth login --hostname github.com"),
+        "{message}"
+    );
+}
+
+/// Returns `path` as text for a shell script.
+fn fs_path(path: &Path) -> String {
+    std::fs::canonicalize(path.parent().unwrap())
+        .unwrap()
+        .join(path.file_name().unwrap())
+        .display()
+        .to_string()
 }

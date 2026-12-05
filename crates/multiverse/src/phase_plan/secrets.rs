@@ -263,6 +263,9 @@ pub(crate) struct UnitSecrets {
     source: PathBuf,
     /// Each variable, in the spec's order.
     declared: Vec<Declared>,
+    /// A warning for each `[secrets.*]` source table that the unit's file
+    /// does not read through, which `resolve` gives with the unit's notes.
+    notes: Vec<ProcessNote>,
 }
 
 /// Returns the secret and generated variables of the starmap file of
@@ -418,6 +421,7 @@ fn of_spec(
     let chosen = chosen(inputs, name, process, &spec, &file)?;
     let spec = with_chosen(name, spec, &chosen)?;
     let tables = sources::tables(inputs, name, process)?;
+    let notes = sources::ignored(name, &spec, &tables);
     let declared: Vec<Declared> = spec
         .variables()
         .filter(|(variable, _)| {
@@ -447,12 +451,7 @@ fn of_spec(
             })
         })
         .collect();
-    let hosted: Vec<&str> = declared
-        .iter()
-        .filter(|declared| matches!(declared.source, SecretSource::Host(_)))
-        .map(|declared| declared.name.as_str())
-        .collect();
-    let spec = sources::without(name, spec, &hosted)?;
+    let spec = sources::without(name, spec, &declared)?;
     if declared.is_empty() {
         return Ok(None);
     }
@@ -475,6 +474,7 @@ fn of_spec(
         spec,
         source,
         declared,
+        notes,
     }))
 }
 
@@ -602,7 +602,10 @@ pub(crate) fn planned(
                 .map(|declared| SecretVariable {
                     variable: declared.name.as_str().to_owned(),
                     store: declared.source.store().to_owned(),
-                    reference: declared.source.reference().map(str::to_owned),
+                    reference: declared
+                        .source
+                        .reference()
+                        .map(std::borrow::Cow::into_owned),
                     chosen_by: declared.chosen_by.clone(),
                 })
                 .collect()
@@ -649,7 +652,7 @@ impl UnitSecrets {
             .iter()
             .filter_map(|declared| {
                 let (store, reference) = (declared.source.store(), declared.source.reference()?);
-                Some(SecretRead::new(declared.name.as_str(), store, reference))
+                Some(SecretRead::new(declared.name.as_str(), store, &reference))
             })
             .collect()
     }
@@ -770,7 +773,7 @@ impl UnitSecrets {
         }
         let mut resolution = resolve(&self.spec, Mode::Local, &context);
         let mut values = Vec::new();
-        let mut notes = Vec::new();
+        let mut notes = self.notes.clone();
         for declared in &self.declared {
             let problem = if let Some(read) = hosted.remove(declared.name.as_str()) {
                 match read {
@@ -786,7 +789,7 @@ impl UnitSecrets {
             } else if declared
                 .source
                 .reference()
-                .is_some_and(|reference| !allowed.contains(reference))
+                .is_some_and(|reference| !allowed.contains(&*reference))
             {
                 SecretProblem::NotGranted
             } else {

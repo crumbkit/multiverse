@@ -693,7 +693,7 @@
           "type": "boolean"
         },
         "reason": {
-          "description": "Why the check did not work, or null when it did: `failed`,\n`unrunnable` when the program does not start, `timed_out` when the\ncommand was still running after 20 seconds and mxv stopped it, or\n`not_approved` when no one approved the command and mxv did not run\nit.",
+          "description": "Why the check did not work, or null when it did: `failed`,\n`unrunnable` when the program does not start, `not_found` when mxv\nfound the program of a source's check on no absolute directory of\n`PATH`, `timed_out` when the command was still running after 20\nseconds and mxv stopped it, or `not_approved` when no one approved\nthe command and mxv did not run it.",
           "anyOf": [
             {
               "$ref": "#/$defs/Reason"
@@ -723,6 +723,13 @@
             "string",
             "null"
           ]
+        },
+        "checkout": {
+          "description": "The folder of the checkout whose own `mxv.toml` names the source\ntable, or null for the workspace manifest's table and for a table\nwith a check and a sign_in.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -731,7 +738,8 @@
         "reason",
         "sign_in",
         "source",
-        "reference"
+        "reference",
+        "checkout"
       ]
     },
     "Reason": {
@@ -746,6 +754,11 @@
           "description": "The program does not start.",
           "type": "string",
           "const": "unrunnable"
+        },
+        {
+          "description": "mxv found the program of its own check of a source table on no\nabsolute directory of `PATH`.",
+          "type": "string",
+          "const": "not_found"
         },
         {
           "description": "The command was still running at the timeout.",

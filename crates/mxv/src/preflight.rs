@@ -47,6 +47,9 @@ pub(crate) enum Reason {
     Failed,
     /// The program does not start.
     Unrunnable,
+    /// mxv found the program of its own check of a source table on no
+    /// absolute directory of `PATH`.
+    NotFound,
     /// The command was still running at the timeout.
     TimedOut,
     /// No one approved the command line.
@@ -61,10 +64,11 @@ pub(crate) struct SecretRow {
     /// Whether the check command exited with 0.
     works: bool,
     /// Why the check did not work, or null when it did: `failed`,
-    /// `unrunnable` when the program does not start, `timed_out` when the
-    /// command was still running after 20 seconds and mxv stopped it, or
-    /// `not_approved` when no one approved the command and mxv did not run
-    /// it.
+    /// `unrunnable` when the program does not start, `not_found` when mxv
+    /// found the program of a source's check on no absolute directory of
+    /// `PATH`, `timed_out` when the command was still running after 20
+    /// seconds and mxv stopped it, or `not_approved` when no one approved
+    /// the command and mxv did not run it.
     reason: Option<Reason>,
     /// The `sign_in` of the secret's table, which a person approved with
     /// its check, when the check ran and did not work, or null otherwise.
@@ -77,6 +81,10 @@ pub(crate) struct SecretRow {
     /// The host, the profile or the variable that the source reads, or
     /// null for a table with a check and a sign_in.
     reference: Option<String>,
+    /// The folder of the checkout whose own `mxv.toml` names the source
+    /// table, or null for the workspace manifest's table and for a table
+    /// with a check and a sign_in.
+    checkout: Option<String>,
     /// mxv's own check of the source, as a person would type it, or null.
     #[serde(skip)]
     check: Option<String>,
@@ -122,6 +130,7 @@ impl From<(&str, &Preflight)> for PreflightResult {
                         Outcome::Works => None,
                         Outcome::Failed => Some(Reason::Failed),
                         Outcome::Unrunnable => Some(Reason::Unrunnable),
+                        Outcome::NotFound => Some(Reason::NotFound),
                         Outcome::TimedOut => Some(Reason::TimedOut),
                         Outcome::NotApproved => Some(Reason::NotApproved),
                     },
@@ -133,7 +142,7 @@ impl From<(&str, &Preflight)> for PreflightResult {
                     reference: checked
                         .source
                         .as_ref()
-                        .map(|source| source.reference().to_owned()),
+                        .map(|source| source.reads().to_owned()),
                     check: checked
                         .source
                         .as_ref()
@@ -143,6 +152,12 @@ impl From<(&str, &Preflight)> for PreflightResult {
                         .source
                         .as_ref()
                         .and_then(|source| fix(source, checked.outcome)),
+                    checkout: checked
+                        .dir
+                        .as_ref()
+                        .and_then(|dir| dir.file_name())
+                        .map(|folder| folder.to_string_lossy().into_owned())
+                        .filter(|folder| folder != workspace),
                 })
                 .collect(),
             message,
@@ -160,21 +175,20 @@ impl fmt::Display for PreflightResult {
             );
         }
         for secret in &self.secrets {
+            let name = self.shown_name(secret);
             if let (Some(fix), Some(_)) = (&secret.fix, secret.reason) {
-                writeln!(formatter, "{}: {fix}", secret.name)?;
+                writeln!(formatter, "{name}: {fix}")?;
                 continue;
             }
             match secret.reason {
-                None => writeln!(formatter, "{}: works", secret.name)?,
+                None => writeln!(formatter, "{name}: works")?,
                 Some(Reason::NotApproved) => writeln!(
                     formatter,
-                    "{}: not checked, because no one approved its command",
-                    secret.name
+                    "{name}: not checked, because no one approved its command"
                 )?,
                 Some(reason) => writeln!(
                     formatter,
-                    "{}: sign in with {} (the check {}{})",
-                    secret.name,
+                    "{name}: sign in with {} (the check {}{})",
                     secret.sign_in.as_ref().map_or_else(
                         || format!("the sign_in of `[secrets.{}]`", secret.name),
                         |sign_in| format!("`{sign_in}`"),
@@ -184,7 +198,7 @@ impl fmt::Display for PreflightResult {
                         .as_ref()
                         .map_or_else(String::new, |check| format!("`{check}` ")),
                     match reason {
-                        Reason::Unrunnable => "could not start",
+                        Reason::Unrunnable | Reason::NotFound => "could not start",
                         Reason::TimedOut => "did not finish in time",
                         Reason::Failed | Reason::NotApproved => "failed",
                     }
@@ -194,6 +208,25 @@ impl fmt::Display for PreflightResult {
         match &self.message {
             Some(message) => writeln!(formatter, "{message}."),
             None => writeln!(formatter, "Every sign-in works."),
+        }
+    }
+}
+
+impl PreflightResult {
+    /// Returns the name of `secret` as its line shows it: with the file
+    /// that names its table when another row has the same name, as two
+    /// checkouts that give one name different sources do.
+    fn shown_name(&self, secret: &SecretRow) -> String {
+        let shared = self
+            .secrets
+            .iter()
+            .filter(|other| other.name == secret.name)
+            .count()
+            > 1;
+        match (&secret.checkout, shared) {
+            (_, false) => secret.name.clone(),
+            (Some(folder), true) => format!("{} (the checkout {folder})", secret.name),
+            (None, true) => format!("{} (the workspace manifest)", secret.name),
         }
     }
 }
@@ -208,7 +241,7 @@ fn fix(source: &HostSource, outcome: Outcome) -> Option<String> {
         (HostSource::Env { variable }, _) => Some(format!(
             "set {variable} in the environment you run mxv in (it is not set)"
         )),
-        (_, Outcome::Unrunnable) => source.program().map(|(program, tool)| {
+        (_, Outcome::NotFound) => source.program().map(|(program, tool)| {
             format!("install {tool}, `{program}`, which mxv did not find on PATH")
         }),
         _ => None,

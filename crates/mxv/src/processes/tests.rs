@@ -422,7 +422,7 @@ fn the_secret_question_names_each_source_by_what_it_reads_and_the_file_that_name
         secrets,
         format!(
             "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as {file} says\n\
-             \x20 api reads AWS_ACCESS_KEY_ID from the AWS profile deploy, through `aws configure export-credentials`, as {file} says\n\
+             \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as {file} says\n\
              \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as {file} says\n\
              Grant them? [y/N] "
         )

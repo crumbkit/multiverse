@@ -39,10 +39,16 @@ workspace may need to act on.
   runs `gh` and `aws` with standard input closed, standard error
   discarded and at most 64 KiB of standard output held in memory, within
   the unit's 20 seconds, and quotes nothing they print. The manifest
-  check refuses an `env` source that names `PATH`, `HOME`, a variable
-  that `op` reads or one that starts with `MXV_`, and a `host` or
-  `profile` that is not plain text, so neither can become another
-  argument.
+  check refuses an `env` source that names `PATH`, `HOME`, or a variable
+  whose name starts with `OP_` or `MXV_`, and a `host` or `profile` that
+  is not plain text, so neither can become another argument. mxv runs
+  `gh` and `aws` only from an absolute directory of `PATH`, as an
+  executable file, so a relative or empty `PATH` entry cannot make it run
+  a repository's own `bin/gh`. An AWS grant names the profile and the
+  field, so a changed field asks again. `mxv preflight` and the
+  announcement of `mxv new`, `mxv restore` and `mxv up` run `gh auth
+  status` and `aws sts get-caller-identity` without a grant, because
+  they give mxv no value.
 
 - When a process loses a need for a postgres service, `up` now also
   revokes CONNECT and TEMPORARY that its role holds directly on that

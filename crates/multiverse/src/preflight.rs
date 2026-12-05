@@ -28,6 +28,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::host_binary::find_program;
 use crate::manifest::{HostSource, Secret};
 use crate::phase_plan::CallerEnvironment;
 use crate::process::{Ran, run_command};
@@ -52,6 +53,9 @@ pub enum Outcome {
     Failed,
     /// The program could not be started.
     Unrunnable,
+    /// mxv found the program of its own check of a source table on no
+    /// absolute directory of `PATH`, so it did not run.
+    NotFound,
     /// The command was still running at the timeout, and mxv killed it.
     TimedOut,
     /// No person approved the command line, so mxv did not run it.
@@ -116,6 +120,9 @@ pub struct Checked {
     pub sign_in: Option<String>,
     /// The table's source, when it names one, whose check is mxv's own.
     pub source: Option<HostSource>,
+    /// The directory of the manifest file that names a source table, such
+    /// as a checkout's, or `None` for a table with a check.
+    pub dir: Option<PathBuf>,
 }
 
 /// The result of checking every secret of a workspace.
@@ -149,6 +156,7 @@ impl Preflight {
                     outcome,
                     sign_in: failed.then(|| secret.sign_in.clone()),
                     source: None,
+                    dir: None,
                 }
             })
             .collect();
@@ -159,7 +167,10 @@ impl Preflight {
     /// names a source, in name order with the rest. It runs mxv's own check
     /// of each source from `caller`'s `PATH`, for at most `timeout`, or for
     /// a variable checks that `caller` sets it. A program that is on no
-    /// directory of `PATH` is unrunnable and does not start.
+    /// absolute directory of `PATH`, as an executable file, is not found
+    /// and does not start; a relative directory is skipped, so a
+    /// repository's own `bin/gh` never runs. These checks need no grant,
+    /// because they print no value to mxv.
     #[must_use]
     pub fn with_sources(
         mut self,
@@ -174,7 +185,7 @@ impl Preflight {
             let seen = known
                 .iter()
                 .find(|(other, _)| {
-                    other.check() == source.check() && other.reference() == source.reference()
+                    other.check() == source.check() && other.reads() == source.reads()
                 })
                 .map(|(_, outcome)| *outcome);
             let outcome = seen.unwrap_or_else(|| check_source(source, dir, caller, timeout));
@@ -186,6 +197,7 @@ impl Preflight {
                     .then(|| source.sign_in())
                     .flatten(),
                 source: Some(source.clone()),
+                dir: Some(dir.clone()),
             });
         }
         self.checked.sort_by(|a, b| a.name.cmp(&b.name));
@@ -228,7 +240,7 @@ impl Preflight {
             for checked in &missing {
                 let (list, action) = match (&checked.source, &checked.sign_in) {
                     (Some(HostSource::Env { variable }), _) => (&mut sets, variable.clone()),
-                    (Some(source), Some(sign_in)) if checked.outcome == Outcome::Unrunnable => {
+                    (Some(source), Some(sign_in)) if checked.outcome == Outcome::NotFound => {
                         let (program, tool) = source.program().unwrap_or(("", ""));
                         (
                             &mut runs,
@@ -296,20 +308,15 @@ fn check_source(
 ) -> Outcome {
     let Some(check) = source.check() else {
         let set = caller
-            .variable(source.reference())
+            .variable(source.reads())
             .is_some_and(|value| !value.is_empty());
         return if set { Outcome::Works } else { Outcome::Failed };
     };
     let Some((program, arguments)) = check.words().split_first() else {
         return Outcome::Unrunnable;
     };
-    let Some(found) = caller
-        .path_dirs()
-        .into_iter()
-        .map(|path| path.join(program))
-        .find(|candidate| candidate.is_file())
-    else {
-        return Outcome::Unrunnable;
+    let Some(found) = find_program(&caller.path_dirs(), program) else {
+        return Outcome::NotFound;
     };
     let mut words = vec![found.display().to_string()];
     words.extend(arguments.iter().cloned());

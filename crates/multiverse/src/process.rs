@@ -157,8 +157,8 @@ pub(crate) enum Printed {
     /// The program exited with 0, and printed this on standard output,
     /// which is zeroed when it is dropped.
     Output(Zeroizing<Vec<u8>>),
-    /// The program exited with another code or a signal, or printed more
-    /// than [`MOST_KEPT_BYTES`].
+    /// The program exited with another code or a signal, printed more
+    /// than [`MOST_KEPT_BYTES`], or could not be waited for or read.
     Failed,
     /// The program could not be started.
     Unstartable,
@@ -209,8 +209,8 @@ pub(crate) fn read_printed(program: &Path, arguments: &[String], deadline: Insta
         },
         Err(RunError::Start(_)) => Printed::Unstartable,
         // crumbkit-process could not wait for the program or read it, and
-        // has killed and reaped its group.
-        Err(_) => Printed::TimedOut,
+        // has killed and reaped its group; that is no timeout.
+        Err(_) => Printed::Failed,
     }
 }
 

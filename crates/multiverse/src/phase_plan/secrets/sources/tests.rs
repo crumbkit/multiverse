@@ -286,7 +286,7 @@ fn a_gh_that_outlives_the_deadline_times_out_and_its_child_is_killed_with_it() {
     assert_eq!(failure, SourceFailure::TimedOut);
     assert_eq!(
         failure.reason(&github()),
-        "`gh auth token` did not answer within 20 seconds"
+        "`gh auth token` did not answer before the unit's 20 seconds to read its secrets ran out"
     );
     let child = std::fs::read_to_string(&pid).unwrap();
     #[expect(
@@ -317,6 +317,11 @@ struct Workspace {
 
 impl Workspace {
     fn new(sources: &[(Holder, &str, HostSource)]) -> Self {
+        Self::with_spec(SPEC, sources)
+    }
+
+    /// Returns the workspace whose units each read the starmap file `spec`.
+    fn with_spec(spec: &str, sources: &[(Holder, &str, HostSource)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let mut manifest = Manifest::parse(
@@ -326,7 +331,7 @@ impl Workspace {
         .unwrap();
         for unit in ["web", "api"] {
             std::fs::create_dir_all(root.join(unit)).unwrap();
-            write(root.join(unit).join("starmap.toml"), SPEC);
+            write(root.join(unit).join("starmap.toml"), spec);
             // A merged manifest gives each process the absolute directory
             // of its checkout.
             manifest.processes.get_mut(unit).unwrap().cwd = root.join(unit);
@@ -541,4 +546,218 @@ fn a_granted_source_that_cannot_be_read_fails_its_unit_with_the_source_failure()
         SecretProblem::Source(SourceFailure::Failed)
     );
     assert_eq!(failure.file, workspace.root().join("mxv.toml"));
+}
+
+#[test]
+fn a_gh_on_a_relative_path_entry_is_never_run_and_fails_as_not_installed() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let log = std::fs::canonicalize(dir.path()).unwrap().join("gh.log");
+    fake(
+        dir.path(),
+        "gh",
+        &format!(
+            "echo ran >> '{}'\nprintf '%s\\n' '{FAKE_TOKEN}'\n",
+            log.display()
+        ),
+    );
+    let relative = PathBuf::from(dir.path().file_name().unwrap());
+    let caller = caller(&relative, &[]);
+
+    let failure = HostReader::new(&caller)
+        .read(&github(), soon())
+        .unwrap_err();
+
+    assert_eq!(failure, SourceFailure::NotInstalled);
+    assert!(
+        runs(&log).is_empty(),
+        "mxv ran the gh of a relative PATH entry"
+    );
+}
+
+#[test]
+fn a_gh_on_an_absolute_path_entry_after_a_relative_one_is_run() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    fake(
+        dir.path(),
+        "gh",
+        &format!("printf '%s\\n' '{FAKE_TOKEN}'\n"),
+    );
+    let relative = PathBuf::from(dir.path().file_name().unwrap());
+    let absolute = std::fs::canonicalize(dir.path()).unwrap();
+    let path = std::env::join_paths([relative, absolute]).unwrap();
+    let caller = CallerEnvironment::from_vars([(OsString::from("PATH"), path)]);
+
+    let token = HostReader::new(&caller).read(&github(), soon()).unwrap();
+
+    assert_eq!(token.expose(), FAKE_TOKEN);
+}
+
+#[test]
+fn a_timed_out_read_is_not_kept_so_the_next_unit_runs_gh_with_its_own_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let log = dir.path().join("gh.log");
+    fake(
+        &bin,
+        "gh",
+        &format!("echo ran >> '{}'\nsleep 30\n", log.display()),
+    );
+    let caller = caller(&bin, &[]);
+    let reader = HostReader::new(&caller);
+
+    for _ in 0..2 {
+        let failure = reader
+            .read(&github(), Instant::now() + Duration::from_millis(500))
+            .unwrap_err();
+        assert_eq!(failure, SourceFailure::TimedOut);
+    }
+
+    assert_eq!(runs(&log).len(), 2);
+}
+
+#[test]
+fn a_failed_read_is_kept_so_the_next_unit_does_not_run_gh_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let log = dir.path().join("gh.log");
+    fake(
+        &bin,
+        "gh",
+        &format!("echo ran >> '{}'\nexit 1\n", log.display()),
+    );
+    let caller = caller(&bin, &[]);
+    let reader = HostReader::new(&caller);
+
+    for _ in 0..2 {
+        assert_eq!(
+            reader.read(&github(), soon()).unwrap_err(),
+            SourceFailure::Failed
+        );
+    }
+
+    assert_eq!(runs(&log).len(), 1);
+}
+
+#[test]
+fn an_aws_grant_names_the_field_so_another_field_is_another_reference() {
+    let secret = SecretSource::Host(aws(AwsField::SecretAccessKey));
+    let key = SecretSource::Host(aws(AwsField::AccessKeyId));
+
+    assert_eq!(
+        secret.reference().as_deref(),
+        Some("deploy#SecretAccessKey")
+    );
+    assert_eq!(key.reference().as_deref(), Some("deploy#AccessKeyId"));
+    assert_eq!(
+        secret.granted_words(),
+        "the secret access key of the AWS profile deploy, through `aws configure export-credentials`"
+    );
+}
+
+#[test]
+fn a_grant_for_one_aws_field_does_not_cover_another_and_aws_never_runs() {
+    let workspace = Workspace::new(&[(
+        Holder::Workspace,
+        "GH_TOKEN",
+        aws(AwsField::SecretAccessKey),
+    )]);
+    let bin = workspace.root().join("bin");
+    let log = workspace.root().join("aws.log");
+    fake(
+        &bin,
+        "aws",
+        &format!(
+            "echo \"$@\" >> '{}'\nprintf '%s' '{FAKE_CREDENTIALS}'\n",
+            log.display()
+        ),
+    );
+
+    let resolved = resolve(
+        &workspace.unit("web"),
+        &bin,
+        &[SecretRead::new(
+            "GH_TOKEN",
+            "aws-profile",
+            "deploy#AccessKeyId",
+        )],
+    );
+
+    assert!(
+        matches!(&resolved, Resolved::Failed(failure) if failure.problem == SecretProblem::NotGranted),
+        "{resolved:?}"
+    );
+    assert!(runs(&log).is_empty(), "mxv ran aws without a grant");
+}
+
+#[test]
+fn a_grant_for_the_aws_field_the_table_names_gives_the_unit_that_field() {
+    let workspace = Workspace::new(&[(
+        Holder::Workspace,
+        "GH_TOKEN",
+        aws(AwsField::SecretAccessKey),
+    )]);
+    let bin = workspace.root().join("bin");
+    fake(&bin, "aws", &format!("printf '%s' '{FAKE_CREDENTIALS}'\n"));
+
+    let resolved = resolve(
+        &workspace.unit("web"),
+        &bin,
+        &[SecretRead::new(
+            "GH_TOKEN",
+            "aws-profile",
+            "deploy#SecretAccessKey",
+        )],
+    );
+
+    let Resolved::Ready { values, .. } = resolved else {
+        panic!("the unit failed: {resolved:?}");
+    };
+    assert_eq!(values[0].1.expose(), "fake-secret-0042");
+}
+
+/// A starmap file whose GH_TOKEN the host generates, optional so the unit
+/// starts without a store.
+const GENERATED_SPEC: &str = "[variables.GH_TOKEN]\npurpose = \"A key the host makes.\"\ntype = \"string\"\nunset = \"optional\"\nshow = \"withheld\"\nsource = \"generated\"\n";
+
+/// A starmap file whose GH_TOKEN is a setting, beside an optional secret.
+const SETTING_SPEC: &str = "[variables.GH_TOKEN]\npurpose = \"A setting.\"\ntype = \"string\"\nunset = { default = \"plain\" }\nshow = \"shown\"\nsource = \"setting\"\n\n[variables.NPM_TOKEN]\npurpose = \"A token.\"\ntype = \"string\"\nunset = \"optional\"\nshow = \"withheld\"\nsource = \"secret\"\n";
+
+/// Returns the messages of the warnings that resolving the unit `web` of
+/// `workspace` gave.
+fn warnings(workspace: &Workspace) -> Vec<String> {
+    let bin = workspace.root().join("bin");
+    match resolve(&workspace.unit("web"), &bin, &[]) {
+        Resolved::Ready { notes, .. } => {
+            notes.iter().map(|note| note.message().to_owned()).collect()
+        }
+        Resolved::Failed(failure) => panic!("the unit failed: {failure:?}"),
+    }
+}
+
+#[test]
+fn a_source_table_for_a_generated_variable_is_ignored_with_a_warning() {
+    let workspace =
+        Workspace::with_spec(GENERATED_SPEC, &[(Holder::Workspace, "GH_TOKEN", github())]);
+
+    let unit = workspace.unit("web");
+    assert_eq!(unit.reads(), Vec::<SecretRead>::new());
+    let warnings = warnings(&workspace);
+    assert!(
+        warnings.iter().any(|warning| warning
+            == "mxv ignored the source of `[secrets.GH_TOKEN]` because the starmap file of web generates GH_TOKEN"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_source_table_for_a_variable_the_unit_does_not_keep_secret_is_ignored_with_a_warning() {
+    let workspace =
+        Workspace::with_spec(SETTING_SPEC, &[(Holder::Workspace, "GH_TOKEN", github())]);
+
+    let warnings = warnings(&workspace);
+    assert!(
+        warnings.iter().any(|warning| warning
+            == "mxv ignored the source of `[secrets.GH_TOKEN]` because the starmap file of web does not declare GH_TOKEN a secret"),
+        "{warnings:?}"
+    );
 }
