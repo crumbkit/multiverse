@@ -36,9 +36,9 @@ mod tests;
 pub(crate) use phased::Forgotten;
 
 pub use phased::{
-    Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Exec, ExecEnd, ExecTarget, Granting,
-    LogOutput, MiseListing, MiseTaskName, PermissionAsk, Place, PreparedTask, SecretAsk, TaskEnd,
-    TaskServices, TaskStart, Volumes,
+    Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Exec, ExecEnd, ExecTarget,
+    GrantRepository, Granting, LogOutput, MiseListing, MiseTaskName, PermissionAsk, Place,
+    PreparedTask, SecretAsk, TaskEnd, TaskServices, TaskStart, Volumes,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.

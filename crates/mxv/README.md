@@ -795,6 +795,19 @@ changes nothing, and `mxv exec` refuses the same way. No flag or variable
 approves a grant. A change that keeps or narrows permissions asks nothing,
 and the grant keeps its wider value.
 
+`mxv grant --list` prints every repository that a live workspace's units
+wait on, once, with its workspaces and what each unit asks for, and writes
+nothing. `mxv grant --all`, or `mxv grant` with workspace names, asks a
+person at a terminal one question that lists them all, and a yes writes
+each repository's grant with exactly what the question printed. A
+repository that the question did not list, or a unit that asks for more
+afterwards, asks again at `mxv up`. Without a terminal it fails with
+`mxv::permissions::not_granted`, names the repositories and writes
+nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
+grant of the workspace's current set of checkouts after a question that
+`--yes` answers, and asks nothing when there is no grant to remove; units
+that run keep running, and the next `mxv up` asks again.
+
 This manifest runs four sandboxed processes beside two containers:
 
 ```toml

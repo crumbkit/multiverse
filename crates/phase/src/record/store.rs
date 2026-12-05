@@ -413,7 +413,7 @@ pub(crate) fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
 ///
 /// Returns [`PhaseError::StateUnwritable`] when the directory cannot be
 /// opened or synced for another reason.
-fn sync_directory(dir: &Path) -> Result<(), PhaseError> {
+pub(crate) fn sync_directory(dir: &Path) -> Result<(), PhaseError> {
     let synced = open(dir).and_then(|handle| handle.sync_all());
     match synced {
         Ok(()) => Ok(()),

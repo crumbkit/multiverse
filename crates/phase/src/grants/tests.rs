@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{
-    Asked, Grant, GrantScope, Grants, Growth, SecretGrants, SecretRead, grant, grant_secrets, path,
-    read, read_secrets, secrets_path,
+    Asked, Grant, GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead, grant,
+    grant_secrets, holds, path, read, read_secrets, revoke, secrets_path,
 };
 use crate::error::PhaseError;
 use crate::name::AppName;
@@ -467,4 +467,164 @@ fn a_corrupt_secret_grant_file_fails_as_unreadable() {
     let error = read_secrets(state.path(), &scope()).unwrap_err();
 
     assert_eq!(error.code(), "phase::grants::unreadable");
+}
+
+/// Writes a permission grant and a secret grant of `scope` under `state`.
+fn granted_both(state: &std::path::Path, scope: &GrantScope) {
+    let growth = Grants::default().growth(&request(&[("api", Grant::Unsandboxed)]));
+    grant(state, scope, &growth, WAIT).unwrap();
+    let asked = reads(&[("api", secret("TOKEN", "op://acme/api/token"))]);
+    grant_secrets(
+        state,
+        scope,
+        &asked,
+        std::time::UNIX_EPOCH + GRANTED_AT,
+        WAIT,
+    )
+    .unwrap();
+}
+
+#[test]
+fn revoke_removes_the_permission_file_and_the_secret_file_and_reports_each() {
+    let state = tempfile::tempdir().unwrap();
+    granted_both(state.path(), &scope());
+
+    let revoked = revoke(state.path(), &scope(), WAIT).unwrap();
+
+    assert_eq!(
+        revoked,
+        Revoked {
+            permissions: true,
+            secrets: true
+        }
+    );
+    assert_eq!(read(state.path(), &scope()).unwrap(), None);
+    assert_eq!(read_secrets(state.path(), &scope()).unwrap(), None);
+}
+
+#[test]
+fn revoking_a_repository_without_a_grant_writes_nothing_and_succeeds() {
+    let state = tempfile::tempdir().unwrap();
+
+    let revoked = revoke(state.path(), &scope(), WAIT).unwrap();
+
+    assert_eq!(
+        revoked,
+        Revoked {
+            permissions: false,
+            secrets: false
+        }
+    );
+    assert!(!state.path().join("grants").exists());
+}
+
+#[test]
+fn a_revoke_that_stops_after_the_permission_file_removes_the_secret_file_on_the_next_run() {
+    let state = tempfile::tempdir().unwrap();
+    granted_both(state.path(), &scope());
+    // The first run removed the permission file and died before the
+    // secret file.
+    std::fs::remove_file(path(state.path(), &scope())).unwrap();
+
+    let revoked = revoke(state.path(), &scope(), WAIT).unwrap();
+
+    assert_eq!(
+        revoked,
+        Revoked {
+            permissions: false,
+            secrets: true
+        }
+    );
+    assert_eq!(read_secrets(state.path(), &scope()).unwrap(), None);
+}
+
+#[test]
+fn revoke_of_one_repository_leaves_another_repositorys_grant() {
+    let state = tempfile::tempdir().unwrap();
+    let other = GrantScope::new("mail", [PathBuf::from("/src/mail")]);
+    granted_both(state.path(), &scope());
+    granted_both(state.path(), &other);
+
+    revoke(state.path(), &scope(), WAIT).unwrap();
+
+    assert_eq!(read(state.path(), &scope()).unwrap(), None);
+    assert!(read(state.path(), &other).unwrap().is_some());
+    assert!(read_secrets(state.path(), &other).unwrap().is_some());
+}
+
+#[test]
+fn a_revoke_whose_lock_another_grant_holds_is_grants_busy_and_removes_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    granted_both(state.path(), &scope());
+    let stem = path(state.path(), &scope()).with_extension("lock");
+    let _held = crate::record::store::take_lock(&stem, Duration::ZERO, &|| false)
+        .unwrap()
+        .unwrap();
+
+    let busy = revoke(state.path(), &scope(), Duration::from_millis(20));
+
+    assert!(
+        matches!(&busy, Err(PhaseError::GrantsBusy { path, .. }) if path == &stem),
+        "{busy:?}"
+    );
+    assert!(read(state.path(), &scope()).unwrap().is_some());
+    assert!(read_secrets(state.path(), &scope()).unwrap().is_some());
+}
+
+#[test]
+fn holds_reports_a_repository_with_a_permission_grant_or_only_a_secret_grant() {
+    let state = tempfile::tempdir().unwrap();
+    let other = GrantScope::new("mail", [PathBuf::from("/src/mail")]);
+    granted_both(state.path(), &scope());
+    granted_both(state.path(), &other);
+    std::fs::remove_file(path(state.path(), &other)).unwrap();
+
+    assert!(holds(state.path(), &scope()));
+    assert!(holds(state.path(), &other));
+}
+
+#[test]
+fn holds_reports_no_grant_for_a_repository_without_either_file_and_writes_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    let other = GrantScope::new("mail", [PathBuf::from("/src/mail")]);
+
+    assert!(!holds(state.path(), &scope()));
+    assert!(!state.path().join("grants").exists());
+    granted_both(state.path(), &other);
+    assert!(!holds(state.path(), &scope()));
+}
+
+#[test]
+fn merged_growth_holds_what_either_asked_for_each_unit() {
+    let grants = granted(&[("web", sandboxed(&["target"], &[]))]);
+    let mut first = grants.growth(&request(&[
+        ("api", sandboxed(&["out"], &[])),
+        ("web", sandboxed(&["target", "cache"], &[])),
+    ]));
+    let second = grants.growth(&request(&[
+        ("api", sandboxed(&[], &["store"])),
+        ("web", Grant::Unsandboxed),
+        ("worker", Grant::Unsandboxed),
+    ]));
+
+    first.merge(&second);
+
+    let apps: BTreeMap<&AppName, &Asked> = first.apps().collect();
+    assert_eq!(
+        apps.get(&app("api")),
+        Some(&&Asked::New(sandboxed(&["out"], &["store"])))
+    );
+    assert_eq!(apps.get(&app("web")), Some(&&Asked::Unsandboxed));
+    assert_eq!(
+        apps.get(&app("worker")),
+        Some(&&Asked::New(Grant::Unsandboxed))
+    );
+    assert_eq!(first.unsandboxed(), 2);
+}
+
+#[test]
+fn growth_that_runs_nothing_outside_the_sandbox_counts_no_unsandboxed_unit() {
+    let growth = Grants::default().growth(&request(&[("api", sandboxed(&["out"], &[]))]));
+
+    assert_eq!(growth.unsandboxed(), 0);
 }

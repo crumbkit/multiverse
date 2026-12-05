@@ -9,6 +9,20 @@ workspace may need to act on.
 
 - A postgres service's `env` may use `{database}`, which is the name of
   the service's database.
+- `mxv grant --list` lists each repository whose units wait for a person's
+  grant, once, with its workspaces and what each unit asks for, and writes
+  nothing. `mxv grant --all`, or `mxv grant` with workspace names, asks a
+  person at a terminal one question about all of them, and a yes writes each
+  repository's grant with what the question printed. Without a terminal it
+  fails with `mxv::permissions::not_granted` and writes nothing. The
+  refusal of `mxv up` and `mxv restart` now also names `mxv grant --list`.
+- `mxv revoke WORKSPACE` removes the permission grant and the secret grant
+  of the workspace's current set of checkouts after a question that `--yes`
+  answers, and asks nothing when there is no grant to remove. Units that
+  run keep running, and the next `mxv up` asks again.
+- The permission questions of `mxv up`, `mxv restart` and `mxv grant` print
+  control characters in a repository's folder name, its paths and a skip
+  reason as escapes, such as `\u{1b}`.
 
 - A `[service.<name>]` of `kind = "ses"` is a local SES. It declares no
   resources, and a process that needs it receives

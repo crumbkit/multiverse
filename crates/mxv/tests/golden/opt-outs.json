@@ -271,7 +271,7 @@
   "declarations": [
     {
       "declaration": "root-verbs",
-      "applies_to": "mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs",
+      "applies_to": "mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs",
       "declares": "Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.",
       "reason": "Workspaces are mxv's everyday resource, and people type these verbs many times a day."
     },
@@ -314,6 +314,11 @@
       "declaration": "passes-on-exit",
       "applies_to": "mxv run",
       "declares": "The command exits with the exit code of the task."
+    },
+    {
+      "declaration": "document-name",
+      "applies_to": "mxv grant",
+      "declares": "The command prints mxv/grant-list/v1, where its path gives the name grant."
     },
     {
       "declaration": "children",
