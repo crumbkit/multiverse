@@ -362,20 +362,26 @@ fn the_script_gives_each_rule_its_jobs_result() {
 
 #[test]
 fn the_script_marks_each_rule_not_run_when_its_job_did_not_finish() {
-    for result in ["skipped", "cancelled"] {
-        let document = results(&[&format!("lane={result}"), "multiverse=success"]);
-        let entries = entries(&document);
-        for (rule, job) in JOB_RULES {
-            let entry = entry(&entries, rule);
-            if job == "lane" {
-                assert_eq!(entry["result"], "not_run", "{entry}");
-                assert_eq!(
-                    entry["code"],
-                    format!("multiverse::lanes::{result}"),
-                    "{entry}"
-                );
-            } else {
-                assert_eq!(entry["result"], "pass", "{entry}");
+    for unfinished in ["lane", "multiverse"] {
+        for result in ["skipped", "cancelled"] {
+            let given = |job: &str| if job == unfinished { result } else { "success" };
+            let document = results(&[
+                &format!("lane={}", given("lane")),
+                &format!("multiverse={}", given("multiverse")),
+            ]);
+            let entries = entries(&document);
+            for (rule, job) in JOB_RULES {
+                let entry = entry(&entries, rule);
+                if job == unfinished {
+                    assert_eq!(entry["result"], "not_run", "{unfinished}={result}: {entry}");
+                    assert_eq!(
+                        entry["code"],
+                        format!("multiverse::lanes::{result}"),
+                        "{unfinished}={result}: {entry}"
+                    );
+                } else {
+                    assert_eq!(entry["result"], "pass", "{unfinished}={result}: {entry}");
+                }
             }
         }
     }
