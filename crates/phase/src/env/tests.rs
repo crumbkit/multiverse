@@ -191,3 +191,37 @@ fn an_environment_that_holds_every_required_variable_passes() {
     super::require(required.iter(), fixed().as_ref()).unwrap();
     super::require([].iter(), fixed().as_ref()).unwrap();
 }
+
+/// Returns an environment that holds each of `names` with the value `x`.
+fn named(names: &[&str]) -> Fixed {
+    Fixed(
+        names
+            .iter()
+            .map(|name| ((*name).to_owned(), "x".to_owned()))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_resolved_name_that_starts_with_ld_or_dyld_fails_with_an_error_that_names_it_and_no_value() {
+    for name in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+        let required = ["LOG_LEVEL".to_owned()];
+
+        let error = super::require(required.iter(), &named(&["LOG_LEVEL", name])).unwrap_err();
+
+        assert_eq!(error.variable(), name);
+        assert_eq!(
+            std::error::Error::source(&error).unwrap().to_string(),
+            "phase gives no process a variable whose name starts with LD_ or DYLD_"
+        );
+        assert!(!format!("{error:?}").contains("\"x\""), "{error:?}");
+    }
+}
+
+#[test]
+fn resolved_names_that_do_not_start_with_ld_or_dyld_pass() {
+    let required = ["LOG_LEVEL".to_owned()];
+    let names = ["LOG_LEVEL", "LD", "LDFLAGS", "DYLD", "MY_LD_PATH"];
+
+    super::require(required.iter(), &named(&names)).unwrap();
+}

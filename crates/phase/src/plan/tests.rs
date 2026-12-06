@@ -423,6 +423,30 @@ fn a_variable_name_is_an_ascii_letter_or_underscore_then_letters_digits_and_unde
 }
 
 #[test]
+fn a_plan_refuses_a_variable_name_that_starts_with_ld_or_dyld() {
+    for name in ["LD_LIBRARY_PATH", "LD_", "DYLD_LIBRARY_PATH", "DYLD_"] {
+        for mut app in [host_app("api"), container_app("db")] {
+            app.processes[0].env.insert(name.into());
+            assert_eq!(
+                process_problem(app),
+                ProcessProblem::LoaderVariable(name.into()),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_plan_admits_a_variable_name_that_only_resembles_one_that_starts_with_ld_or_dyld() {
+    for name in ["LOG_LEVEL", "LD", "LDFLAGS", "DYLD", "MY_LD_PATH"] {
+        for mut app in [host_app("api"), container_app("db")] {
+            app.processes[0].env.insert(name.into());
+            assert!(plan(vec![app]).is_ok(), "{name}");
+        }
+    }
+}
+
+#[test]
 fn a_plan_refuses_an_override_name_that_a_process_cannot_receive() {
     let mut api = host_app("api");
     api.overrides.insert(String::new());

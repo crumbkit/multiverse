@@ -24,6 +24,10 @@ pub enum ProcessProblem {
     /// The process receives a variable whose name a process cannot receive.
     #[non_exhaustive]
     BadVariableName(String),
+    /// The process receives a variable whose name starts with `LD_` or
+    /// `DYLD_`, which phase gives no process.
+    #[non_exhaustive]
+    LoaderVariable(String),
     /// The process marks a variable optional that it does not receive.
     #[non_exhaustive]
     UndeclaredOptional(String),
@@ -114,6 +118,10 @@ impl fmt::Display for ProcessProblem {
             Self::BadVariableName(name) => write!(
                 formatter,
                 "it receives the variable {name:?}, which a process cannot receive"
+            ),
+            Self::LoaderVariable(name) => write!(
+                formatter,
+                "it receives the variable {name:?}, which phase gives no process, because names that start with LD_ or DYLD_ configure the dynamic loader; remove it, or set it inside the command that the process runs"
             ),
             Self::UndeclaredOptional(name) => write!(
                 formatter,

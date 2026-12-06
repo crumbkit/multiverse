@@ -12,7 +12,7 @@ use super::probe::{
 };
 use super::restart::Restart;
 use super::{AppPlan, MOST_READY_TIMEOUT, MOST_STOP_GRACE, ProcessKind, ProcessPlan, RunnerKind};
-use crate::name::{AppName, PortName, ProcessName, is_variable_name};
+use crate::name::{AppName, PortName, ProcessName, is_loader_variable, is_variable_name};
 use crate::source::Source;
 
 mod process_problem;
@@ -827,6 +827,9 @@ fn check_process(app: &AppPlan, process: &ProcessPlan) -> Result<(), ProcessProb
     }
     if let Some(name) = process.env.iter().find(|name| !is_variable_name(name)) {
         return Err(ProcessProblem::BadVariableName(name.clone()));
+    }
+    if let Some(name) = process.env.iter().find(|name| is_loader_variable(name)) {
+        return Err(ProcessProblem::LoaderVariable(name.clone()));
     }
     if let Some(name) = process
         .optional_env

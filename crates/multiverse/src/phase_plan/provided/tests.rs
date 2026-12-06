@@ -363,6 +363,34 @@ fn a_bind_with_an_unknown_qualifier_fails_with_provided_unknown() {
 }
 
 #[test]
+fn a_provided_name_that_starts_with_ld_or_dyld_fails_with_a_message_that_names_it() {
+    for name in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+        let failure = shelf_failure(&variable(
+            name,
+            r#"{ provided = "multiverse/port", app = "catalogue/api" }"#,
+            false,
+        ));
+        assert!(matches!(failure.kind, UnrunnableKind::Plan), "{failure:?}");
+        assert!(
+            failure
+                .message
+                .contains(&format!("it receives the variable \"{name}\"")),
+            "{failure:?}"
+        );
+    }
+}
+
+#[test]
+fn a_provided_ordinary_name_is_admitted() {
+    let vars = shelf_variables(&variable(
+        "LDFLAGS",
+        r#"{ provided = "multiverse/port", app = "catalogue/api" }"#,
+        false,
+    ));
+    assert_eq!(vars["LDFLAGS"], "41000");
+}
+
+#[test]
 fn a_manifest_variable_beats_a_provided_one() {
     let vars = shelf_variables(&variable(
         "CATALOGUE_NOTE",
