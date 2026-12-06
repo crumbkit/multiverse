@@ -373,6 +373,106 @@ fn exec_waits_for_the_lifecycle_lock_until_its_deadline() {
     drop(held);
 }
 
+/// Returns the request to create the file `marker` in the context of
+/// `api/server`.
+fn touches(marker: &Path) -> ExecRequest {
+    ExecRequest::new(
+        "api".parse().unwrap(),
+        "server".parse().unwrap(),
+        vec!["touch".into(), marker.display().to_string()],
+        ExecIo::Inherit { terminal: false },
+    )
+}
+
+#[test]
+fn a_cancel_during_the_wait_for_the_lifecycle_lock_starts_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir().unwrap();
+    let (phase, plan) = world(state.path(), checkout.path(), None);
+    let held = RunStore::new(state.path())
+        .lock(&id(), Duration::ZERO)
+        .unwrap();
+    let marker = state.path().join("ran");
+    let cancel = Cancel::new();
+    let setter = cancel.clone();
+    let canceller = std::thread::spawn(move || {
+        crate::clock::pause(Duration::from_millis(200));
+        setter.cancel();
+    });
+    let begun = Instant::now();
+
+    let ended = phase.exec(
+        &plan,
+        touches(&marker),
+        &greeting(),
+        begun + Duration::from_secs(30),
+        &cancel,
+    );
+    let waited = begun.elapsed();
+
+    canceller.join().unwrap();
+    drop(held);
+    assert_eq!(ended.unwrap().signal(), Some(15));
+    assert!(
+        waited < Duration::from_secs(15),
+        "exec returned after {waited:?}"
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
+fn exec_runs_its_command_once_the_lifecycle_lock_is_free() {
+    let state = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir().unwrap();
+    let (phase, plan) = world(state.path(), checkout.path(), None);
+    let held = RunStore::new(state.path())
+        .lock(&id(), Duration::ZERO)
+        .unwrap();
+    let marker = state.path().join("ran");
+    let holder = std::thread::spawn(move || {
+        crate::clock::pause(Duration::from_millis(200));
+        drop(held);
+    });
+
+    let ended = phase.exec(
+        &plan,
+        touches(&marker),
+        &greeting(),
+        Instant::now() + Duration::from_secs(30),
+        &Cancel::new(),
+    );
+
+    holder.join().unwrap();
+    assert_eq!(ended.unwrap().code(), Some(0));
+    assert!(marker.exists());
+}
+
+#[test]
+fn a_command_cancelled_before_it_starts_never_runs() {
+    let scratch = tempfile::tempdir().unwrap();
+    let marker = scratch.path().join("ran");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test builds a command for the exec runner"
+    )]
+    let mut command = Command::new("touch");
+    command.arg(&marker);
+    let cancel = Cancel::new();
+    cancel.cancel();
+
+    let status = run(
+        command,
+        Session::Caller,
+        ExecIo::Inherit { terminal: false },
+        &cancel,
+        Duration::from_secs(2),
+    )
+    .unwrap();
+
+    assert_eq!(status.signal(), Some(15));
+    assert!(!marker.exists());
+}
+
 #[test]
 fn a_cancelled_command_is_stopped_with_term() {
     #[expect(

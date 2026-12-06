@@ -368,6 +368,11 @@ workspace may need to act on.
   has ended, and then ends as `SIGTERM` ends it. A `SIGKILL` of mxv still
   leaves the task running. Builds of `mxv up` and `mxv restart`, and
   `mxv exec`, still end mxv at once on `SIGTERM`.
+- A `SIGTERM` to `mxv run` while its task waits for another command of the
+  workspace, such as an `mxv up`, ends mxv and starts no task. A Ctrl-C
+  during the same wait now ends a build of `mxv up` or `mxv restart`, and a
+  sandboxed `mxv exec`, at once. Before, each waited up to 10 minutes for
+  the other command first.
 - `mxv up` refuses a postgres cluster whose `PG_VERSION` cannot be read,
   or whose `postgres/` directory holds files and no `PG_VERSION`, with
   `mxv::postgres::cluster_unreadable`, which names the file and its
