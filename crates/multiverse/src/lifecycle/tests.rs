@@ -416,6 +416,7 @@ fn a_removal_that_fails_after_the_record_is_deleted_is_unfinished_and_names_what
             unfinished.left,
             Leftovers {
                 run_files,
+                phase: Vec::new(),
                 volumes: Vec::new(),
                 services: Some(services.clone()),
             },

@@ -30,6 +30,10 @@ pub struct Leftovers {
     /// The directory of the run files, or `None` when the removal deleted
     /// them.
     pub run_files: Option<PathBuf>,
+    /// Phase's run record and directory of logs of the workspace's stable
+    /// id, those that exist, when the deletion of the run files failed.
+    /// Unlike `run_files`, `mxv repair --orphans` finds them by the id.
+    pub phase: Vec<PathBuf>,
     /// The docker names of the volumes, or none when the workspace had none
     /// or the removal deleted them.
     pub volumes: Vec<String>,
@@ -60,8 +64,15 @@ impl Leftovers {
             RemovalStep::Volumes => (None, volumes),
             RemovalStep::ServiceData => (None, Vec::new()),
         };
+        let phase = workspace
+            .id
+            .as_ref()
+            .filter(|_| run_files.is_some())
+            .map(|id| runs.phase_paths(id))
+            .unwrap_or_default();
         Self {
             run_files,
+            phase,
             volumes,
             services,
         }

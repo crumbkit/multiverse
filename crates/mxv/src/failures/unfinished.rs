@@ -35,23 +35,52 @@ struct StoppedArchive {
 
 impl StoppedArchive {
     /// Returns how `archive` holds back what remains of `workspace`, or
-    /// `None` when the archive finished, or when it is an older workspace's
-    /// and no run files remain.
+    /// `None` when it is an older workspace's and no run files remain.
     fn holding(archive: &Archive, workspace: &Workspace, left: &Leftovers) -> Option<Self> {
         let same = same_workspace(archive, workspace);
-        (archive.state != ArchiveState::Archived && (same || left.run_files.is_some())).then(|| {
-            Self {
-                retired: archive.counts_as_retired(),
-                same,
-            }
+        (same || left.run_files.is_some()).then(|| Self {
+            retired: archive.counts_as_retired(),
+            same,
+        })
+    }
+}
+
+/// An archive of the workspace's name that keeps `mxv repair --orphans`
+/// from something that the removal left.
+#[derive(Clone, Copy, Debug)]
+enum HoldingArchive {
+    /// The archive stopped partway.
+    Stopped(StoppedArchive),
+    /// The archive finished, and its record holds the workspace's stable
+    /// id, as a restore that stopped before it deleted the archive leaves
+    /// it. `mxv remove --archived` deletes it.
+    Finished {
+        /// Whether the archive's record says that containers had run.
+        /// `mxv remove --archived` keeps the docker volumes otherwise.
+        containers_ran: bool,
+    },
+}
+
+impl HoldingArchive {
+    /// Returns how `archive` holds back what remains of `workspace`, or
+    /// `None` when `mxv repair --orphans` deletes all of it. A finished
+    /// archive holds only what that repair finds by the stable id, so it
+    /// does not hold the directory of the run files.
+    fn holding(archive: &Archive, workspace: &Workspace, left: &Leftovers) -> Option<Self> {
+        if archive.state != ArchiveState::Archived {
+            return StoppedArchive::holding(archive, workspace, left).map(Self::Stopped);
+        }
+        let same_id = workspace.id.is_some() && workspace.id == archive.workspace_id;
+        let by_id = !left.phase.is_empty() || !left.volumes.is_empty() || left.services.is_some();
+        (same_id && by_id).then_some(Self::Finished {
+            containers_ran: archive.containers_ran,
         })
     }
 }
 
 /// A removal that deleted the workspace's record and checkouts and then
 /// failed. `mxv remove` finds no record of the name any more, so
-/// `mxv repair --orphans` deletes what remains, once no archive that
-/// stopped partway holds it.
+/// `mxv repair --orphans` deletes what remains, once no archive holds it.
 #[derive(Debug)]
 pub(crate) struct RemoveUnfinished {
     /// The workspace's name.
@@ -63,7 +92,7 @@ pub(crate) struct RemoveUnfinished {
     /// Why the step failed.
     error: Error,
     /// The archive that keeps `mxv repair --orphans` from what remains.
-    archive: Option<StoppedArchive>,
+    archive: Option<HoldingArchive>,
 }
 
 impl RemoveUnfinished {
@@ -75,7 +104,7 @@ impl RemoveUnfinished {
         let archive = archives.read(&workspace.name).ok().flatten();
         Self {
             archive: archive
-                .and_then(|archive| StoppedArchive::holding(&archive, workspace, &unfinished.left)),
+                .and_then(|archive| HoldingArchive::holding(&archive, workspace, &unfinished.left)),
             name: workspace.name.to_string(),
             step: unfinished.step,
             left: unfinished.left,
@@ -94,9 +123,52 @@ impl RemoveUnfinished {
         }
     }
 
+    /// Returns the sentences that name a finished archive, the commands
+    /// that delete everything, the first of which is the recovery, and what
+    /// it means to keep the archive. `mxv remove --archived` deletes no run
+    /// files, and no docker volumes unless `containers_ran`, so
+    /// `mxv repair --orphans` deletes those once the archive is gone.
+    fn finished_steps(&self, containers_ran: bool) -> String {
+        let name = &self.name;
+        let volumes = self.volumes_flag();
+        let (archived, swept) = if containers_ran {
+            (volumes, "")
+        } else {
+            ("", volumes)
+        };
+        let deleted = match (!archived.is_empty(), self.left.services.is_some()) {
+            (true, true) => "the archive, the docker volumes and the service data",
+            (true, false) => "the archive and the docker volumes",
+            (false, true) => "the archive and the service data",
+            (false, false) => "the archive",
+        };
+        let remove = format!(
+            "`mxv remove --archived {name}{archived}`, which after you confirm deletes {deleted}, so `mxv restore` cannot bring {name} back"
+        );
+        let commands = if self.left.run_files.is_some() || !swept.is_empty() {
+            format!(
+                "in order: (1) {remove}; (2) `mxv repair --orphans{swept}`. {}",
+                sweeps("The `--orphans` repair", !swept.is_empty())
+            )
+        } else {
+            remove
+        };
+        let stay = match (!volumes.is_empty(), self.left.services.is_some()) {
+            (true, true) => "the docker volumes and the service data stay",
+            (true, false) => "the docker volumes stay",
+            (false, true) => "the service data stays",
+            // Only phase's run record or logs, which the message counts as
+            // run files.
+            (false, false) => "what it holds stays",
+        };
+        format!(
+            "An archive of {name} also remains, and `mxv repair --orphans` skips what it holds. To delete everything, run {commands}. If you keep the archive, {stay}, and `mxv restore {name} --dry-run` checks whether the commits that a restore needs are still there"
+        )
+    }
+
     /// Returns the sentences that name `archive` and the commands that
     /// delete everything, in order. The first is the recovery.
-    fn archive_steps(&self, archive: StoppedArchive) -> String {
+    fn stopped_steps(&self, archive: StoppedArchive) -> String {
         let name = &self.name;
         let flag = self.volumes_flag();
         let first = if archive.retired {
@@ -119,11 +191,18 @@ impl RemoveUnfinished {
                 retired: false,
             } => format!(
                 "(2) `mxv repair --orphans --delete-aside`, which deletes every archive that a repair moved aside, with the only copies of its files; (3) `mxv repair --orphans{flag}`. {}",
-                sweeps("Each `--orphans` repair")
+                if flag.is_empty() {
+                    sweeps("Each `--orphans` repair", false)
+                } else {
+                    sweeps(
+                        "Except that (2) keeps docker data volumes, each `--orphans` repair",
+                        true,
+                    )
+                }
             ),
             StoppedArchive { same: false, .. } => format!(
                 "(2) `mxv repair --orphans{flag}`. {}",
-                sweeps("The `--orphans` repair")
+                sweeps("The `--orphans` repair", !flag.is_empty())
             ),
         };
         format!(
@@ -161,11 +240,19 @@ impl RemoveUnfinished {
 }
 
 /// Returns the sentence that says what `repair`, the sentence's subject and
-/// a run of `mxv repair --orphans`, covers. Its question and the text of its dry run
-/// leave out some docker volumes, which the JSON document names.
-fn sweeps(repair: &str) -> String {
+/// a run of `mxv repair --orphans`, covers. Without `--delete-volumes`, so
+/// when `volumes` is false, that run neither lists nor deletes the docker
+/// volumes that hold the data of a workspace. With it, its question and the
+/// text of its dry run leave out some of them, which the JSON document
+/// names.
+fn sweeps(repair: &str, volumes: bool) -> String {
+    let covers = if volumes {
+        "covers everything"
+    } else {
+        "keeps docker data volumes and covers everything else"
+    };
     format!(
-        "{repair} covers everything that no record names, including what other removed workspaces left, and asks before it deletes; with `--dry-run --json` it lists all of that and deletes nothing"
+        "{repair} {covers} that no record names, including what other removed workspaces left, and asks before it deletes; with `--dry-run --json` it lists all of that and deletes nothing"
     )
 }
 
@@ -199,15 +286,20 @@ impl fmt::Display for RemoveUnfinished {
             ("remain", "them")
         };
         match self.archive {
-            Some(archive) => write!(
+            Some(HoldingArchive::Stopped(archive)) => write!(
                 formatter,
                 " Its {list} {remain}. {}",
-                self.archive_steps(archive)
+                self.stopped_steps(archive)
+            ),
+            Some(HoldingArchive::Finished { containers_ran }) => write!(
+                formatter,
+                " Its {list} {remain}. {}",
+                self.finished_steps(containers_ran)
             ),
             None => write!(
                 formatter,
                 " Its {list} {remain} until a repair deletes {them}. {}",
-                sweeps("That repair")
+                sweeps("That repair", !self.left.volumes.is_empty())
             ),
         }
     }
@@ -227,11 +319,21 @@ impl Failure for RemoveUnfinished {
 
     fn recovery(&self) -> Recovery {
         Recovery::Run(match self.archive {
-            Some(StoppedArchive { retired: true, .. }) => {
+            Some(HoldingArchive::Stopped(StoppedArchive { retired: true, .. })) => {
                 Call::new(&["archive"]).value("workspace", &self.name)
             }
-            Some(StoppedArchive { retired: false, .. }) => {
+            Some(HoldingArchive::Stopped(StoppedArchive { retired: false, .. })) => {
                 Call::new(&["repair"]).value("name", &self.name)
+            }
+            Some(HoldingArchive::Finished { containers_ran }) => {
+                let remove = Call::new(&["remove"])
+                    .flag("archived")
+                    .value("name", &self.name);
+                if containers_ran && !self.left.volumes.is_empty() {
+                    remove.flag("delete_volumes")
+                } else {
+                    remove
+                }
             }
             None => {
                 let sweep = Call::new(&["repair"]).flag("orphans");

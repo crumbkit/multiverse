@@ -2,7 +2,7 @@ use clap::CommandFactory as _;
 use crumbkit::{Call, DryRun, Failure as _, Recovery, Run, Sink, ViewFlags};
 use multiverse::{Error, Leftovers, RemovalStep};
 
-use super::{REMOVE_UNFINISHED, RemoveUnfinished, StoppedArchive};
+use super::{HoldingArchive, REMOVE_UNFINISHED, RemoveUnfinished, StoppedArchive};
 use crate::cli::{Cli, TOOL};
 
 /// Where the fixture's service data is.
@@ -16,6 +16,7 @@ fn volumes_in_use() -> RemoveUnfinished {
         step: RemovalStep::Volumes,
         left: Leftovers {
             run_files: None,
+            phase: Vec::new(),
             volumes: vec!["mxv-7f3c-db".to_owned()],
             services: Some(SERVICES.into()),
         },
@@ -69,6 +70,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
         RemovalStep::RunFiles,
         Leftovers {
             run_files: Some("/state/runs/reading-list".into()),
+            phase: Vec::new(),
             volumes: Vec::new(),
             services: Some(SERVICES.into()),
         },
@@ -84,7 +86,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
     );
     assert!(
         text.ends_with(&format!(
-            ". Its run files and its service data at {SERVICES}, which holds the PostgreSQL cluster and its secret, remain until a repair deletes them. That repair covers everything that no record names, including what other removed workspaces left, and asks before it deletes; with `--dry-run --json` it lists all of that and deletes nothing"
+            ". Its run files and its service data at {SERVICES}, which holds the PostgreSQL cluster and its secret, remain until a repair deletes them. That repair keeps docker data volumes and covers everything else that no record names, including what other removed workspaces left, and asks before it deletes; with `--dry-run --json` it lists all of that and deletes nothing"
         )),
         "{text}"
     );
@@ -120,6 +122,7 @@ fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
         RemovalStep::ServiceData,
         Leftovers {
             run_files: None,
+            phase: Vec::new(),
             volumes: Vec::new(),
             services: Some(SERVICES.into()),
         },
@@ -138,7 +141,7 @@ fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
         text.contains(&format!(". Its service data at {SERVICES}, which")),
         "{text}"
     );
-    assert!(!text.contains("volumes"), "{text}");
+    assert!(!text.contains("docker volumes"), "{text}");
     assert!(
         text.contains(", remains until a repair deletes it. "),
         "{text}"
@@ -182,11 +185,12 @@ fn a_stopped_archive_whose_removal_left_no_volumes_gets_no_delete_volumes() {
     for retired in [false, true] {
         for same in [false, true] {
             let failure = RemoveUnfinished {
-                archive: Some(StoppedArchive { retired, same }),
+                archive: Some(HoldingArchive::Stopped(StoppedArchive { retired, same })),
                 ..unwritable(
                     RemovalStep::RunFiles,
                     Leftovers {
                         run_files: Some("/state/runs/reading-list".into()),
+                        phase: Vec::new(),
                         volumes: Vec::new(),
                         services: Some(SERVICES.into()),
                     },
@@ -195,6 +199,7 @@ fn a_stopped_archive_whose_removal_left_no_volumes_gets_no_delete_volumes() {
 
             let text = failure.to_string();
             assert!(text.contains(" run in order: (1) `mxv "), "{text}");
+            assert!(!text.contains("covers everything that"), "{text}");
             assert!(!text.contains("--delete-volumes"), "{text}");
         }
     }
@@ -203,7 +208,7 @@ fn a_stopped_archive_whose_removal_left_no_volumes_gets_no_delete_volumes() {
 #[test]
 fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order() {
     let beside = |retired, same| RemoveUnfinished {
-        archive: Some(StoppedArchive { retired, same }),
+        archive: Some(HoldingArchive::Stopped(StoppedArchive { retired, same })),
         ..volumes_in_use()
     };
     snapbox::assert_data_eq!(
@@ -231,6 +236,55 @@ fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order()
         printed(&older(true), false),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished-older-retired.txt": Text]
             .raw()
+    );
+}
+
+#[test]
+fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_archive() {
+    let beside = |containers_ran| RemoveUnfinished {
+        archive: Some(HoldingArchive::Finished { containers_ran }),
+        ..volumes_in_use()
+    };
+    snapbox::assert_data_eq!(
+        printed(&beside(true), false),
+        snapbox::file!["../../../tests/golden/failures/remove-unfinished-archived.txt": Text].raw()
+    );
+    snapbox::assert_data_eq!(
+        printed(&beside(false), false),
+        snapbox::file!["../../../tests/golden/failures/remove-unfinished-archived-volumes.txt": Text]
+            .raw()
+    );
+    let run_files = RemoveUnfinished {
+        step: RemovalStep::RunFiles,
+        left: Leftovers {
+            run_files: Some("/state/runs/reading-list".into()),
+            ..volumes_in_use().left
+        },
+        ..beside(true)
+    };
+    snapbox::assert_data_eq!(
+        printed(&run_files, false),
+        snapbox::file!["../../../tests/golden/failures/remove-unfinished-archived-run-files.txt": Text]
+            .raw()
+    );
+}
+
+#[test]
+fn the_commands_for_a_retiring_archive_say_that_the_second_keeps_docker_data_volumes() {
+    let text = RemoveUnfinished {
+        archive: Some(HoldingArchive::Stopped(StoppedArchive {
+            retired: false,
+            same: true,
+        })),
+        ..volumes_in_use()
+    }
+    .to_string();
+
+    assert!(
+        text.contains(
+            "(3) `mxv repair --orphans --delete-volumes`. Except that (2) keeps docker data volumes, each `--orphans` repair covers everything that no record names, including"
+        ),
+        "{text}"
     );
 }
 

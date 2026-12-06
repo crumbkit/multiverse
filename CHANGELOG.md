@@ -375,10 +375,13 @@ workspace may need to act on.
   `mxv::remove::unfinished`. It names the run files, docker volumes and
   service data that remain, and its recovery runs `mxv repair --orphans`,
   with `--delete-volumes` when docker volumes remain. It says that this
-  repair also covers what other removed workspaces left. When an archive of
+  repair also covers what other removed workspaces left, and that it keeps
+  docker data volumes when it runs without `--delete-volumes`. When an archive of
   the name that stopped partway holds what remains, which that repair
   skips, the failure names the commands that delete everything, in order,
-  and its recovery runs the first. Before, it printed
+  and its recovery runs the first. It does the same for a finished archive
+  that a stopped restore left, where the first command is
+  `mxv remove --archived`, which also deletes that archive. Before, it printed
   only the step's own error, such as `mxv::docker::failed`, and a second
   `mxv remove` reported `unchanged`. In the library, `Lifecycle::remove`
   returns the new `Removed::Unfinished` for such a failure in place of the
