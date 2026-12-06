@@ -321,6 +321,51 @@ fn a_process_that_sets_path_or_home_is_unrunnable() {
     }
 }
 
+/// Returns manifests that each give a unit the variable `name`: in a
+/// process's `env`, its `ports`, the `env` of a service it needs, and a
+/// container's `env`.
+fn manifests_that_set(name: &str) -> [String; 4] {
+    [
+        format!("[processes.api]\nargv = [\"true\"]\nenv = {{ {name} = \"x\" }}\n"),
+        format!(
+            "ports = [\"api\"]\n[processes.api]\nargv = [\"true\"]\nports = {{ {name} = \"api\" }}\n"
+        ),
+        format!(
+            "[service.db]\nkind = \"postgres\"\nenv = {{ {name} = \"x\" }}\n\n[processes.api]\nargv = [\"true\"]\nneeds = [\"db\"]\n"
+        ),
+        format!("[containers.db]\nimage = \"postgres:17.2\"\nenv = {{ {name} = \"x\" }}\n"),
+    ]
+}
+
+#[test]
+fn a_manifest_that_sets_a_name_that_starts_with_ld_or_dyld_is_unrunnable_and_says_what_to_do() {
+    for name in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+        for text in manifests_that_set(name) {
+            let error = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap_err();
+            let ManifestProblem::Unrunnable { message } = &error.problem else {
+                panic!("{text}: {error:?}");
+            };
+            assert!(
+                message.contains(&format!("it receives the variable \"{name}\"")),
+                "{text}: {message}"
+            );
+            assert!(
+                message.ends_with("remove it, or set it inside the command that the process runs"),
+                "{text}: {message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_manifest_that_sets_an_ordinary_name_parses() {
+    for name in ["LOG_LEVEL", "LDFLAGS"] {
+        for text in manifests_that_set(name) {
+            manifest(&text);
+        }
+    }
+}
+
 #[test]
 fn a_unit_name_with_an_uppercase_letter_is_refused_with_its_line() {
     let error = Manifest::parse(

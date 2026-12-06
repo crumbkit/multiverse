@@ -1,6 +1,6 @@
 use super::{
     AppName, BadName, MOST_NAME_BYTES, PortName, ProcessName, VariableName, VolumeName,
-    WorkspaceId, WorkspaceName, is_variable_name,
+    WorkspaceId, WorkspaceName, is_loader_variable, is_variable_name,
 };
 
 #[test]
@@ -121,5 +121,23 @@ fn a_variable_name_starts_with_an_ascii_letter_or_underscore_and_holds_letters_d
     }
     for name in ["", "1A", "A-B", "A=B", "É", "A B"] {
         assert!(!is_variable_name(name), "{name}");
+    }
+}
+
+#[test]
+fn a_loader_variable_starts_with_ld_or_dyld_and_an_underscore_in_upper_case() {
+    for name in ["LD_", "LD_LIBRARY_PATH", "DYLD_", "DYLD_LIBRARY_PATH"] {
+        assert!(is_loader_variable(name), "{name}");
+    }
+    for name in [
+        "",
+        "LD",
+        "LDFLAGS",
+        "DYLD",
+        "MY_LD_PATH",
+        "ld_path",
+        "LOG_LEVEL",
+    ] {
+        assert!(!is_loader_variable(name), "{name}");
     }
 }

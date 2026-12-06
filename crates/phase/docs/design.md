@@ -1418,6 +1418,14 @@ returns an `Unsupported` error by default, so an implementation that
 predates it compiles, and phase reports a container secret file that it
 then cannot write.
 
+phase gives no process a variable whose name starts with `LD_` or `DYLD_`,
+on every platform and for host and container processes alike, because such
+names configure the dynamic loader. `Plan::new` refuses a plan that
+declares one, and phase refuses a resolved environment that holds one
+before it starts a process or a command with it. An app that needs such a
+variable sets it inside the command that the process runs, or in its
+image.
+
 The plan names each process's variables and holds no value, literal or
 secret. A process may mark some of its variables optional in
 `optional_env`, a subset of `env`, such as `LANG` or `CARGO_HOME`, which
