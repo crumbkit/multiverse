@@ -1472,7 +1472,7 @@ impl Runs {
         id: Option<&WorkspaceId>,
     ) -> Result<Vec<String>, Error> {
         let held = match id {
-            Some(id) => match self.forget_id(id, false)? {
+            Some(id) => match self.forget_id(id, None)? {
                 Forgotten::Held(held) => held,
                 Forgotten::Done { .. } => Vec::new(),
             },
@@ -1489,8 +1489,8 @@ impl Runs {
     /// Stops what phase's run record of the workspace id `id` names and
     /// phase no longer supervises, with phase's sweep, which removes the
     /// record's containers, networks and run volumes and then the record.
-    /// With `delete_volumes`, it then deletes the data volumes that docker
-    /// labels with the id. It deletes the id's logs last, so a failure
+    /// It then deletes `volumes`, which [`Runs::archived_volumes`] returned
+    /// for the id, and no other. It deletes the id's logs last, so a failure
     /// before that leaves them, and a later listing finds the id again.
     /// When phase keeps the record, because it cannot stop an item, such
     /// as a process whose start time it may not read, the volumes and the
@@ -1503,7 +1503,7 @@ impl Runs {
     pub(crate) fn forget_id(
         &self,
         id: &WorkspaceId,
-        delete_volumes: bool,
+        volumes: Option<Volumes>,
     ) -> Result<Forgotten, Error> {
         let swept = self
             .phase
@@ -1536,17 +1536,15 @@ impl Runs {
             }
             return Ok(Forgotten::Held(held));
         }
-        let mut volumes = Vec::new();
-        if delete_volumes {
-            let found = self.archived_volumes(id)?;
-            volumes = found.names();
-            self.delete_volumes(found)?;
+        let names = volumes.as_ref().map(Volumes::names).unwrap_or_default();
+        if let Some(volumes) = volumes {
+            self.delete_volumes(volumes)?;
         }
         let logs = self.logs_dir(id);
         match fs::remove_dir_all(&logs) {
-            Ok(()) => Ok(Forgotten::Done { volumes }),
+            Ok(()) => Ok(Forgotten::Done { volumes: names }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Ok(Forgotten::Done { volumes })
+                Ok(Forgotten::Done { volumes: names })
             }
             Err(source) => Err(Error::Unwritable { path: logs, source }),
         }

@@ -458,7 +458,7 @@ fn a_removal_stopped_before_its_service_data_leaves_it_for_repair_orphans() {
         .unwrap_or_else(|| panic!("{found:?}"));
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, orphan, false)
+        .sweep_orphan(&setup.archives, &setup.runs, orphan)
         .unwrap();
     assert!(
         matches!(swept, crate::health::Swept::Deleted { .. }),

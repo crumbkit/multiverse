@@ -20,13 +20,16 @@ use multiverse::{Lifecycle, Mode, Repairing, WorkspaceName};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::archive::archives;
+use crate::archive::{archives, counted, listed};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
 use crate::rows::repair_text;
 use crate::units::Size;
 use crate::verbs::{configured, parse_name};
+
+#[cfg(test)]
+mod tests;
 
 /// The document that `mxv repair` prints.
 pub(crate) const REPAIR: Document<Prose<RepairResult>> = Document::new(
@@ -218,6 +221,10 @@ pub(crate) struct OrphanRow {
     /// The directory, the first of a run record's paths, or the first
     /// volume's name.
     path: String,
+    /// Every path that the sweep deletes for the item, such as a run record
+    /// and its logs, or a moved-aside archive and its ignored files. Empty
+    /// for an item that is only docker volumes.
+    paths: Vec<String>,
     /// The workspace name of run files, or null.
     name: Option<String>,
     /// The workspace id of a run record or of service data, or null.
@@ -236,28 +243,16 @@ pub(crate) struct OrphanRow {
     /// The docker volumes of a run record that `--delete-volumes` lists,
     /// or those that it deleted.
     volumes: Vec<String>,
-    /// Whether the item is only docker volumes, with no run record or
-    /// logs, so its path is the first volume's name.
-    #[serde(skip)]
-    volumes_only: bool,
 }
 
 impl OrphanRow {
     /// Returns the row of `orphan` in `state`, kept for `reasons`.
     fn new(orphan: &Orphan, state: OrphanState, reasons: Vec<String>) -> Self {
-        let mut volumes = Vec::new();
-        let mut volumes_only = false;
         let (kind, name, id) = match &orphan.kind {
             OrphanKind::RunFiles { name } => {
                 (OrphanRowKind::RunFiles, Some(name.to_string()), None)
             }
-            OrphanKind::RunRecord {
-                id,
-                paths,
-                volumes: names,
-            } => {
-                volumes.clone_from(names);
-                volumes_only = paths.is_empty();
+            OrphanKind::RunRecord { id, .. } => {
                 (OrphanRowKind::RunRecord, None, Some(id.as_str().to_owned()))
             }
             OrphanKind::ServiceData { id } => (
@@ -272,69 +267,99 @@ impl OrphanRow {
         Self {
             kind,
             path: orphan.path.display().to_string(),
+            paths: (orphan.paths().iter())
+                .map(|path| path.display().to_string())
+                .collect(),
             name,
             id,
             state,
             size: Size(orphan.bytes),
             reasons,
             deleted: Vec::new(),
-            volumes,
-            volumes_only,
+            volumes: orphan.volumes().to_vec(),
+        }
+    }
+
+    /// Returns what the item is, and the clause that follows its size.
+    fn described(&self) -> (String, &'static str) {
+        let id = self.id.as_deref().unwrap_or_default();
+        match self.kind {
+            OrphanRowKind::RunFiles => (
+                format!(
+                    "the run files of {}",
+                    self.name.as_deref().unwrap_or_default()
+                ),
+                ", which no workspace has",
+            ),
+            OrphanRowKind::RunRecord => (
+                format!("phase's run record and logs of the workspace id {id}"),
+                ", which no record holds",
+            ),
+            OrphanRowKind::ServiceData => (
+                format!("the service data of the workspace id {id}"),
+                ", which no record holds",
+            ),
+            OrphanRowKind::MovedAside => (
+                "an archive that mxv repair moved aside because its pins were gone".to_owned(),
+                ", with its ignored files",
+            ),
+            OrphanRowKind::IgnoredFiles => (
+                "the ignored files of an archive that no record names".to_owned(),
+                "",
+            ),
+            OrphanRowKind::Unrecorded => (
+                "a directory of the archives without its own record".to_owned(),
+                "",
+            ),
         }
     }
 }
 
+/// An item with one path is one sentence that names it. Any other item is a
+/// sentence that ends in a colon, and then each path and each docker volume
+/// on its own line, however many there are, because a person confirms the
+/// deletion by these lines.
 impl fmt::Display for OrphanRow {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let path = &self.path;
         let size = self.size;
-        let what = match self.kind {
-            OrphanRowKind::RunFiles => format!(
-                "{path} ({size}), the run files of {}, which no workspace has",
-                self.name.as_deref().unwrap_or_default()
+        let (item, clause) = self.described();
+        let (volumes, data) = if self.volumes.len() == 1 {
+            ("docker volume", "the data in it")
+        } else {
+            ("docker volumes", "the data in them")
+        };
+        let (what, comma, end) = match (self.paths.as_slice(), self.volumes.as_slice()) {
+            ([path], []) => (
+                format!("{path} ({size}), {item}{clause}"),
+                "",
+                ".".to_owned(),
             ),
-            OrphanRowKind::RunRecord if self.volumes_only => format!(
-                "the docker volumes {} of the workspace id {}, which no record holds",
-                self.volumes.join(", "),
-                self.id.as_deref().unwrap_or_default()
-            ),
-            OrphanRowKind::RunRecord => format!(
-                "{path} ({size}), phase's run record and logs of the workspace id {}, which no record holds",
-                self.id.as_deref().unwrap_or_default()
-            ),
-            OrphanRowKind::ServiceData => format!(
-                "{path} ({size}), the service data of the workspace id {}, which no record holds",
-                self.id.as_deref().unwrap_or_default()
-            ),
-            OrphanRowKind::MovedAside => format!(
-                "{path} ({size}), an archive that mxv repair moved aside because its pins were gone, with its ignored files"
-            ),
-            OrphanRowKind::IgnoredFiles => {
-                format!("{path} ({size}), the ignored files of an archive that no record names")
-            }
-            OrphanRowKind::Unrecorded => {
-                format!("{path} ({size}), a directory of the archives without its own record")
+            (paths, names) => {
+                let what = if paths.is_empty() {
+                    let id = self.id.as_deref().unwrap_or_default();
+                    format!("the {volumes} of the workspace id {id}{clause}, and {data}")
+                } else if names.is_empty() {
+                    format!("{item} ({size}){clause}")
+                } else {
+                    format!("{item} ({size}){clause}, with its {volumes} and {data}")
+                };
+                let lines = (paths.iter().map(|path| format!("\n  {path}")))
+                    .chain(names.iter().map(|name| format!("\n  docker volume {name}")));
+                (what, ",", format!(":{}", lines.collect::<String>()))
             }
         };
         let reasons = self.reasons.join("; ");
         match self.state {
-            OrphanState::Deleted if self.volumes.is_empty() || self.volumes_only => {
-                write!(formatter, "mxv deleted {what}.")
-            }
-            OrphanState::Deleted => write!(
-                formatter,
-                "mxv deleted {what}, with the docker volumes {}.",
-                self.volumes.join(", ")
-            ),
-            OrphanState::WouldDelete => write!(formatter, "mxv would delete {what}."),
-            OrphanState::Kept => write!(formatter, "mxv kept {what}, because {reasons}."),
+            OrphanState::Deleted => write!(formatter, "mxv deleted {what}{end}"),
+            OrphanState::WouldDelete => write!(formatter, "mxv would delete {what}{end}"),
+            OrphanState::Kept => write!(formatter, "mxv kept {what}, because {reasons}{end}"),
             OrphanState::PartlyDeleted if self.deleted.is_empty() => write!(
                 formatter,
-                "mxv began to delete {what} and stopped, because {reasons}. Part of it may be gone."
+                "mxv began to delete {what}{comma} and stopped, because {reasons}. Part of it may be gone{end}"
             ),
             OrphanState::PartlyDeleted => write!(
                 formatter,
-                "mxv deleted {} of {what} and then stopped, because {reasons}.",
+                "mxv deleted {} of {what}{comma} and then stopped, because {reasons}{end}",
                 self.deleted.join(", ")
             ),
         }
@@ -631,6 +656,41 @@ fn kept_without_sweep(kind: &OrphanKind, args: &RepairArgs) -> Option<&'static s
     }
 }
 
+/// Returns the question that `mxv repair --orphans` asks before it deletes
+/// `swept`: the lines that a dry run prints for them, which name every path
+/// and every docker volume, and last the counts, which stay on the screen
+/// when a long list scrolls.
+fn sweep_question(swept: &[&Orphan]) -> String {
+    let mut lines: Vec<String> = swept
+        .iter()
+        .map(|orphan| OrphanRow::new(orphan, OrphanState::WouldDelete, Vec::new()).to_string())
+        .collect();
+    if swept
+        .iter()
+        .any(|orphan| matches!(orphan.kind, OrphanKind::RunRecord { .. }))
+    {
+        lines.push("phase's sweep first stops the processes and removes the containers, networks and run volumes that each run record names.".to_owned());
+    }
+    if swept
+        .iter()
+        .any(|orphan| matches!(orphan.kind, OrphanKind::ServiceData { .. }))
+    {
+        lines.push("Service data holds a workspace's PostgreSQL databases.".to_owned());
+    }
+    let paths = swept.iter().map(|orphan| orphan.paths().len()).sum();
+    let volumes = swept.iter().map(|orphan| orphan.volumes().len()).sum();
+    let counts: Vec<String> = [
+        (paths, "path", "paths"),
+        (volumes, "docker volume", "docker volumes"),
+    ]
+    .into_iter()
+    .filter(|(count, ..)| *count > 0)
+    .map(|(count, one, many)| counted(count, one, many))
+    .collect();
+    lines.push(format!("Delete {}?", listed(&counts)));
+    lines.join("\n")
+}
+
 /// Lists what no record names for `mxv repair --orphans`, and deletes
 /// what [`kept_without_sweep`] allows after the person confirms.
 fn orphans(
@@ -651,26 +711,7 @@ fn orphans(
         .collect();
     let dry = output.is_dry_run();
     if !dry && !swept.is_empty() {
-        let paths: Vec<String> = swept
-            .iter()
-            .map(|orphan| orphan.path.display().to_string())
-            .collect();
-        let mut question = format!("Delete {}, which no record names?", paths.join(", "));
-        if swept
-            .iter()
-            .any(|orphan| matches!(orphan.kind, OrphanKind::RunRecord { .. }))
-        {
-            question.push_str(
-                " phase's sweep first stops the processes and removes the containers, networks and run volumes that each run record names.",
-            );
-        }
-        if swept
-            .iter()
-            .any(|orphan| matches!(orphan.kind, OrphanKind::ServiceData { .. }))
-        {
-            question.push_str(" Service data holds a workspace's PostgreSQL databases.");
-        }
-        output.confirm(args.yes, &question)?;
+        output.confirm(args.yes, &sweep_question(&swept))?;
     }
     // A failure keeps its item, or names what of it is gone, with the error
     // as the reason, and the sweep goes on, so the result still names each
@@ -683,7 +724,7 @@ fn orphans(
         } else if dry {
             OrphanRow::new(orphan, OrphanState::WouldDelete, Vec::new())
         } else {
-            match workspaces.sweep_orphan(&records, &runs, orphan, args.delete_volumes) {
+            match workspaces.sweep_orphan(&records, &runs, orphan) {
                 Ok(Swept::Deleted { volumes }) => OrphanRow {
                     volumes,
                     ..OrphanRow::new(orphan, OrphanState::Deleted, Vec::new())

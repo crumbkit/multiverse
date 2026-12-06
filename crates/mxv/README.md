@@ -1791,7 +1791,8 @@ it, because the restored workspace keeps its stable id. `mxv remove`
 deletes it after every unit stops, and so does `mxv remove --archived`,
 and each names the directory in its question and its result. `mxv repair
 --orphans` lists the service data of an id that no workspace or archive
-holds and deletes it after you confirm.
+holds and deletes it after you confirm. Its question names every path and
+every docker data volume that a yes deletes.
 
 ### Local Redis and SMTP
 
