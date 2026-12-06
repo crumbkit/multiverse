@@ -21,7 +21,8 @@
 //! starts and stops no app, and does not hold the lifecycle lock while the
 //! command runs. It takes the lock once and releases it at once, so it
 //! waits for an `up`, `down`, `restart` or `sweep` in progress to finish
-//! and then sees the containers that operation left. Holding the lock
+//! and then sees the containers that operation left. A cancel ends that
+//! wait, and then nothing starts. Holding the lock
 //! while the command runs would block every `up` and `down` of the
 //! workspace, and every keeper's record of a restart, for as long as a
 //! test run or a shell lasts. A shared lock would block them the same way,
@@ -31,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::process::CommandExt as _;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -189,7 +190,9 @@ pub(crate) struct ExecSettings<'a> {
 }
 
 /// Runs `request` in its process's context, as the module docs say, and
-/// returns the command's exit status.
+/// returns the command's exit status. When `cancel` is set before the
+/// command starts, `exec` stops waiting for the lifecycle lock, starts
+/// nothing, and returns the status of a command that `TERM` ended.
 ///
 /// # Errors
 ///
@@ -218,10 +221,16 @@ pub(crate) fn exec(
     }
     // The lock is taken and released at once, so `exec` runs after an
     // operation in progress and blocks none while its command runs.
-    drop(
-        RunStore::new(exec.settings.state_dir)
-            .lock(plan.id(), deadline.saturating_duration_since(now()))?,
+    let locked = RunStore::new(exec.settings.state_dir).lock_unless(
+        plan.id(),
+        deadline.saturating_duration_since(now()),
+        &|| cancel.is_cancelled(),
     );
+    match locked {
+        Ok(lock) => drop(lock),
+        Err(PhaseError::Busy { .. }) if cancel.is_cancelled() => return Ok(never_started()),
+        Err(error) => return Err(error),
+    }
     let failed = |error: io::Error| unstartable(app, process, error.to_string());
     match app.runner {
         RunnerKind::Host => {
@@ -285,6 +294,13 @@ pub(crate) fn exec(
             Ok(status)
         }
     }
+}
+
+/// Returns the status of a command that a cancel kept from starting. It is
+/// the status of a command that `TERM` ended, so a caller handles a cancel
+/// before the start as it handles one just after it.
+fn never_started() -> ExitStatus {
+    ExitStatus::from_raw(Signal::TERM.as_raw())
 }
 
 /// Sets each of `variables` on `command`, except one that `command`'s
@@ -545,7 +561,8 @@ fn sandbox(
 /// its group remain, `run` waits for them until `kill_wait` has passed since
 /// the `TERM`, sends `KILL` to the group, and only then returns. A command
 /// in the caller's group receives the signals alone, so processes that it
-/// started may survive it.
+/// started may survive it. When `cancel` is already set, `run` does not
+/// start the command, and returns the status of a command that `TERM` ended.
 ///
 /// # Errors
 ///
@@ -578,6 +595,11 @@ pub(crate) fn run(
             true
         }
     };
+    // A cancel after this look finds the command running, and the wait
+    // below stops it.
+    if cancel.is_cancelled() {
+        return Ok(never_started());
+    }
     #[expect(
         clippy::disallowed_methods,
         reason = "crates/phase/src/engine/exec.rs starts the command of Phase::exec and waits for it (PROC-1)"

@@ -468,6 +468,354 @@ fn sigint_to_mxv_alone_leaves_the_task_running_and_mxv_ends_with_its_exit_code()
     assert_eq!(status.code(), Some(3));
 }
 
+/// How long phase waits after it sends a cancelled task `TERM` before it
+/// sends `KILL`, which is phase's default kill wait.
+const KILL_WAIT: Duration = Duration::from_secs(5);
+
+/// The number of `SIGTERM`.
+const SIGTERM: i32 = 15;
+
+/// The number of `SIGKILL`.
+const SIGKILL: i32 = 9;
+
+/// A command of mxv that a test started as a child, so that it can signal
+/// it, with the checkout that its task or command runs in.
+struct Started {
+    /// mxv's process.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the test holds mxv as a child so that it can signal it"
+    )]
+    child: std::process::Child,
+    /// The checkout, where the script writes `pid` and `started` and waits
+    /// for `finish`.
+    checkout: PathBuf,
+    /// When the test started mxv.
+    begun: Instant,
+}
+
+impl Started {
+    /// Starts `mxv` with `args` in `setup`'s directory, with no terminal,
+    /// and waits until the script in `checkout` has written `started`.
+    fn new(setup: &Setup, checkout: PathBuf, args: &[&str]) -> Self {
+        let started = Self::spawn(setup, checkout, args, Path::new(MISSING_SOCKET));
+        started.wait_for("the script never started", || {
+            started.checkout.join("started").exists()
+        });
+        started
+    }
+
+    /// Starts `mxv` as [`Started::new`] does, with the deadband daemon at
+    /// `socket`, and does not wait for the script.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test starts mxv as a child so that it can signal it"
+    )]
+    fn spawn(setup: &Setup, checkout: PathBuf, args: &[&str], socket: &Path) -> Self {
+        let root = setup.root();
+        grants::before(&root.join("state/mxv"), args);
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_mxv"))
+            .args(args)
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", PATH)
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("MXV_ROOT", root.join("workspaces"))
+            .env("MXV_TEST_KEYCHAIN", "1")
+            .env("DEADBAND_SOCKET", socket)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        Self {
+            child,
+            checkout,
+            begun: Instant::now(),
+        }
+    }
+
+    /// Waits until `ready` holds, and fails with `what` after [`MOST_WAIT`].
+    fn wait_for(&self, what: &str, ready: impl Fn() -> bool) {
+        while !ready() {
+            assert!(self.begun.elapsed() < MOST_WAIT, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Sends `signal`, such as `-TERM`, to mxv alone.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test runs kill to signal mxv"
+    )]
+    fn signal(&self, signal: &str) {
+        let killed = std::process::Command::new("kill")
+            .args([signal, &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(killed.success());
+    }
+
+    /// Waits for mxv to end and returns how it ended.
+    fn ended(&mut self) -> std::process::ExitStatus {
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(self.begun.elapsed() < MOST_WAIT, "mxv never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Reports whether the script's process still runs.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test runs kill -0 to see whether the script still runs"
+    )]
+    fn script_runs(&self) -> bool {
+        let pid = read(&self.checkout.join("pid"));
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+}
+
+impl Drop for Started {
+    /// Lets a script that still runs end, and ends mxv, so a failed test
+    /// leaves nothing running.
+    fn drop(&mut self) {
+        drop(write_file(self.checkout.join("finish"), ""));
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
+/// A script that writes its process id to `pid` and `started`, then waits
+/// for `finish`. `trap` goes before `started`, so the trap is in place once
+/// the test sees the file.
+fn waits_for_finish(trap: &str) -> String {
+    format!(
+        "echo $$ > pid; {trap} touch started; \
+         while [ ! -e finish ]; do sleep 0.05; done; exit 3"
+    )
+}
+
+/// Returns the usage log's lines whose command starts with `command`.
+fn usage_lines(setup: &Setup, command: &str) -> Vec<Value> {
+    let log = fs::read_to_string(setup.root().join("state/mxv/usage.jsonl")).unwrap_or_default();
+    log.lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| {
+            line["command"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(command))
+        })
+        .collect()
+}
+
+#[test]
+fn sigterm_to_mxv_alone_ends_the_task_before_mxv_ends() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        Some(&task(
+            "check",
+            &waits_for_finish("trap 'touch terminated; exit 0' TERM;"),
+        )),
+    );
+    let mut started = Started::new(&setup, checkout.clone(), &["run", "-w", "triage", "check"]);
+
+    started.signal("-TERM");
+    let status = started.ended();
+
+    assert!(
+        checkout.join("terminated").exists(),
+        "the task never received SIGTERM"
+    );
+    assert!(!started.script_runs(), "the task outlived mxv");
+    assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
+}
+
+#[test]
+fn a_task_that_ignores_sigterm_is_killed_after_the_kill_wait() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        Some(&task("check", &waits_for_finish("trap '' TERM;"))),
+    );
+    let mut started = Started::new(&setup, checkout, &["run", "-w", "triage", "check"]);
+
+    let sent = Instant::now();
+    started.signal("-TERM");
+    let status = started.ended();
+    let waited = sent.elapsed();
+
+    assert!(!started.script_runs(), "the task outlived mxv");
+    assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
+    // phase sends KILL only once the kill wait has passed since its TERM.
+    assert!(
+        waited >= KILL_WAIT.saturating_sub(Duration::from_secs(1)),
+        "mxv ended after {waited:?}, before the kill wait"
+    );
+    assert!(
+        waited < KILL_WAIT * 4,
+        "mxv ended after {waited:?}, long after the kill wait"
+    );
+}
+
+/// Takes phase's lifecycle lock of the workspace `name`, which has not run,
+/// as an `mxv up` would, and returns the file that holds it. The lock is
+/// released when the file drops.
+fn hold_phase_lock(setup: &Setup, name: &str) -> fs::File {
+    let state = setup.root().join("state/mxv");
+    let record: Value =
+        serde_json::from_str(&read(&state.join(format!("workspaces/{name}.json")))).unwrap();
+    let id = record["id"].as_str().unwrap();
+    let runs = state.join("phase/runs");
+    fs::create_dir_all(&runs).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test fixture opens the lock file that phase takes for the workspace"
+    )]
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(runs.join(format!("{id}.lock")))
+        .unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test fixture holds phase's lock as an mxv up would"
+    )]
+    file.lock().unwrap();
+    file
+}
+
+/// Grants the first job that asks at `socket`, in a thread. The receiver
+/// gets one message once the place is granted, and the thread returns what
+/// mxv reported when the place ended, or `None` when mxv closed the
+/// connection without a report.
+fn daemon_that_grants_one_place(
+    socket: &Path,
+) -> (
+    std::sync::mpsc::Receiver<()>,
+    std::thread::JoinHandle<Option<deadband::protocol::Request>>,
+) {
+    use deadband::protocol::{Reply, Request, read_line, write_line};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let (granted, grants) = std::sync::mpsc::channel();
+    let daemon = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+        let asked: Request = read_line(&mut reader).unwrap().unwrap();
+        assert!(matches!(asked, Request::Ask(_)), "{asked:?}");
+        let threads = deadband::admit::Threads::new(2);
+        write_line(&mut stream, &Reply::Granted { threads }).unwrap();
+        granted.send(()).unwrap();
+        read_line(&mut reader).unwrap()
+    });
+    (grants, daemon)
+}
+
+#[test]
+fn sigterm_while_a_task_waits_for_phases_lock_ends_mxv_and_starts_no_task() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", Some(&task("check", "touch started")));
+    let socket = setup.root().join("d.sock");
+    let (grants, daemon) = daemon_that_grants_one_place(&socket);
+    let held = hold_phase_lock(&setup, "triage");
+    let args = ["run", "-w", "triage", "check"];
+    let mut started = Started::spawn(&setup, checkout.clone(), &args, &socket);
+    grants.recv_timeout(MOST_WAIT).unwrap();
+    // mxv reaches phase's lock within milliseconds of the grant.
+    std::thread::sleep(SIGNAL_SETTLES);
+
+    started.signal("-TERM");
+    let status = started.ended();
+
+    drop(held);
+    assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
+    assert!(!checkout.join("started").exists(), "the task started");
+    // A report shows that mxv ended the place itself, so the signal came
+    // after the grant.
+    assert_eq!(
+        daemon.join().unwrap(),
+        Some(deadband::protocol::Request::Done {
+            exit_code: None,
+            signal: None,
+            usage: None,
+        })
+    );
+}
+
+#[test]
+fn sigkill_of_mxv_leaves_the_task_running() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", Some(&task("check", &waits_for_finish(""))));
+    let mut started = Started::new(&setup, checkout.clone(), &["run", "-w", "triage", "check"]);
+
+    started.signal("-KILL");
+    let status = started.ended();
+    std::thread::sleep(SIGNAL_SETTLES);
+
+    assert_eq!(status.signal(), Some(SIGKILL), "{status:?}");
+    assert!(started.script_runs(), "the task ended with mxv");
+    write_file(checkout.join("finish"), "").unwrap();
+    started.wait_for("the task never ended", || !started.script_runs());
+}
+
+#[test]
+fn sigterm_outside_a_task_ends_mxv_and_writes_an_interrupted_usage_line() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", None);
+    let script = waits_for_finish("");
+    let mut started = Started::new(
+        &setup,
+        checkout,
+        &["exec", "-w", "triage", "--", "sh", "-c", &script],
+    );
+
+    started.signal("-TERM");
+    let status = started.ended();
+
+    assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
+    assert!(
+        started.script_runs(),
+        "SIGTERM to mxv ended the command of mxv exec"
+    );
+    let lines = usage_lines(&setup, "exec");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["interrupted"], true, "{lines:?}");
+}
+
+#[test]
+fn a_run_that_finishes_writes_one_usage_line_without_interrupted() {
+    let setup = Setup::new();
+    setup.workspace("triage", Some(&task("check", "exit 0")));
+
+    let (exit, _, stderr) = setup.run(&["run", "-w", "triage", "check"]);
+
+    assert_eq!(exit, 0, "{stderr}");
+    let lines = usage_lines(&setup, "run");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].get("interrupted"), None, "{lines:?}");
+    assert_eq!(lines[0]["exit"], 0, "{lines:?}");
+}
+
 /// One Ctrl-C typed at a terminal. `script` gives the shell a new pty and
 /// copies this test's bytes to it, so the terminal itself turns the byte
 /// 0x03 into `SIGINT` for the foreground process group, which holds mxv and

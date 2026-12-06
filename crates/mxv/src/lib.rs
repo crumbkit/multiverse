@@ -27,6 +27,7 @@ mod repair;
 mod rows;
 mod run;
 mod run_failures;
+mod signals;
 mod sweep;
 #[cfg(test)]
 mod testing;
@@ -118,6 +119,8 @@ pub use crate::run_failures::{
     SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD, TASK_AMBIGUOUS,
     TASK_UNKNOWN, VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
 };
+#[doc(hidden)]
+pub use crate::signals::start_usage_log;
 
 /// Every failure code of `mxv archive`, `mxv restore` and `mxv remove
 /// --archived`, which the tests pass to crumbkit-test's codes, recovery and

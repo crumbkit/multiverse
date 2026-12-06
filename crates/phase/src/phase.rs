@@ -728,7 +728,10 @@ impl Phase {
     /// sandboxed one does not, so the caller sets `cancel` on `SIGINT`.
     /// [`Phase::exec_sandboxed`] says which applies. When `cancel` is set,
     /// `exec` stops the command, and its process group when it has one of
-    /// its own, with `TERM`, and with `KILL` after the kill wait.
+    /// its own, with `TERM`, and with `KILL` after the kill wait. When
+    /// `cancel` is set before the command starts, such as while `exec` waits
+    /// for an operation in progress, `exec` stops waiting, starts nothing,
+    /// and returns the status of a command that `TERM` ended.
     ///
     /// A sandboxed command whose sandbox the launcher cannot apply exits
     /// with [`SANDBOX_REFUSED`](crate::keeper::SANDBOX_REFUSED) after it
