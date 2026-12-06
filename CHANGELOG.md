@@ -374,7 +374,11 @@ workspace may need to act on.
   as because docker refuses to delete a volume in use, now fails with
   `mxv::remove::unfinished`. It names the run files, docker volumes and
   service data that remain, and its recovery runs `mxv repair --orphans`,
-  with `--delete-volumes` when docker volumes remain. Before, it printed
+  with `--delete-volumes` when docker volumes remain. It says that this
+  repair also covers what other removed workspaces left. When an archive of
+  the name that stopped partway holds what remains, which that repair
+  skips, the failure names the commands that delete everything, in order,
+  and its recovery runs the first. Before, it printed
   only the step's own error, such as `mxv::docker::failed`, and a second
   `mxv remove` reported `unchanged`. In the library, `Lifecycle::remove`
   returns the new `Removed::Unfinished` for such a failure in place of the

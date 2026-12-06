@@ -991,7 +991,7 @@ pub(crate) fn remove(
                     .with_warnings(held),
             ))
         }
-        Removed::Unfinished(unfinished) => Err(RemoveUnfinished::from(*unfinished).into()),
+        Removed::Unfinished(left) => Err(RemoveUnfinished::new(*left, &archives).into()),
         // Another removal finished after the question.
         Removed::Unchanged | Removed::Refused(RemovalPlan::NotFound) => gone(),
         Removed::Changed | Removed::Refused(RemovalPlan::Ready(_)) => Err(MxvFailure::Changed {

@@ -2716,8 +2716,26 @@ mxv deletes the run files, the docker volumes and the service data after
 the record. A removal that fails at one of them fails with
 `mxv::remove::unfinished`, which names what remains, and a second
 `mxv remove` has nothing to do. Its recovery runs `mxv repair --orphans`,
-with `--delete-volumes` when docker volumes remain, which lists what no
-record names and deletes it after you confirm.
+with `--delete-volumes` when docker volumes remain. That repair covers
+everything that no record names, including what other removed workspaces
+left, and asks before it deletes. Its question does not name every docker
+volume; with `--dry-run --json` it lists all of them and deletes nothing.
+
+`mxv repair --orphans` skips what an archive that stopped partway holds: the
+run files of its name, and the docker volumes and service data of its
+workspace. When such an archive has the removed workspace's name, the
+failure names the commands that delete everything, in order, and its
+recovery runs the first:
+
+- For an archive that stopped while `retiring`: `mxv repair NAME` moves it
+  aside, `mxv repair --orphans --delete-aside` deletes every archive that a
+  repair moved aside, and `mxv repair --orphans` deletes the rest, with
+  `--delete-volumes` when docker volumes remain.
+- For a `retired` archive: `mxv archive -w NAME` finishes it, and
+  `mxv remove --archived NAME` deletes it and the rest, with
+  `--delete-volumes` when docker volumes remain.
+- For either, when it is the archive of an older workspace of the name: the
+  first command above, and then `mxv repair --orphans`.
 
 ## Archiving a workspace
 
