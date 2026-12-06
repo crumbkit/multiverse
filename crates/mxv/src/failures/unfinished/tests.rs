@@ -1,0 +1,185 @@
+use clap::CommandFactory as _;
+use crumbkit::{Call, DryRun, Failure as _, Recovery, Run, Sink, ViewFlags};
+use multiverse::{Error, Leftovers, RemovalStep};
+
+use super::{REMOVE_UNFINISHED, RemoveUnfinished};
+use crate::cli::{Cli, TOOL};
+
+/// Where the fixture's service data is.
+const SERVICES: &str = "/home/agent/.local/share/mxv/services/7f3c0123456789abcdef0123456789ab";
+
+/// Returns the removal of `reading-list` whose docker volume is in use, as
+/// docker refuses it.
+fn volumes_in_use() -> RemoveUnfinished {
+    RemoveUnfinished {
+        name: "reading-list".to_owned(),
+        step: RemovalStep::Volumes,
+        left: Leftovers {
+            run_files: None,
+            volumes: vec!["mxv-7f3c-db".to_owned()],
+            services: Some(SERVICES.into()),
+        },
+        error: Error::DockerFailed {
+            operation: "volume rm".to_owned(),
+            container: None,
+            message: String::new(),
+            docker_line: Some("remove mxv-7f3c-db: volume is in use".to_owned()),
+        },
+    }
+}
+
+/// Returns the removal of `reading-list` that failed at `step` for a file
+/// that mxv cannot delete, with `left` remaining.
+fn unwritable(step: RemovalStep, left: Leftovers) -> RemoveUnfinished {
+    RemoveUnfinished {
+        name: "reading-list".to_owned(),
+        step,
+        left,
+        error: Error::Unwritable {
+            path: "/state/locked".into(),
+            source: std::io::Error::other("permission denied"),
+        },
+    }
+}
+
+/// Returns what mxv prints on standard error for `failure`, or on either
+/// stream with `--json`.
+fn printed(failure: &RemoveUnfinished, json: bool) -> String {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut sink = Sink::new(&mut out, &mut err);
+    let mut run = Run::new_to(
+        &mut sink,
+        ViewFlags::new().json(json),
+        DryRun::default(),
+        Cli::command(),
+        &TOOL,
+        ["mxv", "remove", "reading-list", "--yes"],
+    )
+    .unwrap();
+    run.print_failure(&mut sink, failure);
+    out.extend(err);
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() {
+    let failure = unwritable(
+        RemovalStep::RunFiles,
+        Leftovers {
+            run_files: Some("/state/runs/reading-list".into()),
+            volumes: Vec::new(),
+            services: Some(SERVICES.into()),
+        },
+    );
+
+    assert_eq!(failure.code(), REMOVE_UNFINISHED);
+    let text = failure.to_string();
+    assert!(
+        text.starts_with(
+            "mxv removed the workspace reading-list's record and checkouts, then could not delete its run files: "
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(&format!(
+            ". Its run files and its service data at {SERVICES}, which holds the PostgreSQL cluster and its secret, remain until a repair lists what no record names and deletes it after you confirm"
+        )),
+        "{text}"
+    );
+    assert_eq!(
+        failure.recovery(),
+        Recovery::Run(Call::new(&["repair"]).flag("orphans"))
+    );
+}
+
+#[test]
+fn an_unfinished_removal_whose_volumes_remain_adds_delete_volumes() {
+    for step in [RemovalStep::RunFiles, RemovalStep::Volumes] {
+        let failure = RemoveUnfinished {
+            step,
+            ..volumes_in_use()
+        };
+
+        assert_eq!(
+            failure.recovery(),
+            Recovery::Run(
+                Call::new(&["repair"])
+                    .flag("orphans")
+                    .flag("delete_volumes")
+            ),
+            "{step:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
+    let failure = unwritable(
+        RemovalStep::ServiceData,
+        Leftovers {
+            run_files: None,
+            volumes: Vec::new(),
+            services: Some(SERVICES.into()),
+        },
+    );
+
+    assert_eq!(
+        failure.recovery(),
+        Recovery::Run(Call::new(&["repair"]).flag("orphans"))
+    );
+    let text = failure.to_string();
+    assert!(
+        text.contains("could not delete its service data: "),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(". Its service data at {SERVICES}, which")),
+        "{text}"
+    );
+    assert!(!text.contains("volumes"), "{text}");
+    assert!(text.contains(", remains until a repair lists"), "{text}");
+}
+
+#[test]
+fn an_unfinished_removal_that_leaves_everything_names_each_in_the_order_of_the_steps() {
+    let failure = RemoveUnfinished {
+        step: RemovalStep::RunFiles,
+        left: Leftovers {
+            run_files: Some("/state/runs/reading-list".into()),
+            ..volumes_in_use().left
+        },
+        ..volumes_in_use()
+    };
+
+    let text = failure.to_string();
+    assert!(
+        text.contains(". Its run files, its docker volumes and its service data at "),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_cause_that_ends_its_own_sentence_gets_no_second_full_stop() {
+    let failure = RemoveUnfinished {
+        error: Error::DockerUnavailable {
+            message: String::new(),
+            docker_line: Some("Is the docker daemon running?".to_owned()),
+        },
+        ..volumes_in_use()
+    };
+
+    let text = failure.to_string();
+    assert!(text.contains("running? Its docker volumes"), "{text}");
+}
+
+#[test]
+fn an_unfinished_removal_prints_its_leftovers_its_code_and_its_recovery() {
+    snapbox::assert_data_eq!(
+        printed(&volumes_in_use(), false),
+        snapbox::file!["../../../tests/golden/failures/remove-unfinished.txt": Text].raw()
+    );
+    snapbox::assert_data_eq!(
+        printed(&volumes_in_use(), true),
+        snapbox::file!["../../../tests/golden/failures/remove-unfinished.json": Text].raw()
+    );
+}

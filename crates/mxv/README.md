@@ -2695,8 +2695,9 @@ keep their deadlines, so `git worktree remove` has 30 seconds for the
 checkout's other files, and a checkout whose other files take longer fails
 with `mxv::git::timed_out`.
 
-A removal that fails or stops partway keeps the record, and keeps each
-branch that it had not deleted yet, so `mxv remove` can run again:
+A removal that fails or stops before it deletes the record keeps the
+record, and keeps each branch that it had not deleted yet, so `mxv remove`
+can run again:
 
 - A clone is moved aside to `.<name>.mxv-removing` in the workspace
   directory in one rename before mxv deletes it. A deletion that stops
@@ -2710,6 +2711,13 @@ branch that it had not deleted yet, so `mxv remove` can run again:
   removal refuses with `mxv::workspace::dirty`, which says so. With
   `--force`, mxv deletes what is left by file descriptor and runs
   `git worktree prune`, which drops the repository's entry for it.
+
+mxv deletes the run files, the docker volumes and the service data after
+the record. A removal that fails at one of them fails with
+`mxv::remove::unfinished`, which names what remains, and a second
+`mxv remove` has nothing to do. Its recovery runs `mxv repair --orphans`,
+with `--delete-volumes` when docker volumes remain, which lists what no
+record names and deletes it after you confirm.
 
 ## Archiving a workspace
 

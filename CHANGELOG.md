@@ -370,6 +370,15 @@ workspace may need to act on.
 
 ### Fixed
 
+- An `mxv remove` that fails after it deleted the workspace's record, such
+  as because docker refuses to delete a volume in use, now fails with
+  `mxv::remove::unfinished`. It names the run files, docker volumes and
+  service data that remain, and its recovery runs `mxv repair --orphans`,
+  with `--delete-volumes` when docker volumes remain. Before, it printed
+  only the step's own error, such as `mxv::docker::failed`, and a second
+  `mxv remove` reported `unchanged`. In the library, `Lifecycle::remove`
+  returns the new `Removed::Unfinished` for such a failure in place of the
+  step's `Error`, so a program that matches `Removed` needs an arm for it.
 - A `SIGTERM` sent to `mxv run` alone no longer leaves its task running
   uncounted by deadband. mxv sends the task `SIGTERM`, and `SIGKILL` when it
   still runs 5 seconds later, ends the task's deadband place once the task

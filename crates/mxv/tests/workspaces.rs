@@ -322,6 +322,36 @@ fn remove_deletes_a_clean_workspace_its_merged_branch_and_its_record() {
 }
 
 #[test]
+fn a_removal_that_cannot_delete_the_run_files_is_unfinished_and_its_recovery_deletes_them() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let setup = Setup::new();
+    let workspace = created(&setup, "reading-list");
+    let run_files = setup.root().join("state/mxv/runs/reading-list");
+    let locked = run_files.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    write_text(&locked.join("web.log"), "ready\n");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::remove::unfinished", "{document}");
+    assert_eq!(
+        document["recovery"],
+        serde_json::json!({"kind": "run", "call": "mxv repair --orphans"}),
+        "{document}"
+    );
+    assert!(!workspace.exists());
+    assert_eq!(setup.json(&["list"]).1["total"], 0);
+    assert!(run_files.is_dir());
+
+    let (exit, document) = setup.json(&["repair", "--orphans", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!run_files.exists(), "{document}");
+}
+
+#[test]
 fn remove_refuses_a_workspace_that_a_process_outside_phase_works_in_and_names_it() {
     let setup = Setup::new();
     let workspace = created(&setup, "reading-list");

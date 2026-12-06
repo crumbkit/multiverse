@@ -368,7 +368,10 @@ fn a_removal_stopped_after_each_step_is_finished_by_remove_or_by_repair_orphans(
         let first = each
             .lifecycle()
             .remove(removal.clone(), &RemoveAsked::default());
-        assert!(matches!(first, Err(Error::Unwritable { .. })), "{step}");
+        assert!(
+            matches!(first, Ok(Removed::Unfinished(_))),
+            "{step}: {first:?}"
+        );
         assert!(!each.record_exists(), "{step}");
         HOOK.with(|hook| *hook.borrow_mut() = None);
         let second = each
@@ -378,6 +381,108 @@ fn a_removal_stopped_after_each_step_is_finished_by_remove_or_by_repair_orphans(
         assert!(matches!(second, Removed::Unchanged), "{step}: {second:?}");
         assert_eq!(run_file.exists(), step == "removed", "{step}");
     }
+}
+
+#[test]
+fn a_removal_that_fails_after_the_record_is_deleted_is_unfinished_and_names_what_remains() {
+    for (stop, step) in [
+        ("removed", RemovalStep::RunFiles),
+        ("forgotten", RemovalStep::Volumes),
+        ("volumes", RemovalStep::ServiceData),
+    ] {
+        let setup = fresh();
+        let workspace = setup.create();
+        let run_file = setup.leave_run_file();
+        let services = setup.plant_service_data(&workspace);
+        stop_at(stop);
+
+        let outcome = setup
+            .lifecycle()
+            .remove(setup.removal(), &RemoveAsked::default())
+            .unwrap();
+
+        let Removed::Unfinished(unfinished) = outcome else {
+            panic!("{stop}: {outcome:?}");
+        };
+        assert_eq!(unfinished.step, step, "{stop}");
+        assert_eq!(unfinished.removal.workspace, workspace, "{stop}");
+        assert!(
+            matches!(unfinished.error, Error::Unwritable { .. }),
+            "{stop}: {:?}",
+            unfinished.error
+        );
+        let run_files = (step == RemovalStep::RunFiles).then(|| setup.runs.workspace_dir(&name()));
+        assert_eq!(
+            unfinished.left,
+            Leftovers {
+                run_files,
+                volumes: Vec::new(),
+                services: Some(services.clone()),
+            },
+            "{stop}"
+        );
+        assert!(!setup.record_exists(), "{stop}");
+        assert_eq!(run_file.exists(), step == RemovalStep::RunFiles, "{stop}");
+        assert!(services.join("secret").is_file(), "{stop}");
+        assert!(
+            setup.runs.lock(&name()).is_ok(),
+            "{stop}: the lock is free afterwards"
+        );
+    }
+}
+
+#[test]
+fn what_remains_names_the_docker_volumes_until_their_step_has_passed() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let volumes = vec!["mxv-7f3c-db".to_owned()];
+
+    for (step, expected) in [
+        (RemovalStep::RunFiles, volumes.clone()),
+        (RemovalStep::Volumes, volumes.clone()),
+        (RemovalStep::ServiceData, Vec::new()),
+    ] {
+        let left = Leftovers::after(&setup.runs, step, &workspace, volumes.clone());
+        assert_eq!(left.volumes, expected, "{step:?}");
+    }
+}
+
+#[test]
+fn an_unfinished_removal_of_a_workspace_without_service_data_names_none() {
+    let setup = fresh();
+    setup.create();
+    setup.leave_run_file();
+    stop_at("removed");
+
+    let outcome = setup
+        .lifecycle()
+        .remove(setup.removal(), &RemoveAsked::default())
+        .unwrap();
+
+    let Removed::Unfinished(unfinished) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(unfinished.left.services, None);
+}
+
+#[test]
+fn a_removal_that_fails_before_the_record_is_deleted_returns_its_error_and_keeps_the_record() {
+    let setup = fresh();
+    let workspace = setup.create();
+    let services = setup.plant_service_data(&workspace);
+    stop_at("stopped");
+
+    let outcome = setup
+        .lifecycle()
+        .remove(setup.removal(), &RemoveAsked::default());
+
+    assert!(
+        matches!(outcome, Err(Error::Unwritable { .. })),
+        "{outcome:?}"
+    );
+    assert!(setup.record_exists());
+    assert!(workspace.checkouts[0].path.is_dir());
+    assert!(services.join("secret").is_file());
 }
 
 #[test]
@@ -444,7 +549,7 @@ fn a_removal_stopped_before_its_service_data_leaves_it_for_repair_orphans() {
         .lifecycle()
         .remove(setup.removal(), &RemoveAsked::default());
 
-    assert!(matches!(first, Err(Error::Unwritable { .. })), "{first:?}");
+    assert!(matches!(first, Ok(Removed::Unfinished(_))), "{first:?}");
     assert!(!setup.record_exists());
     assert!(services.join("secret").is_file());
     HOOK.with(|hook| *hook.borrow_mut() = None);

@@ -1,10 +1,19 @@
 //! The next step after a technical failure of the multiverse library.
 
 use crumbkit::Recovery;
-use multiverse::Error;
+use multiverse::{Allow, Error};
 
 use super::origin::repository_origin_recovery;
-use super::{lock_recovery, shown, ssh_recovery};
+use super::{forced, lock_recovery, remove_line, shown, ssh_recovery};
+
+/// Returns the recovery of a removal that a process outside phase stops.
+pub(super) fn remove_in_use_recovery(name: &str, allow: Allow) -> Recovery {
+    Recovery::hint(format!(
+        "stop that process or move it out of the workspace and run `{}` again, or run `{}`, which removes the workspace under it",
+        remove_line(name, allow),
+        remove_line(name, forced(allow))
+    ))
+}
 
 /// Returns the next step after a technical failure of the library.
 pub(super) fn library_recovery(error: &Error) -> Recovery {

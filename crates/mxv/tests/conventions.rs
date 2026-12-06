@@ -51,6 +51,7 @@ mod fixture;
 #[path = "support/git.rs"]
 mod support;
 
+use crumbkit::Code;
 use crumbkit::codes::CONFIRM_NEEDS_YES;
 use mxv::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_CODES, ARCHIVE_IN_USE,
@@ -470,6 +471,10 @@ const NATIVE: &str = "Only `mxv up` of a live checkout whose mxv.toml declares a
 /// Why the failures of the proxy have no line to provoke them.
 const PROXY_STATE: &str = "Each needs a Caddy program, a held address or a terminal that a fixed fixture cannot hold; tests/proxy.rs provokes them with a missing program, a held address and a refused terminal.";
 
+/// The code of a removal that deleted the workspace's record and then
+/// failed.
+const REMOVE_UNFINISHED: Code<'static> = Code::from_spelling("mxv::remove::unfinished");
+
 /// Why the start probes cannot provoke `mxv::origin::no_default_branch`.
 const ORIGIN_STATE: &str = "Only an origin without a default branch provokes it, and an example can name a local origin only by a file:// URL with the absolute path of its fresh directory, which changes on every run; tests/workspaces.rs provokes it with such a URL.";
 
@@ -556,6 +561,10 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(
         REMOVE_IN_USE,
         "Only a process outside phase whose working directory is in the workspace provokes it, and the check's fixture has none; tests/workspaces.rs starts such a process and provokes it.",
+    ),
+    Unprovoked::new(
+        REMOVE_UNFINISHED,
+        "Only a live workspace whose run files, docker volumes or service data mxv cannot delete provokes it, and the check's fixture copies keep the permissions writable; tests/workspaces.rs provokes it with a run directory that mxv cannot write and runs the recovery.",
     ),
     Unprovoked::new(
         PATH_INACCESSIBLE,
