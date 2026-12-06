@@ -1,5 +1,9 @@
 # The union of the clippy.toml fragments of the base, child-process and
-# durable-state profiles of the Rust standards. Each effect belongs to one
+# durable-state profiles of the Rust standards and of the crumbkit-durable
+# and crumbkit-process profiles of crumbkit's standard, which
+# crumbkit-standards.toml adopts. DUR-1 and DUR-2 cover KIT-DUR-1 and
+# KIT-DUR-2 but for std::fs::hard_link, and PROC-1 covers KIT-PROC-1 and
+# also refuses std::process::Command::new. Each effect belongs to one
 # owning module per crate, which suppresses the lint with #[expect] and a
 # reason (BASE-5). Each entry's reason names the owning modules.
 #
@@ -78,6 +82,10 @@ disallowed-methods = [
     # DUR-1
     { path = "std::fs::copy", reason = "write through the library's store module" },
     { path = "std::fs::rename", reason = "write through the library's store module" },
+    # KIT-DUR-1: the one entry of crumbkit-durable's fragment that DUR-1
+    # lacks. A hard link that creates a file only when none exists carries
+    # #[expect] with a reason.
+    { path = "std::fs::hard_link", reason = "write through the library's store module, which replaces files with crumbkit_durable::write_atomically" },
     # DUR-2
     { path = "std::fs::File::lock", reason = "lock through the library's store module, which owns the deadline" },
     { path = "std::fs::File::try_lock", reason = "lock through the library's store module, which owns the deadline" },

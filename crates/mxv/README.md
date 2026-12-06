@@ -795,6 +795,19 @@ changes nothing, and `mxv exec` refuses the same way. No flag or variable
 approves a grant. A change that keeps or narrows permissions asks nothing,
 and the grant keeps its wider value.
 
+`mxv grant --list` prints every repository that a live workspace's units
+wait on, once, with its workspaces and what each unit asks for, and writes
+nothing. `mxv grant --all`, or `mxv grant` with workspace names, asks a
+person at a terminal one question that lists them all, and a yes writes
+each repository's grant with exactly what the question printed. A
+repository that the question did not list, or a unit that asks for more
+afterwards, asks again at `mxv up`. Without a terminal it fails with
+`mxv::permissions::not_granted`, names the repositories and writes
+nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
+grant of the workspace's current set of checkouts after a question that
+`--yes` answers, and asks nothing when there is no grant to remove; units
+that run keep running, and the next `mxv up` asks again.
+
 This manifest runs four sandboxed processes beside two containers:
 
 ```toml
@@ -1073,6 +1086,11 @@ that process:
   otherwise. mxv never starts the agent. `op` receives mxv's own
   environment, so `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and a session
   that `op signin` printed reach it; no process receives them.
+- A secret that a `[secrets.<NAME>]` table of the manifest gives a
+  `source` is read from a credential the person already has, in place of
+  the starmap file's bind, as
+  [Credentials and the preflight](#credentials-and-the-preflight)
+  describes.
 - A secret without a bind is read from the login Keychain, where a person
   saves it once for each workspace. The item is a generic password whose
   service is `starmap.mxv-<workspace id>` and whose account is
@@ -1107,13 +1125,16 @@ already runs from the current plan, because phase leaves that unit as it
 is. The Keychain exists only on macOS; elsewhere a secret without a
 bind and a generated variable are unavailable.
 
-mxv reads a 1Password reference for a unit only after a person granted it.
-At a terminal, `up` and `restart` ask after the permission question, naming
-each unit, variable, store, reference and the file that chose the
-reference, which is the starmap file or, for a
-[deployed provider](#deployed-providers)'s `secret` entry, the workspace
-manifest, and end with `Grant them? [y/N]`. A yes records the grant for the
-repository, the unit and the reference in
+mxv reads a 1Password reference or a source table's credential for a unit
+only after a person granted it. At a terminal, `up` and `restart` ask after
+the permission question, naming each unit, variable, store, reference and
+the file that chose the reference, which is the starmap file or, for a
+[deployed provider](#deployed-providers)'s `secret` entry or a source
+table, the manifest that holds it, and end with `Grant them? [y/N]`. A
+source table's line names what mxv reads, such as
+"your GitHub login for github.com, through `gh auth token`". A yes records
+the grant for the repository, the unit, the variable, the store and the
+reference in
 `$XDG_STATE_HOME/mxv/phase/grants/<repository>-<hash>.secrets.json`, beside
 the permission grant. The file holds the references and the time of each
 yes, and never a value. The grant covers every workspace of the repository,
@@ -1133,13 +1154,13 @@ affects only its unit:
   file and, as `sign_in_table`, the name of the manifest's `[secrets.*]`
   table whose name is the variable's, in any case. mxv matches the table
   by its name only, so a table of another variable never gives this one
-  its sign-in. The recovery of `not_granted` is `mxv up` at a terminal,
-  and the recovery of `unavailable` asks the reader to sign in to the
-  secret store of that table the way they normally do, or to ask the
-  repository's owner how, and then to run `mxv up`. The recovery never
-  quotes the table's `sign_in` or sends the reader to it, because a
-  repository can write a `sign_in` that prints a secret, and no person
-  approves a `sign_in`. When the
+  its sign-in. The recovery of `not_granted` is `mxv up` at a terminal.
+  The recovery of `unavailable` quotes the table's `sign_in` when a person
+  approved it with the table's current check, adds it to the fields as
+  `sign_in`, and then runs `mxv up`. Otherwise it asks the reader to sign
+  in to the secret store of that table the way they normally do, or to ask
+  the repository's owner how, and quotes no `sign_in`, because a
+  repository can write a `sign_in` that prints a secret. When the
   1Password CLI fails, the message says so in mxv's own words and does not
   quote what `op` printed, which can name another variable's reference.
   An `op` that is not on PATH, an `op` that cannot start, and output that
@@ -1492,6 +1513,7 @@ The placeholders of a service's `env` are these.
 | --- | --- |
 | `{endpoint}` | `http://127.0.0.1:<port>`, the backend's endpoint, for the AWS kinds. |
 | `{url}` | The connection URL, for the `postgres`, `redis` and `smtp` kinds. |
+| `{database}` | The name of a `postgres` service's database, such as `api-db` for the service `db` of the checkout `api`. |
 | `{inbox_url}` | `http://127.0.0.1:<port>`, the inbox's web interface and API, for the `smtp` kind. |
 | `{port}` | The backend's host port. |
 | `{host_port}` | `127.0.0.1:<port>`, for a client that takes a host and a port with no scheme. |
@@ -1500,8 +1522,8 @@ The placeholders of a service's `env` are these.
 | `{key.<name>}` | `alias/<name>`. |
 
 A placeholder must name a resource that its own service declares, and
-`{endpoint}`, `{url}` and `{inbox_url}` only appear in a kind that has
-them. `{{`
+`{endpoint}`, `{url}`, `{database}` and `{inbox_url}` only appear in a
+kind that has them. `{{`
 and `}}` write a literal brace.
 
 Each process that needs a service receives these variables, and its
@@ -1544,7 +1566,7 @@ services, and starts them before any process that needs them.
 
 | App | What it runs |
 | --- | --- |
-| `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.8.0, which mxv embeds as dynoxide-rs 4.1.0, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
+| `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.8.1, which mxv embeds as dynoxide-rs 4.1.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
 | `mxv-aws` | A host process that runs the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms` and `ses` services. It needs no Docker. It always serves all four, so a kind of the four added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
 | `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key. It runs once and exits. |
 
@@ -1669,7 +1691,40 @@ needs = ["db"]
 A `postgres` service declares no resources. Its name, at most 56
 characters and none of `postgres`, `template0` and `template1`, which every
 cluster holds for itself, names its database, and its `env` takes
-`{url}`, `{port}` and `{host_port}`.
+`{url}`, `{database}`, `{port}` and `{host_port}`. In a workspace with
+several checkouts, a checkout's postgres service has the database
+`<prefix>-<service>`, such as `api-db`, so two apps that each declare
+`db` never share one.
+
+When a workspace with one checkout gains a second, or an mxv before
+per-checkout databases ran a workspace with several, a checkout's
+database has the bare service name. Before it creates any database, the
+next `up` renames `<service>` to `<prefix>-<service>` when the former
+exists and the new one does not, sets its owner to the new owner role,
+and gives that role every object that the old owner role owned inside
+it, so the app keeps its rows, and the default privileges that the old
+owner role set there. It renames only a database whose service exactly
+one file declares. A session that the provisioning does not end, such as
+a superuser's, that is still on the old database fails `up`, which names
+the log of `mxv-provision`; every `up` fails the same way until a person
+closes that session, and the next `up` renames it.
+
+mxv decides which database to rename from the manifests as they are
+now, and records nothing about which checkout used a database. When
+several checkouts declare the same postgres service, mxv renames its
+bare database for none of them, because it cannot tell whose data it
+holds. That covers checkouts that shared the database before, and a
+checkout added with `mxv add` that also declares the first checkout's
+service, even though only the first checkout used it. The bare database
+keeps its name and data, each checkout gets a new empty database, and
+each `up` warns on standard error that no process uses the old one and
+that `mxv remove` deletes it; `up` warns the same way of an old database
+left beside a new one of the new name. When the workspace manifest stops
+declaring a postgres service that two apps shared, and exactly one
+checkout declares a postgres service of the same name, the next `up`
+renames the shared database to that checkout's prefixed name, so the
+data of both apps moves to that one app and no warning names it. Keep
+the service in the workspace manifest while the apps should share it.
 
 `up` looks for `postgres` on the PATH and in the directory that the
 workspace's host processes receive, and runs `postgres --version` with
@@ -1723,7 +1778,7 @@ manifest that sets a variable that starts with `PG` fails with
 `mxv::manifest::invalid` and its line. A process that needs only
 `postgres` services receives no `AWS_` variable.
 
-`{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<service>`. The
+`{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<database>`. The
 password reaches the process only through its environment, and `mxv show`
 prints `<password>` in its place.
 
@@ -1917,10 +1972,101 @@ check = ["op", "item", "list", "--vault", "Private"]
 sign_in = "op signin --account my.1password.com"
 ```
 
-`sign_in` is for the people who read the manifest. mxv never prints it
-and never asks anyone to run it, because no person approves it and a
-repository can write one that prints a secret. Read a `sign_in` before you
-run it. A table named after a secret variable of a starmap file, in any
+A table whose name is a secret variable of a starmap file can instead name a
+`source`, a credential the person already has, which mxv reads for that
+variable in place of the starmap file's bind:
+
+```toml
+[secrets.GH_TOKEN]
+source = "github-login"          # gh auth token --hostname github.com
+host = "github.com"              # optional
+
+[secrets.AWS_ACCESS_KEY_ID]
+source = "aws-profile"           # aws configure export-credentials --profile deploy
+profile = "deploy"
+
+[secrets.DEPLOY_SECRET]
+source = "aws-profile"
+profile = "deploy"
+field = "SecretAccessKey"        # AccessKeyId, SecretAccessKey or SessionToken
+
+[secrets.NPM_TOKEN]
+source = "env"                   # the variable of the environment mxv runs in
+variable = "NPM_TOKEN"           # optional, defaults to the table's name
+```
+
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` take
+their field by name; any other variable names one with `field`. A source
+table holds no `check` or `sign_in`, and the manifest check refuses one
+that does, a key of another source, a `host` or `profile` that is not
+plain text, and an `env` variable that phase sets, such as `PATH` and
+`HOME`, or whose name starts with `OP_`, as every variable that `op` reads
+does, or with `MXV_`. A checkout's table
+applies only to the units of that checkout, and the workspace manifest's
+table applies to every unit; when both name a variable, the checkout's
+table wins. A source table also wins over a deployed provider's `secret`
+entry for the same variable. A generated variable keeps its own source, and
+a variable that the unit's starmap file declares but not as a secret, such
+as a setting, keeps its own value; for each, `up` warns under the unit that
+mxv ignored the table's source, also when the unit has no other secret. The
+warning is shown only with a unit that starts: a unit that fails for want
+of another secret shows its failure alone. A secret that the process's
+`env` sets fails the unit with `mxv::secret::set_in_manifest` and gives no
+such warning, and a table whose variable the unit's starmap file does not
+declare at all is for other units and gives this one no warning.
+
+mxv reads a source only for a unit a person granted it, as for a 1Password
+reference. The grant of an AWS profile names the field too, such as
+`deploy#SecretAccessKey`, and its line in the prompt reads "the secret
+access key of the AWS profile deploy", so a changed field asks again. A
+`github-login` source reads only the login that `gh auth login` stored:
+`gh auth token` and `gh auth status` run without `GH_TOKEN`,
+`GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`, which
+`gh` would otherwise use in place of the login. To pass a token from the
+environment, use an `env` source. mxv
+runs `gh` or `aws` only from an absolute directory of the `PATH` it was
+started with, as an executable file, and skips a relative directory and an
+empty element of `PATH`, so a repository's own `bin/gh` never runs. It runs
+them in `/` with `PATH` reduced to its absolute directories, so a helper
+that they start by name, such as an AWS profile's `credential_process`,
+is not found in a repository either, with standard input closed and
+standard error discarded, holds at most 64 KiB of their standard output in
+memory, and stops them when the unit's 20 seconds run out. Because they run
+in `/`, a relative `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` or
+`GH_CONFIG_DIR` resolves against `/`, so set these to absolute paths, and a
+`PATH` entry that is not absolute, such as an unexpanded `~/bin`, is
+dropped. It reads each
+host's token and each profile's fields once per run. When a read times
+out, later units of the same run that read that host or profile fail at
+once, with a reason that says an earlier read timed out. A read whose
+unit's 20 seconds ran out before it started, because an earlier read of
+the same unit used them up, does not run and fails that unit as timed
+out, and a later unit runs it. A value
+that cannot be read leaves out only its unit, with
+`mxv::secret::unavailable`, a reason in mxv's own words and a hint: sign in
+with `gh auth login --hostname <host>` or `aws sso login --profile
+<profile>`, install the GitHub CLI or the AWS CLI, give the profile
+temporary credentials when it has no session token, or set the variable in
+the shell mxv runs from. An `env` variable that is set but empty counts as
+unset. mxv never prints, logs or writes the value.
+
+mxv prints a `sign_in` for a person or an agent to run only after a person
+approved it together with the table's check, because a repository can
+write one that prints a secret. Read a `sign_in` before you approve it.
+A `sign_in` may hold only printable ASCII (U+0020 to U+007E) other than
+the backtick, at most 200 characters, and no two spaces in a row. The
+manifest check refuses any other `sign_in` and says why, naming a refused
+character by its code point. mxv prints an approved `sign_in` raw in
+backticks. The rule keeps out control characters, which can rewrite what
+a terminal shows, characters outside ASCII, which can be invisible,
+reorder their neighbours or imitate another character, and a backtick,
+which ends the quotation. Every character it admits other than a single
+space is visible, so no run of spaces can open a blank gap that moves the
+rest of the text out of sight, and the 200-character cap keeps a `sign_in`
+short enough to read whole. A 200-character `sign_in` still wraps onto a
+second line of a narrow terminal, and an apostrophe or a double quote can
+still look like the end of a quoted command, so read the whole of it. A
+table named after a secret variable of a starmap file, in any
 case, such as `client_secret` for `CLIENT_SECRET`, is the one that the
 recovery of `mxv::secret::unavailable` names when mxv cannot read that
 variable. mxv matches a table to a variable by its name only.
@@ -1943,21 +2089,61 @@ start, or runs for more than 20 seconds does not work, and mxv stops it at
 
 `mxv preflight` runs each check of the workspace's manifest files and prints
 every secret with its result. It lists each sign-in that is needed in one
-message, each by its `[secrets.<name>]` table, and asks the person to sign
-in to each one's secret store the way they normally do, or to ask the
-repository's owner how. It never quotes a `sign_in` or sends the person to
-one. Its document is `mxv/preflight/v2`, whose `secrets` rows hold each
-table's name, whether its check worked and why not. It exits with 0 whether or not
+message, which quotes each failed check's `sign_in` with its
+`[secrets.<name>]` table. Only a check that ran can fail, so each quoted
+`sign_in` is one that a person approved. Its document is
+`mxv/preflight/v3`, whose `secrets` rows hold each table's name, whether
+its check worked, why not, and the approved `sign_in` of a check that ran
+and did not work, or null. It exits with 0 whether or not
 a sign-in is needed, and its `state` is `ready` or `sign_in_needed`. `mxv new`,
 `mxv restore` and `mxv up` run the same checks and print the same message as
 one warning, so a person signs in before the work stalls. `mxv new --dry-run` runs no check.
 
+A source table's check is mxv's own and needs no approval: `gh auth status
+--hostname <host>` for `github-login`, `aws sts get-caller-identity
+--profile <profile>` for `aws-profile`, and whether the variable is set for
+`env`. Its row adds `source` and `reference`, the host, profile or
+variable, which are null for a table with a check and a `sign_in`, and its
+`sign_in` is mxv's own, `gh auth login --hostname <host>` or `aws sso login
+--profile <profile>`, or null for `env`. A program that is not on `PATH`
+asks the person to install it before the sign-in, and an unset variable
+asks them to set it. A program that mxv finds but cannot start is reported
+as `unrunnable`, and one on no absolute directory of `PATH` as
+`not_found`. Two tables with the same source and reference run one check.
+A source row's `checkout` names the checkout whose own `mxv.toml` names the
+table, or is null for the workspace manifest's, and a line of the text
+names it when two rows share a name. These checks give mxv no value, so
+they need no grant, and `mxv new`, `mxv restore` and each `mxv up` run
+them too: one `gh auth status` for each host and one `aws sts
+get-caller-identity`, which calls AWS STS, for each profile, one after
+another, each for at most 20 seconds. They run before any grant, for every
+host and profile that a manifest names, so `aws sts get-caller-identity`
+can run a profile's `credential_process` and the prompts it shows, and
+the result shows whether you have that profile or login. For a host other
+than github.com, the sign-in line names the `mxv.toml` that chose the
+host, so you can judge the host before you sign in to it.
+
 A check is a command that the repository declares, so mxv runs it only after
-a person approved that exact command line. At a terminal, `mxv preflight`
-lists each command that no approval covers and asks `[y/N]`. A yes adds the
-command lines to `$XDG_STATE_HOME/mxv/preflight-approved`, and the approval
-covers every workspace of the same repositories that declares the same
-command. Without a terminal,
+a person approved that exact command line together with the table's
+`sign_in`. At a terminal, `mxv preflight` lists each secret whose check and
+`sign_in` no approval covers and asks `[y/N]`. A yes adds a line of the
+scope, the secret's name, the check's words and the `sign_in` to
+`$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
+approval covers every workspace of the same repositories that declares the
+same secret with the same check and `sign_in`. A change to the check or
+the `sign_in` in the manifest, or a renamed table, leaves the check
+unapproved until a person approves it again. A yes writes a line only for
+each secret the prompt listed, and removes every earlier line of the same
+scope and secret, whatever its check and `sign_in`. So a yes withdraws a
+different check or `sign_in` that another branch of the same repositories
+had approved for the same secret, and that branch's workspace asks again.
+A manifest changed back to an earlier check or `sign_in` asks again too.
+The approval of every other secret stays as it is, even one with the same
+check. A yes holds the lock file `preflight-approved.lock` beside the file
+while it reads and rewrites it, so two yeses at once both land. A line
+that mxv wrote before an approval covered the `sign_in` approves nothing,
+and the prompt says why it asks again; a yes replaces it. mxv keeps a line it cannot read
+and approves nothing with it. Without a terminal,
 or with `--no-input`, nothing is approved. `new`, `restore` and `up` never ask and never run an
 unapproved check. Their warning names it, and its `preflight` result gives
 the reason `not_approved`. A workspace with several checkouts reads the
@@ -2155,7 +2341,17 @@ reports `merged`, with every file it read in `manifest_paths`.
 - The `listen` ports and `connect` units of a checkout's `permissions`
   follow the new names too, and its write paths stay relative to its own
   checkout.
-- Services keep their names, because two checkouts that use the same
+- A postgres service takes the prefix, so the service `db` of the
+  checkout `api` has the database `api-db`, and each `needs` entry of that
+  file that names it becomes `api-db`; two apps that each declare
+  `[service.db]` get a database each. A postgres service of the workspace
+  manifest keeps its name, which is how two apps share one database. A
+  prefixed postgres name longer than 56 bytes fails with
+  `mxv::manifest::invalid`, and the hint says to give the checkout a
+  shorter folder with `--as`. When `mxv add` gives a postgres service of
+  the first checkout its prefix, the next `up` renames its database and
+  keeps its data, as [Local PostgreSQL](#local-postgresql) describes.
+- Every other service keeps its name, because two checkouts that use the same
   table expect the same name. A service that two files declare
   identically is one service, which processes of both files may need. A
   service that two files declare differently fails with
@@ -2781,7 +2977,10 @@ A workspace counts as merged when all of these hold:
   the checkout's `HEAD`. A branch is also merged when `gh pr list --state
   merged --base <base>` shows a pull request of that branch, merged into the
   branch that the checkout started from, whose head is the checkout's `HEAD`,
-  which is how a squash merge appears. A branch that nobody pushed to origin
+  which is how a squash merge appears. mxv runs that `gh` in the checkout,
+  taken from the first absolute directory of `PATH` that holds one, with
+  `PATH` reduced to its absolute directories, so a checkout's own `bin/gh`
+  never runs. A branch that nobody pushed to origin
   and that only moved along its base, such as after `git pull`, is not
   merged.
 

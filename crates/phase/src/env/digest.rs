@@ -248,6 +248,12 @@ fn create_key(state_dir: &Path, path: &Path) -> io::Result<()> {
             file.sync_all()
         });
     zero(&mut bytes);
+    // A hard link fails when the key exists, so a second `up` keeps the
+    // first one's key. write_atomically would replace it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/phase/src/env/digest.rs creates the key only when none exists, which a hard link does in one step (KIT-DUR-1)"
+    )]
     let linked = written.and_then(|()| match std::fs::hard_link(&temp, path) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
         _ => Ok(()),

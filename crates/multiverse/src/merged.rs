@@ -9,12 +9,13 @@
 //! its own is merged, no checkout holds uncommitted changes or stashes, and
 //! at least one checkout holds a commit of its own.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::backend::Backend;
 use crate::error::Error;
-use crate::process::{Ran, run_command};
+use crate::host_binary::{absolute_path, find_program};
+use crate::process::{Ran, run_command, run_on_path};
 use crate::record::{BoardMount, Workspace, WorkspaceState};
 use crate::workspaces::{Workspaces, default_branch};
 
@@ -33,14 +34,35 @@ pub trait PullRequests {
     fn merged(&self, checkout: &Path, branch: &str, base: &str, head: &str) -> bool;
 }
 
-/// The pull requests of GitHub, which the `gh` program lists.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct GitHub;
+/// The pull requests of GitHub, which the `gh` program lists. mxv runs the
+/// `gh` of the first absolute directory of the caller's `PATH` that holds
+/// one, with a `PATH` of only the absolute directories, in the checkout,
+/// because `gh` reads the repository from the checkout's remote. A
+/// relative directory resolves against the checkout, so a repository's own
+/// `bin/gh` never runs. `gh` keeps the rest of mxv's environment, which
+/// holds the login it lists pull requests with.
+#[derive(Clone, Debug, Default)]
+pub struct GitHub {
+    /// The directories of the caller's `PATH`, in order.
+    path: Vec<PathBuf>,
+}
+
+impl GitHub {
+    /// Returns the pull requests that the `gh` of `path`, the directories
+    /// of the caller's `PATH`, lists.
+    #[must_use]
+    pub fn on_path(path: Vec<PathBuf>) -> Self {
+        Self { path }
+    }
+}
 
 impl PullRequests for GitHub {
     fn merged(&self, checkout: &Path, branch: &str, base: &str, head: &str) -> bool {
+        let Some(gh) = find_program(&self.path, "gh") else {
+            return false;
+        };
         let words: Vec<String> = [
-            "gh",
+            gh.to_string_lossy().as_ref(),
             "pr",
             "list",
             "--head",
@@ -60,7 +82,13 @@ impl PullRequests for GitHub {
         let Ran::Exited {
             success: true,
             stdout,
-        } = run_command(&words, checkout, HELPER_DEADLINE, true)
+        } = run_on_path(
+            &words,
+            checkout,
+            &absolute_path(&self.path),
+            HELPER_DEADLINE,
+            true,
+        )
         else {
             return false;
         };

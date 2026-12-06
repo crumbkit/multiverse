@@ -6,13 +6,15 @@ mxv/list/v1           output  document  One page of the workspaces, in name orde
 mxv/show/v1           output  document  The workspaces with the given names and their sizes on disk, and a failure for each name that no workspace has.
 mxv/cd/v1             output  document  The directory of the workspace or of one of its checkouts, for `cd "$(mxv cd <NAME>)"`.
 mxv/needs/v1          output  document  Each checkout's origin key, its needs with the starmap variables that bind each one, what a need's from can name in it, and each table that the parser refused, and a failure for each directory that mxv cannot read.
-mxv/preflight/v2      output  document  Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, and why when it did not.
+mxv/preflight/v3      output  document  Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, why when it did not, and the approved `sign_in` of a check that did not work. A table with a source names it and the host, profile or variable it reads, and its check and sign-in are mxv's own.
 mxv/up/v1             output  document  The selected units and their dependencies, in the order they started, each running, then each unit that did not start because a unit it depends on lacks a secret, and a failure for each unit that lacks a secret.
 mxv/down/v1           output  document  The units that the run stopped, in the order it stopped them, and a failure for each process group that outlived SIGKILL.
 mxv/restart/v1        output  document  The restarted units and their dependencies, in the order they started, each running, then each unit that did not start because a unit it depends on lacks a secret, and a failure for each unit that lacks a secret.
 mxv/status/v1         output  document  Each unit of the workspace's manifest in start order, then each other unit that its run record holds, with its state, and the manifest's error when it does not parse.
 mxv/logs/v1           output  stream    The last lines of a unit's log, then with --follow each line that the unit writes.
 mxv/run/v1            output  document  Each task of the workspace: those that a manifest declares, then those that mise lists, by checkout.
+mxv/grant-list/v1     output  document  Each repository that waits for a person's grant of its units' permissions, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.
+mxv/revoke/v1         output  document  Each repository whose grants the run removed, with its workspaces and whether it held a permission grant and a secret grant.
 mxv/ports-reset/v1    output  document  Each port of the workspace's manifest and the host port that it holds after the reset.
 mxv/proxy-status/v1   output  document  Whether the proxy runs, its addresses and certificate authority, and each route that a workspace declares with the unit behind it.
 mxv/proxy-start/v1    output  document  The state of the proxy once it serves the routes of every workspace, and each route.
@@ -22,5 +24,3 @@ mxv/proxy-install/v1  output  document  Whether Caddy was started and whether th
 mxv/proxy-check/v1    output  document  One row for each thing the proxy needs: the Caddy program, its two addresses, the certificate authority, a running Caddy and each extra host name, and whether it is set up.
 mxv/archive/v2        output  document  What the archive kept and where each checkout's commit is pinned, or what it would do on a dry run.
 mxv/restore/v1        output  document  The workspace that the restore rebuilt and each port that changed, or what it would do on a dry run.
-mxv/repair/v1         output  document  What the repair of one name's broken records, or the sweep of what no record names, did, or would do on a dry run.
-mxv/remove/v1         output  document  What the run removed, deleted and kept, or would on a dry run.

@@ -1,19 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "mxv/preflight/v2",
-  "description": "Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, and why when it did not.",
+  "title": "mxv/grant-list/v1",
+  "description": "Each repository that waits for a person's grant of its units' permissions, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.",
   "type": "object",
   "properties": {
     "schema": {
       "description": "The id of this document.",
-      "const": "mxv/preflight/v2"
+      "const": "mxv/grant-list/v1"
     },
     "dry_run": {
       "description": "Present, and true, when the run was a dry run that changed nothing.",
       "const": true
     },
     "data": {
-      "$ref": "#/$defs/PreflightResult"
+      "$ref": "#/$defs/GrantList"
     },
     "failures": {
       "description": "The failures that the answer leaves out. It is empty when nothing failed.",
@@ -631,108 +631,88 @@
     "failures"
   ],
   "$defs": {
-    "PreflightResult": {
-      "description": "What `mxv preflight` found.",
+    "GrantList": {
+      "description": "What `mxv grant` printed: the repositories that wait, or that it\ngranted, and the workspaces it left out.",
+      "type": "object",
+      "properties": {
+        "granted": {
+          "description": "Whether the run wrote the grant of every listed repository. It is\nfalse for `--list`, which grants nothing, and when no repository\nwaits, because the run then wrote nothing.",
+          "type": "boolean"
+        },
+        "repositories": {
+          "description": "Each repository once, in name order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepositoryRow"
+          }
+        },
+        "skipped": {
+          "description": "Each workspace left out, with why, such as a manifest that cannot\nbe read.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Skipped"
+          }
+        }
+      },
+      "required": [
+        "granted",
+        "repositories",
+        "skipped"
+      ]
+    },
+    "RepositoryRow": {
+      "description": "One repository that waits for a grant, or that the run granted.",
+      "type": "object",
+      "properties": {
+        "repository": {
+          "description": "The repository's name, such as its folder.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "The repository's source directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workspaces": {
+          "description": "The workspaces of the repository that wait on it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "asks": {
+          "description": "One sentence for each unit that asks for more, in plain words.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "repository",
+        "paths",
+        "workspaces",
+        "asks"
+      ]
+    },
+    "Skipped": {
+      "description": "A workspace that `mxv grant` left out, and why.",
       "type": "object",
       "properties": {
         "workspace": {
           "description": "The workspace's name.",
           "type": "string"
         },
-        "state": {
-          "description": "Whether the workspace can start work.",
-          "$ref": "#/$defs/PreflightState"
-        },
-        "secrets": {
-          "description": "Each secret, in name order.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SecretRow"
-          }
-        },
-        "message": {
-          "description": "One message that names every sign-in the person must do, each by\nits `[secrets.*]` table, and asks the person to sign in the way they\nnormally do or to ask the repository's owner, or null when none is\nneeded. It never sends the person to a table's `sign_in`, which a\nrepository can write as a command that prints a secret.",
-          "type": [
-            "string",
-            "null"
-          ]
+        "reason": {
+          "description": "Why it was left out, such as the error of its manifest.",
+          "type": "string"
         }
       },
       "required": [
         "workspace",
-        "state",
-        "secrets",
-        "message"
-      ]
-    },
-    "PreflightState": {
-      "description": "Whether the workspace can start work.",
-      "oneOf": [
-        {
-          "description": "Every check worked, or the manifest declares no secret.",
-          "type": "string",
-          "const": "ready"
-        },
-        {
-          "description": "At least one check did not work or did not run, and the person has\nto sign in or approve it.",
-          "type": "string",
-          "const": "sign_in_needed"
-        }
-      ]
-    },
-    "SecretRow": {
-      "description": "One secret and what its check showed.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "description": "The secret's name in the manifest.",
-          "type": "string"
-        },
-        "works": {
-          "description": "Whether the check command exited with 0.",
-          "type": "boolean"
-        },
-        "reason": {
-          "description": "Why the check did not work, or null when it did: `failed`,\n`unrunnable` when the program does not start, `timed_out` when the\ncommand was still running after 20 seconds and mxv stopped it, or\n`not_approved` when no one approved the command and mxv did not run\nit.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Reason"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "works",
         "reason"
-      ]
-    },
-    "Reason": {
-      "description": "Why a check did not work.",
-      "oneOf": [
-        {
-          "description": "The command exited with another code or a signal.",
-          "type": "string",
-          "const": "failed"
-        },
-        {
-          "description": "The program does not start.",
-          "type": "string",
-          "const": "unrunnable"
-        },
-        {
-          "description": "The command was still running at the timeout.",
-          "type": "string",
-          "const": "timed_out"
-        },
-        {
-          "description": "No one approved the command line.",
-          "type": "string",
-          "const": "not_approved"
-        }
       ]
     }
   }

@@ -260,7 +260,7 @@ fn version_input(version: &BinaryVersion) -> BTreeMap<String, String> {
 
 /// Returns the absolute path of the `psql` beside the plan's `postgres`, or
 /// a stand-in when the plan did not look.
-pub(super) fn psql(inputs: &Inputs<'_>) -> PathBuf {
+pub(crate) fn psql(inputs: &Inputs<'_>) -> PathBuf {
     match &inputs.native.postgres {
         Some(Ok(found)) => found
             .companions

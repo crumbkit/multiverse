@@ -31,10 +31,10 @@ workspace that holds the current directory. Pass `-w NAME` from anywhere else.
 
 ## Check sign-ins before work starts
 
-A manifest's `[secrets.<name>]` tables give a `check` command and a `sign_in`
-command line. `mxv new`, `mxv restore` and `mxv up` warn once with every
-sign-in that is needed. Pass that list on at once, then run
-`mxv preflight` after they sign in. Only a person approves checks, at a terminal.
+Each `[secrets.<name>]` table gives a `check` and a `sign_in`, or a `source`
+that mxv reads. `mxv new`, `restore` and `up` warn once with each needed
+sign-in and its approved `sign_in`. Pass it on, then run `mxv preflight`
+after they sign in. Only a person approves checks, at a terminal.
 
 ## Resume a workspace and read its state
 
@@ -74,11 +74,11 @@ other heavy job with `deadband run --label <label> -- <command>`.
 
 ## When mxv up asks for permissions
 
-`mxv up` and `mxv restart` refuse with `mxv::permissions::not_granted` when a
-unit is new or asks for more permissions than a person has granted to the
-repository, and they change nothing. Only a person can grant, by running
-`mxv up` in a terminal and answering yes, so hand that step to the person and
-quote the permissions the failure lists. `mxv exec UNIT` refuses the same way.
+`mxv up`, `mxv restart` and `mxv exec UNIT` refuse with
+`mxv::permissions::not_granted` when a unit is new or asks for more
+permissions than a person granted its repository, and change nothing. Only a
+person at a terminal can grant, with `mxv up` or `mxv grant --all`, so hand
+that step to the person and quote what the failure lists.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too to stop them all.
 

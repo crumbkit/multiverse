@@ -1,0 +1,49 @@
+# multiverse's standards, which trew reads to write the report that the
+# `compliance` job in .github/workflows/ci.yml uploads from every run of
+# ci.yml on main that is not a pull request.
+# https://github.com/crumbkit/trew/blob/v0.2.0/docs/standards-toml.md
+# describes this file and the index.
+#
+# The rust-standards `index` is written by trew's scripts/write-index at a
+# later commit of rust-standards than the map's `standards.commit`, because
+# write-index cannot read the adopted commit, whose rule tables have no
+# Group column. trew takes the rules from the map's bindings and uses the
+# index only for each rule's concern group and version pins. The map's
+# commit moves only with a standards upgrade, which is a change of its own.
+schema = "trew/standards/v1"
+repository = "crumbkit/multiverse"
+set = "crumbkit/standards"
+
+# The Rust standards, for the multiverse and mxv-phase libraries and the
+# mxv command.
+[[adopt]]
+file = "rust-standards.toml"
+index = "standards/rust-standards.toml"
+
+# crumbkit's standard, which comes with the crumbkit crates that
+# multiverse uses. standards/crumbkit.toml is its index, which trew's
+# scripts/write-index writes from crumbkit's release tag: each rule's
+# concern group and each group's title.
+[[adopt]]
+file = "crumbkit-standards.toml"
+index = "standards/crumbkit.toml"
+
+# The `lane` job's clippy and tests judge KIT-2, KIT-4, KIT-5, KIT-6,
+# KIT-7, KIT-DUR-1, KIT-DUR-2 and KIT-PROC-1, and the `multiverse` job's
+# skill check judges KIT-SKILL-1, so CI's `results` job gives each of them
+# its job's result through scripts/compliance-results.sh. No lane checks
+# KIT-1 and KIT-3 in full, so each has a review here: the review of the
+# pull request that adopted crumbkit 0.6.5's standard checked each against
+# mxv's code. A row turns stale after 90 days; nothing in multiverse asks
+# for a new review sooner, so a change to one of these rules or to the
+# code it binds needs one by hand.
+
+[[review]]
+rule = "crumbkit/KIT-1"
+by = "the review report of the pull request that adopted crumbkit 0.6.5's standard"
+on = 2026-12-05
+
+[[review]]
+rule = "crumbkit/KIT-3"
+by = "the review report of the pull request that adopted crumbkit 0.6.5's standard"
+on = 2026-12-05

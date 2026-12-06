@@ -7,6 +7,23 @@ workspace may need to act on.
 
 ### Added
 
+- A postgres service's `env` may use `{database}`, which is the name of
+  the service's database.
+- `mxv grant --list` lists each repository whose units wait for a person's
+  grant, once, with its workspaces and what each unit asks for, and writes
+  nothing. `mxv grant --all`, or `mxv grant` with workspace names, asks a
+  person at a terminal one question about all of them, and a yes writes each
+  repository's grant with what the question printed. Without a terminal it
+  fails with `mxv::permissions::not_granted` and writes nothing. The
+  refusal of `mxv up` and `mxv restart` now also names `mxv grant --list`.
+- `mxv revoke WORKSPACE` removes the permission grant and the secret grant
+  of the workspace's current set of checkouts after a question that `--yes`
+  answers, and asks nothing when there is no grant to remove. Units that
+  run keep running, and the next `mxv up` asks again.
+- The permission questions of `mxv up`, `mxv restart` and `mxv grant` print
+  control characters in a repository's folder name, its paths and a skip
+  reason as escapes, such as `\u{1b}`.
+
 - A `[service.<name>]` of `kind = "ses"` is a local SES. It declares no
   resources, and a process that needs it receives
   `AWS_ENDPOINT_URL_SES` and `AWS_ENDPOINT_URL_SESV2`, both on the
@@ -16,6 +33,30 @@ workspace may need to act on.
   `SendRawEmail`, with this kind until Rustack implements SESv2. Each
   SESv2 request fails with HTTP status 500 and an `InternalError` whose
   message is `Operation SES v2 is not yet implemented`.
+- A `[secrets.<NAME>]` table may name a `source`, which gives a host
+  process the variable NAME from a credential the person already has:
+  `github-login` reads `gh auth token --hostname <host>` (`host` defaults
+  to `github.com`), `aws-profile` reads one field of
+  `aws configure export-credentials --profile <profile>`, and `env` reads
+  a variable of the environment mxv runs in (`variable` defaults to NAME).
+  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`
+  take their field by name, and any other variable names one with
+  `field`. A source table needs no `check` or `sign_in`. A checkout's
+  table applies to its own units, the workspace manifest's to every unit,
+  and the table's source replaces the starmap file's bind. Each read
+  needs a person's grant for the unit, variable, store and reference, as
+  a 1Password reference does. `mxv preflight` runs each source's own
+  check, `gh auth status` or `aws sts get-caller-identity`, without an
+  approval, and a source that cannot be read fails only its unit with
+  `mxv::secret::unavailable` and a hint that names the sign-in.
+- multiverse publishes a compliance report. `standards.toml` adopts the
+  Rust standards and, in `crumbkit-standards.toml`, the rules of
+  crumbkit's standard for the crumbkit crates multiverse uses. CI's `lane`
+  job judges KIT-2, KIT-4, KIT-5, KIT-6, KIT-7, KIT-DUR-1, KIT-DUR-2 and
+  KIT-PROC-1 and its `multiverse` job judges KIT-SKILL-1, through
+  `scripts/compliance-results.sh`, and a review in `standards.toml` judges
+  KIT-1 and KIT-3. Both jobs now also run on the daily schedule, and the
+  `multiverse` job checks the embedded skill's command lines.
 
 ### Security
 
@@ -41,9 +82,50 @@ workspace may need to act on.
   starts itself, such as one that a script runs, must now lie inside the
   app's paths on macOS as on Linux. phase's own Seatbelt rules deny exec
   and executable mapping wherever they deny reading a file's contents.
-- dynoxide-rs is now 4.1.0, the library of Dynoxide 1.8.0, and clap,
+- dynoxide-rs is now 4.1.1, the library of Dynoxide 1.8.1, and clap,
   toml, regex, reflink-copy and crumbkit-durable take their latest patch
   releases.
+- mxv never prints, logs or writes a value that a source table reads. It
+  runs `gh` and `aws` with standard input closed, standard error
+  discarded and at most 64 KiB of standard output held in memory, within
+  the unit's 20 seconds, and quotes nothing they print. The manifest
+  check refuses an `env` source that names `PATH`, `HOME`, or a variable
+  whose name starts with `OP_` or `MXV_`, and a `host` or `profile` that
+  is not plain text, so neither can become another argument. mxv runs
+  `gh` and `aws` only from an absolute directory of `PATH`, as an
+  executable file, so a relative or empty `PATH` entry cannot make it run
+  a repository's own `bin/gh`. An AWS grant names the profile and the
+  field, so a changed field asks again. `mxv preflight` and the
+  announcement of `mxv new`, `mxv restore` and `mxv up` run `gh auth
+  status` and `aws sts get-caller-identity` without a grant, because
+  they give mxv no value; they still run a profile's `credential_process`
+  and its prompts for any profile a manifest names, and each host and
+  profile adds up to 20 seconds when its program hangs.
+- A `github-login` source reads only the login that `gh auth login`
+  stored. mxv runs `gh auth token` and `gh auth status` without
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and
+  `GITHUB_ENTERPRISE_TOKEN`, so a repository that names a host of its own
+  never receives an enterprise token that the shell exports. To pass a
+  token from the environment, use an `env` source.
+- mxv runs `gh` and `aws`, and its checks of them, in `/` with `PATH`
+  reduced to its absolute directories, so a helper they start by name is
+  not found in a repository. A relative `AWS_CONFIG_FILE`,
+  `AWS_SHARED_CREDENTIALS_FILE` or `GH_CONFIG_DIR` now resolves against
+  `/`, and a `PATH` entry that is not absolute, such as an unexpanded
+  `~/bin`, is dropped for them.
+- mxv no longer runs `op` by bare name. It runs the `op` of the first
+  absolute directory of `PATH` that holds one, so an `op` that only a
+  relative `PATH` entry holds is not found.
+- `mxv sweep`, and the sweep that `mxv new` runs first, run the `gh` of the
+  first absolute directory of `PATH` that holds one, with `PATH` reduced to
+  its absolute directories, so a checkout's own `bin/gh` never runs.
+- The secret question of `mxv up` and `mxv restart` prints control
+  characters in a repository's folder name, its paths and its files as
+  escapes, such as `\u{1b}`, as the permission questions do.
+- For a GitHub host other than github.com, the sign-in line of
+  `mxv preflight` names the `mxv.toml` that chose the host, and its
+  summary says that a repository chose it.
+
 - When a process loses a need for a postgres service, `up` now also
   revokes CONNECT and TEMPORARY that its role holds directly on that
   database, with every grant passed on from it, and ends every open
@@ -113,6 +195,80 @@ workspace may need to act on.
 
 ### Changed
 
+- multiverse takes crumbkit 0.6.5.
+- Breaking: in a workspace with several checkouts, a postgres service
+  that a checkout's own `mxv.toml` declares is named `<prefix>-<service>`,
+  like the checkout's units, so the service `db` of the checkout `api`
+  has the database `api-db`, and `{url}`, `PGDATABASE` and the `services`
+  keys of `mxv show --json` name it. An app that names its database
+  should read `{database}` or `PGDATABASE`. Two apps that each declare
+  `[service.db]` no longer share one database. A postgres service of the
+  workspace manifest keeps its name. A prefixed name over 56 bytes fails
+  with `mxv::manifest::invalid`. The first `up` after the change, or
+  after `mxv add` gives a one-checkout workspace its second checkout,
+  renames a database whose service one checkout alone declares to its
+  new name, and keeps its rows and default privileges. A database whose
+  service several checkouts declare, including one that a checkout added
+  later also declares, keeps its data, each checkout starts with a new
+  empty database, and `up` warns that the old one is unused until
+  `mxv remove` deletes it.
+
+- Breaking: mxv prints a `[secrets.*]` table's `sign_in` again, but only
+  after a person approves it together with the table's check. The
+  approval prompt of `mxv preflight` shows each check and its `sign_in`,
+  and says that mxv prints the `sign_in` for a person or an agent to run.
+  `mxv preflight`, the warning of `mxv new`, `mxv restore` and `mxv up`,
+  and the recovery of `mxv::secret::unavailable` quote the `sign_in` of a
+  check whose approval covers the current check and `sign_in`, and keep
+  today's words for any other check. The `mxv::secret::unavailable`
+  failure gains a `sign_in` field in that case.
+- Breaking: a `sign_in` may hold only printable ASCII (U+0020 to U+007E)
+  other than the backtick. The manifest check refuses any other
+  character and names it by its code point: control characters, the
+  backtick, and every character outside ASCII, including letters such as
+  `é` or Cyrillic, right-to-left letters, look-alikes of ASCII
+  punctuation, blank-looking characters, and Unicode format characters
+  such as U+202E or U+200B. mxv prints an approved `sign_in` raw in
+  backticks, so the rule keeps that text free of characters that can
+  rewrite, hide or reorder it or imitate another character. The rule
+  reads no Unicode table, so every Rust toolchain that builds mxv admits
+  the same characters. A `sign_in` may also hold at most 200 characters
+  and no two spaces in a row, so no run of spaces opens a blank gap that
+  moves text out of sight and the text stays short enough to read whole.
+  A 200-character `sign_in` can still wrap on a narrow terminal, and an
+  apostrophe or a double quote can still look like the end of the quoted
+  command. A manifest whose `sign_in` breaks the rule
+  no longer loads for any mxv command until the line is fixed.
+- Breaking: an approval in `$XDG_STATE_HOME/mxv/preflight-approved` now
+  holds the secret's name and the check's `sign_in` beside its words, so a
+  change to the check or the `sign_in`, or a renamed table, asks again. A
+  yes replaces every earlier approval of the same secret for the same
+  repositories, whatever its check and `sign_in`, so it withdraws a
+  different `sign_in` that another branch had approved for that secret,
+  and a manifest changed back to an earlier one asks again. It keeps the
+  approval of every other secret, and holds a lock file,
+  `preflight-approved.lock`, while it rewrites the file. An approval written by an earlier mxv
+  approves nothing, and the prompt says why it asks again. Upgrade note:
+  run `mxv preflight` once at a terminal in a workspace of each set of
+  repositories and answer the prompt; until then `mxv new`, `restore` and
+  `up` report those checks as not approved and do not run them.
+- Breaking: the preflight document is now `mxv/preflight/v3`. Each
+  `secrets` row gains `sign_in`, the approved `sign_in` of a check that
+  ran and did not work, or null, and `source`, `reference` and `checkout`,
+  which name a source table's source, its host, profile or variable, and
+  the checkout whose own `mxv.toml` names it, or null. The reason gains
+  `not_found`, for a source's program on no absolute directory of `PATH`.
+  The library's `Checked` gains the public fields `sign_in`, `source`,
+  `checkout` and `file`, and `Outcome` gains `NotFound`, so a caller that
+  builds `Checked` with a struct literal or matches `Outcome` exhaustively
+  must change; `Preflight::with_sources` takes the workspace's directory
+  and each source with the manifest file that names it, which
+  `Workspace::secret_sources` returns. `GitHub` is built with
+  `GitHub::on_path` and the directories of the caller's `PATH`.
+  `Approvals` gains `outdated`. `Approvals::covers`
+  takes the secret's name before the secret, and `Approvals::approve`
+  takes each secret with its name and can fail with `Error::Busy` while
+  another yes holds the lock.
 - `mxv new --repo`, a need's `repo` and a `[deployed.<folder>]` table's
   `repo` refuse a URL that can carry a credential: a user name or a
   password in an `http`, `https` or `git` URL, a password in an SSH URL or

@@ -18,6 +18,7 @@ use crumbkit_usage::{
 
 use crate::archive::{ARCHIVE, ArchiveArgs, RESTORE, RestoreArgs};
 use crate::clean::CLEAN;
+use crate::grants::{GRANT, GrantArgs, REVOKE, RevokeArgs};
 use crate::needs::NEEDS;
 use crate::preflight::PREFLIGHT;
 use crate::processes::{DOWN, LOGS, PORTS_RESET, RESTART, STATUS, UP};
@@ -25,7 +26,7 @@ use crate::proxy::{
     CHECK as PROXY_CHECK, INSTALL as PROXY_INSTALL, START as PROXY_START, STATUS as PROXY_STATUS,
     STOP as PROXY_STOP, TRUST as PROXY_TRUST,
 };
-use crate::reclaim::{Need, PIN, RECLAIM, UNPIN, parse_idle, parse_need};
+use crate::reclaim::{PIN, PinArgs, RECLAIM, ReclaimArgs, UNPIN};
 use crate::repair::{REPAIR, RepairArgs};
 use crate::run::RUN;
 use crate::sweep::SWEEP;
@@ -60,8 +61,8 @@ const HELP: Help = Help::new()
     .root_verbs(
         &[
             "new", "add", "list", "show", "cd", "preflight", "up", "down", "restart", "status", "logs",
-            "exec", "run", "archive", "restore", "repair", "remove", "clean", "sweep", "reclaim", "pin",
-            "unpin", "needs",
+            "exec", "run", "grant", "revoke", "archive", "restore", "repair", "remove", "clean", "sweep",
+            "reclaim", "pin", "unpin", "needs",
         ],
         "Workspaces are mxv's everyday resource, and people type these verbs many times a day.",
     )
@@ -74,7 +75,7 @@ const HELP: Help = Help::new()
             ),
             Goal::new(
                 "Run a workspace's app",
-                &["up", "down", "restart", "status", "logs", "exec", "run", "ports"],
+                &["up", "down", "restart", "status", "logs", "exec", "run", "ports", "grant", "revoke"],
             ),
             Goal::new("Serve a workspace at a stable name", &["proxy"]),
             Goal::new(
@@ -195,6 +196,14 @@ const HELP: Help = Help::new()
             .effects(Effects::destructive().open_world().all_or_none())
             .passes_on_exit("the task")
             .document(RUN),
+        Leaf::new(&["grant"])
+            .examples(&[Example::new(&["--list"], "List the repositories whose units wait for a person's grant")])
+            .effects(Effects::additive().idempotent().per_item())
+            .document(GRANT),
+        Leaf::new(&["revoke"])
+            .examples(&[Example::new(&["reading-list", "--yes"], "Remove what a person granted the repository of reading-list")])
+            .effects(Effects::destructive().idempotent().per_item())
+            .document(REVOKE),
         Leaf::new(&["ports", "reset"])
             .examples(&[Example::new(
                 &["-w", "reading-list", "api"],
@@ -403,7 +412,7 @@ pub(crate) enum Verb {
     Cd(CdArgs),
     /// Check that each secret the manifest declares works, and list every sign-in that is needed.
     ///
-    /// A manifest declares a secret as `[secrets.<name>]` with a `check` command and a `sign_in` command line. Preflight runs each check, which should be the real command that uses the credential, such as `aws sts get-caller-identity --profile work` or an `op item list --vault <vault>` of the vault that holds the item, because a status command such as `op whoami` can succeed while a read fails. Avoid an `op read` check, which prints the value, and an `op item get` check, which prints each field that is not of the concealed type, and every field in JSON output or from an `op` older than 2.30. Preflight discards each check's output, so no value of a credential is printed, stored or passed on, and it stops a check that runs longer than 20 seconds. The result names every secret whose check did not work, each by its `[secrets.<name>]` table, in one message, and asks the person to sign in the way they normally do, or to ask the repository's owner. It never quotes a `sign_in` or sends the person to one, because no person approved it and it can print a secret. A check is a command that the repository declares, so mxv runs it only after a person approved that command line: at a terminal `mxv preflight` lists the unapproved commands and asks, and an approval covers every workspace of the same repositories that declares the same command. `mxv new`, `mxv restore` and `mxv up` run only approved checks and print the same message as one warning, and it also names each check that was not run for want of approval.
+    /// A manifest declares a secret as `[secrets.<name>]` with a `check` command and a `sign_in` command line. Preflight runs each check, which should be the real command that uses the credential, such as `aws sts get-caller-identity --profile work` or an `op item list --vault <vault>` of the vault that holds the item, because a status command such as `op whoami` can succeed while a read fails. Avoid an `op read` check, which prints the value, and an `op item get` check, which prints each field that is not of the concealed type, and every field in JSON output or from an `op` older than 2.30. Preflight discards each check's output, so no value of a credential is printed, stored or passed on, and it stops a check that runs longer than 20 seconds. The result names every secret whose check did not work in one message, which quotes each one's `sign_in` with its `[secrets.<name>]` table. A check is a command that the repository declares and a `sign_in` can print a secret, so mxv runs a check, and prints its `sign_in`, only after a person approved the check's command line and the `sign_in` together: at a terminal `mxv preflight` lists each unapproved check with its `sign_in` and asks, and an approval covers every workspace of the same repositories that declares the same secret with the same check and `sign_in`. A change to either one, or a renamed table, asks again, and a yes withdraws any other check or `sign_in` approved earlier for the same secret. `mxv new`, `mxv restore` and `mxv up` run only approved checks and print the same message as one warning, and it also names each check that was not run for want of approval.
     Preflight(PreflightArgs),
     /// Print what each checkout needs from other repositories, and what it provides to them.
     ///
@@ -423,6 +432,14 @@ pub(crate) enum Verb {
     Restart(ProcessesArgs),
     /// Report whether each unit of a workspace is running, exited or stopped.
     Status(StatusArgs),
+    /// Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list.
+    ///
+    /// mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, or with --no-input, it fails with mxv::permissions::not_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
+    Grant(GrantArgs),
+    /// Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts.
+    ///
+    /// A grant belongs to a workspace's current set of checkouts, and every workspace with the same set shares it, so a revoke covers them all. A grant of another set, such as one checkout of the same repository without the others, stays. Units that run keep running, and the next `mxv up` or `mxv restart` asks again. mxv asks before it removes anything, and --yes revokes without asking. When no named workspace's checkouts hold a grant, mxv asks nothing and removes nothing. When another grant holds a lock, mxv stops with mxv::grants::busy and names the repositories it revoked and those left.
+    Revoke(RevokeArgs),
     /// Print the last lines of a unit's log, and follow it with --follow.
     Logs(LogsArgs),
     /// Run a one-off command in a workspace or in the context of a running unit, and exit with its exit code.
@@ -919,36 +936,6 @@ pub(crate) struct CleanArgs {
     /// Delete without asking.
     #[command(flatten)]
     pub(crate) yes: Yes,
-}
-
-/// The arguments of `mxv reclaim`.
-#[derive(Debug, Args)]
-pub(crate) struct ReclaimArgs {
-    /// What to free: memory=SIZE or disk=SIZE, such as memory=2GiB
-    #[arg(long, value_name = "NEED", value_parser = parse_need)]
-    pub(crate) need: Need,
-
-    /// How long a workspace must go unused to count as idle, at least 10m, such as 2h; it defaults to the config file's stop_idle, or else 2h, for memory, and to clean_idle, or else 7d, for disk
-    #[arg(long, value_name = "AGE", value_parser = parse_idle)]
-    pub(crate) idle: Option<std::time::Duration>,
-
-    /// With a disk need, also delete the paths that only mxv.toml declares disposable
-    ///
-    /// Without it, reclaim keeps each path that only a repository's own mxv.toml declares disposable, because no person confirmed it. A memory need deletes nothing, so it ignores this flag.
-    #[arg(long)]
-    pub(crate) disposable: bool,
-
-    /// Print what the command would stop or delete, and change nothing.
-    #[command(flatten)]
-    pub(crate) dry_run: DryRun,
-}
-
-/// The arguments of `mxv pin` and `mxv unpin`.
-#[derive(Debug, Args)]
-pub(crate) struct PinArgs {
-    /// The workspace, which defaults to the one that holds the current directory
-    #[arg(short, long, value_name = "WORKSPACE")]
-    pub(crate) workspace: Option<String>,
 }
 
 /// The arguments of `mxv show`.

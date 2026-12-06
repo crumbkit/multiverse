@@ -1958,9 +1958,35 @@ fn a_secret_with_an_unknown_key_fails_with_that_key() {
 fn a_sign_in_command_with_a_control_character_fails() {
     let (_, problem) = problem("[secrets.aws]\ncheck = [\"true\"]\nsign_in = \"x\\u001b[2Jy\"\n");
     assert!(
-        matches!(&problem, ManifestProblem::Invalid { message } if message.contains("control character")),
+        matches!(&problem, ManifestProblem::Invalid { message } if message.contains("holds U+001B, a control character")),
         "{problem:?}"
     );
+}
+
+#[test]
+fn a_sign_in_command_longer_than_200_characters_or_with_two_spaces_in_a_row_fails() {
+    for (sign_in, named) in [
+        ("w".repeat(201), "holds 201 characters, more than the 200"),
+        ("aws  login".to_owned(), "holds two spaces in a row"),
+    ] {
+        let (_, problem) = problem(&format!(
+            "[secrets.aws]\ncheck = [\"true\"]\nsign_in = \"{sign_in}\"\n"
+        ));
+        assert!(
+            matches!(&problem, ManifestProblem::Invalid { message } if message.contains(named)),
+            "{problem:?}"
+        );
+    }
+}
+
+#[test]
+fn a_sign_in_command_of_200_characters_with_single_spaces_parses() {
+    let sign_in = format!("aws login {}", "w".repeat(190));
+    let manifest = parse(&format!(
+        "[secrets.aws]\ncheck = [\"true\"]\nsign_in = \"{sign_in}\"\n"
+    ))
+    .unwrap();
+    assert_eq!(manifest.secrets["aws"].sign_in, sign_in);
 }
 
 /// Returns a manifest of the one process `cli` whose third line sets
@@ -2208,4 +2234,24 @@ fn an_ignored_table_whose_name_is_not_a_plain_name_is_not_quoted() {
         panic!("{ignored:?}");
     };
     assert!(!table.message.contains("nee:s"), "{ignored:?}");
+}
+
+#[test]
+fn a_checkout_needs_entry_names_its_prefixed_service() {
+    let manifest = parse(
+        "[service.db]\nkind = \"postgres\"\n\n[service.store]\nkind = \"dynamodb\"\n\n[processes.web]\nargv = [\"web\"]\nneeds = [\"db\", \"store\"]\n\n[tasks.migrate]\nargv = [\"migrate\"]\nneeds = [\"db\"]\n",
+    )
+    .unwrap();
+    let renamed = manifest.renamed(&|name| format!("api-{name}"));
+    // Only a postgres service takes the prefix: every other kind shares
+    // its backend's resources by name.
+    assert_eq!(
+        renamed.services.keys().collect::<Vec<_>>(),
+        ["api-db", "store"]
+    );
+    assert_eq!(renamed.processes["api-web"].needs, ["api-db", "store"]);
+    assert_eq!(
+        renamed.tasks[&TaskName::new("migrate").unwrap()].needs,
+        ["api-db"]
+    );
 }

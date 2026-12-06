@@ -8,7 +8,8 @@
 # in rust-standards.toml records every lane. The `uses:` commit is the commit
 # that `standards.commit` names, and the two move together. The step names are
 # the standards' step names, so a failure reads the same in CI and in
-# AGENTS.md.
+# AGENTS.md. `compliance` uploads trew's report of standards.toml from every
+# run on main that is not a pull request.
 name: CI
 
 on:
@@ -34,8 +35,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The lane also runs on the daily schedule, so the scheduled run, whose
+  # report the compliance page reads until the next push to main, judges
+  # the crumbkit rules that scripts/compliance-results.sh maps onto this
+  # job's result.
   lane:
-    if: github.event_name != 'schedule'
     permissions:
       contents: read # actions/checkout reads the repository.
     uses: crumbkit/rust-standards/.github/workflows/rust-lane.yml@5ba71ff31c5f5d8e69b34d04bb65bd0177f7ebeb
@@ -48,9 +52,9 @@ jobs:
 
   # The steps that the shared lane does not run. The tests run again here
   # with the container test image present, because the shared lane has no
-  # step that pulls it.
+  # step that pulls it. The job also runs on the daily schedule, because its
+  # skill check judges crumbkit's KIT-SKILL-1 for the compliance report.
   multiverse:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     # A run without a cached Rustack builds it first, which takes several
     # minutes on top of the tests.
@@ -69,7 +73,7 @@ jobs:
       - run: rustup toolchain install 1.95.0 --profile minimal
       # install-action runs before rust-cache, so the cache leaves out the
       # tool binaries that install-action downloads on every run.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
@@ -156,6 +160,14 @@ jobs:
         run: >-
           cargo nextest run --locked -p mxv-phase --no-default-features
           -E 'not test(/^engine::container::(runner|exec)::/)'
+      # Every command line in the embedded skill must parse against mxv's
+      # command tree (crumbkit's KIT-SKILL-1). The shared lane is a reusable
+      # workflow, so the step runs here. install-action offers no
+      # cargo-crumbkit binary, so cargo builds the pinned release.
+      - name: install cargo-crumbkit
+        run: cargo install cargo-crumbkit --version 0.6.5 --locked
+      - name: skill check
+        run: cargo crumbkit tool-skill check --bin mxv
 
   # The PostgreSQL tests of mxv against PostgreSQL 18, from the PostgreSQL
   # project's apt repository, because the multiverse job runs Ubuntu
@@ -173,7 +185,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
@@ -252,7 +264,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
@@ -275,7 +287,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20.2
           fallback: none
@@ -307,3 +319,59 @@ jobs:
         run: scripts/file-size-ratchet "refs/remotes/origin/$BASE_REF"
         env:
           BASE_REF: ${{ github.base_ref }}
+
+  # The results file of the crumbkit rules that the `lane` and `multiverse`
+  # jobs check, which scripts/compliance-results.sh writes from the jobs'
+  # results and `compliance` reports with. It runs when a job fails too, so
+  # a failing job fails its rules on the page. The results reach the script
+  # through env, so no expression is interpolated into a shell command.
+  results:
+    needs: [lane, multiverse]
+    if: >-
+      !cancelled()
+      && github.event_name != 'pull_request'
+      && github.event_name != 'merge_group'
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # actions/checkout reads the repository.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: results
+        env:
+          LANE: ${{ needs.lane.result }}
+          MULTIVERSE: ${{ needs.multiverse.result }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          sh scripts/compliance-results.sh "lane=$LANE" "multiverse=$MULTIVERSE" > "$RUNNER_TEMP/results/lanes.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compliance-results
+          path: ${{ runner.temp }}/results/lanes.json
+          if-no-files-found: error
+
+  # trew's report of standards.toml, which compliance-site's
+  # `github-artifact` source reads as the artifact `compliance`. The
+  # reusable workflow runs `trew validate` and `trew report` with the
+  # results file of the `results` job. `trew report` judges the
+  # language-version pin that standards/rust-standards.toml declares and
+  # the crumbkit rules that the results file names, and uploads the
+  # report. It runs after `results` in every run on main that is not a pull
+  # request or the merge queue: a push, a run started by hand on main and
+  # the daily schedule. When `results` fails, it does not run.
+  # compliance-site's fetch reads the newest finished run of ci.yml on
+  # main, so a scheduled run that uploaded nothing would make the column
+  # read no_report. Nothing waits for it. `trew report` exits with 0
+  # whatever state the rules are in, so the job fails only when
+  # standards.toml or an index is invalid.
+  compliance:
+    needs: [results]
+    if: ${{ !cancelled() && needs.results.result == 'success' }}
+    permissions:
+      contents: read # The reusable workflow's actions/checkout reads the repository.
+    uses: crumbkit/trew/.github/workflows/compliance.yml@0a812e558920213f93bbbf21a1cfdac56d73bdbe # v0.2.0
+    with:
+      results-artifact: compliance-results

@@ -84,9 +84,10 @@ pub use crate::lifecycle::{
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};
 pub use crate::manifest::{
-    Command, Container, DEFAULT_READY_TIMEOUT, EnvValue, IgnoredTable, Joined, LogPattern,
-    MANIFEST_FILE, MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest,
-    ManifestError, ManifestProblem, Permissions, Process, Published, Ready, ReadyCheck, Secret,
+    AWS_PROFILE, AwsField, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
+    FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
+    MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
+    ManifestProblem, Permissions, Process, Published, Ready, ReadyCheck, Secret, SharedDatabase,
     StarmapFound, Task, TaskName, Unit, ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
@@ -97,7 +98,7 @@ pub use crate::name::{
 };
 pub use crate::phase_plan::secrets::{
     AskedSecret, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT, SecretFailure,
-    SecretProblem, SecretSource, forget_keychain, keychain_service,
+    SecretProblem, SecretSource, SourceFailure, forget_keychain, keychain_service,
 };
 pub use crate::phase_plan::{
     BindTarget, CallerEnvironment, MAIN, MissingRepo, NeedTarget, PASSED_THROUGH, PHASE_SETS,
@@ -124,10 +125,10 @@ pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
     Admission, Asked, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Exec, ExecEnd,
-    ExecTarget, ExitReason, Footprint, Granting, Kind, LogOutput, MiseListing, MiseTaskName,
-    Needed, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState, ProcessStatus,
-    RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd, TaskServices, TaskStart,
-    Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
+    ExecTarget, ExitReason, Footprint, GrantRepository, Granting, Kind, LogOutput, MiseListing,
+    MiseTaskName, Needed, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState,
+    ProcessStatus, RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd, TaskServices,
+    TaskStart, Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
 };
 pub use crate::service::native::postgres::{
     Cluster as PostgresCluster, ClusterError as PostgresClusterError,

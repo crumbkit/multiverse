@@ -11,12 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crumbkit::{Batch, Document, Listing, Run, Stream};
-use multiverse::phase::Growth;
 use multiverse::{
-    AskedSecret, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Error, Git, Granting,
-    Manifest, ManifestError, Marker, Needed, ProcessNote, ProcessStatus, Reclaimed, Runs,
-    SecretAsk, Store, SyncMode, UpOutcome, Volumes, Workspace, WorkspaceLock, WorkspaceName,
-    WorkspaceState,
+    Approvals, AskedSecret, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Error, Git,
+    Granting, Manifest, ManifestError, Marker, Needed, Reclaimed, Runs, SecretAsk, Store, SyncMode,
+    UpOutcome, Volumes, Workspace, WorkspaceLock, WorkspaceName, WorkspaceState,
 };
 use std::io::{BufRead, Write};
 use std::time::Duration;
@@ -24,12 +22,15 @@ use std::time::Duration;
 use crate::admission::Deadband;
 use crate::cli::{LogsArgs, PortsResetArgs, ProcessesArgs, StatusArgs};
 use crate::environment::Environment;
-use crate::failures::MxvFailure;
+use crate::failures::{MxvFailure, shown};
+use crate::grants::{printable, question};
 use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::RunFailure;
 use crate::verbs;
+use started::{not_started, started};
 
+mod started;
 #[cfg(test)]
 mod tests;
 
@@ -96,6 +97,8 @@ pub(crate) struct Context {
     pub(crate) workspace: Workspace,
     /// The processes that the command line names after the workspace.
     processes: Vec<String>,
+    /// The checks and `sign_in`s that a person approved for the workspace.
+    approvals: Approvals,
 }
 
 impl Context {
@@ -212,6 +215,7 @@ pub(crate) fn context(
     Ok(Context {
         store,
         runs,
+        approvals: crate::preflight::approvals(environment, &workspace),
         workspace,
         processes: processes.to_vec(),
     })
@@ -576,54 +580,34 @@ fn ask_person(
     Ok(())
 }
 
-/// Returns the question that asks a person to let mxv read the secrets
-/// that `ask` names: the repository, then for each secret the unit, the
-/// variable, the store, the reference and the file that names it, and
-/// `Grant them? [y/N] `. It names no value.
+/// Returns the question, which names no value, that asks a person to let mxv
+/// read the secrets that `ask` names: the repository, then each secret's unit,
+/// variable, source and file, then `Grant them? [y/N] `. [`printable`] escapes
+/// all but the unit and the variable, which are validated names.
 fn secret_question(ask: &SecretAsk) -> String {
     let paths: Vec<String> = ask
         .paths()
         .iter()
-        .map(|path| path.display().to_string())
+        .map(|path| printable(&shown(path)))
         .collect();
     let mut text = format!(
         "Repository {} ({}) asks mxv to read these secrets:\n",
-        ask.repository(),
+        printable(ask.repository()),
         paths.join(", ")
     );
     for AskedSecret {
         unit,
         variable,
-        store,
-        reference,
+        source,
         file,
         ..
     } in ask.secrets()
     {
         text.push_str(&format!(
-            "  {unit} reads {variable} from {reference} in {store}, as {} says\n",
-            file.display()
+            "  {unit} reads {variable} from {}, as {} says\n",
+            printable(&source.granted_words()),
+            printable(&shown(file))
         ));
-    }
-    text.push_str("Grant them? [y/N] ");
-    text
-}
-
-/// Returns the question that asks a person to grant `growth` to the
-/// repository `repository` at `paths`: the repository, each unit and what
-/// it asks for in plain words, and `Grant them? [y/N] `. It shows no hash.
-fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> String {
-    let paths: Vec<String> = paths
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect();
-    let mut text = format!(
-        "Repository {repository} ({}) asks for these permissions:\n",
-        paths.join(", ")
-    );
-    for line in growth.lines() {
-        text.push_str(&line);
-        text.push('\n');
     }
     text.push_str("Grant them? [y/N] ");
     text
@@ -641,8 +625,7 @@ pub(crate) fn answer(text: &str, prompt: &mut dyn Write, input: &mut dyn BufRead
     reply.eq_ignore_ascii_case("y") || reply.eq_ignore_ascii_case("yes")
 }
 
-/// Starts the processes that `args` names, and their dependencies, after
-/// their builds pass.
+/// Starts the units that `args` names and their dependencies, then warns of unused databases.
 pub(crate) fn up(
     output: &Run,
     environment: &Environment,
@@ -665,6 +648,7 @@ pub(crate) fn up(
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let rows = start(&mut context, passed, &manifest, &args.processes, &["up"])?;
+    crate::warn(&context.runs.unused_databases(&context.workspace, &manifest));
     sync_proxy(environment, &context, SyncMode::Start, served);
     Ok(Ok(rows))
 }
@@ -713,7 +697,7 @@ fn start(
     match outcome.map_err(MxvFailure::from)? {
         UpOutcome::Up(statuses) => {
             context.forget_reclaim(named)?;
-            Ok(started(command, &workspace, &statuses, Vec::new()))
+            Ok(started(command, context, &statuses, Vec::new()))
         }
         UpOutcome::Withheld { statuses, withheld } => {
             // The units that did not start stay in the reclaim mark.
@@ -725,7 +709,7 @@ fn start(
             if !ran.is_empty() {
                 context.forget_reclaim(&ran)?;
             }
-            Ok(started(command, &workspace, &statuses, withheld))
+            Ok(started(command, context, &statuses, withheld))
         }
         UpOutcome::Left {
             unstoppable,
@@ -817,40 +801,6 @@ fn start(
         }
         .into()),
     }
-}
-
-/// Reports whether `status` is of a unit that did not start because a unit
-/// it depends on lacks a secret.
-fn not_started(status: &ProcessStatus) -> bool {
-    status
-        .notes
-        .iter()
-        .any(|note| matches!(note, ProcessNote::NotStarted { .. }))
-}
-
-/// Returns the batch of the command `command` in the workspace
-/// `workspace`: a row for each of `statuses`, in order, then a failure for
-/// each unit of `withheld`, keyed by the units' names.
-fn started(
-    command: &'static [&'static str],
-    workspace: &str,
-    statuses: &[ProcessStatus],
-    withheld: Vec<multiverse::SecretFailure>,
-) -> Started {
-    let keys: Vec<&str> = statuses
-        .iter()
-        .map(|status| status.name.as_str())
-        .chain(withheld.iter().map(|failure| failure.unit.as_str()))
-        .collect();
-    let mut batch = Batch::new(command, "processes", &keys);
-    batch.extend(statuses.iter().map(|status| Ok(ProcessRow::from(status))));
-    batch.extend(withheld.into_iter().map(|failure| {
-        Err(RunFailure::Secret {
-            workspace: workspace.to_owned(),
-            failure: Box::new(failure),
-        })
-    }));
-    batch
 }
 
 /// Stops the context's processes, and returns one result for each, in
@@ -1253,6 +1203,7 @@ pub(crate) fn reclaim_stop(
         runs: environment.runs()?,
         workspace: workspace.clone(),
         processes: Vec::new(),
+        approvals: Approvals::none(),
     };
     let lock = match context.lock() {
         Ok(lock) => lock,

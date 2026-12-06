@@ -241,6 +241,12 @@ impl Environment {
         self
     }
 
+    /// Returns the variables of mxv's environment, which `mxv preflight`
+    /// finds `gh` and `aws` on and checks an `env` secret source in.
+    pub(crate) const fn caller(&self) -> &CallerEnvironment {
+        &self.caller
+    }
+
     /// Returns the run files under mxv's state directory, whose phase
     /// starts each keeper as `mxv phase keep` and passes the caller's
     /// variables to host processes.

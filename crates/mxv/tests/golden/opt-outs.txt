@@ -126,9 +126,9 @@ twins/no-twin: mxv new triage --repo app --dry-run
   Reason: The directory at the config file's path causes the failure, and no word of the command line names the config file.
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
 
-mxv has 13 declarations.
+mxv has 14 declarations.
 
-root-verbs: mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs
+root-verbs: mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs
   Declares: Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.
   Reason: Workspaces are mxv's everyday resource, and people type these verbs many times a day.
 
@@ -155,6 +155,9 @@ passes-on-exit: mxv exec
 
 passes-on-exit: mxv run
   Declares: The command exits with the exit code of the task.
+
+document-name: mxv grant
+  Declares: The command prints mxv/grant-list/v1, where its path gives the name grant.
 
 children: mxv proxy status
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a route for each extra host name it serves, which says when the name does not resolve to this machine, and for a route or name that the proxy does not serve, which says which workspace keeps it.

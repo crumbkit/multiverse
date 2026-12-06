@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use super::{BoardMount, PullRequests, Verdict, update_board_mount};
+use super::{BoardMount, GitHub, PullRequests, Verdict, update_board_mount};
 use crate::git::Git;
 use crate::name::WorkspaceName;
 use crate::record::Workspace;
@@ -213,4 +213,53 @@ fn a_board_mount_update_that_cannot_start_says_so() {
     let mount = BoardMount::new(PathBuf::from("/nonexistent-board"), "/repos/app".to_owned());
     let message = update_board_mount(&mount).unwrap_err();
     assert!(message.contains("could not be started"), "{message}");
+}
+
+/// Writes the executable shell script `body` as `gh` in `bin`, which
+/// appends what it ran as and where to `log` and lists one merged pull
+/// request whose head is `abc123`.
+fn fake_gh(bin: &Path, log: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(bin).unwrap();
+    let path = bin.join("gh");
+    write(
+        &path,
+        format!(
+            "#!/bin/sh\necho \"$(pwd) $PATH\" >> '{}'\necho '[{{\"headRefOid\":\"abc123\"}}]'\n",
+            log.display()
+        ),
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn github_never_runs_a_gh_that_a_relative_path_entry_finds_in_the_checkout() {
+    let checkout = tempfile::tempdir().unwrap();
+    let checkout = checkout.path().canonicalize().unwrap();
+    let log = checkout.join("ran.log");
+    fake_gh(&checkout.join("bin"), &log);
+    let github = GitHub::on_path(vec![PathBuf::from("bin")]);
+
+    assert!(!github.merged(&checkout, "topic", "main", "abc123"));
+    assert!(!log.exists(), "the checkout's bin/gh ran");
+}
+
+#[test]
+fn github_runs_the_gh_of_an_absolute_path_entry_in_the_checkout_with_only_absolute_entries() {
+    let place = tempfile::tempdir().unwrap();
+    let place = place.path().canonicalize().unwrap();
+    let checkout = place.join("checkout");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let bin = place.join("bin");
+    let log = place.join("ran.log");
+    fake_gh(&bin, &log);
+    let github = GitHub::on_path(vec![PathBuf::from("tools"), bin.clone()]);
+
+    assert!(github.merged(&checkout, "topic", "main", "abc123"));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test reads what the fake gh wrote"
+    )]
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(ran, format!("{} {}\n", checkout.display(), bin.display()));
 }

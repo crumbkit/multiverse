@@ -67,6 +67,9 @@ pub struct Urls {
     /// What `{url}` renders as, or `None` for a kind without a URL, which
     /// renders it as `<url>`.
     pub url: Option<String>,
+    /// What `{database}` renders as, or `None` for a kind without a
+    /// database name, which renders it as `<database>`.
+    pub database: Option<String>,
     /// What `{inbox_url}` renders as, or `None` for a kind without an
     /// inbox, which renders it as `<inbox_url>`.
     pub inbox_url: Option<String>,
@@ -91,15 +94,17 @@ pub(crate) fn urls(
     match service.kind {
         ServiceKind::Postgres => Urls {
             url: Some(postgres::url(&login.role, login.password(), &port, name)),
+            database: Some(name.to_owned()),
             inbox_url: None,
         },
         ServiceKind::Redis => Urls {
             url: redis::index(services, name).map(|index| redis::url(&port, index)),
-            inbox_url: None,
+            ..Urls::default()
         },
         ServiceKind::Smtp => Urls {
             url: Some(smtp::url(&port)),
             inbox_url: Some(smtp::inbox_url(&port_of(service.kind.http_port()))),
+            ..Urls::default()
         },
         ServiceKind::Dynamodb
         | ServiceKind::S3
@@ -111,16 +116,19 @@ pub(crate) fn urls(
 
 /// Returns the URLs that [`check_bindings`](super::check_bindings) compares
 /// for the service `name` of `kind`: each postgres and redis service has a
-/// URL of its own, and every smtp service shares the inbox's two URLs.
+/// URL of its own, each postgres service a database of its own, and every
+/// smtp service shares the inbox's two URLs.
 pub(crate) fn compared_urls(name: &str, kind: ServiceKind) -> Urls {
     if kind == ServiceKind::Smtp {
         return Urls {
             url: Some("<url of the inbox>".to_owned()),
             inbox_url: Some("<inbox_url of the inbox>".to_owned()),
+            database: None,
         };
     }
     Urls {
         url: Some(format!("<url of {name}>")),
+        database: (kind == ServiceKind::Postgres).then(|| format!("<database of {name}>")),
         inbox_url: None,
     }
 }

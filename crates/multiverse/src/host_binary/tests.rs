@@ -15,7 +15,9 @@ use tempfile::TempDir;
 
 use std::time::{Duration, Instant};
 
-use super::{BinaryRefusal, BinaryRefusalCode, BinaryVersion, FoundBinary, HostServer, find};
+use super::{
+    BinaryRefusal, BinaryRefusalCode, BinaryVersion, FoundBinary, HostServer, find, find_program,
+};
 
 /// Writes an executable shell script `name` in `dir` that runs `body`.
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -682,4 +684,64 @@ fn the_redis_or_valkey_on_this_machines_path_is_admitted() {
 #[test]
 fn the_mailpit_on_this_machines_path_is_admitted() {
     the_real(HostServer::Mailpit);
+}
+
+/// Returns a directory below the tests' current directory, which a
+/// relative `PATH` entry names, as a repository's `bin` would be.
+fn relative_dir() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let relative = PathBuf::from(dir.path().file_name().unwrap());
+    (dir, relative)
+}
+
+#[test]
+fn a_program_in_a_relative_path_directory_is_not_found() {
+    let (dir, relative) = relative_dir();
+    script(dir.path(), "gh", "exit 0");
+    assert!(relative.join("gh").is_file());
+
+    assert_eq!(find_program(&[relative], "gh"), None);
+}
+
+#[test]
+fn a_program_reached_through_an_empty_path_element_is_not_found() {
+    let (dir, relative) = relative_dir();
+    script(dir.path(), "gh", "exit 0");
+    let program = relative.join("gh");
+
+    assert_eq!(
+        find_program(&[PathBuf::new()], program.to_str().unwrap()),
+        None
+    );
+}
+
+#[test]
+fn a_program_in_an_absolute_path_directory_is_found_after_a_relative_one() {
+    let (dir, relative) = relative_dir();
+    let found = script(dir.path(), "gh", "exit 0");
+    let absolute = fs::canonicalize(dir.path()).unwrap();
+
+    assert_eq!(
+        find_program(&[relative, PathBuf::new(), absolute.clone()], "gh"),
+        Some(absolute.join("gh"))
+    );
+    assert!(found.is_file());
+}
+
+#[test]
+fn a_file_without_an_execute_bit_is_not_found_and_an_executable_one_after_it_is() {
+    let plain = tempfile::tempdir().unwrap();
+    let path = plain.path().join("aws");
+    fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+    let runnable = tempfile::tempdir().unwrap();
+    let found = script(runnable.path(), "aws", "exit 0");
+
+    assert_eq!(find_program(&[plain.path().to_path_buf()], "aws"), None);
+    assert_eq!(
+        find_program(
+            &[plain.path().to_path_buf(), runnable.path().to_path_buf()],
+            "aws"
+        ),
+        Some(found)
+    );
 }

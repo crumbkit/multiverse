@@ -36,9 +36,9 @@ mod tests;
 pub(crate) use phased::Forgotten;
 
 pub use phased::{
-    Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Exec, ExecEnd, ExecTarget, Granting,
-    LogOutput, MiseListing, MiseTaskName, PermissionAsk, Place, PreparedTask, SecretAsk, TaskEnd,
-    TaskServices, TaskStart, Volumes,
+    Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Exec, ExecEnd, ExecTarget,
+    GrantRepository, Granting, LogOutput, MiseListing, MiseTaskName, PermissionAsk, Place,
+    PreparedTask, SecretAsk, TaskEnd, TaskServices, TaskStart, Volumes,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.
@@ -224,9 +224,9 @@ pub enum ProcessNote {
         /// mxv's sentence, which names the variable and the checkout.
         message: String,
     },
-    /// `up` or `restart` started the process with the default of a secret
-    /// variable of its starmap file, or left an optional one unset,
-    /// because the secret could not be read.
+    /// `up` or `restart` gave a secret variable its default or left it
+    /// unset, because its secret could not be read, or ignored the source
+    /// table that names it, because the starmap file keeps no secret there.
     SecretDefaulted {
         /// The variable, such as `CLIENT_SECRET`.
         variable: String,

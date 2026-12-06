@@ -10,18 +10,28 @@ standards = { version = "draft", commit = "5ba71ff31c5f5d8e69b34d04bb65bd0177f7e
 # and app processes, and keeps workspace records and a port ledger on disk.
 profiles = ["base", "library", "cli", "child-process", "durable-state"]
 
+[[binding]]
+rule = "BASE-58"
+owners = ["rust-toolchain.toml"]
+checks = [
+  "`trew report`'s judgement of the pin that standards/rust-standards.toml declares, in the `compliance` job in .github/workflows/ci.yml, which runs on every run of ci.yml on main except pull requests",
+  "review of the `rustup toolchain install` steps in .github/workflows/ci.yml",
+]
+note = "rust-toolchain.toml's `channel` names an exact Rust release. Every job in ci.yml that builds or runs cargo installs it, through the shared lane or `rustup toolchain install`. Dependabot proposes each new release."
+
 [[decision]]
 id = "lanes"
 requirement = """
-- Lane: `lane` in .github/workflows/ci.yml, on each pull request and each push to main. It calls the standards' shared lane, .github/workflows/rust-lane.yml, with `library: true`, so its check is `lane / lane`. The shared lane runs every step of the pull-request lane in the standards' order (format, workflows, secrets, deny, shear, clippy, tests, doctests, rustdoc, features). Its budget is fifteen minutes, the job's timeout.
-- Lane: `multiverse` in .github/workflows/ci.yml, on each pull request and each push to main. It runs the steps that the shared lane does not: `msrv` (LIB-4), the tests again with the container test image present, so the container tests of phase and mxv run, and `tests without the sandbox`. Its budget is fifteen minutes, the job's timeout.
+- Lane: `lane` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC, so the scheduled run judges the crumbkit rules that scripts/compliance-results.sh maps onto its result. It calls the standards' shared lane, .github/workflows/rust-lane.yml, with `library: true`, so its check is `lane / lane`. The shared lane runs every step of the pull-request lane in the standards' order (format, workflows, secrets, deny, shear, clippy, tests, doctests, rustdoc, features). Its budget is fifteen minutes, the job's timeout.
+- Lane: `multiverse` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC. It runs the steps that the shared lane does not: `msrv` (LIB-4), the tests again with the container test image present, so the container tests of phase and mxv run, `tests without the sandbox`, and `skill check`, which installs cargo-crumbkit 0.6.5 and runs `cargo crumbkit tool-skill check --bin mxv`, crumbkit's KIT-SKILL-1 check. The shared lane is a reusable workflow, so that step runs here. Its budget is thirty minutes, the job's timeout.
 - Lane: `file-size` in .github/workflows/ci.yml, on each pull request. It runs the tests of scripts/file-size-ratchet and then the script against the base branch, as the `file-size-ratchet` decision says. Its budget is five minutes, the job's timeout.
 - No check is required to merge a pull request until the owner adds a ruleset on `main`. A ruleset would require `lane / lane`, `multiverse` and `file-size`.
 - Lane: `advisories` in .github/workflows/ci.yml, daily at 06:43 UTC and on demand (BASE-29). Nothing waits for it.
 - Lane: `macos` in .github/workflows/ci.yml, daily at 06:43 UTC and on demand. It runs clippy, tests and doctests on macOS, which builds the macOS-only code. Nothing waits for it.
+- Lane: `compliance` in .github/workflows/ci.yml, on each push to main, each run started by hand on main and the daily schedule at 06:43 UTC, so the newest finished run of ci.yml on main holds a report. It calls crumbkit/trew's reusable compliance.yml at the v0.2.0 commit, 0a812e558920213f93bbbf21a1cfdac56d73bdbe, which runs `trew validate` and `trew report` over standards.toml and uploads the report as the artifact `compliance`. `trew report` judges the language-version pin that standards/rust-standards.toml declares, and the crumbkit rules of the artifact `compliance-results`, which the `results` job writes from the results of the `lane` and `multiverse` jobs with scripts/compliance-results.sh. Nothing waits for it.
 - Lane: release in .github/workflows/release.yml, on each push of a `v*` tag. It runs `advisories` (BASE-29), builds `mxv` with `cargo auditable` (BASE-30) for aarch64-apple-darwin, aarch64-unknown-linux-gnu and x86_64-unknown-linux-gnu, and attaches the archives and SHA256SUMS to the tag's GitHub release, which waits for both. A pull request that changes the file builds the archives and releases nothing.
 """
-purpose = "The pull-request lane stays within fifteen minutes on a small workspace and grows with the code. A daily advisory run catches an advisory published against a dependency already on main. A daily macOS run checks the macOS-only code without making pull requests wait for a macOS runner."
+purpose = "The pull-request lane stays within fifteen minutes on a small workspace and grows with the code. A daily advisory run catches an advisory published against a dependency already on main. A daily macOS run checks the macOS-only code without making pull requests wait for a macOS runner. The compliance run publishes main's report for the compliance page and checks nothing a pull request needs; when it fails after merge, the page marks multiverse's column no_report until a later run on main uploads a valid report."
 realizations = [".github/workflows/ci.yml"]
 
 [[decision]]
@@ -93,7 +103,7 @@ realizations = [
 
 [[exception]]
 rule = "CLI-12"
-paths = ["crates/mxv/src/processes.rs", "crates/mxv/src/proxy.rs"]
+paths = ["crates/mxv/src/processes.rs", "crates/mxv/src/grants.rs", "crates/mxv/src/proxy.rs"]
 owner = "the owner"
-reason = "Two questions have no flag that answers them: the grant of wider permissions that `mxv up` and `mxv restart` ask for, and the trust of the proxy's certificate authority that `mxv proxy trust` and `mxv proxy install` ask for. A flag would let an agent approve its own permissions or make the machine trust a certificate authority, so only a person at a terminal answers them. Without a terminal, or with `--no-input`, each refuses with its own code (`mxv::permissions::not_granted` or `mxv::proxy::trust_needs_terminal`) and a recovery that a person runs at a terminal, as crates/mxv/tests/prompts.rs pins. Every other prompt takes `--yes`, and that test runs each one without a terminal."
+reason = "Two questions have no flag that answers them: the grant of wider permissions that `mxv up`, `mxv restart` and `mxv grant` ask for, and the trust of the proxy's certificate authority that `mxv proxy trust` and `mxv proxy install` ask for. A flag would let an agent approve its own permissions or make the machine trust a certificate authority, so only a person at a terminal answers them. Without a terminal, or with `--no-input`, each refuses with its own code (`mxv::permissions::not_granted` or `mxv::proxy::trust_needs_terminal`) and a recovery that a person runs at a terminal, as crates/mxv/tests/prompts.rs pins. Every other prompt takes `--yes`, and that test runs each one without a terminal."
 correction = "Keep this exception while these questions stay person-only. Delete it if CLI-12 comes to name a prompt that only a person may answer, or if mxv gives up one of these questions."

@@ -7,7 +7,8 @@
 //! the key when it is a plain name. The top-level section `actions` is reserved for a later version
 //! and fails with [`ManifestProblem::Reserved`]. A `[secrets.<name>]` table
 //! declares a credential with the `check` command that uses it and the
-//! `sign_in` command line that obtains it.
+//! `sign_in` command line that obtains it, or the `source` that supplies a
+//! secret variable, as the `secret_source` module describes.
 //!
 //! Processes and containers share one set of names, and either may depend
 //! on the other.
@@ -114,6 +115,7 @@ use toml::Spanned;
 
 pub use self::ignored::{IgnoredTable, ignored_tables};
 use self::not_parsed::Stage;
+pub use self::renamed::{FormerDatabases, SharedDatabase};
 
 use crate::braces::{self, Piece};
 use crate::disposable::{BadGlob, PathGlob};
@@ -127,7 +129,12 @@ use crate::store;
 pub(crate) mod deployed;
 mod ignored;
 mod not_parsed;
+mod renamed;
+mod secret_source;
 mod services;
+
+pub use secret_source::{AWS_PROFILE, AwsField, ENV, GITHUB_LOGIN, HostSource, Secret};
+use secret_source::{RawSecret, check_secrets};
 #[cfg(test)]
 mod tests;
 
@@ -194,6 +201,9 @@ pub struct Manifest {
     /// command that proves it works and the command that signs in when it
     /// does not. `mxv preflight` runs each check.
     pub secrets: BTreeMap<String, Secret>,
+    /// The `[secrets.*]` tables that name a source, by the file that
+    /// declares them, as [`Manifest::needs`] holds its tables, then by name.
+    pub secret_sources: BTreeMap<Holder, BTreeMap<String, HostSource>>,
     /// One sentence for each top-level table that mxv ignores although
     /// its name is close to one of mxv's own, such as `[proceses.web]`,
     /// or is phase's `[process.*]`, and for each `[needs.*]` or
@@ -212,6 +222,11 @@ pub struct Manifest {
     /// drops its tables with a warning: only the workspace manifest marks
     /// a provider as deployed.
     pub deployed: BTreeMap<String, deployed::Deployed>,
+    /// The databases that the postgres services of a workspace's checkouts
+    /// had before the workspace gained its second checkout or before mxv
+    /// gave each checkout's postgres service its prefix. Only a merged
+    /// manifest holds any.
+    pub former_databases: FormerDatabases,
 }
 
 /// The name of a task of a manifest, which follows the rule of a unit's
@@ -237,22 +252,6 @@ impl fmt::Display for TaskName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
     }
-}
-
-/// A credential that a workspace's work needs, declared under
-/// `[secrets.<name>]`. The manifest holds no value: it holds the command
-/// that uses the credential and the command that obtains it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Secret {
-    /// A command that uses the credential for real, such as `aws sts
-    /// get-caller-identity` or `op item list` of the vault that holds the
-    /// item. It succeeds when the credential works. mxv discards its
-    /// output, because a check such as `op read` prints the value.
-    pub check: Command,
-    /// The full command line the person runs to sign in, such as
-    /// `aws sso login --profile work`.
-    pub sign_in: String,
 }
 
 /// A command that `mxv run` runs, declared under `[tasks.<name>]`.
@@ -580,31 +579,6 @@ impl EnvValue {
         })
     }
 
-    /// Returns the value with each placeholder's port renamed by `rename`,
-    /// and its text written again to match, with each literal brace
-    /// doubled.
-    fn renamed(&self, rename: &dyn Fn(&str) -> String) -> Self {
-        let mut text = String::new();
-        let parts = self
-            .parts
-            .iter()
-            .map(|part| match part {
-                Part::Text(literal) => {
-                    text.push_str(&literal.replace('{', "{{").replace('}', "}}"));
-                    Part::Text(literal.clone())
-                }
-                Part::Port(port) => {
-                    let port = rename(port);
-                    text.push_str("{port.");
-                    text.push_str(&port);
-                    text.push('}');
-                    Part::Port(port)
-                }
-            })
-            .collect();
-        Self { text, parts }
-    }
-
     /// Reads `text`, or returns `None` when a brace is neither doubled nor
     /// part of a `{port.<name>}` placeholder whose name is a port name.
     fn parse(text: &str) -> Option<Self> {
@@ -721,6 +695,14 @@ pub enum ManifestProblem {
         /// What clashes, in a sentence.
         message: String,
     },
+    /// A postgres service of a checkout's own file has a merged name that
+    /// leaves its group role no room within PostgreSQL's limit of 63 bytes.
+    PostgresNameTooLong {
+        /// The checkout's folder.
+        checkout: String,
+        /// The service's merged name, `<prefix>-<service>`.
+        service: String,
+    },
     /// The file that a process's `starmap` key names is missing, is a
     /// symbolic link, is not a regular file, reaches outside its checkout
     /// through a linked directory, or cannot be checked.
@@ -809,6 +791,16 @@ impl fmt::Display for ManifestError {
                 other.display(),
                 name_q = quoted(name)
             ),
+            ManifestProblem::PostgresNameTooLong { checkout, service } => write!(
+                formatter,
+                "{} of the checkout {checkout}: the postgres service `{service}` has a merged name of {} bytes, more than the {} that its group role leaves within PostgreSQL's limit of {}",
+                self.path
+                    .file_name()
+                    .map_or(path, |file| Path::new(file).display()),
+                service.len(),
+                crate::service::native::postgres::most_service_bytes(),
+                crate::service::native::postgres::MOST_NAME_BYTES
+            ),
             ManifestProblem::StarmapFile { unit, file, found } => {
                 let what = match found {
                     StarmapFound::Missing => "does not exist",
@@ -892,16 +884,6 @@ struct RawManifest {
     /// The providers that the workspace marks as deployed.
     #[serde(default)]
     deployed: BTreeMap<Spanned<String>, deployed::RawDeployed>,
-}
-
-/// One secret as TOML holds it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawSecret {
-    /// The command that uses the credential.
-    check: Spanned<Vec<String>>,
-    /// The command line that signs in.
-    sign_in: Spanned<String>,
 }
 
 /// One task as TOML holds it.
@@ -1811,7 +1793,7 @@ impl Manifest {
             let (task_name, task) = check_task(&errors, name, raw_task, &services, joined)?;
             tasks.insert(task_name, task);
         }
-        let secrets = check_secrets(&errors, &raw.secrets)?;
+        let (secrets, sources) = check_secrets(&errors, &raw.secrets)?;
         let deployed = deployed::check_deployed(&errors, &raw.deployed)?;
         let globs = |raw: &[Spanned<String>],
                      parse: fn(&str) -> Result<PathGlob, BadGlob>,
@@ -1849,18 +1831,20 @@ impl Manifest {
             services,
             tasks,
             secrets,
+            secret_sources: sources,
             needs: needs_of(text, path, &names, &mut warnings),
             warnings,
             deployed,
+            former_databases: FormerDatabases::default(),
         };
         check_cycle(&errors, &raw, &manifest)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
         Ok(manifest)
     }
 
-    /// Returns the manifest with the needs and provides of its own file,
-    /// which a manifest read from one file holds under
-    /// [`Holder::Workspace`], held by `holder` in their place. A
+    /// Returns the manifest with the needs and provides and the secret
+    /// sources of its own file, which a manifest read from one file holds
+    /// under [`Holder::Workspace`], held by `holder` in their place. A
     /// checkout's own file marks no provider deployed, because the choice
     /// belongs to the workspace, so its `[deployed.*]` tables are dropped
     /// with a warning.
@@ -1868,6 +1852,9 @@ impl Manifest {
     pub(crate) fn held_by(mut self, holder: Holder) -> Self {
         if let Some(declared) = self.needs.remove(&Holder::Workspace) {
             self.needs.insert(holder.clone(), declared);
+        }
+        if let Some(sources) = self.secret_sources.remove(&Holder::Workspace) {
+            self.secret_sources.insert(holder.clone(), sources);
         }
         if matches!(holder, Holder::Checkout(_))
             && let Some(warning) = deployed::dropped_warning(&self)
@@ -1885,100 +1872,6 @@ impl Manifest {
             .get(name)
             .map(Unit::Process)
             .or_else(|| self.containers.get(name).map(Unit::Container))
-    }
-
-    /// Returns the manifest with each process, container and port renamed
-    /// by `rename`, and every reference to them rewritten to match: a
-    /// process's `ports` values, `listen`, `ready.port`, `{port.<name>}`
-    /// placeholders and `depends_on`, and a container's published ports,
-    /// `ready.port` and `depends_on`. Variable names and volume names keep
-    /// their names. A workspace with several checkouts reads each
-    /// checkout's manifest renamed this way, so two checkouts can declare
-    /// the same name.
-    #[must_use]
-    pub fn renamed(&self, rename: &dyn Fn(&str) -> String) -> Self {
-        let ready = |ready: &Option<Ready>| {
-            ready.as_ref().map(|ready| Ready {
-                check: match &ready.check {
-                    ReadyCheck::Port(port) => ReadyCheck::Port(rename(port)),
-                    ReadyCheck::Log(pattern) => ReadyCheck::Log(pattern.clone()),
-                },
-                timeout: ready.timeout,
-            })
-        };
-        let names = |names: &[String]| names.iter().map(|name| rename(name)).collect();
-        let processes = self
-            .processes
-            .iter()
-            .map(|(name, process)| {
-                let renamed = Process {
-                    argv: process.argv.clone(),
-                    cwd: process.cwd.clone(),
-                    env: process
-                        .env
-                        .iter()
-                        .map(|(variable, value)| (variable.clone(), value.renamed(rename)))
-                        .collect(),
-                    ports: process
-                        .ports
-                        .iter()
-                        .map(|(variable, port)| (variable.clone(), rename(port)))
-                        .collect(),
-                    listen: process.listen.as_deref().map(rename),
-                    ready: ready(&process.ready),
-                    depends_on: names(&process.depends_on),
-                    permissions: process.permissions.as_ref().map(|permissions| Permissions {
-                        write: permissions.write.clone(),
-                        listen: permissions.listen.iter().map(|port| rename(port)).collect(),
-                        connect: permissions
-                            .connect
-                            .iter()
-                            .map(|unit| rename(unit))
-                            .collect(),
-                    }),
-                    needs: process.needs.clone(),
-                    build: process.build.clone(),
-                    hosts: process.hosts.clone(),
-                    starmap: process.starmap.clone(),
-                };
-                (rename(name), renamed)
-            })
-            .collect();
-        let containers = self
-            .containers
-            .iter()
-            .map(|(name, container)| {
-                let mut renamed = container.clone();
-                for published in &mut renamed.ports {
-                    published.port = rename(&published.port);
-                }
-                renamed.ready = ready(&container.ready);
-                renamed.depends_on = names(&container.depends_on);
-                // phase names a volume `<workspace>.<volume>` for every app
-                // of the workspace, so a volume keeps its file's prefix
-                // to stay apart from another checkout's volume.
-                renamed.volumes = container
-                    .volumes
-                    .iter()
-                    .map(|(volume, mount)| (rename(volume), mount.clone()))
-                    .collect();
-                (rename(name), renamed)
-            })
-            .collect();
-        Self {
-            ports: names(&self.ports),
-            routes: names(&self.routes),
-            processes,
-            containers,
-            disposable: self.disposable.clone(),
-            clone_on_new: self.clone_on_new.clone(),
-            services: self.services.clone(),
-            tasks: self.tasks.clone(),
-            secrets: self.secrets.clone(),
-            warnings: self.warnings.clone(),
-            needs: self.needs.clone(),
-            deployed: self.deployed.clone(),
-        }
     }
 
     /// Returns the name of the process or container that listens on or
@@ -2519,71 +2412,6 @@ fn check_task(
             gate: raw.gate.unwrap_or(true),
         },
     ))
-}
-
-/// Checks each raw secret, and returns them by name.
-fn check_secrets(
-    errors: &Errors<'_>,
-    raw: &BTreeMap<Spanned<String>, RawSecret>,
-) -> Result<BTreeMap<String, Secret>, ManifestError> {
-    let mut secrets = BTreeMap::new();
-    for (name, raw_secret) in raw {
-        secrets.insert(
-            name.get_ref().clone(),
-            check_secret(errors, name, raw_secret)?,
-        );
-    }
-    Ok(secrets)
-}
-
-/// Checks one raw secret, and returns it.
-fn check_secret(
-    errors: &Errors<'_>,
-    name: &Spanned<String>,
-    raw: &RawSecret,
-) -> Result<Secret, ManifestError> {
-    let secret = name.get_ref();
-    if !is_unit_name(secret) {
-        return Err(errors.invalid(
-            &name.span(),
-            format!(
-                "{secret_q} is not a secret name, which holds 1 to 64 letters, digits, '-' and '_'",
-                secret_q = quoted(secret)
-            ),
-        ));
-    }
-    let check = Command::new(raw.check.get_ref().clone()).ok_or_else(|| {
-        errors.invalid(
-            &raw.check.span(),
-            format!(
-                "the secret {secret_q} has an empty check, which needs at least the program",
-                secret_q = quoted(secret)
-            ),
-        )
-    })?;
-    if raw.sign_in.get_ref().trim().is_empty() {
-        return Err(errors.invalid(
-            &raw.sign_in.span(),
-            format!("the secret {secret_q} has an empty sign_in, which needs the command line to sign in", secret_q = quoted(secret)),
-        ));
-    }
-    // mxv never prints a sign_in: its messages name the `[secrets.*]` table,
-    // and the person runs the line from the manifest. The check keeps the
-    // line safe for a person who reads the manifest in a terminal, where a
-    // control character such as an escape could rewrite what they read.
-    if raw.sign_in.get_ref().chars().any(char::is_control) {
-        return Err(errors.invalid(
-            &raw.sign_in.span(),
-            format!(
-                "the sign_in of the secret {secret_q} holds a control character",
-                secret_q = quoted(secret)
-            ),
-        ));
-    }
-    Ok(Secret {
-        check,
-        sign_in: raw.sign_in.get_ref().clone(),
-    })
 }
 
 /// The directory that a manifest's paths are relative to, for the checks

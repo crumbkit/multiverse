@@ -1,0 +1,69 @@
+//! The batch that `up` and `restart` print: a row for each unit that
+//! started or did not, then a failure for each unit left out because one
+//! of its secrets could not be read. A failure quotes the `sign_in` of the
+//! `[secrets.*]` table named after the variable only when a person
+//! approved that `sign_in` with the table's current check.
+
+use crumbkit::Batch;
+use multiverse::{ProcessNote, ProcessStatus, SecretFailure, SecretProblem};
+
+use super::{Context, Started};
+use crate::rows::ProcessRow;
+use crate::run_failures::RunFailure;
+use crate::run_failures::secrets::Withheld;
+
+/// Reports whether `status` is of a unit that did not start because a unit
+/// it depends on lacks a secret.
+pub(super) fn not_started(status: &ProcessStatus) -> bool {
+    status
+        .notes
+        .iter()
+        .any(|note| matches!(note, ProcessNote::NotStarted { .. }))
+}
+
+/// Returns the batch of the command `command` in the workspace of
+/// `context`: a row for each of `statuses`, in order, then a failure for
+/// each unit of `withheld`, keyed by the units' names.
+pub(super) fn started(
+    command: &'static [&'static str],
+    context: &Context,
+    statuses: &[ProcessStatus],
+    withheld: Vec<SecretFailure>,
+) -> Started {
+    let keys: Vec<&str> = statuses
+        .iter()
+        .map(|status| status.name.as_str())
+        .chain(withheld.iter().map(|failure| failure.unit.as_str()))
+        .collect();
+    let mut batch = Batch::new(command, "processes", &keys);
+    batch.extend(statuses.iter().map(|status| Ok(ProcessRow::from(status))));
+    batch.extend(withheld.into_iter().map(|failure| {
+        let sign_in = approved_sign_in(context, &failure);
+        Err(RunFailure::Secret {
+            workspace: context.workspace.name.to_string(),
+            failure: Box::new(Withheld { failure, sign_in }),
+        })
+    }));
+    batch
+}
+
+/// Returns the `sign_in` of the `[secrets.*]` table named after the
+/// variable of `failure` when its store could not give the value and the
+/// workspace's approvals cover the table's current check and `sign_in`, or
+/// `None`. A manifest that cannot be read gives `None`, so the recovery
+/// keeps the words that name only the table.
+fn approved_sign_in(context: &Context, failure: &SecretFailure) -> Option<String> {
+    if matches!(
+        failure.problem,
+        SecretProblem::NotGranted | SecretProblem::SetInManifest
+    ) {
+        return None;
+    }
+    let table = failure.sign_in_table.as_ref()?;
+    let secrets = context.workspace.secrets().ok()?;
+    let (name, secret, _) = secrets.into_iter().find(|(name, _, _)| name == table)?;
+    context
+        .approvals
+        .covers(&name, &secret)
+        .then_some(secret.sign_in)
+}
