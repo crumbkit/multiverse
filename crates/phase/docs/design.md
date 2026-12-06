@@ -1804,6 +1804,109 @@ program that a later process runs, and git cannot commit or fetch in a
 sandboxed checkout. git also cannot read objects that a clone borrows from
 mxv's mirrors, which are protected.
 
+A sandboxed process may exec a program only inside a path it may read.
+Landlock's read grant carries the right to execute on Linux, and from
+nono 0.82 the macOS profile allows `process-exec*` beside each read
+grant in place of allowing every exec. An app's own child, such as a
+program that a script runs, therefore starts only when it lies inside the
+app's paths, on macOS as on Linux. A keeper's spec grants read of the
+process's own program when it is an absolute path that passes the
+checks below. `exec` builds the process's spec without that program,
+because the exec does not run it, and grants read of the one program
+that its request names, through `sandbox::program::grant_program`: the
+file that the program resolves to
+goes into the spec's read paths, and each symbolic link that resolving
+it follows, in a directory on the way or at its last name, into its
+metadata paths. The grant covers that file alone, never its directory,
+so another program beside it stays out of reach. A relative program
+resolves against the process's directory, and a program named without a
+slash is a `PATH` lookup, whose directories the spec already grants.
+phase refuses the `exec` with `phase::exec::unstartable` before anything
+starts when the file or one of those links lies inside a protected path,
+outside its exceptions, or inside a denied path and outside every grant
+that the profile allows again inside it, and checks the spec again after
+the grant. When the file or one of those links lies inside a path the
+app may write, `exec` grants nothing, and the launcher execs the program
+by its name under the app's own grants. The app could have pointed such
+a link at any file it wanted to read, and it could swap such a file for
+a link between the launcher's checks and the moment nono resolves the
+spec's paths, so that the grant would name the link's target. The grant
+of the path the app may write already lets it read and exec a file
+there, on macOS and on Linux, so such a program still runs. `exec` also
+grants nothing for a regular file that no user may execute, because it
+could not run, and its read would only let the app read it.
+
+`sandbox::program::resolve` makes these checks from one walk of the
+path (`sandbox::program::walk`), which follows each link as the kernel
+does and records it, so the file granted and the links judged are the
+ones the same walk saw. It grants nothing when that walk finds no
+regular file, or when it and the kernel's resolution of the path
+disagree, as they do when a sandboxed process that may write a
+directory on the way swaps a name between a link and a regular file
+while phase looks. The walk takes each name that is not a link in the
+letter case the disk stores, so each link's path is its directory as the
+disk spells it joined with its own name, and the protected, denied and
+writable paths, which are canonical, compare with it even when the
+program is spelled in another case on a case-insensitive volume. A name
+that the disk stores in another Unicode normalisation form than the
+program gives makes the walk fail, so phase grants nothing. On macOS,
+`realpath` keeps the spelling of a path through the data volume, such as
+`/System/Volumes/Data/Users/…` for `/Users/…`, while the protected,
+denied and writable paths and Seatbelt's matching use the plain one.
+`sandbox::program::plain` therefore drops that prefix from the file and
+each link when the plain path names the same file, by device and inode,
+before phase judges or grants them, and the launcher compares the
+command's program with the granted file the same way.
+
+A keeper's own program, when it is an absolute path, goes through the
+same resolution and checks (`sandbox::program::grant_keeper_program`)
+once the rest of its spec is built: `up` refuses to start the unit, with
+`phase::keeper::unstartable`, when the file or a link on the way lies
+inside a protected or denied path, and the spec grants nothing for the
+program when the file or a link on the way lies inside a path the app
+may write, the path is not a regular file, or no user may execute the
+file. Without the last check, a manifest whose command names an
+ordinary file outside the app's paths, such as a document, would grant
+the keeper read of it. The keeper's spec gets read of the file but no
+link metadata, so the launch digest of a keeper whose program passes is
+what it was before these checks. A keeper whose program lies inside a
+path the app may write, or reaches its file through a link there, or is
+a file no user may execute, loses the read of that file, and its digest
+changes. A program inside a path the app may write still starts, under
+that path's grant.
+
+The spec also names the granted file as its `program`, for an `exec` and
+for a keeper alike. The launcher
+(`sandbox::launch`) execs that file by its canonical path, with the name
+the command gave as the program's first argument, so a program that
+reads its first argument, such as a multi-call program, keeps working. Before it applies the sandbox, `sandbox::verify`
+checks through `sandbox::program::check_launched` that the path still
+resolves to itself, is a regular file and is in the spec's read paths,
+and the launcher refuses to start the app when the command's program no
+longer resolves to that file. nono resolves each read and write path
+again when `sandbox::capabilities` turns it into a capability, after
+those checks, so `capabilities` refuses the sandbox, and the launcher
+exits with `SANDBOX_REFUSED`, when a capability resolves to another path
+than the one the spec names. The paths that nono grants are then the
+paths that `verify` checked. Without this, a sandboxed process that may
+write the directory of a link on the way could flip the link between a
+file it wants to read, when phase grants the program, and a script of
+its own, when the launcher execs it, and the script would run with read
+of the file. A link that changes after the launcher's check changes
+nothing, because the canonical path holds no link. A script that the
+launcher execs this way sees its canonical path as `$0`, because the
+kernel passes the interpreter the path that was executed. The launch
+digest of a keeper's spec leaves `program` out: the read paths already
+hold the file, so a keeper's digest is what it was before the spec named
+the program.
+
+phase's own Seatbelt rules follow the same rule as nono's profile: each
+deny of a path's contents also denies `process-exec*` and
+`file-map-executable`, and each rule that allows a grant again inside a
+denied path also allows them, so a program inside `/usr/local/etc`,
+which the read grant of `/usr` covers, stays unexecutable, and no file
+there can be mapped executable.
+
 phase refuses to start a sandboxed app whose read or write paths cover or
 lie inside a protected path, or whose write paths cover or lie inside a
 read-only path. That check is the only control that Landlock can express.
@@ -1877,7 +1980,7 @@ On Linux `status` shows a process under Landlock as `unsandboxed
 ResolveUnix), so a process could leave the sandbox through Docker or
 D-Bus; phase still applies Landlock to files and TCP ports)`. Luke chose
 this report on 5 November 2026 (P19). Landlock before its ABI 9 cannot restrict `connect` to a Unix
-socket, and nono 0.81 does not enforce one, so a sandboxed app can reach
+socket, and nono 0.82 does not enforce one, so a sandboxed app can reach
 any Unix socket it can name, such as Docker's socket, the user's D-Bus
 bus, which `systemd-run --user` uses to start a process outside the
 sandbox, and the ssh and gpg agents. Landlock does not restrict UDP, and

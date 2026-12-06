@@ -823,6 +823,7 @@ fn system_sandbox(tmp: &std::path::Path) -> crate::sandbox::SandboxSpec {
                 .map(str::to_owned)
                 .collect(),
         },
+        program: None,
     }
 }
 
@@ -865,6 +866,39 @@ fn a_keeper_starts_its_app_and_each_restart_under_the_sandbox_of_its_specificati
     assert!(log.contains("Operation not permitted"), "{log}");
     assert!(!outside.join("file").exists());
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 2);
+}
+
+#[cfg(all(feature = "sandbox", target_os = "macos"))]
+#[test]
+fn a_keeper_starts_and_restarts_a_program_inside_a_path_its_app_may_write_with_no_read_grant_of_its_own()
+ {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = Fixture::new();
+    let tmp = fixture.dir.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = tmp.canonicalize().unwrap();
+    let server = tmp.join("server");
+    std::fs::write(&server, "#!/bin/sh\necho server-ran\nexit 3\n").unwrap();
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let restart = Restart::on_failure(limits(Some(1), Duration::from_millis(50), Resolve::Never));
+    let sandbox = system_sandbox(&tmp);
+    assert!(!sandbox.read.contains(&server));
+    let mut spec = fixture
+        .spec("", restart, Stop::default())
+        .sandboxed(sandbox);
+    spec.run = vec![server.display().to_string()];
+    let mut running = fixture.start(&spec).unwrap();
+
+    let code = running.exit_code();
+
+    assert_eq!(code, i32::from(KeeperExit::Failed.code()));
+    let log = fixture.log_text();
+    assert_eq!(
+        log.lines().filter(|line| *line == "server-ran").count(),
+        2,
+        "{log}"
+    );
 }
 
 #[cfg(all(feature = "sandbox", target_os = "macos"))]

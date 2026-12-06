@@ -1566,7 +1566,7 @@ services, and starts them before any process that needs them.
 
 | App | What it runs |
 | --- | --- |
-| `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.7.0, which mxv embeds, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
+| `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.8.1, which mxv embeds as dynoxide-rs 4.1.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
 | `mxv-aws` | A host process that runs the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms` and `ses` services. It needs no Docker. It always serves all four, so a kind of the four added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
 | `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key. It runs once and exits. |
 

@@ -6,7 +6,7 @@ its data in memory, so the data is gone when the process stops.
 
 | Kind | Server |
 | --- | --- |
-| `dynamodb` | [Dynoxide](https://github.com/nubo-db/dynoxide) 1.7.0, embedded as the `dynoxide-rs` 4.0.0 library, on an in-memory SQLite database. |
+| `dynamodb` | [Dynoxide](https://github.com/nubo-db/dynoxide) 1.8.1, embedded as the `dynoxide-rs` 4.1.1 library, on an in-memory SQLite database. |
 
 Dynoxide never deletes an item whose time-to-live attribute has passed. A
 table with a `ttl` attribute keeps its expired items until the process

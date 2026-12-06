@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::{SandboxSpec, canonical};
 
 /// The prefix that makes nono write a platform rule after its
-/// `(deny network*)`. nono 0.81 sorts a platform rule that starts with
+/// `(deny network*)`. nono 0.82 sorts a platform rule that starts with
 /// `(allow network` or `(deny network` into its network section, after
 /// the deny, and writes every other platform rule after its filesystem
 /// grants. Seatbelt applies the last rule that matches, so a port rule
@@ -50,7 +50,12 @@ pub(crate) const TERMINAL_DEVICES: &str = "^/dev/(ttys[0-9]+|pty[a-z][0-9a-f]+|t
 /// The filesystem rules deny the spec's protected paths, deny writes to
 /// the paths it may only read, allow again the grants that lie inside a
 /// denied path, and allow the metadata of [`ROOT_LINKS`] and of the spec's
-/// `metadata` paths. A denied path
+/// `metadata` paths. From nono 0.82 the macOS profile lets a process exec
+/// a program only inside a path it may read, and map a file executable
+/// only there, so each deny of a path's contents also denies
+/// `process-exec*` and `file-map-executable`, and each allow again also
+/// allows them. Without that, a program inside a denied directory that a
+/// read grant covers, such as `/usr/local/etc`, would stay executable. A denied path
 /// that lies inside a grant that the rules allow again, such as the
 /// `private` directory of an OpenSSL directory inside `/usr/local/etc`, is
 /// denied after that allow, because Seatbelt applies the last rule that
@@ -60,7 +65,12 @@ pub(crate) const TERMINAL_DEVICES: &str = "^/dev/(ttys[0-9]+|pty[a-z][0-9a-f]+|t
 /// with [`NETWORK_RULE`].
 pub(crate) fn rules(spec: &SandboxSpec) -> Vec<String> {
     let quoted = |path: &Path| format!("(subpath \"{}\")", canonical(path).display());
-    let deny_rule = |path: &Path| format!("(deny file-read-data file-write* {})", quoted(path));
+    let deny_rule = |path: &Path| {
+        format!(
+            "(deny file-read-data file-write* process-exec* file-map-executable {})",
+            quoted(path)
+        )
+    };
     let inside_deny = |path: &Path| {
         let path = canonical(path);
         spec.deny.iter().any(|deny| path.starts_with(deny))
@@ -83,11 +93,14 @@ pub(crate) fn rules(spec: &SandboxSpec) -> Vec<String> {
         rules.push(format!("(deny file-write* {})", quoted(path)));
     }
     for path in spec.read.iter().filter(|path| inside_deny(path)) {
-        rules.push(format!("(allow file-read-data {})", quoted(path)));
+        rules.push(format!(
+            "(allow file-read-data process-exec* file-map-executable {})",
+            quoted(path)
+        ));
     }
     for path in spec.write.iter().filter(|path| inside_deny(path)) {
         rules.push(format!(
-            "(allow file-read-data file-write* {})",
+            "(allow file-read-data file-write* process-exec* file-map-executable {})",
             quoted(path)
         ));
     }
