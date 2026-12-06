@@ -653,7 +653,9 @@ A workspace manifest that is a symbolic link or a hard link of another file is n
 | Transition | Owner | Crash point | State left | Recovery | Fault test |
 | --- | --- | --- | --- | --- | --- |
 | Task running | `PreparedTask::run` (`multiverse/src/runs/phased/task.rs`) | `SIGINT` reaches `mxv` alone. | The task runs on and `mxv` waits for it. | `mxv` exits with the task's code. | `sigint_to_mxv_alone_leaves_the_task_running_and_mxv_ends_with_its_exit_code` in `mxv/tests/run.rs` sends the signal. |
-| Task running | `PreparedTask::run` | `SIGTERM` or `SIGKILL` ends `mxv`. | The task runs on, and deadband frees its place, so the machine's job limiter no longer counts it. | Nothing recovers it. No record names the task. | None |
+| Task running | `PreparedTask::run`, with `crates/mxv/src/signals.rs` owning `SIGTERM` | `SIGTERM` reaches `mxv` alone. | The signal sets the task's cancel flag. phase sends the task `TERM`, and `KILL` when it still runs after phase's kill wait (5 seconds). The place ends once the task has ended. | `mxv` writes its usage line with `"interrupted": true` and ends as `SIGTERM` ends it. A process that the task started can outlive it. | `sigterm_to_mxv_alone_ends_the_task_before_mxv_ends` and `a_task_that_ignores_sigterm_is_killed_after_the_kill_wait` in `mxv/tests/run.rs` send the signal. |
+| Waiting for a place | `Deadband::for_task` (`mxv/src/admission.rs`) | `SIGTERM` reaches `mxv` before the place is granted. | `mxv` ends, the closed connection takes the job out of deadband's queue, and no task started. | None needed. | `sigterm_outside_a_task_ends_mxv_and_writes_an_interrupted_usage_line` in `mxv/tests/run.rs` sends the signal while a command of `mxv exec` runs, which no watch covers, as none covers a wait for a place. No test holds a request to the daemon open. |
+| Task running | `PreparedTask::run` | `SIGKILL` ends `mxv`. | The task runs on, and deadband frees its place, so the machine's job limiter no longer counts it. | Nothing recovers it. No record names the task. | `sigkill_of_mxv_leaves_the_task_running` in `mxv/tests/run.rs` kills `mxv`. |
 
 ## One-shot child processes
 

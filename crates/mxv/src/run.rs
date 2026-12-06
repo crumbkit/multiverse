@@ -23,6 +23,7 @@ use crate::exec::{ExecFailure, exit_number};
 use crate::failures::MxvFailure;
 use crate::processes::{self, Context};
 use crate::run_failures::{RunFailure, TASK_AMBIGUOUS, TASK_UNKNOWN};
+use crate::signals::Kind;
 
 #[cfg(test)]
 mod tests;
@@ -427,7 +428,7 @@ fn run_task(
     }
     crate::warn(&found.note.iter().cloned().collect::<Vec<_>>());
     let (start, gate) = start_of(&found, args.task_words());
-    match run_start(&mut context, environment, start, gate)? {
+    match run_start(&mut context, environment, start, gate, Kind::Task)? {
         (TaskEnd::Exited(status), caught) => Ok((status, caught)),
         (TaskEnd::Unstartable { reason }, _) => Err(ExecFailure::Unstartable {
             workspace,
@@ -440,12 +441,15 @@ fn run_task(
 
 /// Gives the workspace of `context` its ports, runs `start` on the host,
 /// through deadband when `gate` is true, and returns how it ended and
-/// whether mxv caught a signal while it ran.
+/// whether mxv caught a signal while it ran. `kind` says whether a
+/// `SIGTERM` to mxv ends it: it does for a task of `mxv run`, and not for a
+/// command of `mxv exec`.
 pub(crate) fn run_start(
     context: &mut Context,
     environment: &Environment,
     start: TaskStart,
     gate: bool,
+    kind: Kind,
 ) -> Result<(TaskEnd, bool), crumbkit::Error> {
     // The lock covers the ports and the plan. It ends before the task
     // starts, so a long test run never stops `up` or `down`.
@@ -486,7 +490,7 @@ pub(crate) fn run_start(
     // A person who runs a task in a workspace is using it, so mxv touches
     // it while the task runs.
     let _toucher = runs.keep_touched(&record.name, processes::TOUCH_EVERY);
-    let mut admission = Deadband::for_task(environment, gate);
+    let mut admission = Deadband::for_task(environment, gate, kind);
     let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
     let ended = prepared
         .run(&mut admission, terminal)

@@ -362,6 +362,12 @@ workspace may need to act on.
 
 ### Fixed
 
+- A `SIGTERM` sent to `mxv run` alone no longer leaves its task running
+  uncounted by deadband. mxv sends the task `SIGTERM`, and `SIGKILL` when it
+  still runs 5 seconds later, ends the task's deadband place once the task
+  has ended, and then ends as `SIGTERM` ends it. A `SIGKILL` of mxv still
+  leaves the task running. Builds of `mxv up` and `mxv restart`, and
+  `mxv exec`, still end mxv at once on `SIGTERM`.
 - `mxv up` refuses a postgres cluster whose `PG_VERSION` cannot be read,
   or whose `postgres/` directory holds files and no `PG_VERSION`, with
   `mxv::postgres::cluster_unreadable`, which names the file and its

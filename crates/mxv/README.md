@@ -487,8 +487,8 @@ Ctrl-C, `SIGHUP` or `SIGQUIT` during a build ends the build's process group, and
 mxv exits with 128 plus the signal. `SIGHUP` or `SIGQUIT` that mxv started out ignoring, as under `nohup`, stays
 ignored. `SIGTERM` during a build ends mxv alone: the
 place is freed, the build's process group runs on, uncounted by deadband, and
-the next `up` starts a second build. A `SIGTERM` rule in crumbkit's usage log
-like its `SIGINT` rule would replace this. While the builds wait and run, mxv holds the
+the next `up` starts a second build. Making `SIGTERM` cancel a build, as it
+cancels a task of `mxv run`, would replace this. While the builds wait and run, mxv holds the
 workspace's lock, so other mxv commands that need it fail with
 `mxv::workspace::busy`, and `mxv reclaim` keeps the workspace.
 
@@ -667,9 +667,12 @@ A Ctrl-C at a terminal reaches the task directly, because the task shares
 mxv's process group. mxv sends the task nothing more, waits for it to end, and
 exits with its exit code, as `mxv exec` does. `SIGINT`, `SIGHUP` and `SIGQUIT`
 sent to mxv alone do not stop the task, and mxv waits for it. When something
-sends `SIGTERM` or `SIGKILL` to mxv alone, the place is freed and the task runs
-on, no longer counted by deadband. mxv
-does not hold the workspace's lock while a task runs, so `mxv up` and
+sends `SIGTERM` to mxv alone, mxv sends the task `SIGTERM`, sends it `SIGKILL`
+when it still runs 5 seconds later, ends its deadband place once the task has
+ended, and then ends as `SIGTERM` ends it, which a shell reports as 143. A
+process that the task started can outlive it, because mxv signals the task
+alone. When something sends `SIGKILL` to mxv, the place is freed and the task
+runs on, no longer counted by deadband. mxv does not hold the workspace's lock while a task runs, so `mxv up` and
 `mxv down` still work.
 
 ### Containers

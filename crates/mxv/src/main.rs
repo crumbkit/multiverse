@@ -47,8 +47,10 @@ fn main() -> ExitCode {
         return mxv::services(&args);
     }
     // The guard writes this run's line to the usage log when `main`
-    // returns, after the output is flushed (CLI-7).
-    let _log = crumbkit_usage::start();
+    // returns, after the output is flushed (CLI-7). mxv's own signal
+    // thread takes SIGINT and SIGTERM, so a SIGTERM can end a task of
+    // `mxv run` before mxv ends.
+    let _log = mxv::start_usage_log();
     // BASE-6: main is the one place that reads the environment, and it
     // reads only the variables of `mxv::VARIABLES`: MXV_ROOT here, and HOME
     // and the XDG base directories through etcetera. A debug build also

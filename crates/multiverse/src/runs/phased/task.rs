@@ -25,17 +25,22 @@
 //!   `name`.
 //! - A task shares the caller's process group, so a Ctrl-C at a terminal
 //!   reaches the task directly, and mxv sets no cancel flag, as phase's
-//!   `ExecIo::Inherit` asks. A signal sent to mxv alone, such as `kill -INT`
-//!   of mxv, therefore does not reach the task, and mxv waits for the task
-//!   to end, as `mxv exec` does. Running a task in a process group of its
-//!   own would let mxv end it, and would take the terminal from it.
+//!   `ExecIo::Inherit` asks. A `SIGINT`, `SIGHUP` or `SIGQUIT` sent to mxv
+//!   alone, such as `kill -INT` of mxv, therefore does not reach the task,
+//!   and mxv waits for the task to end, as `mxv exec` does. A `SIGTERM`
+//!   sent to mxv alone sets the cancel flag, so phase sends the task `TERM`
+//!   and then `KILL`, and the place ends once the task has. phase signals
+//!   the task alone, so a process that the task started can outlive it.
+//!   Running a task in a process group of its own would let phase end the
+//!   whole group, and would take the terminal from it.
 //! - A process that a mise config starts in the background and that keeps
 //!   mise's pipes open outlives the listing. mxv reads mise's pipes for at
 //!   most one second (`crumbkit_process::DRAIN_GRACE`) after mise exits,
 //!   and reads the listing that mise printed by then. mxv does not end that
 //!   process, because it did not start it.
-//! - A `SIGTERM` or `SIGKILL` of mxv frees the place while the task runs on,
-//!   uncounted by the limiter, as for a build.
+//! - A `SIGKILL` of mxv frees the place while the task runs on, uncounted
+//!   by the limiter, and no record names the task. A record of the running
+//!   task, which a later mxv could end, would replace this.
 
 use std::collections::BTreeMap;
 use std::io;

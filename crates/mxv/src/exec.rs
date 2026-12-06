@@ -28,6 +28,7 @@ use crate::failures::MxvFailure;
 use crate::processes;
 use crate::run::{narrowed, run_start};
 use crate::run_failures::RunFailure;
+use crate::signals::Kind;
 
 #[cfg(test)]
 mod tests;
@@ -281,7 +282,13 @@ fn run_in_workspace(
     )
     .with_own_ports(place.own_ports);
     let workspace = context.workspace.name.to_string();
-    match run_start(&mut context, environment, start, !args.no_gate)? {
+    match run_start(
+        &mut context,
+        environment,
+        start,
+        !args.no_gate,
+        Kind::Command,
+    )? {
         (TaskEnd::Exited(status), caught) => Ok((status, caught)),
         (TaskEnd::Unstartable { reason }, _) => {
             Err(ExecFailure::UnstartableInWorkspace { workspace, reason }.into())
@@ -352,8 +359,8 @@ fn run_in_process(
 /// Runs `command` in the context that `exec` holds, with mxv's standard
 /// streams, and handles Ctrl-C while it runs.
 ///
-/// mxv tells crumbkit that a child holds the terminal, so the usage log's
-/// signal thread no longer ends mxv on `SIGINT`, and catches `SIGINT`,
+/// mxv tells crumbkit that a child holds the terminal, so the signal
+/// thread of [`crate::signals`] no longer ends mxv on `SIGINT`, and catches `SIGINT`,
 /// `SIGHUP` and `SIGQUIT` itself, except a signal that
 /// [`interrupts`](crate::admission::interrupts) leaves alone because it
 /// started out ignored, which stays ignored in the command. A caught signal
@@ -363,10 +370,11 @@ fn run_in_process(
 /// not reach, so mxv sets the cancel flag and phase stops the command's
 /// process group.
 ///
-/// The usage log's thread still ends mxv on `SIGTERM`, and nothing passes
-/// that signal on, so the command outlives an mxv that something sent
-/// `SIGTERM` alone. A `SIGTERM` rule in crumbkit's usage log like its
-/// `SIGINT` rule would close this.
+/// The signal thread of [`crate::signals`] still ends mxv on `SIGTERM`, and
+/// nothing passes that signal on, so the command outlives an mxv that
+/// something sent `SIGTERM` alone. Watching the command's cancel flag with
+/// a [`crate::signals::TermWatch`], as a task of `mxv run` does, would
+/// close this.
 ///
 /// A container's command gets a terminal only when mxv's standard input
 /// and output are both terminals, so piped output carries no terminal

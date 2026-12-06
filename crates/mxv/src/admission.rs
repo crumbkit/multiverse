@@ -19,8 +19,10 @@
 //! `mxv run` does lower its priority, through [`Deadband::for_task`],
 //! because that process ends with its task. A task with `gate = false` asks
 //! the daemon nothing. A task shares mxv's process group and the terminal
-//! sends Ctrl-C to it directly, so a caught signal sets no cancel flag for
-//! a task, as for an unsandboxed `mxv exec`, and mxv waits for the task.
+//! sends Ctrl-C to it directly, so a caught `SIGINT`, `SIGHUP` or `SIGQUIT`
+//! sets no cancel flag for a task, as for an unsandboxed `mxv exec`, and
+//! mxv waits for the task. A `SIGTERM` to mxv sets the task's cancel flag
+//! through [`crate::signals`], which ends mxv once the place has ended.
 //! `mxv exec` with no unit takes its place through the same call.
 //!
 //! When mxv itself runs inside a job that deadband granted, deadband's call
@@ -43,6 +45,7 @@ use multiverse::phase::{Cancel, VariableName};
 use multiverse::{Admission, Asked, Place};
 
 use crate::environment::Environment;
+use crate::signals::{Kind, TermWatch, cancels};
 
 #[cfg(test)]
 mod tests;
@@ -74,8 +77,9 @@ pub(crate) struct Deadband {
     asks: bool,
     /// Whether mxv lowers its own priority once it has a place.
     lowers: bool,
-    /// Whether a caught signal sets the cancel flag.
-    cancels: bool,
+    /// The kind of work that holds the place, which says which caught
+    /// signal sets the cancel flag.
+    kind: Kind,
 }
 
 impl Deadband {
@@ -87,19 +91,21 @@ impl Deadband {
             caught: Arc::new(AtomicI32::new(NONE_CAUGHT)),
             asks: true,
             lowers: false,
-            cancels: true,
+            kind: Kind::Build,
         }
     }
 
-    /// Returns the admission of one `mxv run` task, which lowers mxv's
-    /// priority once it has a place. When `gate` is false it asks the daemon
-    /// nothing, so the task gets no job variables. A caught signal does not
-    /// cancel the task, which the terminal has signalled itself.
-    pub(crate) fn for_task(environment: &Environment, gate: bool) -> Self {
+    /// Returns the admission of one `mxv run` task, or of one `mxv exec`
+    /// command with no unit, as `kind` says, which lowers mxv's priority
+    /// once it has a place. When `gate` is false it asks the daemon nothing,
+    /// so the task gets no job variables. Only a `SIGTERM` to mxv cancels a
+    /// task, and no signal cancels a command; the terminal signals either
+    /// itself.
+    pub(crate) fn for_task(environment: &Environment, gate: bool, kind: Kind) -> Self {
         Self {
             asks: gate,
             lowers: true,
-            cancels: false,
+            kind,
             ..Self::new(environment)
         }
     }
@@ -121,9 +127,13 @@ impl Admission for Deadband {
         {
             admitted.lower_priority(&mut crate::notice);
         }
-        let cancel = self.cancels.then(|| asked.cancel.clone());
-        let building = catch_interrupts(cancel, Arc::clone(&self.caught));
-        Box::new(Held { admitted, building })
+        let watch = TermWatch::start(self.kind, asked.cancel);
+        let building = catch_interrupts(self.kind, asked.cancel.clone(), Arc::clone(&self.caught));
+        Box::new(Held {
+            admitted,
+            building,
+            watch,
+        })
     }
 
     fn output(&self) -> Box<dyn Write + Send> {
@@ -178,6 +188,9 @@ struct Held {
     /// a signal cancels them. It is `None` when mxv could not catch the
     /// signals.
     building: Option<Arc<AtomicBool>>,
+    /// The watch through which a `SIGTERM` cancels a task, or `None` for
+    /// work that `SIGTERM` does not cancel.
+    watch: Option<TermWatch>,
 }
 
 impl Place for Held {
@@ -188,16 +201,25 @@ impl Place for Held {
     }
 
     fn end(self: Box<Self>, exit_code: Option<i32>) {
-        let Self { admitted, building } = *self;
+        let Self {
+            admitted,
+            building,
+            watch,
+        } = *self;
         if let Some(building) = building {
-            // In this order a `SIGINT` always has a handler: the usage log's
-            // thread ends mxv once it has the signal back, and until then
-            // this module's thread cancels.
+            // In this order a `SIGINT` always has a handler: the signal
+            // module's thread ends mxv once it has the signal back, and
+            // until then this module's thread cancels.
             crumbkit::events::taken_back();
             building.store(false, Ordering::SeqCst);
         }
         if let Some(admitted) = admitted {
             admitted.end(exit_code);
+        }
+        // The watch ends after the place, so a task that `SIGTERM` ended
+        // has freed its place before mxv ends.
+        if let Some(watch) = watch {
+            watch.end();
         }
     }
 }
@@ -223,26 +245,26 @@ fn cut(command: &str) -> &str {
 }
 
 /// Catches `SIGINT`, `SIGHUP` and `SIGQUIT` for the rest of mxv's run, and
-/// tells crumbkit that a child holds the terminal, so the usage log's
-/// signal thread stops ending mxv on `SIGINT`. Returns the flag that says
-/// the builds run, or `None` when the handlers cannot be installed, which
-/// leaves a signal ending mxv and the build running on.
+/// tells crumbkit that a child holds the terminal, so the signal module's
+/// thread stops ending mxv on `SIGINT`. Returns the flag that says the
+/// work of `kind` runs, or `None` when the handlers cannot be installed,
+/// which leaves a signal ending mxv and the work running on.
 ///
 /// While the flag is set, each signal stores its number in `caught` and
-/// sets `cancel` when it is given. Once it is clear, a signal ends mxv as it would have
-/// without this handler. The usage log's thread still does that for
-/// `SIGINT`, so this thread leaves `SIGINT` to it.
+/// sets `cancel` when [`cancels`] says that it cancels work of `kind`. Once
+/// the flag is clear, a signal ends mxv as it would have without this
+/// handler. The signal module's thread does that for `SIGINT`, so this
+/// thread leaves `SIGINT` to it.
 ///
 /// The signals are those of [`interrupts`], so a `SIGHUP` or `SIGQUIT` that
 /// mxv started out ignoring stays ignored and `nohup mxv up` keeps working.
 ///
-/// `SIGTERM` is not caught here, because crumbkit's usage log ends mxv on it
-/// whether or not a child was handed over, as it does for `mxv exec`. A
-/// `SIGTERM` during a build therefore ends mxv and frees the place, while
-/// the build's process group runs on, uncounted by deadband, and the next
-/// `up` starts a second build. A `SIGTERM` rule in crumbkit's usage log like
-/// its `SIGINT` rule would replace this.
-fn catch_interrupts(cancel: Option<Cancel>, caught: Arc<AtomicI32>) -> Option<Arc<AtomicBool>> {
+/// `SIGTERM` is not caught here. For a task, [`TermWatch`] cancels it. A
+/// `SIGTERM` during a build ends mxv and frees the place, while the build's
+/// process group runs on, uncounted by deadband, and the next `up` starts a
+/// second build. Making [`cancels`] cancel a build on `SIGTERM`, with a
+/// watch for each build's place, would replace this.
+fn catch_interrupts(kind: Kind, cancel: Cancel, caught: Arc<AtomicI32>) -> Option<Arc<AtomicBool>> {
     use signal_hook::consts::SIGINT;
     use signal_hook::iterator::Signals;
     let mut signals = Signals::new(interrupts()).ok()?;
@@ -254,7 +276,7 @@ fn catch_interrupts(cancel: Option<Cancel>, caught: Arc<AtomicI32>) -> Option<Ar
             for signal in signals.forever() {
                 if flag.load(Ordering::SeqCst) {
                     caught.store(signal, Ordering::SeqCst);
-                    if let Some(cancel) = &cancel {
+                    if cancels(kind, signal) {
                         cancel.cancel();
                     }
                 } else if signal != SIGINT || !crumbkit::events::handles_interrupt() {
@@ -273,10 +295,10 @@ fn catch_interrupts(cancel: Option<Cancel>, caught: Arc<AtomicI32>) -> Option<Ar
 /// alone, and it neither cancels the child nor ends mxv.
 ///
 /// This misses `SIGINT`. A run started with `SIGINT` ignored still has its
-/// build cancelled on `SIGINT`, because the usage log's handler is installed
+/// build cancelled on `SIGINT`, because the signal module's handler is installed
 /// first, so `SIGINT` no longer reads as ignored here. Reading the setting
-/// before `crumbkit_usage::start()` would replace this, as would the
-/// `start_under` follow-up task that covers `SIGTERM`.
+/// in [`crate::signals::start_usage_log`], before its thread takes
+/// `SIGINT`, would replace this.
 pub(crate) fn interrupts() -> Vec<i32> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT};
     [SIGINT, SIGHUP, SIGQUIT]
