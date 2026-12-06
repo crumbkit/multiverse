@@ -144,6 +144,14 @@ pub fn is_variable_name(name: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
+/// Reports whether `name` starts with `LD_` or `DYLD_`, in upper case. Such
+/// names configure the dynamic loader of Linux or macOS, and phase gives no
+/// process one, on every platform and for host and container processes
+/// alike.
+pub(crate) fn is_loader_variable(name: &str) -> bool {
+    name.starts_with("LD_") || name.starts_with("DYLD_")
+}
+
 /// Checks `text` against `rule`.
 fn check(text: &str, rule: Rule) -> Result<(), BadName> {
     let Some(first) = text.chars().next() else {

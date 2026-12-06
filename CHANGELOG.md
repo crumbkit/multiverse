@@ -195,6 +195,14 @@ workspace may need to act on.
 
 ### Changed
 
+- mxv refuses a variable whose name starts with `LD_` or `DYLD_`, on every
+  platform and for processes, tasks and containers alike. A manifest that
+  sets one in `env`, `ports` or the `env` of a service that a process
+  needs fails to load, a starmap file that declares one fails before
+  anything starts, and so does a resolved environment that holds one.
+  Remove the variable, or set it inside the command that the process runs
+  or in the container's image. `mxv down` still stops the units of a
+  workspace whose manifest no longer loads.
 - multiverse takes crumbkit 0.6.5.
 - Breaking: in a workspace with several checkouts, a postgres service
   that a checkout's own `mxv.toml` declares is named `<prefix>-<service>`,

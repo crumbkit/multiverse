@@ -44,7 +44,7 @@ mxv reads every origin URL once, as a `RepoUrl` (`multiverse/src/repo_url.rs`), 
 
 `mxv sweep`, and the sweep that `mxv new` runs first, run `gh pr list` in each checkout, because `gh` reads the repository from the checkout's remote. mxv takes that `gh` from the first absolute directory of `PATH` that holds one, and gives it a `PATH` of only the absolute directories and the rest of mxv's environment, so it keeps the login it lists pull requests with, and a checkout's own `bin/gh` on a relative `PATH` entry never runs. Known limit: an approved `[secrets.*]` check runs as written, in the directory of its manifest with mxv's whole `PATH`, so a check whose program is a bare name, such as `aws`, is looked up through every `PATH` entry, and a relative entry can find a program that the repository holds. mxv leaves approved checks as they are; a check that names its program by an absolute path avoids this.
 
-Host processes receive `PATH`, `HOME`, manifest-derived variables and the `PASSED_THROUGH` allowlist, which includes `SSH_AUTH_SOCK` and excludes `AWS_*`. A process receives an `AWS_*` variable or a variable of mxv's environment only through a source table that a person granted for its unit.
+Host processes receive `PATH`, `HOME`, manifest-derived variables and the `PASSED_THROUGH` allowlist, which includes `SSH_AUTH_SOCK` and excludes `AWS_*`. A process receives an `AWS_*` variable or a variable of mxv's environment only through a source table that a person granted for its unit. No process or container receives a variable whose name starts with `LD_` or `DYLD_`: mxv refuses a manifest or a starmap file that declares one, and a resolved environment that holds one.
 
 ## Archived ignored files
 

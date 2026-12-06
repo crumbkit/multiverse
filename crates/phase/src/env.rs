@@ -21,7 +21,7 @@ use std::io;
 use std::process::Command;
 use std::time::{Instant, SystemTime};
 
-use crate::name::{AppName, ProcessName};
+use crate::name::{AppName, ProcessName, is_loader_variable};
 
 pub(crate) mod digest;
 pub(crate) mod zeroing;
@@ -181,7 +181,8 @@ pub trait AppliedEnvironment: Send {
 }
 
 /// The resolver that [`require`] names in its error: the environment
-/// source as a whole, which returned an environment without the variable.
+/// source as a whole, which returned an environment without a required
+/// variable, or with one that phase gives no process.
 const SOURCE: &str = "the environment source";
 
 /// The reason of a [`require`] error, which holds no value.
@@ -198,8 +199,23 @@ impl fmt::Display for LeftOut {
 
 impl Error for LeftOut {}
 
+/// The reason of a [`require`] error for a name that
+/// [`is_loader_variable`] refuses, which holds no value.
+#[derive(Debug)]
+struct Refused;
+
+impl fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("phase gives no process a variable whose name starts with LD_ or DYLD_")
+    }
+}
+
+impl Error for Refused {}
+
 /// Checks that `environment` names each variable of `required`, the
-/// variables that a process receives and does not mark optional. phase
+/// variables that a process receives and does not mark optional, and names
+/// no variable that starts with `LD_` or `DYLD_`, whatever the plan
+/// declares. phase
 /// calls it wherever it applies a resolved environment: before a host
 /// process's keeper starts, when a keeper resolves a fresh environment for
 /// a restart, and before a container starts. A source that leaves out a
@@ -208,13 +224,21 @@ impl Error for LeftOut {}
 ///
 /// # Errors
 ///
-/// Returns an [`EnvironmentError`] that names the first required variable
-/// that `environment` lacks, and holds no value.
+/// Returns an [`EnvironmentError`] that names the first variable that phase
+/// gives no process, or else the first required variable that
+/// `environment` lacks, and holds no value.
 pub(crate) fn require<'n>(
     required: impl IntoIterator<Item = &'n String>,
     environment: &dyn AppliedEnvironment,
 ) -> Result<(), EnvironmentError> {
     let names = environment.names();
+    if let Some(name) = names.iter().find(|name| is_loader_variable(name)) {
+        return Err(EnvironmentError::new(
+            name.clone(),
+            SOURCE.to_owned(),
+            Box::new(Refused),
+        ));
+    }
     match required.into_iter().find(|name| !names.contains(*name)) {
         Some(name) => Err(EnvironmentError::new(
             name.clone(),
