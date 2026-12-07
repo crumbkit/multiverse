@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use clap::CommandFactory as _;
 use crumbkit::{Call, DryRun, Failure as _, Recovery, Run, Sink, ViewFlags};
 use multiverse::{Error, Leftovers, RemovalStep};
@@ -7,6 +9,11 @@ use crate::cli::{Cli, TOOL};
 
 /// Where the fixture's service data is.
 const SERVICES: &str = "/home/agent/.local/share/mxv/services/7f3c0123456789abcdef0123456789ab";
+
+/// Returns `archive` with the directory of `reading-list`.
+fn holding(archive: HoldingArchive) -> Option<(HoldingArchive, PathBuf)> {
+    Some((archive, "/home/agent/work/reading-list".into()))
+}
 
 /// Returns the removal of `reading-list` whose docker volume is in use, as
 /// docker refuses it.
@@ -86,7 +93,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
     );
     assert!(
         text.ends_with(&format!(
-            ". Its run files and its service data at {SERVICES}, which holds the PostgreSQL cluster and its secret, remain until a repair deletes them. That repair keeps docker data volumes and covers everything else that no record names, including what other removed workspaces left, and asks before it deletes; with `--dry-run --json` it lists all of that and deletes nothing"
+            ". Its run files and its service data at {SERVICES}, which holds the PostgreSQL cluster and its secret, remain until a repair deletes them. That repair keeps docker data volumes, lists everything else that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
         )),
         "{text}"
     );
@@ -185,7 +192,7 @@ fn a_stopped_archive_whose_removal_left_no_volumes_gets_no_delete_volumes() {
     for retired in [false, true] {
         for same in [false, true] {
             let failure = RemoveUnfinished {
-                archive: Some(HoldingArchive::Stopped(StoppedArchive { retired, same })),
+                archive: holding(HoldingArchive::Stopped(StoppedArchive { retired, same })),
                 ..unwritable(
                     RemovalStep::RunFiles,
                     Leftovers {
@@ -199,7 +206,7 @@ fn a_stopped_archive_whose_removal_left_no_volumes_gets_no_delete_volumes() {
 
             let text = failure.to_string();
             assert!(text.contains(" run in order: (1) `mxv "), "{text}");
-            assert!(!text.contains("covers everything that"), "{text}");
+            assert!(!text.contains("lists everything that"), "{text}");
             assert!(!text.contains("--delete-volumes"), "{text}");
         }
     }
@@ -208,7 +215,7 @@ fn a_stopped_archive_whose_removal_left_no_volumes_gets_no_delete_volumes() {
 #[test]
 fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order() {
     let beside = |retired, same| RemoveUnfinished {
-        archive: Some(HoldingArchive::Stopped(StoppedArchive { retired, same })),
+        archive: holding(HoldingArchive::Stopped(StoppedArchive { retired, same })),
         ..volumes_in_use()
     };
     snapbox::assert_data_eq!(
@@ -242,7 +249,7 @@ fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order()
 #[test]
 fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_archive() {
     let beside = |containers_ran| RemoveUnfinished {
-        archive: Some(HoldingArchive::Finished { containers_ran }),
+        archive: holding(HoldingArchive::Finished { containers_ran }),
         ..volumes_in_use()
     };
     snapbox::assert_data_eq!(
@@ -272,7 +279,7 @@ fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_ar
 #[test]
 fn the_commands_for_a_retiring_archive_say_that_the_second_keeps_docker_data_volumes() {
     let text = RemoveUnfinished {
-        archive: Some(HoldingArchive::Stopped(StoppedArchive {
+        archive: holding(HoldingArchive::Stopped(StoppedArchive {
             retired: false,
             same: true,
         })),
@@ -282,7 +289,7 @@ fn the_commands_for_a_retiring_archive_say_that_the_second_keeps_docker_data_vol
 
     assert!(
         text.contains(
-            "(3) `mxv repair --orphans --delete-volumes`. Except that (2) keeps docker data volumes, each `--orphans` repair covers everything that no record names, including"
+            "(3) `mxv repair --orphans --delete-volumes`. Except that (2) keeps docker data volumes, each `--orphans` repair lists everything that no record names, including"
         ),
         "{text}"
     );

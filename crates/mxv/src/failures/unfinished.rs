@@ -2,6 +2,7 @@
 //! could not delete the rest.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
 use multiverse::health::same_workspace;
@@ -91,8 +92,9 @@ pub(crate) struct RemoveUnfinished {
     left: Leftovers,
     /// Why the step failed.
     error: Error,
-    /// The archive that keeps `mxv repair --orphans` from what remains.
-    archive: Option<HoldingArchive>,
+    /// The archive that keeps `mxv repair --orphans` from what remains, and
+    /// the workspace's directory, as the archive's record names it.
+    archive: Option<(HoldingArchive, PathBuf)>,
 }
 
 impl RemoveUnfinished {
@@ -103,8 +105,10 @@ impl RemoveUnfinished {
         let workspace = &unfinished.removal.workspace;
         let archive = archives.read(&workspace.name).ok().flatten();
         Self {
-            archive: archive
-                .and_then(|archive| HoldingArchive::holding(&archive, workspace, &unfinished.left)),
+            archive: archive.and_then(|archive| {
+                let holding = HoldingArchive::holding(&archive, workspace, &unfinished.left)?;
+                Some((holding, archive.path))
+            }),
             name: workspace.name.to_string(),
             step: unfinished.step,
             left: unfinished.left,
@@ -123,11 +127,33 @@ impl RemoveUnfinished {
         }
     }
 
-    /// Returns the sentences that name a finished archive, the commands
-    /// that delete everything, the first of which is the recovery, and what
-    /// it means to keep the archive. `mxv remove --archived` deletes no run
-    /// files, and no docker volumes unless `containers_ran`, so
-    /// `mxv repair --orphans` deletes those once the archive is gone.
+    /// Returns the sentences that name `archive`, say what its commands can
+    /// do to `directory`, the workspace's directory, and name the commands
+    /// that delete what remains, in order. The first is the recovery.
+    ///
+    /// An archive that still has the mark of a stopped restore makes
+    /// `mxv remove --archived` and `mxv restore` delete the directory, with
+    /// the root files that the person edited. The sentence about it is the
+    /// same for every archive, so it does not depend on that mark.
+    fn archive_steps(&self, archive: HoldingArchive, directory: &Path) -> String {
+        let name = &self.name;
+        let (state, steps) = match archive {
+            HoldingArchive::Stopped(archive) => ("stopped partway", self.stopped_steps(archive)),
+            HoldingArchive::Finished { containers_ran } => {
+                ("also remains", self.finished_steps(containers_ran))
+            }
+        };
+        format!(
+            "An archive of {name} {state}, and `mxv repair --orphans` skips what it holds. `mxv remove --archived {name}` and `mxv restore {name}` can also delete the workspace's directory {}, so first move the files that you want to keep out of it. To delete what remains, run {steps}",
+            shown(directory)
+        )
+    }
+
+    /// Returns the commands that delete a finished archive and what
+    /// remains, and what it means to keep the archive.
+    /// `mxv remove --archived` deletes no run files, and no docker volumes
+    /// unless `containers_ran`, so `mxv repair --orphans` deletes those once
+    /// the archive is gone.
     fn finished_steps(&self, containers_ran: bool) -> String {
         let name = &self.name;
         let volumes = self.volumes_flag();
@@ -148,7 +174,7 @@ impl RemoveUnfinished {
         let commands = if self.left.run_files.is_some() || !swept.is_empty() {
             format!(
                 "in order: (1) {remove}; (2) `mxv repair --orphans{swept}`. {}",
-                sweeps("The `--orphans` repair", !swept.is_empty())
+                sweeps("The `--orphans` repair", !swept.is_empty(), KEEPS_ASIDE)
             )
         } else {
             remove
@@ -162,12 +188,12 @@ impl RemoveUnfinished {
             (false, false) => "what it holds stays",
         };
         format!(
-            "An archive of {name} also remains, and `mxv repair --orphans` skips what it holds. To delete everything, run {commands}. If you keep the archive, {stay}, and `mxv restore {name} --dry-run` checks whether the commits that a restore needs are still there"
+            "{commands}. If you keep the archive, {stay}, and `mxv restore {name} --dry-run` checks whether the commits that a restore needs are still there"
         )
     }
 
-    /// Returns the sentences that name `archive` and the commands that
-    /// delete everything, in order. The first is the recovery.
+    /// Returns the commands that delete what remains beside `archive`, in
+    /// order.
     fn stopped_steps(&self, archive: StoppedArchive) -> String {
         let name = &self.name;
         let flag = self.volumes_flag();
@@ -180,9 +206,21 @@ impl RemoveUnfinished {
             StoppedArchive {
                 same: true,
                 retired: true,
-            } => format!(
-                "(2) `mxv remove --archived {name}{flag}`, which after you confirm deletes the archive and what remains, so `mxv restore` cannot bring {name} back"
-            ),
+            } => {
+                // `mxv remove --archived` keeps the docker volumes of an
+                // archive whose record does not say that containers ran.
+                let kept = if flag.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ". If the archive was made before any container ran, (2) keeps the docker volumes, and `mxv repair --orphans{flag}` then deletes them. {}",
+                        sweeps("That repair", true, KEEPS_ASIDE)
+                    )
+                };
+                format!(
+                    "(2) `mxv remove --archived {name}{flag}`, which after you confirm deletes the archive and what remains, so `mxv restore` cannot bring {name} back{kept}"
+                )
+            }
             // A sweep keeps the volumes and the service data of an id that
             // an archive held when the sweep started, one that is aside
             // included, so the sweep that deletes the archive keeps them.
@@ -192,22 +230,21 @@ impl RemoveUnfinished {
             } => format!(
                 "(2) `mxv repair --orphans --delete-aside`, which deletes every archive that a repair moved aside, with the only copies of its files; (3) `mxv repair --orphans{flag}`. {}",
                 if flag.is_empty() {
-                    sweeps("Each `--orphans` repair", false)
+                    sweeps("Each `--orphans` repair", false, "")
                 } else {
                     sweeps(
                         "Except that (2) keeps docker data volumes, each `--orphans` repair",
                         true,
+                        "",
                     )
                 }
             ),
             StoppedArchive { same: false, .. } => format!(
                 "(2) `mxv repair --orphans{flag}`. {}",
-                sweeps("The `--orphans` repair", !flag.is_empty())
+                sweeps("The `--orphans` repair", !flag.is_empty(), KEEPS_ASIDE)
             ),
         };
-        format!(
-            "An archive of {name} stopped partway, and `mxv repair --orphans` skips what it holds. To delete everything, run in order: (1) {first}; {rest}"
-        )
+        format!("in order: (1) {first}; {rest}")
     }
 
     /// Returns what the failed step deletes, as the message names it.
@@ -239,20 +276,24 @@ impl RemoveUnfinished {
     }
 }
 
+/// What a run of `mxv repair --orphans` without `--delete-aside` keeps, for
+/// [`sweeps`].
+const KEEPS_ASIDE: &str =
+    ", except that it keeps each archive that a repair moved aside and what that archive holds";
+
 /// Returns the sentence that says what `repair`, the sentence's subject and
-/// a run of `mxv repair --orphans`, covers. Without `--delete-volumes`, so
-/// when `volumes` is false, that run neither lists nor deletes the docker
-/// volumes that hold the data of a workspace. With it, its question and the
-/// text of its dry run leave out some of them, which the JSON document
-/// names.
-fn sweeps(repair: &str, volumes: bool) -> String {
-    let covers = if volumes {
-        "covers everything"
+/// a run of `mxv repair --orphans`, lists and deletes, with `except` after
+/// it. Without `--delete-volumes`, so when `volumes` is false, that run
+/// neither lists nor deletes the docker volumes that hold the data of a
+/// workspace.
+fn sweeps(repair: &str, volumes: bool, except: &str) -> String {
+    let lists = if volumes {
+        "lists everything"
     } else {
-        "keeps docker data volumes and covers everything else"
+        "keeps docker data volumes, lists everything else"
     };
     format!(
-        "{repair} {covers} that no record names, including what other removed workspaces left, and asks before it deletes; with `--dry-run --json` it lists all of that and deletes nothing"
+        "{repair} {lists} that no record names, including what other removed workspaces left, and deletes it after you confirm{except}; with `--dry-run` it only lists"
     )
 }
 
@@ -285,21 +326,16 @@ impl fmt::Display for RemoveUnfinished {
         } else {
             ("remain", "them")
         };
-        match self.archive {
-            Some(HoldingArchive::Stopped(archive)) => write!(
+        match &self.archive {
+            Some((archive, directory)) => write!(
                 formatter,
                 " Its {list} {remain}. {}",
-                self.stopped_steps(archive)
-            ),
-            Some(HoldingArchive::Finished { containers_ran }) => write!(
-                formatter,
-                " Its {list} {remain}. {}",
-                self.finished_steps(containers_ran)
+                self.archive_steps(*archive, directory)
             ),
             None => write!(
                 formatter,
                 " Its {list} {remain} until a repair deletes {them}. {}",
-                sweeps("That repair", !self.left.volumes.is_empty())
+                sweeps("That repair", !self.left.volumes.is_empty(), KEEPS_ASIDE)
             ),
         }
     }
@@ -318,7 +354,7 @@ impl Failure for RemoveUnfinished {
     }
 
     fn recovery(&self) -> Recovery {
-        Recovery::Run(match self.archive {
+        Recovery::Run(match self.archive.as_ref().map(|(archive, _)| *archive) {
             Some(HoldingArchive::Stopped(StoppedArchive { retired: true, .. })) => {
                 Call::new(&["archive"]).value("workspace", &self.name)
             }

@@ -429,6 +429,15 @@ esac
         Setup::run_json(self.setup.command(args).env("PATH", path))
     }
 
+    /// Runs `mxv` with `args` as [`Leftover::json`] does, without `--json`,
+    /// and returns what it prints on standard output.
+    fn text(&self, args: &[&str]) -> String {
+        let path = format!("{}:{PATH}", self.setup.root().join("fake-bin").display());
+        let output = self.setup.command(args).env("PATH", path).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
     fn record(&self) -> PathBuf {
         self.setup.root().join("state/mxv/workspaces/triage.json")
     }
@@ -517,6 +526,37 @@ esac
         write_text(&self.archive_record(), &archive.to_string());
         self.pin(&archive, true);
         self.fill();
+    }
+
+    /// Writes the mark that a restore keeps in the archive's record into the
+    /// record that [`Leftover::finished_archive`] wrote back, as a restore
+    /// that was killed after it wrote the workspace's record and before it
+    /// cleared the mark leaves it.
+    fn mark_restoring(&self) {
+        let mut archive = read_json(&self.archive_record());
+        archive["restoring"] = serde_json::json!({
+            "directory": true, "agents": true, "marker": true, "clones": 1
+        });
+        write_text(&self.archive_record(), &archive.to_string());
+    }
+
+    /// Checks that `failure` says, before the first command that it says to
+    /// run, that the commands of an archive can delete the directory of
+    /// `triage`, where it is, and to move files out of it.
+    fn assert_names_directory(&self, failure: &Value, case: &str) {
+        let message = failure["message"].as_str().unwrap();
+        let directory = self.setup.workspace("triage");
+        let warning = format!(
+            " `mxv remove --archived triage` and `mxv restore triage` can also delete the workspace's directory {}, so first move the files that you want to keep out of it. ",
+            directory.display()
+        );
+        let (_, after) = message
+            .split_once(&warning)
+            .unwrap_or_else(|| panic!("{case}: the failure has no warning: {message}"));
+        assert!(
+            after.starts_with("To delete what remains, run "),
+            "{case}: {message}"
+        );
     }
 
     /// Writes the pin of the first checkout of `archive` when `there`, and
@@ -638,7 +678,7 @@ fn volume_hash(text: &str) -> String {
 fn in_order(failure: &Value) -> Vec<String> {
     let message = failure["message"].as_str().unwrap();
     let (_, steps) = message
-        .split_once("To delete everything, run ")
+        .split_once("To delete what remains, run ")
         .unwrap_or_else(|| panic!("the failure names no commands in order: {message}"));
     let steps = steps.split(". ").next().unwrap();
     let commands: Vec<String> = steps
@@ -683,6 +723,7 @@ fn an_unfinished_removal_beside_its_stopped_archive_names_the_commands_that_dele
             let case = format!("{state}, {blocked:?}");
             let message = failure["message"].as_str().unwrap();
             assert!(message.contains("archive of triage"), "{case}: {message}");
+            leftover.assert_names_directory(&failure, &case);
             let commands = in_order(&failure);
             assert_eq!(commands, expected, "{case}");
             leftover.run_each(&commands);
@@ -733,6 +774,7 @@ fn an_unfinished_removal_beside_its_finished_archive_names_the_commands_that_del
             !message.contains("until a repair deletes"),
             "{case}: {message}"
         );
+        leftover.assert_names_directory(&failure, &case);
         leftover.run_each(&in_order(&failure));
         leftover.assert_gone(&id, &case);
         assert!(!leftover.archive_record().exists(), "{case}");
@@ -741,28 +783,99 @@ fn an_unfinished_removal_beside_its_finished_archive_names_the_commands_that_del
 }
 
 #[test]
+fn an_unfinished_removal_beside_the_archive_of_a_killed_restore_names_the_directory_that_goes_with_it()
+ {
+    // `mxv remove --archived` deletes the workspace's directory only when
+    // the archive still has the mark of a restore, and the failure says in
+    // both cases that it can.
+    for (marked, command) in [(true, "remove"), (true, "restore"), (false, "remove")] {
+        let case = format!("marked: {marked}, {command}");
+        let leftover = Leftover::new();
+        let note = leftover.setup.workspace("triage").join("note.txt");
+        write_text(&note, "archived\n");
+        leftover.finished_archive(true);
+        // The archive's own copy of the file, which such a restore keeps.
+        let copies = leftover.archive_record().with_file_name("root");
+        fs::create_dir_all(&copies).unwrap();
+        write_text(&copies.join("note.txt"), "archived\n");
+        if marked {
+            leftover.mark_restoring();
+        }
+        write_text(&note, "edited\n");
+
+        let failure = leftover.unfinished(Blocked::Volumes);
+
+        assert_eq!(fs::read_to_string(&note).unwrap(), "edited\n", "{case}");
+        leftover.assert_names_directory(&failure, &case);
+        let commands = in_order(&failure);
+        assert_eq!(
+            commands,
+            ["mxv remove --archived triage --delete-volumes"],
+            "{case}"
+        );
+        if command == "restore" {
+            leftover.run_each(&["mxv restore triage".to_owned()]);
+            assert_eq!(fs::read_to_string(&note).unwrap(), "archived\n", "{case}");
+        } else {
+            leftover.run_each(&commands);
+            assert_eq!(note.exists(), !marked, "{case}");
+        }
+    }
+}
+
+#[test]
+fn an_unfinished_removal_beside_a_retired_archive_names_the_repair_for_volumes_that_the_archive_keeps()
+ {
+    let leftover = Leftover::new();
+    let id = leftover.id();
+    leftover.stopped_archive("retired", true);
+    let mut archive = read_json(&leftover.archive_record());
+    archive["containers_ran"] = Value::from(false);
+    write_text(&leftover.archive_record(), &archive.to_string());
+
+    let failure = leftover.unfinished(Blocked::Volumes);
+
+    leftover.run_each(&in_order(&failure));
+    let volume = leftover
+        .volumes
+        .join(format!("phase-{}.data", volume_hash(&id)));
+    assert!(volume.exists());
+    let message = failure["message"].as_str().unwrap();
+    let repair = "mxv repair --orphans --delete-volumes";
+    assert!(
+        message.contains(&format!(
+            ". If the archive was made before any container ran, (2) keeps the docker volumes, and `{repair}` then deletes them. That repair lists everything that no record names, "
+        )),
+        "{message}"
+    );
+    leftover.run_each(&[repair.to_owned()]);
+    leftover.assert_gone(&id, "retired, no container ran");
+    leftover.assert_no_orphans("retired, no container ran");
+}
+
+#[test]
 fn an_unfinished_removal_without_an_archive_names_only_the_repair_that_deletes_everything() {
-    for (blocked, remain, them, command, covers) in [
+    for (blocked, remain, them, command, lists) in [
         (
             Blocked::RunFiles,
             "Its run files, its docker volumes and its service data",
             "remain until a repair deletes them",
             "mxv repair --orphans --delete-volumes",
-            "covers everything",
+            "lists everything",
         ),
         (
             Blocked::Volumes,
             "Its docker volumes and its service data",
             "remain until a repair deletes them",
             "mxv repair --orphans --delete-volumes",
-            "covers everything",
+            "lists everything",
         ),
         (
             Blocked::ServiceData,
             "Its service data",
             "remains until a repair deletes it",
             "mxv repair --orphans",
-            "keeps docker data volumes and covers everything else",
+            "keeps docker data volumes, lists everything else",
         ),
     ] {
         let case = format!("{blocked:?}");
@@ -775,7 +888,7 @@ fn an_unfinished_removal_without_an_archive_names_only_the_repair_that_deletes_e
         let services = failure["fields"]["services"].as_str().unwrap();
         assert!(
             message.ends_with(&format!(
-                ". {remain} at {services}, which holds the PostgreSQL cluster and its secret, {them}. That repair {covers} that no record names, including what other removed workspaces left, and asks before it deletes; with `--dry-run --json` it lists all of that and deletes nothing"
+                ". {remain} at {services}, which holds the PostgreSQL cluster and its secret, {them}. That repair {lists} that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
             )),
             "{case}: {message}"
         );
@@ -884,6 +997,7 @@ fn an_unfinished_removal_whose_run_files_an_older_stopped_archive_holds_names_th
 
         let failure = leftover.unfinished(Blocked::RunFiles);
 
+        leftover.assert_names_directory(&failure, state);
         let commands = in_order(&failure);
         assert_eq!(
             commands,
@@ -892,6 +1006,20 @@ fn an_unfinished_removal_whose_run_files_an_older_stopped_archive_holds_names_th
         );
         leftover.run_each(&commands);
         leftover.assert_gone(&newer, state);
+        let message = failure["message"].as_str().unwrap();
+        assert!(
+            message.contains(
+                "it keeps each archive that a repair moved aside and what that archive holds"
+            ),
+            "{state}: {message}"
+        );
+        // The first command moved a `retiring` archive aside.
+        let kept = leftover.text(&["repair", "--orphans", "--dry-run"]);
+        assert_eq!(
+            kept.contains("an archive that mxv repair moved aside"),
+            state == "retiring",
+            "{state}: {kept}"
+        );
     }
 }
 
@@ -920,7 +1048,7 @@ fn an_unfinished_removal_that_no_stopped_archive_holds_back_runs_repair_orphans(
             "{failure}"
         );
         let message = failure["message"].as_str().unwrap();
-        assert!(!message.contains("archive"), "{message}");
+        assert!(!message.contains("archive of triage"), "{message}");
         leftover.run_each(&[command.to_owned()]);
         leftover.assert_gone(&id, &format!("{older:?}, {blocked:?}"));
     }
@@ -930,7 +1058,7 @@ fn an_unfinished_removal_that_no_stopped_archive_holds_back_runs_repair_orphans(
 fn the_dry_run_that_an_unfinished_removal_names_lists_what_other_removed_workspaces_left() {
     let leftover = Leftover::new();
     let id = leftover.id();
-    // The other id has logs, so only the JSON document names its volumes.
+    // The other id has logs, so its volumes are part of the item of the logs.
     let other = "0123456789abcdef0123456789abcdef";
     let volumes = [
         leftover.volume(other, "books"),
@@ -951,23 +1079,24 @@ fn the_dry_run_that_an_unfinished_removal_names_lists_what_other_removed_workspa
         message.contains("including what other removed workspaces left"),
         "{message}"
     );
-    assert!(message.contains("`--dry-run --json`"), "{message}");
+    assert!(
+        message.ends_with("; with `--dry-run` it only lists"),
+        "{message}"
+    );
     let call = failure["recovery"]["call"].as_str().unwrap();
     let args: Vec<&str> = call.split(' ').skip(1).chain(["--dry-run"]).collect();
-    let (exit, document) = leftover.json(&args);
-    assert_eq!(exit, 0, "{document}");
-    let listed = document.to_string();
+    let listed = leftover.text(&args);
     for name in volumes
         .iter()
         .chain([&format!("phase-{}.data", volume_hash(&id))])
     {
-        assert!(listed.contains(name.as_str()), "{name}: {document}");
-        assert!(leftover.volumes.join(name).exists(), "{name}: {document}");
+        assert!(listed.contains(name.as_str()), "{name}: {listed}");
+        assert!(leftover.volumes.join(name).exists(), "{name}: {listed}");
     }
     for id in [id.as_str(), other] {
         let dir = leftover.services(id);
-        assert!(listed.contains(&dir.display().to_string()), "{document}");
-        assert!(dir.exists(), "{document}");
+        assert!(listed.contains(&dir.display().to_string()), "{listed}");
+        assert!(dir.exists(), "{listed}");
     }
 }
 
@@ -982,7 +1111,7 @@ fn the_repair_without_delete_volumes_that_an_unfinished_removal_names_keeps_dock
 
     let message = failure["message"].as_str().unwrap();
     assert!(
-        message.contains("That repair keeps docker data volumes and covers everything else that no record names, including what other removed workspaces left"),
+        message.contains("That repair keeps docker data volumes, lists everything else that no record names, including what other removed workspaces left"),
         "{message}"
     );
     let call = failure["recovery"]["call"].as_str().unwrap();
