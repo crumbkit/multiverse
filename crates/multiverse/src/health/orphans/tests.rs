@@ -44,6 +44,20 @@ impl Setup {
             serde_json::to_vec_pretty(archive).unwrap(),
         );
     }
+
+    /// Writes an archive that a repair moved aside, and returns its
+    /// directory and the path that its ignored files have when it has any.
+    fn move_aside(&self) -> (std::path::PathBuf, std::path::PathBuf) {
+        let record = archive("docs", 'a', ArchiveState::Retired);
+        let id = record.id.as_str();
+        let aside = self.path("state/archives").join(format!(".docs.{id}"));
+        fs::create_dir_all(&aside).unwrap();
+        write(
+            aside.join("archive.json"),
+            serde_json::to_vec_pretty(&record).unwrap(),
+        );
+        (aside, self.path("data").join(id))
+    }
 }
 
 /// Makes the directory `path` with one file in it.
@@ -69,7 +83,7 @@ fn a_data_directory_that_the_fresh_listing_no_longer_holds_is_kept() {
 
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, &found[0], false)
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
     assert!(
         matches!(&swept, Swept::Kept(reasons) if reasons == &[CHANGED]),
@@ -94,7 +108,7 @@ fn a_data_directory_that_a_record_names_again_is_kept() {
 
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, &found[0], false)
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
     assert!(
         matches!(&swept, Swept::Kept(reasons) if reasons == &[CHANGED]),
@@ -131,7 +145,7 @@ fn a_directory_of_the_archives_without_its_own_record_is_listed_and_never_delete
         assert!(orphan.bytes > 0);
         let swept = setup
             .workspaces
-            .sweep_orphan(&setup.archives, &setup.runs, orphan, true)
+            .sweep_orphan(&setup.archives, &setup.runs, orphan)
             .unwrap();
         assert!(
             matches!(&swept, Swept::Kept(reasons) if reasons == &[UNRECORDED]),
@@ -175,7 +189,7 @@ fn run_files_of_a_name_without_a_record_are_listed_and_deleted() {
     assert_eq!(found[0].path, gone);
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, &found[0], false)
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
     assert!(
         matches!(&swept, Swept::Deleted { volumes } if volumes.is_empty()),
@@ -209,10 +223,10 @@ fn logs_of_an_id_that_no_record_holds_are_listed_and_deleted() {
     };
     assert_eq!(id.as_str(), orphaned);
     assert_eq!(paths, std::slice::from_ref(&logs));
-    assert!(volumes.is_empty());
+    assert_eq!(*volumes, None);
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, &found[0], false)
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
     assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
     assert!(!logs.exists());
@@ -270,7 +284,7 @@ fn a_service_directory_without_a_workspace_is_listed_as_an_orphan_and_deleted() 
     assert!(found[0].bytes > 0);
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, &found[0], false)
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
         .unwrap();
     assert!(
         matches!(&swept, Swept::Deleted { volumes } if volumes.is_empty()),
@@ -305,7 +319,7 @@ fn a_service_directory_whose_id_phase_still_records_is_kept_until_the_run_record
         .unwrap_or_else(|| panic!("{found:?}"));
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, service, false)
+        .sweep_orphan(&setup.archives, &setup.runs, service)
         .unwrap();
     assert!(
         matches!(&swept, Swept::Kept(reasons) if reasons == &[super::RUN_RECORD_REMAINS]),
@@ -316,8 +330,103 @@ fn a_service_directory_whose_id_phase_still_records_is_kept_until_the_run_record
     fs::remove_file(&record).unwrap();
     let swept = setup
         .workspaces
-        .sweep_orphan(&setup.archives, &setup.runs, service, false)
+        .sweep_orphan(&setup.archives, &setup.runs, service)
         .unwrap();
     assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
     assert!(!gone.exists());
+}
+
+#[test]
+fn a_run_record_that_appears_after_the_listing_is_kept() {
+    let setup = Setup::new();
+    let id = "e".repeat(32);
+    let logs = setup.path("state/phase/logs").join(&id);
+    plant(&logs);
+    let found = setup
+        .workspaces
+        .orphans(&setup.archives, &setup.runs, false)
+        .unwrap();
+    assert_eq!(found[0].paths(), std::slice::from_ref(&logs));
+    // Something starts under the id between the listing and the sweep.
+    let record = setup.path("state/phase/runs").join(format!("{id}.json"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    write(&record, b"{}");
+
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
+        .unwrap();
+    assert!(
+        matches!(&swept, Swept::Kept(reasons) if reasons == &[CHANGED]),
+        "{swept:?}"
+    );
+    assert!(record.exists() && logs.join("file").exists());
+}
+
+#[test]
+fn an_id_that_lost_a_path_is_still_deleted() {
+    let setup = Setup::new();
+    let id = "e".repeat(32);
+    let logs = setup.path("state/phase/logs").join(&id);
+    plant(&logs);
+    let record = setup.path("state/phase/runs").join(format!("{id}.json"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    write(&record, b"{}");
+    let found = setup
+        .workspaces
+        .orphans(&setup.archives, &setup.runs, false)
+        .unwrap();
+    assert_eq!(found[0].paths(), [record.clone(), logs.clone()]);
+    // Another sweep deletes the run record between the listing and this
+    // one, so the first of the item's paths is gone.
+    fs::remove_file(&record).unwrap();
+
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
+        .unwrap();
+    assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
+    assert!(!logs.exists());
+}
+
+#[test]
+fn ignored_files_that_a_moved_aside_archive_gains_after_the_listing_keep_both() {
+    let setup = Setup::new();
+    let (aside, data) = setup.move_aside();
+    let found = setup
+        .workspaces
+        .orphans(&setup.archives, &setup.runs, false)
+        .unwrap();
+    assert_eq!(found[0].paths(), std::slice::from_ref(&aside));
+    plant(&data);
+
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
+        .unwrap();
+    assert!(
+        matches!(&swept, Swept::Kept(reasons) if reasons == &[CHANGED]),
+        "{swept:?}"
+    );
+    assert!(aside.exists() && data.join("file").exists());
+}
+
+#[test]
+fn a_moved_aside_archive_whose_ignored_files_are_gone_is_still_deleted() {
+    let setup = Setup::new();
+    let (aside, data) = setup.move_aside();
+    plant(&data);
+    let found = setup
+        .workspaces
+        .orphans(&setup.archives, &setup.runs, false)
+        .unwrap();
+    assert_eq!(found[0].paths(), [aside.clone(), data.clone()]);
+    fs::remove_dir_all(&data).unwrap();
+
+    let swept = setup
+        .workspaces
+        .sweep_orphan(&setup.archives, &setup.runs, &found[0])
+        .unwrap();
+    assert!(matches!(swept, Swept::Deleted { .. }), "{swept:?}");
+    assert!(!aside.exists());
 }

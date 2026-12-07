@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 
 use phase::WorkspaceId;
@@ -24,6 +25,11 @@ use crate::workspaces::{Workspaces, delete_directory};
 /// fresh listing no longer holds as it was.
 const CHANGED: &str = "another command changed it after mxv listed it";
 
+/// Why [`Workspaces::sweep_orphan`] keeps an item that is only docker
+/// volumes, when docker labels them with the id and none has a name that
+/// phase gives a volume of the id.
+const NOT_MXVS: &str = "docker holds no volume of it that mxv made";
+
 /// Why [`Workspaces::sweep_orphan`] keeps service data of a recorded id.
 pub const RUN_RECORD_REMAINS: &str = "phase still keeps a run record of its workspace id, which may name a server that has the data open, so `mxv repair --orphans` deletes it after it sweeps that run record";
 
@@ -31,7 +37,8 @@ pub const RUN_RECORD_REMAINS: &str = "phase still keeps a run record of its work
 /// the archives without its own record, which it never deletes.
 pub const UNRECORDED: &str = "mxv did not move it aside, or an archive that is running has not written its record yet, so mxv never deletes it";
 
-/// One item that no record names.
+/// One item that no record names. A sweep of it deletes only the paths and
+/// the docker volumes that it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Orphan {
@@ -66,9 +73,9 @@ pub enum OrphanKind {
         id: WorkspaceId,
         /// The run record and the directory of logs, those that exist.
         paths: Vec<PathBuf>,
-        /// The names of the data volumes, in name order, which only a
-        /// listing for `--delete-volumes` asks docker for.
-        volumes: Vec<String>,
+        /// The names of the data volumes, in name order, or `None` for a
+        /// listing without `--delete-volumes`, which asks docker nothing.
+        volumes: Option<Vec<String>>,
     },
     /// The service data, such as a PostgreSQL cluster, of a workspace id
     /// that no workspace or archive record holds, which a removal that
@@ -98,15 +105,56 @@ pub enum OrphanKind {
     Unrecorded,
 }
 
-impl OrphanKind {
-    /// Reports whether `self` at `path` and `other` at `other_path` are the
-    /// same item. Two run records are the same while they have the same
-    /// id, whichever of their paths or volumes remain.
-    fn same(&self, path: &Path, other: &Self, other_path: &Path) -> bool {
-        match (self, other) {
-            (Self::RunRecord { id, .. }, Self::RunRecord { id: other, .. }) => id == other,
-            _ => self == other && path == other_path,
+impl Orphan {
+    /// Returns every path that a sweep of the item deletes, in the order
+    /// that it deletes them. It is empty for an item that is only docker
+    /// volumes.
+    #[must_use]
+    pub fn paths(&self) -> Vec<PathBuf> {
+        match &self.kind {
+            OrphanKind::RunRecord { paths, .. } => paths.clone(),
+            OrphanKind::MovedAside { data } => std::iter::once(self.path.clone())
+                .chain(data.clone())
+                .collect(),
+            OrphanKind::RunFiles { .. }
+            | OrphanKind::ServiceData { .. }
+            | OrphanKind::IgnoredFiles
+            | OrphanKind::Unrecorded => vec![self.path.clone()],
         }
+    }
+
+    /// Returns the docker volumes that a sweep of the item deletes, in name
+    /// order.
+    #[must_use]
+    pub fn volumes(&self) -> &[String] {
+        match &self.kind {
+            OrphanKind::RunRecord { volumes, .. } => volumes.as_deref().unwrap_or_default(),
+            OrphanKind::RunFiles { .. }
+            | OrphanKind::ServiceData { .. }
+            | OrphanKind::MovedAside { .. }
+            | OrphanKind::IgnoredFiles
+            | OrphanKind::Unrecorded => &[],
+        }
+    }
+
+    /// Reports whether `fresh`, from a later listing, is this item and
+    /// holds no path and no docker volume that this item does not name. A
+    /// path or a volume that is gone since does not matter.
+    fn covers(&self, fresh: &Self) -> bool {
+        let same = match (&self.kind, &fresh.kind) {
+            (OrphanKind::RunRecord { id, .. }, OrphanKind::RunRecord { id: other, .. }) => {
+                id == other
+            }
+            (kind, other) => discriminant(kind) == discriminant(other) && self.path == fresh.path,
+        };
+        let paths = self.paths();
+        same && fresh.paths().iter().all(|path| paths.contains(path))
+            && self.names_all(fresh.volumes())
+    }
+
+    /// Reports whether this item names each docker volume of `volumes`.
+    fn names_all(&self, volumes: &[String]) -> bool {
+        volumes.iter().all(|name| self.volumes().contains(name))
     }
 }
 
@@ -180,9 +228,9 @@ impl<B: Backend> Workspaces<B> {
         let ids = runs.phase_ids()?;
         let service_ids = runs.service_ids()?;
         let labelled = if volumes {
-            runs.volume_ids()?
+            Some(runs.volume_ids()?)
         } else {
-            Vec::new()
+            None
         };
         let run_dirs = runs.run_dirs()?;
         let workspaces = self.store.list()?;
@@ -222,7 +270,8 @@ impl<B: Backend> Workspaces<B> {
                     .filter_map(|archive| archive.workspace_id.as_ref()),
             )
             .collect();
-        let mut labelled: BTreeMap<WorkspaceId, Vec<String>> = labelled.into_iter().collect();
+        let mut labelled: BTreeMap<WorkspaceId, Vec<String>> =
+            labelled.into_iter().flatten().collect();
         let unknown: BTreeSet<WorkspaceId> = ids
             .into_iter()
             .chain(labelled.keys().cloned())
@@ -238,15 +287,16 @@ impl<B: Backend> Workspaces<B> {
             .collect();
         for id in unknown {
             let paths = runs.phase_paths(&id);
-            let volumes = labelled.remove(&id).unwrap_or_default();
+            let named = labelled.remove(&id).unwrap_or_default();
             let Some(path) = paths
                 .first()
                 .cloned()
-                .or_else(|| volumes.first().map(PathBuf::from))
+                .or_else(|| named.first().map(PathBuf::from))
             else {
                 continue;
             };
             let bytes = paths.iter().map(|path| size(path)).sum();
+            let volumes = volumes.then_some(named);
             items.push(Orphan {
                 kind: OrphanKind::RunRecord { id, paths, volumes },
                 path,
@@ -286,30 +336,34 @@ impl<B: Backend> Workspaces<B> {
         Ok(items)
     }
 
-    /// Deletes `orphan`, which [`Workspaces::orphans`] returned, when a
-    /// fresh listing still holds it, and takes the lock of the name of run
-    /// files first. Run files are deleted. phase's sweep stops what a run
-    /// record names, and once phase removed the record, `delete_volumes`
-    /// deletes the docker volumes that docker labels with its id, and then
-    /// the logs are deleted. The volumes of an id are deleted only with
-    /// `delete_volumes`. Service data is deleted once phase keeps no run
-    /// record of its id. A moved-aside archive is deleted and then its data
-    /// directory, and a data directory is deleted. A directory of the
-    /// archives without its own record is never deleted.
+    /// Deletes `orphan`, which [`Workspaces::orphans`] returned, and takes
+    /// the lock of the name of run files first. It deletes only the paths
+    /// and the docker volumes that `orphan` names, and keeps the whole item
+    /// when a fresh listing no longer holds it, or holds a path or a volume
+    /// of it that `orphan` does not name.
+    ///
+    /// Run files are deleted. phase's sweep stops what a run record names,
+    /// and once phase removed the record, the named docker volumes that
+    /// remain are deleted, and then the logs. Docker is asked only for an
+    /// item of a listing that asked for volumes. Service data is deleted
+    /// once phase keeps no run record of its id. A moved-aside archive is
+    /// deleted and then its data directory, and a data directory is
+    /// deleted. A directory of the archives without its own record is never
+    /// deleted.
     ///
     /// # Errors
     ///
     /// Returns [`Error::HostMismatch`] when `archives` belongs to another
     /// host than the workspaces, before it reads or writes anything.
-    /// Returns the errors of the lock and of the fresh listing, which come
-    /// before anything of the item changes. A failure after that returns
+    /// Returns the errors of the lock, of the fresh listing and of reading
+    /// the volumes of the id, which come before anything of the item
+    /// changes. A failure after that returns
     /// [`Swept::PartlyDeleted`].
     pub fn sweep_orphan(
         &self,
         archives: &Archives,
         runs: &Runs,
         orphan: &Orphan,
-        delete_volumes: bool,
     ) -> Result<Swept, Error> {
         self.same_host(archives)?;
         let _lock = match &orphan.kind {
@@ -320,24 +374,40 @@ impl<B: Backend> Workspaces<B> {
             | OrphanKind::MovedAside { .. }
             | OrphanKind::IgnoredFiles => None,
         };
-        // Only a run record may be one that docker's labels alone name.
-        let ask_docker = delete_volumes && matches!(orphan.kind, OrphanKind::RunRecord { .. });
+        // The id whose volumes the listing asked docker for.
+        let asked = if let OrphanKind::RunRecord { id, volumes, .. } = &orphan.kind {
+            volumes.as_ref().map(|_| id)
+        } else {
+            None
+        };
         let current = self
-            .scan(archives, runs, ask_docker, false)?
-            .into_iter()
-            .any(|item| orphan.kind.same(&orphan.path, &item.kind, &item.path));
+            .scan(archives, runs, asked.is_some(), false)?
+            .iter()
+            .any(|fresh| orphan.covers(fresh));
         if !current {
             return Ok(Swept::Kept(vec![CHANGED.to_owned()]));
+        }
+        // The volumes are read and compared before phase's sweep, so a
+        // volume that nobody confirmed, or a docker that fails, leaves the
+        // run record and what it names as they are.
+        let volumes = asked.map(|id| runs.archived_volumes(id)).transpose()?;
+        if let Some(volumes) = &volumes {
+            if !orphan.names_all(&volumes.names()) {
+                return Ok(Swept::Kept(vec![CHANGED.to_owned()]));
+            }
+            if volumes.is_empty() && orphan.paths().is_empty() {
+                return Ok(Swept::Kept(vec![NOT_MXVS.to_owned()]));
+            }
         }
         if let OrphanKind::ServiceData { id } = &orphan.kind
             && runs.has_run_record(id)
         {
             return Ok(Swept::Kept(vec![RUN_RECORD_REMAINS.to_owned()]));
         }
-        let paths = paths_of(orphan);
+        let paths = orphan.paths();
         let swept = match &orphan.kind {
             OrphanKind::RunFiles { name } => runs.forget(name, None).map(|_| Vec::new()),
-            OrphanKind::RunRecord { id, .. } => match runs.forget_id(id, delete_volumes) {
+            OrphanKind::RunRecord { id, .. } => match runs.forget_id(id, volumes) {
                 Ok(Forgotten::Held(held)) => return Ok(Swept::Kept(held)),
                 Ok(Forgotten::Done { volumes }) => Ok(volumes),
                 Err(error) => Err(error),
@@ -360,21 +430,6 @@ impl<B: Backend> Workspaces<B> {
                 error,
             },
         })
-    }
-}
-
-/// Returns the paths that a sweep of `orphan` deletes, in the order that
-/// it deletes them.
-fn paths_of(orphan: &Orphan) -> Vec<PathBuf> {
-    match &orphan.kind {
-        OrphanKind::RunRecord { paths, .. } => paths.clone(),
-        OrphanKind::MovedAside { data } => std::iter::once(orphan.path.clone())
-            .chain(data.clone())
-            .collect(),
-        OrphanKind::RunFiles { .. }
-        | OrphanKind::ServiceData { .. }
-        | OrphanKind::IgnoredFiles
-        | OrphanKind::Unrecorded => vec![orphan.path.clone()],
     }
 }
 

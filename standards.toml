@@ -1,8 +1,8 @@
 # multiverse's standards, which trew reads to write the report that the
 # `compliance` job in .github/workflows/ci.yml uploads from every run of
 # ci.yml on main that is not a pull request.
-# https://github.com/crumbkit/trew/blob/v0.2.0/docs/standards-toml.md
-# describes this file and the index.
+# https://github.com/crumbkit/trew/blob/v0.3.0/docs/standards-toml.md
+# describes this file, the index and the suite.
 #
 # The rust-standards `index` is written by trew's scripts/write-index at a
 # later commit of rust-standards than the map's `standards.commit`, because
@@ -27,6 +27,18 @@ index = "standards/rust-standards.toml"
 [[adopt]]
 file = "crumbkit-standards.toml"
 index = "standards/crumbkit.toml"
+
+# The jobs that the ruleset of main requires and that run on main, as one
+# result, which the report counts in the concern group Tests. CI's `results`
+# job gives each case its job's result through scripts/compliance-results.sh.
+# Each job runs on every run of ci.yml on main, the daily schedule included,
+# because a skipped job would leave the suite with no run. The ruleset also
+# requires `sandbox-changes` and `file-size`, which read a pull request's
+# changes and run on no other event, so neither is a case.
+[[suite]]
+name = "gates"
+groups = ["testing"]
+cases = ["lane", "multiverse", "postgres-18"]
 
 # The `lane` job's clippy and tests judge KIT-2, KIT-4, KIT-5, KIT-6,
 # KIT-7, KIT-DUR-1, KIT-DUR-2 and KIT-PROC-1, and the `multiverse` job's
