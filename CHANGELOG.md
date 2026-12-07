@@ -389,6 +389,23 @@ workspace may need to act on.
   missing or empty `postgres/` now counts as no cluster.
   `multiverse::UnrunnableKind` and `multiverse::PostgresClusterError`
   gain the variants `ClusterUnreadable` and `Unreadable`.
+- `mxv repair --orphans` names every path and every docker data volume that
+  a yes deletes, each on its own line, and ends its question with the
+  counts, such as `Delete 1 path and 4 docker volumes?`. Before, the question
+  named only the first path or volume of each item, and a yes also deleted
+  the other volumes, the logs beside a run record and, with
+  `--delete-aside`, the ignored files of a moved-aside archive. `--dry-run`
+  and the report print the same lines, and each row of `mxv/repair/v1` gains
+  `paths`.
+- A yes to `mxv repair --orphans` deletes only what the question named. When
+  a docker volume or a path of a removed workspace appears while the
+  question waits, mxv keeps that whole item, says that another command
+  changed it, and lists it on the next run. Before, it deleted the new volume
+  too. A docker that fails after the yes now leaves the run record in place.
+  In the library, `Workspaces::sweep_orphan` has no `delete_volumes` argument
+  and deletes the volumes that the `Orphan` names, `volumes` of
+  `OrphanKind::RunRecord` is `None` when the listing did not ask docker, and
+  `Orphan::paths` and `Orphan::volumes` are new.
 
 ## [0.11.0] - 2026-11-30
 

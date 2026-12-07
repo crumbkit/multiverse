@@ -798,6 +798,13 @@
           "description": "The directory, the first of a run record's paths, or the first\nvolume's name.",
           "type": "string"
         },
+        "paths": {
+          "description": "Every path that the sweep deletes for the item, such as a run record\nand its logs, or a moved-aside archive and its ignored files. Empty\nfor an item that is only docker volumes.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "name": {
           "description": "The workspace name of run files, or null.",
           "type": [
@@ -847,6 +854,7 @@
       "required": [
         "kind",
         "path",
+        "paths",
         "name",
         "id",
         "state",
