@@ -2696,8 +2696,9 @@ keep their deadlines, so `git worktree remove` has 30 seconds for the
 checkout's other files, and a checkout whose other files take longer fails
 with `mxv::git::timed_out`.
 
-A removal that fails or stops partway keeps the record, and keeps each
-branch that it had not deleted yet, so `mxv remove` can run again:
+A removal that fails or stops before it deletes the record keeps the
+record, and keeps each branch that it had not deleted yet, so `mxv remove`
+can run again:
 
 - A clone is moved aside to `.<name>.mxv-removing` in the workspace
   directory in one rename before mxv deletes it. A deletion that stops
@@ -2711,6 +2712,54 @@ branch that it had not deleted yet, so `mxv remove` can run again:
   removal refuses with `mxv::workspace::dirty`, which says so. With
   `--force`, mxv deletes what is left by file descriptor and runs
   `git worktree prune`, which drops the repository's entry for it.
+
+mxv deletes the run files, the docker volumes and the service data after
+the record. A removal that fails at one of them fails with
+`mxv::remove::unfinished`, which names what remains, and a second
+`mxv remove` has nothing to do. Its recovery runs `mxv repair --orphans`,
+with `--delete-volumes` when docker volumes remain. That repair lists
+everything that no record names, including what other removed workspaces
+left, and deletes it after you confirm. Its question names every path and
+every docker volume that it deletes, and with `--dry-run` it only lists them.
+It keeps docker data volumes without `--delete-volumes`, and without
+`--delete-aside` it keeps each archive that a repair moved aside and what
+that archive holds.
+
+`mxv repair --orphans` skips what an archive that stopped partway holds: the
+run files of its name, and the docker volumes and service data of its
+workspace. When such an archive has the removed workspace's name, the
+failure names the commands that delete what remains, in order, and its
+recovery runs the first:
+
+- For an archive that stopped while `retiring`: `mxv repair NAME` moves it
+  aside, `mxv repair --orphans --delete-aside` deletes every archive that a
+  repair moved aside, and `mxv repair --orphans` deletes the rest, with
+  `--delete-volumes` when docker volumes remain.
+- For a `retired` archive: `mxv archive -w NAME` finishes it, and
+  `mxv remove --archived NAME` deletes it and the rest, with
+  `--delete-volumes` when docker volumes remain. When the archive was made
+  before any container of the workspace ran, that command keeps the docker
+  volumes, and `mxv repair --orphans --delete-volumes` then deletes them.
+- For either, when it is the archive of an older workspace of the name: the
+  first command above, and then `mxv repair --orphans`.
+
+A restore that stopped before it deleted its archive leaves a finished
+archive, and `mxv repair --orphans` skips the docker volumes and service data
+of its workspace too. The failure then names `mxv remove --archived NAME`,
+which deletes the archive and the service data, and with `--delete-volumes`
+the docker volumes, so `mxv restore` cannot bring the workspace back.
+`mxv repair --orphans` follows it when run files remain, and with
+`--delete-volumes` when the archive was made before any container of the
+workspace ran, because `mxv remove --archived` then keeps the docker volumes.
+If you keep the archive, the docker volumes and the service data stay, and
+`mxv restore NAME --dry-run` checks whether the commits that a restore needs
+are still there.
+
+Beside any of these archives, the failure also gives the path of the
+workspace's directory and says to move the files that you want to keep out of
+it first. A restore that was killed can leave its `restoring` mark in the
+archive, and `mxv remove --archived NAME` and `mxv restore NAME` then delete
+that directory, with the root files that you edited since.
 
 ## Archiving a workspace
 

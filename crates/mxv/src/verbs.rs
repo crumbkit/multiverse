@@ -17,6 +17,7 @@ use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::failures::unfinished::RemoveUnfinished;
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 use crate::run_failures::RunFailure;
@@ -881,7 +882,7 @@ pub(crate) fn remove(
         discard_changes: args.force,
         delete_unmerged: args.delete_unmerged,
     };
-    let mut volumes = None;
+    let mut names = Vec::new();
     let mut containers = Vec::new();
     let mut outside = None;
     let mut services = None;
@@ -911,13 +912,9 @@ pub(crate) fn remove(
             }
             .into());
         }
-        volumes = Some(found);
+        names = found.names();
         containers = processes::containers(environment, &workspace)?;
     }
-    let names: Vec<String> = volumes
-        .as_ref()
-        .map(|volumes| volumes.names())
-        .unwrap_or_default();
     let plan = workspaces
         .plan_removal(&name, allow)
         .map_err(MxvFailure::from)?;
@@ -994,6 +991,7 @@ pub(crate) fn remove(
                     .with_warnings(held),
             ))
         }
+        Removed::Unfinished(left) => Err(RemoveUnfinished::new(*left, &archives).into()),
         // Another removal finished after the question.
         Removed::Unchanged | Removed::Refused(RemovalPlan::NotFound) => gone(),
         Removed::Changed | Removed::Refused(RemovalPlan::Ready(_)) => Err(MxvFailure::Changed {

@@ -11,9 +11,10 @@ pub(crate) mod origin;
 mod recovery;
 #[cfg(test)]
 mod tests;
+pub(crate) mod unfinished;
 
 use origin::origin_recovery;
-use recovery::library_recovery;
+use recovery::{library_recovery, remove_in_use_recovery};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line
@@ -627,7 +628,8 @@ impl From<Error> for MxvFailure {
     }
 }
 
-/// Every code that an [`MxvFailure`] returns.
+/// Every code that an [`MxvFailure`] or an
+/// [`unfinished::RemoveUnfinished`] returns.
 pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_NOT_FOUND,
     WORKSPACE_EXISTS,
@@ -636,6 +638,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_IGNORED_FILES,
     WORKSPACE_CHANGED,
     REMOVE_IN_USE,
+    unfinished::REMOVE_UNFINISHED,
     CHECKOUT_UNREACHABLE_COMMITS,
     CHECKOUT_UNPUSHED_COMMITS,
     CHECKOUT_STASHES,
@@ -751,19 +754,6 @@ pub(crate) fn remove_volumes_line(name: &str, allow: Allow) -> String {
     let mut words = remove_words(name, allow, "--delete-volumes");
     words.push("--yes".to_owned());
     format!("mxv {}", words.join(" "))
-}
-
-/// Returns the recovery of a removal that a process outside phase stops.
-fn remove_in_use_recovery(name: &str, allow: Allow) -> Recovery {
-    let forced = Allow {
-        discard_changes: true,
-        ..allow
-    };
-    Recovery::hint(format!(
-        "stop that process or move it out of the workspace and run `{}` again, or run `{}`, which removes the workspace under it",
-        remove_line(name, allow),
-        remove_line(name, forced)
-    ))
 }
 
 /// Returns the recovery that runs the removal of the workspace `name` with

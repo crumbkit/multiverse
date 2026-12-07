@@ -20,6 +20,9 @@ use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 
 #[cfg(test)]
 mod tests;
+mod unfinished;
+
+pub use unfinished::{Leftovers, RemovalStep, UnfinishedRemoval};
 
 /// The destructive commands of one workspace store, each of which holds the
 /// workspace's lock from its last check to its last write.
@@ -99,6 +102,9 @@ pub enum Removed {
     /// The workspace, its record, its run files, its volumes and its
     /// service data are gone.
     Done(RemovalDone),
+    /// The checkouts and the record are gone, and a later step failed, so
+    /// what it names remains for `mxv repair --orphans`.
+    Unfinished(Box<UnfinishedRemoval>),
     /// No record has the name, so nothing was stopped or deleted.
     Unchanged,
     /// A new plan refuses the removal, or would lose more than the
@@ -331,9 +337,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// units, deletes the workspace's generated and saved secrets, deletes
     /// the checkouts and the record, deletes the run files, deletes the
     /// docker volumes, and deletes the directory of its service data, and
-    /// it holds the lock through the last deletion. A removal that stops
-    /// after the record is gone leaves the rest for `mxv repair --orphans`,
-    /// which finds each by the workspace's name or stable id.
+    /// it holds the lock through the last deletion. A step that fails after
+    /// the record is gone ends the removal with [`Removed::Unfinished`],
+    /// which names what remains for `mxv repair --orphans`.
     ///
     /// The record that differs from the confirmed one, running units that
     /// `asked` did not allow, a process outside phase that works in the
@@ -344,10 +350,10 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     ///
     /// Returns [`Error::Busy`] when another command holds the lock for the
     /// whole lock wait, the error of the deletion of the secrets, such as
-    /// [`Error::KeychainRefused`], which keeps the record, and the errors of
-    /// [`Workspaces::remove`] and of the run files and docker. The steps
-    /// before a failure stay done, and the lock is released, so the command
-    /// can run again.
+    /// [`Error::KeychainRefused`], and the errors of [`Workspaces::remove`],
+    /// of the listing of the docker volumes and of the stop. The steps
+    /// before a failure stay done, the record stays, and the lock is
+    /// released, so the command can run again.
     pub fn remove(&self, confirmed: Removal, asked: &RemoveAsked) -> Result<Removed, Error> {
         let name = &confirmed.workspace.name;
         let lock = self.runs.lock(name)?;
@@ -395,26 +401,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             RemovalOutcome::Changed(RemovalPlan::NotFound) => return Ok(Removed::Unchanged),
             RemovalOutcome::Changed(plan) => return Ok(Removed::Refused(plan)),
         };
-        (self.workspaces.checkpoint)("removed")?;
-        let held = self
-            .runs
-            .forget(&removal.workspace.name, record.id.as_ref())?;
-        (self.workspaces.checkpoint)("forgotten")?;
-        if !volumes.is_empty() {
-            self.runs.delete_volumes(volumes)?;
-        }
-        (self.workspaces.checkpoint)("volumes")?;
-        // Every unit has stopped, so nothing has the cluster open.
-        let services = match &record.id {
-            Some(id) => self.runs.delete_service_data(id)?,
-            None => None,
-        };
-        (self.workspaces.checkpoint)("services")?;
-        Ok(Removed::Done(RemovalDone {
-            removal,
-            held,
-            services,
-        }))
+        Ok(self.delete_rest(removal, volumes))
     }
 
     /// Deletes the archive that `confirmed` is. It takes the lock of the

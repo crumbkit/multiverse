@@ -78,8 +78,9 @@ pub use crate::error::{Error, SshRefusal};
 pub use crate::git::{CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES};
 pub use crate::host::{BadHost, Host, HostName, MOST_HOST_NAME_BYTES, MOST_MANIFEST_FILE_BYTES};
 pub use crate::lifecycle::{
-    ArchiveDeleted, Archived, Finish, FinishDone, Finished, Forget, InUse, Lifecycle, RemovalDone,
-    RemoveAsked, Removed, RepairDone, Repairing, Restoration, RetireDone, VolumesAsked,
+    ArchiveDeleted, Archived, Finish, FinishDone, Finished, Forget, InUse, Leftovers, Lifecycle,
+    RemovalDone, RemovalStep, RemoveAsked, Removed, RepairDone, Repairing, Restoration, RetireDone,
+    UnfinishedRemoval, VolumesAsked,
 };
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};
