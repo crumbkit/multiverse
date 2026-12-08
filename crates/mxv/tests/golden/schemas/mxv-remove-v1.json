@@ -651,6 +651,13 @@
           "description": "What happens to the workspace's directory: `removed`, `missing` when\nit was already gone, or `kept` when it still holds other files.",
           "$ref": "#/$defs/DirectoryFate"
         },
+        "branches_deleted": {
+          "description": "The branches that `mxv remove --archived` deletes because a restore\nthat stopped created them, or empty for every other removal.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeletedBranchRow"
+          }
+        },
         "checkouts": {
           "description": "What happens to each checkout and its branch.",
           "type": "array",
@@ -735,6 +742,7 @@
         "name",
         "path",
         "directory",
+        "branches_deleted",
         "checkouts",
         "force",
         "delete_unmerged",
@@ -787,6 +795,34 @@
           "type": "string",
           "const": "kept"
         }
+      ]
+    },
+    "DeletedBranchRow": {
+      "description": "A branch that a stopped restore created for a worktree, and that the\ndeletion of its archive deletes.",
+      "type": "object",
+      "properties": {
+        "repository": {
+          "description": "The repository that holds the branch.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch's name.",
+          "type": "string"
+        },
+        "unmerged_commits": {
+          "description": "The number of commits on the branch that are not on its base, or\nnull when the base that the archive names is gone, so the number is\nunknown.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "repository",
+        "branch",
+        "unmerged_commits"
       ]
     },
     "CheckoutRemovalRow": {

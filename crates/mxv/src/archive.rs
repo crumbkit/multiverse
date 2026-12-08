@@ -32,12 +32,13 @@ use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
 use crate::reclaim::{user_reason, users};
-use crate::rows::{LifecycleState, RemovalResult, WorkspaceRow};
+use crate::rows::{LifecycleState, RemovalResult, WorkspaceRow, left_directory};
 use crate::run_failures::RunFailure;
 use crate::units::Size;
 use crate::verbs::{configured, parse_name};
 
 mod failure;
+mod stopped;
 #[cfg(test)]
 mod tests;
 
@@ -830,6 +831,10 @@ pub(crate) struct RestoreResult {
     name: String,
     /// The workspace's directory.
     path: String,
+    /// The workspace's directory when a restore that stopped had left it
+    /// and the run first deleted it with everything in it, or would on a dry
+    /// run, or null.
+    directory_deleted: Option<String>,
     /// The pins of the archive record that an earlier restore rebuilt and
     /// stopped before it deleted, which an unchanged run deleted with the
     /// record, or would delete on a dry run. Empty otherwise.
@@ -894,6 +899,10 @@ impl fmt::Display for RestoreResult {
                 "The workspace {} is already restored, so there is nothing to do.",
                 self.name
             );
+        }
+        // The warning of a dry run names the directory.
+        if let Some(path) = self.directory_deleted.as_ref().filter(|_| !self.planned) {
+            writeln!(formatter, "mxv deleted {}.", left_directory(path))?;
         }
         for warning in &self.warnings {
             writeln!(formatter, "Warning: {warning}.")?;
@@ -1462,16 +1471,6 @@ fn stale_volumes(
     }
 }
 
-/// Returns the sentence that tells a dry run of `mxv restore` that the run
-/// first deletes what a stopped restore of `archive` left, or `None` when
-/// the archive holds no mark.
-fn stopped_restore_note(archive: &multiverse::Archive) -> Option<String> {
-    archive.restoring.as_ref().map(|_| {
-        "a restore of this workspace stopped, so mxv first deletes what that restore left"
-            .to_owned()
-    })
-}
-
 /// Returns the result of a restore of `name`, which a workspace already
 /// holds. When an earlier restore stopped before it deleted the archive
 /// `stale`, which has the workspace's stable id, the run asks and then
@@ -1558,6 +1557,7 @@ fn restored_already(
         state: LifecycleState::Unchanged,
         name: name.to_string(),
         path: path.display().to_string(),
+        directory_deleted: None,
         stale: stale_pins.is_some(),
         stale_pins: stale_pins.unwrap_or_default(),
         checkouts: Vec::new(),
@@ -1661,6 +1661,7 @@ pub(crate) fn restore(
             state: LifecycleState::Planned,
             name: name.to_string(),
             path: plan.archive.path.display().to_string(),
+            directory_deleted: stopped::deleted_directory(&plan.stopped),
             stale_pins: Vec::new(),
             stale: false,
             checkouts: restored_checkouts(&plan.archive),
@@ -1675,21 +1676,13 @@ pub(crate) fn restore(
             lost_pins: Vec::new(),
             ports: port_rows(ports),
             missing_mirrors: plan.missing_mirrors,
-            warnings: stopped_restore_note(&plan.archive).into_iter().collect(),
+            warnings: stopped::restore_notes(&plan.archive, &plan.stopped),
             planned: true,
         }));
     }
     output.confirm(
         args.yes,
-        &format!(
-            "Restore the workspace {name} at {}?{}",
-            plan.archive.path.display(),
-            if plan.archive.restoring.is_some() {
-                " A restore of it stopped, so mxv first deletes what that restore left."
-            } else {
-                ""
-            }
-        ),
+        &stopped::restore_question(&plan.archive, &plan.stopped),
     )?;
     // The library takes the lock after the question, so a prompt holds up
     // nobody, plans the restore again under it and holds it to the last
@@ -1741,6 +1734,7 @@ pub(crate) fn restore(
         state: LifecycleState::Done,
         name: name.to_string(),
         path: archive.path.display().to_string(),
+        directory_deleted: stopped::deleted_directory(&restored.stopped),
         stale_pins: Vec::new(),
         stale: false,
         checkouts,
@@ -1927,8 +1921,8 @@ pub(crate) fn remove(
         Lifecycle::new(&workspaces, &records, &runs).with_forget(multiverse::forget_keychain);
     // A stopped restore whose directory holds the person's files refuses
     // before the question and in a dry run, as the removal itself would.
-    lifecycle
-        .check_stopped_restore(&archive)
+    let stopped = workspaces
+        .stopped_restore(&archive)
         .map_err(MxvFailure::from)?;
     if args.delete_volumes {
         refuse_live_volumes(&lifecycle, &archive)?;
@@ -1952,7 +1946,8 @@ pub(crate) fn remove(
     if output.is_dry_run() {
         return Ok(Prose::new(
             RemovalResult::of_archive(&archive, names, warnings, true)
-                .with_services(services.as_deref()),
+                .with_services(services.as_deref())
+                .with_stopped(&stopped),
         ));
     }
     let mut text = format!(
@@ -1960,20 +1955,23 @@ pub(crate) fn remove(
     );
     text.push_str(&volumes_clause(&names));
     text.push_str(&crate::verbs::services_clause(services.as_deref()));
+    text.push_str(&stopped::removal_clause(&archive, &stopped));
     output.confirm(args.yes, &text)?;
     // The archive holds the only record of the volumes' stable id, so it
     // stays until the volumes are gone, and a failure can be tried again.
     // Under the lock, the library reads the archive again and deletes only
     // the archive that the question was about.
+    let asked = VolumesAsked::new(names.clone()).with_stopped(stopped);
     let outcome = lifecycle
-        .delete_archive(&archive, &VolumesAsked::new(names.clone()))
+        .delete_archive(&archive, &asked)
         .map_err(MxvFailure::from)?;
     match outcome {
         ArchiveDeleted::Done(removed) => {
             warnings.extend(removed.warnings);
             Ok(Prose::new(
                 RemovalResult::of_archive(&removed.archive, names, warnings, false)
-                    .with_services(removed.services.as_deref()),
+                    .with_services(removed.services.as_deref())
+                    .with_stopped(&removed.stopped),
             ))
         }
         // Another run deleted the archive after the question.

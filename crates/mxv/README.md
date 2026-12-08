@@ -2838,8 +2838,9 @@ keeps the archive when docker does not answer, and refuses with
 The command holds the workspace's lock when it deletes, and it reads the
 archive again then. When another archive holds the name by then, such as one
 that a restore and a new archive made while the question was open, when the
-archive is no longer finished, or when docker holds a volume of it that the
-question did not name, the command deletes nothing and fails with
+archive is no longer finished, or when docker holds a volume of it or a
+stopped restore left a directory or a branch that the question did not name,
+the command deletes nothing and fails with
 `mxv::archive::changed`. Run it again to be asked about the archive as it now
 stands. `mxv archive` fails with the same code when the workspace changed
 after its question.
@@ -2974,11 +2975,17 @@ whole and keeps the mark, and `mxv list` names `mxv repair NAME`. The next
 `mxv restore NAME` deletes what the mark lists and restores again, and
 `mxv repair NAME` deletes it without restoring and reports the state `undone`
 with the directory, when it deleted one. `mxv remove --archived NAME` deletes
-what the mark lists before it deletes the archive. A restore, a repair or a
+what the mark lists before it deletes the archive. Its question, its dry run
+and its result name the directory and each branch that the stopped restore
+created for a worktree, and the JSON result gives them as `directory`, which
+is `removed`, and `branches_deleted`. A branch that moved after the stopped
+restore stays and is not named. A restore, a repair or a
 removal that cannot delete something the mark lists fails and keeps the mark,
 so the next one tries again. When the archive holds a mark, the question and
-the dry run of `mxv restore` say that the run first deletes what the stopped
-restore left. mxv deletes a directory at the workspace's path, with
+the dry run of `mxv restore` say what the run first deletes of the stopped
+restore. They name the directory, and so does the result, which gives it as
+`directory_deleted` in JSON. Files that you changed in that directory, and
+commits that you made in a clone there, go with it. mxv deletes a directory at the workspace's path, with
 everything in it, only when the mark says the restore made it and the mark
 accounts for every entry in it. The mark accounts for each checkout folder
 that the restore started, with everything inside it, and for `AGENTS.md`,
@@ -2998,7 +3005,7 @@ A restore refuses, and builds nothing, with these codes:
 | --- | --- |
 | `mxv::restore::not_found` | No archive and no workspace has the name. |
 | `mxv::restore::name_taken` | A workspace of another stable id holds the name, a workspace of the archive's stable id has lost its directory or a checkout's directory, or something exists at the recorded path. |
-| `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
+| `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, or a restore that stopped after the question left a directory that the question did not name, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
 | `mxv::restore::branch_moved` | A worktree's branch points at another commit than the archive pinned. |
 | `mxv::restore::commit_missing` | No repository that mxv can read holds the pinned commit. |
 | `mxv::restore::unfinished` | The archive stopped partway, and `mxv archive -w NAME` finishes it. |

@@ -59,10 +59,9 @@ pub use record::{
     KeptWip, OLDER_ARCHIVE_VERSION, RestoreMark,
 };
 pub(crate) use record::{KeptRef, MintHeld, mint_held};
-pub(crate) use restore::refuse_other_files;
 pub use restore::{
     ArchivedRemoval, LostPin, MirrorLoss, PortChange, PutBack, RestoreOptions, RestoreOutcome,
-    RestorePlan, RestorePlanned, RestoreRefusal, Restored,
+    RestorePlan, RestorePlanned, RestoreRefusal, Restored, StoppedBranch, StoppedRestore,
 };
 pub use retire::ArchiveOutcome;
 pub use root::{RootEntry, RootKind};

@@ -13,6 +13,8 @@ use super::*;
 use crate::archive::{KeptRef, RestoreMark};
 use crate::health::{self, Repaired};
 
+mod stopped;
+
 /// The checkpoints of a restore after which a kill leaves something made,
 /// and `mirrors`, before which it leaves nothing.
 const KILL_STEPS: [&str; 9] = [
@@ -522,12 +524,20 @@ fn a_removed_archive_that_holds_a_mark_has_what_the_dead_restore_made_deleted() 
         let made = archived(kind);
         made.kill_at("kept");
         assert!(made.marked().restoring.is_some());
+        let stopped = made
+            .setup
+            .workspaces
+            .stopped_restore(&made.marked())
+            .unwrap();
         let outcome = Lifecycle::new(
             &made.setup.workspaces,
             &made.setup.archives,
             &made.setup.runs,
         )
-        .delete_archive(&made.marked(), &VolumesAsked::default())
+        .delete_archive(
+            &made.marked(),
+            &VolumesAsked::default().with_stopped(stopped),
+        )
         .unwrap();
         assert!(matches!(outcome, ArchiveDeleted::Done(_)), "{kind:?}");
         assert!(made.setup.record().is_none(), "{kind:?}");
