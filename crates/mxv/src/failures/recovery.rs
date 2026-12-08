@@ -1,7 +1,9 @@
 //! The next step after a technical failure of the multiverse library.
 
+use std::path::Path;
+
 use crumbkit::Recovery;
-use multiverse::{Allow, Error};
+use multiverse::{Allow, Error, OtherFiles};
 
 use super::origin::repository_origin_recovery;
 use super::{forced, lock_recovery, remove_line, shown, ssh_recovery};
@@ -13,6 +15,21 @@ pub(super) fn remove_in_use_recovery(name: &str, allow: Allow) -> Recovery {
         remove_line(name, allow),
         remove_line(name, forced(allow))
     ))
+}
+
+/// Returns the next step when `found`, which a stopped restore did not make,
+/// is at the directory `path` that it made.
+fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
+    let path = shown(path);
+    Recovery::hint(match found {
+        OtherFiles::Link => format!(
+            "move or delete the symbolic link {path}, which the stopped restore did not make, and run the command again"
+        ),
+        OtherFiles::Entries(paths) => format!(
+            "move or delete these entries of {path}, which the stopped restore did not make, and run the command again: {}",
+            paths.join(", ")
+        ),
+    })
 }
 
 /// Returns the next step after a technical failure of the library.
@@ -109,11 +126,7 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
         Error::DatedNamesTaken { name, last } => Recovery::hint(format!(
             "rename or remove a workspace or archive that holds a dated name of {name}, such as {last}, then run `mxv repair {name}` again"
         )),
-        Error::StoppedRestoreHoldsOtherFiles { path, paths, .. } => Recovery::hint(format!(
-            "move or delete these entries of {}, which the stopped restore did not make, and run the command again: {}",
-            shown(path),
-            paths.join(", ")
-        )),
+        Error::StoppedRestoreHoldsOtherFiles { path, found, .. } => other_files(path, found),
         Error::DockerMissing { .. } => Recovery::hint(
             "install docker and put it on PATH, and run the command again; a workspace that has run containers needs docker until `mxv remove` removes it",
         ),

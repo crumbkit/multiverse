@@ -327,19 +327,17 @@ pub enum Error {
         /// The last dated name that the repair tried.
         last: String,
     },
-    /// A restore that stopped made the workspace's directory, and the
-    /// directory holds entries that the restore's mark does not account
-    /// for, such as files that the person put there afterwards. mxv deleted
-    /// nothing, and the archive keeps its mark.
+    /// A restore that stopped made the workspace's directory, and a symbolic
+    /// link is at its path now, or it holds entries that the restore's mark
+    /// does not account for, such as files that the person put there
+    /// afterwards. mxv deleted nothing, and the archive keeps its mark.
     StoppedRestoreHoldsOtherFiles {
         /// The archive's name.
         name: crate::name::WorkspaceName,
         /// The workspace's directory.
         path: PathBuf,
-        /// Each entry that the mark does not account for, relative to
-        /// `path`, in sorted order. A directory that the mark does not
-        /// account for is named once, without its contents.
-        paths: Vec<String>,
+        /// What the restore did not make: the link, or each entry.
+        found: crate::archive::OtherFiles,
     },
     /// Another mxv command holds the lock of a mirror, such as a
     /// `mxv new` that still fetches it, for longer than the wait.
@@ -719,11 +717,10 @@ impl Error {
                 formatter,
                 "every dated name for the older archive of {name}, up to {last}, is already taken"
             ),
-            Self::StoppedRestoreHoldsOtherFiles { name, path, paths } => write!(
+            Self::StoppedRestoreHoldsOtherFiles { name, path, found } => write!(
                 formatter,
-                "a stopped restore of {name} made the directory {}, which now holds entries that the restore did not make, so mxv deleted nothing and kept the record of what the restore made: {}",
-                path.display(),
-                paths.join(", ")
+                "a stopped restore of {name} made the directory {}, {found}",
+                path.display()
             ),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }

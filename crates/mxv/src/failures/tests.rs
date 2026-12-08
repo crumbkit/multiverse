@@ -66,7 +66,7 @@ fn a_stopped_restore_beside_the_persons_files_names_them_and_says_to_move_them()
     let failure = MxvFailure::from(multiverse::Error::StoppedRestoreHoldsOtherFiles {
         name: "triage".parse().unwrap(),
         path: "/work/triage".into(),
-        paths: vec!["mine.txt".to_owned(), "notes".to_owned()],
+        found: multiverse::OtherFiles::Entries(vec!["mine.txt".to_owned(), "notes".to_owned()]),
     });
 
     assert_eq!(failure.code(), RESTORE_STOPPED_HOLDS_OTHER_FILES);

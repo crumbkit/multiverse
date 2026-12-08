@@ -10,7 +10,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
-use crate::archive::{KeptRef, RestoreMark};
+use crate::archive::{KeptRef, OtherFiles, RestoreMark};
 use crate::health::{self, Repaired};
 
 mod stopped;
@@ -319,7 +319,10 @@ fn a_half_written_file_with_crumbkits_temporary_name_is_deleted_with_the_directo
 /// the undo returned instead.
 fn refused_paths<T: std::fmt::Debug>(result: Result<T, Error>) -> Vec<String> {
     match result {
-        Err(Error::StoppedRestoreHoldsOtherFiles { paths, .. }) => paths,
+        Err(Error::StoppedRestoreHoldsOtherFiles {
+            found: OtherFiles::Entries(paths),
+            ..
+        }) => paths,
         other => panic!("{other:?}"),
     }
 }
@@ -418,14 +421,14 @@ fn the_refusal_names_each_path_the_mark_does_not_account_for_and_the_directory()
     let Error::StoppedRestoreHoldsOtherFiles {
         name: of,
         path,
-        paths,
+        found,
     } = &error
     else {
         panic!("{error:?}");
     };
     assert_eq!(of, &name());
     assert_eq!(path, &dir);
-    assert_eq!(paths, &["mine.txt", "notes"]);
+    assert_eq!(found.entries(), ["mine.txt", "notes"]);
     let text = error.to_string();
     assert!(
         text.contains("mine.txt") && text.contains("notes"),

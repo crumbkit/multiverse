@@ -2,6 +2,7 @@
 //! restore deletes, against what the undo deletes.
 
 use super::*;
+use crate::archive::Unrestored;
 use crate::archive::{ArchivedRemoval, StoppedRestore};
 use crate::lifecycle::{ArchiveDeleted, Lifecycle, Restoration, VolumesAsked};
 
@@ -368,4 +369,208 @@ fn a_removal_killed_before_the_undo_names_the_same_again() {
         let removed = made.deleted(StoppedRestore::default());
         assert_eq!(removed.stopped, StoppedRestore::default(), "{kind:?}");
     }
+}
+
+/// Moves the directory of the killed restore away, as a person who saves its
+/// files would, leaves a symbolic link to it at the old path, and returns
+/// where the files are.
+fn move_away_and_link(directory: &Path) -> PathBuf {
+    let saved = directory.with_file_name("saved");
+    fs::rename(directory, &saved).unwrap();
+    std::os::unix::fs::symlink(&saved, directory).unwrap();
+    saved
+}
+
+/// Returns every path below `dir`, sorted.
+fn paths_below(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        if path.is_dir() && !path.is_symlink() {
+            stack.extend(
+                fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        }
+        found.push(path);
+    }
+    found.sort();
+    found
+}
+
+fn refused_link<T: std::fmt::Debug>(result: Result<T, Error>, what: &str) {
+    assert!(
+        matches!(
+            result,
+            Err(Error::StoppedRestoreHoldsOtherFiles {
+                found: OtherFiles::Link,
+                ..
+            })
+        ),
+        "{what}: {result:?}"
+    );
+}
+
+#[test]
+fn a_link_at_the_path_refuses_the_decision_the_removal_and_the_repair_before_the_volumes_go() {
+    for kind in KINDS {
+        let what = format!("{kind:?}");
+        let made = without_its_branch(kind);
+        made.kill_at("root");
+        let (marked, named, tip) = (made.marked(), made.stopped(), made.tip());
+        let saved = move_away_and_link(&made.directory());
+        let files = paths_below(&saved);
+
+        refused_link(made.setup.workspaces.stopped_restore(&marked), &what);
+        set_hook(|at| {
+            assert_ne!(at, "volumes", "the removal passed the volumes");
+            Ok(())
+        });
+        let removal = made.delete(named.clone());
+        clear_hook();
+        refused_link(removal, &what);
+        for mode in [Mode::DryRun, Mode::Change] {
+            let repair = made
+                .setup
+                .workspaces
+                .repair(&made.setup.archives, &name(), mode);
+            refused_link(repair, &what);
+        }
+        assert_eq!(paths_below(&saved), files, "{what}");
+        assert_eq!(made.marked(), marked, "{what}");
+        assert_eq!(made.tip(), tip, "{what}");
+
+        // With the directory back at its path, the removal deletes it.
+        fs::remove_file(made.directory()).unwrap();
+        fs::rename(&saved, made.directory()).unwrap();
+        assert_eq!(made.deleted(named.clone()).stopped, named, "{what}");
+        assert!(!made.directory().exists(), "{what}");
+    }
+}
+
+#[test]
+fn a_link_put_at_the_path_after_the_decision_under_the_lock_stops_the_undo() {
+    for kind in KINDS {
+        let what = format!("{kind:?}");
+        let made = without_its_branch(kind);
+        made.kill_at("root");
+        let (marked, named, tip) = (made.marked(), made.stopped(), made.tip());
+        let files = paths_below(&made.directory()).len();
+        let directory = made.directory();
+        set_hook(move |at| {
+            if at == "volumes" {
+                move_away_and_link(&directory);
+            }
+            Ok(())
+        });
+        let removal = made.delete(named);
+        clear_hook();
+        refused_link(removal, &what);
+        let saved = made.directory().with_file_name("saved");
+        assert_eq!(paths_below(&saved).len(), files, "{what}");
+        assert_eq!(made.marked(), marked, "{what}");
+        assert_eq!(made.tip(), tip, "{what}");
+    }
+}
+
+#[test]
+fn a_link_stays_and_lets_the_removal_finish_when_the_restore_had_made_no_directory() {
+    for kind in KINDS {
+        let made = without_its_branch(kind);
+        let mut marked = made.marked();
+        marked.restoring = Some(RestoreMark::default());
+        made.setup.archives.write(&mut marked).unwrap();
+        let target = made.directory().with_file_name("theirs");
+        fs::create_dir_all(&target).unwrap();
+        std::os::unix::fs::symlink(&target, made.directory()).unwrap();
+        let removed = made.deleted(made.stopped());
+        assert_eq!(removed.stopped, StoppedRestore::default(), "{kind:?}");
+        assert!(made.directory().is_symlink(), "{kind:?}");
+        assert!(target.is_dir(), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_restore_that_fails_after_the_undo_returns_the_directory_that_it_deleted() {
+    for kind in KINDS {
+        for killed in [true, false] {
+            let what = format!("{kind:?}, killed before: {killed}");
+            let made = without_its_branch(kind);
+            if killed {
+                made.kill_at("root");
+            }
+            let plan = made.setup.restore_plan();
+            set_hook(|at| match at {
+                "kept" => Err(Error::Unwritable {
+                    path: PathBuf::from("/full"),
+                    source: std::io::Error::other("the disk is full"),
+                }),
+                _ => Ok(()),
+            });
+            let outcome = made.lifecycle().restore(&plan);
+            clear_hook();
+            match outcome {
+                Ok(Restoration::Unrestored { stopped, why }) if killed => {
+                    assert_eq!(stopped, plan.stopped, "{what}");
+                    assert_eq!(stopped.directory, Some(made.directory()), "{what}");
+                    assert!(
+                        matches!(*why, Unrestored::Failed(Error::Unwritable { .. })),
+                        "{what}: {why:?}"
+                    );
+                }
+                Err(Error::Unwritable { .. }) if !killed => {}
+                other => panic!("{what}: {other:?}"),
+            }
+            assert!(!made.directory().exists(), "{what}");
+            assert_eq!(made.marked().restoring, None, "{what}");
+        }
+    }
+}
+
+#[test]
+fn an_undo_that_fails_after_it_deleted_the_directory_returns_it_and_keeps_the_mark() {
+    let made = without_its_branch(Kind::Worktree);
+    made.kill_at("root");
+    let plan = made.setup.restore_plan();
+    // git cannot delete a branch whose lock another git holds.
+    let lock = made.setup.fixture.clone.join(".git/refs/heads/triage.lock");
+    write(&lock, "");
+    let outcome = made.lifecycle().restore(&plan);
+    fs::remove_file(&lock).unwrap();
+    let Ok(Restoration::Unrestored { stopped, .. }) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(stopped.directory, Some(made.directory()));
+    assert_eq!(stopped.branches, []);
+    assert!(!made.directory().exists());
+    assert!(made.marked().restoring.is_some());
+    assert!(made.tip().is_some());
+}
+
+#[test]
+fn the_decision_reads_from_the_head_of_now_whether_commits_go_with_the_directory() {
+    let clone = without_its_branch(Kind::Clone);
+    clone.kill_at("root");
+    assert!(clone.stopped().commits_in_directory);
+
+    let made = without_its_branch(Kind::Worktree);
+    assert!(!made.stopped().commits_in_directory);
+    made.kill_at("root");
+    assert!(!made.stopped().commits_in_directory);
+    git(&made.setup.checkout(), &["checkout", "--quiet", "--detach"]);
+    assert!(made.stopped().commits_in_directory);
+    let commit = commit_later(&made);
+    assert_ne!(made.tip(), Some(commit));
+    assert!(made.stopped().commits_in_directory);
+    let mut marked = made.marked();
+    marked.checkouts[0].detached = true;
+    made.setup.archives.write(&mut marked).unwrap();
+    git(
+        &made.setup.checkout(),
+        &["checkout", "--quiet", "-b", "later"],
+    );
+    assert!(!made.stopped().commits_in_directory);
+    fs::remove_dir_all(made.directory()).unwrap();
+    assert!(!made.stopped().commits_in_directory);
 }

@@ -3532,6 +3532,37 @@ impl Killed {
         serde_json::from_str(&text).unwrap()
     }
 
+    /// Writes `record` as the archive's record.
+    fn write_record(&self, record: &Value) {
+        write(
+            &self.setup.archive_record("triage"),
+            &serde_json::to_string_pretty(record).unwrap(),
+        );
+    }
+
+    /// Moves the workspace's directory away, as a person who saves its files
+    /// would, leaves a symbolic link to it at the old path, and returns
+    /// where the files are.
+    fn move_away_and_link(&self) -> PathBuf {
+        let saved = self.setup.root().join("saved");
+        fs::rename(self.setup.workspace(), &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, self.setup.workspace()).unwrap();
+        saved
+    }
+
+    /// Runs mxv with `args` without `--json`, and returns what it printed on
+    /// standard error when it failed.
+    fn failure(&self, args: &[&str]) -> String {
+        let output = self
+            .setup
+            .command(&self.setup.root())
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
     /// Returns the pin of the archive's checkout.
     fn pin(&self) -> String {
         self.record()["checkouts"][0]["pin"]
@@ -3700,22 +3731,40 @@ fn removing_an_archive_names_the_branch_that_a_killed_restore_created_and_its_un
 }
 
 #[test]
-fn the_question_says_that_commits_go_with_the_detached_worktree_of_a_killed_restore() {
-    let killed = Killed::of_worktree(false);
-    let mut record = killed.record();
-    record["checkouts"][0]["detached"] = Value::from(true);
-    record["restoring"]["branches"] = serde_json::json!([null]);
-    write(
-        &killed.setup.archive_record("triage"),
-        &serde_json::to_string_pretty(&record).unwrap(),
-    );
-    let question = killed.question(&["remove", "--archived", "triage"]);
-    assert!(
-        question.contains(
-            "including files that you changed and commits that you made there since. [y/N]"
-        ),
-        "{question}"
-    );
+fn both_questions_name_the_commits_of_a_worktree_whose_head_is_detached_now() {
+    for (archived_detached, detached_now) in
+        [(false, true), (true, true), (true, false), (false, false)]
+    {
+        let what = format!("archived detached: {archived_detached}, now: {detached_now}");
+        let killed = Killed::of_worktree(true);
+        if archived_detached {
+            let mut record = killed.record();
+            record["checkouts"][0]["detached"] = Value::from(true);
+            record["restoring"]["branches"] = serde_json::json!([null]);
+            killed.write_record(&record);
+        }
+        if detached_now {
+            git(
+                &killed.setup.checkout(),
+                &["checkout", "--quiet", "--detach"],
+            );
+            killed.setup.commit_locally_again();
+        }
+        let since = if detached_now {
+            "including files that you changed and commits that you made there since."
+        } else {
+            "including files that you changed there since."
+        };
+        for args in [
+            &["remove", "--archived", "triage"][..],
+            &["restore", "triage"],
+        ] {
+            let question = killed.question(args);
+            assert!(question.contains(since), "{what}: {question}");
+        }
+        let planned = killed.text(&["restore", "triage", "--dry-run"]);
+        assert!(planned.contains(since), "{what}: {planned}");
+    }
 }
 
 #[test]
@@ -3947,5 +3996,137 @@ fn a_repair_while_the_question_of_a_restore_is_open_lets_the_restore_finish() {
         assert!(shown.contains(r#""directory_deleted":null"#), "{shown}");
         assert_eq!(killed.setup.head(), killed.commit, "{shown}");
         assert!(!killed.setup.archive_record("triage").exists(), "{shown}");
+    }
+}
+
+#[test]
+fn a_link_at_the_path_of_a_killed_restore_refuses_the_removal_and_the_repair() {
+    for killed in [Killed::of_clone(), Killed::of_worktree(true)] {
+        killed.edit();
+        write(&killed.setup.checkout().join("draft.txt"), "draft\n");
+        let saved = killed.move_away_and_link();
+        let (files, record) = (tree(&saved), killed.record());
+        let link = killed.setup.workspace();
+        let shown = link.display();
+
+        for args in [
+            &["remove", "--archived", "triage", "--dry-run"][..],
+            &["remove", "--archived", "triage", "--yes"],
+            &["repair", "triage", "--dry-run"],
+            &["repair", "triage", "--yes"],
+        ] {
+            let failure = killed.failure(args);
+            assert!(
+                failure.contains(&format!(
+                    "a stopped restore of triage made the directory {shown}, where a symbolic link is now, so mxv deleted nothing and kept the record of what the restore made\n"
+                )),
+                "{args:?}: {failure}"
+            );
+            assert!(
+                failure.contains(&format!(
+                    "move or delete the symbolic link {shown}, which the stopped restore did not make, and run the command again\n"
+                )),
+                "{args:?}: {failure}"
+            );
+            let (exit, document) = killed.setup.run(args);
+            assert_eq!(exit, 1, "{document}");
+            assert_eq!(
+                document["code"], "mxv::restore::stopped_holds_other_files",
+                "{document}"
+            );
+            assert_eq!(tree(&saved), files, "{args:?}");
+            assert_eq!(killed.record(), record, "{args:?}");
+            assert!(link.is_symlink(), "{args:?}");
+        }
+        let (exit, document) = killed.setup.run(&["restore", "triage", "--yes"]);
+        assert_eq!(exit, 1, "{document}");
+        assert_eq!(document["code"], "mxv::restore::name_taken", "{document}");
+        assert_eq!(tree(&saved), files);
+
+        // Without the link, the removal finishes and the saved files stay.
+        fs::remove_file(&link).unwrap();
+        let (exit, document) = killed
+            .setup
+            .run(&["remove", "--archived", "triage", "--yes"]);
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(document["data"]["directory"], "missing", "{document}");
+        assert_eq!(tree(&saved), files);
+    }
+}
+
+#[test]
+fn a_link_put_at_the_path_while_the_question_is_open_makes_the_removal_delete_nothing() {
+    for killed in [Killed::of_clone(), Killed::of_worktree(true)] {
+        killed.edit();
+        write(&killed.setup.checkout().join("draft.txt"), "draft\n");
+        let prompted = Prompted::of(&killed.setup, &["remove", "--archived", "triage"]);
+        assert!(
+            prompted.question.contains("It deletes the directory"),
+            "{}",
+            prompted.question
+        );
+        let saved = killed.move_away_and_link();
+        let (files, record) = (tree(&saved), killed.record());
+        let shown = prompted.answer("y");
+        assert!(
+            shown.contains("mxv::restore::stopped_holds_other_files"),
+            "{shown}"
+        );
+        assert_eq!(tree(&saved), files);
+        assert_eq!(killed.record(), record);
+        assert!(killed.setup.workspace().is_symlink());
+    }
+}
+
+#[test]
+fn a_restore_that_fails_after_it_deleted_the_directory_of_a_killed_one_names_the_directory() {
+    for marked in [true, false] {
+        let killed = Killed::archived_clone();
+        let shown = killed.setup.workspace().display().to_string();
+        let mut record = killed.record();
+        if marked {
+            fs::create_dir_all(killed.setup.workspace()).unwrap();
+            write(&killed.setup.workspace().join("notes.txt"), "edited\n");
+            record["restoring"] = serde_json::json!({ "directory": true, "agents": true });
+        }
+        // The archive lists an ignored file that its tar lacks, which a
+        // restore finds only while it rebuilds the workspace.
+        record["ignored"] = serde_json::json!([{
+            "path": "app/.env",
+            "kind": "file",
+            "mode": 0o600,
+            "size": 9,
+            "digest": "0".repeat(64),
+        }]);
+        killed.write_record(&record);
+        let cause =
+            "the archive's copy of app/.env is missing or differs from its recorded digest\n";
+        let failure = killed.failure(&["restore", "triage", "--yes"]);
+        let expected = if marked {
+            format!(
+                "error: mxv deleted the directory {shown}, which a stopped restore left, with everything in it, and then failed: {cause}"
+            )
+        } else {
+            format!("error: {cause}")
+        };
+        assert!(failure.starts_with(&expected), "{failure}\n{expected}");
+        assert!(failure.contains("mxv restore triage --force"), "{failure}");
+        assert!(!killed.setup.workspace().exists());
+
+        if marked {
+            fs::create_dir_all(killed.setup.workspace()).unwrap();
+        }
+        killed.write_record(&record);
+        let (exit, document) = killed.setup.run(&["restore", "triage", "--yes"]);
+        assert_eq!(exit, 1, "{document}");
+        assert_eq!(
+            document["code"], "mxv::restore::ignored_damaged",
+            "{document}"
+        );
+        assert_eq!(
+            document["fields"].get("directory_deleted"),
+            marked.then(|| Value::from(shown)).as_ref(),
+            "{document}"
+        );
     }
 }

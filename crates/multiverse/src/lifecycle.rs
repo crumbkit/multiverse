@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::archive::{
     Archive, ArchiveOptions, ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRefusal,
     ArchiveState, ArchivedRemoval, Archives, RestoreOptions, RestoreOutcome, RestorePlan,
-    RestorePlanned, RestoreRefusal, Restored, StoppedRestore,
+    RestorePlanned, RestoreRefusal, Restored, StoppedRestore, Unrestored,
 };
 use crate::disk::DisposablePath;
 use crate::error::Error;
@@ -279,8 +279,17 @@ pub enum Restoration {
     /// about, or a stopped restore left a directory that the plan does not
     /// name, and nothing was deleted or built.
     Changed,
-    /// The restore cannot go ahead, and nothing was built.
+    /// The restore cannot go ahead, and nothing was deleted or built.
     Refused(RestoreRefusal),
+    /// The restore deleted the directory that an earlier restore left, which
+    /// `stopped` names, and then ended without the workspace. The archive
+    /// stays.
+    Unrestored {
+        /// What the restore deleted of the earlier one.
+        stopped: StoppedRestore,
+        /// Why it ended.
+        why: Box<Unrestored>,
+    },
 }
 
 /// What [`Lifecycle::repair`] did.
@@ -540,9 +549,12 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         let mut archive = archive;
         let mut undone = StoppedRestore::nothing();
         if archive.restoring.is_some() && self.workspaces.store.read(&archive.name)?.is_none() {
-            undone = self
-                .workspaces
-                .undo_stopped_restore(self.archives, &mut archive, &stopped)?;
+            self.workspaces.undo_stopped_restore(
+                self.archives,
+                &mut archive,
+                &stopped,
+                &mut undone,
+            )?;
         }
         let mut removed = self
             .workspaces
@@ -823,7 +835,8 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// Returns [`Error::Busy`] when another command holds the lock for the
     /// whole lock wait, and the errors of the plan and of
     /// [`Workspaces::restore`]. A failure deletes what the run made and
-    /// keeps the archive.
+    /// keeps the archive. One after the run deleted the directory of an
+    /// earlier restore returns [`Restoration::Unrestored`] instead.
     pub fn restore(&self, confirmed: &RestorePlan) -> Result<Restoration, Error> {
         let name = &confirmed.archive.name;
         let _lock = self.runs.lock(name)?;
@@ -833,9 +846,24 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
                 if plan.archive.id == confirmed.archive.id
                     && confirmed.stopped.covers_directory(&plan.stopped) =>
             {
-                match self.workspaces.restore(self.archives, *plan, self.runs)? {
-                    RestoreOutcome::Restored(restored) => Ok(Restoration::Done(restored)),
-                    RestoreOutcome::Refused(refusal) => Ok(Restoration::Refused(refusal)),
+                let mut stopped = StoppedRestore::nothing();
+                let why = match self.workspaces.restore_after_undo(
+                    self.archives,
+                    *plan,
+                    self.runs,
+                    &mut stopped,
+                ) {
+                    Ok(RestoreOutcome::Restored(done)) => return Ok(Restoration::Done(done)),
+                    Ok(RestoreOutcome::Refused(refusal)) => Unrestored::Refused(refusal),
+                    Err(error) => Unrestored::Failed(error),
+                };
+                match (stopped.directory.is_some(), why) {
+                    (true, why) => Ok(Restoration::Unrestored {
+                        stopped,
+                        why: Box::new(why),
+                    }),
+                    (false, Unrestored::Refused(refusal)) => Ok(Restoration::Refused(refusal)),
+                    (false, Unrestored::Failed(error)) => Err(error),
                 }
             }
             RestorePlanned::Ready(_) => Ok(Restoration::Changed),

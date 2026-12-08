@@ -1685,10 +1685,10 @@ pub(crate) fn restore(
         &stopped::restore_question(&plan.archive, &plan.stopped),
     )?;
     // The library takes the lock after the question, so a prompt holds up
-    // nobody, plans the restore again under it and holds it to the last
-    // write.
+    // nobody, plans again under it and holds it to the last write.
     let archive = plan.archive.clone();
     let missing_mirrors = plan.missing_mirrors.clone();
+    let fix = || finisher(environment, &name);
     let restored = match Lifecycle::new(&workspaces, &records, &runs)
         .restore(&plan)
         .map_err(MxvFailure::from)?
@@ -1714,11 +1714,13 @@ pub(crate) fn restore(
             }
             .into());
         }
-        Restoration::Refused(refusal) => {
-            return Err(restore_refusal(&name, refusal, || finisher(environment, &name)).into());
+        Restoration::Refused(refusal) => return Err(restore_refusal(&name, refusal, fix).into()),
+        Restoration::Unrestored { stopped, why } => {
+            return Err(stopped::unrestored(&name, &stopped, *why, fix));
         }
     };
-    if let Some(workspace) = sync_after_restore(environment, &name, served)? {
+    let failed = |failure| stopped::after_deletion(&restored.stopped, failure);
+    if let Some(workspace) = sync_after_restore(environment, &name, served).map_err(failed)? {
         crate::preflight::announce(environment, &workspace);
     }
     let lost_pins = restored.lost_pins.clone();
@@ -1955,7 +1957,7 @@ pub(crate) fn remove(
     );
     text.push_str(&volumes_clause(&names));
     text.push_str(&crate::verbs::services_clause(services.as_deref()));
-    text.push_str(&stopped::removal_clause(&archive, &stopped));
+    text.push_str(&stopped::removal_clause(&stopped));
     output.confirm(args.yes, &text)?;
     // The archive holds the only record of the volumes' stable id, so it
     // stays until the volumes are gone, and a failure can be tried again.

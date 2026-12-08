@@ -60,8 +60,9 @@ pub use record::{
 };
 pub(crate) use record::{KeptRef, MintHeld, mint_held};
 pub use restore::{
-    ArchivedRemoval, LostPin, MirrorLoss, PortChange, PutBack, RestoreOptions, RestoreOutcome,
-    RestorePlan, RestorePlanned, RestoreRefusal, Restored, StoppedBranch, StoppedRestore,
+    ArchivedRemoval, LostPin, MirrorLoss, OtherFiles, PortChange, PutBack, RestoreOptions,
+    RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, StoppedBranch,
+    StoppedRestore, Unrestored,
 };
 pub use retire::ArchiveOutcome;
 pub use root::{RootEntry, RootKind};

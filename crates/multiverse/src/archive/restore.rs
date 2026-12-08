@@ -27,7 +27,7 @@ mod stopped;
 
 pub use refusal::{LostPin, MirrorLoss, RestoreRefusal};
 use stopped::refuse_other_files;
-pub use stopped::{StoppedBranch, StoppedRestore};
+pub use stopped::{OtherFiles, StoppedBranch, StoppedRestore, Unrestored};
 
 /// What a restore may do beyond rebuilding from local state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -222,7 +222,8 @@ impl<B: Backend> Workspaces<B> {
     /// Returns [`Error::StoppedRestoreHoldsOtherFiles`] when the archive
     /// holds the mark of a restore that stopped after it made the
     /// workspace's directory, and the directory holds an entry that the
-    /// mark does not account for. Returns the errors of [`Archives::read`],
+    /// mark does not account for. A symbolic link at its path refuses with
+    /// [`RestoreRefusal::NameTaken`]. Returns the errors of [`Archives::read`],
     /// and of the backend's lookups.
     pub fn plan_restore(
         &self,
@@ -360,6 +361,19 @@ impl<B: Backend> Workspaces<B> {
         confirmed: RestorePlan,
         runs: &Runs,
     ) -> Result<RestoreOutcome, Error> {
+        self.restore_after_undo(archives, confirmed, runs, &mut StoppedRestore::nothing())
+    }
+
+    /// Restores as [`Workspaces::restore`] does, and writes what it deleted
+    /// of an earlier restore that stopped to `undone`, which holds it
+    /// when the restore then refuses or fails too.
+    pub(crate) fn restore_after_undo(
+        &self,
+        archives: &Archives,
+        confirmed: RestorePlan,
+        runs: &Runs,
+        undone: &mut StoppedRestore,
+    ) -> Result<RestoreOutcome, Error> {
         self.same_host(archives)?;
         let name = confirmed.archive.name.clone();
         let options = RestoreOptions::new(confirmed.force, confirmed.from_origin);
@@ -378,7 +392,7 @@ impl<B: Backend> Workspaces<B> {
         // A restore that died left a mark of what it made. It is undone
         // here, under the lock that the caller holds, before this run makes
         // anything.
-        let stopped = self.undo_stopped_restore(archives, &mut original, &confirmed.stopped)?;
+        self.undo_stopped_restore(archives, &mut original, &confirmed.stopped, undone)?;
         let mut archive = original.clone();
         let mut warnings = Vec::new();
         let mut lost_pins = Vec::new();
@@ -460,7 +474,7 @@ impl<B: Backend> Workspaces<B> {
             lost,
             lost_pins,
             warnings,
-            stopped,
+            stopped: undone.clone(),
         })))
     }
 

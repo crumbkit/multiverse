@@ -1,8 +1,9 @@
 //! What a restore that died left, and deleting it.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::archive::{Archive, Archives, RestoreMark, RootKind};
+use crate::archive::{Archive, Archives, RestoreMark, RestoreRefusal, RootKind};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::host::Host;
@@ -21,9 +22,64 @@ pub struct StoppedRestore {
     /// The workspace's directory, which goes with everything in it, or
     /// `None` when the undo deletes no directory.
     pub directory: Option<PathBuf>,
+    /// Whether the directory can hold commits that go with it: it has a
+    /// clone, or a worktree whose `HEAD` is detached now, whatever it was
+    /// when it was archived. A commit on a worktree's branch stays in the
+    /// worktree's repository.
+    pub commits_in_directory: bool,
     /// Each branch that the stopped restore created for a worktree and that
     /// has not moved since.
     pub branches: Vec<StoppedBranch>,
+}
+
+/// What is at the path of the directory that a stopped restore made and
+/// that the restore did not make, so mxv deletes nothing there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OtherFiles {
+    /// A symbolic link is at the directory's own path, such as one that a
+    /// person left after moving the directory away. Deleting through it
+    /// would delete files in the directory that it points to.
+    Link,
+    /// The directory holds these entries, relative to it and in sorted
+    /// order. A directory that the restore's mark does not account for is
+    /// named once, without its contents.
+    Entries(Vec<String>),
+}
+
+impl OtherFiles {
+    /// Returns the entries inside the directory, which are none for a link
+    /// at its path.
+    #[must_use]
+    pub fn entries(&self) -> &[String] {
+        match self {
+            Self::Link => &[],
+            Self::Entries(paths) => paths,
+        }
+    }
+}
+
+impl fmt::Display for OtherFiles {
+    /// Writes the end of a sentence that starts with the directory.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kept = "so mxv deleted nothing and kept the record of what the restore made";
+        match self {
+            Self::Link => write!(formatter, "where a symbolic link is now, {kept}"),
+            Self::Entries(paths) => write!(
+                formatter,
+                "which now holds entries that the restore did not make, {kept}: {}",
+                paths.join(", ")
+            ),
+        }
+    }
+}
+
+/// Why a restore ended without the workspace.
+#[derive(Debug)]
+pub enum Unrestored {
+    /// The restore cannot go ahead.
+    Refused(RestoreRefusal),
+    /// A step of the restore failed.
+    Failed(Error),
 }
 
 /// A branch that a stopped restore created in a worktree's repository.
@@ -44,6 +100,7 @@ impl StoppedRestore {
     pub(crate) const fn nothing() -> Self {
         Self {
             directory: None,
+            commits_in_directory: false,
             branches: Vec::new(),
         }
     }
@@ -89,7 +146,8 @@ impl<B: Backend> Workspaces<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::StoppedRestoreHoldsOtherFiles`] when the directory
+    /// Returns [`Error::StoppedRestoreHoldsOtherFiles`] when the restore made
+    /// the directory and a symbolic link is at its path now, or the directory
     /// holds an entry that the mark does not account for, and the errors of
     /// reading the workspace's record, the directory and the branches.
     pub fn stopped_restore(&self, archive: &Archive) -> Result<StoppedRestore, Error> {
@@ -118,9 +176,25 @@ impl<B: Backend> Workspaces<B> {
                 });
             }
         }
+        let directory = directory_to_delete(archive, made)?;
         Ok(StoppedRestore {
-            directory: directory_to_delete(archive, made)?,
+            commits_in_directory: directory.is_some() && self.can_lose_commits(archive),
+            directory,
             branches,
+        })
+    }
+
+    /// Reports whether the directory of `archive` can hold commits that go
+    /// with it, as [`StoppedRestore::commits_in_directory`] says. The answer
+    /// only chooses the words of a question, so a worktree that git cannot
+    /// list counts as one that can, and the deletion reports git's failure.
+    fn can_lose_commits(&self, archive: &Archive) -> bool {
+        archive.checkouts.iter().any(|checkout| {
+            checkout.mirror.is_some()
+                || self
+                    .backend
+                    .listed_checkout(&checkout.source, &checkout.path)
+                    .map_or(true, |listed| listed.is_some_and(|listed| listed.detached))
         })
     }
 
@@ -136,14 +210,17 @@ impl<B: Backend> Workspaces<B> {
     /// partway.
     ///
     /// It deletes no directory and no branch that `decided` does not name,
-    /// and returns the directory and the branches of `decided` that are
-    /// gone. An archive without a mark has nothing to undo.
+    /// and writes the directory and the branches of `decided` that are gone
+    /// to `gone`, the directory as soon as it is deleted, so `gone` names it
+    /// when a later step fails. An archive without a mark has nothing to
+    /// undo.
     ///
     /// # Errors
     ///
     /// Returns [`Error::StoppedRestoreHoldsOtherFiles`] before it deletes
-    /// anything when the directory holds an entry that the mark does not
-    /// account for, [`Error::Unwritable`] before it deletes anything when
+    /// anything when a symbolic link is at the directory's path or the
+    /// directory holds an entry that the mark does not account for,
+    /// [`Error::Unwritable`] before it deletes anything when
     /// the undo would delete a directory that `decided` does not name, and
     /// the errors of the deletions and of writing the record. The mark stays
     /// after each of them.
@@ -152,9 +229,10 @@ impl<B: Backend> Workspaces<B> {
         archives: &Archives,
         archive: &mut Archive,
         decided: &StoppedRestore,
-    ) -> Result<StoppedRestore, Error> {
+        gone: &mut StoppedRestore,
+    ) -> Result<(), Error> {
         let Some(RestoreMark(mut made)) = archive.restoring.clone() else {
-            return Ok(StoppedRestore::nothing());
+            return Ok(());
         };
         refuse_other_files(archive, &self.host)?;
         let kept = |why: &str| Error::Unwritable {
@@ -181,24 +259,23 @@ impl<B: Backend> Workspaces<B> {
             // half-written temporary file, goes with the directory it made,
             // and the directory is then empty for a second pass.
             delete_directory(&archive.path)?;
-            if !clean {
-                clean = self.unmake(archive, &workspace, &made);
-            }
         } else if decided.directory.is_some() {
             let _ = std::fs::remove_dir(&archive.path);
+        }
+        if Entry::at(&archive.path)? == Entry::Absent {
+            gone.directory.clone_from(&decided.directory);
+            gone.commits_in_directory = decided.commits_in_directory;
+        }
+        if made.directory && !clean {
+            clean = self.unmake(archive, &workspace, &made);
         }
         if !clean {
             return Err(kept(
                 "mxv could not delete everything that the stopped restore made",
             ));
         }
-        let mut gone = decided.clone();
-        if Entry::at(&archive.path)? != Entry::Absent {
-            gone.directory = None;
-        }
         // git deletes a branch only while it is at the archived commit, so
         // one that moved after the decision is still there.
-        gone.branches.clear();
         for named in &decided.branches {
             if self
                 .backend
@@ -209,20 +286,20 @@ impl<B: Backend> Workspaces<B> {
             }
         }
         archive.restoring = None;
-        archives.write(archive)?;
-        Ok(gone)
+        archives.write(archive)
     }
 }
 
 /// Returns the directory of `archive` when undoing the stopped restore that
 /// made what `made` lists deletes it: whatever is at the path of a directory
 /// that the restore made, or an empty directory when the mark was written
-/// before the restore made one.
+/// before the restore made one. A symbolic link is never deleted, and
+/// [`refuse_other_files`] refuses one at the path of a directory that the
+/// restore made.
 fn directory_to_delete(archive: &Archive, made: &MadeSoFar) -> Result<Option<PathBuf>, Error> {
     let path = &archive.path;
     let deleted = match Entry::at(path)? {
-        Entry::Absent => false,
-        Entry::Link => made.directory,
+        Entry::Absent | Entry::Link => false,
         Entry::Present => {
             made.directory
                 || store::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
@@ -232,15 +309,17 @@ fn directory_to_delete(archive: &Archive, made: &MadeSoFar) -> Result<Option<Pat
 }
 
 /// Refuses with [`Error::StoppedRestoreHoldsOtherFiles`] when the mark of
-/// `archive` says that its stopped restore made the workspace's directory
-/// and the directory holds an entry that the mark does not account for. A
-/// directory that the restore made holds only what the run wrote, so any
-/// other entry is the person's, and deleting the directory would lose it.
+/// `archive` says that its stopped restore made the workspace's directory,
+/// and a symbolic link is at its path now or the directory holds an entry
+/// that the mark does not account for. A directory that the restore made
+/// holds only what the run wrote, so a link or any other entry is the
+/// person's, and deleting the directory would lose it or what it points to.
 ///
 /// # Errors
 ///
-/// Returns the refusal, and [`Error::StateUnreadable`] when a directory
-/// cannot be read.
+/// Returns the refusal, [`Error::Inaccessible`] when mxv cannot tell what is
+/// at the path, and [`Error::StateUnreadable`] when a directory cannot be
+/// read.
 pub(super) fn refuse_other_files(archive: &Archive, host: &Host) -> Result<(), Error> {
     let Some(RestoreMark(made)) = &archive.restoring else {
         return Ok(());
@@ -248,14 +327,19 @@ pub(super) fn refuse_other_files(archive: &Archive, host: &Host) -> Result<(), E
     if !made.directory {
         return Ok(());
     }
-    let paths = other_files(archive, made, host)?;
-    if paths.is_empty() {
-        return Ok(());
-    }
+    let found = if Entry::at(&archive.path)? == Entry::Link {
+        OtherFiles::Link
+    } else {
+        let paths = other_files(archive, made, host)?;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        OtherFiles::Entries(paths)
+    };
     Err(Error::StoppedRestoreHoldsOtherFiles {
         name: archive.name.clone(),
         path: archive.path.clone(),
-        paths,
+        found,
     })
 }
 
