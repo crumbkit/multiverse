@@ -18,8 +18,9 @@ use crumbkit_usage::{
 
 use crate::archive::{ARCHIVE, ArchiveArgs, RESTORE, RestoreArgs};
 use crate::clean::CLEAN;
+use crate::definition::{DEFINITION, DefinitionArgs};
 use crate::grants::{GRANT, GrantArgs, REVOKE, RevokeArgs};
-use crate::needs::NEEDS;
+use crate::needs::{NEEDS, NeedsArgs};
 use crate::preflight::PREFLIGHT;
 use crate::processes::{DOWN, LOGS, PORTS_RESET, RESTART, STATUS, UP};
 use crate::proxy::{
@@ -62,7 +63,7 @@ const HELP: Help = Help::new()
         &[
             "new", "add", "list", "show", "cd", "preflight", "up", "down", "restart", "status", "logs",
             "exec", "run", "grant", "revoke", "archive", "restore", "repair", "remove", "clean", "sweep",
-            "reclaim", "pin", "unpin", "needs",
+            "reclaim", "pin", "unpin", "needs", "definition",
         ],
         "Workspaces are mxv's everyday resource, and people type these verbs many times a day.",
     )
@@ -71,7 +72,7 @@ const HELP: Help = Help::new()
         &[
             Goal::new(
                 "Work in a workspace",
-                &["new", "add", "list", "show", "cd", "preflight", "needs"],
+                &["new", "add", "list", "show", "cd", "preflight", "needs", "definition"],
             ),
             Goal::new(
                 "Run a workspace's app",
@@ -134,6 +135,10 @@ const HELP: Help = Help::new()
             )])
             .effects(Effects::read_only())
             .document(NEEDS),
+        Leaf::new(&["definition"])
+            .examples(&[Example::new(&["--unit", "server"], "Print the service definition of the unit server of the current checkout")])
+            .effects(Effects::read_only())
+            .document(DEFINITION),
         Leaf::new(&["preflight"])
             .examples(&[Example::new(
                 &["-w", "reading-list"],
@@ -418,6 +423,10 @@ pub(crate) enum Verb {
     ///
     /// For each --repo, mxv finds the git checkout that holds the directory and reads the origin key of its `origin` remote, such as github.com/acme/harness, which is the remote URL's host and path without a scheme, user name, password or `.git`. A checkout whose origin is a path on this machine has no origin key and fails with mxv::needs::no_origin. mxv then reads the `[needs.<name>]` and `[provides.<name>]` tables of the checkout's mxv.toml and the starmap file of each of its processes. Each need comes with each provided variable whose bind names it, such as `bind = { provided = "multiverse/url", need = "dispatcher-http" }`, with the process, the file and whether local mode requires it. The provides list each port, route and unit of the manifest and each socket of a `[provides.*]` table, which is everything that another checkout's need can name with `from`. Each table that the parser refused is a warning with its code, file and line. A checkout without an mxv.toml has a row with empty lists. A directory that mxv cannot read fails alone, and the others still print. The command reads no workspace record, starts nothing, writes nothing and reads no value of any variable, so no variable value, secret reference or password of an origin reaches its output. A contract, a socket path and the name of a unit, port or route are the facts it prints, so a token typed in their place, made only of the characters that such a name takes, is printed.
     Needs(NeedsArgs),
+    /// Print the service definition of one checkout: what its repository needs, provides and runs.
+    ///
+    /// mxv finds the git checkout that holds --repo and names the service by the origin key of its `origin` remote, as `mxv needs` does. It reads the checkout's mxv.toml and the starmap file of each process, and prints the services and needs of other repositories, the sockets, each process and container with its variables and what feeds each one, the tasks, and a digest of the definition that stays the same across commits that change none of it. --unit prints only the named units and the needs they use. A refused `[needs.*]` table fails the command, and a `[deployed.*]` table or a table whose name is close to one of mxv's own is a warning. The command starts nothing, writes nothing and prints no variable's value and no secret reference. It prints each command, image and log pattern as mxv.toml writes it, so a token or a path of this machine that is typed into one of them is printed.
+    Definition(DefinitionArgs),
     /// Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
     ///
     /// Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. At a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, or with --no-input, it fails with mxv::permissions::not_granted and builds, stops and starts nothing. No flag or variable approves a grant.
@@ -956,19 +965,6 @@ pub(crate) struct ProcessesArgs {
     /// The units, which default to every unit
     #[arg(value_name = "UNIT")]
     pub(crate) processes: Vec<String>,
-}
-
-/// The arguments of `mxv needs`.
-#[derive(Debug, Args)]
-pub(crate) struct NeedsArgs {
-    /// A directory inside a git checkout to read, given once for each checkout, which defaults to the current directory
-    #[arg(
-        long = "repo",
-        value_name = "DIR",
-        default_value = ".",
-        action = clap::ArgAction::Append
-    )]
-    pub(crate) repos: Vec<String>,
 }
 
 /// The arguments of `mxv preflight`.

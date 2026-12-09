@@ -1,0 +1,27 @@
+Print the service definition of one checkout: what its repository needs, provides and runs.
+
+mxv finds the git checkout that holds --repo and names the service by the origin key of its `origin` remote, as `mxv needs` does. It reads the checkout's mxv.toml and the starmap file of each process, and prints the services and needs of other repositories, the sockets, each process and container with its variables and what feeds each one, the tasks, and a digest of the definition that stays the same across commits that change none of it. --unit prints only the named units and the needs they use. A refused `[needs.*]` table fails the command, and a `[deployed.*]` table or a table whose name is close to one of mxv's own is a warning. The command starts nothing, writes nothing and prints no variable's value and no secret reference. It prints each command, image and log pattern as mxv.toml writes it, so a token or a path of this machine that is typed into one of them is printed.
+
+Usage: mxv definition [OPTIONS]
+
+Options:
+      --repo <DIR>
+          A directory inside the git checkout to read, which defaults to the current directory
+
+      --unit <NAME>
+          A process or container to print, given once for each unit, which defaults to every unit
+
+      --json
+          Print the result as a JSON document. The default prints text.
+
+      --no-input
+          Fail instead of asking a question
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  mxv definition --unit server
+          Print the service definition of the unit server of the current checkout
+
+Effects: read-only, closed-world.

@@ -22,6 +22,7 @@
 mod archive;
 mod backend;
 mod braces;
+pub mod canonical;
 mod clock;
 mod clone;
 mod disk;
@@ -52,6 +53,7 @@ mod runs;
 mod service;
 mod store;
 mod template;
+pub mod unit_variables;
 mod workspaces;
 
 pub use crate::archive::{

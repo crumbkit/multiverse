@@ -1,0 +1,14 @@
+Print the service definition of one checkout: what its repository needs, provides and runs
+
+Usage: mxv definition [OPTIONS]
+
+Options:
+      --repo <DIR>   A directory inside the git checkout to read, which defaults to the current directory
+      --unit <NAME>  A process or container to print, given once for each unit, which defaults to every unit
+  -h, --help         Print help (see more with '--help')
+
+Examples:
+  mxv definition --unit server
+
+Effects: read-only, closed-world.
+Global flags: --json, --no-input. `mxv definition --help` describes them.

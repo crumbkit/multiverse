@@ -7,6 +7,19 @@ workspace may need to act on.
 
 ### Added
 
+- `mxv definition` prints one checkout's service definition from its
+  mxv.toml and its processes' starmap files: the service's origin key and
+  commit, each service with its kind, such as `mxv/postgres@1`, each need of
+  another repository, each socket, each process and container addressed
+  `<origin key>#<unit>` with its variables and what feeds each one, the
+  tasks, and a digest of the definition that a new commit or a moved
+  warning keeps. `--unit NAME` prints only the named units and the needs
+  they use, and `--json` prints the document `mxv/definition/v1`. It
+  prints no variable's value, secret reference or `[secrets.*]` table, and
+  prints commands, images and log patterns as mxv.toml writes them. It
+  fails with `mxv::definition::not_a_checkout`, `mxv::definition::no_origin`,
+  `mxv::definition::unknown_unit` or `mxv::definition::incomplete` before it
+  prints anything.
 - A postgres service's `env` may use `{database}`, which is the name of
   the service's database.
 - `mxv grant --list` lists each repository whose units wait for a person's
