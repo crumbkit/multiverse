@@ -263,3 +263,74 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_u
     );
     assert_eq!(failure.unit.as_deref(), Some("web"));
 }
+
+/// Binds that name a unit and one of its ports: the server's own admin
+/// port, a unit of another checkout, a unit of the workspace's manifest and
+/// a port that the named unit does not have.
+const PORT_BINDS: &str = r#"[variables.OWN_ADMIN]
+purpose = "The server's admin port."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/port", process = "server", port = "admin" }
+
+[variables.CATALOGUE_URL]
+purpose = "A unit of another checkout."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", app = "catalogue/api", port = "http" }
+
+[variables.GATEWAY_ADMIN]
+purpose = "A unit of the workspace's manifest."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/port", process = "gateway", port = "admin" }
+
+[variables.SIDE_HTTP]
+purpose = "A port that side does not have."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", app = "side", port = "http" }
+"#;
+
+#[test]
+fn a_bind_to_a_port_feeds_it_only_when_this_checkout_s_unit_has_that_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest_text = MANIFEST.replace(
+        "starmap = \"server/starmap.toml\"",
+        "starmap = \"server/starmap.toml\"\n\n[processes.side]\nargv = [\"./side\"]\nports = { PORT = \"admin\" }\nlisten = \"admin\"",
+    );
+    let manifest = checkout(
+        dir.path(),
+        &[
+            ("mxv.toml", manifest_text.as_str()),
+            ("server/starmap.toml", PORT_BINDS),
+        ],
+    );
+    let units = unit_variables(&manifest, dir.path()).unwrap();
+    let fed_by = |name: &str| {
+        units["server"]
+            .variables
+            .iter()
+            .find(|variable| variable.name == name)
+            .map(|variable| variable.fed_by.clone())
+    };
+
+    let names = ["OWN_ADMIN", "CATALOGUE_URL", "GATEWAY_ADMIN", "SIDE_HTTP"];
+    assert_eq!(
+        names.map(|name| (name, fed_by(name))),
+        [
+            ("OWN_ADMIN", Some(vec![port("admin")])),
+            ("CATALOGUE_URL", Some(vec![FedBy::Environment])),
+            ("GATEWAY_ADMIN", Some(vec![FedBy::Environment])),
+            ("SIDE_HTTP", Some(vec![FedBy::Environment])),
+        ]
+    );
+}
