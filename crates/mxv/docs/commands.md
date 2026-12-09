@@ -15,6 +15,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv cd`](#mxv-cd): Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
 - [`mxv preflight`](#mxv-preflight): Check that each secret the manifest declares works, and list every sign-in that is needed
 - [`mxv needs`](#mxv-needs): Print what each checkout needs from other repositories, and what it provides to them
+- [`mxv definition`](#mxv-definition): Print the service definition of one checkout: what its repository needs, provides and runs
 - [`mxv up`](#mxv-up): Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready
 - [`mxv down`](#mxv-down): Stop a workspace's units with SIGTERM, then SIGKILL after 10 seconds
 - [`mxv restart`](#mxv-restart): Build a workspace's units through deadband, then stop them and start them again
@@ -307,6 +308,27 @@ mxv needs --repo harness --repo dispatcher
 Effects: read-only, closed-world.
 
 Children: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.
+
+## `mxv definition`
+
+Print the service definition of one checkout: what its repository needs, provides and runs.
+
+mxv finds the git checkout that holds --repo and names the service by the origin key of its `origin` remote, as `mxv needs` does. It reads the checkout's mxv.toml and the starmap file of each process, and prints the services and needs of other repositories, the sockets, each process and container with its variables and what feeds each one, the tasks, and a digest of the definition that stays the same across commits that change none of it. --unit prints only the named units and the needs they use. A refused `[needs.*]` table fails the command, and a `[deployed.*]` table or a table whose name is close to one of mxv's own is a warning. The command starts nothing, writes nothing and prints no variable's value and no secret reference. It prints each command, image and log pattern as mxv.toml writes it, so a token or a path of this machine that is typed into one of them is printed.
+
+### Arguments
+
+- `--repo <DIR>`: A directory inside the git checkout to read, which defaults to the current directory
+- `--unit <NAME>`: A process or container to print, given once for each unit, which defaults to every unit. Takes more than one value.
+
+### Examples
+
+Print the service definition of the unit server of the current checkout.
+
+```sh
+mxv definition --unit server
+```
+
+Effects: read-only, closed-world.
 
 ## `mxv up`
 

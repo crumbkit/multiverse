@@ -46,6 +46,10 @@ mxv reads every origin URL once, as a `RepoUrl` (`multiverse/src/repo_url.rs`), 
 
 Host processes receive `PATH`, `HOME`, manifest-derived variables and the `PASSED_THROUGH` allowlist, which includes `SSH_AUTH_SOCK` and excludes `AWS_*`. A process receives an `AWS_*` variable or a variable of mxv's environment only through a source table that a person granted for its unit. No process or container receives a variable whose name starts with `LD_` or `DYLD_`: mxv refuses a manifest or a starmap file that declares one, and a resolved environment that holds one.
 
+## What `mxv definition` prints
+
+`mxv definition` prints a checkout's service definition, which a person may pass to a deployer or another tool. It reads no value of a variable: it prints each variable's name, whether it is a secret and what feeds it, never its value, a secret reference such as `op://…`, or a `[secrets.*]` table, and it drops a password from the origin. It prints paths relative to the checkout, and a failure names the directory, as `mxv needs` does. It prints each command (`argv`, `build`, a container's `command`), each image and each `ready.log` pattern as mxv.toml writes it, because a deployer runs them, so a token or a path of this machine typed into one of them is printed. Guard: `tests/definition/secrets.rs` checks that no value, reference, secret source or password reaches the text or the JSON.
+
 ## Archived ignored files
 
 `mxv archive` copies every ignored file and symbolic link that is outside the disposable set (the set `mxv clean` uses) into one tar. These files often hold secrets, such as `.env`, so the archive holds copies of those secrets.

@@ -161,6 +161,11 @@ const ALLOW: &[Allow] = &[
     ),
     Allow::new(
         Rule::Examples,
+        "definition",
+        "The example reads a checkout whose origin is a hosted URL and whose mxv.toml declares the unit server, and the fixture's repositories have origins that are paths on this machine, which have no origin key; tests/definition.rs runs the verb.",
+    ),
+    Allow::new(
+        Rule::Examples,
         "archive",
         "The example archives a live workspace, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/archive.rs runs the verb.",
     ),
