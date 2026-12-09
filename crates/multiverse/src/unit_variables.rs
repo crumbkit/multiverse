@@ -27,7 +27,7 @@ use crate::manifest::{Manifest, Process, StarmapFound, Unit};
 use crate::phase_plan::Unrunnable;
 use crate::phase_plan::lexical;
 use crate::phase_plan::provided::{
-    NEED, PORT_KIND, URL_KIND, found_reason, not_parsed, starmap_file, starmap_invalid,
+    NEED, PORT_KIND, URL_KIND, found_reason, not_parsed, starmap_file, starmap_invalid, unit_ports,
 };
 
 #[cfg(test)]
@@ -271,8 +271,8 @@ fn process_variables(
 
 /// Returns what feeds a provided variable whose bind is `reference`: the
 /// need that it names, or the port of a unit of `manifest` that it names,
-/// or `None` when it names neither, such as a unit of another checkout,
-/// which the environment then feeds.
+/// or `None` when it names neither, such as a unit of another checkout or a
+/// port that the unit does not have, which the environment then feeds.
 fn provided(manifest: &Manifest, reference: &ProvidedRef) -> Option<FedBy> {
     let output = match reference.kind().as_str() {
         PORT_KIND => "port",
@@ -288,9 +288,14 @@ fn provided(manifest: &Manifest, reference: &ProvidedRef) -> Option<FedBy> {
     let unit = UNIT_QUALIFIERS
         .iter()
         .find_map(|qualifier| reference.qualifier(qualifier))?;
+    // A unit that this manifest does not declare belongs to another
+    // checkout or to the workspace's manifest, and a port that the unit
+    // does not have is one `mxv up` refuses, so the environment feeds both.
+    let unit = manifest.unit(unit)?;
     let port = match reference.qualifier(PORT_QUALIFIER) {
-        Some(port) => port.to_owned(),
-        None => match manifest.unit(unit)? {
+        Some(port) if unit_ports(unit).contains(port) => port.to_owned(),
+        Some(_) => return None,
+        None => match unit {
             Unit::Process(process) => process.listen.clone()?,
             Unit::Container(container) => match container.ports.as_slice() {
                 [only] => only.port.clone(),
