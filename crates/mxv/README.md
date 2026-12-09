@@ -2838,8 +2838,9 @@ keeps the archive when docker does not answer, and refuses with
 The command holds the workspace's lock when it deletes, and it reads the
 archive again then. When another archive holds the name by then, such as one
 that a restore and a new archive made while the question was open, when the
-archive is no longer finished, or when docker holds a volume of it that the
-question did not name, the command deletes nothing and fails with
+archive is no longer finished, or when docker holds a volume of it or a
+stopped restore left a directory or a branch that the question did not name,
+the command deletes nothing and fails with
 `mxv::archive::changed`. Run it again to be asked about the archive as it now
 stands. `mxv archive` fails with the same code when the workspace changed
 after its question.
@@ -2974,11 +2975,20 @@ whole and keeps the mark, and `mxv list` names `mxv repair NAME`. The next
 `mxv restore NAME` deletes what the mark lists and restores again, and
 `mxv repair NAME` deletes it without restoring and reports the state `undone`
 with the directory, when it deleted one. `mxv remove --archived NAME` deletes
-what the mark lists before it deletes the archive. A restore, a repair or a
+what the mark lists before it deletes the archive. Its question, its dry run
+and its result name the directory and each branch that the stopped restore
+created for a worktree, and the JSON result gives them as `directory`, which
+is `removed`, and `branches_deleted`. A branch that moved after the stopped
+restore stays and is not named. A restore, a repair or a
 removal that cannot delete something the mark lists fails and keeps the mark,
 so the next one tries again. When the archive holds a mark, the question and
-the dry run of `mxv restore` say that the run first deletes what the stopped
-restore left. mxv deletes a directory at the workspace's path, with
+the dry run of `mxv restore` say what the run first deletes of the stopped
+restore. They name the directory, and so does the result, which gives it as
+`directory_deleted` in JSON. A restore that deletes the directory and then
+fails says in its error that it deleted it, and the JSON error gives it as
+the field `directory_deleted`. Files that you changed in that directory, and
+commits that you made there in a clone or on a detached `HEAD` of a worktree,
+go with it. mxv deletes a directory at the workspace's path, with
 everything in it, only when the mark says the restore made it and the mark
 accounts for every entry in it. The mark accounts for each checkout folder
 that the restore started, with everything inside it, and for `AGENTS.md`,
@@ -2987,7 +2997,10 @@ restore marked them as written. When the directory holds any other entry,
 such as a file that you put there after the restore stopped, `mxv repair`,
 `mxv restore` and `mxv remove --archived` delete nothing, keep the mark and
 fail with `mxv::restore::stopped_holds_other_files`, which names each such
-entry. Move or delete those entries and run the command again. When the mark
+entry. Move or delete those entries and run the command again. When you moved
+the directory away and left a symbolic link at its path, `mxv repair` and
+`mxv remove --archived` fail with the same code and delete nothing through
+the link, and `mxv restore` fails with `mxv::restore::name_taken`. When the mark
 was written before the restore made the directory, only an empty directory at
 the path is deleted. A directory that you made refuses the restore with
 `mxv::restore::name_taken` and stays as it is.
@@ -2998,7 +3011,7 @@ A restore refuses, and builds nothing, with these codes:
 | --- | --- |
 | `mxv::restore::not_found` | No archive and no workspace has the name. |
 | `mxv::restore::name_taken` | A workspace of another stable id holds the name, a workspace of the archive's stable id has lost its directory or a checkout's directory, or something exists at the recorded path. |
-| `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
+| `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, or a restore that stopped after the question left a directory that the question did not name, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
 | `mxv::restore::branch_moved` | A worktree's branch points at another commit than the archive pinned. |
 | `mxv::restore::commit_missing` | No repository that mxv can read holds the pinned commit. |
 | `mxv::restore::unfinished` | The archive stopped partway, and `mxv archive -w NAME` finishes it. |
@@ -3008,7 +3021,7 @@ A restore refuses, and builds nothing, with these codes:
 | `mxv::restore::mirror_missing` | A clone's mirror is gone or has lost its pins, and the result lists what only the mirror held. `mxv restore NAME --from-origin` fetches origin and restores only what origin holds, and `mxv remove --archived NAME` deletes the archive. |
 | `mxv::restore::host_hook_missing` | The archive holds files that another program's archive hook kept, and mxv cannot check them. Restore it with the program that the result names as `owner`. |
 | `mxv::workspace::other_host` | Another program created the workspace or archive under its own host profile, which the result names as `owner`. mxv changes nothing, and that program restores, archives or removes it. |
-| `mxv::restore::stopped_holds_other_files` | A restore of the name stopped after it made the workspace's directory, and the directory holds entries that the restore's mark does not account for. mxv deleted nothing and kept the mark. `mxv repair NAME` and `mxv remove --archived NAME` fail with the same code. Move or delete the listed entries and run the command again. |
+| `mxv::restore::stopped_holds_other_files` | A restore of the name stopped after it made the workspace's directory, and the directory holds entries that the restore's mark does not account for. mxv deleted nothing and kept the mark. `mxv repair NAME` and `mxv remove --archived NAME` fail with the same code, and also when a symbolic link is at the directory's path. Move or delete the listed entries or the link and run the command again. |
 
 ## Archiving merged workspaces
 

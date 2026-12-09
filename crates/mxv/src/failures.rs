@@ -1341,10 +1341,10 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
         Error::DatedNamesTaken { name, last } => {
             vec![Field::new("name", name.as_str()), Field::new("last", last)]
         }
-        Error::StoppedRestoreHoldsOtherFiles { name, path, paths } => vec![
+        Error::StoppedRestoreHoldsOtherFiles { name, path, found } => vec![
             Field::new("name", name.as_str()),
             Field::new("path", shown(path)),
-            Field::new("paths", FieldValue::list(paths.iter())),
+            Field::new("paths", FieldValue::list(found.entries())),
         ],
         Error::MirrorBusy { mirror } => vec![Field::new("mirror", shown(mirror))],
         Error::TemplateInvalid { path, message } => vec![

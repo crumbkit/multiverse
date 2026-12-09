@@ -7,10 +7,9 @@ use std::path::Path;
 use crumbkit::{Age, Children, Line, Row};
 use multiverse::health::{Broken, Problem, Repair};
 use multiverse::{
-    Allow, Archive, Backend, BranchFate, Checkout, CheckoutRemoval, Cloned, ConsumerValue,
-    Deployed, DiskUsage, DisposableSource, Fate, IgnoredEntry, Kind, MANIFEST_FILE, Manifest,
-    ManifestSource, ProcessNote, ProcessState, ProcessStatus, Removal, Workspace, WorkspaceKind,
-    WorkspaceName,
+    Allow, Backend, BranchFate, Checkout, CheckoutRemoval, Cloned, ConsumerValue, Deployed,
+    DiskUsage, DisposableSource, Fate, IgnoredEntry, Kind, MANIFEST_FILE, Manifest, ManifestSource,
+    ProcessNote, ProcessState, ProcessStatus, Removal, Workspace, WorkspaceKind, WorkspaceName,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -20,8 +19,12 @@ use crate::failures::remove_line;
 use crate::run_failures::RunFailure;
 use crate::units::Size;
 
+mod archived;
 #[cfg(test)]
 mod tests;
+
+use archived::DeletedBranchRow;
+pub(crate) use archived::{deleted_branches, left_directory};
 
 /// One workspace, as `list` prints it.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -794,6 +797,9 @@ pub(crate) struct RemovalResult {
     /// What happens to the workspace's directory: `removed`, `missing` when
     /// it was already gone, or `kept` when it still holds other files.
     directory: DirectoryFate,
+    /// The branches that `mxv remove --archived` deletes because a restore
+    /// that stopped created them, or empty for every other removal.
+    branches_deleted: Vec<DeletedBranchRow>,
     /// What happens to each checkout and its branch.
     checkouts: Vec<CheckoutRemovalRow>,
     /// Whether `--force` allowed discarding uncommitted changes, untracked
@@ -953,6 +959,7 @@ impl RemovalResult {
             name: removal.workspace.name.to_string(),
             path: removal.workspace.path.display().to_string(),
             directory: removal.directory.into(),
+            branches_deleted: Vec::new(),
             checkouts: removal
                 .checkouts
                 .iter()
@@ -977,40 +984,6 @@ impl RemovalResult {
         }
     }
 
-    /// Returns the result of deleting `archive` and `volumes`, which a dry
-    /// run only planned when `planned` is set.
-    pub(crate) fn of_archive(
-        archive: &Archive,
-        volumes: Vec<String>,
-        warnings: Vec<String>,
-        planned: bool,
-    ) -> Self {
-        Self {
-            state: LifecycleState::of(planned),
-            name: archive.name.to_string(),
-            path: archive.path.display().to_string(),
-            directory: DirectoryFate::Missing,
-            checkouts: Vec::new(),
-            force: false,
-            delete_unmerged: false,
-            disposable: Vec::new(),
-            discarded: Vec::new(),
-            containers: Vec::new(),
-            volumes,
-            services: None,
-            manifest_paths: Vec::new(),
-            warnings,
-            manifest_deleted: None,
-            pins: archive
-                .checkouts
-                .iter()
-                .map(|checkout| checkout.pin.clone())
-                .collect(),
-            of_archive: true,
-            planned,
-        }
-    }
-
     /// Returns the result of a removal of `name` that had nothing to do,
     /// because no workspace has the name, or with `of_archive` no archive.
     /// `planned` is set on a dry run, as for every result.
@@ -1025,6 +998,7 @@ impl RemovalResult {
             name: name.to_string(),
             path: path.display().to_string(),
             directory: DirectoryFate::Missing,
+            branches_deleted: Vec::new(),
             checkouts: Vec::new(),
             force: false,
             delete_unmerged: false,
@@ -1094,19 +1068,7 @@ impl fmt::Display for RemovalResult {
             writeln!(formatter, "Warning: {warning}.")?;
         }
         if self.of_archive {
-            for pin in &self.pins {
-                writeln!(formatter, "mxv {deletes} the pin {pin}.")?;
-            }
-            for volume in &self.volumes {
-                writeln!(
-                    formatter,
-                    "mxv {deletes} the docker volume {volume} and the data in it."
-                )?;
-            }
-            if let Some(path) = &self.services {
-                writeln!(formatter, "mxv {deletes} the service data {path}.")?;
-            }
-            return write!(formatter, "mxv {deletes} the archive {}.", self.name);
+            return self.write_archived(formatter, deletes);
         }
         for path in &self.discarded {
             writeln!(formatter, "mxv {discards} {path}.")?;

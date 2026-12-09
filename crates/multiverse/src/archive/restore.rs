@@ -2,31 +2,32 @@
 //! state that the archive kept, and deleting an archive that nobody wants
 //! back.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::archive::host_files;
 use crate::archive::ignored::{self, IgnoredRefusal};
 use crate::archive::{
     Archive, ArchiveState, ArchivedCheckout, ArchivedOrigin, Archives, Kept, KeptRef, RECORD_FILE,
-    RestoreMark, RootKind, root,
+    RestoreMark, root,
 };
 use crate::backend::{Backend, RefHolder, WipCommits};
 use crate::error::Error;
 use crate::health::{self, Rebuilt};
-use crate::host::Host;
-use crate::marker::MARKER_FILE;
 use crate::name::WorkspaceName;
 use crate::record::{Checkout, Workspace, WorkspaceKind};
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::runs::Runs;
 use crate::store::{self, Created};
 use crate::workspaces::{
-    CloneStart, Entry, MadeSoFar, Mode, Workspaces, aside, default_branch, delete_directory,
+    CloneStart, Entry, MadeSoFar, Mode, Workspaces, default_branch, delete_directory,
 };
 
 mod refusal;
+mod stopped;
 
 pub use refusal::{LostPin, MirrorLoss, RestoreRefusal};
+use stopped::refuse_other_files;
+pub use stopped::{OtherFiles, StoppedBranch, StoppedRestore, Unrestored};
 
 /// What a restore may do beyond rebuilding from local state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,6 +69,8 @@ pub struct RestorePlan {
     pub force: bool,
     /// Whether the restore fetches each missing mirror from its origin.
     pub from_origin: bool,
+    /// What the restore first deletes of an earlier restore that stopped.
+    pub stopped: StoppedRestore,
 }
 
 /// The outcome of [`Workspaces::plan_restore`].
@@ -173,6 +176,10 @@ pub struct Restored {
     /// What the restore could not finish after it wrote the record, such
     /// as a pin that it could not delete.
     pub warnings: Vec<String>,
+    /// What the restore deleted of an earlier restore that stopped, before
+    /// it rebuilt the workspace. It makes each deleted branch again, at the
+    /// same commit.
+    pub stopped: StoppedRestore,
 }
 
 /// The outcome of [`Workspaces::restore`].
@@ -196,6 +203,9 @@ pub struct ArchivedRemoval {
     /// [`crate::Lifecycle::delete_archive`] deleted, or `None` when it had
     /// none or a live workspace has the archive's stable id.
     pub services: Option<std::path::PathBuf>,
+    /// What [`crate::Lifecycle::delete_archive`] deleted of a restore of the
+    /// archive that stopped.
+    pub stopped: StoppedRestore,
 }
 
 impl<B: Backend> Workspaces<B> {
@@ -212,7 +222,8 @@ impl<B: Backend> Workspaces<B> {
     /// Returns [`Error::StoppedRestoreHoldsOtherFiles`] when the archive
     /// holds the mark of a restore that stopped after it made the
     /// workspace's directory, and the directory holds an entry that the
-    /// mark does not account for. Returns the errors of [`Archives::read`],
+    /// mark does not account for. A symbolic link at its path refuses with
+    /// [`RestoreRefusal::NameTaken`]. Returns the errors of [`Archives::read`],
     /// and of the backend's lookups.
     pub fn plan_restore(
         &self,
@@ -322,7 +333,9 @@ impl<B: Backend> Workspaces<B> {
         if !gone.is_empty() {
             return refused(RestoreRefusal::MirrorMissing { checkouts: gone });
         }
+        let stopped = self.stopped_restore(&archive)?;
         Ok(RestorePlanned::Ready(Box::new(RestorePlan {
+            stopped,
             archive,
             missing_mirrors,
             force,
@@ -332,8 +345,10 @@ impl<B: Backend> Workspaces<B> {
 
     /// Rebuilds the workspace of `confirmed`, which
     /// [`Workspaces::plan_restore`] returned and the caller confirmed, and
-    /// deletes the archive. It checks the plan again first. A failure
-    /// deletes what the run made and keeps the archive.
+    /// deletes the archive. It checks the plan again first, and deletes of
+    /// an earlier restore that stopped only the directory and the branches
+    /// that `confirmed` names. A failure deletes what the run made and keeps
+    /// the archive.
     ///
     /// # Errors
     ///
@@ -345,6 +360,19 @@ impl<B: Backend> Workspaces<B> {
         archives: &Archives,
         confirmed: RestorePlan,
         runs: &Runs,
+    ) -> Result<RestoreOutcome, Error> {
+        self.restore_after_undo(archives, confirmed, runs, &mut StoppedRestore::nothing())
+    }
+
+    /// Restores as [`Workspaces::restore`] does, and writes what it deleted
+    /// of an earlier restore that stopped to `undone`, which holds it
+    /// when the restore then refuses or fails too.
+    pub(crate) fn restore_after_undo(
+        &self,
+        archives: &Archives,
+        confirmed: RestorePlan,
+        runs: &Runs,
+        undone: &mut StoppedRestore,
     ) -> Result<RestoreOutcome, Error> {
         self.same_host(archives)?;
         let name = confirmed.archive.name.clone();
@@ -364,9 +392,7 @@ impl<B: Backend> Workspaces<B> {
         // A restore that died left a mark of what it made. It is undone
         // here, under the lock that the caller holds, before this run makes
         // anything.
-        if original.restoring.is_some() {
-            self.undo_stopped_restore(archives, &mut original)?;
-        }
+        self.undo_stopped_restore(archives, &mut original, &confirmed.stopped, undone)?;
         let mut archive = original.clone();
         let mut warnings = Vec::new();
         let mut lost_pins = Vec::new();
@@ -448,6 +474,7 @@ impl<B: Backend> Workspaces<B> {
             lost,
             lost_pins,
             warnings,
+            stopped: undone.clone(),
         })))
     }
 
@@ -459,57 +486,6 @@ impl<B: Backend> Workspaces<B> {
             let _ = root::delete_entries(&archive.root, &archive.path);
         }
         self.undo(workspace, made)
-    }
-
-    /// Undoes what a restore of `archive` that died made, as the mark in the
-    /// record lists it, and writes the record without the mark. When the
-    /// mark says the restore made the workspace's directory, it deletes the
-    /// directory with everything in it, but only after it checks that the
-    /// mark accounts for every entry there, as [`refuse_other_files`]
-    /// says. It deletes an empty directory at the path when the mark was
-    /// written before the directory, because the restore may have died
-    /// between making it and writing the mark again. Each step tolerates
-    /// what is already gone, so the function can run again after it stops
-    /// partway.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::StoppedRestoreHoldsOtherFiles`] before it deletes
-    /// anything when the directory holds an entry that the mark does not
-    /// account for, and the errors of writing the record.
-    pub(crate) fn undo_stopped_restore(
-        &self,
-        archives: &Archives,
-        archive: &mut Archive,
-    ) -> Result<(), Error> {
-        let Some(RestoreMark(mut made)) = archive.restoring.clone() else {
-            return Ok(());
-        };
-        refuse_other_files(archive, &self.host)?;
-        made.record_not_ours = true;
-        let workspace = archive.workspace().finished().with_host(&self.host);
-        let mut clean = self.unmake(archive, &workspace, &made);
-        if made.directory {
-            // What the run left beside what the mark lists, such as a
-            // half-written temporary file, goes with the directory it made,
-            // and the directory is then empty for a second pass.
-            delete_directory(&archive.path)?;
-            if !clean {
-                clean = self.unmake(archive, &workspace, &made);
-            }
-        } else {
-            let _ = std::fs::remove_dir(&archive.path);
-        }
-        if !clean {
-            return Err(Error::Unwritable {
-                path: archive.path.clone(),
-                source: std::io::Error::other(
-                    "mxv could not delete everything that the stopped restore made, so the archive keeps its mark and the next restore or repair tries again",
-                ),
-            });
-        }
-        archive.restoring = None;
-        archives.write(archive)
     }
 
     /// Writes the record of `name` without its mark after a failed restore
@@ -1092,6 +1068,7 @@ impl<B: Backend> Workspaces<B> {
                 archive,
                 warnings: Vec::new(),
                 services: None,
+                stopped: StoppedRestore::default(),
             });
         }
         let warnings = self.delete_pins(&archive);
@@ -1101,6 +1078,7 @@ impl<B: Backend> Workspaces<B> {
             archive,
             warnings,
             services: None,
+            stopped: StoppedRestore::default(),
         })
     }
 
@@ -1167,152 +1145,6 @@ fn path_is_free(archive: &Archive) -> Result<bool, Error> {
         }
         _ => Ok(false),
     }
-}
-
-/// Refuses with [`Error::StoppedRestoreHoldsOtherFiles`] when the mark of
-/// `archive` says that its stopped restore made the workspace's directory
-/// and the directory holds an entry that the mark does not account for. A
-/// directory that the restore made holds only what the run wrote, so any
-/// other entry is the person's, and deleting the directory would lose it.
-///
-/// # Errors
-///
-/// Returns the refusal, and [`Error::StateUnreadable`] when a directory
-/// cannot be read.
-pub(crate) fn refuse_other_files(archive: &Archive, host: &Host) -> Result<(), Error> {
-    let Some(RestoreMark(made)) = &archive.restoring else {
-        return Ok(());
-    };
-    if !made.directory {
-        return Ok(());
-    }
-    let paths = other_files(archive, made, host)?;
-    if paths.is_empty() {
-        return Ok(());
-    }
-    Err(Error::StoppedRestoreHoldsOtherFiles {
-        name: archive.name.clone(),
-        path: archive.path.clone(),
-        paths,
-    })
-}
-
-/// What the mark of a stopped restore accounts for in the workspace's
-/// directory.
-struct Accounted {
-    /// Each checkout that the run started, and the name that an undo that
-    /// stopped partway moved it aside to. Everything inside belongs to the
-    /// run.
-    whole: Vec<PathBuf>,
-    /// Each file or link that the run wrote at the root: `AGENTS.md`, the
-    /// manifest, the marker and the archive's root files.
-    files: Vec<PathBuf>,
-    /// Each directory among the archive's root entries, whose own entries
-    /// are checked against the archive's list.
-    dirs: Vec<PathBuf>,
-}
-
-/// Returns each entry of the directory of `archive` that `made` does not
-/// account for, relative to the directory and sorted. The mark accounts
-/// for each checkout that the run started, `AGENTS.md`, the archive's root
-/// entries and the manifest once the run marked them as written, the
-/// marker once it did, and the temporary file `.<name>.<pid>.<n>.tmp` or
-/// `.<name>.<pid>.tmp` that a write of one of those files leaves when it
-/// stops.
-fn other_files(archive: &Archive, made: &MadeSoFar, host: &Host) -> Result<Vec<String>, Error> {
-    let workspace = archive.workspace().with_host(host);
-    let started = made.clones.max(made.branches.len());
-    let mut accounted = Accounted {
-        whole: Vec::new(),
-        files: Vec::new(),
-        dirs: Vec::new(),
-    };
-    for checkout in workspace.checkouts.iter().take(started) {
-        accounted.whole.push(checkout.path.clone());
-        accounted.whole.extend(aside(&checkout.path, host));
-    }
-    // The run marks `AGENTS.md`, the manifest and the root files as written
-    // in one step, before it writes any of them.
-    if made.agents {
-        accounted.files.push(workspace.agents_file());
-        for entry in &archive.root {
-            let path = archive.path.join(&entry.path);
-            match entry.kind {
-                RootKind::Directory { .. } => accounted.dirs.push(path),
-                RootKind::File { .. } | RootKind::Link { .. } => accounted.files.push(path),
-            }
-        }
-    }
-    if made.manifest {
-        accounted.files.push(workspace.manifest_file());
-    }
-    if made.marker {
-        accounted.files.push(archive.path.join(MARKER_FILE));
-    }
-    if made.host {
-        accounted.whole.push(archive.path.join(host.host_dir()));
-    }
-    let mut found = Vec::new();
-    find_other_files(&archive.path, "", &accounted, &mut found)?;
-    found.sort();
-    Ok(found)
-}
-
-/// Adds each entry of `dir` that `accounted` does not account for to
-/// `found`, as `prefix` followed by its name, and looks inside each
-/// directory of the archive's root entries.
-fn find_other_files(
-    dir: &Path,
-    prefix: &str,
-    accounted: &Accounted,
-    found: &mut Vec<String>,
-) -> Result<(), Error> {
-    let unreadable = |source| Error::StateUnreadable {
-        path: dir.to_path_buf(),
-        source,
-    };
-    let entries = match store::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(unreadable(source)),
-    };
-    for entry in entries {
-        let entry = entry.map_err(unreadable)?;
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let shown = if prefix.is_empty() {
-            name.clone()
-        } else {
-            format!("{prefix}/{name}")
-        };
-        if accounted.files.contains(&path) {
-            continue;
-        }
-        // A checkout and a root directory entry are directories that the
-        // run made. Anything else at their path, such as a regular file or
-        // a link, is the person's.
-        let directory = || std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
-        if accounted.whole.contains(&path) {
-            if !directory() {
-                found.push(shown);
-            }
-            continue;
-        }
-        if accounted.dirs.contains(&path) {
-            if directory() {
-                find_other_files(&path, &shown, accounted, found)?;
-            } else {
-                found.push(shown);
-            }
-            continue;
-        }
-        let half_written =
-            store::temp_of(&name).any(|target| accounted.files.contains(&dir.join(target)));
-        if !half_written {
-            found.push(shown);
-        }
-    }
-    Ok(())
 }
 
 /// Returns the checkout's folder of the archived path `path`, such as `app`

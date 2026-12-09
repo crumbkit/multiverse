@@ -647,6 +647,13 @@
           "description": "The workspace's directory.",
           "type": "string"
         },
+        "directory_deleted": {
+          "description": "The workspace's directory when a restore that stopped had left it\nand the run first deleted it with everything in it, or would on a dry\nrun, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "stale_pins": {
           "description": "The pins of the archive record that an earlier restore rebuilt and\nstopped before it deleted, which an unchanged run deleted with the\nrecord, or would delete on a dry run. Empty otherwise.",
           "type": "array",
@@ -708,6 +715,7 @@
         "state",
         "name",
         "path",
+        "directory_deleted",
         "stale_pins",
         "checkouts",
         "put_back",

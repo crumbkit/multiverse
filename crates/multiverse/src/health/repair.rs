@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use phase::calendar::civil_from_days;
 
-use crate::archive::{Archive, ArchiveId, ArchiveRecords, ArchivedRemoval, Archives, RestoreMark};
+use crate::archive::{
+    Archive, ArchiveId, ArchiveRecords, ArchivedRemoval, Archives, RestoreMark, StoppedRestore,
+};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::name::{MOST_NAME_BYTES, WorkspaceName};
@@ -190,9 +192,10 @@ impl<B: Backend> Workspaces<B> {
                         .is_ok_and(|mut entries| entries.next().is_none());
                 // A dry run refuses as the repair would, before the
                 // repair deletes anything.
-                crate::archive::refuse_other_files(&archive, &self.host)?;
+                let stopped = self.stopped_restore(&archive)?;
                 if mode == Mode::Change {
-                    self.undo_stopped_restore(archives, &mut archive)?;
+                    let mut gone = StoppedRestore::default();
+                    self.undo_stopped_restore(archives, &mut archive, &stopped, &mut gone)?;
                 }
                 Ok(Repaired::Undone {
                     archive: Box::new(archive),

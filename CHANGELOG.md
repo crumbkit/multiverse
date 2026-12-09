@@ -370,6 +370,37 @@ workspace may need to act on.
 
 ### Fixed
 
+- `mxv remove --archived` names the workspace's directory and each git
+  branch that it deletes because an `mxv restore` was killed partway. The
+  question, the dry run and the result name them, and in `mxv/remove/v1`
+  `directory` is `removed` in place of `missing` and the new
+  `branches_deleted` lists each branch with its repository and its number
+  of unmerged commits. Before, no text named them, and a yes deleted files
+  and commits that a person had made in that directory since. When a
+  restore is killed while the question is open, mxv now deletes nothing and
+  fails with `mxv::archive::changed`.
+- `mxv remove --archived` and `mxv repair` after a killed restore no longer
+  delete files through a symbolic link at the workspace's path, such as one
+  left after moving the directory away. They delete nothing and fail with
+  `mxv::restore::stopped_holds_other_files`.
+- `mxv restore` after a killed restore says that it first deletes the
+  workspace's directory with everything in it. Its question, its dry run
+  and its result name the directory, and `mxv/restore/v1` gains
+  `directory_deleted`. When another restore is killed while the question is
+  open, mxv changes nothing and fails with `mxv::restore::changed`. When the
+  restore deletes the directory and then fails, its error names the
+  directory too.
+- In the library, `Workspaces::stopped_restore` returns what undoing a
+  killed restore deletes, as a `StoppedRestore`, and replaces
+  `Lifecycle::check_stopped_restore`. A program that calls
+  `Lifecycle::delete_archive` passes that value with
+  `VolumesAsked::with_stopped`, and without it gets
+  `ArchiveDeleted::Changed` when the deletion would delete such a directory
+  or branch. `RestorePlan`, `Restored` and `ArchivedRemoval` gain `stopped`.
+  `Lifecycle::restore` returns the new `Restoration::Unrestored` when it
+  deleted such a directory and then refused or failed, and
+  `Error::StoppedRestoreHoldsOtherFiles` holds `found`, an `OtherFiles`, in
+  place of `paths`.
 - An `mxv remove` that fails after it deleted the workspace's record, such
   as because docker refuses to delete a volume in use, now fails with
   `mxv::remove::unfinished`. It names the run files, docker volumes and

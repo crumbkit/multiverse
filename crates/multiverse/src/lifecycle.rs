@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::archive::{
     Archive, ArchiveOptions, ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRefusal,
     ArchiveState, ArchivedRemoval, Archives, RestoreOptions, RestoreOutcome, RestorePlan,
-    RestorePlanned, RestoreRefusal, Restored,
+    RestorePlanned, RestoreRefusal, Restored, StoppedRestore, Unrestored,
 };
 use crate::disk::DisposablePath;
 use crate::error::Error;
@@ -124,15 +124,18 @@ pub enum Removed {
     Unstoppable(Unstoppable),
 }
 
-/// The docker volumes, and for an archive the running units, that the
-/// question of an archive or of its deletion named, which the command may
-/// delete and stop.
+/// The docker volumes, for an archive the running units, and for the
+/// deletion of an archive what a stopped restore left, that the question
+/// named, which the command may delete and stop.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VolumesAsked {
     /// The volumes' docker names, or none when the question named none.
     volumes: Vec<String>,
     /// The units that the question of an archive said it stops.
     units: Vec<String>,
+    /// What the question of an archive's deletion said it deletes of a
+    /// stopped restore.
+    stopped: StoppedRestore,
 }
 
 impl VolumesAsked {
@@ -143,6 +146,7 @@ impl VolumesAsked {
         Self {
             volumes,
             units: Vec::new(),
+            stopped: StoppedRestore::nothing(),
         }
     }
 
@@ -152,6 +156,17 @@ impl VolumesAsked {
     #[must_use]
     pub fn with_units(mut self, units: Vec<String>) -> Self {
         self.units = units;
+        self
+    }
+
+    /// Returns what the question allowed, and also that the deletion of an
+    /// archive deletes `stopped`, which [`Workspaces::stopped_restore`]
+    /// returned. A directory or a branch that the deletion would also delete
+    /// and that the question did not name ends it with
+    /// [`ArchiveDeleted::Changed`].
+    #[must_use]
+    pub fn with_stopped(mut self, stopped: StoppedRestore) -> Self {
+        self.stopped = stopped;
         self
     }
 }
@@ -165,8 +180,9 @@ pub enum ArchiveDeleted {
     /// No archive has the name, so nothing was deleted.
     Unchanged,
     /// The archive of the name is another one than the question was about,
-    /// is no longer finished, or docker holds a volume that the question did
-    /// not name, and nothing was deleted.
+    /// is no longer finished, or docker holds a volume or a stopped restore
+    /// left a directory or a branch that the question did not name, and
+    /// nothing was deleted.
     Changed,
     /// The live workspace of this name has the stable id of the archive, so
     /// the docker volumes are its own, and nothing was deleted.
@@ -260,10 +276,20 @@ pub enum Restoration {
     /// `mxv repair` deletes it.
     Unchanged,
     /// The archive of the name is another one than the confirmed plan was
-    /// about, and nothing was built.
+    /// about, or a stopped restore left a directory that the plan does not
+    /// name, and nothing was deleted or built.
     Changed,
-    /// The restore cannot go ahead, and nothing was built.
+    /// The restore cannot go ahead, and nothing was deleted or built.
     Refused(RestoreRefusal),
+    /// The restore deleted the directory that an earlier restore left, which
+    /// `stopped` names, and then ended without the workspace. The archive
+    /// stays.
+    Unrestored {
+        /// What the restore deleted of the earlier one.
+        stopped: StoppedRestore,
+        /// Why it ended.
+        why: Box<Unrestored>,
+    },
 }
 
 /// What [`Lifecycle::repair`] did.
@@ -423,24 +449,6 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         self.delete_archive_held(&lock, confirmed, asked)
     }
 
-    /// Refuses with [`Error::StoppedRestoreHoldsOtherFiles`] when `archive`
-    /// holds the mark of a restore that stopped after it made the
-    /// workspace's directory, no workspace holds its name, and the
-    /// directory holds an entry that the mark does not account for. A dry
-    /// run of `mxv remove --archived` calls it, so it refuses as the
-    /// removal would. It changes nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns the refusal, and the errors of reading the workspace record
-    /// and the directory.
-    pub fn check_stopped_restore(&self, archive: &Archive) -> Result<(), Error> {
-        if archive.restoring.is_some() && self.workspaces.store.read(&archive.name)?.is_none() {
-            crate::archive::refuse_other_files(archive, &self.workspaces.host)?;
-        }
-        Ok(())
-    }
-
     /// Deletes the archive that `confirmed` is, for a caller that holds the
     /// lock of its name as `lock`, because a second lock of one name in one
     /// process waits and fails with [`Error::Busy`]. It reads the archive of
@@ -459,6 +467,9 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// that workspace's. An archive that holds the mark of a restore that died,
     /// with no workspace of the name, has what that restore made deleted
     /// before its record goes, because the mark goes with the record.
+    /// [`Workspaces::stopped_restore`] decides what that is again here, and
+    /// when it names a directory or a branch that `asked` did not, nothing is
+    /// deleted.
     ///
     /// # Errors
     ///
@@ -469,7 +480,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// [`Error::StoppedRestoreHoldsOtherFiles`], before it deletes
     /// anything, when the archive holds the mark of a stopped restore whose
     /// directory holds an entry that the mark does not account for, as
-    /// [`Lifecycle::check_stopped_restore`] says. Returns the errors of the
+    /// [`Workspaces::stopped_restore`] says. Returns the errors of the
     /// archive's record, of docker, of the deletion of the secrets, such as
     /// [`Error::KeychainRefused`], which keeps the archive, and of
     /// [`Workspaces::remove_archive`]; when one of those fails, the
@@ -488,11 +499,13 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         if archive.id != confirmed.id || archive.state != ArchiveState::Archived {
             return Ok(ArchiveDeleted::Changed);
         }
-        // A stopped restore whose directory holds the person's files is
-        // refused before the volumes go, so the refusal deletes nothing.
-        self.check_stopped_restore(&archive)?;
-        let stopped =
-            archive.restoring.is_some() && self.workspaces.store.read(&archive.name)?.is_none();
+        // A stopped restore whose directory holds the person's files, or
+        // that left more than the question named, ends the deletion before
+        // the volumes go, so nothing is deleted.
+        let stopped = self.workspaces.stopped_restore(&archive)?;
+        if !asked.stopped.covers(&stopped) {
+            return Ok(ArchiveDeleted::Changed);
+        }
         if !asked.volumes.is_empty() {
             if let Some(workspace) = self.volumes_in_use(&archive)? {
                 return Ok(ArchiveDeleted::VolumesInUse(workspace));
@@ -534,14 +547,20 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         // with the record, so it is undone first. A workspace that holds the
         // name means the restore finished, and the mark is stale.
         let mut archive = archive;
-        if stopped {
-            self.workspaces
-                .undo_stopped_restore(self.archives, &mut archive)?;
+        let mut undone = StoppedRestore::nothing();
+        if archive.restoring.is_some() && self.workspaces.store.read(&archive.name)?.is_none() {
+            self.workspaces.undo_stopped_restore(
+                self.archives,
+                &mut archive,
+                &stopped,
+                &mut undone,
+            )?;
         }
         let mut removed = self
             .workspaces
             .remove_archive(self.archives, archive, Mode::Change)?;
         removed.services = services;
+        removed.stopped = undone;
         Ok(ArchiveDeleted::Done(Box::new(removed)))
     }
 
@@ -803,9 +822,11 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
 
     /// Restores the archive that `confirmed` planned. It takes the lock of
     /// the archive's name and plans the restore again. A plan that names
-    /// another archive than the confirmed one ends the run with
+    /// another archive than the confirmed one, or a directory of a stopped
+    /// restore that the confirmed one does not name, ends the run with
     /// [`Restoration::Changed`], and a name that a workspace holds again
-    /// ends it with [`Restoration::Unchanged`], before anything is built.
+    /// ends it with [`Restoration::Unchanged`], before anything is deleted
+    /// or built.
     /// Then it rebuilds the workspace, writes its record and deletes the
     /// archive, and it holds the lock through the last write.
     ///
@@ -814,16 +835,35 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     /// Returns [`Error::Busy`] when another command holds the lock for the
     /// whole lock wait, and the errors of the plan and of
     /// [`Workspaces::restore`]. A failure deletes what the run made and
-    /// keeps the archive.
+    /// keeps the archive. One after the run deleted the directory of an
+    /// earlier restore returns [`Restoration::Unrestored`] instead.
     pub fn restore(&self, confirmed: &RestorePlan) -> Result<Restoration, Error> {
         let name = &confirmed.archive.name;
         let _lock = self.runs.lock(name)?;
         let options = RestoreOptions::new(confirmed.force, confirmed.from_origin);
         match self.workspaces.plan_restore(self.archives, name, options)? {
-            RestorePlanned::Ready(plan) if plan.archive.id == confirmed.archive.id => {
-                match self.workspaces.restore(self.archives, *plan, self.runs)? {
-                    RestoreOutcome::Restored(restored) => Ok(Restoration::Done(restored)),
-                    RestoreOutcome::Refused(refusal) => Ok(Restoration::Refused(refusal)),
+            RestorePlanned::Ready(plan)
+                if plan.archive.id == confirmed.archive.id
+                    && confirmed.stopped.covers_directory(&plan.stopped) =>
+            {
+                let mut stopped = StoppedRestore::nothing();
+                let why = match self.workspaces.restore_after_undo(
+                    self.archives,
+                    *plan,
+                    self.runs,
+                    &mut stopped,
+                ) {
+                    Ok(RestoreOutcome::Restored(done)) => return Ok(Restoration::Done(done)),
+                    Ok(RestoreOutcome::Refused(refusal)) => Unrestored::Refused(refusal),
+                    Err(error) => Unrestored::Failed(error),
+                };
+                match (stopped.directory.is_some(), why) {
+                    (true, why) => Ok(Restoration::Unrestored {
+                        stopped,
+                        why: Box::new(why),
+                    }),
+                    (false, Unrestored::Refused(refusal)) => Ok(Restoration::Refused(refusal)),
+                    (false, Unrestored::Failed(error)) => Err(error),
                 }
             }
             RestorePlanned::Ready(_) => Ok(Restoration::Changed),
