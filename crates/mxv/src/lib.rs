@@ -13,6 +13,7 @@ mod clean;
 mod cli;
 mod clock;
 mod config;
+mod definition;
 mod environment;
 mod exec;
 mod failures;
@@ -68,6 +69,10 @@ pub use crate::cli::{Cli, TOOL};
 use crate::cli::{
     CommandsCommand, CompletionCommand, FiguresCommand, PortsCommand, RunsCommand, SKILL,
     SchemasCommand, SelfCommand, Verb,
+};
+#[doc(hidden)]
+pub use crate::definition::{
+    DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT,
 };
 #[doc(hidden)]
 pub use crate::environment::{Bases, Environment, VARIABLES, Variable};
@@ -144,6 +149,11 @@ pub const NEEDS_CODES: &[Code<'static>] = needs::NeedsFailure::CODES;
 #[doc(hidden)]
 pub const PROXY_CODES: &[Code<'static>] = proxy::CODES;
 
+/// Every failure code that only `mxv definition` has, which the tests pass
+/// to crumbkit-test's codes, recovery and twin checks beside [`CODES`].
+#[doc(hidden)]
+pub const DEFINITION_CODES: &[Code<'static>] = definition::DefinitionFailure::CODES;
+
 /// Every failure code of the process verbs, which the tests pass to
 /// crumbkit-test's codes, recovery and twin checks beside [`CODES`].
 #[doc(hidden)]
@@ -207,11 +217,8 @@ where
         Verb::List(args) => crumbkit::finish(output, verbs::LIST, verbs::list(environment, &args)),
         Verb::Show(args) => crumbkit::finish(output, verbs::SHOW, verbs::show(environment, &args)),
         Verb::Cd(args) => crumbkit::finish(output, verbs::CD, verbs::cd(environment, &args)),
-        Verb::Needs(args) => crumbkit::finish(
-            output,
-            needs::NEEDS,
-            Ok::<_, crumbkit::Error>(needs::needs(environment, &args)),
-        ),
+        Verb::Needs(args) => needs::finish(output, environment, &args),
+        Verb::Definition(args) => definition::finish(output, environment, &args),
         Verb::Preflight(args) => {
             let result = preflight::preflight(environment, &args, output.no_input());
             crumbkit::finish(output, preflight::PREFLIGHT, result)

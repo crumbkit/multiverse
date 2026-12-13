@@ -2,7 +2,7 @@ Create, archive and restore task workspaces that span several git repositories
 
 Usage: mxv [OPTIONS] <COMMAND>
 
-Work in a workspace:                 new, add, list, show, cd, preflight, needs
+Work in a workspace:                 new, add, list, show, cd, preflight, needs, definition
 Run a workspace's app:               up, down, restart, status, logs, exec, run, ports, grant, revoke
 Serve a workspace at a stable name:  proxy
 Put a workspace away:                archive, restore, repair, remove

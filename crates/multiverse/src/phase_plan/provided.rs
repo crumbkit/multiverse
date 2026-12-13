@@ -905,7 +905,7 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
 /// Returns the ports that `unit` uses: a process's `ports`, its `listen`,
 /// the ports its `env` names and its readiness port, and a container's
 /// published ports.
-fn unit_ports(unit: Unit<'_>) -> BTreeSet<&str> {
+pub(crate) fn unit_ports(unit: Unit<'_>) -> BTreeSet<&str> {
     match unit {
         Unit::Process(process) => {
             let mut ports: BTreeSet<&str> = process.ports.values().map(String::as_str).collect();
