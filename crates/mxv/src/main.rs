@@ -41,6 +41,11 @@ fn main() -> ExitCode {
     if mxv::is_postgres(&args) {
         return mxv::postgres(&args, &vars);
     }
+    // phase starts the app `mxv-mysql` as `mxv phase mysql`, which writes
+    // no usage line and reads only its arguments and the admin's password.
+    if mxv::is_mysql(&args) {
+        return mxv::mysql(&args, &vars);
+    }
     // phase starts the app `mxv-services` as `mxv phase services`, which
     // writes no usage line and reads only its arguments.
     if mxv::is_services(&args) {

@@ -60,6 +60,7 @@ pub(super) fn service_apps(inputs: &Inputs<'_>) -> Result<Vec<Planned>, Unrunnab
             Backend::Postgres => super::native::postgres_app(inputs)?,
             Backend::Redis => super::native::redis_app(inputs)?,
             Backend::Smtp => super::native::smtp_app(inputs)?,
+            Backend::Mysql => super::native::mysql_app(inputs)?,
         });
     }
     apps.push(provision_app(inputs)?);
@@ -103,8 +104,8 @@ pub(super) fn service_connects(manifest: &Manifest, process: &Process) -> Vec<St
 /// Returns the inputs of `process` that come from the services it needs:
 /// the database index of each redis service, so that `up` restarts the
 /// process with its new URL when a service added, removed or renamed
-/// before it moves its index, and for a process that needs a postgres
-/// service the fingerprint of the workspace's secret, so that `up`
+/// before it moves its index, and for a process that needs a postgres or
+/// mysql service the fingerprint of the workspace's secret, so that `up`
 /// restarts it with its new password when the secret is new.
 pub(super) fn service_inputs(
     inputs: &Inputs<'_>,
@@ -117,7 +118,7 @@ pub(super) fn service_inputs(
     );
     if manifest
         .needed(process)
-        .any(|(_, service)| service.kind == ServiceKind::Postgres)
+        .any(|(_, service)| matches!(service.kind, ServiceKind::Postgres | ServiceKind::Mysql))
     {
         values.extend(super::native::secret_input(inputs));
     }
@@ -197,7 +198,13 @@ fn services_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
 /// backend restarted, which loses the resources of its memory, and
 /// whenever the resources change.
 fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let spec = Spec::of(inputs.manifest, inputs.ports, &super::native::psql(inputs));
+    let client = super::native::mysql_client(inputs);
+    let spec = Spec::of(
+        inputs.manifest,
+        inputs.ports,
+        &super::native::psql(inputs),
+        (&client, inputs.native.data.as_ref()),
+    );
     let run = own_command(inputs, PROVISION_APP, PROVISION_WORD, [spec.to_argument()])?;
     let mut plan = AppPlan::new(
         app_name(PROVISION_APP)?,
@@ -210,13 +217,14 @@ fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
         .into_iter()
         .map(|backend| app_name(backend.app()))
         .collect::<Result<_, _>>()?;
-    // The postgres services' passwords derive from the workspace's
-    // secret, which reaches the provisioning through its environment.
+    // The postgres and mysql services' passwords derive from the
+    // workspace's secret, which reaches the provisioning through its
+    // environment.
     let vars: Vec<(String, Redacted)> = inputs
         .native
         .secret
         .iter()
-        .filter(|_| spec.postgres.is_some())
+        .filter(|_| spec.postgres.is_some() || spec.mysql.is_some())
         .map(|secret| (SECRET_VARIABLE.to_owned(), secret.hex()))
         .collect();
     let mut main = ProcessPlan::new(main_process()?, run);
@@ -225,7 +233,7 @@ fn provision_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     main.stop.grace = inputs.grace;
     main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
     // A new secret means new passwords, which the provisioning sets.
-    if spec.postgres.is_some() {
+    if spec.postgres.is_some() || spec.mysql.is_some() {
         main.inputs = super::native::secret_input(inputs);
     }
     plan.processes = vec![main];

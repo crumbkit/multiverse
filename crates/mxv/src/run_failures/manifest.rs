@@ -5,6 +5,10 @@ use multiverse::{ManifestError, ManifestProblem};
 
 use crate::failures::shown;
 
+/// The hint for a database or role name that the checkout's folder makes
+/// too long.
+const SHORTER_FOLDER: &str = "give the checkout a shorter folder name with `--as`";
+
 /// Returns the recovery of a manifest that cannot be used.
 pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
     match &error.problem {
@@ -55,9 +59,19 @@ pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
             shown(&error.path),
             multiverse::quoted(unit)
         )),
-        ManifestProblem::PostgresNameTooLong { .. } => {
-            Recovery::hint("give the checkout a shorter folder name with `--as`")
+        ManifestProblem::PostgresNameTooLong { .. } => Recovery::hint(SHORTER_FOLDER),
+        ManifestProblem::MysqlDatabase {
+            checkout: Some(_),
+            problem,
+            ..
+        } if matches!(**problem, multiverse::MysqlDatabaseProblem::TooLong { .. }) => {
+            Recovery::hint(SHORTER_FOLDER)
         }
+        ManifestProblem::MysqlDatabase { service, .. } => Recovery::hint(format!(
+            "rename the mysql service {} in {}",
+            multiverse::quoted(service),
+            shown(&error.path)
+        )),
         _ if error.line.is_some() => Recovery::hint(format!(
             "fix the line of {} that the message names",
             shown(&error.path)
@@ -116,6 +130,17 @@ pub(super) fn manifest_fields(error: &ManifestError) -> Vec<Field<'_>> {
                 multiverse::is_quotable(checkout).then(|| Field::new("checkout", checkout)),
             );
             fields.push(Field::new("service", service));
+        }
+        ManifestProblem::MysqlDatabase {
+            checkout, service, ..
+        } => {
+            fields.extend(
+                checkout
+                    .as_deref()
+                    .filter(|checkout| multiverse::is_quotable(checkout))
+                    .map(|checkout| Field::new("checkout", checkout)),
+            );
+            fields.extend(multiverse::is_quotable(service).then(|| Field::new("service", service)));
         }
         _ => {}
     }

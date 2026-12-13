@@ -47,6 +47,17 @@ const REDIS_DIR: &str = "redis";
 /// [`POSTGRES_DIR`].
 pub(crate) const POSTGRES_INIT_DIR: &str = "postgres.init";
 
+/// The data directory of the MySQL server.
+pub(crate) const MYSQL_DIR: &str = "mysql";
+
+/// The directory that `mysqld --initialize-insecure` writes before it is
+/// renamed to [`MYSQL_DIR`].
+pub(crate) const MYSQL_INIT_DIR: &str = "mysql.init";
+
+/// The directory, mode 0700, of the MySQL server's socket and pid file and
+/// of the files that give `mysqld` and `mysql` the admin's password.
+pub(crate) const MYSQL_RUN_DIR: &str = "mysql.run";
+
 /// The number of random bytes of a secret.
 const SECRET_BYTES: usize = 32;
 
@@ -83,6 +94,60 @@ impl ServiceData {
     #[must_use]
     pub fn postgres(&self) -> PathBuf {
         self.dir.join(POSTGRES_DIR)
+    }
+
+    /// Returns the data directory of the MySQL server.
+    #[must_use]
+    pub fn mysql(&self) -> PathBuf {
+        self.dir.join(MYSQL_DIR)
+    }
+
+    /// Returns the directory that `mysqld` initialises the data in.
+    #[must_use]
+    pub fn mysql_init(&self) -> PathBuf {
+        self.dir.join(MYSQL_INIT_DIR)
+    }
+
+    /// Returns the directory of the MySQL server's socket, pid file and
+    /// password files.
+    #[must_use]
+    pub fn mysql_run(&self) -> PathBuf {
+        self.dir.join(MYSQL_RUN_DIR)
+    }
+
+    /// Reports whether the service data holds MySQL data, a `mysql/`
+    /// directory.
+    #[must_use]
+    pub fn holds_mysql(&self) -> bool {
+        std::fs::symlink_metadata(self.mysql()).is_ok()
+    }
+
+    /// Reports whether the service data holds a PostgreSQL cluster, a
+    /// `postgres/` directory.
+    #[must_use]
+    pub fn holds_postgres(&self) -> bool {
+        std::fs::symlink_metadata(self.postgres()).is_ok()
+    }
+
+    /// Returns the servers whose databases a question names: `PostgreSQL`
+    /// for service data without MySQL data, as before mxv ran MySQL,
+    /// `MySQL` when only MySQL data is there, and `PostgreSQL and MySQL`
+    /// when both are.
+    #[must_use]
+    pub fn database_servers(&self) -> &'static str {
+        Self::servers_named(self.holds_postgres(), self.holds_mysql())
+    }
+
+    /// Returns the servers that [`ServiceData::database_servers`] names for
+    /// service data that holds a PostgreSQL cluster when `postgres` is set
+    /// and MySQL data when `mysql` is set.
+    #[must_use]
+    pub const fn servers_named(postgres: bool, mysql: bool) -> &'static str {
+        match (postgres, mysql) {
+            (_, false) => "PostgreSQL",
+            (false, true) => "MySQL",
+            (true, true) => "PostgreSQL and MySQL",
+        }
     }
 
     /// Returns the working directory of `mxv-redis`.

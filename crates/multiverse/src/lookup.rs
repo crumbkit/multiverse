@@ -54,6 +54,7 @@ use crate::record::{Checkout, Workspace};
 use crate::service::native::postgres::most_service_bytes;
 use crate::service::{Service, ServiceKind};
 
+mod mysql;
 #[cfg(test)]
 mod tests;
 
@@ -562,10 +563,12 @@ impl Workspace {
         // The checkout's own file holds its needs under the checkout's
         // folder, and the workspace manifest's stay under the workspace.
         let manifest = match (manifest, checkout) {
-            (Some(manifest), Some(checkout)) if inputs.workspace.as_deref() != Some(path) => {
-                Some(manifest.held_by(holder_of(checkout)))
-            }
-            (manifest, _) => manifest,
+            (Some(manifest), Some(checkout)) if inputs.workspace.as_deref() != Some(path) => Some(
+                mysql::own(manifest.held_by(holder_of(checkout)), &checkout.name, path)?,
+            ),
+            (manifest, _) => manifest
+                .map(|manifest| mysql::named(manifest, path))
+                .transpose()?,
         };
         // A linked workspace manifest may be a repository's, so it marks
         // no provider deployed.
@@ -795,7 +798,14 @@ impl Workspace {
                     Ok(Some(own)) => {
                         let prefix = checkout_prefix(&checkout.name);
                         let renamed = own.renamed(&|name| prefixed(&prefix, name));
-                        Some(self.check_postgres_names(checkout, renamed))
+                        let file = checkout.path.join(&*self.names.file);
+                        Some(self.check_postgres_names(checkout, renamed).and_then(
+                            |(checkout, renamed)| {
+                                let renamed =
+                                    mysql::renamed(renamed, &checkout.name, &prefix, &file)?;
+                                Ok((checkout, renamed))
+                            },
+                        ))
                     }
                     Ok(None) => None,
                     Err(error) => Some(Err(error)),
@@ -932,6 +942,9 @@ impl Workspace {
                 problem: ManifestProblem::Invalid { message },
             })?;
         }
+        let merged = merged
+            .map(|merged| mysql::named(merged, &self.manifest_file()))
+            .transpose()?;
         self.check_deployed(merged)
     }
 }

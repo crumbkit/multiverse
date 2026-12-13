@@ -76,6 +76,16 @@ impl Host {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// Writes a fake `mysqld` whose version line names `server`, with
+    /// `mysql` beside it.
+    fn mysql(&self, server: &str) {
+        self.program("mysql", "mysql  Ver 9.7.4 for macos15 on arm64");
+        self.program(
+            "mysqld",
+            &format!("mysqld  Ver {server} for macos15 on arm64 (MySQL Community Server - GPL)"),
+        );
+    }
+
     /// Writes a fake `redis-server` of `version`.
     fn redis(&self, version: &str) {
         self.program(
@@ -160,6 +170,7 @@ fn plan_of(text: &str, native: Native) -> Result<Built, Unrunnable> {
         ("mxv-smtp".to_owned(), 41_004),
         ("mxv-smtp-http".to_owned(), 41_005),
         ("mxv-aws".to_owned(), 41_006),
+        ("mxv-mysql".to_owned(), 41_007),
     ]);
     let workspace = WorkspaceName::try_from("triage".to_owned()).unwrap();
     let id = WorkspaceId::try_from("ws-1".to_owned()).unwrap();
@@ -949,4 +960,88 @@ fn a_user_container_still_plans_one() {
         .map(|app| app.name.as_str())
         .collect();
     assert_eq!(containers, ["cache"]);
+}
+
+/// A manifest with the mysql service `db` that `web` needs.
+const SHOP: &str = r#"
+[service.db]
+kind = "mysql"
+env = { DATABASE_URL = "{url}", DATABASE_NAME = "{database}" }
+
+[processes.web]
+argv = ["web"]
+needs = ["db"]
+"#;
+
+#[test]
+fn mxv_mysql_runs_mxv_phase_mysql_waits_for_its_ready_line_and_stops_with_term() {
+    let host = Host::new();
+    host.mysql("9.7.4");
+    let secret = host.data().ensure_secret().unwrap();
+    let mut native = host.native_of(SHOP);
+    native.secret = Some(secret.clone());
+    let built = plan_of(SHOP, native).unwrap();
+    let names: Vec<&str> = built
+        .plan
+        .apps()
+        .iter()
+        .map(|app| app.name.as_str())
+        .collect();
+    assert_eq!(names, ["mxv-mysql", "mxv-provision", "web"]);
+    let main = main_of(&built, "mxv-mysql");
+    let program = host.path("bin/mysqld").display().to_string();
+    let data = host.path("data").display().to_string();
+    assert_eq!(
+        main.run,
+        [
+            "/bin/mxv",
+            "phase",
+            "mysql",
+            program.as_str(),
+            data.as_str(),
+            "41007"
+        ]
+    );
+    assert_eq!(main.stop.signal, StopSignal::Term);
+    assert!(matches!(
+        &main.ready.as_ref().unwrap().check,
+        ProbeCheck::Log { pattern, .. } if pattern == "ready for connections"
+    ));
+    assert_eq!(input(&built, "mxv-mysql", "version"), "9.7.4");
+    let server = resolved(&built, "mxv-mysql");
+    assert_eq!(
+        server["MXV_MYSQL_PASSWORD"],
+        secret.password("mxv-admin").reveal()
+    );
+    let web = resolved(&built, "web");
+    let password = secret.password("web.db");
+    assert_eq!(
+        web["DATABASE_URL"],
+        format!("mysql://web.db:{}@127.0.0.1:41007/db", password.reveal())
+    );
+    assert_eq!(web["DATABASE_NAME"], "db");
+    assert!(!web.contains_key("MXV_MYSQL_PASSWORD"), "{web:?}");
+}
+
+#[test]
+fn a_mariadb_mysqld_is_refused_as_the_wrong_server() {
+    let host = Host::new();
+    host.mysql("11.8.3-MariaDB");
+    let unrunnable = refusal(plan_of(SHOP, host.native_of(SHOP)));
+    assert_eq!(
+        binary_refusal(&unrunnable),
+        (BinaryRefusalCode::WrongServer, "mysqld")
+    );
+    assert_eq!(unrunnable.unit.as_deref(), Some("mxv-mysql"));
+}
+
+#[test]
+fn a_mysql_socket_path_over_103_bytes_refuses_before_anything_starts() {
+    let host = Host::new();
+    host.mysql("9.7.4");
+    let mut native = host.native_of(SHOP);
+    native.data = Some(ServiceData::at(PathBuf::from("/").join("d".repeat(100))));
+    let unrunnable = refusal(plan_of(SHOP, native));
+    assert_eq!(unrunnable.kind, UnrunnableKind::MysqlSocketPath);
+    assert_eq!(unrunnable.unit.as_deref(), Some("mxv-mysql"));
 }

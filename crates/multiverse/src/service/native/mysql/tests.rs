@@ -22,7 +22,7 @@ fn a_mysql_service_named_sys_is_refused() {
     }
     assert_eq!(
         check_database("sys").unwrap_err().to_string(),
-        "the database name `sys` is one of MySQL's own schemas, which are mysql, information_schema, performance_schema and sys"
+        "the database name `sys`, which is one of MySQL's own schemas: mysql, information_schema, performance_schema and sys"
     );
 }
 
@@ -64,7 +64,7 @@ fn two_databases_that_differ_only_in_case_are_refused() {
     );
     assert_eq!(
         problem.to_string(),
-        "the database names `API-db` and `api-db` differ only in case, and MySQL on macOS keeps them as one database"
+        "the database name `API-db`, which differs only in case from `api-db`, and MySQL on macOS keeps the two as one database"
     );
 }
 

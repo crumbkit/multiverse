@@ -7,14 +7,14 @@
 //! variables: dynamodb in `mxv-services`, and s3, sqs, kms and ses in
 //! `mxv-aws`, which runs the host's Rustack on one port for all four. The `native` kinds run a server from the host's PATH as
 //! their own host app, PostgreSQL in `mxv-postgres`, Redis or Valkey in
-//! `mxv-redis` and Mailpit in `mxv-smtp`, which a process reaches through
-//! the connection URL of its service's `env`.
+//! `mxv-redis`, Mailpit in `mxv-smtp` and MySQL in `mxv-mysql`, which a
+//! process reaches through the connection URL of its service's `env`.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{HOST, POSTGRES_APP, REDIS_APP, SERVICES_APP, SMTP_APP};
+use super::{HOST, MYSQL_APP, POSTGRES_APP, REDIS_APP, SERVICES_APP, SMTP_APP};
 use crate::host_binary::HostServer;
 
 #[cfg(test)]
@@ -44,6 +44,9 @@ pub enum ServiceKind {
     /// SMTP, which the workspace's one Mailpit inbox receives, and which
     /// declares no resources.
     Smtp,
+    /// MySQL, one database of the workspace's MySQL server, which declares
+    /// no resources.
+    Mysql,
 }
 
 /// The family of a kind: how a process reaches the kind's backend.
@@ -88,6 +91,9 @@ pub enum Backend {
     /// The host app [`SMTP_APP`], which runs the host's Mailpit with one
     /// inbox for every smtp service.
     Smtp,
+    /// The host app [`MYSQL_APP`], which runs the host's MySQL with one
+    /// server for every mysql service.
+    Mysql,
 }
 
 impl Backend {
@@ -100,7 +106,15 @@ impl Backend {
             Self::Postgres => POSTGRES_APP,
             Self::Redis => REDIS_APP,
             Self::Smtp => SMTP_APP,
+            Self::Mysql => MYSQL_APP,
         }
+    }
+
+    /// Reports whether the backend's server derives its passwords from the
+    /// workspace's secret, which must exist before the plan reads it.
+    #[must_use]
+    pub const fn has_secret(&self) -> bool {
+        matches!(self, Self::Postgres | Self::Mysql)
     }
 
     /// Returns the server on the host's PATH that the backend runs, or
@@ -112,6 +126,7 @@ impl Backend {
             Self::Redis => Some(HostServer::Redis),
             Self::Smtp => Some(HostServer::Mailpit),
             Self::Rustack => Some(HostServer::Rustack),
+            Self::Mysql => Some(HostServer::Mysql),
             Self::Services => None,
         }
     }
@@ -247,12 +262,24 @@ const SMTP: Row = Row {
     http_port: Some("mxv-smtp-http"),
 };
 
+/// The row of `mysql`.
+const MYSQL: Row = Row {
+    kind: ServiceKind::Mysql,
+    name: "mysql",
+    family: Family::Native,
+    backend: Backend::Mysql,
+    port: MYSQL_APP,
+    endpoint_variables: &[],
+    resources_key: None,
+    http_port: None,
+};
+
 /// The kind registry, one row per kind in the order of [`ServiceKind::ALL`].
-pub(crate) const KINDS: [Row; 8] = [DYNAMODB, S3, SQS, KMS, SES, POSTGRES, REDIS, SMTP];
+pub(crate) const KINDS: [Row; 9] = [DYNAMODB, S3, SQS, KMS, SES, POSTGRES, REDIS, SMTP, MYSQL];
 
 impl ServiceKind {
     /// Every kind, in the order the manifest documents them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Dynamodb,
         Self::S3,
         Self::Sqs,
@@ -261,6 +288,7 @@ impl ServiceKind {
         Self::Postgres,
         Self::Redis,
         Self::Smtp,
+        Self::Mysql,
     ];
 
     /// Returns the kind's row of [`KINDS`].
@@ -274,6 +302,7 @@ impl ServiceKind {
             Self::Postgres => &POSTGRES,
             Self::Redis => &REDIS,
             Self::Smtp => &SMTP,
+            Self::Mysql => &MYSQL,
         }
     }
 

@@ -1543,7 +1543,7 @@ needs = ["store", "mail", "jobs", "keys"]
 
 | Key | Meaning |
 | --- | --- |
-| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `ses`, which declares no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
+| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `ses`, which declares no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, `mysql`, which [Local MySQL](#local-mysql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
 | `service.<name>.tables` | DynamoDB tables, only for `dynamodb`. Each key names a table of 3 to 255 letters, digits, `_`, `-` and `.`. `hash` is required and `range` is optional; each is `<attribute>:<type>`, where the type is `S`, `N` or `B`. `ttl` names the attribute that holds each item's expiry time. `indexes.<name>` declares a global secondary index with its own `hash` and optional `range`. Every table is on-demand and every index projects all attributes. |
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
@@ -1556,8 +1556,8 @@ The placeholders of a service's `env` are these.
 | Placeholder | Value |
 | --- | --- |
 | `{endpoint}` | `http://127.0.0.1:<port>`, the backend's endpoint, for the AWS kinds. |
-| `{url}` | The connection URL, for the `postgres`, `redis` and `smtp` kinds. |
-| `{database}` | The name of a `postgres` service's database, such as `api-db` for the service `db` of the checkout `api`. |
+| `{url}` | The connection URL, for the `postgres`, `mysql`, `redis` and `smtp` kinds. |
+| `{database}` | The name of a `postgres` or `mysql` service's database, such as `api-db` for the service `db` of the checkout `api`. |
 | `{inbox_url}` | `http://127.0.0.1:<port>`, the inbox's web interface and API, for the `smtp` kind. |
 | `{port}` | The backend's host port. |
 | `{host_port}` | `127.0.0.1:<port>`, for a client that takes a host and a port with no scheme. |
@@ -1692,7 +1692,7 @@ next `up` starts them empty and provisions every resource again.
 `mxv show` lists each service's variables in `services`, with the host
 ports that the workspace holds, or `<port>` before the first `up`. No
 value is a secret, because the access keys are the literal `test`, and a
-PostgreSQL password shows as `<password>`. An smtp service also lists its
+PostgreSQL or MySQL password shows as `<password>`. An smtp service also lists its
 `{url}` and `{inbox_url}`, whatever its `env` binds. A
 manifest that declares services and no process is valid, and `up` starts
 the backends and provisions the resources.
@@ -1834,6 +1834,76 @@ and each names the directory in its question and its result. `mxv repair
 --orphans` lists the service data of an id that no workspace or archive
 holds and deletes it after you confirm. Its question names every path and
 every docker data volume that a yes deletes.
+
+### Local MySQL
+
+A `mysql` service is one database of a MySQL server that belongs to the
+workspace. mxv runs the `mysqld` and `mysql` that it finds on PATH, Oracle's
+MySQL 9.7 or later, and downloads nothing. It needs no Docker.
+
+```toml
+[service.db]
+kind = "mysql"
+env = { DATABASE_URL = "{url}", DATABASE_NAME = "{database}" }
+
+[processes.web]
+argv = ["bin/rails", "server"]
+needs = ["db"]
+```
+
+A mysql service declares no resources. A service of a checkout's own
+`mxv.toml` has the database `<prefix>-<service>`, such as `app-db` for the
+service `db` of the checkout `app`, and a service of the workspace manifest
+has the database `<service>`. A database name holds at most 64 bytes, is
+none of `mysql`, `information_schema`, `performance_schema` and `sys`, and
+differs from every other database of the workspace in more than case,
+because MySQL on macOS keeps names that differ only in case as one
+database. A name that breaks one of these rules fails `up` with
+`mxv::manifest::invalid` before anything starts; a prefixed name that is too
+long has the hint to give the checkout a shorter folder with `--as`, and
+any other has the hint to rename the service.
+
+`up` finds `mysqld` as it finds PostgreSQL, and `mysql` must sit beside it.
+With none, `up` fails with `mxv::service::binary_missing`, whose hint names
+`brew install mysql`; below 9.7 it fails with
+`mxv::service::binary_too_old`; and a MariaDB `mysqld` fails with
+`mxv::service::binary_wrong_server`, whose hint names `brew unlink mariadb`
+followed by `brew install mysql`. The plan records the program's path and
+version, so an upgrade restarts the server at the next `up`, and MySQL
+upgrades the data in place when it starts.
+
+| Name | What it is |
+| --- | --- |
+| `mxv-mysql` | The host app that runs `mysqld`, on the port `mxv-mysql` of the workspace's ledger. It listens on 127.0.0.1 only, reads no option file, and runs without the X plugin and without the binary log. `mxv down` stops it with TERM, MySQL's clean shutdown. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/mysql/` | The data directory, which `mysqld --initialize-insecure` makes in `mysql.init/` at the first `up` and which is renamed to `mysql/` once it finished. An initialisation that stopped partway leaves `mysql.init/`, and the next start deletes it and initialises again. A `mysql/` that cannot be listed fails `up` with `mxv::mysql::data_unreadable`, and mxv initialises nothing over it. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/mysql.run/` | Mode 0700. It holds the server's socket, its pid file and the files that carry a password to `mysqld` and `mysql`, each mode 0600. macOS allows a socket path of at most 103 bytes, so a longer path fails `up` with `mxv::mysql::socket_path` before anything starts; make the workspace again while `XDG_DATA_HOME` names a directory with a shorter path. |
+| `mxv-admin` | The one account with global privileges. It logs in only over the socket, with a password that derives from the workspace's secret. `root` is dropped at the first start. |
+| `<unit>.<database>` | The account that each process that needs the service logs in as, from 127.0.0.1, where the unit of a checkout's file has the checkout's prefix, such as `app-web.app-db`. It holds every privilege on its database and on no other, and cannot grant them. A name over 32 bytes keeps its first 23 bytes, `-` and 8 hex digits of the full name's SHA-256. |
+
+`mxv-provision` runs `mysql` as `mxv-admin` over the socket. Every call
+names the host and the socket on its command line, reads no
+`~/.mylogin.cnf`, and runs without `MYSQL_HOST`, `MYSQL_TCP_PORT`,
+`MYSQL_UNIX_PORT` and `MYSQL_PWD`, so neither a login file nor a variable of
+the caller can send the admin's password to another server. Each run
+first locks every account that no need names, ends its sessions, and drops
+it unless it defines a view, trigger, routine or event. Such an account
+stays locked, because MySQL runs the object with its rights, and a later
+run drops it once it defines nothing. Only then does the run create each
+database and account, set every password and grant each account its
+database. A process that loses its need is disconnected and cannot log in
+again, and a need named again logs in with the same password and finds
+the data. mxv never drops a database: one whose service leaves the
+manifest keeps its data until the workspace is removed, and no account
+reaches it.
+
+`{url}` is `mysql://<account>:<password>@127.0.0.1:<port>/<database>`, with
+no escape in the account or the database. The password reaches the process
+only through its environment, and `mxv show` prints `<role>` and
+`<password>` in their place.
+
+The service data that holds `mysql/` is the same directory that holds a
+PostgreSQL cluster, so `mxv archive` and `mxv restore` keep it, `mxv
+remove` deletes it, and the removal's question names the MySQL databases.
 
 ### Local Redis and SMTP
 
@@ -2396,6 +2466,10 @@ reports `merged`, with every file it read in `manifest_paths`.
   shorter folder with `--as`. When `mxv add` gives a postgres service of
   the first checkout its prefix, the next `up` renames its database and
   keeps its data, as [Local PostgreSQL](#local-postgresql) describes.
+- A mysql service of a checkout's own `mxv.toml` has the database
+  `<prefix>-<service>` from the first `up`, also while the workspace has
+  one checkout, so `mxv add` renames no MySQL database. Its `needs` entries
+  are renamed as a postgres service's are.
 - Every other service keeps its name, because two checkouts that use the same
   table expect the same name. A service that two files declare
   identically is one service, which processes of both files may need. A

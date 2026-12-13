@@ -116,6 +116,7 @@ use toml::Spanned;
 pub use self::ignored::{IgnoredTable, ignored_tables};
 use self::not_parsed::Stage;
 pub use self::renamed::{FormerDatabases, SharedDatabase};
+pub use self::starmap_found::StarmapFound;
 
 use crate::braces::{self, Piece};
 use crate::disposable::{BadGlob, PathGlob};
@@ -132,6 +133,7 @@ mod not_parsed;
 mod renamed;
 mod secret_source;
 mod services;
+mod starmap_found;
 
 pub use secret_source::{AWS_PROFILE, AwsField, ENV, GITHUB_LOGIN, HostSource, Secret};
 use secret_source::{RawSecret, check_secrets};
@@ -227,6 +229,11 @@ pub struct Manifest {
     /// gave each checkout's postgres service its prefix. Only a merged
     /// manifest holds any.
     pub former_databases: FormerDatabases,
+    /// The prefix of a checkout's own `mxv.toml` that a workspace with one
+    /// checkout reads, which its mysql services' databases and its
+    /// processes' MySQL accounts take, as a merged manifest's names already
+    /// do; `None` for any other manifest.
+    pub mysql_prefix: Option<String>,
 }
 
 /// The name of a task of a manifest, which follows the rule of a unit's
@@ -703,6 +710,16 @@ pub enum ManifestProblem {
         /// The service's merged name, `<prefix>-<service>`.
         service: String,
     },
+    /// A mysql service's database name is one that MySQL cannot hold.
+    MysqlDatabase {
+        /// The checkout's folder, for a service of a checkout's own file.
+        checkout: Option<String>,
+        /// The service's name, as its file writes it.
+        service: String,
+        /// Why MySQL cannot hold the database, boxed so that every
+        /// manifest error stays small.
+        problem: Box<crate::service::native::mysql::DatabaseProblem>,
+    },
     /// The file that a process's `starmap` key names is missing, is a
     /// symbolic link, is not a regular file, reaches outside its checkout
     /// through a linked directory, or cannot be checked.
@@ -715,36 +732,6 @@ pub enum ManifestProblem {
         /// What mxv found at the file's path.
         found: StarmapFound,
     },
-}
-
-/// What mxv found at the path of a process's starmap file that is not a
-/// regular file inside the checkout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum StarmapFound {
-    /// No file is at the path.
-    Missing,
-    /// The path is a symbolic link, or reaches outside the checkout
-    /// through a linked directory.
-    Link,
-    /// The path is a directory or another kind of file that is not a
-    /// regular file.
-    NotAFile,
-    /// The path's file type cannot be read.
-    Unreadable,
-}
-
-impl StarmapFound {
-    /// Returns the value's name in an error's fields, such as `missing`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Missing => "missing",
-            Self::Link => "link",
-            Self::NotAFile => "not_a_file",
-            Self::Unreadable => "unreadable",
-        }
-    }
 }
 
 impl fmt::Display for ManifestError {
@@ -800,6 +787,17 @@ impl fmt::Display for ManifestError {
                 service.len(),
                 crate::service::native::postgres::most_service_bytes(),
                 crate::service::native::postgres::MOST_NAME_BYTES
+            ),
+            ManifestProblem::MysqlDatabase {
+                checkout,
+                service,
+                problem,
+            } => crate::service::native::mysql::write_problem(
+                formatter,
+                &self.path,
+                checkout.as_deref(),
+                service,
+                problem,
             ),
             ManifestProblem::StarmapFile { unit, file, found } => {
                 let what = match found {
@@ -1836,6 +1834,7 @@ impl Manifest {
             warnings,
             deployed,
             former_databases: FormerDatabases::default(),
+            mysql_prefix: None,
         };
         check_cycle(&errors, &raw, &manifest)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
@@ -1963,50 +1962,6 @@ impl Manifest {
             .needs
             .iter()
             .filter_map(|name| self.services.get_key_value(name))
-    }
-
-    /// Returns the variables of each service, by service name, that a
-    /// process that needs only that service receives, with the backends'
-    /// host ports of `ports`, and for an smtp service its `{url}` and
-    /// `{inbox_url}` as well. A backend whose port `ports` lacks renders
-    /// as `<port>`.
-    #[must_use]
-    pub fn service_listing(
-        &self,
-        ports: &BTreeMap<String, u16>,
-    ) -> BTreeMap<String, BTreeMap<String, String>> {
-        let login = crate::service::Login::listed();
-        self.services
-            .iter()
-            .map(|(name, service)| {
-                let mut listed =
-                    crate::service::variables([(name, service)], &self.services, ports, &login);
-                let urls =
-                    crate::service::native::urls(name, service, &self.services, ports, &login);
-                listed.extend(crate::service::native::listed_urls(&urls, service.kind));
-                (name.clone(), listed)
-            })
-            .collect()
-    }
-
-    /// Returns the variables that `process` receives from the services it
-    /// needs when it logs in with `login`, with the backends' host ports of
-    /// `ports`: the
-    /// [`COMMON_VARIABLES`](crate::COMMON_VARIABLES), the endpoint variable
-    /// of each kind it needs, and each needed service's own `env`. A
-    /// backend whose port `ports` lacks renders as `<port>`. A process that
-    /// needs no service receives none.
-    #[must_use]
-    pub(crate) fn service_variables(
-        &self,
-        process: &Process,
-        ports: &BTreeMap<String, u16>,
-        login: &crate::service::Login,
-    ) -> BTreeMap<String, String> {
-        if process.needs.is_empty() {
-            return BTreeMap::new();
-        }
-        crate::service::variables(self.needed(process), &self.services, ports, login)
     }
 
     /// Returns the names of every process and container, in name order.

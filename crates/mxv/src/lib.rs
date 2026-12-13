@@ -18,6 +18,7 @@ mod environment;
 mod exec;
 mod failures;
 mod grants;
+mod mysql;
 mod needs;
 mod postgres;
 mod preflight;
@@ -117,12 +118,13 @@ pub use crate::run_failures::{
     BUILD_FAILED, BUILD_TIMED_OUT, BUILD_UNSTARTABLE, MANIFEST_INVALID, MANIFEST_NAME_CLASH,
     MANIFEST_NEWER, MANIFEST_NOT_FOUND, MANIFEST_PROVIDED_UNKNOWN, MANIFEST_RESERVED,
     MANIFEST_STARMAP_FILE, MANIFEST_STARMAP_INVALID, MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY,
-    MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE, PERMISSIONS_NOT_GRANTED, PLAN_CHECK, PORT_NOT_FOUND,
-    PORT_TAKEN, POSTGRES_CLUSTER_UNREADABLE, POSTGRES_CLUSTER_VERSION, PROCESS_DETACHED_LISTENER,
-    PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND, PROCESS_NOT_READY,
-    PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE, SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST,
-    SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD, TASK_AMBIGUOUS,
-    TASK_UNKNOWN, VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
+    MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE, MYSQL_DATA_UNREADABLE, MYSQL_SOCKET_PATH,
+    PERMISSIONS_NOT_GRANTED, PLAN_CHECK, PORT_NOT_FOUND, PORT_TAKEN, POSTGRES_CLUSTER_UNREADABLE,
+    POSTGRES_CLUSTER_VERSION, PROCESS_DETACHED_LISTENER, PROCESS_EXITED, PROCESS_FOREIGN_LISTENER,
+    PROCESS_NOT_FOUND, PROCESS_NOT_READY, PROCESS_STILL_NEEDED, PROCESS_UNSTOPPABLE,
+    SECRET_NOT_GRANTED, SECRET_SET_IN_MANIFEST, SECRET_UNAVAILABLE, SERVICE_BINARY_MISSING,
+    SERVICE_BINARY_TOO_OLD, SERVICE_BINARY_WRONG_SERVER, TASK_AMBIGUOUS, TASK_UNKNOWN,
+    VOLUME_RENAMED, WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
 };
 #[doc(hidden)]
 pub use crate::signals::start_usage_log;
@@ -563,6 +565,44 @@ pub fn postgres(args: &[OsString], vars: &[(OsString, OsString)]) -> ExitCode {
     drop(writeln!(
         stderr,
         "mxv-postgres: {}: {}",
+        failure.code, failure.message
+    ));
+    ExitCode::FAILURE
+}
+
+/// The words that follow the program on the command line of the app
+/// `mxv-mysql`, which runs a workspace's MySQL server:
+/// `mxv phase mysql <mysqld> <service data> <port>`. The command is hidden
+/// from help, because only phase starts it.
+#[doc(hidden)]
+pub const MYSQL_WORDS: [&str; 2] = ["phase", "mysql"];
+
+/// Reports whether `args`, the whole command line, starts the app
+/// `mxv-mysql`.
+#[doc(hidden)]
+#[must_use]
+pub fn is_mysql(args: &[OsString]) -> bool {
+    starts_with_words(args, &MYSQL_WORDS)
+}
+
+/// Prepares the server that follows `mxv phase mysql` and becomes the
+/// host's `mysqld`. It returns only when it fails, after writing the
+/// failure's code and message to standard error, which phase keeps in the
+/// app's log. It reads only the admin's password from `vars`.
+#[doc(hidden)]
+#[must_use = "the exit code is the result of the start"]
+pub fn mysql(args: &[OsString], vars: &[(OsString, OsString)]) -> ExitCode {
+    use std::io::Write as _;
+    let words = args.get(1 + MYSQL_WORDS.len()..).unwrap_or_default();
+    let failure = mysql::start(words, vars);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/mxv/src/lib.rs owns standard error, and mxv-mysql writes its failure there"
+    )]
+    let mut stderr = std::io::stderr();
+    drop(writeln!(
+        stderr,
+        "mxv-mysql: {}: {}",
         failure.code, failure.message
     ));
     ExitCode::FAILURE

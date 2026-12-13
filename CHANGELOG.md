@@ -7,6 +7,19 @@ workspace may need to act on.
 
 ### Added
 
+- A `mysql` service kind runs the host's MySQL 9.7 or later as the host
+  app `mxv-mysql`, one server for each workspace with its data in the
+  workspace's service data. Each service gets a database, and each process
+  that needs it gets its own account, which can reach that database alone,
+  in `{url}` and `{database}`. A service of a checkout's own `mxv.toml` has
+  the database `<prefix>-<service>` from the first `up`, so `mxv add`
+  renames none. An account whose need goes is locked, disconnected and
+  dropped before anything is created, and stays locked while it defines a
+  view, trigger, routine or event. `mxv-provision` reaches the server only
+  over its socket, whatever `~/.mylogin.cnf` or a `MYSQL_*` variable says.
+  A MariaDB `mysqld` fails with `mxv::service::binary_wrong_server`, a
+  socket path over 103 bytes with `mxv::mysql::socket_path`, and a data
+  directory that cannot be listed with `mxv::mysql::data_unreadable`.
 - `mxv definition` prints one checkout's service definition from its
   mxv.toml and its processes' starmap files: the service's origin key and
   commit, each service with its kind, such as `mxv/postgres@1`, each need of

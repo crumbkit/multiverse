@@ -192,7 +192,12 @@ fn spec(dynamodb: u16, aws: u16) -> Spec {
         ("mxv-dynamodb".to_owned(), dynamodb),
         ("mxv-aws".to_owned(), aws),
     ]);
-    Spec::of(&manifest, &ports, Path::new("/bin/psql"))
+    Spec::of(
+        &manifest,
+        &ports,
+        Path::new("/bin/psql"),
+        (Path::new("/bin/mysql"), None),
+    )
 }
 
 fn deadline() -> Instant {

@@ -22,8 +22,10 @@ use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 use crate::run_failures::RunFailure;
 
+mod services;
 #[cfg(test)]
 mod tests;
+pub(crate) use services::{service_dir, services_clause};
 
 /// The document that `mxv new` prints.
 pub(crate) const NEW: Document<NewRow> = Document::new(
@@ -828,31 +830,6 @@ fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool
     };
     question.push_str(&stash_clause(removal));
     question
-}
-
-/// Returns the directory of the service data of the workspace whose stable
-/// id is `id`, which holds its PostgreSQL cluster and secret, or `None`
-/// when the workspace has no id or no service data.
-pub(crate) fn service_dir(
-    environment: &Environment,
-    id: Option<&multiverse::phase::WorkspaceId>,
-) -> Result<Option<std::path::PathBuf>, crumbkit::Error> {
-    let Some(id) = id else {
-        return Ok(None);
-    };
-    let dir = environment.service_data()?.join(id.as_str());
-    Ok(dir.is_dir().then_some(dir))
-}
-
-/// Returns the sentence of a question that names the service data
-/// `services` that the command deletes, or nothing.
-pub(crate) fn services_clause(services: Option<&std::path::Path>) -> String {
-    services.map_or_else(String::new, |dir| {
-        format!(
-            " It deletes the service data {}, with the workspace's PostgreSQL databases.",
-            dir.display()
-        )
-    })
 }
 
 /// Returns the sentence of a removal's question that names the process

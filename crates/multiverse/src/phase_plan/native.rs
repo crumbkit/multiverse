@@ -36,10 +36,13 @@ use crate::service::native::{redis, smtp};
 use crate::service::{Backend, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
 mod aws;
+mod mysql;
 #[cfg(test)]
 mod tests;
 
 pub(super) use aws::aws_app;
+pub(super) use mysql::mysql_app;
+pub(crate) use mysql::mysql_client;
 
 /// The word that follows the own command on the command line of
 /// [`POSTGRES_APP`].
@@ -49,8 +52,8 @@ const POSTGRES_WORD: &str = "postgres";
 const VERSION_INPUT: &str = "version";
 
 /// The input that holds the fingerprint of the workspace's secret, in
-/// [`POSTGRES_APP`], [`crate::service::PROVISION_APP`] and each process
-/// that needs a postgres service.
+/// [`POSTGRES_APP`], `mxv-mysql`, [`crate::service::PROVISION_APP`] and
+/// each process that needs a postgres or mysql service.
 const SECRET_INPUT: &str = "secret-fingerprint";
 
 /// The input of [`REDIS_APP`] that holds the redis services in index
@@ -78,6 +81,9 @@ pub(crate) struct Native {
     /// The `rustack` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
     pub(crate) rustack: Lookup,
+    /// The `mysqld` found on PATH or why it was refused, or `None` when
+    /// the plan did not look.
+    pub(crate) mysql: Lookup,
     /// The workspace's service data, or `None` without a workspace.
     pub(crate) data: Option<ServiceData>,
     /// The workspace's secret, or `None` before its first `up`.
@@ -110,16 +116,17 @@ impl Native {
                 .contains(&backend)
                 .then(|| host_binary::find_in(server, &caller.path_dirs(), Some(&env), cwd))
         };
-        let needs_postgres = backends.contains(&Backend::Postgres);
+        let needs_secret = backends.iter().any(Backend::has_secret);
         let secret = data
             .as_ref()
-            .filter(|_| needs_postgres)
+            .filter(|_| needs_secret)
             .and_then(|data| data.secret().ok().flatten());
         Self {
             postgres: look(Backend::Postgres),
             redis: look(Backend::Redis),
             mailpit: look(Backend::Smtp),
             rustack: look(Backend::Rustack),
+            mysql: look(Backend::Mysql),
             data,
             secret,
         }

@@ -671,11 +671,19 @@ fn sweep_question(swept: &[&Orphan]) -> String {
     {
         lines.push("phase's sweep first stops the processes and removes the containers, networks and run volumes that each run record names.".to_owned());
     }
-    if swept
+    let data: Vec<multiverse::ServiceData> = swept
         .iter()
-        .any(|orphan| matches!(orphan.kind, OrphanKind::ServiceData { .. }))
-    {
-        lines.push("Service data holds a workspace's PostgreSQL databases.".to_owned());
+        .filter(|orphan| matches!(orphan.kind, OrphanKind::ServiceData { .. }))
+        .map(|orphan| multiverse::ServiceData::at(orphan.path.clone()))
+        .collect();
+    if !data.is_empty() {
+        let servers = multiverse::ServiceData::servers_named(
+            data.iter().any(multiverse::ServiceData::holds_postgres),
+            data.iter().any(multiverse::ServiceData::holds_mysql),
+        );
+        lines.push(format!(
+            "Service data holds a workspace's {servers} databases."
+        ));
     }
     let paths = swept.iter().map(|orphan| orphan.paths().len()).sum();
     let volumes = swept.iter().map(|orphan| orphan.volumes().len()).sum();

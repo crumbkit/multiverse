@@ -268,6 +268,33 @@ pub(crate) fn run_logged(
     input: Vec<u8>,
     deadline: Duration,
 ) -> Ran {
+    run_piped(words, set, unset, input, deadline, false)
+}
+
+/// Runs `words` as [`run_logged`] does, and keeps the first 64 KiB of its
+/// standard output, which a query's rows go to, while its standard error
+/// lands in the log. It runs the `mysql` client of a workspace's mysql
+/// services.
+pub(crate) fn run_queried(
+    words: &[String],
+    set: &[(&str, &str)],
+    unset: &[&str],
+    input: Vec<u8>,
+    deadline: Duration,
+) -> Ran {
+    run_piped(words, set, unset, input, deadline, true)
+}
+
+/// Runs `words` for [`run_logged`] and [`run_queried`], keeping its
+/// standard output when `keep_stdout` is set.
+fn run_piped(
+    words: &[String],
+    set: &[(&str, &str)],
+    unset: &[&str],
+    input: Vec<u8>,
+    deadline: Duration,
+    keep_stdout: bool,
+) -> Ran {
     let Some((program, arguments)) = words.split_first() else {
         return Ran::Unstartable;
     };
@@ -280,9 +307,14 @@ pub(crate) fn run_logged(
     for name in unset {
         command.env_remove(name);
     }
+    let stdout = if keep_stdout {
+        Capture::from(Capture::whole(MOST_KEPT_BYTES).over(OverLimit::Sink))
+    } else {
+        Capture::inherit()
+    };
     let options = RunOptions::new()
         .stdin(Input::Bytes(Zeroizing::new(input)))
-        .stdout(Capture::inherit())
+        .stdout(stdout)
         .stderr(Capture::inherit())
         .scope(Scope::Child)
         .deadline(deadline_in(deadline));
@@ -292,10 +324,17 @@ pub(crate) fn run_logged(
     )]
     let ran = crumbkit_process::run(command, &options);
     match ran {
-        Ok(finished) => ran_to_its_end(&finished).map_or(Ran::TimedOut, |status| Ran::Exited {
-            success: status.success(),
-            stdout: Vec::new(),
-        }),
+        Ok(finished) => match ran_to_its_end(&finished) {
+            Some(status) => Ran::Exited {
+                success: status.success(),
+                stdout: if keep_stdout {
+                    finished.into_output().0.into_bytes()
+                } else {
+                    Vec::new()
+                },
+            },
+            None => Ran::TimedOut,
+        },
         Err(RunError::Start(_)) => Ran::Unstartable,
         Err(_) => Ran::TimedOut,
     }
