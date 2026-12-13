@@ -1,7 +1,7 @@
 # multiverse's standards, which trew reads to write the report that the
 # `compliance` job in .github/workflows/ci.yml uploads from every run of
 # ci.yml on main that is not a pull request.
-# https://github.com/crumbkit/trew/blob/v0.3.0/docs/standards-toml.md
+# https://github.com/crumbkit/trew/blob/v0.4.0/docs/standards-toml.md
 # describes this file, the index and the suite.
 #
 # The rust-standards `index` is written by trew's scripts/write-index at a
@@ -27,6 +27,13 @@ index = "standards/rust-standards.toml"
 [[adopt]]
 file = "crumbkit-standards.toml"
 index = "standards/crumbkit.toml"
+
+# crumbkit/standards' repo-standards, whose REPO-1 holds each AGENTS.md to
+# at most 200 words. standards/repo-standards.toml is its index, which
+# trew's scripts/write-index writes from crumbkit/standards' commit.
+[[adopt]]
+file = "repo-standards.toml"
+index = "standards/repo-standards.toml"
 
 # The jobs that the ruleset of main requires and that run on main, as one
 # result, which the report counts in the concern group Tests. CI's `results`

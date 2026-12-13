@@ -7,7 +7,7 @@ schema = "trew/index/v2"
 standard = "crumbkit"
 source = "crumbkit/crumbkit"
 commit = "345875840f1149c9655afd554b6c69e1a499e551"
-groups_commit = "d43f3261290cea722e7283d0df301bbe4111ee4c"
+groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 
 [groups]
 "concurrency" = "Concurrency and deadlines"

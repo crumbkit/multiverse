@@ -1,0 +1,22 @@
+# Written by crumbkit/trew's scripts/write-index from crumbkit/standards at
+# `commit`, with crumbkit/standards at `groups_commit`. Each rule id
+# of the standard's profiles names its concern group, [groups] gives
+# each group's title, and each [[pin]] is read from the standard's
+# profiles/pins.toml. Do not edit; run the script.
+# Each [[limit]] is read from its profiles/limits.toml.
+schema = "trew/index/v2"
+standard = "repo-standards"
+source = "crumbkit/standards"
+commit = "177cb9c6615183ea607c649c181918b8943abf2e"
+groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
+
+[groups]
+"size" = "Size limits"
+
+[rules]
+"REPO-1" = "size"
+
+[[limit]]
+rule = "REPO-1"
+files = "AGENTS.md"
+max_words = 200

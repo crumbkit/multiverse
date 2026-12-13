@@ -155,6 +155,7 @@ fn standards_toml_adopts_the_rust_standards_and_crumbkits_standard_with_their_in
         [
             ("rust-standards.toml", "standards/rust-standards.toml"),
             ("crumbkit-standards.toml", "standards/crumbkit.toml"),
+            ("repo-standards.toml", "standards/repo-standards.toml"),
         ]
     );
     let map = table("crumbkit-standards.toml");
@@ -365,7 +366,7 @@ fn each_job_that_the_report_takes_a_result_from_runs_in_every_run_and_hides_no_f
 }
 
 #[test]
-fn the_results_job_passes_each_jobs_result_to_the_script_and_trew_v0_3_0_reports_it() {
+fn the_results_job_passes_each_jobs_result_to_the_script_and_trew_v0_4_0_reports_it() {
     let ci = text(".github/workflows/ci.yml");
     let results = job(&ci, "results");
     assert!(
@@ -384,13 +385,52 @@ fn the_results_job_passes_each_jobs_result_to_the_script_and_trew_v0_3_0_reports
     let compliance = job(&ci, "compliance");
     assert!(
         compliance.contains(
-            "uses: crumbkit/trew/.github/workflows/compliance.yml@b33d2ceefe34ea88872a181fe50e2747bf5b5223"
+            "uses: crumbkit/trew/.github/workflows/compliance.yml@cd60456f7be7be10003c1bc1c2ecb1e9f4304a57"
         ),
-        "the `compliance` job calls trew's compliance.yml at v0.3.0: {compliance}"
+        "the `compliance` job calls trew's compliance.yml at v0.4.0: {compliance}"
     );
     assert!(
         compliance.contains("results-artifact: compliance-results"),
         "the `compliance` job reports with the `results` job's artifact: {compliance}"
+    );
+}
+
+#[test]
+fn the_standards_job_gates_each_pull_request_with_trew_v0_4_0() {
+    let ci = text(".github/workflows/ci.yml");
+    let standards = job(&ci, "standards");
+    assert!(
+        standards.contains("    if: github.event_name == 'pull_request'\n"),
+        "the `standards` job runs on pull requests: {standards}"
+    );
+    assert!(
+        standards.contains(
+            "uses: crumbkit/trew/.github/workflows/compliance.yml@cd60456f7be7be10003c1bc1c2ecb1e9f4304a57"
+        ),
+        "the `standards` job calls trew's compliance.yml at v0.4.0: {standards}"
+    );
+    assert!(
+        standards.contains("      gate: true"),
+        "the `standards` job fails when a rule fails: {standards}"
+    );
+}
+
+#[test]
+fn repo_standards_toml_binds_repo_1_to_agents_md_with_no_exception() {
+    let map = table("repo-standards.toml");
+    assert_eq!(string(&map, "schema"), "repo-standards/adoption/v1");
+    let bindings = tables(&map, "binding");
+    let [binding] = bindings.as_slice() else {
+        panic!("repo-standards.toml binds one rule: {bindings:?}");
+    };
+    assert_eq!(string(binding, "rule"), "REPO-1");
+    assert_eq!(
+        strings(binding, "owners"),
+        BTreeSet::from(["AGENTS.md".to_owned()])
+    );
+    assert!(
+        tables(&map, "exception").is_empty(),
+        "REPO-1 holds every AGENTS.md to its limit"
     );
 }
 

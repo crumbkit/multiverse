@@ -1,0 +1,9 @@
+# multiverse's adoption of crumbkit/standards' repo-standards, which trew
+# judges with the index standards/repo-standards.toml. adoption.md in
+# crumbkit/standards describes this file.
+schema = "repo-standards/adoption/v1"
+
+[[binding]]
+rule = "REPO-1"
+owners = ["AGENTS.md"]
+checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
