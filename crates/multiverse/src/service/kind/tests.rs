@@ -103,24 +103,38 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 &[][..],
                 None
             ),
+            (
+                "mysql",
+                Family::Native,
+                Backend::Mysql,
+                "mxv-mysql",
+                &[][..],
+                None
+            ),
         ]
     );
 }
 
 #[test]
-fn postgres_redis_and_smtp_are_the_native_kinds_and_each_runs_in_its_own_host_app() {
+fn postgres_redis_smtp_and_mysql_are_the_native_kinds_and_each_runs_in_its_own_host_app() {
     let native: Vec<ServiceKind> = ServiceKind::ALL
         .into_iter()
         .filter(|kind| kind.family() == Family::Native)
         .collect();
     assert_eq!(
         native,
-        [ServiceKind::Postgres, ServiceKind::Redis, ServiceKind::Smtp]
+        [
+            ServiceKind::Postgres,
+            ServiceKind::Redis,
+            ServiceKind::Smtp,
+            ServiceKind::Mysql
+        ]
     );
     for (backend, app, server) in [
         (Backend::Postgres, "mxv-postgres", HostServer::Postgres),
         (Backend::Redis, "mxv-redis", HostServer::Redis),
         (Backend::Smtp, "mxv-smtp", HostServer::Mailpit),
+        (Backend::Mysql, "mxv-mysql", HostServer::Mysql),
     ] {
         assert_eq!(backend.app(), app);
         assert_eq!(backend.server(), Some(server));

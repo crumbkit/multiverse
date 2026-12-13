@@ -13,8 +13,9 @@
 //! A resource that exists already counts as created, so a second run
 //! changes nothing. A queue that exists with another visibility timeout
 //! gets the declared one. Nothing is ever deleted. The postgres services'
-//! databases and roles are made with `psql`, as the `postgres` module
-//! describes.
+//! databases and roles are made with `psql`, and the mysql services'
+//! databases and accounts with `mysql`, as the `postgres` and `mysql`
+//! modules describe.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -32,10 +33,12 @@ use crate::manifest::Manifest;
 use crate::ports;
 use crate::service::{KeyAttribute, Queue, REGION, ServiceKind, Table};
 
+mod mysql;
 mod postgres;
 #[cfg(test)]
 mod tests;
 
+pub use mysql::MysqlSpec;
 pub use postgres::PostgresSpec;
 pub(crate) use postgres::{database_warnings, existing_databases};
 
@@ -106,13 +109,23 @@ pub struct Spec {
     /// there are none.
     #[serde(default)]
     pub postgres: Option<PostgresSpec>,
+    /// The databases and accounts of the mysql services, or `None` when
+    /// there are none.
+    #[serde(default)]
+    pub mysql: Option<MysqlSpec>,
 }
 
 impl Spec {
     /// Returns the resources of every service of `manifest`, with the
-    /// backends' host ports from `ports`, by port name, and `psql` as the
-    /// program that provisions its postgres services.
-    pub(crate) fn of(manifest: &Manifest, ports: &BTreeMap<String, u16>, psql: &Path) -> Self {
+    /// backends' host ports from `ports`, by port name, `psql` as the
+    /// program that provisions its postgres services, and the `mysql`
+    /// client and the service data `data` for its mysql services.
+    pub(crate) fn of(
+        manifest: &Manifest,
+        ports: &BTreeMap<String, u16>,
+        psql: &Path,
+        mysql: (&Path, Option<&crate::disk::service_data::ServiceData>),
+    ) -> Self {
         let mut spec = Self::default();
         for service in manifest.services.values() {
             let port = ports.get(service.kind.port()).copied();
@@ -121,10 +134,14 @@ impl Spec {
                 ServiceKind::S3 | ServiceKind::Sqs | ServiceKind::Kms | ServiceKind::Ses => {
                     spec.aws = port;
                 }
-                ServiceKind::Postgres | ServiceKind::Redis | ServiceKind::Smtp => {}
+                ServiceKind::Postgres
+                | ServiceKind::Redis
+                | ServiceKind::Smtp
+                | ServiceKind::Mysql => {}
             }
         }
         spec.postgres = PostgresSpec::of(manifest, ports, psql);
+        spec.mysql = MysqlSpec::of(manifest, mysql.0, mysql.1);
         for service in manifest.services.values() {
             spec.tables.extend(service.tables.clone());
             spec.buckets.extend(service.buckets.iter().cloned());
@@ -195,12 +212,18 @@ pub enum ProvisionError {
         /// or several, which it calls `them`.
         one: bool,
     },
-    /// The spec names postgres services, and the environment gave no
-    /// secret to derive their passwords from.
+    /// The spec names postgres or mysql services, and the environment gave
+    /// no secret to derive their passwords from.
     NoSecret,
     /// `psql` failed to create the postgres services' databases and roles.
     Postgres {
         /// What failed, naming `psql`.
+        message: String,
+    },
+    /// `mysql` failed to create the mysql services' databases and
+    /// accounts, or to take away the accounts that no need names.
+    Mysql {
+        /// What failed, naming `mysql`.
         message: String,
     },
 }
@@ -242,11 +265,15 @@ impl fmt::Display for ProvisionError {
                 if *one { "it" } else { "them" }
             ),
             Self::NoSecret => formatter.write_str(
-                "the spec names postgres services, and the environment holds no secret to derive their passwords from",
+                "the spec names postgres or mysql services, and the environment holds no secret to derive their passwords from",
             ),
             Self::Postgres { message } => write!(
                 formatter,
                 "the postgres databases and roles could not be created: {message}"
+            ),
+            Self::Mysql { message } => write!(
+                formatter,
+                "the mysql databases and accounts could not be provisioned: {message}"
             ),
         }
     }
@@ -469,6 +496,9 @@ pub fn provision(
     }
     if let Some(postgres) = &spec.postgres {
         postgres::provision(postgres, secret, deadline, log)?;
+    }
+    if let Some(mysql) = &spec.mysql {
+        mysql::provision(mysql, secret, deadline, log)?;
     }
     Ok(())
 }

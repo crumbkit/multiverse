@@ -109,7 +109,9 @@ pub use crate::phase_plan::{
 pub use crate::ports::DEFAULT_PORT_RANGE;
 pub use crate::preflight::{Approvals, CHECK_TIMEOUT, Checked, Outcome, Preflight};
 pub use crate::process::process_table;
-pub use crate::provision::{PostgresSpec, ProvisionError, Spec as ProvisionSpec, provision};
+pub use crate::provision::{
+    MysqlSpec, PostgresSpec, ProvisionError, Spec as ProvisionSpec, provision,
+};
 pub use crate::proxy::{
     Authority, Check as ProxyCheck, CheckRow as ProxyCheckRow, CheckState as ProxyCheckState,
     DOMAIN as ROUTE_DOMAIN, Declared, Derived, Ensured, Proxy, ProxyError, ProxyProblem,
@@ -132,6 +134,11 @@ pub use crate::runs::{
     ProcessStatus, RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd, TaskServices,
     TaskStart, Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
 };
+pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
+pub use crate::service::native::mysql::server::{
+    PASSWORD_VARIABLE as MYSQL_PASSWORD_VARIABLE, Server as MysqlServer,
+    ServerError as MysqlServerError, prepare as prepare_mysql, serve as serve_mysql,
+};
 pub use crate::service::native::postgres::{
     Cluster as PostgresCluster, ClusterError as PostgresClusterError,
     PASSWORD_VARIABLE as POSTGRES_PASSWORD_VARIABLE, SECRET_VARIABLE as SERVICES_SECRET_VARIABLE,
@@ -139,9 +146,10 @@ pub use crate::service::native::postgres::{
 };
 pub use crate::service::{
     ACCOUNT, AWS_PREFIX, AttributeType, Backend as ServiceBackend, COMMON_VARIABLES,
-    Family as ServiceFamily, HOST, Index, KeyAttribute, MOST_VISIBILITY_SECONDS, POSTGRES_APP,
-    PROVISION_APP, Placeholder, Queue, REDIS_APP, REGION, RESERVED_PREFIX, SERVICES_APP,
-    SERVICES_READY, SMTP_APP, Service, ServiceKind, ServiceValue, Table, Urls as ServiceUrls,
+    Family as ServiceFamily, HOST, Index, KeyAttribute, MOST_VISIBILITY_SECONDS, MYSQL_APP,
+    POSTGRES_APP, PROVISION_APP, Placeholder, Queue, REDIS_APP, REGION, RESERVED_PREFIX,
+    SERVICES_APP, SERVICES_READY, SMTP_APP, Service, ServiceKind, ServiceValue, Table,
+    Urls as ServiceUrls,
 };
 pub use crate::store::{Created, LOCK_WAIT, MOST_RECORD_BYTES, Records, Store};
 pub use crate::template::{

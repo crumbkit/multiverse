@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::{Errors, ManifestError, ManifestProblem, check_variable};
+use super::{Errors, Manifest, ManifestError, ManifestProblem, Process, check_variable};
 use crate::name::{is_unit_name, quoted};
 use crate::phase_plan::PHASE_SETS;
 use crate::service::native::postgres;
@@ -582,4 +582,50 @@ fn check_role(
             quoted(process)
         ),
     ))
+}
+
+impl Manifest {
+    /// Returns the variables of each service, by service name, that a
+    /// process that needs only that service receives, with the backends'
+    /// host ports of `ports`, and for an smtp service its `{url}` and
+    /// `{inbox_url}` as well. A backend whose port `ports` lacks renders
+    /// as `<port>`.
+    #[must_use]
+    pub fn service_listing(
+        &self,
+        ports: &BTreeMap<String, u16>,
+    ) -> BTreeMap<String, BTreeMap<String, String>> {
+        let login = crate::service::Login::listed().with_prefix(self.mysql_prefix.as_deref());
+        self.services
+            .iter()
+            .map(|(name, service)| {
+                let mut listed =
+                    crate::service::variables([(name, service)], &self.services, ports, &login);
+                let urls =
+                    crate::service::native::urls(name, service, &self.services, ports, &login);
+                listed.extend(crate::service::native::listed_urls(&urls, service.kind));
+                (name.clone(), listed)
+            })
+            .collect()
+    }
+
+    /// Returns the variables that `process` receives from the services it
+    /// needs when it logs in with `login`, with the backends' host ports of
+    /// `ports`: the
+    /// [`COMMON_VARIABLES`](crate::COMMON_VARIABLES), the endpoint variable
+    /// of each kind it needs, and each needed service's own `env`. A
+    /// backend whose port `ports` lacks renders as `<port>`. A process that
+    /// needs no service receives none.
+    #[must_use]
+    pub(crate) fn service_variables(
+        &self,
+        process: &Process,
+        ports: &BTreeMap<String, u16>,
+        login: &crate::service::Login,
+    ) -> BTreeMap<String, String> {
+        if process.needs.is_empty() {
+            return BTreeMap::new();
+        }
+        crate::service::variables(self.needed(process), &self.services, ports, login)
+    }
 }

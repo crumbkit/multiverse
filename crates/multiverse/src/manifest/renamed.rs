@@ -3,11 +3,13 @@
 //!
 //! Each process, container, port and volume of a checkout's file takes
 //! the prefix of the checkout's folder, as [`Manifest::renamed`] says. Of
-//! its services, only a postgres service takes the prefix, since its
-//! database belongs to one app; every other kind's resources are shared
-//! by name in the workspace's backend. A postgres service that the
-//! workspace manifest declares keeps its name, which is how two apps
-//! share one database on purpose.
+//! its services, only a postgres or mysql service takes the prefix, since
+//! its database belongs to one app; every other kind's resources are
+//! shared by name in the workspace's backend. A postgres or mysql service
+//! that the workspace manifest declares keeps its name, which is how two
+//! apps share one database on purpose. A mysql service's database has the
+//! prefix from the workspace's first checkout on, as
+//! [`Manifest::mysql_prefix`] gives it, so it is never renamed.
 //!
 //! Before mxv gave a checkout's postgres service its prefix, and in a
 //! workspace with one checkout, the database had the bare service name.
@@ -127,8 +129,8 @@ impl EnvValue {
 }
 
 impl Manifest {
-    /// Returns the manifest with each process, container, port and postgres
-    /// service renamed by `rename`, and every reference to them rewritten
+    /// Returns the manifest with each process, container, port, postgres
+    /// and mysql service renamed by `rename`, and every reference to them rewritten
     /// to match: a process's `ports` values, `listen`, `ready.port`,
     /// `{port.<name>}` placeholders, `depends_on` and `needs`, a task's
     /// `needs`, and a container's published ports, `ready.port` and
@@ -148,14 +150,16 @@ impl Manifest {
             })
         };
         let names = |names: &[String]| names.iter().map(|name| rename(name)).collect();
-        let postgres: BTreeSet<&String> = self
+        let databases: BTreeSet<&String> = self
             .services
             .iter()
-            .filter(|(_, service)| service.kind == ServiceKind::Postgres)
+            .filter(|(_, service)| {
+                matches!(service.kind, ServiceKind::Postgres | ServiceKind::Mysql)
+            })
             .map(|(name, _)| name)
             .collect();
         let service = |name: &String| {
-            if postgres.contains(name) {
+            if databases.contains(name) {
                 rename(name)
             } else {
                 name.clone()
@@ -247,6 +251,7 @@ impl Manifest {
             needs: self.needs.clone(),
             deployed: self.deployed.clone(),
             former_databases: self.former_databases.clone(),
+            mysql_prefix: None,
         }
     }
 }

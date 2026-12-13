@@ -45,13 +45,11 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use phase::{
     AppName, AppPlan, AppliedEnvironment, EnvironmentError, EnvironmentSource, ImageReference,
     Plan, PortName, Probe, ProbeCheck, ProcessName, ProcessPlan, RunnerKind, Source, VolumeName,
     WorkspaceId,
 };
-use sha2::Sha256;
 
 use crate::manifest::{Container, Manifest, Process, ReadyCheck, Unit};
 use crate::name::WorkspaceName;
@@ -61,6 +59,7 @@ use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
 use crate::service::Service;
 
+mod digest;
 mod native;
 mod origins;
 pub(crate) mod provided;
@@ -72,6 +71,7 @@ mod source_program;
 mod tests;
 mod urls;
 
+use digest::keyed_digest;
 pub(crate) use native::{Native, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
@@ -324,6 +324,10 @@ pub enum UnrunnableKind {
     /// be read, or its directory holds files and no `PG_VERSION`, so mxv
     /// cannot tell which major version made it.
     ClusterUnreadable,
+    /// The MySQL server's socket would have a path longer than macOS allows.
+    MysqlSocketPath,
+    /// The MySQL data directory cannot be listed.
+    MysqlDataUnreadable,
 }
 
 /// The plan of a workspace's app and the values of each app's variables.
@@ -594,7 +598,8 @@ fn task_app(
         let login = crate::service::Login::of(
             crate::service::native::postgres::TASK_ROLE,
             inputs.native.secret.as_ref(),
-        );
+        )
+        .with_prefix(inputs.manifest.mysql_prefix.as_deref());
         for (variable, value) in crate::service::variables(
             task.services.iter().copied(),
             &inputs.manifest.services,
@@ -969,7 +974,8 @@ fn host_app(
     // No variable of the caller's environment whose name starts with
     // `AWS_` passes, so a process that needs a service receives only the
     // AWS variables that mxv sets here.
-    let login = crate::service::Login::of(name, inputs.native.secret.as_ref());
+    let login = crate::service::Login::of(name, inputs.native.secret.as_ref())
+        .with_prefix(inputs.manifest.mysql_prefix.as_deref());
     let serviced = inputs
         .manifest
         .service_variables(process, inputs.ports, &login);
@@ -1249,22 +1255,4 @@ impl AppliedEnvironment for Applied {
             .ok_or(io::ErrorKind::NotFound)?;
         out.write_all(value.reveal().as_bytes())
     }
-}
-
-/// Returns a digest of `vars` under `key`: HMAC-SHA256 under `key` over
-/// each name and then its value, each after its length as eight big-endian
-/// bytes. A value may be a secret, such as a postgres role's password, so
-/// the digest resists a search for a value by anyone without the key.
-fn keyed_digest(key: &[u8; 32], vars: &[(String, Redacted)]) -> [u8; 32] {
-    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(key) else {
-        // HMAC takes a key of any length, so this never happens.
-        return [0; 32];
-    };
-    for (name, value) in vars {
-        for bytes in [name.as_bytes(), value.reveal().as_bytes()] {
-            mac.update(&(bytes.len() as u64).to_be_bytes());
-            mac.update(bytes);
-        }
-    }
-    mac.finalize().into_bytes().into()
 }

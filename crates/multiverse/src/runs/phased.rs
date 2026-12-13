@@ -991,7 +991,7 @@ impl Runs {
         self.assign_ports(store, workspace, manifest, &BTreeSet::new(), held)?;
         // The secret exists before the plan reads it, so the provisioning
         // and every process derive their passwords from one secret.
-        if manifest.backends().contains(&Backend::Postgres)
+        if manifest.backends().iter().any(Backend::has_secret)
             && let Some(data) = self.service_data(&id)
         {
             data.ensure_secret()?;

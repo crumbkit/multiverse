@@ -116,3 +116,13 @@ fn the_fingerprint_reveals_neither_the_secret_nor_a_password_and_changes_with_th
     let second = data.ensure_secret().unwrap();
     assert_ne!(second.fingerprint(), fingerprint);
 }
+
+#[test]
+fn service_data_names_postgresql_alone_until_it_holds_mysql_data() {
+    let (_dir, data) = data();
+    assert_eq!(data.database_servers(), "PostgreSQL");
+    fs::create_dir_all(data.mysql()).unwrap();
+    assert_eq!(data.database_servers(), "MySQL");
+    fs::create_dir_all(data.postgres()).unwrap();
+    assert_eq!(data.database_servers(), "PostgreSQL and MySQL");
+}

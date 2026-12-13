@@ -1,4 +1,4 @@
-use super::outside_clause;
+use super::{outside_clause, services_clause};
 
 #[test]
 fn a_removal_question_names_the_process_outside_phase() {
@@ -12,4 +12,22 @@ fn a_removal_question_names_the_process_outside_phase() {
 #[test]
 fn a_removal_question_with_no_outside_process_adds_nothing() {
     assert_eq!(outside_clause(None), "");
+}
+
+#[test]
+fn a_removal_question_names_the_servers_whose_databases_the_service_data_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let shown = dir.path().display();
+    std::fs::create_dir(dir.path().join("mysql")).unwrap();
+    assert_eq!(
+        services_clause(Some(dir.path())),
+        format!(" It deletes the service data {shown}, with the workspace's MySQL databases.")
+    );
+    std::fs::create_dir(dir.path().join("postgres")).unwrap();
+    assert_eq!(
+        services_clause(Some(dir.path())),
+        format!(
+            " It deletes the service data {shown}, with the workspace's PostgreSQL and MySQL databases."
+        )
+    );
 }

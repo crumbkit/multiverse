@@ -65,6 +65,7 @@ pub use kind::{Backend, Family, ServiceKind};
 pub(crate) use kind::{is_bucket_name, is_key_name, is_queue_name, is_table_name};
 pub(crate) use native::Login;
 pub use native::Urls;
+pub use native::mysql::MYSQL_APP;
 pub use native::postgres::POSTGRES_APP;
 pub use native::redis::REDIS_APP;
 pub use native::smtp::SMTP_APP;
@@ -234,7 +235,7 @@ impl Service {
     /// Reports whether the service declares the resource that
     /// `placeholder` names. `{port}` and `{host_port}` are declared by
     /// every service, `{endpoint}` by an AWS kind, `{url}` by a native
-    /// kind and `{database}` by a postgres service.
+    /// kind and `{database}` by a postgres or mysql service.
     #[must_use]
     pub fn declares(&self, placeholder: &Placeholder) -> bool {
         let native = self.kind.family() == Family::Native;
@@ -242,7 +243,9 @@ impl Service {
             Placeholder::Port | Placeholder::HostPort => true,
             Placeholder::Endpoint => !native,
             Placeholder::Url => native,
-            Placeholder::Database => self.kind == ServiceKind::Postgres,
+            Placeholder::Database => {
+                matches!(self.kind, ServiceKind::Postgres | ServiceKind::Mysql)
+            }
             Placeholder::InboxUrl => self.kind == ServiceKind::Smtp,
             Placeholder::Table(name) => self.tables.contains_key(name),
             Placeholder::Bucket(name) => self.buckets.contains(name),

@@ -6,9 +6,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
-use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::{
-    Allow, BindTarget, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem,
+    Allow, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem,
     UnrunnableKind, Waited,
 };
 
@@ -18,6 +17,7 @@ use grants::fmt_not_granted;
 pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
 use manifest::{manifest_fields, manifest_recovery};
 use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
+use unrunnable::{unrunnable_code, unrunnable_recovery};
 
 mod binds;
 mod grants;
@@ -25,6 +25,7 @@ mod manifest;
 pub(crate) mod secrets;
 #[cfg(test)]
 mod tests;
+mod unrunnable;
 
 /// The code of a process verb that names no workspace, run outside every
 /// workspace.
@@ -46,6 +47,14 @@ pub const SERVICE_BINARY_MISSING: Code = Code::from_spelling("mxv::service::bina
 /// The code of a plan whose native service runs a server older than the
 /// oldest version mxv drives.
 pub const SERVICE_BINARY_TOO_OLD: Code = Code::from_spelling("mxv::service::binary_too_old");
+/// The code of a plan whose native service runs another server's program
+/// of the same name, such as MariaDB's `mysqld`.
+pub const SERVICE_BINARY_WRONG_SERVER: Code =
+    Code::from_spelling("mxv::service::binary_wrong_server");
+/// The code of a plan whose MySQL socket would have too long a path.
+pub const MYSQL_SOCKET_PATH: Code = Code::from_spelling("mxv::mysql::socket_path");
+/// The code of a plan whose MySQL data directory cannot be listed.
+pub const MYSQL_DATA_UNREADABLE: Code = Code::from_spelling("mxv::mysql::data_unreadable");
 /// The code of a plan whose PostgreSQL cluster another major version made.
 pub const POSTGRES_CLUSTER_VERSION: Code = Code::from_spelling("mxv::postgres::cluster_version");
 /// The code of a plan whose PostgreSQL cluster has a `PG_VERSION` that
@@ -131,8 +140,11 @@ pub(crate) const CODES: &[Code<'static>] = &[
     MANIFEST_UNRUNNABLE,
     SERVICE_BINARY_MISSING,
     SERVICE_BINARY_TOO_OLD,
+    SERVICE_BINARY_WRONG_SERVER,
     POSTGRES_CLUSTER_VERSION,
     POSTGRES_CLUSTER_UNREADABLE,
+    MYSQL_SOCKET_PATH,
+    MYSQL_DATA_UNREADABLE,
     MANIFEST_NOT_FOUND,
     MANIFEST_UNKNOWN_KEY,
     MANIFEST_NEWER,
@@ -470,9 +482,9 @@ impl Failure for RunFailure {
                 // The library marks the problem non-exhaustive, so a
                 // problem that a later version adds reads as invalid until
                 // mxv gives it a code of its own.
-                ManifestProblem::Invalid { .. } | ManifestProblem::PostgresNameTooLong { .. } => {
-                    MANIFEST_INVALID
-                }
+                ManifestProblem::Invalid { .. }
+                | ManifestProblem::PostgresNameTooLong { .. }
+                | ManifestProblem::MysqlDatabase { .. } => MANIFEST_INVALID,
                 _ => MANIFEST_INVALID,
             },
             Self::UnknownProcess { .. } => PROCESS_NOT_FOUND,
@@ -831,28 +843,6 @@ impl RunFailure {
     }
 }
 
-/// Returns the code of a plan that phase cannot run, by its `kind`.
-fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
-    match kind {
-        UnrunnableKind::ProvidedUnknown(_) => MANIFEST_PROVIDED_UNKNOWN,
-        UnrunnableKind::StarmapInvalid { .. } => MANIFEST_STARMAP_INVALID,
-        UnrunnableKind::ProvidedUnassigned(_) => MANIFEST_UNRUNNABLE,
-        UnrunnableKind::Check(_) => PLAN_CHECK,
-        UnrunnableKind::HostBinary {
-            code: BinaryRefusalCode::Missing,
-            ..
-        } => SERVICE_BINARY_MISSING,
-        UnrunnableKind::HostBinary { .. } => SERVICE_BINARY_TOO_OLD,
-        UnrunnableKind::ClusterVersion => POSTGRES_CLUSTER_VERSION,
-        UnrunnableKind::ClusterUnreadable => POSTGRES_CLUSTER_UNREADABLE,
-        // The library marks the kind non-exhaustive, so a kind that a
-        // later version adds reads as unrunnable until mxv gives it a code
-        // of its own.
-        UnrunnableKind::Plan => MANIFEST_UNRUNNABLE,
-        _ => MANIFEST_UNRUNNABLE,
-    }
-}
-
 /// Returns the fields of a plan of `workspace` that phase cannot run, by
 /// its `kind`: the variable, unit and port of the first bind that names no
 /// port with every such bind under `binds`, the file of a starmap file that
@@ -948,6 +938,8 @@ fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
         | UnrunnableKind::HostBinary { .. }
         | UnrunnableKind::ClusterVersion
         | UnrunnableKind::ClusterUnreadable
+        | UnrunnableKind::MysqlSocketPath
+        | UnrunnableKind::MysqlDataUnreadable
         | UnrunnableKind::Plan => Vec::new(),
         _ => Vec::new(),
     }
@@ -1045,57 +1037,6 @@ fn binds_recovery(workspace: &str, binds: &[BindRepo<'_>]) -> Recovery {
         Recovery::Run(add)
     } else {
         Recovery::after(repairs.join("; then "), Then::Run(add))
-    }
-}
-
-/// Returns the recovery of a plan of `workspace` that phase cannot run, by
-/// its `kind`. A refusal of binds whose needs name repositories that the
-/// workspace has no checkout of adds each repository with `mxv add`.
-fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
-    match kind {
-        UnrunnableKind::ProvidedUnknown(binds) => binds_recovery(
-            workspace,
-            &binds
-                .iter()
-                .map(|bind| {
-                    let missing = match &bind.target {
-                        BindTarget::Need(need) => need.missing_repo.as_ref(),
-                        BindTarget::Unit { .. }
-                        | BindTarget::Deployed { .. }
-                        | BindTarget::Unread
-                        | _ => None,
-                    };
-                    (
-                        bind.variable.as_str(),
-                        missing.map(|repo| repo.origin.to_string()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-        ),
-        UnrunnableKind::ProvidedUnassigned(_) => Recovery::hint(format!(
-            "run `mxv up -w {workspace}`, which gives each port of the workspace a host port, and the bind then resolves"
-        )),
-        UnrunnableKind::StarmapInvalid { file } => Recovery::hint(format!(
-            "open the starmap file {} at each line that the message names and fix the problem that its code names, such as a malformed secret reference",
-            file.as_deref().map_or_else(
-                || "(not quoted)".to_owned(),
-                |file| multiverse::quoted_path(file).to_string()
-            )
-        )),
-        UnrunnableKind::Check(_) => Recovery::hint(
-            "fix what each failed check names in the manifest or the unit's starmap file",
-        ),
-        UnrunnableKind::HostBinary { program, .. } => Recovery::hint(format!(
-            "install {program} as the message says, so that it is on the PATH that `mxv up` runs with, and run `mxv up -w {workspace}` again"
-        )),
-        UnrunnableKind::ClusterVersion => Recovery::hint(format!(
-            "put the PostgreSQL that made the cluster on PATH and run `mxv up -w {workspace}` again, run `mxv remove {workspace}`, which deletes the workspace with its cluster, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
-        )),
-        UnrunnableKind::ClusterUnreadable => Recovery::hint(format!(
-            "make the cluster's PG_VERSION that the message names readable by this user and run `mxv up -w {workspace}` again, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
-        )),
-        UnrunnableKind::Plan => Recovery::hint("fix what the message names in the manifest"),
-        _ => Recovery::hint("fix what the message names in the manifest"),
     }
 }
 

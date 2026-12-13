@@ -1,0 +1,30 @@
+//! The workspace's service data, as a removal finds it and names it in its
+//! question.
+
+use crate::environment::Environment;
+
+/// Returns the directory of the service data of the workspace whose stable
+/// id is `id`, which holds its database servers' data and secret, or `None`
+/// when the workspace has no id or no service data.
+pub(crate) fn service_dir(
+    environment: &Environment,
+    id: Option<&multiverse::phase::WorkspaceId>,
+) -> Result<Option<std::path::PathBuf>, crumbkit::Error> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let dir = environment.service_data()?.join(id.as_str());
+    Ok(dir.is_dir().then_some(dir))
+}
+
+/// Returns the sentence of a question that names the service data
+/// `services` that the command deletes, or nothing.
+pub(crate) fn services_clause(services: Option<&std::path::Path>) -> String {
+    services.map_or_else(String::new, |dir| {
+        format!(
+            " It deletes the service data {}, with the workspace's {} databases.",
+            dir.display(),
+            multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
+        )
+    })
+}

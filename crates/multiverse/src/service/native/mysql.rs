@@ -10,11 +10,16 @@
 //! long names with one start apart.
 
 use std::fmt;
+use std::path::Path;
 
 use sha2::{Digest as _, Sha256};
 
+pub(crate) mod server;
 #[cfg(test)]
 mod tests;
+
+/// The host app that runs the workspace's MySQL server.
+pub const MYSQL_APP: &str = "mxv-mysql";
 
 /// The most bytes of a MySQL database name. MySQL refuses a longer one
 /// with error 1059.
@@ -38,13 +43,15 @@ pub(crate) const TASK_UNIT: &str = "mxv-task";
 
 /// Why MySQL cannot hold a database name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DatabaseProblem {
-    /// The name holds more than [`MOST_DATABASE_BYTES`] bytes.
+#[non_exhaustive]
+pub enum DatabaseProblem {
+    /// The name holds more than 64 bytes, MySQL's limit.
     TooLong {
         /// The database name.
         name: String,
     },
-    /// The name is one of [`SYSTEM_SCHEMAS`], in any case.
+    /// The name is one of MySQL's own schemas, `mysql`,
+    /// `information_schema`, `performance_schema` and `sys`, in any case.
     System {
         /// The database name.
         name: String,
@@ -70,15 +77,36 @@ impl fmt::Display for DatabaseProblem {
             ),
             Self::System { name } => write!(
                 formatter,
-                "the database name `{name}` is one of MySQL's own schemas, which are {}",
+                "the database name `{name}`, which is one of MySQL's own schemas: {}",
                 schema_list()
             ),
             Self::CaseClash { name, other } => write!(
                 formatter,
-                "the database names `{name}` and `{other}` differ only in case, and MySQL on macOS keeps them as one database"
+                "the database name `{name}`, which differs only in case from `{other}`, and MySQL on macOS keeps the two as one database"
             ),
         }
     }
+}
+
+/// Writes the message of a mysql service `service` whose database MySQL
+/// cannot hold: the file of the checkout `checkout` with the checkout's
+/// folder, or the manifest `path` itself, then what is wrong.
+pub(crate) fn write_problem(
+    formatter: &mut fmt::Formatter<'_>,
+    path: &Path,
+    checkout: Option<&str>,
+    service: &str,
+    problem: &DatabaseProblem,
+) -> fmt::Result {
+    match checkout {
+        Some(checkout) => write!(
+            formatter,
+            "{} of the checkout {checkout}",
+            path.file_name().map_or(path, Path::new).display()
+        )?,
+        None => write!(formatter, "{}", path.display())?,
+    }
+    write!(formatter, ": the mysql service `{service}` has {problem}")
 }
 
 /// Returns [`SYSTEM_SCHEMAS`] as a sentence writes them, such as `mysql,
@@ -133,6 +161,13 @@ pub(crate) fn case_clash<'a>(names: impl IntoIterator<Item = &'a str>) -> Option
     None
 }
 
+/// Returns the database of the mysql service `name`: `<prefix>-<name>`
+/// with a prefix, as a checkout's own `mxv.toml` gives it in a workspace
+/// with one checkout, or `name` itself.
+pub(crate) fn database(prefix: Option<&str>, name: &str) -> String {
+    prefix.map_or_else(|| name.to_owned(), |prefix| format!("{prefix}-{name}"))
+}
+
 /// Returns the account that the unit `unit` logs in to the database
 /// `database` as, `<unit>.<database>`. A name over [`MOST_ACCOUNT_BYTES`]
 /// bytes keeps its first 23 bytes, adds `-` and ends with 8 hex digits of
@@ -184,4 +219,15 @@ pub(crate) fn url(account: &str, password: &str, port: &str, database: &str) -> 
         "mysql://{account}:{password}@{host}:{port}/{database}",
         host = crate::service::HOST
     )
+}
+
+/// Returns `text` as a quoted SQL string literal, with `'` and `\`
+/// escaped, as MySQL reads a literal unless `NO_BACKSLASH_ESCAPES` is on.
+pub(crate) fn literal(text: &str) -> String {
+    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "''"))
+}
+
+/// Returns `name` as a quoted SQL identifier.
+pub(crate) fn identifier(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
 }

@@ -180,3 +180,40 @@ fn the_recovery_of_an_unreadable_cluster_names_pg_version_and_the_directory_to_d
         crate::POSTGRES_CLUSTER_UNREADABLE
     );
 }
+
+#[test]
+fn a_mariadb_mysqld_has_the_wrong_server_code_and_the_install_hint() {
+    let kind = multiverse::UnrunnableKind::HostBinary {
+        code: multiverse::host_binary::BinaryRefusalCode::WrongServer,
+        program: "mysqld",
+    };
+    assert_eq!(
+        super::unrunnable_code(&kind),
+        crate::SERVICE_BINARY_WRONG_SERVER
+    );
+    let Recovery::Hint(hint) = super::unrunnable_recovery(&kind, "shop") else {
+        panic!("not a hint");
+    };
+    assert!(hint.contains("install mysqld"), "{hint}");
+}
+
+#[test]
+fn a_long_mysql_socket_path_is_recovered_with_a_shorter_data_home() {
+    let kind = multiverse::UnrunnableKind::MysqlSocketPath;
+    assert_eq!(super::unrunnable_code(&kind), crate::MYSQL_SOCKET_PATH);
+    let Recovery::Hint(hint) = super::unrunnable_recovery(&kind, "shop") else {
+        panic!("not a hint");
+    };
+    assert!(hint.contains("XDG_DATA_HOME"), "{hint}");
+}
+
+#[test]
+fn an_unreadable_mysql_data_directory_names_down_and_the_directory_to_delete() {
+    let kind = multiverse::UnrunnableKind::MysqlDataUnreadable;
+    assert_eq!(super::unrunnable_code(&kind), crate::MYSQL_DATA_UNREADABLE);
+    let Recovery::Hint(hint) = super::unrunnable_recovery(&kind, "shop") else {
+        panic!("not a hint");
+    };
+    assert!(hint.contains("mxv down -w shop"), "{hint}");
+    assert!(hint.contains("loses the workspace's MySQL data"), "{hint}");
+}

@@ -306,3 +306,22 @@ fn an_unfinished_removal_prints_its_leftovers_its_code_and_its_recovery() {
         snapbox::file!["../../../tests/golden/failures/remove-unfinished.json": Text].raw()
     );
 }
+
+#[test]
+fn an_unfinished_removal_names_the_mysql_databases_that_remain() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("mysql")).unwrap();
+    let mut failure = volumes_in_use();
+    failure.left.services = Some(dir.path().to_path_buf());
+    let text = failure.to_string();
+    assert!(
+        text.contains("which holds the MySQL databases and their secret"),
+        "{text}"
+    );
+    std::fs::create_dir(dir.path().join("postgres")).unwrap();
+    let text = failure.to_string();
+    assert!(
+        text.contains("which holds the PostgreSQL cluster, the MySQL databases and their secret"),
+        "{text}"
+    );
+}

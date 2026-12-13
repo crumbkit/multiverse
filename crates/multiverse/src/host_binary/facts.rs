@@ -151,10 +151,10 @@ fn mysql_word(text: &str) -> Option<&str> {
     words.next()
 }
 
-/// Reports whether a `mysqld --version` line is MariaDB's, whose version
-/// word after `Ver` carries the word `MariaDB`, as in `Ver
-/// 11.8.3-MariaDB`. The path before `Ver` is left out, so a folder named
-/// `MariaDB` does not count.
+/// Reports whether a `mysqld --version` line is MariaDB's: any word after
+/// `Ver` carries the word `MariaDB`, such as the version in `Ver
+/// 11.8.3-MariaDB` or a comment such as `(MariaDB Server)`. The path before
+/// `Ver` is left out, so a folder named `MariaDB` does not count.
 fn mariadb(text: &str) -> bool {
     let mut words = text.split_whitespace();
     if words.find(|word| *word == "Ver").is_none() {

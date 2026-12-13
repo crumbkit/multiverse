@@ -16,13 +16,6 @@ use super::{HOST, Placeholder, Service, ServiceKind};
 use crate::disk::service_data::ServiceSecret;
 use crate::redacted::Redacted;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no manifest accepts the mysql kind yet, so only the tests call its name rules"
-    )
-)]
 pub(crate) mod mysql;
 pub(crate) mod postgres;
 pub(crate) mod redis;
@@ -39,6 +32,13 @@ pub(crate) struct Login {
     role: String,
     /// The role's password, or `None` when it is not known.
     password: Option<Redacted>,
+    /// The workspace's secret, from which each MySQL account's password
+    /// derives, or `None` when it is not known.
+    secret: Option<ServiceSecret>,
+    /// The prefix that the manifest's mysql databases and the process's
+    /// MySQL accounts take, as [`crate::manifest::Manifest::mysql_prefix`]
+    /// says, or `None`.
+    prefix: Option<String>,
 }
 
 impl Login {
@@ -48,6 +48,8 @@ impl Login {
         Self {
             role: role.to_owned(),
             password: secret.map(|secret| secret.password(role)),
+            secret: secret.cloned(),
+            prefix: None,
         }
     }
 
@@ -57,7 +59,16 @@ impl Login {
         Self {
             role: "<role>".to_owned(),
             password: None,
+            secret: None,
+            prefix: None,
         }
+    }
+
+    /// Returns the login with the mysql prefix `prefix`.
+    #[must_use]
+    pub(crate) fn with_prefix(mut self, prefix: Option<&str>) -> Self {
+        self.prefix = prefix.map(str::to_owned);
+        self
     }
 
     /// Returns the password, or `<password>` when it is not known.
@@ -65,6 +76,33 @@ impl Login {
         self.password
             .as_ref()
             .map_or("<password>", Redacted::reveal)
+    }
+
+    /// Returns the database of the mysql service `name`.
+    pub(crate) fn mysql_database(&self, name: &str) -> String {
+        mysql::database(self.prefix.as_deref(), name)
+    }
+
+    /// Returns the MySQL account and its password that this login uses for
+    /// the database `database`: `<role>` and `<password>` in a listing,
+    /// and otherwise [`mysql::account`] of the role, which takes the
+    /// prefix unless it is a task's, with its password, or `<password>`
+    /// when the secret is not known.
+    fn mysql_account(&self, database: &str) -> (String, String) {
+        if self.role == "<role>" {
+            return (self.role.clone(), "<password>".to_owned());
+        }
+        let unit = if self.role == postgres::TASK_ROLE {
+            self.role.clone()
+        } else {
+            mysql::database(self.prefix.as_deref(), &self.role)
+        };
+        let account = mysql::account(&unit, database);
+        let password = self.secret.as_ref().map_or_else(
+            || "<password>".to_owned(),
+            |secret| secret.password(&account).reveal().to_owned(),
+        );
+        (account, password)
     }
 }
 
@@ -109,6 +147,15 @@ pub(crate) fn urls(
             url: redis::index(services, name).map(|index| redis::url(&port, index)),
             ..Urls::default()
         },
+        ServiceKind::Mysql => {
+            let database = login.mysql_database(name);
+            let (account, password) = login.mysql_account(&database);
+            Urls {
+                url: Some(mysql::url(&account, &password, &port, &database)),
+                database: Some(database),
+                inbox_url: None,
+            }
+        }
         ServiceKind::Smtp => Urls {
             url: Some(smtp::url(&port)),
             inbox_url: Some(smtp::inbox_url(&port_of(service.kind.http_port()))),
@@ -123,9 +170,9 @@ pub(crate) fn urls(
 }
 
 /// Returns the URLs that [`check_bindings`](super::check_bindings) compares
-/// for the service `name` of `kind`: each postgres and redis service has a
-/// URL of its own, each postgres service a database of its own, and every
-/// smtp service shares the inbox's two URLs.
+/// for the service `name` of `kind`: each postgres, mysql and redis service
+/// has a URL of its own, each postgres and mysql service a database of its
+/// own, and every smtp service shares the inbox's two URLs.
 pub(crate) fn compared_urls(name: &str, kind: ServiceKind) -> Urls {
     if kind == ServiceKind::Smtp {
         return Urls {
@@ -136,7 +183,8 @@ pub(crate) fn compared_urls(name: &str, kind: ServiceKind) -> Urls {
     }
     Urls {
         url: Some(format!("<url of {name}>")),
-        database: (kind == ServiceKind::Postgres).then(|| format!("<database of {name}>")),
+        database: matches!(kind, ServiceKind::Postgres | ServiceKind::Mysql)
+            .then(|| format!("<database of {name}>")),
         inbox_url: None,
     }
 }
