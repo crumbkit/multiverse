@@ -377,6 +377,21 @@ jobs:
           path: ${{ runner.temp }}/results/lanes.json
           if-no-files-found: error
 
+  # trew's judgement of the rules that the indexes in standards/ declare a
+  # limit or a pin for, such as REPO-1's limit of 200 words on each
+  # AGENTS.md (repo-standards.toml). The reusable workflow runs `trew
+  # validate` and `trew report --gate`, which fails when a rule is failing
+  # or not_readable, and uploads nothing. It runs on each pull request,
+  # and the ruleset requires its check, `standards / compliance`. It calls
+  # the same commit as `compliance`.
+  standards:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read # The reusable workflow's actions/checkout reads the repository.
+    uses: crumbkit/trew/.github/workflows/compliance.yml@cd60456f7be7be10003c1bc1c2ecb1e9f4304a57 # v0.4.0
+    with:
+      gate: true
+
   # trew's report of standards.toml, which compliance-site's
   # `github-artifact` source reads as the artifact `compliance`. The
   # reusable workflow runs `trew validate` and `trew report` with the
@@ -396,6 +411,6 @@ jobs:
     if: ${{ !cancelled() && needs.results.result == 'success' }}
     permissions:
       contents: read # The reusable workflow's actions/checkout reads the repository.
-    uses: crumbkit/trew/.github/workflows/compliance.yml@b33d2ceefe34ea88872a181fe50e2747bf5b5223 # v0.3.0
+    uses: crumbkit/trew/.github/workflows/compliance.yml@cd60456f7be7be10003c1bc1c2ecb1e9f4304a57 # v0.4.0
     with:
       results-artifact: compliance-results
