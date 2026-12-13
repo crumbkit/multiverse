@@ -567,6 +567,10 @@ fn the_refusal_codes_are_spelled_as_mxv_reports_them() {
         BinaryRefusalCode::TooOld.as_str(),
         "mxv::service::binary_too_old"
     );
+    assert_eq!(
+        BinaryRefusalCode::WrongServer.as_str(),
+        "mxv::service::binary_wrong_server"
+    );
 }
 
 #[test]
@@ -586,8 +590,8 @@ fn versions_compare_by_their_numbers() {
 /// Checks the real binary of `server` on this machine's PATH, which must
 /// be at or above its floor. A machine without it, or with one below its
 /// floor, skips the check, unless `MXV_REQUIRE_HOST_BINARIES` is set, as
-/// CI's `multiverse` job sets it after it installs PostgreSQL, Redis and
-/// Mailpit.
+/// CI's `multiverse` job sets it after it installs PostgreSQL, Redis,
+/// Mailpit and MySQL.
 fn the_real(server: HostServer) {
     let dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
@@ -686,6 +690,11 @@ fn the_mailpit_on_this_machines_path_is_admitted() {
     the_real(HostServer::Mailpit);
 }
 
+#[test]
+fn the_mysql_on_this_machines_path_is_admitted() {
+    the_real(HostServer::Mysql);
+}
+
 /// Returns a directory below the tests' current directory, which a
 /// relative `PATH` entry names, as a repository's `bin` would be.
 fn relative_dir() -> (TempDir, PathBuf) {
@@ -743,5 +752,141 @@ fn a_file_without_an_execute_bit_is_not_found_and_an_executable_one_after_it_is(
             "aws"
         ),
         Some(found)
+    );
+}
+
+/// Writes a fake `mysqld` in `dir` that prints `version` after `Ver` for
+/// `--version`, ending its line with `comment`, with `mysql` beside it.
+fn mysqld(dir: &Path, version: &str, comment: &str) -> PathBuf {
+    script(dir, "mysql", "echo 'mysql  Ver 0'");
+    fake(
+        dir,
+        "mysqld",
+        "--version",
+        &format!(
+            "{}/mysqld  Ver {version} for macos15 on arm64 ({comment})",
+            dir.display()
+        ),
+    )
+}
+
+/// The comment that Oracle's own MySQL builds end their version line with.
+const ORACLE: &str = "MySQL Community Server - GPL";
+
+#[test]
+fn no_mysqld_on_path_is_refused_with_how_to_install_it() {
+    let host = Host::new();
+    fs::create_dir_all(host.bin("a")).unwrap();
+    let refusal = refused(host.find(HostServer::Mysql, &["a"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::Missing);
+    assert_eq!(refusal.program, "mysqld");
+    for part in ["`mysqld`", "PATH", "`brew install mysql`"] {
+        assert!(refusal.message.contains(part), "{}", refusal.message);
+    }
+}
+
+#[test]
+fn mysqld_9_6_is_refused_as_too_old() {
+    let host = Host::new();
+    let path = mysqld(&host.bin("a"), "9.6.0", ORACLE);
+    let refusal = refused(host.find(HostServer::Mysql, &["a"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::TooOld);
+    assert_eq!(refusal.program, "mysqld");
+    for part in [
+        path.display().to_string().as_str(),
+        "9.6.0",
+        "MySQL 9.7 or later",
+        "`brew install mysql`",
+    ] {
+        assert!(refusal.message.contains(part), "{}", refusal.message);
+    }
+}
+
+#[test]
+fn mysqld_9_7_0_is_admitted() {
+    let host = Host::new();
+    let path = mysqld(&host.bin("b"), "9.7.0", ORACLE);
+    let found = admitted(host.find(HostServer::Mysql, &["a", "b"]));
+    assert_eq!(found.server, HostServer::Mysql);
+    assert_eq!(found.program, "mysqld");
+    assert_eq!(found.path, path);
+    assert_eq!(found.version.to_string(), "9.7.0");
+    assert_eq!(found.companions, vec![host.bin("b").join("mysql")]);
+}
+
+#[test]
+fn a_mariadb_mysqld_is_refused_by_name() {
+    for version in ["11.8.3-MariaDB", "10.6.12-MariaDB-log"] {
+        let host = Host::new();
+        let path = mysqld(&host.bin("a"), version, "Homebrew");
+        let refusal = refused(host.find(HostServer::Mysql, &["a"]));
+        assert_eq!(refusal.code, BinaryRefusalCode::WrongServer, "{version}");
+        assert_eq!(refusal.code.as_str(), "mxv::service::binary_wrong_server");
+        assert_eq!(refusal.program, "mysqld");
+        assert_eq!(
+            refusal.message,
+            format!(
+                "`{}` is MariaDB, and mxv runs only Oracle's MySQL, 9.7 or later; install it with `brew unlink mariadb` followed by `brew install mysql`, or with any tool that puts `mysqld` and `mysql` in one directory of PATH",
+                path.display()
+            )
+        );
+    }
+}
+
+#[test]
+fn a_mysqld_in_a_folder_named_mariadb_is_admitted() {
+    let host = Host::new();
+    mysqld(&host.bin("MariaDB"), "9.7.4", ORACLE);
+    let found = admitted(host.find(HostServer::Mysql, &["MariaDB"]));
+    assert_eq!(found.version.to_string(), "9.7.4");
+}
+
+#[test]
+fn mysqld_26_10_0_1_printing_ver_26_10_0_is_admitted() {
+    let host = Host::new();
+    mysqld(&host.bin("a"), "26.10.0", ORACLE);
+    let found = admitted(host.find(HostServer::Mysql, &["a"]));
+    assert_eq!(found.version.to_string(), "26.10.0");
+}
+
+#[test]
+fn a_homebrew_mysqld_whose_line_ends_homebrew_is_admitted() {
+    let host = Host::new();
+    mysqld(&host.bin("a"), "26.10.0", "Homebrew");
+    let found = admitted(host.find(HostServer::Mysql, &["a"]));
+    assert_eq!(found.version.to_string(), "26.10.0");
+}
+
+#[test]
+fn a_mysqld_without_mysql_beside_it_is_refused_as_missing() {
+    let host = Host::new();
+    let path = fake(
+        &host.bin("a"),
+        "mysqld",
+        "--version",
+        &format!("mysqld  Ver 9.7.4 for macos15 on arm64 ({ORACLE})"),
+    );
+    script(&host.bin("b"), "mysql", "true");
+    let refusal = refused(host.find(HostServer::Mysql, &["a", "b"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::Missing);
+    assert_eq!(refusal.program, "mysql");
+    assert!(
+        refusal.message.contains(&path.display().to_string()),
+        "{}",
+        refusal.message
+    );
+}
+
+#[test]
+fn a_mysqld_that_prints_no_ver_is_refused_as_too_old() {
+    let host = Host::new();
+    mysqld(&host.bin("a"), "", ORACLE);
+    script(&host.bin("a"), "mysqld", "echo 'mysqld 9.7.4'");
+    let refusal = refused(host.find(HostServer::Mysql, &["a"]));
+    assert_eq!(refusal.code, BinaryRefusalCode::TooOld);
+    assert!(
+        refusal.message.contains("printed no version"),
+        "{}",
+        refusal.message
     );
 }

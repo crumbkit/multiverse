@@ -16,6 +16,14 @@ use super::{HOST, Placeholder, Service, ServiceKind};
 use crate::disk::service_data::ServiceSecret;
 use crate::redacted::Redacted;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no manifest accepts the mysql kind yet, so only the tests call its name rules"
+    )
+)]
+pub(crate) mod mysql;
 pub(crate) mod postgres;
 pub(crate) mod redis;
 pub(crate) mod smtp;

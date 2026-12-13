@@ -13,6 +13,7 @@
 //! | [`HostServer::Redis`] | `redis-server` or `valkey-server` | `--version` | 7.2 |
 //! | [`HostServer::Mailpit`] | `mailpit` | `mailpit version --no-release-check` | 1.27.6 |
 //! | [`HostServer::Rustack`] | `rustack` | `rustack --version` | 0.12.2 |
+//! | [`HostServer::Mysql`] | `mysqld`, with `mysql` beside it | `mysqld --version` | 9.7 |
 //!
 //! From PostgreSQL 15 the `public` schema belongs to the database's owner
 //! and PUBLIC cannot create in it. Valkey forked from Redis 7.2, so both
@@ -21,7 +22,9 @@
 //! turns that off, and 1.27.0 to 1.27.5 fail when the request fails.
 //! Rustack 0.12.2 is the first release whose S3 PutObject checks `If-Match`
 //! and `If-None-Match` under the bucket's write lock; 0.12.1 overwrites an
-//! object that changed after the client read it.
+//! object that changed after the client read it. MySQL 9.7 starts the
+//! newest long-term support line. MariaDB installs a program named
+//! `mysqld` too, and mxv refuses it by the word `MariaDB` in its version.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -30,7 +33,7 @@ use std::time::Duration;
 
 use crate::process::{Ran, run_command_in};
 
-use self::facts::{Facts, MAILPIT, POSTGRES, Program, REDIS, RUSTACK};
+use self::facts::{Facts, MAILPIT, MYSQL, POSTGRES, Program, REDIS, RUSTACK};
 
 mod facts;
 #[cfg(test)]
@@ -51,6 +54,8 @@ pub enum HostServer {
     Mailpit,
     /// Rustack, the local stand-in for S3, SQS, KMS and SES: `rustack`.
     Rustack,
+    /// Oracle's MySQL: `mysqld`, with `mysql` in its directory.
+    Mysql,
 }
 
 impl HostServer {
@@ -61,6 +66,7 @@ impl HostServer {
             Self::Redis => &REDIS,
             Self::Mailpit => &MAILPIT,
             Self::Rustack => &RUSTACK,
+            Self::Mysql => &MYSQL,
         }
     }
 
@@ -157,6 +163,9 @@ pub enum BinaryRefusalCode {
     /// The program is older than its floor, or did not print a version
     /// that mxv reads: `mxv::service::binary_too_old`.
     TooOld,
+    /// The program is another server's that has the same name, such as
+    /// MariaDB's `mysqld`: `mxv::service::binary_wrong_server`.
+    WrongServer,
 }
 
 impl BinaryRefusalCode {
@@ -167,6 +176,7 @@ impl BinaryRefusalCode {
         match self {
             Self::Missing => "mxv::service::binary_missing",
             Self::TooOld => "mxv::service::binary_too_old",
+            Self::WrongServer => "mxv::service::binary_wrong_server",
         }
     }
 }
@@ -197,8 +207,9 @@ pub struct BinaryRefusal {
 ///
 /// Returns [`BinaryRefusalCode::Missing`] when no directory holds an
 /// executable program of the server, a companion such as `initdb` is not
-/// beside it, or it cannot be started, and [`BinaryRefusalCode::TooOld`]
-/// otherwise, with a message that says why.
+/// beside it, or it cannot be started, [`BinaryRefusalCode::WrongServer`]
+/// when the program is another server's, such as MariaDB's `mysqld`, and
+/// [`BinaryRefusalCode::TooOld`] otherwise, with a message that says why.
 pub fn find(
     server: HostServer,
     dirs: &[PathBuf],
@@ -285,24 +296,37 @@ fn version(
     let (name, args) = (program.name, program.version_args.join(" "));
     let run_as = format!("when run as `{name} {args}`");
     let ran = run_command_in(&words, cwd, env, Duration::from_secs(VERSION_SECS), true);
+    let facts = server.facts();
+    let shown = path.display();
     let did = match &ran {
         Ran::Exited {
             success: true,
             stdout,
-        } => match (program.version_word)(&String::from_utf8_lossy(stdout))
-            .and_then(BinaryVersion::parse)
-        {
-            Some(found) if found.at_least(&server.floor()) => return Ok(found),
-            Some(found) => format!("is version {found}"),
-            None => format!("printed no version that mxv reads {run_as}"),
-        },
+        } => {
+            let text = String::from_utf8_lossy(stdout);
+            if let Some(other) = &facts.lookalike
+                && (other.prints)(&text)
+            {
+                return Err(BinaryRefusal {
+                    code: BinaryRefusalCode::WrongServer,
+                    program: name,
+                    message: format!(
+                        "`{shown}` is {}, and mxv runs only {}, {} or later; {}",
+                        other.title, other.wanted, facts.floor, other.install
+                    ),
+                });
+            }
+            match (program.version_word)(&text).and_then(BinaryVersion::parse) {
+                Some(found) if found.at_least(&server.floor()) => return Ok(found),
+                Some(found) => format!("is version {found}"),
+                None => format!("printed no version that mxv reads {run_as}"),
+            }
+        }
         Ran::Exited { .. } => format!("exited with an error {run_as}{}", program.on_error),
         Ran::Unstartable => format!("could not be started {run_as}"),
         Ran::TimedOut => format!("did not print a version within {VERSION_SECS} seconds {run_as}"),
     };
-    let facts = server.facts();
     let (title, floor, install) = (facts.title, facts.floor, facts.install);
-    let shown = path.display();
     Err(BinaryRefusal {
         code: if matches!(ran, Ran::Unstartable) {
             BinaryRefusalCode::Missing
