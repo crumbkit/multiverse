@@ -116,6 +116,9 @@ pub struct UnitVariables {
     /// The services that the process lists in `needs` and the needs that
     /// its starmap file's binds name, in name order.
     pub needs: Vec<String>,
+    /// Each variable of the starmap file whose bind names a need, with
+    /// that need, in the order of the variable's name.
+    pub bound_needs: Vec<(String, String)>,
 }
 
 /// Returns the variables of each process and container of `manifest`, by
@@ -150,7 +153,10 @@ pub fn unit_variables(
         for variable in container.env.keys() {
             found.feed(variable, FedBy::Constant);
         }
-        units.insert(name.clone(), found.finish(None, BTreeSet::new()));
+        units.insert(
+            name.clone(),
+            found.finish(None, BTreeSet::new(), BTreeMap::new()),
+        );
     }
     Ok(units)
 }
@@ -179,8 +185,13 @@ impl Found {
     }
 
     /// Returns the unit's variables, each fed by the environment when
-    /// nothing else feeds it, with `starmap` and `needs`.
-    fn finish(self, starmap: Option<StarmapFile>, needs: BTreeSet<String>) -> UnitVariables {
+    /// nothing else feeds it, with `starmap`, `needs` and `bound_needs`.
+    fn finish(
+        self,
+        starmap: Option<StarmapFile>,
+        needs: BTreeSet<String>,
+        bound_needs: BTreeMap<String, String>,
+    ) -> UnitVariables {
         let variables = self
             .0
             .into_values()
@@ -197,6 +208,7 @@ impl Found {
             starmap,
             variables,
             needs: needs.into_iter().collect(),
+            bound_needs: bound_needs.into_iter().collect(),
         }
     }
 }
@@ -212,6 +224,7 @@ fn process_variables(
 ) -> Result<UnitVariables, Unrunnable> {
     let mut found = Found::default();
     let mut needs: BTreeSet<String> = process.needs.iter().cloned().collect();
+    let mut bound_needs = BTreeMap::new();
     let starmap = match read_starmap(checkout, name, process)? {
         Some((file, spec)) => {
             for (variable_name, variable) in spec.variables() {
@@ -229,6 +242,7 @@ fn process_variables(
                 };
                 if let Some(FedBy::Need { need, .. }) = &fed_by {
                     needs.insert(need.clone());
+                    bound_needs.insert(variable_name.as_str().to_owned(), need.clone());
                 }
                 entry.fed_by.extend(fed_by);
             }
@@ -275,7 +289,7 @@ fn process_variables(
             }
         }
     }
-    Ok(found.finish(starmap, needs))
+    Ok(found.finish(starmap, needs, bound_needs))
 }
 
 /// Returns what feeds a provided variable whose bind is `reference`: the

@@ -162,6 +162,11 @@ fn each_variable_of_a_process_says_what_feeds_it_and_none_holds_a_value() {
         ]
     );
     assert_eq!(server.needs, ["db", "dispatcher-http"]);
+    assert_eq!(
+        server.bound_needs,
+        [("DISPATCHER_URL".to_owned(), "dispatcher-http".to_owned())]
+    );
+    assert!(units["worker"].bound_needs.is_empty());
 }
 
 #[test]

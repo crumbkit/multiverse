@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use multiverse::quoted;
-use multiverse::unit_variables::{FedBy, UnitVariables};
+use multiverse::unit_variables::UnitVariables;
 use multiverse::{
     AttributeType, Container, DEFAULT_READY_TIMEOUT, KeyAttribute, Manifest, Process, ReadyCheck,
     Service, ServiceKind,
@@ -63,7 +63,7 @@ pub(crate) fn build(
     }
     let tables = causes.len();
     causes.extend(
-        undeclared_binds(manifest, read)
+        undeclared_binds(read)
             .into_iter()
             .map(|cause| (None, cause)),
     );
@@ -163,17 +163,15 @@ pub(crate) fn build(
 }
 
 /// Returns a cause for each starmap bind of a unit of `read` that names a
-/// need that mxv.toml declares neither under `[service.<name>]` nor under
-/// `[needs.<name>]`, which `mxv up` refuses, in the order of the unit and
-/// the variable.
-fn undeclared_binds(manifest: &Manifest, read: &Read) -> Vec<String> {
+/// need that mxv.toml does not declare under `[needs.<name>]`, which
+/// `mxv up` refuses even when a `[service.<name>]` has that name, in the
+/// order of the unit and the variable.
+fn undeclared_binds(read: &Read) -> Vec<String> {
     let declared = |need: &str| {
-        manifest.services.contains_key(need)
-            || read
-                .declared
-                .needs
-                .iter()
-                .any(|declared| declared.name == need)
+        read.declared
+            .needs
+            .iter()
+            .any(|declared| declared.name == need)
     };
     let mut causes = Vec::new();
     for (unit, found) in &read.units {
@@ -181,19 +179,15 @@ fn undeclared_binds(manifest: &Manifest, read: &Read) -> Vec<String> {
             .starmap
             .as_ref()
             .map_or_else(String::new, |file| file.path.display().to_string());
-        for variable in &found.variables {
-            for fed_by in &variable.fed_by {
-                if let FedBy::Need { need, .. } = fed_by
-                    && !declared(need)
-                {
-                    causes.push(format!(
-                        "{file}: the variable {} of the unit {} binds the need {}, and mxv.toml declares no need {}",
-                        quoted(&variable.name),
-                        quoted(unit),
-                        quoted(need),
-                        quoted(need)
-                    ));
-                }
+        for (variable, need) in &found.bound_needs {
+            if !declared(need) {
+                causes.push(format!(
+                    "{file}: the variable {} of the unit {} binds the need {}, and mxv.toml declares no need {}",
+                    quoted(variable),
+                    quoted(unit),
+                    quoted(need),
+                    quoted(need)
+                ));
             }
         }
     }

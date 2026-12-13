@@ -192,3 +192,35 @@ fn a_unit_of_a_checkout_without_mxv_toml_says_the_checkout_has_none() {
     );
     assert_eq!(document["fields"], json!({"unit": "x"}));
 }
+
+#[test]
+fn a_bind_that_names_a_service_fails_as_incomplete_and_a_bind_to_a_declared_need_passes() {
+    let setup = Setup::new();
+    let spec = SERVER_SPEC.replace("need = \"dispatcher-http\"", "need = \"db\"");
+    assert_ne!(spec, SERVER_SPEC);
+    setup.repository(
+        "app",
+        &[
+            ("mxv.toml", APP),
+            ("crates/server/starmap.toml", spec.as_str()),
+        ],
+        "https://github.com/acme/app.git",
+    );
+    let (exit, stdout, stderr) = setup.text(&["definition", "--repo", "app"]);
+    assert_eq!(exit, 1, "{stdout}{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains(
+            "\n  cause: crates/server/starmap.toml: the variable `DISPATCHER_URL` of the unit `server` binds the need `db`, and mxv.toml declares no need `db`\n"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("code:  mxv::definition::incomplete"),
+        "{stderr}"
+    );
+    let declared = Setup::new();
+    declared.app();
+    let data = declared.definition(&[]);
+    assert_eq!(data["mode"], "production", "{data}");
+}
