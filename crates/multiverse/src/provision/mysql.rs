@@ -73,9 +73,14 @@ const SYSTEM_ACCOUNTS: [&str; 3] = ["mysql.sys", "mysql.session", "mysql.infosch
 /// The query that lists every account.
 const ACCOUNTS: &str = "SELECT user, host FROM mysql.user;";
 
-/// The query that lists every client session other than the run's own,
+/// The query that lists every client connection other than the run's own,
 /// with its account's user name, or `NULL` while it is still logging in.
-const SESSIONS: &str = "SELECT PROCESSLIST_ID, IFNULL(PROCESSLIST_USER, '') FROM performance_schema.threads WHERE TYPE = 'FOREGROUND' AND PROCESSLIST_ID IS NOT NULL AND PROCESSLIST_ID <> CONNECTION_ID();";
+/// MySQL's own foreground threads, such as the event scheduler, are no
+/// client connections, and `KILL` refuses them with ERROR 1094.
+const SESSIONS: &str = "SELECT PROCESSLIST_ID, IFNULL(PROCESSLIST_USER, '') FROM performance_schema.threads WHERE NAME = 'thread/sql/one_connection' AND PROCESSLIST_ID IS NOT NULL AND PROCESSLIST_ID <> CONNECTION_ID();";
+
+/// How long a run waits for the sessions it ended to leave the listing.
+const SESSIONS_GONE_WAIT: Duration = Duration::from_secs(2);
 
 /// The query that lists the account of each view, trigger, routine and
 /// event, as `user@host`.
@@ -184,16 +189,27 @@ impl MysqlSpec {
     /// [`SESSIONS`] lists them, whose user [`Self::session_kept`] does not
     /// keep.
     pub(crate) fn kills(&self, rows: &[Vec<String>]) -> String {
-        let mut sql = String::new();
-        for row in rows {
-            if let [id, user] = row.as_slice()
-                && !self.session_kept(user)
-                && id.bytes().all(|byte| byte.is_ascii_digit())
-            {
+        self.ending(rows)
+            .iter()
+            .fold(String::new(), |mut sql, (id, _)| {
                 let _ = writeln!(sql, "KILL CONNECTION {id};");
-            }
-        }
-        sql
+                sql
+            })
+    }
+
+    /// Returns the id and user of each session of `rows`, as [`SESSIONS`]
+    /// lists them, whose user [`Self::session_kept`] does not keep.
+    fn ending<'r>(&self, rows: &'r [Vec<String>]) -> Vec<(&'r str, &'r str)> {
+        rows.iter()
+            .filter_map(|row| match row.as_slice() {
+                [id, user]
+                    if !self.session_kept(user) && id.bytes().all(|byte| byte.is_ascii_digit()) =>
+                {
+                    Some((id.as_str(), user.as_str()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Returns the accounts of `rows`, as [`ACCOUNTS`] lists them, that
@@ -317,18 +333,40 @@ impl Run<'_> {
 
     /// Ends every session that no need names. A session that ended before
     /// its `KILL` makes the client fail, so the run lists the sessions
-    /// again and ends each that is still there, one at a time.
+    /// again and ends each that is still there, one at a time. A session
+    /// that is still listed after that, and after [`SESSIONS_GONE_WAIT`],
+    /// fails the run, which then creates nothing.
     fn end_sessions(&self) -> Result<(), ProvisionError> {
         let kills = self.spec.kills(&self.call(SESSIONS)?);
         if kills.is_empty() || self.call(&kills).is_ok() {
             return Ok(());
         }
-        let left = self.spec.kills(&self.call(SESSIONS)?);
-        for kill in left.lines() {
-            // A session may end between the listing and its kill.
+        for kill in self.spec.kills(&self.call(SESSIONS)?).lines() {
+            // A session may end between the listing and its kill, so the
+            // listing below decides whether the run failed.
             let _ = self.call(kill);
         }
-        Ok(())
+        let until = clock::now() + SESSIONS_GONE_WAIT;
+        loop {
+            let rows = self.call(SESSIONS)?;
+            let left = self.spec.ending(&rows);
+            if left.is_empty() {
+                return Ok(());
+            }
+            if clock::now() >= until {
+                let named: Vec<String> = left
+                    .iter()
+                    .map(|(id, user)| format!("{id} ({user})"))
+                    .collect();
+                return Err(ProvisionError::Mysql {
+                    message: format!(
+                        "the sessions {} of accounts that no need names are still open after mxv ended them, so the run created nothing",
+                        named.join(", ")
+                    ),
+                });
+            }
+            clock::pause(Duration::from_millis(100));
+        }
     }
 }
 

@@ -1062,3 +1062,190 @@ fn two_workspaces_get_separate_servers_and_neither_reaches_the_others_rows() {
         "a's password opened b's server"
     );
 }
+
+/// Returns the text of every log of `mxv-provision` below the state
+/// directory.
+fn provision_logs(setup: &Setup) -> String {
+    texts(&setup.root().join("state/mxv/phase/logs"))
+        .into_iter()
+        .filter(|(path, _)| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("mxv-provision"))
+        })
+        .map(|(_, text)| text)
+        .collect()
+}
+
+#[test]
+fn a_provisioning_run_that_ends_a_session_logs_no_mysql_error() {
+    let Some(mysql) = mysql_directory("a_provisioning_run_that_ends_a_session_logs_no_mysql_error")
+    else {
+        return;
+    };
+    let setup = Setup::new(&mysql);
+    let name = "mxvtest-my-quiet";
+    let both = format!(
+        "{}{}{}",
+        service("db", "DATABASE_URL"),
+        saving_process("web", &["db"]),
+        saving_process("worker", &["db"])
+    );
+    setup.workspace(name, &both);
+    setup.up(name);
+    let web = Url::parse(value(&setup.saved(name, "web.env"), "DATABASE_URL"));
+    let mut lost = session(&setup, &web);
+    std::thread::sleep(Duration::from_secs(2));
+    let without = format!(
+        "{}{}{}",
+        service("db", "DATABASE_URL"),
+        saving_process("web", &[]),
+        saving_process("worker", &["db"])
+    );
+    fs::write(setup.checkout(name).join("mxv.toml"), without).unwrap();
+    setup.up(name);
+    assert!(exits(&mut lost), "web's session is still open");
+    let logs = provision_logs(&setup);
+    assert!(logs.contains("and their accounts exist"), "{logs}");
+    // MySQL's own threads, such as the event scheduler, are no sessions to
+    // end, and KILL refuses them with ERROR 1094.
+    assert!(!logs.contains("ERROR"), "{logs}");
+}
+
+/// Writes a fake `mysqld` into `dir` that prints MySQL 9.7.4's version,
+/// makes the data directory when asked to initialise, and otherwise exits
+/// with 3 before it is ready, with a fake `mysql` beside it.
+fn exiting_mysqld(dir: &Path) {
+    let write = |name: &str, body: &str| {
+        let path = dir.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write("mysql", "echo 'mysql  Ver 9.7.4 for macos15 on arm64'");
+    write(
+        "mysqld",
+        "if [ \"$*\" = --version ]; then echo 'mysqld  Ver 9.7.4 for macos15 on arm64 (MySQL Community Server - GPL)'; exit 0; fi\nfor word in \"$@\"; do case \"$word\" in --datadir=*) data=\"${word#--datadir=}\";; esac; done\ncase \"$*\" in *--initialize-insecure*) mkdir -p \"$data\" && echo made > \"$data/ibdata1\"; exit 0;; esac\necho 'fake server stops'\nexit 3",
+    );
+}
+
+#[test]
+fn a_mysqld_that_exits_before_it_is_ready_fails_up_and_names_its_log() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    exiting_mysqld(bin.path());
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-my-exits";
+    setup.workspace(name, &one_service());
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+    assert_eq!(document["fields"]["process"], "mxv-mysql", "{document}");
+    assert!(
+        document["fields"]["log"]
+            .as_str()
+            .is_some_and(|log| log.ends_with(".log")),
+        "{document}"
+    );
+    assert!(
+        !document.to_string().contains("fake server stops"),
+        "{document}"
+    );
+
+    // The init file stays, mode 0600, and the next start writes it again.
+    let init = setup.service_data().join("mysql.run/init.sql");
+    let mode = fs::metadata(&init).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    fs::write(&init, "left by an earlier start\n").unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 1, "{document}");
+    let written = fs::read_to_string(&init).unwrap();
+    assert!(
+        written.starts_with("CREATE USER IF NOT EXISTS 'mxv-admin'"),
+        "{written}"
+    );
+    assert_eq!(
+        fs::metadata(&init).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn a_mysql_service_added_back_revokes_before_it_creates() {
+    let Some(mysql) = mysql_directory("a_mysql_service_added_back_revokes_before_it_creates")
+    else {
+        return;
+    };
+    let setup = Setup::new(&mysql);
+    let name = "mxvtest-my-back";
+    let both = format!(
+        "{}{}{}",
+        service("db", "DATABASE_URL"),
+        saving_process("web", &["db"]),
+        saving_process("worker", &["db"])
+    );
+    setup.workspace(name, &both);
+    setup.up(name);
+    let web = Url::parse(value(&setup.saved(name, "web.env"), "DATABASE_URL"));
+    let worker = Url::parse(value(&setup.saved(name, "worker.env"), "DATABASE_URL"));
+    assert!(
+        setup
+            .sql(
+                &web,
+                "CREATE TABLE notes (id INT); INSERT INTO notes VALUES (4)"
+            )
+            .0
+    );
+
+    // The last mysql service goes, so no plan holds mxv-mysql, and after a
+    // down it stays stopped with every account still granted.
+    let manifest = setup.checkout(name).join("mxv.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "{}{}",
+            saving_process("web", &[]),
+            saving_process("worker", &[])
+        ),
+    )
+    .unwrap();
+    setup.up(name);
+    // up leaves running a unit that the manifest dropped, as it leaves
+    // every such unit, so mxv-mysql still answers until a down.
+    assert!(setup.sql(&worker, "SELECT 1").0, "up stopped mxv-mysql");
+    let (exit, document) = setup.json(&["down", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    setup.up(name);
+    assert!(
+        !setup.sql(&worker, "SELECT 1").0,
+        "up started mxv-mysql with no mysql service"
+    );
+
+    // The service comes back for worker alone, and the first run takes
+    // web's account away before it creates anything.
+    fs::write(
+        &manifest,
+        format!(
+            "{}{}{}",
+            service("db", "DATABASE_URL"),
+            saving_process("web", &[]),
+            saving_process("worker", &["db"])
+        ),
+    )
+    .unwrap();
+    setup.up(name);
+    // The ledger dropped the port while no service held it, so the server
+    // listens on the port that worker's new URL names.
+    let worker = Url::parse(value(&setup.saved(name, "worker.env"), "DATABASE_URL"));
+    let web = Url {
+        port: worker.port.clone(),
+        ..web
+    };
+    let (ok, output) = setup.sql(&web, "SELECT 1");
+    assert!(!ok, "web logged in again: {output}");
+    assert!(
+        output.contains("Access denied"),
+        "web's account is gone: {output}"
+    );
+    let (ok, output) = setup.sql(&worker, "SELECT id FROM notes");
+    assert!(ok, "{output}");
+    assert_eq!(output.trim(), "4");
+}

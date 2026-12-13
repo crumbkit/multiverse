@@ -294,9 +294,16 @@ fn run_scripted(
     code: i32,
 ) -> (tempfile::TempDir, Result<(), super::ProvisionError>) {
     let dir = tempfile::tempdir().unwrap();
-    let data = ServiceData::at(dir.path().join("services"));
+    let result = run_scripted_in(dir.path(), fail_on, code);
+    (dir, result)
+}
+
+/// Runs the provisioning with [`scripted_client`] in `dir`, which keeps the
+/// calls of earlier runs in `dir`.
+fn run_scripted_in(dir: &Path, fail_on: &str, code: i32) -> Result<(), super::ProvisionError> {
+    let data = ServiceData::at(dir.join("services"));
     std::fs::create_dir_all(data.mysql_run()).unwrap();
-    let client = scripted_client(dir.path(), fail_on, code);
+    let client = scripted_client(dir, fail_on, code);
     let mut manifest = Manifest::parse(MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
     manifest.mysql_prefix = Some("app".to_owned());
     let spec = MysqlSpec::of(&manifest, &client, Some(&data)).unwrap();
@@ -308,7 +315,7 @@ fn run_scripted(
         &mut |_| {},
     );
     assert!(!data.mysql_run().join("client.cnf").exists());
-    (dir, result)
+    result
 }
 
 #[test]
@@ -351,4 +358,92 @@ fn a_mysql_client_that_fails_fails_the_provisioning_and_names_it() {
         )),
         "{error}"
     );
+}
+
+#[test]
+fn the_session_listing_names_client_connections_only() {
+    // MySQL's own foreground threads, such as the event scheduler, have a
+    // processlist id too, and KILL refuses them with ERROR 1094.
+    assert!(
+        super::SESSIONS.contains("NAME = 'thread/sql/one_connection'"),
+        "{}",
+        super::SESSIONS
+    );
+}
+
+#[test]
+fn a_run_stopped_after_the_lock_is_finished_by_the_next_up() {
+    let dir = tempfile::tempdir().unwrap();
+    // The first run locks the stale account and dies at the definer query,
+    // before it drops the account or creates anything.
+    let error = run_scripted_in(dir.path(), "information_schema.TRIGGERS", 1).unwrap_err();
+    assert!(
+        error.to_string().contains("exited with an error"),
+        "{error}"
+    );
+    let first = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+    assert!(first.contains("ACCOUNT LOCK;"), "{first}");
+    assert!(!first.contains("DROP USER"), "{first}");
+    assert!(!first.contains("CREATE DATABASE"), "{first}");
+
+    // The next run lists the account again and repeats every step before
+    // its first create.
+    run_scripted_in(dir.path(), "never", 0).unwrap();
+    let all = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+    let second = &all[first.len()..];
+    let at = |text: &str| {
+        second
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text} in {second}"))
+    };
+    let lock = at("ALTER USER IF EXISTS 'app-gone.app-db'@'127.0.0.1' ACCOUNT LOCK;");
+    let sessions = at("performance_schema.threads");
+    let definers = at("information_schema.TRIGGERS");
+    let drop = at("DROP USER IF EXISTS 'app-gone.app-db'@'127.0.0.1';");
+    let create = at("CREATE DATABASE IF NOT EXISTS");
+    assert!(
+        lock < sessions && sessions < definers && definers < drop && drop < create,
+        "{second}"
+    );
+}
+
+/// Writes a fake `mysql` into `dir` that lists the session 42 of the
+/// stale account `app-gone.app-db` whenever it is asked for the sessions,
+/// refuses every KILL, and appends its standard input to `calls`.
+fn unkillable_client(dir: &Path) -> std::path::PathBuf {
+    let client = dir.join("mysql");
+    let calls = dir.join("calls");
+    std::fs::write(
+        &client,
+        format!(
+            "#!/bin/sh\ninput=$(cat)\nprintf '%s\\n--\\n' \"$input\" >> {calls}\ncase \"$input\" in *KILL*) echo 'ERROR 1095 (HY000): You are not owner of thread 42' >&2; exit 1;; esac\ncase \"$input\" in *'FROM mysql.user'*) printf 'app-gone.app-db\\t127.0.0.1\\n';; *performance_schema.threads*) printf '42\\tapp-gone.app-db\\n';; esac\nexit 0\n",
+            calls = calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
+    client
+}
+
+#[test]
+fn a_session_of_a_removed_account_that_cannot_be_ended_fails_the_provisioning() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = ServiceData::at(dir.path().join("services"));
+    std::fs::create_dir_all(data.mysql_run()).unwrap();
+    let client = unkillable_client(dir.path());
+    let mut manifest = Manifest::parse(MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
+    manifest.mysql_prefix = Some("app".to_owned());
+    let spec = MysqlSpec::of(&manifest, &client, Some(&data)).unwrap();
+    let secret = ServiceSecret::from_hex(SECRET).unwrap();
+    let error = provision(
+        &spec,
+        Some(&secret),
+        Instant::now() + Duration::from_secs(30),
+        &mut |_| {},
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("42 (app-gone.app-db)"), "{error}");
+    let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+    assert!(!calls.contains("CREATE DATABASE"), "{calls}");
 }
