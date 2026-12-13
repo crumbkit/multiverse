@@ -23,6 +23,9 @@ pub(crate) struct Definition {
     pub(crate) dirty: bool,
     /// The units that `--unit` chose, or null for every unit.
     pub(crate) selection: Option<Vec<String>>,
+    /// The starmap mode whose unset rule decided each variable's
+    /// `required` field: `production` unless `--mode` chose `local`.
+    pub(crate) mode: Mode,
     /// Each kind of service that the needs use.
     pub(crate) kinds_used: Vec<KindUsed>,
     /// Each service that mxv.toml declares under `[service.<name>]` and
@@ -43,8 +46,38 @@ pub(crate) struct Definition {
     pub(crate) warnings: Vec<WarningRow>,
     /// The SHA-256 digest of the canonical JSON (RFC 8785) of every other
     /// field except `commit`, `dirty` and `warnings`, as `sha256:` and
-    /// lowercase hex.
+    /// lowercase hex. It covers `mode`, so the two modes give two digests.
     pub(crate) digest: String,
+}
+
+/// A starmap mode, whose unset rule decides whether a unit needs a
+/// variable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Mode {
+    /// The mode of a developer's machine.
+    Local,
+    /// The mode of a deployed service.
+    #[default]
+    Production,
+}
+
+impl Mode {
+    /// Returns the starmap mode of the same name.
+    pub(crate) const fn starmap(self) -> multiverse::unit_variables::Mode {
+        match self {
+            Self::Local => multiverse::unit_variables::Mode::Local,
+            Self::Production => multiverse::unit_variables::Mode::Production,
+        }
+    }
+
+    /// Returns the mode's name, as the document writes it.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Production => "production",
+        }
+    }
 }
 
 /// A kind of service that the definition uses.
@@ -321,7 +354,8 @@ pub(crate) struct Variable {
     /// value.
     pub(crate) secret: bool,
     /// Whether the unit needs it: whether the starmap file requires it in
-    /// local mode, or true for a variable that only mxv.toml names.
+    /// the definition's `mode`, or true for a variable that only mxv.toml
+    /// names.
     pub(crate) required: bool,
     /// What feeds its value: `port:<port>`, `need:<need>.<output>`,
     /// `constant` or `environment`.

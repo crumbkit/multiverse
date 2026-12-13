@@ -15,6 +15,8 @@
 )]
 mod support;
 
+#[path = "definition/mode.rs"]
+mod mode;
 #[path = "definition/secrets.rs"]
 mod secrets;
 
@@ -239,6 +241,7 @@ fn the_definition_of_a_checkout_prints_its_service_needs_units_and_tasks_in_text
     let expected = format!(
         "service    github.com/acme/app
 commit     {short}
+mode       production
 digest     {digest}
 
 warnings

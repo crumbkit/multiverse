@@ -20,7 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use starmap::{Mode, ProvidedRef, Source, Spec, Unset};
+use starmap::{ProvidedRef, Source, Spec, Unset};
+
+/// The starmap mode whose unset rule decides whether a unit needs a
+/// variable.
+pub use starmap::Mode;
 
 use crate::canonical::sha256;
 use crate::manifest::{Manifest, Process, StarmapFound, Unit};
@@ -83,7 +87,8 @@ pub struct UnitVariable {
     /// value.
     pub secret: bool,
     /// Whether the unit needs it: whether the starmap file requires it in
-    /// local mode, or true for a variable that only the manifest names.
+    /// the mode that [`unit_variables`] was given, or true for a variable
+    /// that only the manifest names.
     pub required: bool,
     /// What feeds its value, at least one, in the order of their text.
     pub fed_by: Vec<FedBy>,
@@ -115,7 +120,8 @@ pub struct UnitVariables {
 
 /// Returns the variables of each process and container of `manifest`, by
 /// the unit's name. `checkout` is the directory that the manifest's paths
-/// are relative to.
+/// are relative to, and `mode` is the starmap mode whose unset rule decides
+/// whether a unit needs a variable of its starmap file.
 ///
 /// A process's starmap file is the one that its `starmap` key names, or
 /// `<cwd>/starmap.toml` when the key is absent and that file exists, as
@@ -130,12 +136,13 @@ pub struct UnitVariables {
 pub fn unit_variables(
     manifest: &Manifest,
     checkout: &Path,
+    mode: Mode,
 ) -> Result<BTreeMap<String, UnitVariables>, Unrunnable> {
     let mut units = BTreeMap::new();
     for (name, process) in &manifest.processes {
         units.insert(
             name.clone(),
-            process_variables(manifest, checkout, name, process)?,
+            process_variables(manifest, checkout, name, process, mode)?,
         );
     }
     for (name, container) in &manifest.containers {
@@ -194,12 +201,14 @@ impl Found {
     }
 }
 
-/// Returns the variables of the process `name` of `manifest`.
+/// Returns the variables of the process `name` of `manifest`, each
+/// required as its starmap file's unset rule says in `mode`.
 fn process_variables(
     manifest: &Manifest,
     checkout: &Path,
     name: &str,
     process: &Process,
+    mode: Mode,
 ) -> Result<UnitVariables, Unrunnable> {
     let mut found = Found::default();
     let mut needs: BTreeSet<String> = process.needs.iter().cloned().collect();
@@ -207,7 +216,7 @@ fn process_variables(
         Some((file, spec)) => {
             for (variable_name, variable) in spec.variables() {
                 let entry = found.entry(variable_name.as_str());
-                entry.required = matches!(variable.unset().in_mode(Mode::Local), Unset::Required);
+                entry.required = matches!(variable.unset().in_mode(mode), Unset::Required);
                 let fed_by = match variable.source() {
                     Source::Secret { .. } | Source::Generated { .. } => {
                         entry.secret = true;

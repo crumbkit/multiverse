@@ -2,16 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use multiverse::unit_variables::UnitVariables;
+use multiverse::quoted;
+use multiverse::unit_variables::{FedBy, UnitVariables};
 use multiverse::{
     AttributeType, Container, DEFAULT_READY_TIMEOUT, KeyAttribute, Manifest, Process, ReadyCheck,
     Service, ServiceKind,
 };
 
 use super::document::{
-    CommandForm, CommandUnit, Definition, ImageForm, ImageUnit, IndexParam, KindUsed, NeedEntry,
-    Params, Provide, Provider, QueueParam, Ready, RepoNeed, ServiceNeed, SocketKind, Starmap,
-    TableParam, Task, UnitEntry, Variable,
+    CommandForm, CommandUnit, Definition, ImageForm, ImageUnit, IndexParam, KindUsed, Mode,
+    NeedEntry, Params, Provide, Provider, QueueParam, Ready, RepoNeed, ServiceNeed, SocketKind,
+    Starmap, TableParam, Task, UnitEntry, Variable,
 };
 use super::{DefinitionFailure, Read, sorted};
 use crate::needs::{need_row, warning};
@@ -30,13 +31,15 @@ pub(crate) fn kind_spelling(kind: ServiceKind) -> String {
 }
 
 /// Returns the definition of the service `origin` from `read`, with only
-/// the units of `units` when it names any. `repo` is the `--repo` as
-/// given, which a failure's recovery repeats. The commit and whether the
-/// checkout has changes are left for the caller.
+/// the units of `units` when it names any, whose variables `read` made
+/// required as their starmap files say in `mode`. `repo` is the `--repo`
+/// as given, which a failure's recovery repeats. The commit and whether
+/// the checkout has changes are left for the caller.
 pub(crate) fn build(
     origin: &str,
     read: &Read,
     units: &[String],
+    mode: Mode,
     repo: Option<&str>,
 ) -> Result<Definition, DefinitionFailure> {
     let empty = Manifest::default();
@@ -58,10 +61,19 @@ pub(crate) fn build(
             Err(refused) => causes.push((refused.line, refused.line_text())),
         }
     }
+    let tables = causes.len();
+    causes.extend(
+        undeclared_binds(manifest, read)
+            .into_iter()
+            .map(|cause| (None, cause)),
+    );
     if !causes.is_empty() {
+        let binds = causes.len() - tables;
         causes.sort();
         return Err(DefinitionFailure::Incomplete {
             causes: causes.into_iter().map(|(_, cause)| cause).collect(),
+            tables,
+            binds,
         });
     }
     let selection = (!units.is_empty()).then(|| sorted(units));
@@ -69,7 +81,10 @@ pub(crate) fn build(
         if let Some(unknown) = units.iter().find(|unit| manifest.unit(unit).is_none()) {
             return Err(DefinitionFailure::UnknownUnit {
                 unit: unknown.clone(),
-                declared: read.units.keys().cloned().collect(),
+                declared: read
+                    .manifest
+                    .as_ref()
+                    .map(|_| read.units.keys().cloned().collect()),
                 repo: repo.map(ToOwned::to_owned),
             });
         }
@@ -125,6 +140,7 @@ pub(crate) fn build(
         commit: None,
         dirty: false,
         selection,
+        mode,
         kinds_used: kinds
             .into_iter()
             .map(|kind| KindUsed {
@@ -144,6 +160,44 @@ pub(crate) fn build(
     definition.digest = super::digest(&definition);
     definition.warnings = read.warnings.clone();
     Ok(definition)
+}
+
+/// Returns a cause for each starmap bind of a unit of `read` that names a
+/// need that mxv.toml declares neither under `[service.<name>]` nor under
+/// `[needs.<name>]`, which `mxv up` refuses, in the order of the unit and
+/// the variable.
+fn undeclared_binds(manifest: &Manifest, read: &Read) -> Vec<String> {
+    let declared = |need: &str| {
+        manifest.services.contains_key(need)
+            || read
+                .declared
+                .needs
+                .iter()
+                .any(|declared| declared.name == need)
+    };
+    let mut causes = Vec::new();
+    for (unit, found) in &read.units {
+        let file = found
+            .starmap
+            .as_ref()
+            .map_or_else(String::new, |file| file.path.display().to_string());
+        for variable in &found.variables {
+            for fed_by in &variable.fed_by {
+                if let FedBy::Need { need, .. } = fed_by
+                    && !declared(need)
+                {
+                    causes.push(format!(
+                        "{file}: the variable {} of the unit {} binds the need {}, and mxv.toml declares no need {}",
+                        quoted(&variable.name),
+                        quoted(unit),
+                        quoted(need),
+                        quoted(need)
+                    ));
+                }
+            }
+        }
+    }
+    causes
 }
 
 /// Returns the tasks of `manifest` and the needs that only tasks list,

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{FedBy, UnitVariable, UnitVariables, unit_variables};
+use super::{FedBy, Mode, UnitVariable, UnitVariables, unit_variables};
 use crate::Manifest;
 
 /// Writes each of `files`, a path below `dir` and its text, as a person
@@ -132,7 +132,7 @@ fn read() -> (
         dir.path(),
         &[("mxv.toml", MANIFEST), ("server/starmap.toml", SPEC)],
     );
-    let units = unit_variables(&manifest, dir.path()).unwrap();
+    let units = unit_variables(&manifest, dir.path(), Mode::Local).unwrap();
     (dir, units)
 }
 
@@ -235,7 +235,7 @@ fn a_default_starmap_file_in_the_process_s_directory_is_read_and_a_missing_one_i
             ("web/starmap.toml", SPEC),
         ],
     );
-    let units = unit_variables(&manifest, dir.path()).unwrap();
+    let units = unit_variables(&manifest, dir.path(), Mode::Local).unwrap();
     assert_eq!(
         units["web"].starmap.as_ref().map(|file| file.path.clone()),
         Some(PathBuf::from("web/starmap.toml"))
@@ -256,7 +256,7 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_u
             ("starmap.toml", "[variables.X]\nsource = 7\n"),
         ],
     );
-    let failure = unit_variables(&manifest, dir.path()).unwrap_err();
+    let failure = unit_variables(&manifest, dir.path(), Mode::Local).unwrap_err();
     assert!(
         matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { file: Some(file) } if file.ends_with("starmap.toml")),
         "{failure:?}"
@@ -314,7 +314,7 @@ fn a_bind_to_a_port_feeds_it_only_when_this_checkout_s_unit_has_that_port() {
             ("server/starmap.toml", PORT_BINDS),
         ],
     );
-    let units = unit_variables(&manifest, dir.path()).unwrap();
+    let units = unit_variables(&manifest, dir.path(), Mode::Local).unwrap();
     let fed_by = |name: &str| {
         units["server"]
             .variables
@@ -333,4 +333,50 @@ fn a_bind_to_a_port_feeds_it_only_when_this_checkout_s_unit_has_that_port() {
             ("SIDE_HTTP", Some(vec![FedBy::Environment])),
         ]
     );
+}
+
+/// A secret that is optional locally and required in production, and a
+/// setting with one unset rule for both modes.
+const MODE_SPEC: &str = r#"[variables.MAIL_TOKEN]
+purpose = "The mail token."
+type = "string"
+unset = { local = "optional", production = "required" }
+show = "withheld"
+source = "secret"
+
+[variables.REGION_NAME]
+purpose = "The region."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "setting"
+"#;
+
+#[test]
+fn required_follows_the_unset_rule_of_the_chosen_mode_and_a_manifest_only_variable_is_always_required()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = checkout(
+        dir.path(),
+        &[("mxv.toml", MANIFEST), ("server/starmap.toml", MODE_SPEC)],
+    );
+    let required = |mode: Mode| -> Vec<(String, bool)> {
+        unit_variables(&manifest, dir.path(), mode).unwrap()["server"]
+            .variables
+            .iter()
+            .filter(|variable| {
+                ["MAIL_TOKEN", "REGION_NAME", "PORT"].contains(&variable.name.as_str())
+            })
+            .map(|variable| (variable.name.clone(), variable.required))
+            .collect()
+    };
+    let pairs = |mail: bool| {
+        vec![
+            ("MAIL_TOKEN".to_owned(), mail),
+            ("PORT".to_owned(), true),
+            ("REGION_NAME".to_owned(), false),
+        ]
+    };
+    assert_eq!(required(Mode::Production), pairs(true));
+    assert_eq!(required(Mode::Local), pairs(false));
 }

@@ -41,7 +41,7 @@ mod tests;
 mod text;
 
 pub(crate) use document::Definition;
-use document::{KindUsed, NeedEntry, Provide, Task, UnitEntry};
+use document::{KindUsed, Mode, NeedEntry, Provide, Task, UnitEntry};
 pub(crate) use failure::DefinitionFailure;
 pub use failure::{
     DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT,
@@ -71,9 +71,21 @@ pub(crate) struct DefinitionArgs {
         long = "unit",
         value_name = "NAME",
         action = clap::ArgAction::Append,
-        value_delimiter = ','
+        value_delimiter = ',',
+        value_parser = clap::builder::NonEmptyStringValueParser::new()
     )]
     pub(crate) units: Vec<String>,
+
+    /// The starmap mode, local or production, whose unset rule decides each variable's `required` field, which defaults to production
+    #[arg(
+        long,
+        value_name = "MODE",
+        value_enum,
+        default_value_t = Mode::Production,
+        hide_default_value = true,
+        hide_possible_values = true
+    )]
+    pub(crate) mode: Mode,
 }
 
 /// Prints the definition of the checkout that `args` names in the format
@@ -105,8 +117,9 @@ pub(crate) fn definition(
         .into(),
         Unnamed::Failed(error) => error,
     })?;
-    let read = read_checkout(&root, &shown)?;
-    let mut definition = build::build(&origin, &read, &args.units, args.repo.as_deref())?;
+    let read = read_checkout(&root, &shown, args.mode)?;
+    let mut definition =
+        build::build(&origin, &read, &args.units, args.mode, args.repo.as_deref())?;
     let head = Git.head(&root).map_err(MxvFailure::from)?;
     definition.commit = head.commit;
     definition.dirty = !Git
@@ -132,9 +145,10 @@ pub(crate) struct Read {
     pub(crate) units: std::collections::BTreeMap<String, UnitVariables>,
 }
 
-/// Returns what mxv reads from the checkout `root`, which the failures of
-/// a starmap file name as `shown`.
-fn read_checkout(root: &Path, shown: &str) -> Result<Read, crumbkit::Error> {
+/// Returns what mxv reads from the checkout `root`, with each variable
+/// required as its starmap file says in `mode`, which the failures of a
+/// starmap file name as `shown`.
+fn read_checkout(root: &Path, shown: &str, mode: Mode) -> Result<Read, crumbkit::Error> {
     let Some(manifest) = Manifest::read(root).map_err(RunFailure::Manifest)? else {
         return Ok(Read::default());
     };
@@ -142,8 +156,8 @@ fn read_checkout(root: &Path, shown: &str) -> Result<Read, crumbkit::Error> {
         .map_err(RunFailure::Manifest)?
         .unwrap_or_default();
     let parsed = needs::parse(&text, &|unit| manifest.unit(unit).is_some());
-    let units =
-        unit_variables(&manifest, root).map_err(|unrunnable| starmap_invalid(shown, unrunnable))?;
+    let units = unit_variables(&manifest, root, mode.starmap())
+        .map_err(|unrunnable| starmap_invalid(shown, unrunnable))?;
     let warnings = manifest_warnings(&text, &manifest);
     Ok(Read {
         manifest: Some(manifest),
@@ -163,6 +177,8 @@ struct Digested<'a> {
     service: &'a str,
     /// The definition's `selection`.
     selection: Option<&'a [String]>,
+    /// The definition's `mode`.
+    mode: Mode,
     /// The definition's `kinds_used`.
     kinds_used: &'a [KindUsed],
     /// The definition's `needs`.
@@ -183,6 +199,7 @@ fn digest(definition: &Definition) -> String {
     let digested = Digested {
         service: &definition.service,
         selection: definition.selection.as_deref(),
+        mode: definition.mode,
         kinds_used: &definition.kinds_used,
         needs: &definition.needs,
         provides: &definition.provides,

@@ -5,6 +5,7 @@ Usage: mxv definition [OPTIONS]
 Options:
       --repo <DIR>   A directory inside the git checkout to read, which defaults to the current directory
       --unit <NAME>  A process or container to print, given once for each unit, which defaults to every unit
+      --mode <MODE>  The starmap mode, local or production, whose unset rule decides each variable's `required` field, which defaults to production
   -h, --help         Print help (see more with '--help')
 
 Examples:

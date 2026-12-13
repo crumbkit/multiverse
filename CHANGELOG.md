@@ -14,7 +14,10 @@ workspace may need to act on.
   `<origin key>#<unit>` with its variables and what feeds each one, the
   tasks, and a digest of the definition that a new commit or a moved
   warning keeps. `--unit NAME` prints only the named units and the needs
-  they use, and `--json` prints the document `mxv/definition/v1`. It
+  they use, and `--json` prints the document `mxv/definition/v1`.
+  `--mode local|production`, which defaults to production, picks the
+  starmap mode whose unset rule decides whether each variable is
+  required, and the definition names its mode. It
   prints no variable's value, secret reference or `[secrets.*]` table, and
   prints commands, images and log patterns as mxv.toml writes them. It
   fails with `mxv::definition::not_a_checkout`, `mxv::definition::no_origin`,

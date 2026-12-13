@@ -16,7 +16,14 @@ fn every_built_in_kind_prints_as_mxv_its_name_and_major_version_1() {
             manifest: Some(manifest),
             ..Read::default()
         };
-        let definition = build("github.com/acme/app", &read, &[], None).unwrap();
+        let definition = build(
+            "github.com/acme/app",
+            &read,
+            &[],
+            super::document::Mode::Production,
+            None,
+        )
+        .unwrap();
         let [NeedEntry::Service(service)] = definition.needs.as_slice() else {
             panic!("{:?}", definition.needs);
         };

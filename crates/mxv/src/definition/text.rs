@@ -1,6 +1,6 @@
-//! The text form of a definition: its service, commit and digest, then
-//! its warnings, units, needs, provides and tasks, each as a section with
-//! a table that crumbkit's spacing lays out.
+//! The text form of a definition: its service, commit, mode and digest,
+//! then its warnings, units, needs, provides and tasks, each as a section
+//! with a table that crumbkit's spacing lays out.
 
 use std::fmt;
 
@@ -29,7 +29,11 @@ impl fmt::Display for Definition {
                 }
             }
         };
-        let mut header = vec![("service", self.service.clone()), ("commit", commit)];
+        let mut header = vec![
+            ("service", self.service.clone()),
+            ("commit", commit),
+            ("mode", self.mode.as_str().to_owned()),
+        ];
         if let Some(selection) = &self.selection {
             header.push(("selection", selection.join(", ")));
         }

@@ -660,6 +660,10 @@
             "type": "string"
           }
         },
+        "mode": {
+          "description": "The starmap mode whose unset rule decided each variable's\n`required` field: `production` unless `--mode` chose `local`.",
+          "$ref": "#/$defs/Mode"
+        },
         "kinds_used": {
           "description": "Each kind of service that the needs use.",
           "type": "array",
@@ -710,7 +714,7 @@
           }
         },
         "digest": {
-          "description": "The SHA-256 digest of the canonical JSON (RFC 8785) of every other\nfield except `commit`, `dirty` and `warnings`, as `sha256:` and\nlowercase hex.",
+          "description": "The SHA-256 digest of the canonical JSON (RFC 8785) of every other\nfield except `commit`, `dirty` and `warnings`, as `sha256:` and\nlowercase hex. It covers `mode`, so the two modes give two digests.",
           "type": "string"
         }
       },
@@ -719,6 +723,7 @@
         "commit",
         "dirty",
         "selection",
+        "mode",
         "kinds_used",
         "needs",
         "provides",
@@ -727,6 +732,21 @@
         "checkout_needs",
         "warnings",
         "digest"
+      ]
+    },
+    "Mode": {
+      "description": "A starmap mode, whose unset rule decides whether a unit needs a\nvariable.",
+      "oneOf": [
+        {
+          "description": "The mode of a developer's machine.",
+          "type": "string",
+          "const": "local"
+        },
+        {
+          "description": "The mode of a deployed service.",
+          "type": "string",
+          "const": "production"
+        }
       ]
     },
     "KindUsed": {
@@ -1192,7 +1212,7 @@
           "type": "boolean"
         },
         "required": {
-          "description": "Whether the unit needs it: whether the starmap file requires it in\nlocal mode, or true for a variable that only mxv.toml names.",
+          "description": "Whether the unit needs it: whether the starmap file requires it in\nthe definition's `mode`, or true for a variable that only mxv.toml\nnames.",
           "type": "boolean"
         },
         "fed_by": {
