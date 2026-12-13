@@ -100,8 +100,8 @@ jobs:
       # Mailpit 1.27.6, mxv's floor, checked against the sha256 of its
       # GitHub release asset. The tests of crates/multiverse/src/host_binary
       # check each one against its floor, and MXV_REQUIRE_HOST_BINARIES makes
-      # a missing one, Rustack included, fail them here, where elsewhere it
-      # skips them.
+      # a missing one, Rustack and MySQL included, fail them here, where
+      # elsewhere it skips them.
       - name: host servers
         run: |
           curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
@@ -114,6 +114,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/host-bin"
           tar -xzf "$RUNNER_TEMP/mailpit.tar.gz" -C "$RUNNER_TEMP/host-bin" mailpit
           echo "$RUNNER_TEMP/host-bin" >> "$GITHUB_PATH"
+      # MySQL 9.7.4.1, from Oracle's minimal Linux tarball, checked against
+      # the sha256 of the file that cdn.mysql.com served on 2026-12-13. 9.7
+      # is mxv's floor for the mysql kind. The tarball holds `mysqld`,
+      # `mysql` and `mysql_config_editor`, which the MySQL tests use to
+      # write a login file. `mysqld` loads libaio.so.1, which Ubuntu 24.04
+      # names libaio.so.1t64, so the step links the old name to it. The
+      # runner's image has its own MySQL 8.0 in /usr/sbin, and the tarball's
+      # bin directory comes first on PATH, so mxv finds 9.7.
+      - name: mysql
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/mysql.tar.xz" https://cdn.mysql.com/Downloads/MySQL-9.7/mysql-9.7.4.1-linux-glibc2.28-x86_64-minimal.tar.xz
+          echo "ff0efe8e5eb17d9f1b59efcac34bb6037c98244e32d61624d1b4eb20f9ea676c  $RUNNER_TEMP/mysql.tar.xz" | sha256sum --check --strict
+          sudo apt-get install -y -qq libaio1t64 libnuma1 libncurses6
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libaio.so.1 ]; then
+            sudo ln -s libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+          fi
+          mkdir -p "$RUNNER_TEMP/mysql"
+          tar -xJf "$RUNNER_TEMP/mysql.tar.xz" -C "$RUNNER_TEMP/mysql" --strip-components=1
+          echo "$RUNNER_TEMP/mysql/bin" >> "$GITHUB_PATH"
       # Rustack, which mxv runs for the s3, sqs, kms and ses kinds, publishes
       # no release binaries, so the job builds 0.12.2, mxv's floor, with only
       # those four services, and caches the binary under its version, its
@@ -138,11 +157,12 @@ jobs:
       - run: echo "$RUNNER_TEMP/rustack/bin" >> "$GITHUB_PATH"
       - name: host server versions
         run: |
-          command -v postgres initdb psql redis-server mailpit rustack
+          command -v postgres initdb psql redis-server mailpit rustack mysqld mysql mysql_config_editor
           postgres --version
           redis-server --version
           mailpit version --no-release-check
           rustack --version
+          mysqld --version
       - name: tests
         run: cargo nextest run --locked --workspace --all-features
         env:
