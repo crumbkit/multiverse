@@ -609,6 +609,47 @@ contract, a socket path and the name of a unit, port or route are the
 facts the rows print, so a token typed in their place, made only of the
 characters that such a name takes, is printed.
 
+`mxv definition [--repo <DIR>] [--unit <NAME>]... [--mode <MODE>]` prints
+one checkout's service definition: what its repository needs, provides and
+runs, named by the checkout's origin key, as `mxv needs` reads it. It prints the commit
+(with a note when the working tree has changes), each `[service.*]` with
+its kind, such as `mxv/postgres@1`, and its tables, buckets, queues and
+keys, each `[needs.*]` with its repository or contract, each
+`[provides.*]` socket, each process and container addressed
+`<origin key>#<unit>`, and each task. A unit lists the services it names
+and the needs its starmap file binds, and each of its variables with
+whether it is a secret, whether the unit needs it and what feeds it:
+`port:<port>`, `need:<need>.<output>`, `constant` or `environment`. The
+variables that mxv adds for a local stand-in, such as the AWS SDKs' and
+libpq's, are left out. `checkout_needs` names the needs that only tasks
+list. `--unit` prints only those units and the needs they use, and no
+tasks. Whether the unit needs a variable is the unset rule of its starmap
+file in the mode that `--mode` picks, `local` or `production`, which
+defaults to production, the mode a deployed service runs in; a variable
+that only mxv.toml names is always needed. The definition names its
+`mode`, and the text form prints it on the line after the commit. The
+`digest` is the SHA-256 of the canonical JSON (RFC 8785) of every field
+except `commit`, `dirty` and `warnings`, so a commit that changes none of
+the definition keeps it, and the two modes give two digests. With `--json` the result is the
+document `mxv/definition/v1`, which `mxv schemas show mxv/definition/v1`
+describes.
+
+Every check runs before anything prints. A directory outside any checkout
+fails with `mxv::definition::not_a_checkout`, an origin with no origin key
+with `mxv::definition::no_origin`, an undeclared `--unit` with
+`mxv::definition::unknown_unit`, and a refused `[needs.*]` or
+`[provides.*]` table, a need whose `repo` is a path on this machine, or a
+starmap bind to a need that mxv.toml does not declare, with
+`mxv::definition::incomplete`, which names each table and bind as a cause.
+An empty `--unit` value, such as the one that `--unit server,` leaves, and a
+`--mode` other than `local` or `production` are usage errors that exit 2. A
+`[deployed.*]` table or a table whose name is close to one of mxv's own is
+a warning. The command starts nothing and writes nothing. It prints no
+variable's value, secret reference or `[secrets.*]` table, and no password
+of the origin. It prints each command, image and `ready.log` pattern as
+mxv.toml writes it, because a deployer runs them, so a token or a path of
+this machine typed into one of them is printed.
+
 ### Tasks
 
 `mxv run <name> [args]` runs a task of the workspace and exits with the

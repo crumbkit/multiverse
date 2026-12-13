@@ -20,8 +20,10 @@
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
 
-use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row};
+use clap::Args;
+use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row, Run};
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{
     Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
@@ -29,7 +31,6 @@ use multiverse::{
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::cli::NeedsArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::origin::repository_origin_recovery;
@@ -49,6 +50,19 @@ const IGNORED_TABLE: &str = "mxv::manifest::ignored_table";
 /// The code of the warning of the `[deployed.*]` tables of a checkout's
 /// own `mxv.toml`, which mxv ignores.
 const DEPLOYED_IGNORED: &str = "mxv::deployed::ignored";
+
+/// The arguments of `mxv needs`.
+#[derive(Debug, Args)]
+pub(crate) struct NeedsArgs {
+    /// A directory inside a git checkout to read, given once for each checkout, which defaults to the current directory
+    #[arg(
+        long = "repo",
+        value_name = "DIR",
+        default_value = ".",
+        action = clap::ArgAction::Append
+    )]
+    pub(crate) repos: Vec<String>,
+}
 
 /// The document that `mxv needs` prints.
 pub(crate) const NEEDS: Document<Batch<NeedsRow, crumbkit::Error>> = Document::new(
@@ -101,7 +115,7 @@ pub(crate) enum NeedsFailure {
 
 /// Returns what to do about the `origin` of the checkout `dir`, which
 /// exists, so the step changes it with `git remote set-url`.
-fn origin_not_hosted(dir: &str, refusal: Option<RepoUrlError>) -> Recovery {
+pub(crate) fn origin_not_hosted(dir: &str, refusal: Option<RepoUrlError>) -> Recovery {
     match refusal {
         Some(refusal) => repository_origin_recovery(Path::new(dir), refusal),
         None => Recovery::hint(format!(
@@ -151,19 +165,19 @@ pub(crate) struct NeedsRow {
 
 /// One need of a checkout.
 #[derive(Debug, Serialize, JsonSchema)]
-struct NeedRow {
+pub(crate) struct NeedRow {
     /// The need's table name.
-    name: String,
+    pub(crate) name: String,
     /// The origin key of the repository that provides the need, or absent
     /// when a contract names the provider.
     #[serde(skip_serializing_if = "Option::is_none")]
-    repo: Option<String>,
+    pub(crate) repo: Option<String>,
     /// The contract that names the provider, or absent when a repository
     /// does.
     #[serde(skip_serializing_if = "Option::is_none")]
-    contract: Option<String>,
+    pub(crate) contract: Option<String>,
     /// The port, route, unit or socket of the provider that the need uses.
-    from: String,
+    pub(crate) from: String,
     /// The file of the table, relative to the checkout.
     file: String,
     /// The line, counted from 1, of the table's name.
@@ -223,18 +237,29 @@ struct ProvideRow {
 }
 
 /// A table that the parser refused or that mxv ignores.
-#[derive(Debug, Serialize, JsonSchema)]
-struct WarningRow {
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub(crate) struct WarningRow {
     /// Why it was refused or ignored, such as `mxv::needs::service_keys`
     /// or `mxv::manifest::ignored_table`.
-    code: String,
+    pub(crate) code: String,
     /// The file of the table, relative to the checkout.
-    file: String,
+    pub(crate) file: String,
     /// The line, counted from 1, of the table's name, or null when the
     /// refusal has none.
-    line: Option<usize>,
+    pub(crate) line: Option<usize>,
     /// What is wrong and how to fix it, in a sentence.
-    message: String,
+    pub(crate) message: String,
+}
+
+impl WarningRow {
+    /// Returns the warning as one line that names its file, line and
+    /// code, such as `mxv.toml:30: mxv::needs::moved: ...`.
+    pub(crate) fn line_text(&self) -> String {
+        let place = self
+            .line
+            .map_or_else(|| self.file.clone(), |line| format!("{}:{line}", self.file));
+        format!("{place}: {}: {}", self.code, self.message)
+    }
 }
 
 impl NeedsRow {
@@ -243,13 +268,7 @@ impl NeedsRow {
     fn child_lines(&self) -> Vec<String> {
         self.warnings
             .iter()
-            .map(|warning| {
-                let place = warning.line.map_or_else(
-                    || warning.file.clone(),
-                    |line| format!("{}:{line}", warning.file),
-                );
-                format!("warning: {place}: {}: {}", warning.code, warning.message)
-            })
+            .map(|warning| format!("warning: {}", warning.line_text()))
             .collect()
     }
 }
@@ -263,6 +282,16 @@ impl Row for NeedsRow {
     );
     // A person copies the directory into the next command.
     const UNCUT_COLUMNS: &'static [&'static str] = &["dir"];
+}
+
+/// Prints the needs and provides of each directory of `args` in the format
+/// that `output` chooses, and returns the exit code.
+pub(crate) fn finish(output: Run, environment: &Environment, args: &NeedsArgs) -> ExitCode {
+    crumbkit::finish(
+        output,
+        NEEDS,
+        Ok::<_, crumbkit::Error>(needs(environment, args)),
+    )
 }
 
 /// Returns the needs and provides of each directory of `args`, in the
@@ -286,38 +315,107 @@ pub(crate) fn needs(
     batch
 }
 
-/// Returns the row of the directory `dir`, which is absolute.
-fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
-    let shown = dir.display().to_string();
+/// Why mxv cannot name the service of a directory: the directory is not
+/// in a checkout, or the checkout's origin names no hosted repository.
+#[derive(Debug)]
+pub(crate) enum Unnamed {
+    /// The directory is missing or outside any git checkout.
+    NotACheckout,
+    /// The checkout, whose top directory this is, has no `origin` remote.
+    NoOrigin(PathBuf),
+    /// The `origin` of the checkout, whose top directory this is, names no
+    /// hosted repository, with mxv's reason for refusing its URL, or
+    /// `None` when mxv reads the URL but it names no hosted repository.
+    OriginNotHosted(PathBuf, Option<RepoUrlError>),
+    /// git failed.
+    Failed(crumbkit::Error),
+}
+
+/// A git checkout with the origin key of its `origin` remote.
+#[derive(Debug)]
+pub(crate) struct Named {
+    /// The checkout's top directory.
+    pub(crate) root: PathBuf,
+    /// The origin key, such as `github.com/acme/harness`.
+    pub(crate) origin: String,
+}
+
+/// Returns the checkout that holds the directory `dir` and its origin key.
+pub(crate) fn named(dir: &Path) -> Result<Named, Unnamed> {
     let repository = match Git.repository(dir) {
         Ok(repository) => repository,
-        Err(Error::RepositoryNotFound { .. }) => {
-            return Err(NeedsFailure::NotACheckout { dir: shown }.into());
-        }
-        Err(Error::NoOrigin { repository }) => {
-            return Err(NeedsFailure::NoOrigin {
-                dir: repository.display().to_string(),
-            }
-            .into());
-        }
-        Err(error) => return Err(MxvFailure::from(error).into()),
+        Err(Error::RepositoryNotFound { .. }) => return Err(Unnamed::NotACheckout),
+        Err(Error::NoOrigin { repository }) => return Err(Unnamed::NoOrigin(repository)),
+        Err(error) => return Err(Unnamed::Failed(MxvFailure::from(error).into())),
     };
     let root = repository.root;
-    let not_hosted = |refusal| NeedsFailure::OriginNotHosted {
-        dir: root.display().to_string(),
-        refusal,
-    };
     // A repository whose origin mxv refuses, such as one with a query,
     // has no origin key either.
     let url = match Git.origin_url(&root) {
         Ok(url) => url,
-        Err(Error::OriginRefused { refusal, .. }) => return Err(not_hosted(Some(refusal)).into()),
-        Err(error) => return Err(MxvFailure::from(error).into()),
+        Err(Error::OriginRefused { refusal, .. }) => {
+            return Err(Unnamed::OriginNotHosted(root, Some(refusal)));
+        }
+        Err(error) => return Err(Unnamed::Failed(MxvFailure::from(error).into())),
     };
-    let origin = RepoOrigin::parse(&url.url().to_string())
+    match RepoOrigin::parse(&url.url().to_string())
         .ok()
         .and_then(|origin| origin.origin_key())
-        .ok_or_else(|| not_hosted(None))?;
+    {
+        Some(origin) => Ok(Named { root, origin }),
+        None => Err(Unnamed::OriginNotHosted(root, None)),
+    }
+}
+
+/// Returns the warnings of the manifest `manifest`, whose text is `text`,
+/// that no table's parser gives: each top-level table that mxv ignores
+/// although its name is close to one of mxv's own, and the checkout's own
+/// `[deployed.*]` tables, in the order of their lines.
+pub(crate) fn manifest_warnings(text: &str, manifest: &Manifest) -> Vec<WarningRow> {
+    let mut warnings: Vec<WarningRow> = multiverse::ignored_tables(text)
+        .into_iter()
+        .map(|table| WarningRow {
+            code: IGNORED_TABLE.to_owned(),
+            file: MANIFEST_FILE.to_owned(),
+            line: Some(table.line),
+            message: table.message,
+        })
+        .collect();
+    // Only the workspace manifest marks a provider as deployed, so mxv up
+    // ignores these tables of a checkout's own file. The warning names no
+    // folder, because a folder can hold any text but a `/`.
+    if let Some(first) = manifest
+        .deployed
+        .values()
+        .min_by_key(|deployed| deployed.line)
+    {
+        warnings.push(WarningRow {
+            code: DEPLOYED_IGNORED.to_owned(),
+            file: MANIFEST_FILE.to_owned(),
+            line: Some(first.line),
+            message: "mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed".to_owned(),
+        });
+    }
+    warnings.sort_by_key(|warning| warning.line);
+    warnings
+}
+
+/// Returns the row of the directory `dir`, which is absolute.
+fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
+    let shown = dir.display().to_string();
+    let Named { root, origin } = named(dir).map_err(|unnamed| match unnamed {
+        Unnamed::NotACheckout => NeedsFailure::NotACheckout { dir: shown.clone() }.into(),
+        Unnamed::NoOrigin(root) => NeedsFailure::NoOrigin {
+            dir: root.display().to_string(),
+        }
+        .into(),
+        Unnamed::OriginNotHosted(root, refusal) => NeedsFailure::OriginNotHosted {
+            dir: root.display().to_string(),
+            refusal,
+        }
+        .into(),
+        Unnamed::Failed(error) => error,
+    })?;
     let mut row = NeedsRow {
         dir: shown.clone(),
         origin,
@@ -335,31 +433,7 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
     let bound = needs::need_variables(&manifest, &root)
         .map_err(|unrunnable| starmap_invalid(&shown, unrunnable))?;
     row.warnings = parsed.refusals.iter().map(warning).collect();
-    row.warnings.extend(
-        multiverse::ignored_tables(&text)
-            .into_iter()
-            .map(|table| WarningRow {
-                code: IGNORED_TABLE.to_owned(),
-                file: MANIFEST_FILE.to_owned(),
-                line: Some(table.line),
-                message: table.message,
-            }),
-    );
-    // Only the workspace manifest marks a provider as deployed, so mxv up
-    // ignores these tables of a checkout's own file. The warning names no
-    // folder, because a folder can hold any text but a `/`.
-    if let Some(first) = manifest
-        .deployed
-        .values()
-        .min_by_key(|deployed| deployed.line)
-    {
-        row.warnings.push(WarningRow {
-            code: DEPLOYED_IGNORED.to_owned(),
-            file: MANIFEST_FILE.to_owned(),
-            line: Some(first.line),
-            message: "mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed".to_owned(),
-        });
-    }
+    row.warnings.extend(manifest_warnings(&text, &manifest));
     for need in &parsed.declared.needs {
         match need_row(need, &bound) {
             Ok(need) => row.needs.push(need),
@@ -375,7 +449,7 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
 /// names it, or the warning that leaves it out of the document when its
 /// provider has no origin key or contract to print, so each need of the
 /// document names its provider with exactly one of repo and contract.
-fn need_row(need: &Need, bound: &[NeedVariable]) -> Result<NeedRow, WarningRow> {
+pub(crate) fn need_row(need: &Need, bound: &[NeedVariable]) -> Result<NeedRow, WarningRow> {
     let refused = |message: String| WarningRow {
         code: RefusalCode::Invalid.as_str().to_owned(),
         file: MANIFEST_FILE.to_owned(),
@@ -413,7 +487,7 @@ fn need_row(need: &Need, bound: &[NeedVariable]) -> Result<NeedRow, WarningRow> 
 
 /// Returns the failure of a starmap file that `need_variables` refused,
 /// read for the directory `dir`.
-fn starmap_invalid(dir: &str, unrunnable: Unrunnable) -> RunFailure {
+pub(crate) fn starmap_invalid(dir: &str, unrunnable: Unrunnable) -> RunFailure {
     RunFailure::Unrunnable {
         kind: Box::new(unrunnable.kind),
         workspace: dir.to_owned(),
@@ -484,7 +558,7 @@ fn provides_of(manifest: &Manifest) -> Vec<ProvideRow> {
 }
 
 /// Returns the warning of a table that the parser refused.
-fn warning(refusal: &Refusal) -> WarningRow {
+pub(crate) fn warning(refusal: &Refusal) -> WarningRow {
     WarningRow {
         code: refusal.code.as_str().to_owned(),
         file: MANIFEST_FILE.to_owned(),
@@ -496,7 +570,7 @@ fn warning(refusal: &Refusal) -> WarningRow {
 /// Returns `given` made absolute against `current`, with each `.` left out
 /// and each `..` taking off the name before it, or `given` itself when it
 /// is relative and there is no current directory.
-fn absolute(current: Option<&Path>, given: &Path) -> PathBuf {
+pub(crate) fn absolute(current: Option<&Path>, given: &Path) -> PathBuf {
     let joined = match current {
         Some(current) if given.is_relative() => current.join(given),
         _ => given.to_path_buf(),

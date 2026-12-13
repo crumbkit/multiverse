@@ -75,6 +75,12 @@ A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each wo
 2. Under the workspace lock, `Runs::prepare_task` in `crates/multiverse/src/runs/phased/task.rs` assigns ports and builds the plan with one more app, `mxv-task`. The lock ends before the task starts.
 3. `PreparedTask::run` asks `Admission` for a place and runs the task through `Phase::exec`, with the caller's standard streams and no timer. No run record names the task.
 
+## `mxv definition`
+
+1. `definition::definition` in `crates/mxv/src/definition.rs` finds the checkout and its origin key through `needs::named`, which `mxv needs` shares, and reads the manifest, its `[needs.*]` and `[provides.*]` tables through `needs::parse`, and the warnings through `needs::manifest_warnings`.
+2. `unit_variables` in `crates/multiverse/src/unit_variables.rs` reads each process's starmap file, with its SHA-256, and returns each unit's variables, each with what feeds it, without reading a value.
+3. `definition::build` in `crates/mxv/src/definition/build.rs` refuses a refused table or an undeclared `--unit` before anything prints, builds the `mxv/definition/v1` document of `definition/document.rs`, and takes its digest through `canonical::digest_of` in `crates/multiverse/src/canonical.rs`, which writes RFC 8785's canonical JSON for values without fractional numbers. `definition/text.rs` prints the text form.
+
 ## `mxv proxy`
 
 1. `processes::sync_proxy` in `crates/mxv/src/processes.rs` runs after `up`, `restart`, `down` and `ports reset`, and `verbs::remove` and `archive` do the same after they change the records.
