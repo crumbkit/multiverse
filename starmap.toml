@@ -229,3 +229,11 @@ type = "string"
 unset = "optional"
 show = "shown"
 source = "setting"
+
+[variables.MXV_TEST_ARCHIVE_PAUSE]
+purpose = "Only mxv's own tests set it, to a directory. A debug build of `mxv clean` writes `paused` there after it checks again that a workspace is idle, and waits for `release` before it archives the workspace, so a test can start a unit in between. A release build never reads it."
+effect = "mxv clean archives an idle workspace without waiting."
+type = { path = { absolute = true } }
+unset = "optional"
+show = "shown"
+source = "setting"

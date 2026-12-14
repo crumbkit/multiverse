@@ -41,6 +41,9 @@ const ALSO_READ: &[&str] = &[
     // that the saved secrets go to a directory in place of the login
     // Keychain.
     "MXV_TEST_KEYCHAIN",
+    // `Environment::read` in a debug build, which only the tests set, so
+    // that `mxv clean` waits between its idle check and its archive.
+    "MXV_TEST_ARCHIVE_PAUSE",
 ];
 
 #[test]

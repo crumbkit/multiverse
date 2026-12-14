@@ -11,7 +11,7 @@ use std::fmt;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crumbkit::{Document, Listing, Row, Run};
+use crumbkit::{Document, DryRun, Listing, Row, Run, Yes};
 use multiverse::{GitHub, Verdict, Workspace, WorkspaceState, update_board_mount};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -88,6 +88,23 @@ pub(crate) struct SweepRow {
     /// again.
     #[row(long)]
     pub(crate) mount_failures: Vec<String>,
+}
+
+impl ArchiveArgs {
+    /// Returns the arguments with which `mxv sweep` archives the workspace
+    /// `name` without a question, deleting its docker volumes and stopping
+    /// its units.
+    pub(crate) fn unattended(name: &str) -> Self {
+        Self {
+            workspace: Some(name.to_owned()),
+            force: false,
+            delete_volumes: true,
+            dry_run: DryRun::default(),
+            yes: Yes::default(),
+            unattended: true,
+            keeps_units: false,
+        }
+    }
 }
 
 impl SweepRow {

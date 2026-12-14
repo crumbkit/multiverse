@@ -37,7 +37,7 @@ use crate::run_failures::RunFailure;
 use crate::units::Size;
 use crate::verbs::{configured, parse_name};
 
-mod failure;
+pub(crate) mod failure;
 mod stopped;
 #[cfg(test)]
 mod tests;
@@ -97,22 +97,14 @@ pub(crate) struct ArchiveArgs {
     /// asks nothing, because the sweep proved the change merged or clean asked.
     #[arg(skip)]
     pub(crate) unattended: bool,
+
+    /// Whether the archive refuses when any unit runs, in place of
+    /// stopping the units, as `mxv clean` archives an idle workspace.
+    #[arg(skip)]
+    pub(crate) keeps_units: bool,
 }
 
 impl ArchiveArgs {
-    /// Returns the arguments with which `mxv sweep` archives the workspace
-    /// `name` without a question, deleting its docker volumes.
-    pub(crate) fn unattended(name: &str) -> Self {
-        Self {
-            workspace: Some(name.to_owned()),
-            force: false,
-            delete_volumes: true,
-            dry_run: DryRun::default(),
-            yes: Yes::default(),
-            unattended: true,
-        }
-    }
-
     /// Asks `question`, unless the sweep archives without asking.
     fn confirm(&self, output: &mut Run, question: &str) -> Result<(), crumbkit::Error> {
         if self.unattended {
@@ -1283,7 +1275,13 @@ pub(crate) fn archive(
     let uncommitted = plan.uncommitted.clone();
     let mut warnings = plan.warnings.clone();
     // Under the lock, the library plans again and archives only what the
-    // question named.
+    // question named. An archive that keeps units may stop none, so a unit
+    // that runs by then makes it refuse.
+    let running = if args.keeps_units {
+        Vec::new()
+    } else {
+        running
+    };
     let asked = VolumesAsked::new(volumes).with_units(running.clone());
     let done = match lifecycle.archive(plan, &asked).map_err(MxvFailure::from)? {
         Archived::Done(done) => *done,

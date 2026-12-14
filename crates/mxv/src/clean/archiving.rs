@@ -10,10 +10,14 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use crumbkit::{Age, Run};
-use multiverse::{Git, GitHub, Verdict, WorkspaceState, Workspaces};
+use multiverse::{
+    ARCHIVE_MAX_FILE, ArchiveOptions, ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState,
+    Workspaces,
+};
 
 use super::{Candidate, CleanRow, CleanState, busy};
-use crate::archive::ArchiveArgs;
+use crate::archive::failure::refused;
+use crate::archive::{self, ArchiveArgs};
 use crate::clock;
 use crate::config::ArchiveIdle;
 use crate::environment::Environment;
@@ -33,10 +37,12 @@ impl ArchiveArgs {
     /// workspace `name`, or finishes the archive of `name` that stopped
     /// partway, without a question of its own, because the question of
     /// `mxv clean` or its `--yes` covered it. The docker volumes stay for
-    /// the restore, as `mxv archive` keeps them by default.
+    /// the restore, as `mxv archive` keeps them by default, and the archive
+    /// stops no unit: it refuses when one runs.
     pub(crate) fn idle(name: &str) -> Self {
         Self {
             delete_volumes: false,
+            keeps_units: true,
             ..Self::unattended(name)
         }
     }
@@ -115,6 +121,30 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    /// Chooses the workspace of `candidate`, at `index`, for `why`, unless
+    /// the archive's own plan refuses it, as `mxv archive --dry-run` would:
+    /// then it keeps the workspace with the refusal. Returns whether it
+    /// chose it.
+    fn choose(
+        &mut self,
+        environment: &Environment,
+        workspaces: &Workspaces<Git>,
+        index: usize,
+        candidate: &Candidate,
+        why: Why,
+    ) -> bool {
+        match refusal(environment, workspaces, candidate) {
+            None => {
+                self.chosen.push((index, why));
+                true
+            }
+            Some(error) => {
+                self.kept.insert(index, refuses(&why, candidate, &error));
+                false
+            }
+        }
+    }
+
     /// Returns why the pass archives the workspace at `index`, or `None`
     /// when it keeps it.
     pub(super) fn why(&self, index: usize) -> Option<&Why> {
@@ -149,6 +179,44 @@ pub(super) const fn after(setting: Option<ArchiveIdle>) -> Option<Duration> {
         Some(ArchiveIdle::Off) => None,
         Some(ArchiveIdle::After(after)) => Some(after),
     }
+}
+
+/// Returns why the archive of the workspace of `candidate` refuses, from
+/// the plan that `mxv archive --dry-run` makes, or `None` when the archive
+/// would go ahead.
+fn refusal(
+    environment: &Environment,
+    workspaces: &Workspaces<Git>,
+    candidate: &Candidate,
+) -> Option<String> {
+    let name = &candidate.workspace.name;
+    let planned = (|| -> Result<ArchivePlanned, crumbkit::Error> {
+        let records = archive::archives(environment)?;
+        let max_file = environment
+            .config()?
+            .archive_max_file
+            .unwrap_or(ARCHIVE_MAX_FILE);
+        let options = ArchiveOptions::new(false, environment.runs()?.containers_ran(name))
+            .with_max_file(max_file);
+        Ok(workspaces
+            .plan_archive(&records, name, options, Mode::DryRun)
+            .map_err(MxvFailure::from)?)
+    })();
+    match planned {
+        Ok(ArchivePlanned::Refused(why)) => Some(refused(name, why).to_string()),
+        Ok(_) => None,
+        Err(error) => Some(error.to_string()),
+    }
+}
+
+/// Returns the reason of the row of a workspace that the pass would
+/// archive for `why` but keeps, because its archive refuses with `error`.
+fn refuses(why: &Why, candidate: &Candidate, error: &str) -> String {
+    format!(
+        "{}, but the archive refuses: {error}; `mxv archive -w {}` names what saves it",
+        why.short(),
+        candidate.workspace.name
+    )
 }
 
 /// Returns the names of the branches that the checkouts of `candidate`
@@ -222,7 +290,13 @@ pub(super) fn plan(
         if let Some(github) = &github
             && sweep::verdict(workspaces, github, &candidate.workspace) == Verdict::Merged
         {
-            plan.chosen.push((index, Why::Merged(bases(candidate))));
+            plan.choose(
+                environment,
+                workspaces,
+                index,
+                candidate,
+                Why::Merged(bases(candidate)),
+            );
             continue;
         }
         if let (Some(after), Some(age)) = (idle_after, age) {
@@ -230,8 +304,9 @@ pub(super) fn plan(
         }
     }
     let Some(need) = ask.need else {
-        plan.chosen
-            .extend(idle.into_iter().map(|(index, _, why)| (index, why)));
+        for (index, candidate, why) in idle {
+            plan.choose(environment, workspaces, index, candidate, why);
+        }
         return plan;
     };
     idle.sort_by_key(|(_, candidate, _)| candidate.modified);
@@ -245,8 +320,9 @@ pub(super) fn plan(
         } else {
             0
         };
-        left = left.saturating_sub(candidate.bytes.saturating_sub(cleaned));
-        plan.chosen.push((index, why));
+        if plan.choose(environment, workspaces, index, candidate, why) {
+            left = left.saturating_sub(candidate.bytes.saturating_sub(cleaned));
+        }
     }
     plan
 }
@@ -311,6 +387,7 @@ pub(super) fn archive(
                 ));
             }
         }
+        pause(environment);
     }
     let args = match why {
         Why::Merged(_) => ArchiveArgs::unattended(name),
@@ -333,10 +410,30 @@ pub(super) fn archive(
             };
             Outcome::Archived(row)
         }
-        Err(error) => Outcome::Kept(format!(
-            "{}, but the archive refuses: {error}; `mxv archive -w {name}` names what saves it",
-            why.short()
-        )),
+        Err(error) => Outcome::Kept(refuses(why, candidate, &error.to_string())),
+    }
+}
+
+/// Waits, in a debug build whose environment sets `MXV_TEST_ARCHIVE_PAUSE`
+/// to a directory, until a test writes `release` there: mxv writes
+/// `paused` first, so the test can start a unit after the recheck and
+/// before the archive. It waits a minute at most.
+fn pause(environment: &Environment) {
+    let Some(directory) = environment.test_archive_pause() else {
+        return;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only the tests set the variable, to hold mxv between the recheck and the archive"
+    )]
+    {
+        let _ = std::fs::write(directory.join("paused"), "");
+        for _ in 0..600 {
+            if directory.join("release").exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }
 

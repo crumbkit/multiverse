@@ -164,6 +164,10 @@ pub struct Environment {
     /// The `compile_error!` of `src/lib.rs` and `tests/support/git.rs`
     /// keys on the same `debug_assertions`, so no test builds without it.
     test_keychain: bool,
+    /// The directory that `MXV_TEST_ARCHIVE_PAUSE` names in a debug build:
+    /// `mxv clean` waits in it after it checks again that a workspace is
+    /// idle and before it archives it, so a test can start a unit then.
+    test_archive_pause: Option<PathBuf>,
 }
 
 /// The variables that deadband reads to find its daemon and to tell
@@ -195,6 +199,11 @@ impl Environment {
                 .collect(),
             resolver: None,
             test_keychain: cfg!(debug_assertions) && read("MXV_TEST_KEYCHAIN").is_some(),
+            test_archive_pause: if cfg!(debug_assertions) {
+                read("MXV_TEST_ARCHIVE_PAUSE").map(PathBuf::from)
+            } else {
+                None
+            },
         }
     }
 
@@ -340,6 +349,12 @@ impl Environment {
     /// and phase's state.
     pub(crate) fn state(&self) -> Result<PathBuf, MxvFailure> {
         Ok(self.bases()?.state.join("mxv"))
+    }
+
+    /// Returns the directory in which a debug build of `mxv clean` waits
+    /// before it archives an idle workspace, which only the tests set.
+    pub(crate) fn test_archive_pause(&self) -> Option<&Path> {
+        self.test_archive_pause.as_deref()
     }
 
     /// Returns the directory of the archives,

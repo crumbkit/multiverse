@@ -10,12 +10,16 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "support/grants.rs"]
+mod grants;
 #[path = "support/git.rs"]
 mod support;
 
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -98,25 +102,84 @@ impl Setup {
         self.dir.path().canonicalize().unwrap()
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    /// Returns the variables of each run of `mxv`.
+    fn variables(&self) -> Vec<(String, String)> {
         let at = |name: &str| self.root().join(name).display().to_string();
+        let mut variables: Vec<(String, String)> = GIT_ENV
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        variables.extend(
+            [
+                ("PATH", format!("{}:{PATH}", at("bin"))),
+                ("HOME", at("home")),
+                ("MXV_ROOT", at("mxv")),
+                ("XDG_CONFIG_HOME", at("config")),
+                ("XDG_STATE_HOME", at("state")),
+                ("XDG_DATA_HOME", at("data")),
+                ("XDG_CACHE_HOME", at("cache")),
+            ]
+            .map(|(name, value)| (name.to_owned(), value)),
+        );
+        variables
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(self.root())
             .env_clear()
-            .env("PATH", format!("{}:{PATH}", at("bin")))
-            .envs(GIT_ENV.iter().copied())
-            .env("HOME", at("home"))
-            .env("MXV_ROOT", at("mxv"))
-            .env("XDG_CONFIG_HOME", at("config"))
-            .env("XDG_STATE_HOME", at("state"))
-            .env("XDG_DATA_HOME", at("data"))
-            .env("XDG_CACHE_HOME", at("cache"))
+            .envs(self.variables())
+    }
+
+    /// Runs `mxv` with `args` in a terminal that `script` makes, answers
+    /// no to its question, and returns what the terminal showed up to the
+    /// end of the question.
+    fn question(&self, args: &[&str]) -> String {
+        let mut words = vec![env!("CARGO_BIN_EXE_mxv")];
+        words.extend(args);
+        let line = words.join(" ");
+        let script: Vec<&str> = if cfg!(target_os = "macos") {
+            ["-q", "/dev/null"].into_iter().chain(words).collect()
+        } else {
+            vec!["-q", "-c", line.as_str(), "/dev/null"]
+        };
+        let mut child = std::process::Command::new("script")
+            .args(script)
+            .env_clear()
+            .envs(self.variables())
+            .current_dir(self.root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut shown = Vec::new();
+        let mut chunk = [0; 4096];
+        while !String::from_utf8_lossy(&shown).contains("[y/N]") {
+            let count = stdout.read(&mut chunk).unwrap();
+            assert_ne!(
+                count,
+                0,
+                "mxv ended before it asked: {}",
+                String::from_utf8_lossy(&shown)
+            );
+            shown.extend_from_slice(&chunk[..count]);
+        }
+        writeln!(stdin, "n").unwrap();
+        drop(stdin);
+        let mut rest = Vec::new();
+        stdout.read_to_end(&mut rest).unwrap();
+        child.wait().unwrap();
+        String::from_utf8_lossy(&shown).into_owned()
     }
 
     /// Runs `mxv` with `args`, `--json` and `--full`, and returns the exit
-    /// code and the JSON document.
+    /// code and the JSON document. Before `mxv up` it grants what the
+    /// units ask for, as a person at a terminal would.
     fn json(&self, args: &[&str]) -> (i32, Value) {
+        grants::before(&self.root().join("state/mxv"), args);
         let output = self
             .command(args)
             .args(["--json", "--full"])
@@ -421,6 +484,9 @@ fn clean_all_dry_run_changes_nothing_and_lists_every_pass() {
     let mut live = setup.live();
     live.sort();
     assert_eq!(live, ["fix-login", "reading-list", "triage"]);
+    // The first run took time, so reading-list changes again to stay
+    // within archive_idle.
+    write(&reading.join("notes.md"), "notes");
     let (_, printed) = setup.text(&["clean", "--all", "--idle", "0s", "--dry-run"]);
     assert!(printed.contains("mxv would free"), "{printed}");
     assert!(printed.contains("by archiving 2 workspaces"), "{printed}");
@@ -504,4 +570,97 @@ fn clean_over_limit_still_deletes_only_disposable_directories() {
     assert_eq!(live, ["fix-login", "reading-list"]);
     let (exit, document) = setup.json(&["list", "--archived"]);
     assert_eq!(exit, 1, "the stopped archive stays broken: {document}");
+}
+
+/// Waits until the file at `path` exists, or fails after a minute or when
+/// `finished` says that the run that should write it ended.
+fn wait_for_file(path: &Path, finished: impl Fn() -> bool) {
+    for _ in 0..600 {
+        if path.exists() {
+            return;
+        }
+        assert!(
+            !finished(),
+            "the run ended before it wrote {}",
+            path.display()
+        );
+        wait(Duration::from_millis(100));
+    }
+    panic!("{} never appeared", path.display());
+}
+
+#[test]
+fn an_idle_archive_keeps_a_workspace_whose_unit_started_after_the_recheck() {
+    let setup = Setup::new();
+    setup.config("archive_idle = \"1s\"\n");
+    let checkout = setup.created("triage", &[]);
+    write(
+        &checkout.join("mxv.toml"),
+        "[processes.sleeper]\nargv = [\"sh\", \"-c\", \"exec sleep 600\"]\n",
+    );
+    wait(Duration::from_secs(2));
+    let pause = setup.root().join("pause");
+    fs::create_dir_all(&pause).unwrap();
+
+    let (cleaned, started) = std::thread::scope(|scope| {
+        let cleaning = scope.spawn(|| {
+            let output = setup
+                .command(&["clean", "--all", "--yes", "--json", "--full"])
+                .env("MXV_TEST_ARCHIVE_PAUSE", &pause)
+                .output()
+                .unwrap();
+            let document: Value = serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+            (output.status.code().unwrap(), document)
+        });
+        // mxv rechecked the idle workspace and waits before it archives
+        // it, so the unit starts between the recheck and the archive.
+        wait_for_file(&pause.join("paused"), || cleaning.is_finished());
+        let started = setup.json(&["up", "-w", "triage"]);
+        write(&pause.join("release"), "");
+        (cleaning.join().unwrap(), started)
+    });
+    let (_, status) = setup.json(&["status", "-w", "triage"]);
+    let runs = setup.root().join("state/mxv/runs/triage");
+    let logs_survived = runs.is_dir();
+    let _ = setup.json(&["down", "-w", "triage"]);
+
+    let (exit, document) = started;
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = cleaned;
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "triage")["state"], "kept", "{document}");
+    let why = reason(&document, "triage");
+    assert!(why.contains("idle for"), "{why}");
+    assert!(why.contains("archive refuses"), "{why}");
+    assert_eq!(status["data"][0]["state"], "running", "{status}");
+    assert!(logs_survived, "the unit's run files survive");
+    assert!(checkout.is_dir());
+    assert_eq!(setup.live(), ["triage"]);
+}
+
+#[test]
+fn the_dry_run_and_the_question_leave_out_a_workspace_whose_archive_refuses() {
+    let setup = Setup::new();
+    setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
+    let checkout = setup.created("spike", &[]);
+    write(&checkout.join(".env"), "TOKEN=abc");
+    setup.created("triage", &[]);
+    wait(Duration::from_secs(2));
+
+    let (exit, document) = setup.json(&["clean", "--all", "--dry-run"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "spike")["state"], "kept", "{document}");
+    let why = reason(&document, "spike");
+    assert!(why.contains("idle for"), "{why}");
+    assert!(why.contains("archive refuses"), "{why}");
+    assert!(why.contains("over archive_max_file"), "{why}");
+    assert_eq!(row(&document, "triage")["state"], "would_archive");
+    let question = setup.question(&["clean", "--all"]);
+    assert!(question.contains("Archive triage"), "{question}");
+    assert!(!question.contains("spike"), "{question}");
+    let mut live = setup.live();
+    live.sort();
+    assert_eq!(live, ["spike", "triage"]);
 }

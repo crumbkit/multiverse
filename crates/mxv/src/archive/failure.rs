@@ -472,7 +472,7 @@ pub(crate) enum ArchiveFailure {
 /// Returns the error of `refusal` for the workspace `name`: the failure of
 /// a workspace that `mxv new` did not finish, which every verb that needs
 /// a finished workspace shares, or else [`archive_refusal`].
-pub(super) fn refused(name: &WorkspaceName, refusal: ArchiveRefusal) -> crumbkit::Error {
+pub(crate) fn refused(name: &WorkspaceName, refusal: ArchiveRefusal) -> crumbkit::Error {
     match refusal {
         ArchiveRefusal::Creating => crate::failures::MxvFailure::Creating {
             name: name.to_string(),
