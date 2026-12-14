@@ -30,6 +30,7 @@ mod rows;
 mod run;
 mod run_failures;
 mod signals;
+mod skills;
 mod sweep;
 #[cfg(test)]
 mod testing;
@@ -68,8 +69,8 @@ pub use crate::archive::{
 #[doc(hidden)]
 pub use crate::cli::{Cli, TOOL};
 use crate::cli::{
-    CommandsCommand, CompletionCommand, FiguresCommand, PortsCommand, RunsCommand, SKILLS,
-    SchemasCommand, SelfCommand, Verb,
+    CommandsCommand, CompletionCommand, FiguresCommand, PortsCommand, RunsCommand, SchemasCommand,
+    SelfCommand, Verb,
 };
 #[doc(hidden)]
 pub use crate::definition::{
@@ -352,7 +353,7 @@ where
                 crumbkit::finish(output, crumbkit_usage::SELF_RUNS_LIST, result)
             }
         },
-        Verb::Skills { command } => crumbkit_skills::run(output, &SKILLS, command),
+        Verb::Skills { command } => crumbkit_skills::run(output, &skills::SKILLS, command),
         Verb::Completion { command } => match command {
             CompletionCommand::Install(args) => {
                 let result = crumbkit::completion::install(Cli::command, &args);

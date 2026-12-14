@@ -28,6 +28,20 @@ use crate::units::Size;
 /// the config file sets no `archive_idle`: 14 days.
 pub(crate) const DEFAULT_ARCHIVE_IDLE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
+impl ArchiveArgs {
+    /// Returns the arguments with which `mxv clean` archives the idle
+    /// workspace `name`, or finishes the archive of `name` that stopped
+    /// partway, without a question of its own, because the question of
+    /// `mxv clean` or its `--yes` covered it. The docker volumes stay for
+    /// the restore, as `mxv archive` keeps them by default.
+    pub(crate) fn idle(name: &str) -> Self {
+        Self {
+            delete_volumes: false,
+            ..Self::unattended(name)
+        }
+    }
+}
+
 /// Which workspaces a run of `mxv clean` archives in its last pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Archiving {
