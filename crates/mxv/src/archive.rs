@@ -93,8 +93,9 @@ pub(crate) struct ArchiveArgs {
     #[command(flatten)]
     pub(crate) yes: Yes,
 
-    /// Whether `mxv sweep` archives the workspace, which asks nothing
-    /// because the sweep itself proved the change merged.
+    /// Whether `mxv sweep` or `mxv clean` archives the workspace, which
+    /// asks nothing, because the sweep itself proved the change merged, or
+    /// the question of `mxv clean` covered it.
     #[arg(skip)]
     pub(crate) unattended: bool,
 }
@@ -110,6 +111,18 @@ impl ArchiveArgs {
             dry_run: DryRun::default(),
             yes: Yes::default(),
             unattended: true,
+        }
+    }
+
+    /// Returns the arguments with which `mxv clean` archives the idle
+    /// workspace `name`, or finishes the archive of `name` that stopped
+    /// partway, without a question of its own, because the question of
+    /// `mxv clean` or its `--yes` covered it. The docker volumes stay for
+    /// the restore, as `mxv archive` keeps them by default.
+    pub(crate) fn idle(name: &str) -> Self {
+        Self {
+            delete_volumes: false,
+            ..Self::unattended(name)
         }
     }
 

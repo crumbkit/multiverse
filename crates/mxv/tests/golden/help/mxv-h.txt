@@ -10,7 +10,7 @@ Free disk space:                     clean, sweep
 Free memory:                         reclaim, pin, unpin
 Explore the commands:                commands, schemas
 Review how mxv is used:              self
-Install mxv's skill:                 skills
+Install mxv's skills:                skills
 Set up shell completion:             completion
 
 Options:

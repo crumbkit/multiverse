@@ -1,4 +1,4 @@
-Stop idle workspaces to free memory, or delete their build output to free disk, until the need is met
+Stop idle workspaces to free memory, or delete their build output and archive them to free disk, until the need is met
 
 Usage: mxv reclaim [OPTIONS] --need <NEED>
 

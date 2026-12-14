@@ -190,7 +190,7 @@ const ALLOW: &[Allow] = &[
     Allow::new(
         Rule::Yes,
         "reclaim",
-        "A load manager runs the command when the machine runs short, and no person is there to answer. It stops only the units that mxv up started for idle workspaces, which mxv up starts again, and deletes only the disposable directories that mxv clean --yes deletes, so it asks no question first.",
+        "A load manager runs the command when the machine runs short, and no person is there to answer. It stops only the units that mxv up started for idle workspaces, which mxv up starts again, deletes only the disposable directories and the derived state that mxv clean --yes deletes, and archives only idle workspaces, keeping their volumes, which mxv restore brings back, so it asks no question first.",
     ),
     Allow::new(
         Rule::Yes,

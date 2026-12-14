@@ -7,6 +7,26 @@ workspace may need to act on.
 
 ### Added
 
+- `mxv clean --all` runs the whole spring clean in three passes. It first
+  finishes each archive that stopped partway, as `mxv archive -w NAME`
+  does, and deletes the run files and phase run records that no record
+  names. It then deletes the disposable directories of idle workspaces, as
+  before. Last it archives each merged workspace as `mxv sweep` does, and
+  each workspace idle for longer than the new config key `archive_idle`
+  (14 days by default), keeping its docker volumes. It never archives a
+  pinned workspace. A script that runs `mxv clean --all --yes` now archives
+  idle and merged workspaces; `archive_idle = "0"` turns the idle half off,
+  `mxv pin` keeps one workspace, and `mxv restore NAME` brings an archive
+  back. `mxv clean NAME...` runs the last two passes, `--over-limit` runs
+  only the disposable pass, and `--dry-run` lists every pass's rows.
+  `mxv reclaim --need disk` runs the repair pass, the disposable pass and
+  the idle half of the archive pass, stops once the need is met, and skips
+  the merged check, which needs the network.
+- `mxv skills install` also installs a `spring-clean` skill, which tells an
+  agent when to clean, to run a dry run before `--yes`, that deleting an
+  archive or orphan data needs the person's request, and how to report.
+  The skills now live in crates/mxv/skills/.
+
 - A `mysql` service kind runs the host's MySQL 9.7 or later as the host
   app `mxv-mysql`, one server for each workspace with its data in the
   workspace's service data. Each service gets a database, and each process

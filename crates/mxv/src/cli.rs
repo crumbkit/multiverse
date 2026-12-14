@@ -87,7 +87,7 @@ const HELP: Help = Help::new()
             Goal::new("Free memory", &["reclaim", "pin", "unpin"]),
             Goal::new("Explore the commands", &["commands", "schemas"]),
             Goal::new("Review how mxv is used", &["self"]),
-            Goal::new("Install mxv's skill", &["skills"]),
+            Goal::new("Install mxv's skills", &["skills"]),
             Goal::new("Set up shell completion", &["completion"]),
         ],
     )
@@ -380,13 +380,21 @@ const HELP: Help = Help::new()
             .document(COMPLETION_PRINT),
     ]);
 
-/// mxv's agent skill, which `mxv skills install` writes into the agent
-/// skills directories.
-pub(crate) const SKILL: Skill = Skill::new(
-    "mxv",
-    env!("CARGO_PKG_VERSION"),
-    include_str!("../skill/SKILL.md"),
-);
+/// mxv's agent skills, which `mxv skills install` writes into the agent
+/// skills directories: the `mxv` skill first, which `mxv skills print`
+/// prints, and the `spring-clean` skill.
+pub(crate) const SKILLS: [Skill; 2] = [
+    Skill::new(
+        "mxv",
+        env!("CARGO_PKG_VERSION"),
+        include_str!("../skills/mxv/SKILL.md"),
+    ),
+    Skill::new(
+        "mxv",
+        env!("CARGO_PKG_VERSION"),
+        include_str!("../skills/spring-clean/SKILL.md"),
+    ),
+];
 
 /// The commands of `mxv`.
 #[derive(Debug, Subcommand)]
@@ -494,17 +502,19 @@ pub(crate) enum Verb {
     // lines and `commands list` name only `remove`.
     #[command(alias = "rm")]
     Remove(RemoveArgs),
-    /// Delete the disposable directories, such as target/ and node_modules/, of idle workspaces.
+    /// Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones.
     ///
-    /// A workspace is idle when none of its units run, no other process, such as a cargo build, a shell or an editor, has its working directory inside the workspace, and no file or directory of its checkout outside the disposable directories, and no commit or staged change, changed within the idle age. The disposable directories are the ignored directories named target, node_modules, dist, build and .cache, and the paths that the `disposable` globs of the checkout's mxv.toml and of the config file match while git reports them as ignored. A directory that holds a .git entry at any depth is kept. The command deletes nothing else: no tracked file, no git data and no other ignored file. It takes each workspace's lock and checks again that the workspace is idle just before it deletes anything. A workspace that mxv cannot find, measure or clean fails alone, the others are still cleaned, and the command exits with 1. Nothing runs in the background, so a cron job or a hook runs `mxv clean --over-limit --yes` to keep the disk under the config file's `max_disposable`.
+    /// The disposable pass deletes the disposable directories, such as target/ and node_modules/, of idle workspaces. A workspace is idle when none of its units run, no other process, such as a cargo build, a shell or an editor, has its working directory inside the workspace, and no file or directory of its checkout outside the disposable directories, and no commit or staged change, changed within the idle age. The disposable directories are the ignored directories named target, node_modules, dist, build and .cache, and the paths that the `disposable` globs of the checkout's mxv.toml and of the config file match while git reports them as ignored. A directory that holds a .git entry at any depth is kept. The command deletes nothing else: no tracked file, no git data and no other ignored file. It takes each workspace's lock and checks again that the workspace is idle just before it deletes anything. A workspace that mxv cannot find, measure or clean fails alone, the others are still cleaned, and the command exits with 1. Nothing runs in the background, so a cron job or a hook runs `mxv clean --over-limit --yes` to keep the disk under the config file's `max_disposable`; --over-limit runs only the disposable pass.
+    ///
+    /// `mxv clean --all` runs three passes, in this order. The repair pass finishes each archive that stopped partway, as `mxv archive -w NAME` finishes it, and deletes the run files of a name that no workspace has and phase's run record and logs of a workspace id that no record holds, as `mxv repair --orphans` deletes them. It leaves the service data of removed workspaces, archives moved aside and the broken records that `mxv list` names `mxv repair NAME` for, and the summary names the space that `mxv repair --orphans` lists and the commands that free it. The disposable pass comes next. The archive pass archives each merged workspace as `mxv sweep` archives it, deleting its docker volumes and updating its board mounts, and then each workspace that has been idle for longer than the config file's `archive_idle`, which is 14d by default and which `archive_idle = "0"` turns off, as `mxv archive` archives it by default, keeping its docker volumes. The archive pass never archives a pinned workspace, checks an idle workspace again just before it archives it, and leaves the disposable pass to the workspaces that it does not archive. A workspace whose archive refuses stays, gets the disposable pass, and its row names the refusal and `mxv archive -w NAME`, which names what saves it. `mxv restore NAME` brings an archived workspace back, so --yes allows the archive pass. `mxv clean NAME...` runs the disposable and archive passes for the named workspaces. The run plans every pass and asks one question before it changes anything, and --dry-run lists every pass's rows and changes nothing.
     Clean(CleanArgs),
     /// Archive the workspaces whose change has merged, delete their build output and docker volumes, and report the disk space that this freed.
     ///
     /// A workspace counts as merged when it is live, no checkout has uncommitted changes, a stash or a detached `HEAD`, at least one checkout holds a commit of its own, and each such checkout's branch is merged. A branch is merged when, after `git fetch` of origin, its commits are all in the branch that the checkout started from and origin's branch of the same name holds the checkout's `HEAD`, or when `gh pr list` shows a pull request of that branch, merged into the branch that the checkout started from, whose head is the checkout's `HEAD`, which is how a squash merge appears. A branch that nobody pushed to origin and that only moved along its base, such as after `git pull`, is not merged. When the fetch fails or `gh` is not signed in, mxv keeps the workspace. The archive is the archive of `mxv archive --delete-volumes`: it keeps each checkout's commit for `mxv restore`, stops the workspace's units, deletes its directory, build output and docker volumes, and refuses what `mxv archive` refuses, such as a workspace that a shell or editor works in, which stays and has a row that says why. After each archive, mxv runs `board -C <board> mount update <path>` for each board mount that `mxv new --board-mount` recorded for the workspace, and a failed update prints a warning that names the command to run again. `mxv new` runs the same sweep before it makes a workspace, without a question, unless `--no-sweep` is given. That sweep keeps the workspace whose name `mxv new` was given, and it starts no new decision 45 seconds after it began, so each workspace that it has not reached by then stays for a later `mxv sweep`. A decision that has started runs to the end of its own fetch and `gh` deadlines.
     Sweep(SweepArgs),
-    /// Stop idle workspaces to free memory, or delete their build output to free disk, until the need is met.
+    /// Stop idle workspaces to free memory, or delete their build output and archive them to free disk, until the need is met.
     ///
-    /// With --need memory=SIZE, a running workspace is idle when it is not pinned, no process outside phase has its working directory inside the workspace's directory, and neither a file, commit or staged change of its checkouts nor an mxv command that named it changed within the idle age. `mxv exec` and `mxv logs --follow` name the workspace again every few minutes while they run. mxv stops the idle workspaces that were active least recently, one by one, until the resident memory of their processes, measured before the stop, covers the need, or until none is left. On Linux the memory of their containers counts too; on macOS mxv reports it separately and leaves it out, because Docker Desktop's virtual machine keeps the memory that stopped containers free for a while. Each stop is the stop of `mxv down`, which mxv makes while it holds the workspace's lock, after it checks again that the workspace is still idle. mxv marks each stopped workspace, `mxv status` reports the mark, and `mxv up` without names starts the same units again. mxv measures idle time on the wall clock, so time that the machine spends asleep counts as idle, and after the clock moves back a workspace whose recorded times lie ahead of it counts as in use until the clock passes them. With --need disk=SIZE, mxv deletes the disposable directories of idle workspaces as `mxv clean --over-limit` does, oldest first, until it frees the need, and keeps each path that only a repository's own mxv.toml declares disposable. Nothing runs in the background, so a load manager runs the command when the machine runs short.
+    /// With --need memory=SIZE, a running workspace is idle when it is not pinned, no process outside phase has its working directory inside the workspace's directory, and neither a file, commit or staged change of its checkouts nor an mxv command that named it changed within the idle age. `mxv exec` and `mxv logs --follow` name the workspace again every few minutes while they run. mxv stops the idle workspaces that were active least recently, one by one, until the resident memory of their processes, measured before the stop, covers the need, or until none is left. On Linux the memory of their containers counts too; on macOS mxv reports it separately and leaves it out, because Docker Desktop's virtual machine keeps the memory that stopped containers free for a while. Each stop is the stop of `mxv down`, which mxv makes while it holds the workspace's lock, after it checks again that the workspace is still idle. mxv marks each stopped workspace, `mxv status` reports the mark, and `mxv up` without names starts the same units again. mxv measures idle time on the wall clock, so time that the machine spends asleep counts as idle, and after the clock moves back a workspace whose recorded times lie ahead of it counts as in use until the clock passes them. With --need disk=SIZE, mxv runs the passes of `mxv clean --all` and stops after the pass that meets the need. It finishes the archives that stopped partway and deletes the derived state that no record names, then deletes the disposable directories of idle workspaces as `mxv clean --over-limit` does, oldest first, and keeps each path that only a repository's own mxv.toml declares disposable, and then archives the workspaces idle for longer than `archive_idle`, those unchanged longest first, keeping their docker volumes. It skips the merged check of `mxv clean`, which fetches origin and asks `gh`, so a load manager gets its answer without waiting on the network. Nothing runs in the background, so a load manager runs the command when the machine runs short.
     Reclaim(ReclaimArgs),
     /// Keep mxv reclaim from stopping a workspace.
     Pin(PinArgs),
@@ -541,9 +551,9 @@ pub(crate) enum Verb {
         #[command(subcommand)]
         command: SelfCommand,
     },
-    /// Give agents mxv's skill.
+    /// Give agents mxv's skills.
     Skills {
-        /// What to do with the skill.
+        /// What to do with the skills.
         #[command(subcommand)]
         command: SkillsCommand,
     },
@@ -634,7 +644,7 @@ pub(crate) enum FiguresCommand {
 }
 
 crumbkit_skills::skills_command!(
-    /// The commands for mxv's agent skill.
+    /// The commands for mxv's agent skills.
     pub(crate) SkillsCommand,
     "mxv"
 );
@@ -920,7 +930,7 @@ pub(crate) struct CleanArgs {
     #[arg(value_name = "NAME", num_args = 1..=100)]
     pub(crate) names: Vec<String>,
 
-    /// Clean every idle workspace
+    /// Run every pass for every workspace
     #[arg(long, conflicts_with_all = ["names", "over_limit"])]
     pub(crate) all: bool,
 

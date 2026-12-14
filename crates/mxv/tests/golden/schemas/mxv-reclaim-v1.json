@@ -644,7 +644,7 @@
           "type": "string"
         },
         "state": {
-          "description": "`stopped`, `would_stop`, `cleaned`, `would_clean` or `kept`.",
+          "description": "`stopped`, `would_stop`, `cleaned`, `would_clean`, `finished`,\n`would_finish`, `archived`, `would_archive` or `kept`.",
           "$ref": "#/$defs/ReclaimState"
         },
         "freed": {
@@ -706,6 +706,26 @@
           "description": "A dry run would delete the workspace's disposable directories.",
           "type": "string",
           "const": "would_clean"
+        },
+        {
+          "description": "The run finished an archive that an earlier run had stopped\npartway, as `mxv archive -w NAME` finishes it.",
+          "type": "string",
+          "const": "finished"
+        },
+        {
+          "description": "A dry run would finish an archive that stopped partway.",
+          "type": "string",
+          "const": "would_finish"
+        },
+        {
+          "description": "The run archived the idle workspace, keeping its docker volumes.",
+          "type": "string",
+          "const": "archived"
+        },
+        {
+          "description": "A dry run would archive the idle workspace.",
+          "type": "string",
+          "const": "would_archive"
         },
         {
           "description": "The run left the workspace as it was, for the reason that the row\ngives.",
