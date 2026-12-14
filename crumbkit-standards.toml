@@ -88,9 +88,9 @@ note = "The one-shot children, such as git, docker, gh and probe commands, run t
 
 [[binding]]
 rule = "KIT-SKILL-1"
-owners = ["crates/mxv/skill/SKILL.md"]
-checks = ["`cargo crumbkit tool-skill check --bin mxv`, the `skill check` step of the `multiverse` job in .github/workflows/ci.yml"]
-note = "Every command line in mxv's embedded skill parses against mxv's command tree."
+owners = ["crates/mxv/skills/mxv/SKILL.md", "crates/mxv/skills/spring-clean/SKILL.md"]
+checks = ["`cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills`, the `skill check` step of the `multiverse` job in .github/workflows/ci.yml"]
+note = "Every command line in mxv's embedded skills parses against mxv's command tree."
 
 [[exception]]
 rule = "KIT-2"

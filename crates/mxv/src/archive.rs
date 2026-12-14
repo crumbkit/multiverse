@@ -37,7 +37,7 @@ use crate::run_failures::RunFailure;
 use crate::units::Size;
 use crate::verbs::{configured, parse_name};
 
-mod failure;
+pub(crate) mod failure;
 mod stopped;
 #[cfg(test)]
 mod tests;
@@ -52,7 +52,7 @@ pub use failure::{
     RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
     RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
 };
-use failure::{Finisher, refused, restore_refusal};
+use failure::{Finisher, admitted, refused, restore_refusal};
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
@@ -93,26 +93,18 @@ pub(crate) struct ArchiveArgs {
     #[command(flatten)]
     pub(crate) yes: Yes,
 
-    /// Whether `mxv sweep` archives the workspace, which asks nothing
-    /// because the sweep itself proved the change merged.
+    /// Whether `mxv sweep` or `mxv clean` archives the workspace, which
+    /// asks nothing, because the sweep proved the change merged or clean asked.
     #[arg(skip)]
     pub(crate) unattended: bool,
+
+    /// Whether the archive refuses when any unit runs, in place of
+    /// stopping the units, as `mxv clean` archives an idle workspace.
+    #[arg(skip)]
+    pub(crate) keeps_units: bool,
 }
 
 impl ArchiveArgs {
-    /// Returns the arguments with which `mxv sweep` archives the workspace
-    /// `name` without a question, deleting its docker volumes.
-    pub(crate) fn unattended(name: &str) -> Self {
-        Self {
-            workspace: Some(name.to_owned()),
-            force: false,
-            delete_volumes: true,
-            dry_run: DryRun::default(),
-            yes: Yes::default(),
-            unattended: true,
-        }
-    }
-
     /// Asks `question`, unless the sweep archives without asking.
     fn confirm(&self, output: &mut Run, question: &str) -> Result<(), crumbkit::Error> {
         if self.unattended {
@@ -1239,22 +1231,17 @@ pub(crate) fn archive(
     let workspaces = configured(environment)?;
     let records = archives(environment)?;
     let runs = environment.runs()?;
-    let max_file = environment
-        .config()?
-        .archive_max_file
-        .unwrap_or(ARCHIVE_MAX_FILE);
-    let options =
-        ArchiveOptions::new(args.force, runs.containers_ran(&name)).with_max_file(max_file);
+    let options = options(environment, &name, args.force)?;
     if output.is_dry_run() {
         return dry_run(environment, &workspaces, &records, &name, options);
     }
     let lifecycle = Lifecycle::new(&workspaces, &records, &runs).with_in_use(outside_reason);
     // The plan holds the workspace's lock while it plans, and no lock is
     // held while the question is open.
-    let plan = match lifecycle
+    let planned = lifecycle
         .plan_archive(&name, options)
-        .map_err(MxvFailure::from)?
-    {
+        .map_err(MxvFailure::from)?;
+    let plan = match admitted(&name, planned, args)? {
         ArchivePlanned::Ready(plan) => *plan,
         ArchivePlanned::Unchanged(archive) => {
             return archived_already(environment, &archive, served);
@@ -1270,10 +1257,6 @@ pub(crate) fn archive(
         refuse_outsider(&workspace)?;
     }
     let cd = cd_target(environment, &workspace.path);
-    let passed_yes = args.yes != Yes::default() || args.unattended;
-    if !args.force && !plan.removal.manifest.is_empty() && passed_yes {
-        return Err(manifest_disposable(&name, &plan).into());
-    }
     let volumes = if args.delete_volumes {
         processes::volumes(environment, &workspace)?.names()
     } else {
@@ -1283,7 +1266,13 @@ pub(crate) fn archive(
     let uncommitted = plan.uncommitted.clone();
     let mut warnings = plan.warnings.clone();
     // Under the lock, the library plans again and archives only what the
-    // question named.
+    // question named. An archive that keeps units may stop none, so a unit
+    // that runs by then makes it refuse.
+    let running = if args.keeps_units {
+        Vec::new()
+    } else {
+        running
+    };
     let asked = VolumesAsked::new(volumes).with_units(running.clone());
     let done = match lifecycle.archive(plan, &asked).map_err(MxvFailure::from)? {
         Archived::Done(done) => *done,
@@ -1445,13 +1434,20 @@ fn dry_run(
     Ok(Prose::new(dry_result(&plan, running, cd)))
 }
 
-/// Returns the failure of `--yes` with the paths of `plan` that only a
-/// repository's own `mxv.toml` declares disposable.
-fn manifest_disposable(name: &WorkspaceName, plan: &ArchivePlan) -> ArchiveFailure {
-    ArchiveFailure::ManifestDisposable {
-        name: name.to_string(),
-        paths: plan.removal.manifest.clone(),
-    }
+/// Returns the options of an archive of the workspace `name`, with
+/// `force`, from the config file's `archive_max_file` and whether a
+/// container of the workspace ran.
+pub(crate) fn options(
+    environment: &Environment,
+    name: &WorkspaceName,
+    force: bool,
+) -> Result<ArchiveOptions, crumbkit::Error> {
+    let max_file = environment
+        .config()?
+        .archive_max_file
+        .unwrap_or(ARCHIVE_MAX_FILE);
+    let ran = environment.runs()?.containers_ran(name);
+    Ok(ArchiveOptions::new(force, ran).with_max_file(max_file))
 }
 
 /// Returns the names of the docker volumes of an archive that an earlier

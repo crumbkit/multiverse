@@ -111,5 +111,65 @@ fn skills_print_prints_the_embedded_skill() {
 
     mxv(home.path(), &["skills", "print"])
         .success()
-        .stdout_eq(include_str!("../skill/SKILL.md"));
+        .stdout_eq(include_str!("../skills/mxv/SKILL.md"));
+}
+
+#[test]
+fn skills_install_writes_the_mxv_and_spring_clean_skills() {
+    let home = home();
+
+    let output = mxv(home.path(), &["skills", "install", "--json"]).success();
+
+    let rows = json(&output)["data"].as_array().unwrap().clone();
+    assert!(rows.iter().all(|row| row["state"] == "written"), "{rows:?}");
+    for name in ["mxv", "spring-clean"] {
+        let text = fs::read_to_string(
+            home.path()
+                .join(".agents/skills")
+                .join(name)
+                .join("SKILL.md"),
+        )
+        .unwrap();
+        assert!(text.starts_with(&format!("---\nname: {name}\n")), "{text}");
+    }
+    mxv(home.path(), &["skills", "check"]).success();
+}
+
+/// Returns each command in backquotes in `text` that starts with `mxv `,
+/// such as `mxv clean --all --dry-run`.
+fn commands(text: &str) -> Vec<String> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|quoted| quoted.starts_with("mxv "))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn the_spring_clean_skill_names_only_commands_mxv_accepts() {
+    let home = home();
+    let text = include_str!("../skills/spring-clean/SKILL.md");
+    let named = commands(text);
+    assert!(
+        named.iter().any(|command| command.starts_with("mxv clean")),
+        "{named:?}"
+    );
+
+    for command in &named {
+        let words: Vec<&str> = command.split_whitespace().skip(1).collect();
+        let path: Vec<&str> = words
+            .iter()
+            .copied()
+            .take_while(|word| !word.starts_with('-') && *word != "NAME")
+            .collect();
+        let mut args = path.clone();
+        args.push("--help");
+        let output = mxv(home.path(), &args).success();
+        let help = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+        for flag in words.iter().filter(|word| word.starts_with("--")) {
+            let flag = flag.split('=').next().unwrap();
+            assert!(help.contains(flag), "`{command}`: {flag} is not in {help}");
+        }
+    }
 }

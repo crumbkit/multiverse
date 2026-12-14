@@ -29,9 +29,9 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv restore`](#mxv-restore): Rebuild an archived workspace at its archived commits
 - [`mxv repair`](#mxv-repair): Repair the broken records of one name that `mxv list` names `mxv repair NAME` for, or with --orphans list what no record names
 - [`mxv remove`](#mxv-remove): Remove a workspace's clones with their branches, its directory and its record
-- [`mxv clean`](#mxv-clean): Delete the disposable directories, such as target/ and node\_modules/, of idle workspaces
+- [`mxv clean`](#mxv-clean): Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones
 - [`mxv sweep`](#mxv-sweep): Archive the workspaces whose change has merged, delete their build output and docker volumes, and report the disk space that this freed
-- [`mxv reclaim`](#mxv-reclaim): Stop idle workspaces to free memory, or delete their build output to free disk, until the need is met
+- [`mxv reclaim`](#mxv-reclaim): Stop idle workspaces to free memory, or delete their build output and archive them to free disk, until the need is met
 - [`mxv pin`](#mxv-pin): Keep mxv reclaim from stopping a workspace
 - [`mxv unpin`](#mxv-unpin): Let mxv reclaim stop a workspace again while it is idle
 - [`mxv ports`](#mxv-ports): Manage the host ports that a workspace holds
@@ -39,7 +39,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv commands`](#mxv-commands): Explore mxv's commands
 - [`mxv schemas`](#mxv-schemas): Explore the JSON documents that mxv prints
 - [`mxv self`](#mxv-self): Review mxv's own use
-- [`mxv skills`](#mxv-skills): Give agents mxv's skill
+- [`mxv skills`](#mxv-skills): Give agents mxv's skills
 - [`mxv completion`](#mxv-completion): Set up mxv's completion in a shell
 
 ### Arguments
@@ -756,14 +756,14 @@ Effects: destructive, idempotent, closed-world.
 
 ## `mxv clean`
 
-Delete the disposable directories, such as target/ and node\_modules/, of idle workspaces.
+Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones.
 
-A workspace is idle when none of its units run, no other process, such as a cargo build, a shell or an editor, has its working directory inside the workspace, and no file or directory of its checkout outside the disposable directories, and no commit or staged change, changed within the idle age. The disposable directories are the ignored directories named target, node\_modules, dist, build and .cache, and the paths that the `disposable` globs of the checkout's mxv.toml and of the config file match while git reports them as ignored. A directory that holds a .git entry at any depth is kept. The command deletes nothing else: no tracked file, no git data and no other ignored file. It takes each workspace's lock and checks again that the workspace is idle just before it deletes anything. A workspace that mxv cannot find, measure or clean fails alone, the others are still cleaned, and the command exits with 1. Nothing runs in the background, so a cron job or a hook runs `mxv clean --over-limit --yes` to keep the disk under the config file's `max_disposable`.
+The disposable pass deletes the disposable directories, such as target/ and node\_modules/, of idle workspaces. A workspace is idle when none of its units run, no other process, such as a cargo build, a shell or an editor, has its working directory inside the workspace, and no file or directory of its checkout outside the disposable directories, and no commit or staged change, changed within the idle age. The disposable directories are the ignored directories named target, node\_modules, dist, build and .cache, and the paths that the `disposable` globs of the checkout's mxv.toml and of the config file match while git reports them as ignored. A directory that holds a .git entry at any depth is kept. The command deletes nothing else: no tracked file, no git data and no other ignored file. It takes each workspace's lock and checks again that the workspace is idle just before it deletes anything. A workspace that mxv cannot find, measure or clean fails alone, the others are still cleaned, and the command exits with 1. Nothing runs in the background, so a cron job or a hook runs `mxv clean --over-limit --yes` to keep the disk under the config file's `max_disposable`; --over-limit runs only the disposable pass. `mxv clean --all` runs three passes, in this order. The repair pass finishes each archive that stopped partway, as `mxv archive -w NAME` finishes it, and deletes the run files of a name that no workspace has and phase's run record and logs of a workspace id that no record holds, as `mxv repair --orphans` deletes them. It leaves the service data of removed workspaces, archives moved aside and the broken records that `mxv list` names `mxv repair NAME` for, and the summary names the space that `mxv repair --orphans` lists and the commands that free it. The disposable pass comes next. The archive pass archives each merged workspace as `mxv sweep` archives it, deleting its docker volumes and updating its board mounts, and then each workspace that has been idle for longer than the config file's `archive_idle`, which is 14d by default and which `archive_idle = "0"` turns off, as `mxv archive` archives it by default, keeping its docker volumes. The archive pass never archives a pinned workspace, checks an idle workspace again just before it archives it, and leaves the disposable pass to the workspaces that it does not archive. A workspace whose archive refuses stays, gets the disposable pass, and its row names the refusal and `mxv archive -w NAME`, which names what saves it. `mxv restore NAME` brings an archived workspace back, so --yes allows the archive pass. `mxv clean NAME...` runs the disposable and archive passes for the named workspaces. The run plans every pass and asks one question before it changes anything, and --dry-run lists every pass's rows and changes nothing.
 
 ### Arguments
 
 - `<NAME>`: The names of the workspaces to clean, separated by spaces. Required, or give one of `--all` and `--over-limit` in its place. Takes more than one value.
-- `--all`: Clean every idle workspace. Required, or give one of `<NAME>` and `--over-limit` in its place.
+- `--all`: Run every pass for every workspace. Required, or give one of `<NAME>` and `--over-limit` in its place.
 - `--over-limit`: Clean idle workspaces, oldest first, until the disposable directories of every workspace take no more than the config file's max\_disposable. Required, or give one of `<NAME>` and `--all` in its place.
 - `--idle <AGE>`: How long a checkout must go unmodified to count as idle, such as 7d, 36h or 0s; it defaults to the config file's clean\_idle, or else 7d
 - `--disposable`: With --yes, also delete the paths that only mxv.toml declares disposable
@@ -783,8 +783,8 @@ mxv clean --all --dry-run
 ### Columns
 
 - `name`: The workspace's name.
-- `state`: `cleaned` when the run deleted the workspace's disposable directories, `would_clean` on a dry run, or `kept`.
-- `freed`: The bytes that the run freed, measured before and after each deletion, or the bytes that the disposable directories take on a dry run, which is 0 for a workspace that the run kept. A file with a hard link outside the deleted directory frees nothing.
+- `state`: `finished` when the run finished an archive that stopped partway, `cleaned` when it deleted the workspace's disposable directories, `archived` when it archived the workspace, `would_finish`, `would_clean` or `would_archive` on a dry run, or `kept`.
+- `freed`: The bytes that the run freed, measured before and after each deletion, or the bytes that the disposable directories take on a dry run, which is 0 for a workspace that the run kept. For an archived workspace it is the bytes that its directory took. A file with a hard link outside the deleted directory frees nothing.
 - `disposable`: The bytes that the workspace's disposable directories took on disk before the run.
 - `modified`: When a file or directory of the workspace's checkouts outside the disposable directories, or a commit or staged change, last changed, or null when none exists.
 - `reason`: Why the run kept the workspace's disposable directories, or some of them, or null.
@@ -837,9 +837,9 @@ Effects: destructive, idempotent, closed-world.
 
 ## `mxv reclaim`
 
-Stop idle workspaces to free memory, or delete their build output to free disk, until the need is met.
+Stop idle workspaces to free memory, or delete their build output and archive them to free disk, until the need is met.
 
-With --need memory=SIZE, a running workspace is idle when it is not pinned, no process outside phase has its working directory inside the workspace's directory, and neither a file, commit or staged change of its checkouts nor an mxv command that named it changed within the idle age. `mxv exec` and `mxv logs --follow` name the workspace again every few minutes while they run. mxv stops the idle workspaces that were active least recently, one by one, until the resident memory of their processes, measured before the stop, covers the need, or until none is left. On Linux the memory of their containers counts too; on macOS mxv reports it separately and leaves it out, because Docker Desktop's virtual machine keeps the memory that stopped containers free for a while. Each stop is the stop of `mxv down`, which mxv makes while it holds the workspace's lock, after it checks again that the workspace is still idle. mxv marks each stopped workspace, `mxv status` reports the mark, and `mxv up` without names starts the same units again. mxv measures idle time on the wall clock, so time that the machine spends asleep counts as idle, and after the clock moves back a workspace whose recorded times lie ahead of it counts as in use until the clock passes them. With --need disk=SIZE, mxv deletes the disposable directories of idle workspaces as `mxv clean --over-limit` does, oldest first, until it frees the need, and keeps each path that only a repository's own mxv.toml declares disposable. Nothing runs in the background, so a load manager runs the command when the machine runs short.
+With --need memory=SIZE, a running workspace is idle when it is not pinned, no process outside phase has its working directory inside the workspace's directory, and neither a file, commit or staged change of its checkouts nor an mxv command that named it changed within the idle age. `mxv exec` and `mxv logs --follow` name the workspace again every few minutes while they run. mxv stops the idle workspaces that were active least recently, one by one, until the resident memory of their processes, measured before the stop, covers the need, or until none is left. On Linux the memory of their containers counts too; on macOS mxv reports it separately and leaves it out, because Docker Desktop's virtual machine keeps the memory that stopped containers free for a while. Each stop is the stop of `mxv down`, which mxv makes while it holds the workspace's lock, after it checks again that the workspace is still idle. mxv marks each stopped workspace, `mxv status` reports the mark, and `mxv up` without names starts the same units again. mxv measures idle time on the wall clock, so time that the machine spends asleep counts as idle, and after the clock moves back a workspace whose recorded times lie ahead of it counts as in use until the clock passes them. With --need disk=SIZE, mxv runs the passes of `mxv clean --all` and stops after the pass that meets the need. It finishes the archives that stopped partway and deletes the derived state that no record names, then deletes the disposable directories of idle workspaces as `mxv clean --over-limit` does, oldest first, and keeps each path that only a repository's own mxv.toml declares disposable, and then archives the workspaces idle for longer than `archive_idle`, those unchanged longest first, keeping their docker volumes. It skips the merged check of `mxv clean`, which fetches origin and asks `gh`, so a load manager gets its answer without waiting on the network. Nothing runs in the background, so a load manager runs the command when the machine runs short.
 
 ### Arguments
 
@@ -861,7 +861,7 @@ mxv reclaim --need memory=2GiB --dry-run
 ### Columns
 
 - `name`: The workspace's name.
-- `state`: `stopped`, `would_stop`, `cleaned`, `would_clean` or `kept`.
+- `state`: `stopped`, `would_stop`, `cleaned`, `would_clean`, `finished`, `would_finish`, `archived`, `would_archive` or `kept`.
 - `freed`: The bytes that the run freed, or would free on a dry run, which is 0 for a workspace that it kept. For memory it is the resident memory of the workspace's processes, measured before the stop, and on Linux of its containers too.
 - `containers`: For memory, the resident memory of the workspace's containers, measured before the stop, and 0 for a workspace that the run kept or a disk need. On macOS Docker Desktop's virtual machine keeps the memory that stopped containers free for a while, so freed leaves it out there.
 - `active`: How long ago the workspace was last active: its checkouts changed or an mxv command named it. It is null when neither happened, and for a workspace that the run kept without measuring.
@@ -1315,7 +1315,7 @@ Effects: read-only, closed-world.
 
 ## `mxv skills`
 
-Give agents mxv's skill
+Give agents mxv's skills
 
 ### Commands
 

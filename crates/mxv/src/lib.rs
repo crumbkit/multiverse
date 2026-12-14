@@ -30,6 +30,7 @@ mod rows;
 mod run;
 mod run_failures;
 mod signals;
+mod skills;
 mod sweep;
 #[cfg(test)]
 mod testing;
@@ -68,8 +69,8 @@ pub use crate::archive::{
 #[doc(hidden)]
 pub use crate::cli::{Cli, TOOL};
 use crate::cli::{
-    CommandsCommand, CompletionCommand, FiguresCommand, PortsCommand, RunsCommand, SKILL,
-    SchemasCommand, SelfCommand, Verb,
+    CommandsCommand, CompletionCommand, FiguresCommand, PortsCommand, RunsCommand, SchemasCommand,
+    SelfCommand, Verb,
 };
 #[doc(hidden)]
 pub use crate::definition::{
@@ -234,16 +235,19 @@ where
         ),
         // `clean` reads `--dry-run` and asks for confirmation through
         // `&mut output`, so it runs before `finish`.
-        Verb::Clean(args) => {
-            let result = clean::clean(&mut output, environment, &args);
-            crumbkit::finish(output, clean::CLEAN, result)
-        }
-        // `reclaim` reads `--dry-run` through `&mut output`, so it runs
-        // before `finish`.
-        Verb::Reclaim(args) => {
-            let result = reclaim::reclaim(&mut output, environment, &args);
-            crumbkit::finish(output, reclaim::RECLAIM, result)
-        }
+        // `clean` and `reclaim` archive workspaces, so the proxy loses
+        // their routes, and they read `--dry-run` through `&mut output`, so
+        // they run before `finish`.
+        Verb::Clean(args) => proxy::serving(
+            output,
+            |output, served| clean::clean(output, environment, &args, served),
+            |output, result| crumbkit::finish(output, clean::CLEAN, result),
+        ),
+        Verb::Reclaim(args) => proxy::serving(
+            output,
+            |output, served| reclaim::reclaim(output, environment, &args, served),
+            |output, result| crumbkit::finish(output, reclaim::RECLAIM, result),
+        ),
         Verb::Grant(args) => grants::finish_grant(output, environment, &args),
         Verb::Revoke(args) => grants::finish_revoke(output, environment, &args),
         Verb::Pin(args) => {
@@ -349,7 +353,7 @@ where
                 crumbkit::finish(output, crumbkit_usage::SELF_RUNS_LIST, result)
             }
         },
-        Verb::Skills { command } => crumbkit_skills::run(output, &[SKILL], command),
+        Verb::Skills { command } => crumbkit_skills::run(output, &skills::SKILLS, command),
         Verb::Completion { command } => match command {
             CompletionCommand::Install(args) => {
                 let result = crumbkit::completion::install(Cli::command, &args);

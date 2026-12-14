@@ -1,5 +1,14 @@
-//! The verb `clean`, which deletes the disposable directories of idle
-//! workspaces, and the document it prints.
+//! The verb `clean`, which runs the spring clean of the workspaces, and the
+//! document it prints.
+//!
+//! `mxv clean --all` runs three passes, in this order. The repair pass
+//! ([`repair`]) finishes each archive that stopped partway and deletes the
+//! run files and phase run records that no record names. The disposable
+//! pass deletes the disposable directories of idle workspaces. The archive
+//! pass ([`archiving`]) archives each merged workspace as `mxv sweep`
+//! does, and then each workspace idle for longer than `archive_idle`.
+//! `mxv clean NAME...` runs the last two passes for the named workspaces,
+//! and `--over-limit` runs only the disposable pass.
 //!
 //! A workspace is idle when none of its units run, no
 //! other process, such as a `cargo build`, a shell or an editor, has its
@@ -26,24 +35,30 @@ use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
+use crate::proxy::Served;
 use crate::reclaim::{user_reason, users};
 use crate::rows::joined;
 use crate::units::Size;
-use crate::verbs::{configured, parse_name};
+use crate::verbs::parse_name;
 
+mod archiving;
+mod passes;
+mod repair;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use archiving::Archiving;
 
 /// The idle age when neither `--idle` nor the config file's `clean_idle`
 /// sets one: seven days.
 pub(crate) const DEFAULT_IDLE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// The document that `mxv clean` prints.
-pub(crate) const CLEAN: Document<Batch<CleanRow, MxvFailure>> = Document::new(
+pub(crate) const CLEAN: Document<Batch<CleanRow, crumbkit::Error>> = Document::new(
     "mxv",
     "clean",
     1,
-    "Each workspace that the run considered, with the disposable directories it deleted, or would delete on a dry run, and the bytes they took, or why it kept them, and a failure for each workspace whose directories could not be deleted.",
+    "Each archive that the run finished, and each workspace that it considered, with the disposable directories it deleted, or whether it archived the workspace, or would on a dry run, and the bytes that this freed, or why it kept the workspace, and a failure for each archive, leftover or workspace that it could not finish, delete or clean.",
 );
 
 /// What `mxv clean` does with one workspace.
@@ -54,6 +69,15 @@ pub(crate) enum CleanState {
     Cleaned,
     /// A dry run would delete the workspace's disposable directories.
     WouldClean,
+    /// The run finished an archive that an earlier run had stopped
+    /// partway, as `mxv archive -w NAME` finishes it.
+    Finished,
+    /// A dry run would finish an archive that stopped partway.
+    WouldFinish,
+    /// The run archived the workspace.
+    Archived,
+    /// A dry run would archive the workspace.
+    WouldArchive,
     /// The run keeps the workspace's disposable directories, for the
     /// reason that the row gives.
     Kept,
@@ -66,13 +90,16 @@ pub(crate) struct CleanRow {
     // A person copies the name into the next command.
     #[row(column, uncut)]
     pub(crate) name: String,
-    /// `cleaned` when the run deleted the workspace's disposable
-    /// directories, `would_clean` on a dry run, or `kept`.
+    /// `finished` when the run finished an archive that stopped partway,
+    /// `cleaned` when it deleted the workspace's disposable directories,
+    /// `archived` when it archived the workspace, `would_finish`,
+    /// `would_clean` or `would_archive` on a dry run, or `kept`.
     #[row(column)]
     pub(crate) state: CleanState,
     /// The bytes that the run freed, measured before and after each
     /// deletion, or the bytes that the disposable directories take on a dry
-    /// run, which is 0 for a workspace that the run kept. A file with a
+    /// run, which is 0 for a workspace that the run kept. For an archived
+    /// workspace it is the bytes that its directory took. A file with a
     /// hard link outside the deleted directory frees nothing.
     #[row(column)]
     pub(crate) freed: Size,
@@ -165,6 +192,12 @@ struct Candidate {
     modified: Option<SystemTime>,
     /// Why it is not idle, or `None` when it is.
     busy: Option<String>,
+    /// The bytes that its whole directory takes.
+    bytes: u64,
+    /// The units of it that run.
+    running: Vec<String>,
+    /// The processes outside phase that work in it.
+    outside: Vec<(u32, PathBuf)>,
 }
 
 impl Candidate {
@@ -480,6 +513,9 @@ fn measure(
         paths: usage.disposable,
         kept: usage.kept,
         warnings: usage.warnings,
+        bytes: usage.bytes,
+        running,
+        outside,
         workspace,
     })
 }
@@ -623,37 +659,47 @@ pub(crate) struct Selection<'a> {
     /// The `--yes` that answers the question before it deletes, or `None`
     /// when it asks no question.
     pub(crate) ask: Option<crumbkit::Yes>,
+    /// Whether the run first finishes the archives that stopped partway
+    /// and deletes the derived state that no record names.
+    pub(crate) repair: bool,
+    /// Which workspaces the run archives last.
+    pub(crate) archive: Archiving,
 }
 
-/// What a run of [`run`] did with each workspace it considered.
+/// What a run of [`run`] did with each archive and workspace it
+/// considered.
 pub(crate) struct Cleaned {
-    /// The key of each workspace, in the order that the run considered
-    /// them.
+    /// The key of each row or failure, in the order of `results`.
     pub(crate) keys: Vec<String>,
-    /// The row or the failure of each workspace, in the same order.
-    pub(crate) results: Vec<Result<CleanRow, MxvFailure>>,
+    /// The row or the failure of each archive and workspace: the repair
+    /// pass's first, then the cleaned, the archived and the kept
+    /// workspaces.
+    pub(crate) results: Vec<Result<CleanRow, crumbkit::Error>>,
     /// The bytes that the run freed, or would free on a dry run.
     pub(crate) freed: u64,
     /// What the run prints after its rows.
-    summary: CleanSummary,
+    summary: String,
 }
 
-/// Deletes the disposable directories of the idle workspaces that `args`
-/// selects, after the person confirms, or reports what it would delete on
-/// a dry run. A workspace that mxv cannot find, read or clean becomes a
-/// failure of the batch, and the run goes on with the others.
+/// Runs the passes of `mxv clean` for the workspaces that `args` selects,
+/// after the person confirms, or reports what they would do on a dry run.
+/// An archive, leftover or workspace that mxv cannot find, read, finish,
+/// delete or clean becomes a failure of the batch, and the run goes on
+/// with the others.
 pub(crate) fn clean(
     output: &mut Run,
     environment: &Environment,
     args: &CleanArgs,
-) -> Result<Batch<CleanRow, MxvFailure>, crumbkit::Error> {
-    let limit = if args.over_limit {
+    served: &mut Served,
+) -> Result<Batch<CleanRow, crumbkit::Error>, crumbkit::Error> {
+    let (limit, archive) = if args.over_limit {
         let config = environment.config()?;
-        Limit::Total(config.max_disposable.ok_or(MxvFailure::NoLimit {
+        let limit = config.max_disposable.ok_or(MxvFailure::NoLimit {
             path: environment.config_file()?,
-        })?)
+        })?;
+        (Limit::Total(limit), Archiving::Off)
     } else {
-        Limit::Every
+        (Limit::Every, Archiving::MergedAndIdle)
     };
     let cleaned = run(
         output,
@@ -666,107 +712,109 @@ pub(crate) fn clean(
             hold: (args.yes != crumbkit::Yes::default() && !args.disposable)
                 .then_some(Holder::Clean),
             ask: Some(args.yes),
+            repair: args.all,
+            archive,
         },
+        served,
     )?;
     let mut batch = Batch::new(&["clean"], "names", &cleaned.keys);
     for result in cleaned.results {
         batch.push(result);
     }
-    Ok(batch.note(cleaned.summary.to_string()))
+    Ok(batch.note(cleaned.summary))
 }
 
-/// Deletes the disposable directories of the idle workspaces that `plan`
-/// selects, or reports what it would delete on a dry run, and returns what
-/// it did with each workspace it considered.
+/// Runs the passes that `plan` selects, or reports what they would do on a
+/// dry run, and returns what the run did with each archive and workspace
+/// it considered. The run plans every pass and asks its one question
+/// before it changes anything.
 pub(crate) fn run(
     output: &mut Run,
     environment: &Environment,
     plan: &Selection<'_>,
+    served: &mut Served,
 ) -> Result<Cleaned, crumbkit::Error> {
-    let config = environment.config()?;
-    let idle = plan.idle.or(config.clean_idle).unwrap_or(DEFAULT_IDLE);
-    let workspaces = configured(environment)?;
-    let now = clock::wall_now();
-    let table = multiverse::process_table().map_err(MxvFailure::from)?;
-    let mut keys = Vec::new();
-    let mut entries = Vec::new();
-    for (key, found) in selected(&workspaces, plan.names)? {
-        keys.push(key);
-        let mut entry = found
-            .and_then(|workspace| measure(environment, &workspaces, workspace, &table, now, idle));
-        if let Some(holder) = plan.hold
-            && let Ok(candidate) = &mut entry
-        {
-            candidate.hold_manifest_paths(holder);
-        }
-        entries.push(entry);
-    }
-    let total = entries.iter().flatten().fold(0_u64, |sum, candidate| {
-        sum.saturating_add(candidate.disposable)
-    });
-    let limit = match plan.limit {
-        Limit::Every => None,
-        Limit::Total(limit) => Some(limit),
-        Limit::Free(need) => Some(total.saturating_sub(need)),
-    };
-    let picked = picked(&entries, total, limit);
     let planned = output.is_dry_run();
-    if !planned
-        && !picked.is_empty()
-        && let Some(yes) = plan.ask
-    {
-        let chosen: Vec<&Candidate> = picked
-            .iter()
-            .filter_map(|index| match entries.get(*index) {
-                Some(Ok(candidate)) => Some(candidate),
-                _ => None,
-            })
-            .collect();
-        output.confirm(yes, &question(&chosen))?;
-    }
-    let mut results = Vec::new();
-    let mut freed: u64 = 0;
-    for (index, entry) in entries.into_iter().enumerate() {
-        let candidate = match entry {
-            Ok(candidate) => candidate,
-            Err(failure) => {
-                results.push(Err(failure));
-                continue;
-            }
-        };
-        if !picked.contains(&index) {
-            let reason = candidate.busy.clone().unwrap_or_else(|| {
-                if candidate.paths.is_empty() {
-                    skipped_reason(&candidate.kept)
-                        .unwrap_or_else(|| "it holds no disposable directory".to_owned())
-                } else {
-                    within_limit_reason(total, limit.unwrap_or(u64::MAX))
-                }
-            });
-            results.push(Ok(candidate.row(CleanState::Kept, Some(reason), now)));
-            continue;
+    let passes = passes::plan(environment, plan)?;
+    if !planned && let Some(yes) = plan.ask {
+        let picked = passes.picked_candidates();
+        let archived = passes.archived_candidates();
+        if let Some(text) = whole_question(&passes.repairs, &picked, &archived) {
+            output.confirm(yes, &text)?;
         }
-        if planned {
-            freed = freed.saturating_add(candidate.disposable);
-            results.push(Ok(candidate.row(CleanState::WouldClean, None, now)));
-            continue;
-        }
-        let (result, bytes) = clean_one(environment, &workspaces, &candidate, idle, now);
-        freed = freed.saturating_add(bytes);
-        results.push(result);
     }
-    let summary = CleanSummary {
-        freed: Size(freed),
-        disposable: Size(total),
-        limit: limit.map(Size),
+    let (mut ordered, derived) = repair::run(
+        output,
+        environment,
+        &passes.workspaces,
+        &passes.repairs,
         planned,
+        served,
+    );
+    let total = passes.total;
+    let person = passes.repairs.person_lines();
+    let mut results = passes.run(output, environment, planned, served);
+    results.sort_by_key(|(_, result)| rank(result));
+    ordered.extend(results);
+    let mut freed = derived;
+    let mut tally = archiving::Tally::default();
+    for (_, result) in &ordered {
+        if let Ok(row) = result {
+            freed = freed.saturating_add(row.freed.0);
+            tally.count(row);
+        }
+    }
+    let summary = match plan.limit {
+        Limit::Total(limit) => CleanSummary {
+            freed: Size(freed),
+            disposable: Size(total),
+            limit: Some(Size(limit)),
+            planned,
+        }
+        .to_string(),
+        Limit::Every | Limit::Free(_) => tally.summary(derived, &person, planned),
     };
+    let (keys, results) = ordered.into_iter().unzip();
     Ok(Cleaned {
         keys,
         results,
         freed,
         summary,
     })
+}
+
+/// Returns where a row of `result` goes in the output: the cleaned
+/// workspaces first, then the archived ones, then the kept ones and the
+/// failures, as the passes ran.
+fn rank(result: &Result<CleanRow, crumbkit::Error>) -> u8 {
+    match result {
+        Ok(row) => match row.state {
+            CleanState::Finished | CleanState::WouldFinish => 0,
+            CleanState::Cleaned | CleanState::WouldClean => 1,
+            CleanState::Archived | CleanState::WouldArchive => 2,
+            CleanState::Kept => 3,
+        },
+        Err(_) => 3,
+    }
+}
+
+/// Returns the one question that `mxv clean` asks before it changes
+/// anything: what the repair pass finishes and deletes, the question about
+/// the disposable directories of `picked`, and the workspaces that the
+/// archive pass archives, or `None` when the run changes nothing.
+fn whole_question(
+    repairs: &repair::Repairs,
+    picked: &[&Candidate],
+    archived: &[(&Candidate, &archiving::Why)],
+) -> Option<String> {
+    let mut lines = repairs.question_lines();
+    if !picked.is_empty() {
+        lines.push(question(picked));
+    }
+    if !archived.is_empty() {
+        lines.push(archiving::question(archived));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Returns the indexes of the measured `entries` that a run deletes from:

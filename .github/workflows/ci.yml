@@ -180,14 +180,14 @@ jobs:
         run: >-
           cargo nextest run --locked -p mxv-phase --no-default-features
           -E 'not test(/^engine::container::(runner|exec)::/)'
-      # Every command line in the embedded skill must parse against mxv's
+      # Every command line in the embedded skills must parse against mxv's
       # command tree (crumbkit's KIT-SKILL-1). The shared lane is a reusable
       # workflow, so the step runs here. install-action offers no
       # cargo-crumbkit binary, so cargo builds the pinned release.
       - name: install cargo-crumbkit
         run: cargo install cargo-crumbkit --version 0.6.5 --locked
       - name: skill check
-        run: cargo crumbkit tool-skill check --bin mxv
+        run: cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills
 
   # The PostgreSQL tests of mxv against PostgreSQL 18, from the PostgreSQL
   # project's apt repository, because the multiverse job runs Ubuntu

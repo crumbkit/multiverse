@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "mxv/clean/v1",
-  "description": "Each workspace that the run considered, with the disposable directories it deleted, or would delete on a dry run, and the bytes they took, or why it kept them, and a failure for each workspace whose directories could not be deleted.",
+  "description": "Each archive that the run finished, and each workspace that it considered, with the disposable directories it deleted, or whether it archived the workspace, or would on a dry run, and the bytes that this freed, or why it kept the workspace, and a failure for each archive, leftover or workspace that it could not finish, delete or clean.",
   "type": "object",
   "properties": {
     "schema": {
@@ -644,11 +644,11 @@
           "type": "string"
         },
         "state": {
-          "description": "`cleaned` when the run deleted the workspace's disposable\ndirectories, `would_clean` on a dry run, or `kept`.",
+          "description": "`finished` when the run finished an archive that stopped partway,\n`cleaned` when it deleted the workspace's disposable directories,\n`archived` when it archived the workspace, `would_finish`,\n`would_clean` or `would_archive` on a dry run, or `kept`.",
           "$ref": "#/$defs/CleanState"
         },
         "freed": {
-          "description": "The bytes that the run freed, measured before and after each\ndeletion, or the bytes that the disposable directories take on a dry\nrun, which is 0 for a workspace that the run kept. A file with a\nhard link outside the deleted directory frees nothing.",
+          "description": "The bytes that the run freed, measured before and after each\ndeletion, or the bytes that the disposable directories take on a dry\nrun, which is 0 for a workspace that the run kept. For an archived\nworkspace it is the bytes that its directory took. A file with a\nhard link outside the deleted directory frees nothing.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -725,6 +725,26 @@
           "description": "A dry run would delete the workspace's disposable directories.",
           "type": "string",
           "const": "would_clean"
+        },
+        {
+          "description": "The run finished an archive that an earlier run had stopped\npartway, as `mxv archive -w NAME` finishes it.",
+          "type": "string",
+          "const": "finished"
+        },
+        {
+          "description": "A dry run would finish an archive that stopped partway.",
+          "type": "string",
+          "const": "would_finish"
+        },
+        {
+          "description": "The run archived the workspace.",
+          "type": "string",
+          "const": "archived"
+        },
+        {
+          "description": "A dry run would archive the workspace.",
+          "type": "string",
+          "const": "would_archive"
         },
         {
           "description": "The run keeps the workspace's disposable directories, for the\nreason that the row gives.",

@@ -19,6 +19,9 @@
 //!   `mxv clean` treats it as idle, such as `"7d"`.
 //! - `max_disposable` is the size that `mxv clean --over-limit` keeps the
 //!   disposable directories of every workspace under, such as `"50GiB"`.
+//! - `archive_idle` is how long a workspace must go unmodified before
+//!   `mxv clean --all` archives it, such as `"14d"`, which is the default.
+//!   `"0"` turns the idle archive off.
 //! - `stop_idle` is how long a running workspace must go unused before
 //!   `mxv reclaim` may stop it, such as `"2h"`.
 //! - `archive_max_file` is the largest file of a checkout's uncommitted
@@ -76,6 +79,9 @@ pub(crate) struct Config {
     /// directories of every workspace under, or `None` when the file sets
     /// no limit.
     pub(crate) max_disposable: Option<u64>,
+    /// How long a workspace must go unmodified before `mxv clean --all`
+    /// archives it, or `None` for the default.
+    pub(crate) archive_idle: Option<ArchiveIdle>,
     /// How long a running workspace must go unused before `mxv reclaim`
     /// may stop it, or `None` for the default.
     pub(crate) stop_idle: Option<Duration>,
@@ -90,6 +96,31 @@ pub(crate) struct Config {
     pub(crate) proxy_https: Option<SocketAddr>,
     /// The path of the `caddy` program, or `None` to search `PATH`.
     pub(crate) caddy: Option<PathBuf>,
+}
+
+/// Whether `mxv clean --all` archives idle workspaces, as the config file's
+/// `archive_idle` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArchiveIdle {
+    /// The file sets `archive_idle` to zero, such as `"0"`, so no
+    /// workspace is archived for being idle.
+    Off,
+    /// A workspace unmodified for longer than this is archived.
+    After(Duration),
+}
+
+/// Returns the `archive_idle` that `text` names: an age, such as `"14d"`,
+/// or zero, such as `"0"`, which turns the idle archive off.
+fn parse_archive_idle(text: &str) -> Result<ArchiveIdle, String> {
+    if text == "0" {
+        return Ok(ArchiveIdle::Off);
+    }
+    let age = parse_age(text)?;
+    Ok(if age.is_zero() {
+        ArchiveIdle::Off
+    } else {
+        ArchiveIdle::After(age)
+    })
 }
 
 /// The lowest port that `ports_range` may hold. Ports below it are
@@ -183,6 +214,12 @@ pub(crate) fn parse(path: &Path, text: &str, home: &Path) -> Result<Config, MxvF
                     unit(name, value.get_ref(), parse_size).map_err(|reason| bad(at, reason))?,
                 );
             }
+            "archive_idle" => {
+                config.archive_idle = Some(
+                    unit(name, value.get_ref(), parse_archive_idle)
+                        .map_err(|reason| bad(at, reason))?,
+                );
+            }
             "stop_idle" => {
                 config.stop_idle =
                     Some(unit(name, value.get_ref(), parse_age).map_err(|reason| bad(at, reason))?);
@@ -234,6 +271,7 @@ pub(crate) const SETTINGS: &[&str] = &[
     "`clone_on_new`",
     "`clean_idle`",
     "`max_disposable`",
+    "`archive_idle`",
     "`stop_idle`",
     "`archive_max_file`",
     "`proxy_http`",

@@ -344,8 +344,9 @@ fn job<'a>(ci: &'a str, name: &str) -> &'a str {
 fn the_multiverse_job_runs_the_skill_check_that_kit_skill_1_names() {
     let ci = text(".github/workflows/ci.yml");
     assert!(
-        job(&ci, "multiverse").contains("run: cargo crumbkit tool-skill check --bin mxv"),
-        "KIT-SKILL-1: the `multiverse` job of ci.yml runs `cargo crumbkit tool-skill check --bin mxv`"
+        job(&ci, "multiverse")
+            .contains("run: cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills"),
+        "KIT-SKILL-1: the `multiverse` job of ci.yml runs `cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills`"
     );
 }
 

@@ -34,11 +34,11 @@ Put a workspace away
   remove      Remove a workspace's clones with their branches, its directory and its record
 
 Free disk space
-  clean       Delete the disposable directories, such as target/ and node_modules/, of idle workspaces
+  clean       Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones
   sweep       Archive the workspaces whose change has merged, delete their build output and docker volumes, and report the disk space that this freed
 
 Free memory
-  reclaim     Stop idle workspaces to free memory, or delete their build output to free disk, until the need is met
+  reclaim     Stop idle workspaces to free memory, or delete their build output and archive them to free disk, until the need is met
   pin         Keep mxv reclaim from stopping a workspace
   unpin       Let mxv reclaim stop a workspace again while it is idle
 
@@ -49,8 +49,8 @@ Explore the commands
 Review how mxv is used
   self        Review mxv's own use
 
-Install mxv's skill
-  skills      Give agents mxv's skill
+Install mxv's skills
+  skills      Give agents mxv's skills
 
 Set up shell completion
   completion  Set up mxv's completion in a shell

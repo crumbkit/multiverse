@@ -7,11 +7,14 @@ repository.
 `mxv commands list` lists every command, and `mxv <command> --help`
 describes each one. [docs/commands.md](docs/commands.md) is the reference.
 
-mxv embeds an agent skill, [skill/SKILL.md](skill/SKILL.md), that tells a
-coding agent how to work in mxv workspaces. `mxv skills install` writes it
-into each agent skills directory that exists, such as `~/.claude/skills`
-and `~/.agents/skills`, and `mxv skills check` reports a copy that is
-missing or differs from the installed mxv's.
+mxv embeds two agent skills. [skills/mxv/SKILL.md](skills/mxv/SKILL.md)
+tells a coding agent how to work in mxv workspaces, and
+[skills/spring-clean/SKILL.md](skills/spring-clean/SKILL.md) tells it when
+and how to free the disk and memory that workspaces take. `mxv skills
+install` writes both into each agent skills directory that exists, such as
+`~/.claude/skills` and `~/.agents/skills`, and `mxv skills check` reports a
+copy that is missing or differs from the installed mxv's. `mxv skills
+print` prints the mxv skill.
 
 ## Layout
 
@@ -197,6 +200,7 @@ disposable = ["coverage/"]          # more disposable globs for every repository
 clone_on_new = ["node_modules/"]    # the ignored directories that `mxv new` clones
 clean_idle = "7d"                   # the idle age that `mxv clean` waits for
 max_disposable = "50GiB"            # the limit that `mxv clean --over-limit` cleans down to
+archive_idle = "14d"                # the idle age after which `mxv clean --all` archives a workspace; "0" turns it off
 stop_idle = "2h"                    # the idle age that `mxv reclaim` waits for before it stops a workspace
 archive_max_file = "100MiB"         # the largest uncommitted file that `mxv archive` keeps
 ```
@@ -214,7 +218,7 @@ every port of the range is held by a workspace or taken, `mxv up` fails
 with `mxv::port::exhausted`; a wider range fixes it.
 
 [Disk space](#disk-space) describes `disposable`, `clone_on_new`,
-`clean_idle` and `max_disposable`,
+`clean_idle`, `max_disposable` and `archive_idle`,
 [Freeing memory](#freeing-memory) describes `stop_idle`, and
 [What refuses an archive](#what-refuses-an-archive) describes
 `archive_max_file`.
@@ -2943,7 +2947,8 @@ can be abandoned instead: `mxv repair NAME` deletes its record, pins and tar
 and moves the workspace back to `live`. An archive that refuses abandons
 itself in the same way, as [Lifecycle](#lifecycle) shows.
 
-Archives have no expiry, and `mxv clean` never touches one. `mxv list
+Archives have no expiry. `mxv clean --all` finishes an archive that stopped
+partway, as `mxv archive -w NAME` does, and never deletes one. `mxv list
 --archived` lists them with each one's age and the number of commits that
 exist only on this machine. `mxv remove --archived NAME` deletes an archive,
 its ignored-files tar and its references. `--delete-volumes` on that command
@@ -3324,11 +3329,63 @@ When a repository's `mxv.toml` is invalid, `show`, `clean` and `remove` use
 the built-in set and the config file's globs for that checkout, and print
 why in `warnings`.
 
+### The spring clean
+
+`mxv clean --all` runs three passes, in this order:
+
+1. The repair pass finishes each archive that stopped partway, as
+   `mxv archive -w NAME` finishes it, and deletes the derived state that
+   `mxv repair --orphans` deletes without data loss: the run files of a name
+   that no workspace has, and phase's run record and logs of a workspace id
+   that no record holds. It leaves the service data of removed workspaces,
+   archives moved aside and the broken records that `mxv list` names
+   `mxv repair NAME` for, and the note after the rows names the space that
+   `mxv repair --orphans` lists and the commands that free it.
+2. The disposable pass deletes the disposable paths of idle workspaces, as
+   [Cleaning idle workspaces](#cleaning-idle-workspaces) describes.
+3. The archive pass archives each merged workspace as `mxv sweep` archives
+   it, deleting its docker volumes and updating its board mounts. Then it
+   archives each workspace that has been idle for longer than the config
+   file's `archive_idle`, which is 14 days by default, as `mxv archive`
+   archives it by default, keeping its docker volumes. `archive_idle = "0"`
+   turns the idle half off. A pinned workspace is never archived. An idle
+   workspace is checked again just before its archive, and the archive
+   checks under the workspace's lock that no process outside phase works in
+   it. A workspace that the archive pass archives skips the disposable pass,
+   because the archive deletes its disposable paths. A workspace whose
+   archive refuses stays and gets the disposable pass, and its row's
+   `reason` names the refusal and `mxv archive -w NAME`, which names what
+   saves it.
+
+`mxv clean <workspace>...` runs the disposable and archive passes for the
+named workspaces, and `mxv clean --over-limit` runs only the disposable
+pass. The run plans every pass and asks one question before it changes
+anything, and `--yes` answers it; archiving is reversible with
+`mxv restore NAME`, so `--yes` allows it. A dry run prints every pass's rows,
+`would_finish`, `would_clean` and `would_archive`, and changes nothing. The
+rows come in the order of the passes, and the kept workspaces last. This
+dry run leaves out the columns `disposable`, `modified` and `warnings`:
+
+```
+$ mxv clean --all --dry-run
+NAME          STATE          FREED    REASON
+old-api       would_finish   0 B      the archive stopped before it finished; mxv archive -w old-api finishes it
+reading-list  would_clean    2.7 GiB
+fix-login     would_archive  1.4 GiB  its branch merged into main; volumes are deleted, as mxv sweep does
+triage        would_archive  1.1 GiB  idle for 21d, longer than archive_idle (2w); volumes are kept
+pinned-one    kept           0 B      it is pinned, so mxv clean never archives it
+```
+
+A script that ran `mxv clean --all --yes` before this pass existed now
+archives idle and merged workspaces too. `archive_idle = "0"` keeps idle
+workspaces, `mxv pin -w NAME` keeps one workspace, and `mxv clean
+--over-limit --yes` deletes only disposable paths.
+
 ### Cleaning idle workspaces
 
-`mxv clean <workspace>...` deletes the disposable paths of the named
-workspaces that are idle, and `mxv clean --all` does so for every workspace.
-It deletes nothing else. A workspace is idle when none of its units
+The disposable pass of `mxv clean <workspace>...` deletes the disposable
+paths of the named workspaces that are idle, and `mxv clean --all` does so
+for every workspace. It deletes nothing else. A workspace is idle when none of its units
 run, no other process has its working directory inside the
 workspace, and no file or directory of its checkouts outside the
 disposable paths and `.git` has changed for the idle age. mxv sees only
@@ -3349,8 +3406,10 @@ workspace changes none of its times, because mxv runs `git status` with
 `--no-optional-locks`, which keeps git from rewriting the index.
 
 `clean` prints a row for each workspace it considered: `cleaned` with the
-bytes it freed in `freed`, or `kept` with the reason in `reason`, such as a
-running process or a recent change. A dry run prints `would_clean` and
+bytes it freed in `freed`, `archived` with the bytes that its directory
+took, or `kept` with the reason in `reason`, such as a running process or a
+recent change. Each archive that the repair pass finished has a row of its
+own, `finished`. A dry run prints `would_clean` and
 deletes nothing. `skipped` lists each matched path that the run kept, such
 as a directory that holds a `.git` entry, and `reason` names them too. A
 workspace whose every disposable path was kept has the state `kept`, and its
@@ -3487,15 +3546,22 @@ the document `mxv/reclaim/v1`. A workspace that mxv cannot read or measure
 fails alone, the other workspaces are still considered, and `reclaim`
 exits with 1.
 
-`mxv reclaim --need disk=<SIZE>` deletes the disposable paths of idle
-workspaces as `mxv clean --over-limit --yes` does, the workspace unchanged
-longest first, until the bytes it frees cover the need. It uses `clean`'s
+`mxv reclaim --need disk=<SIZE>` runs the passes of `mxv clean --all` and
+stops after the pass that meets the need. The repair pass comes first. Then
+it deletes the disposable paths of idle workspaces as
+`mxv clean --over-limit --yes` does, the workspace unchanged longest first,
+until the bytes it frees cover the need, and then it archives the
+workspaces idle for longer than `archive_idle`, unchanged longest first,
+keeping their docker volumes. It skips the merged check, which fetches
+origin and asks `gh`, so a load manager gets its answer without waiting on
+the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,
 and idle age, and keeps each path that only a repository's own
 `mxv.toml` declares disposable, because no person confirms it. The row's
 `reason` names each kept path and says to rerun `reclaim` with
 `--disposable`, which deletes those paths too, as `mxv clean --yes
---disposable` does. Its rows read `cleaned` or `would_clean`.
+--disposable` does. Its rows read `finished`, `cleaned`, `archived`, or on
+a dry run `would_finish`, `would_clean` or `would_archive`.
 
 `mxv pin -w <workspace>` keeps `reclaim` from stopping a workspace, and
 `mxv unpin -w <workspace>` lets it stop the workspace again. The pin and the

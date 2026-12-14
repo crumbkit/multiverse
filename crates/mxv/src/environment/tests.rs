@@ -78,6 +78,7 @@ fn the_snapshot_reads_mxv_root_and_the_catalog_names_every_variable_that_mxv_dep
             // variable that moves the saved secrets off the login
             // Keychain.
             "MXV_TEST_KEYCHAIN",
+            "MXV_TEST_ARCHIVE_PAUSE",
         ]
     );
     let catalog: Vec<&str> = VARIABLES.iter().map(|variable| variable.name).collect();

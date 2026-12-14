@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{Config, parse};
+use super::{ArchiveIdle, Config, parse};
 use crate::failures::MxvFailure;
 
 fn parsed(text: &str) -> Result<Config, MxvFailure> {
@@ -180,6 +180,24 @@ fn the_largest_file_an_archive_keeps_reads_its_unit() {
     let (line, reason) = invalid("\narchive_max_file = 100\n");
     assert_eq!(line, Some(2));
     assert!(reason.contains("archive_max_file"), "{reason}");
+}
+
+#[test]
+fn archive_idle_reads_an_age_and_0_turns_the_idle_archive_off() {
+    let config = parsed("archive_idle = \"21d\"\n").unwrap();
+    assert_eq!(
+        config.archive_idle,
+        Some(ArchiveIdle::After(std::time::Duration::from_secs(
+            21 * 24 * 60 * 60
+        )))
+    );
+    for off in ["0", "0s", "0d"] {
+        let config = parsed(&format!("archive_idle = \"{off}\"\n")).unwrap();
+        assert_eq!(config.archive_idle, Some(ArchiveIdle::Off), "{off}");
+    }
+    let (line, reason) = invalid("\narchive_idle = \"14\"\n");
+    assert_eq!(line, Some(2));
+    assert!(reason.contains("archive_idle"), "{reason}");
 }
 
 #[test]

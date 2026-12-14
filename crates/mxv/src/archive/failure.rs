@@ -3,10 +3,10 @@
 
 use std::fmt;
 
-use crumbkit::{Call, Code, Failure, FieldValue, Recovery};
+use crumbkit::{Call, Code, Failure, FieldValue, Recovery, Yes};
 use multiverse::{
-    ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, Operation, RepoUrlError, RestoreRefusal,
-    Unkept, UnkeptKind, WorkspaceName,
+    ArchivePlanned, ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, Operation, RepoUrlError,
+    RestoreRefusal, Unkept, UnkeptKind, WorkspaceName,
 };
 
 /// The code of a name that no workspace or archive has.
@@ -469,10 +469,40 @@ pub(crate) enum ArchiveFailure {
     },
 }
 
+/// Returns `planned`, the plan of the archive of `name` that `args`
+/// describe, or the error of the refusal that the archive makes before it
+/// asks anything: the plan's own refusal, or, without `--force`, a path
+/// that only a repository's own `mxv.toml` declares disposable when
+/// `--yes` answers the question or nothing asks it. `mxv archive` and the
+/// plan of the archive pass of `mxv clean` both call it, so the dry run of
+/// `mxv clean` refuses what its real run refuses.
+pub(crate) fn admitted(
+    name: &WorkspaceName,
+    planned: ArchivePlanned,
+    args: &super::ArchiveArgs,
+) -> Result<ArchivePlanned, crumbkit::Error> {
+    let answered = args.yes != Yes::default() || args.unattended;
+    match planned {
+        ArchivePlanned::Refused(refusal) => Err(refused(name, refusal)),
+        ArchivePlanned::Ready(plan)
+            if !args.force && answered && !plan.removal.manifest.is_empty() =>
+        {
+            Err(ArchiveFailure::ManifestDisposable {
+                name: name.to_string(),
+                paths: plan.removal.manifest.clone(),
+            }
+            .into())
+        }
+        planned @ (ArchivePlanned::Ready(_)
+        | ArchivePlanned::Finish(_)
+        | ArchivePlanned::Unchanged(_)) => Ok(planned),
+    }
+}
+
 /// Returns the error of `refusal` for the workspace `name`: the failure of
 /// a workspace that `mxv new` did not finish, which every verb that needs
 /// a finished workspace shares, or else [`archive_refusal`].
-pub(super) fn refused(name: &WorkspaceName, refusal: ArchiveRefusal) -> crumbkit::Error {
+pub(crate) fn refused(name: &WorkspaceName, refusal: ArchiveRefusal) -> crumbkit::Error {
     match refusal {
         ArchiveRefusal::Creating => crate::failures::MxvFailure::Creating {
             name: name.to_string(),

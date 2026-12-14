@@ -1,0 +1,291 @@
+//! The plan of a run of `mxv clean` and its disposable and archive passes.
+//! [`plan`] measures the workspaces and decides every pass before the run
+//! asks its one question, and [`Passes::run`] then runs the disposable
+//! pass and the archive pass.
+
+use std::time::{Duration, SystemTime};
+
+use crumbkit::Run;
+use multiverse::{Git, Workspaces};
+
+use super::archiving::{self, Why};
+use super::repair::{self, Repairs};
+use super::{
+    Candidate, CleanRow, CleanState, DEFAULT_IDLE, Limit, Selection, clean_one, measure, picked,
+    selected, skipped_reason, within_limit_reason,
+};
+use crate::clock;
+use crate::environment::Environment;
+use crate::failures::MxvFailure;
+use crate::proxy::Served;
+use crate::verbs::configured;
+
+/// Every pass of one run of `mxv clean`, planned before it changes
+/// anything.
+pub(super) struct Passes {
+    /// The workspaces of the run.
+    pub(super) workspaces: Workspaces<Git>,
+    /// The idle age of the disposable pass.
+    idle: Duration,
+    /// The time that the run measured the workspaces at.
+    now: SystemTime,
+    /// What the repair pass does.
+    pub(super) repairs: Repairs,
+    /// The key of each measured workspace, in the order of `entries`.
+    keys: Vec<String>,
+    /// Each workspace, measured, or the failure to find or measure it.
+    entries: Vec<Result<Candidate, MxvFailure>>,
+    /// The bytes that the disposable directories of every measured
+    /// workspace take.
+    pub(super) total: u64,
+    /// The bytes that a disk need lacks after the repair pass, or `None`
+    /// for a run without a need.
+    need: Option<u64>,
+    /// The limit that the disposable pass cleans down to, or `None` for no
+    /// limit.
+    limit: Option<u64>,
+    /// The indexes of the workspaces that the disposable pass cleans.
+    picked: Vec<usize>,
+    /// What the archive pass does.
+    archives: archiving::Plan,
+}
+
+/// Measures the workspaces that `selection` selects and plans every pass
+/// of the run. A disk need shrinks by what each earlier pass frees, and a
+/// pass after the one that meets it does nothing.
+pub(super) fn plan(
+    environment: &Environment,
+    selection: &Selection<'_>,
+) -> Result<Passes, crumbkit::Error> {
+    let config = environment.config()?;
+    let idle = selection.idle.or(config.clean_idle).unwrap_or(DEFAULT_IDLE);
+    let workspaces = configured(environment)?;
+    let now = clock::wall_now();
+    let repairs = if selection.repair {
+        repair::plan(environment, &workspaces)?
+    } else {
+        Repairs::default()
+    };
+    let table = multiverse::process_table().map_err(MxvFailure::from)?;
+    let mut keys = Vec::new();
+    let mut entries = Vec::new();
+    for (key, found) in selected(&workspaces, selection.names)? {
+        // The repair pass finishes this workspace's archive, which leaves
+        // no workspace to clean.
+        if repairs.finishes(&key) {
+            continue;
+        }
+        keys.push(key);
+        let mut entry = found
+            .and_then(|workspace| measure(environment, &workspaces, workspace, &table, now, idle));
+        if let Some(holder) = selection.hold
+            && let Ok(candidate) = &mut entry
+        {
+            candidate.hold_manifest_paths(holder);
+        }
+        entries.push(entry);
+    }
+    let total = entries.iter().flatten().fold(0_u64, |sum, candidate| {
+        sum.saturating_add(candidate.disposable)
+    });
+    let need = match selection.limit {
+        Limit::Free(need) => Some(need.saturating_sub(repairs.derived_bytes())),
+        Limit::Every | Limit::Total(_) => None,
+    };
+    let limit = match selection.limit {
+        Limit::Every => None,
+        Limit::Total(limit) => Some(limit),
+        Limit::Free(_) => Some(total.saturating_sub(need.unwrap_or(0))),
+    };
+    let picked = if need == Some(0) {
+        Vec::new()
+    } else {
+        picked(&entries, total, limit)
+    };
+    let after_clean = need.map(|need| {
+        let cleaned = picked
+            .iter()
+            .filter_map(|index| match entries.get(*index) {
+                Some(Ok(candidate)) => Some(candidate.disposable),
+                _ => None,
+            })
+            .fold(0_u64, u64::saturating_add);
+        need.saturating_sub(cleaned)
+    });
+    let archives = if after_clean == Some(0) {
+        archiving::Plan::default()
+    } else {
+        archiving::plan(
+            environment,
+            &workspaces,
+            &entries,
+            &archiving::Ask {
+                archiving: selection.archive,
+                after: archiving::after(config.archive_idle),
+                now,
+                need: after_clean,
+                picked: &picked,
+            },
+        )
+    };
+    Ok(Passes {
+        workspaces,
+        idle,
+        now,
+        repairs,
+        keys,
+        entries,
+        total,
+        need,
+        limit,
+        picked,
+        archives,
+    })
+}
+
+impl Passes {
+    /// Returns the measured workspaces that the disposable pass cleans.
+    pub(super) fn picked_candidates(&self) -> Vec<&Candidate> {
+        self.picked
+            .iter()
+            .filter_map(|index| match self.entries.get(*index) {
+                Some(Ok(candidate)) => Some(candidate),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Returns the measured workspaces that the archive pass archives,
+    /// each with why.
+    pub(super) fn archived_candidates(&self) -> Vec<(&Candidate, &Why)> {
+        self.archives
+            .chosen
+            .iter()
+            .filter_map(|(index, why)| match self.entries.get(*index) {
+                Some(Ok(candidate)) => Some((candidate, why)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs the disposable pass of the workspace at `index`, or reports it
+    /// on a dry run, and returns its row, or the failure of a workspace
+    /// whose paths could not all be deleted.
+    fn disposable(
+        &self,
+        environment: &Environment,
+        index: usize,
+        candidate: &Candidate,
+        planned: bool,
+    ) -> Result<CleanRow, MxvFailure> {
+        if self.picked.contains(&index) {
+            // A workspace that the archive pass keeps, such as one whose
+            // archive refuses, says why on the row of its clean.
+            let kept = self.archives.kept.get(&index).cloned();
+            if planned {
+                return Ok(candidate.row(CleanState::WouldClean, kept, self.now));
+            }
+            let cleaned = clean_one(
+                environment,
+                &self.workspaces,
+                candidate,
+                self.idle,
+                self.now,
+            )
+            .0;
+            return cleaned.map(|mut row| {
+                if row.reason.is_none() {
+                    row.reason = kept;
+                }
+                row
+            });
+        }
+        let reason = self
+            .archives
+            .kept
+            .get(&index)
+            .cloned()
+            .or_else(|| candidate.busy.clone())
+            .unwrap_or_else(|| {
+                if self.need == Some(0) {
+                    "the repair pass freed the space that was needed".to_owned()
+                } else if candidate.paths.is_empty() {
+                    skipped_reason(&candidate.kept)
+                        .unwrap_or_else(|| "it holds no disposable directory".to_owned())
+                } else {
+                    within_limit_reason(self.total, self.limit.unwrap_or(u64::MAX))
+                }
+            });
+        Ok(candidate.row(CleanState::Kept, Some(reason), self.now))
+    }
+
+    /// Runs the disposable pass and then the archive pass, or reports them
+    /// on a dry run, and returns each workspace's row or failure with its
+    /// key, in the order that the run measured them.
+    ///
+    /// The disposable pass leaves out each workspace that the archive pass
+    /// archives, because an archive deletes the disposable directories
+    /// itself, and a deletion here would count as a change to the checkout
+    /// when the archive pass checks again that the workspace is idle. A
+    /// workspace that the archive pass keeps gets the disposable pass after
+    /// all, so a refusal never keeps its build output.
+    pub(super) fn run(
+        self,
+        output: &mut Run,
+        environment: &Environment,
+        planned: bool,
+        served: &mut Served,
+    ) -> Vec<(String, Result<CleanRow, crumbkit::Error>)> {
+        let mut rows: Vec<Option<Result<CleanRow, MxvFailure>>> = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            rows.push(match entry {
+                Ok(candidate) if self.archives.why(index).is_none() => {
+                    Some(self.disposable(environment, index, candidate, planned))
+                }
+                Ok(_) | Err(_) => None,
+            });
+        }
+        for (index, why) in &self.archives.chosen {
+            let Some(Ok(candidate)) = self.entries.get(*index) else {
+                continue;
+            };
+            let outcome = archiving::archive(
+                output,
+                environment,
+                &self.workspaces,
+                candidate,
+                why,
+                planned,
+                self.now,
+                served,
+            );
+            let row = match outcome {
+                archiving::Outcome::Archived(row) => Ok(row),
+                archiving::Outcome::Kept(reason) => self
+                    .disposable(environment, *index, candidate, planned)
+                    .map(|mut row| {
+                        row.reason = Some(reason);
+                        row
+                    }),
+            };
+            if let Some(slot) = rows.get_mut(*index) {
+                *slot = Some(row);
+            }
+        }
+        let now = self.now;
+        let mut results = Vec::new();
+        for ((key, entry), row) in self.keys.into_iter().zip(self.entries).zip(rows) {
+            let result = match (entry, row) {
+                (Err(failure), _) => Err(failure),
+                (Ok(_), Some(row)) => row,
+                (Ok(candidate), None) => Ok(candidate.row(
+                    CleanState::Kept,
+                    Some("mxv planned no pass for it".to_owned()),
+                    now,
+                )),
+            };
+            results.push((key, result.map_err(crumbkit::Error::from)));
+        }
+        results
+    }
+}

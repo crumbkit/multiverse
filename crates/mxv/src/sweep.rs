@@ -11,7 +11,7 @@ use std::fmt;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crumbkit::{Document, Listing, Row, Run};
+use crumbkit::{Document, DryRun, Listing, Row, Run, Yes};
 use multiverse::{GitHub, Verdict, Workspace, WorkspaceState, update_board_mount};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -88,6 +88,23 @@ pub(crate) struct SweepRow {
     /// again.
     #[row(long)]
     pub(crate) mount_failures: Vec<String>,
+}
+
+impl ArchiveArgs {
+    /// Returns the arguments with which `mxv sweep` archives the workspace
+    /// `name` without a question, deleting its docker volumes and stopping
+    /// its units.
+    pub(crate) fn unattended(name: &str) -> Self {
+        Self {
+            workspace: Some(name.to_owned()),
+            force: false,
+            delete_volumes: true,
+            dry_run: DryRun::default(),
+            yes: Yes::default(),
+            unattended: true,
+            keeps_units: false,
+        }
+    }
 }
 
 impl SweepRow {
@@ -242,6 +259,20 @@ pub(crate) fn before_new(
 /// time stays, and `mxv sweep` decides it later.
 const BEFORE_NEW_BUDGET: Duration = Duration::from_secs(45);
 
+/// Returns whether the change of `workspace` has merged, as `mxv sweep`
+/// decides it, with the fetch and `gh` deadlines of
+/// [`Workspaces::merge_verdict`]. A workspace that mxv cannot read is kept,
+/// and the verdict says why.
+pub(crate) fn verdict(
+    workspaces: &multiverse::Workspaces<multiverse::Git>,
+    github: &GitHub,
+    workspace: &Workspace,
+) -> Verdict {
+    workspaces
+        .merge_verdict(workspace, github)
+        .unwrap_or_else(|error| Verdict::Kept(format!("mxv could not read it: {error}")))
+}
+
 /// Returns each live workspace with whether its change has merged. It
 /// starts no new decision once `budget` has passed, and it keeps the
 /// workspace `named` without deciding it.
@@ -271,9 +302,7 @@ fn verdicts(
             ));
             continue;
         }
-        let verdict = workspaces
-            .merge_verdict(&workspace, &github)
-            .unwrap_or_else(|error| Verdict::Kept(format!("mxv could not read it: {error}")));
+        let verdict = verdict(&workspaces, &github, &workspace);
         found.push((workspace, verdict));
     }
     Ok(found)
@@ -309,7 +338,11 @@ fn archive_merged(
             rows.push(SweepRow::new(&workspace, SweepState::WouldArchive, bytes));
             continue;
         }
-        let row = archive_one(output, environment, &workspace, bytes, served);
+        let args = ArchiveArgs::unattended(name_of(&workspace));
+        let row = match archive_one(output, environment, &workspace, bytes, &args, served) {
+            Ok(row) => row,
+            Err(error) => SweepRow::kept(&workspace, format!("the archive failed: {error}")),
+        };
         if row.state == SweepState::Archived {
             freed = freed.saturating_add(bytes);
             archived += 1;
@@ -326,37 +359,43 @@ fn archive_merged(
     ))
 }
 
-/// Archives the merged `workspace`, whose directory takes `bytes`, then
-/// updates its board mounts, and returns its row.
+/// Returns the name of `workspace` as text.
+fn name_of(workspace: &Workspace) -> &str {
+    workspace.name.as_str()
+}
+
+/// Archives `workspace`, whose directory takes `bytes`, with `args`, then
+/// updates its board mounts, and returns its row, or the archive's error
+/// when it kept the workspace. `mxv sweep` passes the arguments of
+/// [`ArchiveArgs::unattended`], and `mxv clean` also those of
+/// [`ArchiveArgs::idle`].
 ///
 /// An archive that fails while the workspace's directory exists keeps the
 /// workspace. An archive that fails after it deleted the directory still
 /// counts as an archive, because the workspace is gone, so its board
 /// mounts are updated and the row names the failure and the command that
 /// finishes the archive.
-fn archive_one(
+pub(crate) fn archive_one(
     output: &mut Run,
     environment: &Environment,
     workspace: &Workspace,
     bytes: u64,
+    args: &ArchiveArgs,
     served: &mut Served,
-) -> SweepRow {
+) -> Result<SweepRow, crumbkit::Error> {
     let name = workspace.name.as_str();
-    let args = ArchiveArgs::unattended(name);
-    let mut row = match archive::archive(output, environment, &args, served) {
+    let mut row = match archive::archive(output, environment, args, served) {
         Ok(result) => {
             let result = result.value();
             if result.already_archived() {
-                return SweepRow::new(workspace, SweepState::AlreadyArchived, 0);
+                return Ok(SweepRow::new(workspace, SweepState::AlreadyArchived, 0));
             }
             let mut row = SweepRow::new(workspace, SweepState::Archived, bytes);
             row.uncommitted = result.uncommitted_folders();
             row.warnings = result.warnings().to_vec();
             row
         }
-        Err(error) if workspace.path.exists() => {
-            return SweepRow::kept(workspace, format!("the archive failed: {error}"));
-        }
+        Err(error) if workspace.path.exists() => return Err(error),
         Err(error) => SweepRow {
             reason: Some(format!(
                 "the archive deleted the directory and then failed: {error}; run `mxv archive -w {name}` to finish it"
@@ -378,5 +417,5 @@ fn archive_one(
     }
     crate::warn(&notes);
     row.update_board_mounts(workspace);
-    row
+    Ok(row)
 }

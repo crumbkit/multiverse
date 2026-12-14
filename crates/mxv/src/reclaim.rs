@@ -32,11 +32,12 @@ use multiverse::{Footprint, Git, Runs, Workspace, Workspaces};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::clean::{self, CleanState, Holder, Limit, Selection};
+use crate::clean::{self, Archiving, CleanState, Holder, Limit, Selection};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
+use crate::proxy::Served;
 use crate::units::{Size, parse_age, parse_size};
 use crate::verbs::configured;
 
@@ -184,6 +185,15 @@ pub(crate) enum ReclaimState {
     Cleaned,
     /// A dry run would delete the workspace's disposable directories.
     WouldClean,
+    /// The run finished an archive that an earlier run had stopped
+    /// partway, as `mxv archive -w NAME` finishes it.
+    Finished,
+    /// A dry run would finish an archive that stopped partway.
+    WouldFinish,
+    /// The run archived the idle workspace, keeping its docker volumes.
+    Archived,
+    /// A dry run would archive the idle workspace.
+    WouldArchive,
     /// The run left the workspace as it was, for the reason that the row
     /// gives.
     Kept,
@@ -196,7 +206,8 @@ pub(crate) struct ReclaimRow {
     // A person copies the name into the next command.
     #[row(column, uncut)]
     name: String,
-    /// `stopped`, `would_stop`, `cleaned`, `would_clean` or `kept`.
+    /// `stopped`, `would_stop`, `cleaned`, `would_clean`, `finished`,
+    /// `would_finish`, `archived`, `would_archive` or `kept`.
     #[row(column)]
     state: ReclaimState,
     /// The bytes that the run freed, or would free on a dry run, which is
@@ -607,8 +618,8 @@ impl fmt::Display for ReclaimSummary {
         let (verb, frees, need, what) = match (self.need, self.planned) {
             (Need::Memory(need), false) => ("stopped", "freed", need, "of resident memory"),
             (Need::Memory(need), true) => ("would stop", "would free", need, "of resident memory"),
-            (Need::Disk(need), false) => ("cleaned", "freed", need, "on disk"),
-            (Need::Disk(need), true) => ("would clean", "would free", need, "on disk"),
+            (Need::Disk(need), false) => ("cleaned or archived", "freed", need, "on disk"),
+            (Need::Disk(need), true) => ("would clean or archive", "would free", need, "on disk"),
         };
         let workspaces = if self.count == 1 {
             "1 workspace".to_owned()
@@ -637,10 +648,11 @@ pub(crate) fn reclaim(
     output: &mut Run,
     environment: &Environment,
     args: &ReclaimArgs,
+    served: &mut Served,
 ) -> Result<Batch<ReclaimRow, crumbkit::Error>, crumbkit::Error> {
     match args.need {
         Need::Memory(need) => memory(output, environment, args, need),
-        Need::Disk(need) => disk(output, environment, args, need),
+        Need::Disk(need) => disk(output, environment, args, need, served),
     }
 }
 
@@ -772,15 +784,22 @@ fn stop(
     Ok(measured.row(ReclaimState::Stopped, measured.bytes, why.to_owned(), now))
 }
 
-/// Cleans the build output of idle workspaces until it frees `need` bytes
-/// on disk, through the clean of `mxv clean --over-limit`, and with
-/// `--disposable` also the paths that only a repository's own `mxv.toml`
-/// declares disposable.
+/// Frees `need` bytes on disk through the passes of `mxv clean`, and
+/// stops after the pass that meets the need: it finishes the archives
+/// that stopped partway and deletes the derived state that no record
+/// names, then cleans the build output of idle workspaces as
+/// `mxv clean --over-limit` does, and then archives the workspaces idle
+/// for longer than `archive_idle`, those unchanged longest first. With
+/// `--disposable` it also deletes the paths that only a repository's own
+/// `mxv.toml` declares disposable. It skips the merged check, which
+/// fetches origin and asks `gh`, so a load manager gets its answer without
+/// waiting on the network.
 fn disk(
     output: &mut Run,
     environment: &Environment,
     args: &ReclaimArgs,
     need: u64,
+    served: &mut Served,
 ) -> Result<Batch<ReclaimRow, crumbkit::Error>, crumbkit::Error> {
     let cleaned = clean::run(
         output,
@@ -791,19 +810,29 @@ fn disk(
             idle: args.idle,
             hold: (!args.disposable).then_some(Holder::Reclaim),
             ask: None,
+            repair: true,
+            archive: Archiving::Idle,
         },
+        served,
     )?;
     let planned = output.is_dry_run();
     let mut batch = Batch::new(&["reclaim"], "names", &cleaned.keys);
     let mut count = 0;
     for result in cleaned.results {
-        let row = result.map_err(crumbkit::Error::from).map(|row| {
+        let row = result.map(|row| {
             let state = match row.state {
                 CleanState::Cleaned => ReclaimState::Cleaned,
                 CleanState::WouldClean => ReclaimState::WouldClean,
+                CleanState::Finished => ReclaimState::Finished,
+                CleanState::WouldFinish => ReclaimState::WouldFinish,
+                CleanState::Archived => ReclaimState::Archived,
+                CleanState::WouldArchive => ReclaimState::WouldArchive,
                 CleanState::Kept => ReclaimState::Kept,
             };
-            if state != ReclaimState::Kept {
+            if !matches!(
+                state,
+                ReclaimState::Kept | ReclaimState::Finished | ReclaimState::WouldFinish
+            ) {
                 count += 1;
             }
             ReclaimRow {
