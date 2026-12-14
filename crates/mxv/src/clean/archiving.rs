@@ -10,13 +10,10 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use crumbkit::{Age, Run};
-use multiverse::{
-    ARCHIVE_MAX_FILE, ArchiveOptions, ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState,
-    Workspaces,
-};
+use multiverse::{ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState, Workspaces};
 
 use super::{Candidate, CleanRow, CleanState, busy};
-use crate::archive::failure::refused;
+use crate::archive::failure::admitted;
 use crate::archive::{self, ArchiveArgs};
 use crate::clock;
 use crate::config::ArchiveIdle;
@@ -78,6 +75,15 @@ pub(super) enum Why {
 }
 
 impl Why {
+    /// Returns the arguments with which the pass archives the workspace
+    /// `name` for this reason.
+    fn args(&self, name: &str) -> ArchiveArgs {
+        match self {
+            Self::Merged(_) => ArchiveArgs::unattended(name),
+            Self::Idle { .. } => ArchiveArgs::idle(name),
+        }
+    }
+
     /// Returns the first half of a row's reason, such as `idle for 21d`.
     fn short(&self) -> String {
         match self {
@@ -133,7 +139,7 @@ impl Plan {
         candidate: &Candidate,
         why: Why,
     ) -> bool {
-        match refusal(environment, workspaces, candidate) {
+        match refusal(environment, workspaces, candidate, &why) {
             None => {
                 self.chosen.push((index, why));
                 true
@@ -181,32 +187,27 @@ pub(super) const fn after(setting: Option<ArchiveIdle>) -> Option<Duration> {
     }
 }
 
-/// Returns why the archive of the workspace of `candidate` refuses, from
-/// the plan that `mxv archive --dry-run` makes, or `None` when the archive
-/// would go ahead.
+/// Returns why the archive of the workspace of `candidate` for `why`
+/// refuses, from the dry-run plan and the refusals of
+/// [`archive::failure::admitted`] that its real run makes, or `None` when
+/// the archive would go ahead.
 fn refusal(
     environment: &Environment,
     workspaces: &Workspaces<Git>,
     candidate: &Candidate,
+    why: &Why,
 ) -> Option<String> {
     let name = &candidate.workspace.name;
-    let planned = (|| -> Result<ArchivePlanned, crumbkit::Error> {
+    let args = why.args(name.as_str());
+    let refused = (|| -> Result<ArchivePlanned, crumbkit::Error> {
         let records = archive::archives(environment)?;
-        let max_file = environment
-            .config()?
-            .archive_max_file
-            .unwrap_or(ARCHIVE_MAX_FILE);
-        let options = ArchiveOptions::new(false, environment.runs()?.containers_ran(name))
-            .with_max_file(max_file);
-        Ok(workspaces
+        let options = archive::options(environment, name, args.force)?;
+        let planned = workspaces
             .plan_archive(&records, name, options, Mode::DryRun)
-            .map_err(MxvFailure::from)?)
+            .map_err(MxvFailure::from)?;
+        admitted(name, planned, &args)
     })();
-    match planned {
-        Ok(ArchivePlanned::Refused(why)) => Some(refused(name, why).to_string()),
-        Ok(_) => None,
-        Err(error) => Some(error.to_string()),
-    }
+    refused.err().map(|error| error.to_string())
 }
 
 /// Returns the reason of the row of a workspace that the pass would
@@ -389,10 +390,7 @@ pub(super) fn archive(
         }
         pause(environment);
     }
-    let args = match why {
-        Why::Merged(_) => ArchiveArgs::unattended(name),
-        Why::Idle { .. } => ArchiveArgs::idle(name),
-    };
+    let args = why.args(name);
     match sweep::archive_one(
         output,
         environment,

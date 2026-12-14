@@ -179,18 +179,26 @@ impl Passes {
         planned: bool,
     ) -> Result<CleanRow, MxvFailure> {
         if self.picked.contains(&index) {
-            return if planned {
-                Ok(candidate.row(CleanState::WouldClean, None, self.now))
-            } else {
-                clean_one(
-                    environment,
-                    &self.workspaces,
-                    candidate,
-                    self.idle,
-                    self.now,
-                )
-                .0
-            };
+            // A workspace that the archive pass keeps, such as one whose
+            // archive refuses, says why on the row of its clean.
+            let kept = self.archives.kept.get(&index).cloned();
+            if planned {
+                return Ok(candidate.row(CleanState::WouldClean, kept, self.now));
+            }
+            let cleaned = clean_one(
+                environment,
+                &self.workspaces,
+                candidate,
+                self.idle,
+                self.now,
+            )
+            .0;
+            return cleaned.map(|mut row| {
+                if row.reason.is_none() {
+                    row.reason = kept;
+                }
+                row
+            });
         }
         let reason = self
             .archives

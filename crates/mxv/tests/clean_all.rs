@@ -645,6 +645,14 @@ fn the_dry_run_and_the_question_leave_out_a_workspace_whose_archive_refuses() {
     setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
     let checkout = setup.created("spike", &[]);
     write(&checkout.join(".env"), "TOKEN=abc");
+    // Only this repository's mxv.toml declares data/ disposable, so the
+    // unattended archive refuses to delete it.
+    let fixtures = setup.created("fixtures", &[]);
+    write(&fixtures.join("mxv.toml"), "disposable = [\"data/\"]\n");
+    write(&fixtures.join(".gitignore"), "data/\n");
+    git(&fixtures, &["add", "mxv.toml", ".gitignore"]);
+    git(&fixtures, &["commit", "--quiet", "-m", "Manifest"]);
+    write(&fixtures.join("data/pg.db"), "rows");
     setup.created("triage", &[]);
     wait(Duration::from_secs(2));
 
@@ -656,11 +664,51 @@ fn the_dry_run_and_the_question_leave_out_a_workspace_whose_archive_refuses() {
     assert!(why.contains("idle for"), "{why}");
     assert!(why.contains("archive refuses"), "{why}");
     assert!(why.contains("over archive_max_file"), "{why}");
+    assert_eq!(row(&document, "fixtures")["state"], "kept", "{document}");
+    let why = reason(&document, "fixtures");
+    assert!(why.contains("archive refuses"), "{why}");
+    assert!(
+        why.contains("only the repository's mxv.toml declares disposable"),
+        "{why}"
+    );
     assert_eq!(row(&document, "triage")["state"], "would_archive");
     let question = setup.question(&["clean", "--all"]);
     assert!(question.contains("Archive triage"), "{question}");
     assert!(!question.contains("spike"), "{question}");
+    assert!(!question.contains("fixtures"), "{question}");
     let mut live = setup.live();
     live.sort();
-    assert_eq!(live, ["spike", "triage"]);
+    assert_eq!(live, ["fixtures", "spike", "triage"]);
+}
+
+#[test]
+fn a_workspace_whose_archive_refuses_and_that_the_disposable_pass_cleans_names_the_refusal() {
+    let setup = Setup::new();
+    setup.config("archive_idle = \"1s\"\narchive_max_file = \"4B\"\n");
+    let checkout = setup.created("spike", &[]);
+    write(&checkout.join(".env"), "TOKEN=abc");
+    write_bytes(&checkout.join("target/debug/app"), 1024);
+    wait(Duration::from_secs(2));
+
+    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--dry-run"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        row(&document, "spike")["state"],
+        "would_clean",
+        "{document}"
+    );
+    let why = reason(&document, "spike");
+    assert!(why.contains("archive refuses"), "{why}");
+    assert!(why.contains("mxv archive -w spike"), "{why}");
+
+    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row(&document, "spike")["state"], "cleaned", "{document}");
+    let why = reason(&document, "spike");
+    assert!(why.contains("archive refuses"), "{why}");
+    assert!(why.contains("mxv archive -w spike"), "{why}");
+    assert!(!checkout.join("target").exists());
+    assert_eq!(setup.live(), ["spike"]);
 }
