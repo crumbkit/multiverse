@@ -1067,24 +1067,6 @@ pub(crate) fn not_parsed(text: &str, error: &SpecError) -> String {
     format!("does not parse: {}", problems.join(", "))
 }
 
-/// Returns the code of each problem that `error` names, each once, in the
-/// order of its first problem, joined with ", ".
-///
-/// The text names no line, because the spec that mxv parses again after it
-/// edits it is not the file the person wrote, and holds no problem's own
-/// message, because starmap may quote the value that a problem is about,
-/// which may be a secret's reference.
-pub(crate) fn refused_codes(error: &SpecError) -> String {
-    let mut seen = BTreeSet::new();
-    let codes: Vec<&str> = error
-        .problems()
-        .iter()
-        .map(|problem| problem.kind().code())
-        .filter(|code| seen.insert(*code))
-        .collect();
-    codes.join(", ")
-}
-
 /// Returns the line, counted from 1, that holds the byte `at` of `text`.
 fn line_of(text: &str, at: usize) -> usize {
     let before = text.as_bytes().get(..at).unwrap_or(text.as_bytes());

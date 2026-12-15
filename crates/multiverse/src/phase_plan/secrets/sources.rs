@@ -307,7 +307,7 @@ pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<S
     Spec::parse(&text).map_err(|error| {
         failed(format!(
             "starmap rejected the result ({}); check the manifest's secret sources and the starmap binds",
-            crate::phase_plan::provided::refused_codes(&error)
+            super::reparsed::refused_codes(&error)
         ))
     })
 }
