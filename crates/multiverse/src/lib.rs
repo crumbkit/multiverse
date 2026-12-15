@@ -96,7 +96,10 @@ pub use crate::manifest::{
     StarmapFound, Task, TaskName, Unit, ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
-pub use crate::merged::{GitHub, HELPER_DEADLINE, PullRequests, Verdict, update_board_mount};
+pub use crate::merged::{
+    GitHub, HELPER_DEADLINE, PullRequestAnswer, PullRequests, Unchecked, Verdict,
+    update_board_mount,
+};
 pub use crate::mirror::RepoOrigin;
 pub use crate::name::{
     BadName, MOST_NAME_BYTES, Quoted, QuotedPath, WorkspaceName, is_quotable, quoted, quoted_path,

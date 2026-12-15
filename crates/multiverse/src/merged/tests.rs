@@ -4,9 +4,13 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use super::{BoardMount, GitHub, PullRequests, Verdict, update_board_mount};
+use super::{
+    BoardMount, GitHub, PullRequestAnswer, PullRequests, Unchecked, Verdict, answer,
+    update_board_mount,
+};
 use crate::git::Git;
 use crate::name::WorkspaceName;
+use crate::process::Ran;
 use crate::record::Workspace;
 use crate::store::Store;
 use crate::testing::{Fixture, fixture, git, write};
@@ -52,18 +56,23 @@ fn commit(checkout: &Path, file: &str, text: &str) {
 }
 
 /// A source of pull requests that answers the same for every branch.
-struct Answers(bool);
+struct Answers(PullRequestAnswer);
 
 impl PullRequests for Answers {
-    fn merged(&self, _: &Path, _: &str, _: &str, _: &str) -> bool {
-        self.0
+    fn merged(&self, _: &Path, _: &str, _: &str, _: &str) -> PullRequestAnswer {
+        self.0.clone()
     }
 }
 
 fn verdict(setup: &Setup, workspace: &Workspace, pulls: bool) -> Verdict {
+    let answer = if pulls {
+        PullRequestAnswer::Merged
+    } else {
+        PullRequestAnswer::NotMerged
+    };
     setup
         .workspaces
-        .merge_verdict(workspace, &Answers(pulls))
+        .merge_verdict(workspace, &Answers(answer))
         .unwrap()
 }
 
@@ -140,8 +149,12 @@ fn a_branch_that_origin_main_lacks_is_kept_unless_a_pull_request_merged() {
 struct MergedIntoMain;
 
 impl PullRequests for MergedIntoMain {
-    fn merged(&self, _: &Path, branch: &str, base: &str, _: &str) -> bool {
-        branch == "reading-list" && base == "main"
+    fn merged(&self, _: &Path, branch: &str, base: &str, _: &str) -> PullRequestAnswer {
+        if branch == "reading-list" && base == "main" {
+            PullRequestAnswer::Merged
+        } else {
+            PullRequestAnswer::NotMerged
+        }
     }
 }
 
@@ -156,6 +169,95 @@ fn the_pull_request_source_is_asked_about_the_base_branch_by_its_name() {
         .merge_verdict(&workspace, &MergedIntoMain)
         .unwrap();
     assert_eq!(verdict, Verdict::Merged);
+}
+
+#[test]
+fn a_source_that_cannot_answer_keeps_the_workspace_and_names_the_cause() {
+    let setup = setup();
+    let workspace = created(&setup);
+    let checkout = &workspace.checkouts[0].path;
+    commit(checkout, "notes.md", "draft");
+    let refused = setup
+        .workspaces
+        .merge_verdict(
+            &workspace,
+            &Answers(PullRequestAnswer::Unknown(Unchecked::Failed)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept(&refused),
+        "mxv could not check whether the branch reading-list of app merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
+    );
+}
+
+/// Returns a run of `gh` that exited with 0 and printed `stdout`.
+fn printed(stdout: &str) -> Ran {
+    Ran::Exited {
+        success: true,
+        stdout: stdout.as_bytes().to_vec(),
+    }
+}
+
+#[test]
+fn answer_reads_each_way_gh_can_end() {
+    let unknown = |reason| PullRequestAnswer::Unknown(reason);
+    let failed = Ran::Exited {
+        success: false,
+        stdout: b"[{\"headRefOid\":\"abc123\"}]".to_vec(),
+    };
+    assert_eq!(answer(failed, "abc123"), unknown(Unchecked::Failed));
+    assert_eq!(
+        answer(Ran::Unstartable, "abc123"),
+        unknown(Unchecked::Unstartable)
+    );
+    assert_eq!(
+        answer(Ran::TimedOut, "abc123"),
+        unknown(Unchecked::TimedOut)
+    );
+    for unreadable in ["not json", "{}", "[{\"number\":1}]"] {
+        assert_eq!(
+            answer(printed(unreadable), "abc123"),
+            unknown(Unchecked::Unreadable),
+            "{unreadable}"
+        );
+    }
+    assert_eq!(
+        answer(printed("[]"), "abc123"),
+        PullRequestAnswer::NotMerged
+    );
+    assert_eq!(
+        answer(printed("[{\"headRefOid\":\"def456\"}]"), "abc123"),
+        PullRequestAnswer::NotMerged
+    );
+    assert_eq!(
+        answer(
+            printed("[{\"headRefOid\":\"def456\"},{\"headRefOid\":\"abc123\"}]"),
+            "abc123"
+        ),
+        PullRequestAnswer::Merged
+    );
+}
+
+#[test]
+fn each_unchecked_cause_names_what_went_wrong() {
+    let said = |reason: Unchecked| reason.to_string();
+    assert_eq!(
+        said(Unchecked::NoGh),
+        "no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges"
+    );
+    assert_eq!(said(Unchecked::Unstartable), "`gh` could not be started");
+    assert_eq!(
+        said(Unchecked::Failed),
+        "`gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
+    );
+    assert_eq!(
+        said(Unchecked::TimedOut),
+        "`gh pr list` did not finish in 30 seconds"
+    );
+    assert_eq!(
+        said(Unchecked::Unreadable),
+        "mxv could not read the list that `gh pr list` printed"
+    );
 }
 
 #[test]
@@ -240,7 +342,10 @@ fn github_never_runs_a_gh_that_a_relative_path_entry_finds_in_the_checkout() {
     fake_gh(&checkout.join("bin"), &log);
     let github = GitHub::on_path(vec![PathBuf::from("bin")]);
 
-    assert!(!github.merged(&checkout, "topic", "main", "abc123"));
+    assert_eq!(
+        github.merged(&checkout, "topic", "main", "abc123"),
+        PullRequestAnswer::Unknown(Unchecked::NoGh)
+    );
     assert!(!log.exists(), "the checkout's bin/gh ran");
 }
 
@@ -255,7 +360,10 @@ fn github_runs_the_gh_of_an_absolute_path_entry_in_the_checkout_with_only_absolu
     fake_gh(&bin, &log);
     let github = GitHub::on_path(vec![PathBuf::from("tools"), bin.clone()]);
 
-    assert!(github.merged(&checkout, "topic", "main", "abc123"));
+    assert_eq!(
+        github.merged(&checkout, "topic", "main", "abc123"),
+        PullRequestAnswer::Merged
+    );
     #[expect(
         clippy::disallowed_methods,
         reason = "the test reads what the fake gh wrote"
