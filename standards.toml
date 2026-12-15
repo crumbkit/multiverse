@@ -1,16 +1,17 @@
 # multiverse's standards, which trew reads to write the report that the
 # `compliance` job in .github/workflows/ci.yml uploads from every run of
 # ci.yml on main that is not a pull request.
-# https://github.com/crumbkit/trew/blob/v0.4.0/docs/standards-toml.md
-# describes this file, the index and the suite.
+# https://github.com/crumbkit/trew/blob/v0.5.0/docs/standards-toml.md
+# describes this file, the index and the suite, and
+# docs/standards-toml/declarations.md there describes [[not_applicable]].
 #
 # The rust-standards `index` is written by trew's scripts/write-index at a
 # later commit of rust-standards than the map's `standards.commit`, because
 # write-index cannot read the adopted commit, whose rule tables have no
-# Group column. trew takes the rules from the map's bindings and uses the
-# index only for each rule's concern group and version pins. The map's
+# Group column. trew takes each rule of the map's adopted profiles from the
+# index, with its concern group, its profile and the version pins. The map's
 # commit moves only with a standards upgrade, which is a change of its own.
-schema = "trew/standards/v1"
+schema = "trew/standards/v2"
 repository = "crumbkit/multiverse"
 set = "crumbkit/standards"
 
@@ -66,3 +67,10 @@ on = 2026-12-05
 rule = "crumbkit/KIT-3"
 by = "the review report of the pull request that adopted crumbkit 0.6.5's standard"
 on = 2026-12-05
+
+# Rules of an adopted profile whose subject multiverse's code lacks, so
+# trew reports each as not_applicable with its reason.
+
+[[not_applicable]]
+rule = "rust-standards/BASE-24"
+reason = "No .rs file in multiverse calls expose_secret or uses the secrecy crate, so no code holds a secret that BASE-24 governs."
