@@ -1371,13 +1371,13 @@ impl StateName {
 
 impl ProcessRow {
     /// An exited unit reports a problem unless it exited with code 0.
-    fn is_problem(&self) -> bool {
+    pub(crate) fn is_problem(&self) -> bool {
         self.state == StateName::Exited && self.code != Some(0)
     }
 
     /// Returns one line for each note, which starts with `warning:` or
     /// `info:`.
-    fn child_lines(&self) -> Vec<String> {
+    pub(crate) fn child_lines(&self) -> Vec<String> {
         self.notes
             .iter()
             .map(|note| match note.level {

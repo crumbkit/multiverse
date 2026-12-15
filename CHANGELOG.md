@@ -5,6 +5,17 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- `mxv add --needed` adds each repository that a required need of the
+  workspace's checkouts names and the workspace lacks, and follows the
+  needs of each one added. `--dry-run` lists them first and adds nothing.
+- `mxv needs -w NAME` says which checkout meets each need of a workspace
+  and the URL that each variable bound to the need receives.
+- `mxv status --long` adds the columns `checkout` and `endpoints`, which
+  give each unit's checkout and each of its ports' address, URL and route
+  URL, with an smtp service's inbox page and an ses service's outbox.
+
 ### Changed
 
 - `mxv sweep` and the sweep before `mxv new` say that mxv could not check

@@ -10,6 +10,9 @@ Options:
           
           [default: .]
 
+  -w, --workspace <NAME>
+          Read the checkouts of workspace NAME and say which checkout meets each need, and the URL each bound variable receives
+
       --json
           Print the result as a JSON document. The default prints text.
 

@@ -43,8 +43,8 @@
 
 use clap::CommandFactory as _;
 use crumbkit_test::{
-    Allow, Examples, Failing, PathBudgets, Recoveries, Rule, RuntimeFailing, Suite, Twin, Twins,
-    Unprovoked,
+    Allow, Budget, Budgets, Examples, Failing, PathBudgets, Recoveries, Rule, RuntimeFailing,
+    Suite, Twin, Twins, Unprovoked,
 };
 #[path = "support/fixture.rs"]
 mod fixture;
@@ -276,9 +276,22 @@ const NEWER_RECORD: Failing<'static> =
 const CORRUPT_RECORD: Failing<'static> =
     Failing::new(RECORD_CORRUPT, &["show", "reading-list"]).xdg("tests/fixtures/xdg-corrupt");
 
-/// The budgets of the paths through the help, which are crumbkit's
-/// defaults.
-const PATH_BUDGETS: PathBudgets<'_> = PathBudgets::new("tests/golden/examples");
+/// The budgets of the paths through the help: crumbkit's defaults, and a
+/// larger one for `skills print`, which prints the whole mxv skill.
+const PATH_BUDGETS: PathBudgets<'_> =
+    PathBudgets::new("tests/golden/examples").nodes(&[Budget::new(
+        "skills print",
+        8_600,
+        "An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.",
+    )]);
+
+/// The budgets of the `-h` pages: crumbkit's defaults, and a larger one
+/// for `add`, whose page names `--needed`.
+const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[Budget::new(
+    "add",
+    1_400,
+    "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
+)]);
 /// Returns the settings that run the built binary in a fresh copy of the
 /// repositories at `path`, with the XDG state of `tests/fixtures/xdg`.
 fn examples(path: &str) -> Examples<'_> {
@@ -1107,6 +1120,7 @@ impl Fixtures {
             .verbs(&[
                 "usage", "reset", "install", "check", "print", "status", "start", "stop", "trust",
             ])
+            .budgets(PAGE_BUDGETS)
             .path_budgets(PATH_BUDGETS)
             .examples(examples)
             .recoveries(recoveries)

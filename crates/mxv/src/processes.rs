@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use crate::admission::Deadband;
 use crate::cli::{LogsArgs, PortsResetArgs, ProcessesArgs, StatusArgs};
+use crate::endpoints::{self, StatusRow};
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, shown};
 use crate::grants::{printable, question};
@@ -62,7 +63,7 @@ pub(crate) const RESTART: Document<Started> = Document::new(
 );
 
 /// The document that `mxv status` prints.
-pub(crate) const STATUS: Document<Listing<ProcessRow, StatusSummary>> = Document::new(
+pub(crate) const STATUS: Document<Listing<StatusRow, StatusSummary>> = Document::new(
     "mxv",
     "status",
     1,
@@ -243,8 +244,7 @@ pub(crate) fn touch_named(environment: &Environment, name: &WorkspaceName) {
     }
 }
 
-/// Returns the workspace whose directory holds the current directory, or
-/// `None`.
+/// Returns the workspace whose directory holds the current directory, or `None`.
 pub(crate) fn current(
     store: &Store,
     environment: &Environment,
@@ -961,14 +961,14 @@ fn replace(
 pub(crate) fn status(
     environment: &Environment,
     args: &StatusArgs,
-) -> Result<Listing<ProcessRow, StatusSummary>, crumbkit::Error> {
+) -> Result<Listing<StatusRow, StatusSummary>, crumbkit::Error> {
     let context = context(environment, args.workspace.as_ref(), &[])?;
     let (manifest, error) = manifest_or_error(&context.workspace);
     let statuses = context
         .runs
         .status(&context.workspace, manifest.as_ref())
         .map_err(MxvFailure::from)?;
-    let rows = statuses.iter().map(ProcessRow::from).collect();
+    let rows = endpoints::rows(environment, &context.workspace, &statuses);
     let checkouts = context
         .workspace
         .checkouts

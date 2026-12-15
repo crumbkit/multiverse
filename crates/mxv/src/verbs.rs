@@ -85,12 +85,12 @@ pub(crate) fn parse_name(text: &str) -> Result<WorkspaceName, MxvFailure> {
 }
 
 /// Returns the store of the workspace records that `environment` names.
-fn store(environment: &Environment) -> Result<Store, MxvFailure> {
+pub(crate) fn store(environment: &Environment) -> Result<Store, MxvFailure> {
     Ok(Store::new(environment.records()?))
 }
 
 /// Returns the workspaces whose records `environment` names, made by git.
-fn workspaces(environment: &Environment) -> Result<Workspaces<Git>, MxvFailure> {
+pub(crate) fn workspaces(environment: &Environment) -> Result<Workspaces<Git>, MxvFailure> {
     Ok(Workspaces::new(store(environment)?, Git)
         .with_host(Host::mxv())
         .with_mirrors(environment.mirrors()?))
@@ -120,15 +120,15 @@ fn repos(args: &NewArgs) -> Result<Vec<Repo>, MxvFailure> {
     args.repos
         .repos
         .iter()
-        .map(|repo| repo_of(&repo.path, repo.folder.as_deref()))
+        .map(|repo| repo_of(Some(&repo.path), repo.folder.as_deref()))
         .collect()
 }
 
 /// Returns the repository or origin that the `--repo` value `path` names,
 /// as [`RepoSource::from_argument`] reads it, with the folder `folder`, when
 /// one is given.
-fn repo_of(path: &std::path::Path, folder: Option<&str>) -> Result<Repo, MxvFailure> {
-    let repo = Repo::of(RepoSource::from_argument(path)?);
+fn repo_of(path: Option<&std::path::Path>, folder: Option<&str>) -> Result<Repo, MxvFailure> {
+    let repo = Repo::of(RepoSource::from_argument(path.unwrap_or("".as_ref()))?);
     match folder {
         Some(folder) => repo
             .with_folder(folder)
@@ -483,7 +483,7 @@ pub(crate) fn add(
     if mode == Mode::Change {
         processes::touch_named(environment, &name);
     }
-    let repo = repo_of(&args.repo, args.folder.as_deref())?;
+    let repo = repo_of(args.repo.as_deref(), args.folder.as_deref())?;
     let manifest = match &args.manifest {
         Some(file) => {
             let from = match environment.current_dir() {

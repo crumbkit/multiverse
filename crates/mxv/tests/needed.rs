@@ -1,0 +1,501 @@
+//! End-to-end tests of `mxv add --needed`, `mxv needs -w` and the
+//! `checkout` and `endpoints` columns of `mxv status`. Each test builds bare
+//! origins in a temporary directory, and git reaches each origin
+//! `github.com/acme/<name>` there through a `url.<base>.insteadOf` setting
+//! in the environment of the built `mxv` binary, so no test reaches the
+//! network.
+
+#![cfg(test)]
+
+#[path = "support/grants.rs"]
+mod grants;
+#[path = "support/git.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests make their origins with their files in one commit, and the helper also makes an empty one"
+)]
+mod support;
+#[path = "support/ports.rs"]
+mod test_ports;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use snapbox::cmd::Command;
+use tempfile::TempDir;
+
+use crate::support::{GIT_ENV, PATH, git};
+use crate::test_ports::PortBlock;
+
+/// A temporary directory with bare origins, a workspace root, a state
+/// directory and a block of host ports.
+struct Setup {
+    /// The temporary directory.
+    dir: TempDir,
+    /// The host ports that `mxv up` allocates from.
+    ports: PortBlock,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let setup = Self {
+            dir: tempfile::tempdir().unwrap(),
+            ports: PortBlock::claim(),
+        };
+        let config = setup.root().join("config/mxv/config.toml");
+        write_text(&config, &setup.ports.config_line());
+        setup
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap()
+    }
+
+    /// Makes the bare origin `origins/<name>.git`, whose one commit on
+    /// `main` holds `files`, each a path and its text.
+    fn origin(&self, name: &str, files: &[(&str, &str)]) {
+        let root = self.root();
+        let seed = root.join(format!("{name}-seed"));
+        fs::create_dir_all(&seed).unwrap();
+        git(&seed, &["init", "--quiet", "--initial-branch=main"]);
+        for (path, text) in files {
+            write_text(&seed.join(path), text);
+            git(&seed, &["add", path]);
+        }
+        git(
+            &seed,
+            &["commit", "--quiet", "--allow-empty", "-m", "Start"],
+        );
+        fs::create_dir_all(root.join("origins")).unwrap();
+        let bare = format!("origins/{name}.git");
+        git(
+            &root,
+            &["clone", "--quiet", "--bare", &format!("{name}-seed"), &bare],
+        );
+        fs::remove_dir_all(&seed).unwrap();
+    }
+
+    /// Returns the command `mxv` with `args`, with base directories of its
+    /// own, and with git sending `ssh://git@github.com/acme/` to the
+    /// directory of the origins.
+    fn command(&self, args: &[&str]) -> Command {
+        let root = self.root();
+        grants::before(&root.join("state/mxv"), args);
+        Command::new(env!("CARGO_BIN_EXE_mxv"))
+            .args(args)
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", PATH)
+            .envs(GIT_ENV.iter().copied())
+            .env("GIT_CONFIG_COUNT", "1")
+            .env(
+                "GIT_CONFIG_KEY_0",
+                format!("url.file://{}/origins/.insteadOf", root.display()),
+            )
+            .env("GIT_CONFIG_VALUE_0", "ssh://git@github.com/acme/")
+            .env("HOME", root.join("home"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("MXV_ROOT", root.join("workspaces"))
+    }
+
+    /// Runs `mxv` with `args` and `--json`, and returns the exit code, the
+    /// JSON document and standard error.
+    fn json(&self, args: &[&str]) -> (i32, Value, String) {
+        let output = self.command(args).arg("--json").output().unwrap();
+        let document = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!(
+                "printed no JSON ({error}): {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+        (
+            output.status.code().unwrap(),
+            document,
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    /// Runs `mxv` with `args`, and returns the exit code, standard output
+    /// and standard error.
+    fn text(&self, args: &[&str]) -> (i32, String, String) {
+        let output = self.command(args).output().unwrap();
+        (
+            output.status.code().unwrap(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    /// Returns the directory of the workspace `triage`.
+    fn workspace(&self) -> PathBuf {
+        self.root().join("workspaces/triage")
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = self.json(&["down", "-w", "triage"]);
+    }
+}
+
+/// Writes `text` to the file at `path`, as a person editing a file by hand
+/// would.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test writes a file, and its directory, that a person would write by hand"
+)]
+fn write_text(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// Returns the manifest of an app whose process `unit` listens on the port
+/// `port` and declares `needs`.
+fn app(unit: &str, port: &str, needs: &str) -> String {
+    format!(
+        "version = 1\nports = [\"{port}\"]\n\n[processes.{unit}]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nports = {{ PORT = \"{port}\" }}\nlisten = \"{port}\"\nready = {{ log = \"^ready$\" }}\n\n{needs}"
+    )
+}
+
+/// Returns a `[needs.<name>]` table whose provider is
+/// `github.com/acme/<repo>` and whose `from` is `from`.
+fn need(name: &str, repo: &str, from: &str) -> String {
+    format!("[needs.{name}]\nrepo = \"github.com/acme/{repo}\"\nfrom = \"{from}\"\n\n")
+}
+
+/// Returns a starmap entry of `variable` whose bind is the URL that the
+/// need `need` gives, required unless `optional`.
+fn bound(variable: &str, need: &str, optional: bool) -> String {
+    let unset = if optional { "optional" } else { "required" };
+    format!(
+        "[variables.{variable}]\npurpose = \"A value of another service.\"\ntype = \"string\"\nunset = \"{unset}\"\nshow = \"shown\"\nsource = \"provided\"\nbind = {{ provided = \"multiverse/url\", need = \"{need}\" }}\n\n"
+    )
+}
+
+/// Makes the origins of the inbox case: `inbox` requires `auth` and can
+/// start without `billing`, and `auth` needs `inbox` back, which ends the
+/// walk at the checkout the workspace has. `billing` has no origin, so a
+/// fetch of it would fail.
+fn inbox_case(setup: &Setup) {
+    let inbox = app(
+        "web",
+        "http",
+        &(need("auth", "auth", "api") + &need("billing", "billing", "api")),
+    );
+    let inbox_spec = bound("AUTH_URL", "auth", false) + &bound("BILLING_URL", "billing", true);
+    setup.origin(
+        "inbox",
+        &[("mxv.toml", &inbox), ("starmap.toml", &inbox_spec)],
+    );
+    let auth = app("server", "api", &need("inbox", "inbox", "http"));
+    setup.origin(
+        "auth",
+        &[
+            ("mxv.toml", &auth),
+            ("starmap.toml", &bound("INBOX_URL", "inbox", true)),
+        ],
+    );
+}
+
+/// Returns the consumer, need, state and folder of each row of `document`.
+fn rows(document: &Value) -> Vec<(String, String, String, Value)> {
+    document["data"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no rows in {document}"))
+        .iter()
+        .map(|row| {
+            (
+                row["consumer"].as_str().unwrap().to_owned(),
+                row["need"].as_str().unwrap().to_owned(),
+                row["state"].as_str().unwrap().to_owned(),
+                row["folder"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// Returns the row of the need `need` of `consumer`, written as a tuple.
+fn row(
+    consumer: &str,
+    need: &str,
+    state: &str,
+    folder: Option<&str>,
+) -> (String, String, String, Value) {
+    (
+        consumer.to_owned(),
+        need.to_owned(),
+        state.to_owned(),
+        folder.map_or(Value::Null, Value::from),
+    )
+}
+
+#[test]
+fn add_needed_dry_run_lists_the_provider_it_would_add_and_adds_nothing() {
+    let setup = Setup::new();
+    inbox_case(&setup);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed", "--dry-run"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "auth", "would add", Some("auth")),
+            row("inbox", "billing", "optional", None),
+            row("auth", "inbox", "present", Some("inbox")),
+        ]
+    );
+    let first = &document["data"][0];
+    assert_eq!(first["provider"], "github.com/acme/auth", "{document}");
+    assert_eq!(first["file"], "inbox/mxv.toml", "{document}");
+    assert_eq!(first["line"], 10, "{document}");
+    assert!(!setup.workspace().join("auth").exists());
+}
+
+#[test]
+fn add_needed_adds_each_missing_provider_and_a_rerun_finds_it_present() {
+    let setup = Setup::new();
+    inbox_case(&setup);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        rows(&document)[0],
+        row("inbox", "auth", "added", Some("auth"))
+    );
+    assert!(setup.workspace().join("auth/mxv.toml").is_file());
+    let (exit, text, stderr) = setup.text(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 0, "{text}{stderr}");
+    assert!(
+        text.lines()
+            .any(|line| line.split_whitespace().collect::<Vec<_>>()
+                == ["inbox", "auth", "github.com/acme/auth", "present"]),
+        "{text}"
+    );
+}
+
+#[test]
+fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
+    let setup = Setup::new();
+    let inbox = app(
+        "web",
+        "http",
+        &(need("auth", "auth", "api") + &need("ledger", "ledger", "api")),
+    );
+    setup.origin("inbox", &[("mxv.toml", &inbox)]);
+    setup.origin("auth", &[]);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "auth", "added", Some("auth")),
+            row("inbox", "ledger", "unreachable", None),
+        ]
+    );
+    let failure = &document["failures"][0];
+    assert_eq!(failure["code"], "mxv::needs::unreachable", "{document}");
+    assert_eq!(
+        failure["message"],
+        "mxv could not fetch github.com/acme/ledger, which inbox needs for ledger",
+        "{document}"
+    );
+    assert!(
+        stderr.contains("info: github.com/acme/auth has no mxv.toml on its default branch, so mxv follows no needs from it"),
+        "{stderr}"
+    );
+    assert!(setup.workspace().join("auth").is_dir());
+}
+
+#[test]
+fn add_needed_refuses_repo_and_as() {
+    let setup = Setup::new();
+    let (exit, _, stderr) = setup.text(&["add", "--needed", "--repo", "web"]);
+    assert_eq!(exit, 2, "{stderr}");
+    assert!(stderr.contains("--needed"), "{stderr}");
+    let (exit, _, stderr) = setup.text(&["add", "--needed", "--as", "web"]);
+    assert_eq!(exit, 2, "{stderr}");
+}
+
+/// Makes the inbox case and the workspace `triage` of `inbox` and `auth`,
+/// with the inbox's port bind `AUTH_PORT` to the need `auth` beside its
+/// URL bind, and the service `mail` of `kind` in the inbox's manifest when
+/// one is given.
+fn inbox_workspace(setup: &Setup, kind: Option<&str>) {
+    let service = kind.map_or_else(String::new, |kind| {
+        format!("[service.mail]\nkind = \"{kind}\"\n\n")
+    });
+    let inbox = app(
+        "web",
+        "http",
+        &(need("auth", "auth", "api") + &need("billing", "billing", "api") + &service),
+    );
+    let inbox_spec = bound("AUTH_URL", "auth", false)
+        + &bound("BILLING_URL", "billing", true)
+        + "[variables.AUTH_PORT]\npurpose = \"The auth service's port.\"\ntype = \"string\"\nunset = \"optional\"\nshow = \"shown\"\nsource = \"provided\"\nbind = { provided = \"multiverse/port\", need = \"auth\" }\n";
+    setup.origin(
+        "inbox",
+        &[("mxv.toml", &inbox), ("starmap.toml", &inbox_spec)],
+    );
+    let auth = app("server", "api", &need("inbox", "inbox", "http"));
+    setup.origin(
+        "auth",
+        &[
+            ("mxv.toml", &auth),
+            ("starmap.toml", &bound("INBOX_URL", "inbox", true)),
+        ],
+    );
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+}
+
+/// Returns the row of `document` whose `key` is `value`.
+fn find<'a>(document: &'a Value, key: &str, value: &str) -> &'a Value {
+    document["data"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no rows in {document}"))
+        .iter()
+        .find(|row| row[key] == value)
+        .unwrap_or_else(|| panic!("no row with {key} {value} in {document}"))
+}
+
+#[test]
+fn needs_w_names_the_checkout_that_meets_each_need_and_no_url_before_up() {
+    let setup = Setup::new();
+    inbox_workspace(&setup, None);
+    let (exit, document, stderr) = setup.json(&["needs", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let met: Vec<(&str, &str, &Value)> = document["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["consumer"].as_str().unwrap(),
+                row["need"].as_str().unwrap(),
+                &row["met_by"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        met,
+        [
+            ("inbox", "auth", &Value::from("auth")),
+            ("inbox", "billing", &Value::Null),
+            ("auth", "inbox", &Value::from("inbox")),
+        ]
+    );
+    let auth = find(&document, "need", "auth");
+    assert_eq!(auth["variables"][0]["process"], "inbox-web", "{document}");
+    assert_eq!(auth["variables"][0]["name"], "AUTH_PORT", "{document}");
+    assert_eq!(auth["variables"][1]["name"], "AUTH_URL", "{document}");
+    assert_eq!(auth["variables"][1]["url"], Value::Null, "{document}");
+}
+
+#[test]
+fn needs_w_and_status_give_each_url_after_up() {
+    let setup = Setup::new();
+    inbox_workspace(&setup, None);
+    let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, status, stderr) = setup.json(&["status", "-w", "triage", "--long"]);
+    assert_eq!(exit, 0, "{status}{stderr}");
+    let server = find(&status, "name", "auth-server");
+    assert_eq!(server["checkout"], "auth", "{status}");
+    let endpoint = &server["endpoints"][0];
+    assert_eq!(endpoint["name"], "auth-api", "{status}");
+    let address = endpoint["address"].as_str().unwrap().to_owned();
+    assert!(address.starts_with("127.0.0.1:"), "{status}");
+    assert_eq!(endpoint["url"], format!("http://{address}"), "{status}");
+    assert_eq!(endpoint["route"], Value::Null, "{status}");
+    let (exit, document, stderr) = setup.json(&["needs", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let auth = find(&document, "need", "auth");
+    assert_eq!(auth["variables"][0]["url"], Value::Null, "{document}");
+    assert_eq!(
+        auth["variables"][1]["url"],
+        format!("http://{address}"),
+        "{document}"
+    );
+}
+
+#[test]
+fn needs_w_refuses_repo() {
+    let setup = Setup::new();
+    let (exit, _, stderr) = setup.text(&["needs", "-w", "triage", "--repo", "inbox"]);
+    assert_eq!(exit, 2, "{stderr}");
+}
+
+#[test]
+fn status_long_names_each_units_checkout_and_the_smtp_inbox_page() {
+    let setup = Setup::new();
+    inbox_workspace(&setup, Some("smtp"));
+    let (exit, status, stderr) = setup.json(&["status", "-w", "triage", "--long"]);
+    assert_eq!(exit, 0, "{status}{stderr}");
+    assert_eq!(
+        find(&status, "name", "inbox-web")["checkout"],
+        "inbox",
+        "{status}"
+    );
+    let smtp = find(&status, "name", "mxv-smtp");
+    assert_eq!(smtp["checkout"], Value::Null, "{status}");
+    let names: Vec<&str> = smtp["endpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|endpoint| endpoint["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["mxv-smtp", "inbox"], "{status}");
+    let inbox = &smtp["endpoints"][1];
+    match inbox["address"].as_str() {
+        Some(address) => assert_eq!(inbox["url"], format!("http://{address}"), "{status}"),
+        None => assert_eq!(inbox["url"], Value::Null, "{status}"),
+    }
+}
+
+#[test]
+fn status_long_gives_the_ses_outbox_of_mxv_aws() {
+    let setup = Setup::new();
+    inbox_workspace(&setup, Some("ses"));
+    let (exit, status, stderr) = setup.json(&["status", "-w", "triage", "--long"]);
+    assert_eq!(exit, 0, "{status}{stderr}");
+    let aws = find(&status, "name", "mxv-aws");
+    let outbox = aws["endpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|endpoint| endpoint["name"] == "outbox")
+        .unwrap_or_else(|| panic!("no outbox in {status}"));
+    match outbox["address"].as_str() {
+        Some(address) => assert_eq!(
+            outbox["url"],
+            format!("http://{address}/_aws/ses"),
+            "{status}"
+        ),
+        None => assert_eq!(outbox["url"], Value::Null, "{status}"),
+    }
+}
+
+#[test]
+fn status_without_long_prints_the_columns_it_printed_before() {
+    let setup = Setup::new();
+    inbox_workspace(&setup, None);
+    let (exit, status, stderr) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}{stderr}");
+    let row = find(&status, "name", "inbox-web");
+    assert!(row.get("checkout").is_none(), "{status}");
+    assert!(row.get("endpoints").is_none(), "{status}");
+}

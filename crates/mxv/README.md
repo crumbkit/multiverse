@@ -613,6 +613,47 @@ contract, a socket path and the name of a unit, port or route are the
 facts the rows print, so a token typed in their place, made only of the
 characters that such a name takes, is printed.
 
+`mxv needs -w <NAME>` reads the checkouts of the workspace `NAME` and
+says, for each need of each checkout, which checkout meets it and the URL
+that each variable bound to it receives. `met_by` is the folder of the
+checkout whose mirror has the need's origin key, whatever its folder,
+`deployed:<folder>` when a `[deployed.<folder>]` table of the workspace
+manifest meets it, or null. A variable's `url` is the route's URL when the
+proxy serves the port and `http://127.0.0.1:<port>` otherwise. It is null
+for a variable that receives a port number, for one that the start leaves
+unset, and before the first `mxv up` gave the workspace its ports. A
+deployed provider's URL prints its user name and password as
+`<userinfo>`. `-w` cannot go with `--repo`. With `--json` the result is
+the document `mxv/needs-met/v1`:
+
+```json
+{"schema": "mxv/needs-met/v1",
+ "data": [{"consumer": "inbox", "need": "auth", "met_by": "auth",
+   "variables": [{"process": "inbox-web", "name": "AUTH_URL",
+     "url": "http://127.0.0.1:54012"}]}]}
+```
+
+`mxv add --needed [-w <NAME>] [--dry-run]` adds each repository that a
+required need of the workspace's checkouts names and the workspace lacks,
+and follows the needs of each one added. A need is required unless every
+variable that binds it is optional in local mode. For a provider that the
+workspace has no checkout of, mxv fetches the mirror of the need's origin,
+reads `mxv.toml` and the starmap files of its default branch, and walks on
+from there; it visits each origin key once, so a cycle of needs ends. It
+lists and never follows an optional need, a need that a `[deployed.*]`
+table meets and a need that a contract names. `--dry-run` fetches the
+mirrors it reads and adds nothing. Each provider is added as
+`mxv add --repo <origin>` adds it, in the order found, so the units must be
+stopped. With `--json` the result is the document `mxv/needed/v1`, one row
+for each need with `consumer`, `need`, `provider` and `state`, which is
+`present`, `added`, `would add`, `optional`, `deployed`, `contract` or
+`unreachable`, and `contract`, `file`, `line`, `folder` and `reason`. A
+provider that mxv cannot fetch is `unreachable` with git's reason, the walk
+goes on, and the command fails with `mxv::needs::unreachable` and exits 1;
+a rerun adds the rest. A provider whose default branch has no `mxv.toml`
+is added, and an `info:` line says that mxv follows no needs from it.
+`--needed` cannot go with `--repo` or `--as`.
+
 `mxv definition [--repo <DIR>] [--unit <NAME>]... [--mode <MODE>]` prints
 one checkout's service definition: what its repository needs, provides and
 runs, named by the checkout's origin key, as `mxv needs` reads it. It prints the commit
@@ -1405,6 +1446,15 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   keeper or docker restarted it. `sandbox` says whether phase runs a
   host process under its sandbox, as
   [Sandboxed processes](#sandboxed-processes) describes.
+  `--long` adds `log`, `checkout` and `endpoints`. `checkout` is the folder
+  of the checkout whose mxv.toml declares the unit, or null for a unit of
+  the workspace manifest or of mxv's own services. `endpoints` lists each
+  named port of the unit with its host `address`, such as
+  `127.0.0.1:54012`, its `url` when the unit listens on it, and the
+  proxy's `route` URL when it is a route. `mxv-smtp` adds its `inbox` page
+  and `mxv-aws` the ses `outbox` at `/_aws/ses`. A database service's
+  endpoint has no `url`, because its URL holds the password. Each field is
+  null until the first `mxv up` gave the workspace its ports.
 - `mxv up` and `mxv restart` print a line under a container whose secret
   files they found running: `info:` when `up` rewrote them, and `warning:`
   when it could not, so the container still runs with its earlier files.

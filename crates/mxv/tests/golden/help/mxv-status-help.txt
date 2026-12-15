@@ -41,7 +41,9 @@ Columns:
   sandbox  Whether phase runs a host process under its sandbox, as phase describes it: `seatbelt (partial: <what it leaves open>)` on macOS, or `unsandboxed (<reason>)`, such as `unsandboxed (its app declares no permissions)` for a process whose manifest has no `permissions` table. It is null for a container and for a process that phase does not run.
 
 Columns that --long adds:
-  log  The unit's log file, which `mxv logs` prints, or null for a container, whose output docker keeps and `mxv logs` also prints.
+  log        The unit's log file, which `mxv logs` prints, or null for a container, whose output docker keeps and `mxv logs` also prints.
+  checkout   The folder of the checkout whose mxv.toml declares the unit, or null for a unit of the workspace manifest or of mxv's own services
+  endpoints  Each named port of the unit with its host address, such as `127.0.0.1:54012`, its URL when the unit listens on it, and the proxy's URL when it is a route. An smtp service adds its `inbox` page and an ses service its `outbox`. Each is null until the first `mxv up`.
 
 Effects: read-only, closed-world.
 Children: one indented line under a unit for each note of `up` or `restart`, which starts with `warning:` or `info:`.

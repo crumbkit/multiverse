@@ -88,6 +88,12 @@ mxv embeds this skill. `mxv skills install` writes it into each agent skills
 directory that exists, and `mxv skills check` exits with 1 when a copy is
 missing or differs from this mxv's. `mxv skills print` prints it.
 
+## Reach the workspace's other services
+
+To reach your workspace's services, run `mxv status --long --json --fields checkout,name,state,ready,endpoints,log` instead of reading another checkout's files. A unit that is not `running` serves nothing.
+`mxv needs -w NAME --json` says which checkout meets each need and the URL it set.
+When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `mxv add --needed` with the units stopped.
+
 ## Find everything else in the tool
 
 `mxv commands list --all` lists every command, and `mxv <command> --help`

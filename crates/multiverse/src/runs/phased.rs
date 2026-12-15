@@ -57,6 +57,7 @@ mod build;
 mod databases;
 mod exec;
 mod grants;
+mod needs_met;
 mod task;
 #[cfg(test)]
 mod tests;
@@ -87,8 +88,7 @@ fn main_process() -> Option<ProcessName> {
     ProcessName::try_from(MAIN.to_owned()).ok()
 }
 
-/// Returns the selection of the units `names`, or of every unit when
-/// `names` is empty.
+/// Returns the selection of the units `names`, or of every unit when `names` is empty.
 fn selection(names: &[String]) -> Selection {
     if names.is_empty() {
         return Selection::All;
@@ -245,8 +245,7 @@ fn id_of_record(store: &Store, mut record: Workspace) -> Result<WorkspaceId, Err
         .ok_or_else(|| no_workspace_id("the workspace's record holds no stable id"))
 }
 
-/// Returns the failure of a workspace whose containers mxv cannot name,
-/// because of `reason`.
+/// Returns the failure of a workspace whose containers mxv cannot name, because of `reason`.
 fn no_workspace_id(reason: &str) -> Error {
     Error::DockerFailed {
         operation: "workspace id".to_owned(),
