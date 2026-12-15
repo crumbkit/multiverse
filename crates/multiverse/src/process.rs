@@ -268,33 +268,48 @@ pub(crate) fn run_logged(
     input: Vec<u8>,
     deadline: Duration,
 ) -> Ran {
-    run_piped(words, set, unset, input, deadline, false)
+    run_piped(
+        words,
+        set,
+        unset,
+        input,
+        deadline,
+        (false, Capture::inherit()),
+    )
 }
 
 /// Runs `words` as [`run_logged`] does, and keeps the first 64 KiB of its
 /// standard output, which a query's rows go to, while its standard error
-/// lands in the log. It runs the `mysql` client of a workspace's mysql
-/// services.
+/// lands in the log, or is dropped when `quiet` is set, as `mxv up` drops
+/// it. It runs the `mysql` client of a workspace's mysql services.
 pub(crate) fn run_queried(
     words: &[String],
     set: &[(&str, &str)],
     unset: &[&str],
     input: Vec<u8>,
     deadline: Duration,
+    quiet: bool,
 ) -> Ran {
-    run_piped(words, set, unset, input, deadline, true)
+    let stderr = if quiet {
+        Capture::discard()
+    } else {
+        Capture::inherit()
+    };
+    run_piped(words, set, unset, input, deadline, (true, stderr))
 }
 
 /// Runs `words` for [`run_logged`] and [`run_queried`], keeping its
-/// standard output when `keep_stdout` is set.
+/// standard output when the first of `output` is set, with the standard
+/// error the second names.
 fn run_piped(
     words: &[String],
     set: &[(&str, &str)],
     unset: &[&str],
     input: Vec<u8>,
     deadline: Duration,
-    keep_stdout: bool,
+    output: (bool, Capture),
 ) -> Ran {
+    let (keep_stdout, stderr) = output;
     let Some((program, arguments)) = words.split_first() else {
         return Ran::Unstartable;
     };
@@ -315,7 +330,7 @@ fn run_piped(
     let options = RunOptions::new()
         .stdin(Input::Bytes(Zeroizing::new(input)))
         .stdout(stdout)
-        .stderr(Capture::inherit())
+        .stderr(stderr)
         .scope(Scope::Child)
         .deadline(deadline_in(deadline));
     #[expect(

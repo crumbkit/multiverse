@@ -72,7 +72,7 @@ mod tests;
 mod urls;
 
 use digest::keyed_digest;
-pub(crate) use native::{Native, psql};
+pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT};

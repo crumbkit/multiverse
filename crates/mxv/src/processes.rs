@@ -648,7 +648,7 @@ pub(crate) fn up(
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let rows = start(&mut context, passed, &manifest, &args.processes, &["up"])?;
-    crate::warn(&context.runs.unused_databases(&context.workspace, &manifest));
+    crate::warn(&context.runs.service_warnings(&context.workspace, &manifest));
     sync_proxy(environment, &context, SyncMode::Start, served);
     Ok(Ok(rows))
 }

@@ -43,6 +43,7 @@ pub mod needs;
 mod phase_plan;
 mod ports;
 mod preflight;
+mod printable;
 mod process;
 mod provision;
 mod proxy;
@@ -110,6 +111,7 @@ pub use crate::phase_plan::{
 };
 pub use crate::ports::DEFAULT_PORT_RANGE;
 pub use crate::preflight::{Approvals, CHECK_TIMEOUT, Checked, Outcome, Preflight};
+pub use crate::printable::printable;
 pub use crate::process::process_table;
 pub use crate::provision::{
     MysqlSpec, PostgresSpec, ProvisionError, Spec as ProvisionSpec, provision,

@@ -20,9 +20,11 @@
 //! names again. An account that defines such an object stays locked,
 //! because MySQL runs the object with that account's rights and dropping
 //! it would break the object for every other unit; a later run drops it
-//! once it defines nothing. Only then does the run create each database
-//! and account, set every password from the secret, unlock the account
-//! and grant it its database alone. It never drops a database.
+//! once it defines nothing. The run logs each such account with its
+//! objects, and `mxv up` names them too, as the `kept` module describes.
+//! Only then does the run create each database and account, set every
+//! password from the secret, unlock the account and grant it its database
+//! alone. It never drops a database.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -44,8 +46,11 @@ use crate::service::native::postgres::SECRET_VARIABLE;
 use crate::service::{HOST, ServiceKind};
 use crate::store;
 
+mod kept;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use kept::kept_accounts;
 
 /// The option file in `mysql.run/` that gives the client the admin's
 /// password.
@@ -155,12 +160,12 @@ impl MysqlSpec {
     }
 
     /// Returns the command line of every call of the client: the option
-    /// file first, as the client requires, then the host and the socket,
-    /// which win over a login file and the client variables.
-    pub(crate) fn words(&self) -> Vec<String> {
+    /// file `option_file` first, as the client requires, then the host and
+    /// the socket, which win over a login file and the client variables.
+    pub(crate) fn words(&self, option_file: &Path) -> Vec<String> {
         vec![
             self.client.display().to_string(),
-            format!("--defaults-file={}", self.run.join(OPTION_FILE).display()),
+            format!("--defaults-file={}", option_file.display()),
             "--host=localhost".to_owned(),
             format!("--socket={}", self.socket.display()),
             "--protocol=SOCKET".to_owned(),
@@ -285,13 +290,20 @@ pub(crate) fn drops(stale: &[(String, String)], definers: &BTreeSet<String>) -> 
         })
 }
 
-/// One run of the provisioning against the server, which writes the
-/// option file when it starts and deletes it when it ends.
+/// One run of the client against the server, as the provisioning or `mxv
+/// up` makes it, whose caller writes the option file before the run and
+/// deletes it after.
 struct Run<'a> {
     /// The spec.
     spec: &'a MysqlSpec,
+    /// The option file that gives the client the admin's password.
+    option_file: PathBuf,
     /// When the run must end.
     deadline: Instant,
+    /// Whether the client's errors are dropped, as `mxv up` drops them,
+    /// rather than written to mxv's standard error, which the log of
+    /// `mxv-provision` holds.
+    quiet: bool,
 }
 
 impl Run<'_> {
@@ -306,11 +318,12 @@ impl Run<'_> {
             .saturating_duration_since(clock::now())
             .max(Duration::from_secs(1));
         let ran = process::run_queried(
-            &self.spec.words(),
+            &self.spec.words(&self.option_file),
             &[("MYSQL_TEST_LOGIN_FILE", login.as_str())],
             &unset,
             sql.as_bytes().to_vec(),
             wait,
+            self.quiet,
         );
         let failed = match ran {
             Ran::Exited {
@@ -403,10 +416,17 @@ pub(crate) fn provision(
             })
     })
     .map_err(unwritable)?;
-    let run = Run { spec, deadline };
+    let run = Run {
+        spec,
+        option_file: option_file.clone(),
+        deadline,
+        quiet: false,
+    };
     let result = provision_with(&run, secret);
     let _ = std::fs::remove_file(&option_file);
-    result?;
+    for kept in &result? {
+        log(&kept::kept_line(kept));
+    }
     log(&format!(
         "mysql databases {} and their accounts exist",
         spec.databases
@@ -419,9 +439,14 @@ pub(crate) fn provision(
 }
 
 /// Takes away every account that no need names, then creates what `run`'s
-/// spec names, as [`provision`] describes.
-fn provision_with(run: &Run<'_>, secret: &ServiceSecret) -> Result<(), ProvisionError> {
+/// spec names, as [`provision`] describes, and returns each account that
+/// stays locked because it defines objects, with them.
+fn provision_with(
+    run: &Run<'_>,
+    secret: &ServiceSecret,
+) -> Result<Vec<kept::Kept>, ProvisionError> {
     let stale = run.spec.stale(&run.call(ACCOUNTS)?);
+    let mut kept = Vec::new();
     if !stale.is_empty() {
         run.call(&locks(&stale))?;
         run.end_sessions()?;
@@ -434,8 +459,17 @@ fn provision_with(run: &Run<'_>, secret: &ServiceSecret) -> Result<(), Provision
         if !dropped.is_empty() {
             run.call(&dropped)?;
         }
+        // DEFINERS lists each account once, so it stays short and decides
+        // the drops; OBJECTS names at most ten objects of each account and
+        // only reports, so it runs only when an account was kept.
+        if stale
+            .iter()
+            .any(|(name, host)| definers.contains(&format!("{name}@{host}")))
+        {
+            kept = kept::kept(&stale, &run.call(kept::OBJECTS)?);
+        }
     }
     run.end_sessions()?;
     run.call(&run.spec.creates(secret))?;
-    Ok(())
+    Ok(kept)
 }
