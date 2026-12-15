@@ -1,9 +1,9 @@
 //! End-to-end tests of `mxv add --needed`, `mxv needs -w` and the
 //! `checkout` and `endpoints` columns of `mxv status`. Each test builds bare
 //! origins in a temporary directory, and git reaches each origin
-//! `github.com/acme/<name>` there through a `url.<base>.insteadOf` setting
-//! in the environment of the built `mxv` binary, so no test reaches the
-//! network.
+//! `github.com/acme/<name>` and `github.com/other/<name>` there through
+//! `url.<base>.insteadOf` settings in the environment of the built `mxv`
+//! binary, so no test reaches the network.
 
 #![cfg(test)]
 
@@ -53,7 +53,8 @@ impl Setup {
     }
 
     /// Makes the bare origin `origins/<name>.git`, whose one commit on
-    /// `main` holds `files`, each a path and its text.
+    /// `main` holds `files`, each a path and its text. A `name` of
+    /// `other/<repo>` makes the origin of `github.com/other/<repo>`.
     fn origin(&self, name: &str, files: &[(&str, &str)]) {
         let root = self.root();
         let seed = root.join(format!("{name}-seed"));
@@ -78,7 +79,8 @@ impl Setup {
 
     /// Returns the command `mxv` with `args`, with base directories of its
     /// own, and with git sending `ssh://git@github.com/acme/` to the
-    /// directory of the origins.
+    /// directory of the origins and `ssh://git@github.com/other/` to its
+    /// `other` folder.
     fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
         grants::before(&root.join("state/mxv"), args);
@@ -88,12 +90,17 @@ impl Setup {
             .env_clear()
             .env("PATH", PATH)
             .envs(GIT_ENV.iter().copied())
-            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_COUNT", "2")
             .env(
                 "GIT_CONFIG_KEY_0",
                 format!("url.file://{}/origins/.insteadOf", root.display()),
             )
             .env("GIT_CONFIG_VALUE_0", "ssh://git@github.com/acme/")
+            .env(
+                "GIT_CONFIG_KEY_1",
+                format!("url.file://{}/origins/other/.insteadOf", root.display()),
+            )
+            .env("GIT_CONFIG_VALUE_1", "ssh://git@github.com/other/")
             .env("HOME", root.join("home"))
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_DATA_HOME", root.join("data"))
@@ -315,6 +322,59 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
         "{stderr}"
     );
     assert!(setup.workspace().join("auth").is_dir());
+}
+
+#[test]
+fn add_needed_refuses_two_providers_with_one_last_name_and_adds_nothing() {
+    let setup = Setup::new();
+    let inbox = app(
+        "web",
+        "http",
+        &(need("auth", "auth", "api")
+            + "[needs.sso]\nrepo = \"github.com/other/auth\"\nfrom = \"api\"\n\n"),
+    );
+    setup.origin("inbox", &[("mxv.toml", &inbox)]);
+    setup.origin("auth", &[]);
+    setup.origin("other/auth", &[]);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    for run in [&["--dry-run"][..], &[]] {
+        let args = [&["add", "-w", "triage", "--needed"][..], run].concat();
+        let (exit, document, stderr) = setup.json(&args);
+        assert_eq!(exit, 1, "{args:?}: {document}{stderr}");
+        assert_eq!(document["code"], "mxv::checkout::name_taken", "{document}");
+        assert_eq!(
+            document["message"],
+            "the checkouts of github.com/acme/auth and github.com/other/auth would both take the folder auth",
+            "{document}"
+        );
+        assert_eq!(
+            document["recovery"]["text"],
+            "give the checkout of github.com/other/auth another folder with `mxv add --repo github.com/other/auth --as <FOLDER>`, and run `mxv add --needed` again",
+            "{document}"
+        );
+        assert!(!setup.workspace().join("auth").exists(), "{args:?}");
+    }
+    let (exit, document, stderr) = setup.json(&[
+        "add",
+        "-w",
+        "triage",
+        "--repo",
+        "github.com/other/auth",
+        "--as",
+        "sso",
+    ]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        rows(&document),
+        [
+            row("inbox", "auth", "added", Some("auth")),
+            row("inbox", "sso", "present", Some("sso")),
+        ]
+    );
 }
 
 #[test]

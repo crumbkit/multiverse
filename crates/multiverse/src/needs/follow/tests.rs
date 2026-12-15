@@ -4,15 +4,20 @@ use std::path::PathBuf;
 use crate::manifest::deployed::Deployed;
 use crate::mirror::RepoOrigin;
 use crate::needs::follow::{
-    Consumer, Fetch, Fetched, Known, NeededState, WalkNeed, follow, walk_needs,
+    Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, WalkNeed, follow, walk_needs,
 };
 use crate::needs::{Need, NeedVariable, Provider};
 
 /// Returns the need `name` of the repository `github.com/acme/<repo>`.
 fn need(name: &str, repo: &str) -> Need {
+    need_of(name, &format!("github.com/acme/{repo}"))
+}
+
+/// Returns the need `name` of the repository with the origin key `key`.
+fn need_of(name: &str, key: &str) -> Need {
     Need {
         name: name.to_owned(),
-        provider: Provider::Repo(RepoOrigin::parse(&format!("github.com/acme/{repo}")).unwrap()),
+        provider: Provider::Repo(RepoOrigin::parse(key).unwrap()),
         from: "api".to_owned(),
         line: 1,
     }
@@ -228,4 +233,80 @@ fn a_need_is_optional_only_when_every_variable_that_binds_it_is_optional() {
             ("txn".to_owned(), true)
         ]
     );
+}
+
+/// Returns the walk from an `inbox` that requires `auth` of
+/// `github.com/acme/auth` and `sso` of `github.com/other/auth`, where the
+/// workspace has no checkout of either.
+fn shared_last_name() -> Walk {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![
+            required("auth", "auth"),
+            WalkNeed {
+                need: need_of("sso", "github.com/other/auth"),
+                required: true,
+            },
+        ],
+    )];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    follow(&start, &known, &mut Providers::default())
+}
+
+#[test]
+fn two_providers_with_one_last_name_clash_on_their_folder() {
+    let walk = shared_last_name();
+    assert_eq!(
+        walk.clash(["inbox"]),
+        Some(Clash {
+            folder: "auth".to_owned(),
+            origin: RepoOrigin::parse("github.com/other/auth").unwrap(),
+            holder: Holder::Provider(RepoOrigin::parse("github.com/acme/auth").unwrap()),
+        })
+    );
+}
+
+#[test]
+fn a_provider_clashes_with_a_checkout_of_another_repository_in_its_folder() {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![required("auth", "auth")],
+    )];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    let walk = follow(&start, &known, &mut Providers::default());
+    assert_eq!(
+        walk.clash(["inbox", "Auth"]),
+        Some(Clash {
+            folder: "auth".to_owned(),
+            origin: RepoOrigin::parse("github.com/acme/auth").unwrap(),
+            holder: Holder::Checkout,
+        })
+    );
+}
+
+#[test]
+fn providers_whose_folders_differ_do_not_clash() {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![required("auth", "auth"), required("txn", "txn")],
+    )];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    let walk = follow(&start, &known, &mut Providers::default());
+    assert_eq!(walk.adds.len(), 2);
+    assert_eq!(walk.clash(["inbox"]), None);
 }

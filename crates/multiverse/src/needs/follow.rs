@@ -36,9 +36,12 @@ pub struct WalkNeed {
     pub required: bool,
 }
 
-/// Returns each need of `needs` with whether it is required, as decision
-/// b348 reads it: a need is optional only when every provided variable of
-/// `bound` whose bind names it is optional in local mode.
+/// Returns each need of `needs` with whether it is required. A need's
+/// `[needs.*]` table names only its provider, and the starmap entries whose
+/// bind names the need say whether each variable is required, so whether
+/// the need is required is read from those entries and lives in one file.
+/// A need is optional only when every provided variable of `bound` whose
+/// bind names it is optional in local mode.
 #[must_use]
 pub fn walk_needs(needs: &[Need], bound: &[NeedVariable]) -> Vec<WalkNeed> {
     needs
@@ -257,7 +260,65 @@ pub fn follow(start: &[Consumer], known: &Known<'_>, fetch: &mut dyn Fetch) -> W
     walk
 }
 
+/// What already has the folder that a provider of the walk would take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Holder {
+    /// A provider that the walk found earlier, with this origin.
+    Provider(RepoOrigin),
+    /// A checkout that the workspace has.
+    Checkout,
+}
+
+/// A provider of the walk whose folder something else already has, so
+/// `mxv add` of it would fail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Clash {
+    /// The folder.
+    pub folder: String,
+    /// The origin of the provider that would take it.
+    pub origin: RepoOrigin,
+    /// What already has it.
+    pub holder: Holder,
+}
+
 impl Walk {
+    /// Returns the first provider to add whose folder, compared without
+    /// case, is one of `folders`, the checkout folders of the workspace,
+    /// or the folder of a provider found before it. Two repositories with
+    /// one last name, such as `github.com/acme/auth` and
+    /// `github.com/other/auth`, both get the folder `auth`, and the second
+    /// `mxv add` would fail, so `mxv add --needed` checks this before it
+    /// adds anything.
+    #[must_use]
+    pub fn clash<'a>(&self, folders: impl IntoIterator<Item = &'a str> + Clone) -> Option<Clash> {
+        self.adds
+            .iter()
+            .enumerate()
+            .find_map(|(index, (origin, folder))| {
+                let holder = if folders
+                    .clone()
+                    .into_iter()
+                    .any(|taken| taken.eq_ignore_ascii_case(folder))
+                {
+                    Holder::Checkout
+                } else {
+                    let (earlier, _) = self
+                        .adds
+                        .iter()
+                        .take(index)
+                        .find(|(_, taken)| taken.eq_ignore_ascii_case(folder))?;
+                    Holder::Provider(earlier.clone())
+                };
+                Some(Clash {
+                    folder: folder.clone(),
+                    origin: origin.clone(),
+                    holder,
+                })
+            })
+    }
+
     /// Marks the provider in `folder` as added in each row that names it.
     pub fn added(&mut self, folder: &str) {
         for row in &mut self.rows {

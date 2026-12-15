@@ -14,7 +14,8 @@ use std::process::ExitCode;
 
 use crumbkit::{Batch, Code, Document, Failure, Row, Run};
 use multiverse::needs::follow::{
-    self, Consumer, Fetch, Fetched, Known, NeededState, Walk, checkout_of, walk_needs,
+    self, Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, checkout_of,
+    walk_needs,
 };
 use multiverse::needs::{self, Provider};
 use multiverse::{Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces};
@@ -23,7 +24,7 @@ use serde::Serialize;
 
 use crate::cli::AddArgs;
 use crate::environment::Environment;
-use crate::failures::MxvFailure;
+use crate::failures::{CHECKOUT_NAME_TAKEN, MxvFailure};
 use crate::run_failures::RunFailure;
 use crate::{processes, verbs};
 
@@ -67,6 +68,56 @@ impl fmt::Display for Unreachable {
 }
 
 impl std::error::Error for Unreachable {}
+
+/// Two providers of the walk whose repositories share a last name, so both
+/// would take one folder.
+#[derive(Debug, Failure)]
+#[failure(
+    code = CHECKOUT_NAME_TAKEN,
+    hint = "give the checkout of {second} another folder with `mxv add --repo {second} --as <FOLDER>`, and run `mxv add --needed` again",
+    field(folder = folder, first = first, second = second)
+)]
+pub(crate) struct SharedFolder {
+    /// The folder that both would take.
+    folder: String,
+    /// The origin key of the provider that the walk found first.
+    first: String,
+    /// The origin key of the provider that the walk found second.
+    second: String,
+}
+
+impl fmt::Display for SharedFolder {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the checkouts of {} and {} would both take the folder {}",
+            self.first, self.second, self.folder
+        )
+    }
+}
+
+impl std::error::Error for SharedFolder {}
+
+/// Returns the failure of `clash`: [`MxvFailure::FolderTaken`], which
+/// `mxv add` of the provider would print, when a checkout of the workspace
+/// has the folder, or [`SharedFolder`] when an earlier provider of the walk
+/// would take it.
+fn refused(clash: Clash) -> crumbkit::Error {
+    let second = key_of(&clash.origin);
+    match clash.holder {
+        Holder::Provider(first) => SharedFolder {
+            folder: clash.folder,
+            first: key_of(&first),
+            second,
+        }
+        .into(),
+        Holder::Checkout | _ => MxvFailure::FolderTaken {
+            repository: second.into(),
+            folder: clash.folder,
+        }
+        .into(),
+    }
+}
 
 /// Runs `mxv add --needed` and prints its result.
 pub(crate) fn finish(output: Run, environment: &Environment, args: &AddArgs) -> ExitCode {
@@ -131,6 +182,16 @@ fn needed(
             workspaces: &workspaces,
         },
     );
+    // The dry run refuses as the run does, and the run adds nothing when a
+    // later add would fail on its folder.
+    if let Some(clash) = walk.clash(
+        workspace
+            .checkouts
+            .iter()
+            .map(|checkout| checkout.name.as_str()),
+    ) {
+        return Err(refused(clash));
+    }
     crate::say(
         &walk
             .no_manifest
