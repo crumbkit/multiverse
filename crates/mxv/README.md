@@ -873,14 +873,14 @@ process, in `$XDG_STATE_HOME/mxv/phase/grants/`. Before `mxv up` or
 `mxv restart` builds, stops or starts anything, it compares the selected
 host processes and their dependencies with that grant. A process that is
 new, that adds a `write`, `listen` or `connect` entry, or that loses its
-`permissions` table asks for more. At a terminal, mxv lists what each one
-asks for and asks `Grant them? [y/N]`, and a yes widens the grant for
-every workspace of the repository. After `mxv reclaim`, `mxv up` without
+`permissions` table asks for more. When a person runs the command at a
+terminal, mxv lists what each one asks for and asks `Grant them? [y/N]`,
+and a yes widens the grant for every workspace of the repository. After `mxv reclaim`, `mxv up` without
 names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
-repository fails with `mxv::grants::busy` and starts nothing. Without a terminal, or with
-`--no-input`, the command fails with `mxv::permissions::not_granted` and
-changes nothing, and `mxv exec` refuses the same way. No flag or variable
+repository fails with `mxv::grants::busy` and starts nothing. Without a
+terminal, with `--no-input`, or when a coding agent runs it, the command
+fails with `mxv::permissions::not_granted` and changes nothing, and `mxv exec` refuses the same way. No flag or variable
 approves a grant. A change that keeps or narrows permissions asks nothing,
 and the grant keeps its wider value.
 
@@ -1215,7 +1215,8 @@ is. The Keychain exists only on macOS; elsewhere a secret without a
 bind and a generated variable are unavailable.
 
 mxv reads a 1Password reference or a source table's credential for a unit
-only after a person granted it. At a terminal, `up` and `restart` ask after
+only after a person granted it. When a person runs them at a terminal, `up`
+and `restart` ask after
 the permission question, naming each unit, variable, store, reference and
 the file that chose the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
@@ -1278,8 +1279,8 @@ affects only its unit:
   which unit it needed, in a `warning:` note.
 
 Every other unit starts, and the command exits with 1. Without a terminal,
-or with `--no-input`, mxv asks nothing, so a unit with an ungranted
-reference fails as `not_granted`.
+with `--no-input`, or when a coding agent runs it, mxv asks nothing, so a
+unit with an ungranted reference fails as `not_granted`.
 
 The values never enter phase's plan, the run record, the logs or the
 document that `up` prints. The plan names each secret variable as
@@ -2074,7 +2075,8 @@ HTTPS uses Caddy's own certificate authority. Until `mxv proxy trust` or
 `mxv proxy install` runs, a browser warns about the certificate. Both ask
 first, need a terminal and raise the system's own password prompt, so an agent
 never runs them and a person runs one of them once. No flag answers their
-question. Without a terminal, or with `--no-input`, `mxv proxy trust` refuses
+question. Without a terminal, with `--no-input`, or when a coding agent runs
+them, `mxv proxy trust` refuses
 with `mxv::proxy::trust_needs_terminal`, and `mxv proxy install` still starts
 Caddy and then refuses with the same code. A machine with no workspace that
 declares a route gets a Caddy that holds only its certificate authority, so a
@@ -2297,8 +2299,8 @@ host, so you can judge the host before you sign in to it.
 
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's
-`sign_in`. At a terminal, `mxv preflight` lists each secret whose check and
-`sign_in` no approval covers and asks `[y/N]`. A yes adds a line of the
+`sign_in`. When a person runs it at a terminal, `mxv preflight` lists each
+secret whose check and `sign_in` no approval covers and asks `[y/N]`. A yes adds a line of the
 scope, the secret's name, the check's words and the `sign_in` to
 `$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
 approval covers every workspace of the same repositories that declares the
@@ -2316,8 +2318,8 @@ while it reads and rewrites it, so two yeses at once both land. A line
 that mxv wrote before an approval covered the `sign_in` approves nothing,
 and the prompt says why it asks again; a yes replaces it. mxv keeps a line it cannot read
 and approves nothing with it. Without a terminal,
-or with `--no-input`, nothing is approved. `new`, `restore` and `up` never ask and never run an
-unapproved check. Their warning names it, and its `preflight` result gives
+with `--no-input`, or when a coding agent runs it, nothing is approved.
+`new`, `restore` and `up` never ask and never run an unapproved check. Their warning names it, and its `preflight` result gives
 the reason `not_approved`. A workspace with several checkouts reads the
 workspace manifest and each checkout's own `mxv.toml`, and lists a secret once
 when two files declare it with the same `check` and `sign_in`.

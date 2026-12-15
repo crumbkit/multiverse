@@ -19,9 +19,10 @@ workspace may need to act on.
 ### Changed
 
 - mxv asks the questions of `mxv up`, `mxv restart`, `mxv grant`,
-  `mxv preflight` and `mxv proxy install` only when no coding agent runs
-  it, as `mxv remove` already did, so an agent in a terminal pane gets the
-  refusal a script gets instead of a question it cannot answer.
+  `mxv preflight`, `mxv proxy install` and `mxv proxy trust` only when no
+  coding agent runs it, as `mxv remove` already did, so an agent in a
+  terminal pane gets the refusal a script gets instead of a question it
+  cannot answer.
 - `mxv sweep` and the sweep before `mxv new` say that mxv could not check
   whether a branch merged, and why, when `gh` is missing, fails, times out
   or prints a list that mxv cannot read. Before, they said the branch was
