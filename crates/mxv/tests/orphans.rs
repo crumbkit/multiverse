@@ -757,3 +757,37 @@ fn the_question_about_one_leftover_names_its_path() {
     assert_eq!(exit, 0, "{shown}");
     assert!(!files.exists());
 }
+
+#[test]
+fn the_question_names_the_mysql_databases_of_orphaned_service_data() {
+    let setup = Setup::new();
+    let services = setup.root().join("data/mxv/services").join(WITH_LOGS);
+    write(&services.join("mysql/ibdata1"), "");
+    let item = format!(
+        "mxv would delete {} (SIZE), the service data of the workspace id {WITH_LOGS}, which no record holds.\n",
+        services.display()
+    );
+
+    let asked = Asked::start(&setup, &["repair", "--orphans"]);
+    assert_eq!(
+        asked.question,
+        format!("{item}Service data holds a workspace's MySQL databases.\nDelete 1 path? [y/N] ")
+    );
+    let (exit, shown) = asked.answer("n");
+    assert_eq!(exit, 1, "{shown}");
+    assert!(shown.contains("mxv::confirmation::declined"), "{shown}");
+    assert!(services.exists());
+
+    write(&services.join("postgres/PG_VERSION"), "18\n");
+    let asked = Asked::start(&setup, &["repair", "--orphans"]);
+    assert_eq!(
+        asked.question,
+        format!(
+            "{item}Service data holds a workspace's PostgreSQL and MySQL databases.\nDelete 1 path? [y/N] "
+        )
+    );
+    let (exit, shown) = asked.answer("n");
+    assert_eq!(exit, 1, "{shown}");
+    assert!(shown.contains("mxv::confirmation::declined"), "{shown}");
+    assert!(services.exists());
+}

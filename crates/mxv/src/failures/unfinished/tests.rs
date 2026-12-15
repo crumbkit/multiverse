@@ -325,3 +325,17 @@ fn an_unfinished_removal_names_the_mysql_databases_that_remain() {
         "{text}"
     );
 }
+
+#[test]
+fn an_unfinished_removal_without_mysql_data_keeps_its_words() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("postgres")).unwrap();
+    let mut failure = volumes_in_use();
+    failure.left.services = Some(dir.path().to_path_buf());
+    let text = failure.to_string();
+    assert!(
+        text.contains("which holds the PostgreSQL cluster and its secret"),
+        "{text}"
+    );
+    assert!(!text.contains("MySQL"), "{text}");
+}
