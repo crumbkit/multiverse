@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.12.0] - 2026-12-15
+
 ### Added
 
 - `mxv clean --all` runs the whole spring clean in three passes. It first
