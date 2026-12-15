@@ -33,6 +33,10 @@ use crate::processes::{answer, refuse_unfinished};
 use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure};
 use crate::verbs::parse_name;
 
+/// The form in which mxv shows a repository's name and paths, which come
+/// from its folder, which nothing checks.
+pub(crate) use multiverse::printable;
+
 #[cfg(test)]
 mod tests;
 
@@ -345,28 +349,6 @@ fn paths_of(ask: &PermissionAsk) -> String {
         .map(|path| printable(&shown(path)))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// Returns `text` with each control character, and each character that
-/// reorders text in a terminal, written as its Unicode escape, such as
-/// `\u{1b}`, so a folder name or an error that holds an escape sequence
-/// cannot hide or rewrite the lines of a question. A repository's name and
-/// paths come from its folder, which nothing checks.
-pub(crate) fn printable(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_control()
-            || matches!(
-                character,
-                '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-            )
-        {
-            shown.extend(character.escape_unicode());
-        } else {
-            shown.push(character);
-        }
-    }
-    shown
 }
 
 /// Returns the question that asks a person to grant everything that

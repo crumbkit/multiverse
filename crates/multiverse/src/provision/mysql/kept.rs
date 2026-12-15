@@ -12,7 +12,6 @@
 //! left when it died is removed by the next `up`, which holds the
 //! workspace's lock.
 
-use std::fmt::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
@@ -20,6 +19,7 @@ use std::time::Duration;
 use super::{ACCOUNTS, MysqlSpec, OPTION_FILE, Run};
 use crate::clock;
 use crate::disk::service_data::ServiceSecret;
+use crate::printable::printable;
 use crate::service::HOST;
 use crate::service::native::mysql::server::ADMIN;
 use crate::store;
@@ -111,12 +111,12 @@ enum Quote {
 }
 
 impl Quote {
-    /// Returns `text` with each control character escaped, quoted.
+    /// Returns `text` as [`printable`] shows it, quoted.
     fn quoted(self, text: &str) -> String {
-        let escaped = escaped(text);
+        let shown = printable(text);
         match self {
-            Self::Bare => escaped,
-            Self::Backticks => format!("`{escaped}`"),
+            Self::Bare => shown,
+            Self::Backticks => format!("`{shown}`"),
         }
     }
 }
@@ -151,7 +151,7 @@ fn line(kept: &Kept, quote: Quote, account: &str, provision: &str) -> String {
         .map(|object| {
             format!(
                 "the {} {}.{}",
-                escaped(&object.kind),
+                printable(&object.kind),
                 quote.quoted(&object.schema),
                 quote.quoted(&object.name)
             )
@@ -182,19 +182,6 @@ fn listed(items: &[String]) -> String {
         [one] => one.clone(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
-}
-
-/// Returns `text` with each control character written as `\u{..}`. Object
-/// names come from a unit, and the line reaches a terminal.
-fn escaped(text: &str) -> String {
-    text.chars().fold(String::new(), |mut out, c| {
-        if c.is_control() {
-            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
-        } else {
-            out.push(c);
-        }
-        out
-    })
 }
 
 /// Returns `text` as the server holds it: the client's `--batch` mode

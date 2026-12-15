@@ -642,14 +642,16 @@ fn the_object_query_lists_schema_kind_and_name_of_views_triggers_routines_and_ev
 /// Writes a fake `mysql` into `dir` that appends its standard input to
 /// `calls`, lists the account `app-gone.app-db`@`127.0.0.1` when asked
 /// for the accounts, lists it as a definer when `defines` is set, and then
-/// lists its trigger and event.
-fn defining_client(dir: &Path, defines: bool) -> std::path::PathBuf {
+/// lists its trigger `trigger` and event.
+fn defining_client(dir: &Path, defines: bool, trigger: &str) -> std::path::PathBuf {
     let client = dir.join("mysql");
     let calls = dir.join("calls");
     let definer = if defines {
-        "*'SELECT DEFINER FROM'*) printf 'app-gone.app-db@127.0.0.1\\n';;\n*'ROW_NUMBER()'*) printf 'app-gone.app-db@127.0.0.1\\tapp-db\\tevent\\ttick\\t2\\napp-gone.app-db@127.0.0.1\\tapp-db\\ttrigger\\tcopy\\t2\\n';;\n"
+        format!(
+            "*'SELECT DEFINER FROM'*) printf 'app-gone.app-db@127.0.0.1\\n';;\n*'ROW_NUMBER()'*) printf 'app-gone.app-db@127.0.0.1\\tapp-db\\tevent\\ttick\\t2\\napp-gone.app-db@127.0.0.1\\tapp-db\\ttrigger\\t{trigger}\\t2\\n';;\n"
+        )
     } else {
-        ""
+        String::new()
     };
     std::fs::write(
         &client,
@@ -663,13 +665,19 @@ fn defining_client(dir: &Path, defines: bool) -> std::path::PathBuf {
     client
 }
 
-/// Runs the provisioning with [`defining_client`] and returns its log and
-/// the client's calls.
+/// Runs the provisioning with [`defining_client`] and the trigger `copy`,
+/// and returns its log and the client's calls.
 fn provision_logged(defines: bool) -> (Vec<String>, String) {
+    provision_logged_with(defines, "copy")
+}
+
+/// Runs the provisioning with [`defining_client`] and the trigger
+/// `trigger`, and returns its log and the client's calls.
+fn provision_logged_with(defines: bool, trigger: &str) -> (Vec<String>, String) {
     let dir = tempfile::tempdir().unwrap();
     let data = ServiceData::at(dir.path().join("services"));
     std::fs::create_dir_all(data.mysql_run()).unwrap();
-    let client = defining_client(dir.path(), defines);
+    let client = defining_client(dir.path(), defines, trigger);
     let mut manifest = Manifest::parse(MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
     manifest.mysql_prefix = Some("app".to_owned());
     let spec = MysqlSpec::of(&manifest, &client, Some(&data)).unwrap();
@@ -717,8 +725,8 @@ fn a_run_that_keeps_nothing_logs_only_its_databases() {
 /// for `mxv up`'s query: it appends its arguments, its login-file and
 /// client variables, and the permission bits of its option file and that
 /// file's directory to `calls`, then lists the account
-/// `app-gone.app-db`@`127.0.0.1` with its trigger, or exits with 1 when
-/// `fail` is set.
+/// `app-gone.app-db`@`127.0.0.1` with its trigger `copy`, or exits with 1
+/// when `fail` is set.
 struct UpQuery {
     dir: tempfile::TempDir,
     spec: MysqlSpec,
@@ -726,15 +734,22 @@ struct UpQuery {
 
 impl UpQuery {
     fn new(fail: bool) -> Self {
+        Self::with_trigger(fail, "copy")
+    }
+
+    /// As [`UpQuery::new`], with the trigger named `trigger`.
+    fn with_trigger(fail: bool, trigger: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = ServiceData::at(dir.path().join("services"));
         std::fs::create_dir_all(data.mysql_run()).unwrap();
         let client = dir.path().join("mysql");
         let calls = dir.path().join("calls");
         let ending = if fail {
-            "echo 'ERROR 2002 (HY000): no server' >&2; exit 1\n"
+            "echo 'ERROR 2002 (HY000): no server' >&2; exit 1\n".to_owned()
         } else {
-            "case \"$input\" in *'FROM mysql.user'*) printf 'app-gone.app-db\\t127.0.0.1\\n';; *'ROW_NUMBER()'*) printf 'app-gone.app-db@127.0.0.1\\tapp-db\\ttrigger\\tcopy\\t1\\n';; esac\nexit 0\n"
+            format!(
+                "case \"$input\" in *'FROM mysql.user'*) printf 'app-gone.app-db\\t127.0.0.1\\n';; *'ROW_NUMBER()'*) printf 'app-gone.app-db@127.0.0.1\\tapp-db\\ttrigger\\t{trigger}\\t1\\n';; esac\nexit 0\n"
+            )
         };
         std::fs::write(
             &client,
@@ -826,6 +841,43 @@ fn ups_query_creates_no_client_cnf_when_none_existed() {
         )),
         "{calls}"
     );
+}
+
+/// Trigger names that a unit chose, each with the text that the up warning
+/// and the log line show for it: a right-to-left override, and an escape
+/// sequence with the eight-bit control sequence introducer.
+const UNSAFE_TRIGGERS: [(&str, &str); 2] = [
+    ("a\u{202e}b", "a\\u{202e}b"),
+    ("a\u{1b}[2Jb\u{9b}c", "a\\u{1b}[2Jb\\u{9b}c"),
+];
+
+#[test]
+fn ups_warning_escapes_a_trigger_name_that_reorders_or_rewrites_the_terminal() {
+    for (trigger, shown) in UNSAFE_TRIGGERS {
+        let query = UpQuery::with_trigger(false, trigger);
+        assert_eq!(
+            query.run(),
+            [format!(
+                "the MySQL account `app-gone.app-db` is no longer used but stays locked, because it owns the trigger `app-db`.`{shown}`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
+            )]
+        );
+    }
+}
+
+#[test]
+fn the_provision_log_escapes_a_trigger_name_that_reorders_or_rewrites_the_terminal() {
+    for (trigger, shown) in UNSAFE_TRIGGERS {
+        let (logged, _) = provision_logged_with(true, trigger);
+        assert_eq!(
+            logged,
+            [
+                format!(
+                    "mysql account app-gone.app-db is no longer used but stays locked, because it owns the event app-db.tick and the trigger app-db.{shown}, which still run with its rights; drop them and the next mxv-provision run removes the account"
+                ),
+                "mysql databases app-api_db, app-db and their accounts exist".to_owned(),
+            ]
+        );
+    }
 }
 
 #[test]
