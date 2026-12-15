@@ -542,3 +542,23 @@ fn the_script_refuses_a_missing_repeated_or_unknown_job_and_admits_each_job_once
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
     }
 }
+
+#[test]
+fn standards_toml_leaves_base_24_not_reported_because_mxv_holds_secrets() {
+    // mxv holds the Postgres and MySQL admin passwords and Keychain secrets
+    // in multiverse's own `Redacted` type, so BASE-24 applies. Whether
+    // `Redacted` meets it is a choice for a later binding or opt-out, so
+    // until then standards.toml declares nothing for it and trew reports it
+    // as not_reported.
+    let standards = table("standards.toml");
+    for key in ["not_applicable", "opt_out"] {
+        let declared: Vec<&str> = tables(&standards, key)
+            .into_iter()
+            .map(|declaration| string(declaration, "rule"))
+            .collect();
+        assert!(
+            !declared.contains(&"rust-standards/BASE-24"),
+            "standards.toml names rust-standards/BASE-24 in [[{key}]]: {declared:?}"
+        );
+    }
+}
