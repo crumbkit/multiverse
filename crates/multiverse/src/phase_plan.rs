@@ -341,13 +341,6 @@ pub(crate) struct Built {
     pub(crate) notes: BTreeMap<String, Vec<ProcessNote>>,
     /// The dependency plan of the units, which passed every check of
     /// [`crate::needs::check`], boxed so that the plan stays small.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the checks read the plan while it is built, and only the tests read it afterwards"
-        )
-    )]
     pub(crate) needs: Box<needs::Plan>,
 }
 

@@ -36,6 +36,7 @@ use crate::failures::MxvFailure;
 use crate::failures::origin::repository_origin_recovery;
 use crate::run_failures::RunFailure;
 
+pub(crate) mod met;
 #[cfg(test)]
 mod tests;
 
@@ -62,6 +63,10 @@ pub(crate) struct NeedsArgs {
         action = clap::ArgAction::Append
     )]
     pub(crate) repos: Vec<String>,
+
+    /// Read the checkouts of workspace NAME and say which checkout meets each need, and the URL each bound variable receives
+    #[arg(short, long, value_name = "NAME", conflicts_with = "repos")]
+    pub(crate) workspace: Option<String>,
 }
 
 /// The document that `mxv needs` prints.
@@ -285,8 +290,12 @@ impl Row for NeedsRow {
 }
 
 /// Prints the needs and provides of each directory of `args` in the format
-/// that `output` chooses, and returns the exit code.
+/// that `output` chooses, or with `-w` what meets each need of a
+/// workspace, and returns the exit code.
 pub(crate) fn finish(output: Run, environment: &Environment, args: &NeedsArgs) -> ExitCode {
+    if args.workspace.is_some() {
+        return met::finish(output, environment, args);
+    }
     crumbkit::finish(
         output,
         NEEDS,

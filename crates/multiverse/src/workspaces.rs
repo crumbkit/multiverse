@@ -30,6 +30,7 @@ mod clone_tests;
 mod host_tests;
 #[cfg(test)]
 mod multi_tests;
+mod provider;
 mod source;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -43,8 +44,7 @@ pub enum Mode {
     DryRun,
 }
 
-/// The workspaces whose records one store keeps and whose checkouts one
-/// backend makes.
+/// The workspaces whose records one store keeps and whose checkouts one backend makes.
 ///
 /// A workspace lives in a directory below a root directory that the caller
 /// passes to [`Workspaces::create`]. A workspace named `reading-list` of the repository `app` lives at

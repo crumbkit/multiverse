@@ -16,7 +16,7 @@
       "description": "The rows of the page, up to the limit.",
       "type": "array",
       "items": {
-        "$ref": "#/$defs/ProcessRow"
+        "$ref": "#/$defs/StatusRow"
       }
     },
     "total": {
@@ -111,8 +111,8 @@
     "summary"
   ],
   "$defs": {
-    "ProcessRow": {
-      "description": "One unit of a workspace, as `up`, `down`, `restart`\nand `status` print it.",
+    "StatusRow": {
+      "description": "One unit of a workspace, as `mxv status` prints it.",
       "type": "object",
       "properties": {
         "name": {
@@ -192,6 +192,20 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/NoteRow"
+          }
+        },
+        "checkout": {
+          "description": "The folder of the checkout whose mxv.toml declares the unit, or null for a unit of the workspace manifest or of mxv's own services",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "endpoints": {
+          "description": "Each named port of the unit with its host address, such as `127.0.0.1:54012`, its URL when the unit listens on it, and the proxy's URL when it is a route. An smtp service adds its `inbox` page and an ses service its `outbox`. Each is null until the first `mxv up`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Endpoint"
           }
         }
       },
@@ -300,6 +314,43 @@
           "type": "string",
           "const": "info"
         }
+      ]
+    },
+    "Endpoint": {
+      "description": "One named port of a unit.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The port's name in the merged manifest, or `inbox` or `outbox` for\na service's page.",
+          "type": "string"
+        },
+        "address": {
+          "description": "The host address, such as `127.0.0.1:54012`, or null until the\nfirst `mxv up` gave the workspace its ports.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The URL that the unit serves on the port, or null when it does not\nlisten on it or the URL would hold a password.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "route": {
+          "description": "The proxy's URL of the port, when it is a route, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "url",
+        "route"
       ]
     },
     "StatusSummary": {

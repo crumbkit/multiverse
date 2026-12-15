@@ -119,10 +119,11 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `--repo <PATH|ORIGIN>`: The git repository to check out, any directory inside it, or an origin URL. Required.
+- `--repo <PATH|ORIGIN>`: The git repository to check out, any directory inside it, or an origin URL
 - `--as <FOLDER>`: The checkout's folder, which defaults to the repository's name
 - `--no-clone`: Clone none of the repository's ignored directories, such as node\_modules/, into the new checkout
 - `--manifest <FILE>`: Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
+- `--needed`: Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added
 - `--dry-run`: Report what the command would change, and change nothing
 
 ### Examples
@@ -289,6 +290,7 @@ For each --repo, mxv finds the git checkout that holds the directory and reads t
 ### Arguments
 
 - `--repo <DIR>`: A directory inside a git checkout to read, given once for each checkout, which defaults to the current directory. Takes more than one value. Default: `.`.
+- `-w`, `--workspace <NAME>`: Read the checkouts of workspace NAME and say which checkout meets each need, and the URL each bound variable receives
 
 ### Examples
 
@@ -489,6 +491,8 @@ mxv status -w reading-list
 ### Columns that `--long` adds
 
 - `log`: The unit's log file, which `mxv logs` prints, or null for a container, whose output docker keeps and `mxv logs` also prints.
+- `checkout`: The folder of the checkout whose mxv.toml declares the unit, or null for a unit of the workspace manifest or of mxv's own services.
+- `endpoints`: Each named port of the unit with its host address, such as `127.0.0.1:54012`, its URL when the unit listens on it, and the proxy's URL when it is a route. An smtp service adds its `inbox` page and an ses service its `outbox`. Each is null until the first `mxv up`.
 
 Effects: read-only, closed-world.
 

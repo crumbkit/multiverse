@@ -52,8 +52,7 @@ pub struct Cli {
 }
 
 /// The `mxv` command's tool record: its root verbs, goal headings and leaves. The workspace
-/// verbs sit directly under the root, and every other command keeps
-/// crumbkit's resource-verb form.
+/// verbs sit directly under the root, and every other command keeps crumbkit's resource-verb form.
 pub const TOOL: Tool = Tool::new().help(HELP);
 
 /// The help record of the `mxv` command.
@@ -686,8 +685,7 @@ pub(crate) struct NewArgs {
     pub(crate) dry_run: DryRun,
 }
 
-/// Reads one `--board-mount` as the board's directory, a colon and the
-/// mount's path in the board.
+/// Reads one `--board-mount` as the board's directory, a colon and the mount's path in the board.
 fn board_mount(text: &str) -> Result<multiverse::BoardMount, String> {
     let (board, path) = text
         .rsplit_once(':')
@@ -709,8 +707,8 @@ pub(crate) struct AddArgs {
     pub(crate) workspace: Option<String>,
 
     /// The git repository to check out, any directory inside it, or an origin URL
-    #[arg(long, value_name = "PATH|ORIGIN")]
-    pub(crate) repo: PathBuf,
+    #[arg(long, value_name = "PATH|ORIGIN", required_unless_present = "needed")]
+    pub(crate) repo: Option<PathBuf>,
 
     /// The checkout's folder, which defaults to the repository's name
     #[arg(long = "as", value_name = "FOLDER")]
@@ -724,13 +722,16 @@ pub(crate) struct AddArgs {
     #[arg(long, value_name = "FILE")]
     pub(crate) manifest: Option<PathBuf>,
 
+    /// Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added
+    #[arg(long, conflicts_with_all = ["repo", "folder"])]
+    pub(crate) needed: bool,
+
     /// Print the workspace that the command would make, and change nothing.
     #[command(flatten)]
     pub(crate) dry_run: DryRun,
 }
 
-/// One `--repo` of `mxv new`, with the folder that the `--as` right after
-/// it gives.
+/// One `--repo` of `mxv new`, with the folder that the `--as` right after it gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepoArg {
     /// The repository, or any directory inside it, or an origin.
@@ -743,8 +744,7 @@ pub(crate) struct RepoArg {
 /// folder of the `--repo` right before it. In `--repo api,web --as w`
 /// that is `web`, because clap gives each value of a comma list its own
 /// position. Clap's derive, which reads
-/// each argument on its own, cannot pair them, and this type reads their
-/// positions instead.
+/// each argument on its own, cannot pair them, and this type reads their positions instead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Repos {
     /// The repositories, in the order given.

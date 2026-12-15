@@ -3,8 +3,9 @@ Print what each checkout needs from other repositories, and what it provides to 
 Usage: mxv needs [OPTIONS]
 
 Options:
-      --repo <DIR>  A directory inside a git checkout to read, given once for each checkout, which defaults to the current directory [default: .]
-  -h, --help        Print help (see more with '--help')
+      --repo <DIR>        A directory inside a git checkout to read, given once for each checkout, which defaults to the current directory [default: .]
+  -w, --workspace <NAME>  Read the checkouts of workspace NAME and say which checkout meets each need, and the URL each bound variable receives
+  -h, --help              Print help (see more with '--help')
 
 Examples:
   mxv needs --repo harness --repo dispatcher

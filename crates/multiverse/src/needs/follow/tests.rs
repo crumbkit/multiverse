@@ -1,0 +1,312 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use crate::manifest::deployed::Deployed;
+use crate::mirror::RepoOrigin;
+use crate::needs::follow::{
+    Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, WalkNeed, follow, walk_needs,
+};
+use crate::needs::{Need, NeedVariable, Provider};
+
+/// Returns the need `name` of the repository `github.com/acme/<repo>`.
+fn need(name: &str, repo: &str) -> Need {
+    need_of(name, &format!("github.com/acme/{repo}"))
+}
+
+/// Returns the need `name` of the repository with the origin key `key`.
+fn need_of(name: &str, key: &str) -> Need {
+    Need {
+        name: name.to_owned(),
+        provider: Provider::Repo(RepoOrigin::parse(key).unwrap()),
+        from: "api".to_owned(),
+        line: 1,
+    }
+}
+
+/// Returns the required need `name` of `repo`.
+fn required(name: &str, repo: &str) -> WalkNeed {
+    WalkNeed {
+        need: need(name, repo),
+        required: true,
+    }
+}
+
+/// A provider for each repository name, and each origin key fetched.
+#[derive(Default)]
+struct Providers {
+    /// What a fetch of each repository returns.
+    read: BTreeMap<String, Fetched>,
+    /// The folder of each origin fetched, in order.
+    fetched: Vec<String>,
+}
+
+impl Fetch for Providers {
+    fn fetch(&mut self, origin: &RepoOrigin) -> Fetched {
+        let folder = origin.folder().unwrap();
+        self.fetched.push(folder.clone());
+        self.read
+            .get(&folder)
+            .cloned()
+            .unwrap_or(Fetched::NoManifest)
+    }
+}
+
+/// Returns the folder, state and provider folder of each row of the walk
+/// from `start` with `providers`, where the workspace has the checkouts
+/// `has`, each a folder and the repository it checks out.
+fn walked(
+    start: &[Consumer],
+    has: &[(&str, &str)],
+    deployed: &BTreeMap<String, Deployed>,
+    providers: &mut Providers,
+) -> Vec<(String, String, NeededState, Option<String>)> {
+    let has: Vec<(String, PathBuf)> = has
+        .iter()
+        .map(|(folder, repo)| {
+            let origin = RepoOrigin::parse(&format!("github.com/acme/{repo}")).unwrap();
+            ((*folder).to_owned(), origin.key().to_path_buf())
+        })
+        .collect();
+    let checkout_of = |origin: &RepoOrigin| {
+        has.iter()
+            .find(|(_, key)| key == origin.key())
+            .map(|(folder, _)| folder.clone())
+    };
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed,
+    };
+    follow(start, &known, providers)
+        .rows
+        .into_iter()
+        .map(|row| (row.consumer, row.need.name, row.state, row.folder))
+        .collect()
+}
+
+#[test]
+fn a_cycle_of_needs_ends_with_each_provider_fetched_once() {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![required("auth", "auth")],
+    )];
+    let mut providers = Providers::default();
+    providers.read.insert(
+        "auth".to_owned(),
+        Fetched::Needs(vec![required("txn", "txn"), required("inbox", "inbox")]),
+    );
+    providers.read.insert(
+        "txn".to_owned(),
+        Fetched::Needs(vec![required("auth", "auth")]),
+    );
+    let rows = walked(
+        &start,
+        &[("inbox", "inbox")],
+        &BTreeMap::new(),
+        &mut providers,
+    );
+    assert_eq!(providers.fetched, ["auth", "txn"]);
+    let states: Vec<(&str, &str, NeededState)> = rows
+        .iter()
+        .map(|(consumer, need, state, _)| (consumer.as_str(), need.as_str(), *state))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("inbox", "auth", NeededState::WouldAdd),
+            ("auth", "txn", NeededState::WouldAdd),
+            ("auth", "inbox", NeededState::Present),
+            ("txn", "auth", NeededState::WouldAdd),
+        ]
+    );
+}
+
+#[test]
+fn optional_deployed_and_contract_needs_are_listed_and_never_fetched() {
+    let mut optional = required("billing", "billing");
+    optional.required = false;
+    let contract = WalkNeed {
+        need: Need {
+            provider: Provider::Contract("mail.v1".to_owned()),
+            ..need("mail", "mail")
+        },
+        required: true,
+    };
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![optional, contract, required("ledger", "ledger")],
+    )];
+    let mut deployed = BTreeMap::new();
+    deployed.insert(
+        "ledger".to_owned(),
+        Deployed {
+            folder: "ledger".to_owned(),
+            repo: None,
+            url: None,
+            consumers: BTreeMap::new(),
+            file: PathBuf::from("mxv.toml"),
+            line: 3,
+        },
+    );
+    let mut providers = Providers::default();
+    let rows = walked(&start, &[("inbox", "inbox")], &deployed, &mut providers);
+    assert!(providers.fetched.is_empty(), "{:?}", providers.fetched);
+    let states: Vec<NeededState> = rows.iter().map(|row| row.2).collect();
+    assert_eq!(
+        states,
+        [
+            NeededState::Optional,
+            NeededState::Contract,
+            NeededState::Deployed
+        ]
+    );
+}
+
+#[test]
+fn a_checkout_in_another_folder_meets_a_need_by_its_origin_key() {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![required("auth", "auth")],
+    )];
+    let mut providers = Providers::default();
+    let rows = walked(
+        &start,
+        &[("inbox", "inbox"), ("login", "auth")],
+        &BTreeMap::new(),
+        &mut providers,
+    );
+    assert!(providers.fetched.is_empty());
+    assert_eq!(rows[0].2, NeededState::Present);
+    assert_eq!(rows[0].3.as_deref(), Some("login"));
+}
+
+#[test]
+fn an_unreachable_provider_does_not_stop_the_walk() {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![required("auth", "auth"), required("txn", "txn")],
+    )];
+    let mut providers = Providers::default();
+    providers.read.insert(
+        "auth".to_owned(),
+        Fetched::Unreachable("git could not read from the origin".to_owned()),
+    );
+    let rows = walked(
+        &start,
+        &[("inbox", "inbox")],
+        &BTreeMap::new(),
+        &mut providers,
+    );
+    assert_eq!(providers.fetched, ["auth", "txn"]);
+    assert_eq!(rows[0].2, NeededState::Unreachable);
+    assert_eq!(rows[1].2, NeededState::WouldAdd);
+}
+
+#[test]
+fn a_need_is_optional_only_when_every_variable_that_binds_it_is_optional() {
+    let variable = |need: &str, required: bool| NeedVariable {
+        need: need.to_owned(),
+        variable: format!("{}_URL", need.to_uppercase()),
+        unit: "web".to_owned(),
+        file: PathBuf::from("starmap.toml"),
+        required,
+        url: true,
+    };
+    let needs = [
+        need("auth", "auth"),
+        need("billing", "billing"),
+        need("txn", "txn"),
+    ];
+    let bound = [
+        variable("auth", false),
+        variable("auth", true),
+        variable("billing", false),
+    ];
+    let walked: Vec<(String, bool)> = walk_needs(&needs, &bound)
+        .into_iter()
+        .map(|walk| (walk.need.name, walk.required))
+        .collect();
+    assert_eq!(
+        walked,
+        [
+            ("auth".to_owned(), true),
+            ("billing".to_owned(), false),
+            ("txn".to_owned(), true)
+        ]
+    );
+}
+
+/// Returns the walk from an `inbox` that requires `auth` of
+/// `github.com/acme/auth` and `sso` of `github.com/other/auth`, where the
+/// workspace has no checkout of either.
+fn shared_last_name() -> Walk {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![
+            required("auth", "auth"),
+            WalkNeed {
+                need: need_of("sso", "github.com/other/auth"),
+                required: true,
+            },
+        ],
+    )];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    follow(&start, &known, &mut Providers::default())
+}
+
+#[test]
+fn two_providers_with_one_last_name_clash_on_their_folder() {
+    let walk = shared_last_name();
+    assert_eq!(
+        walk.clash(["inbox"]),
+        Some(Clash {
+            folder: "auth".to_owned(),
+            origin: RepoOrigin::parse("github.com/other/auth").unwrap(),
+            holder: Holder::Provider(RepoOrigin::parse("github.com/acme/auth").unwrap()),
+        })
+    );
+}
+
+#[test]
+fn a_provider_clashes_with_a_checkout_of_another_repository_in_its_folder() {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![required("auth", "auth")],
+    )];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    let walk = follow(&start, &known, &mut Providers::default());
+    assert_eq!(
+        walk.clash(["inbox", "Auth"]),
+        Some(Clash {
+            folder: "auth".to_owned(),
+            origin: RepoOrigin::parse("github.com/acme/auth").unwrap(),
+            holder: Holder::Checkout,
+        })
+    );
+}
+
+#[test]
+fn providers_whose_folders_differ_do_not_clash() {
+    let start = [Consumer::new(
+        "inbox".to_owned(),
+        vec![required("auth", "auth"), required("txn", "txn")],
+    )];
+    let checkout_of = |_: &RepoOrigin| None;
+    let deployed = BTreeMap::new();
+    let known = Known {
+        checkout_of: &checkout_of,
+        deployed: &deployed,
+    };
+    let walk = follow(&start, &known, &mut Providers::default());
+    assert_eq!(walk.adds.len(), 2);
+    assert_eq!(walk.clash(["inbox"]), None);
+}

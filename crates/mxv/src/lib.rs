@@ -14,11 +14,13 @@ mod cli;
 mod clock;
 mod config;
 mod definition;
+mod endpoints;
 mod environment;
 mod exec;
 mod failures;
 mod grants;
 mod mysql;
+mod needed;
 mod needs;
 mod postgres;
 mod preflight;
@@ -213,6 +215,7 @@ where
     match cli.verb {
         Verb::New(args) => sweep::new(output, environment, &args),
         Verb::Sweep(args) => sweep::run(output, environment, &args),
+        Verb::Add(args) if args.needed => needed::finish(output, environment, &args),
         Verb::Add(args) => {
             let result = verbs::add(&output, environment, &args);
             crumbkit::finish(output, verbs::ADD, result)

@@ -1,4 +1,4 @@
-mxv has 29 opt-outs from the conventions.
+mxv has 29 opt-outs from the conventions and sets 2 budgets.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -130,6 +130,16 @@ twins/no-twin: mxv new triage --repo app --dry-run
 twins/no-twin: mxv new triage --repo app --dry-run
   Reason: The directory at the config file's path causes the failure, and no word of the command line names the config file.
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
+
+help-budget/command: mxv add
+  Budget: 1400 bytes, where the default is 1200 bytes.
+  Reason: The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.
+  Cost: Each read of the page can cost 200 bytes more than the default, about 50 tokens.
+
+path-budget/command: mxv skills print
+  Budget: 8600 bytes, where the default is 8000 bytes.
+  Reason: An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.
+  Cost: An agent that finds and runs the command can read 600 bytes more than the default, about 150 tokens.
 
 mxv has 14 declarations.
 

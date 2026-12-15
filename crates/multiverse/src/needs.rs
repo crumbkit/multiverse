@@ -49,10 +49,12 @@ use crate::repo_url::RepoUrlError;
 
 mod binds;
 mod check;
+pub mod follow;
 mod plan;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use binds::need_variables_read;
 pub use binds::{NeedVariable, need_variables};
 pub use check::{Check, CheckFailure, CheckFailures, check};
 pub use plan::{Known, Met, Plan, ProvidedVariable, SecretKind, SecretVariable, UnitPlan};

@@ -33,6 +33,9 @@ pub struct NeedVariable {
     pub file: PathBuf,
     /// Whether the starmap file requires the variable in local mode.
     pub required: bool,
+    /// Whether the bind gives the variable a URL, `multiverse/url`, and
+    /// not a port number, `multiverse/port`.
+    pub url: bool,
 }
 
 /// Returns each provided variable of the starmap files of `manifest`'s
@@ -70,12 +73,13 @@ pub fn need_variables(
         let spec = read_spec(&file, checkout, name)?;
         let relative = file.strip_prefix(checkout).unwrap_or(&file).to_path_buf();
         let mut variables: Vec<NeedVariable> = bound(&spec)
-            .map(|(need, variable, required)| NeedVariable {
+            .map(|(need, variable, required, url)| NeedVariable {
                 need: need.to_owned(),
                 variable: variable.to_owned(),
                 unit: name.clone(),
                 file: relative.clone(),
                 required,
+                url,
             })
             .collect();
         variables.sort_by(|left, right| left.variable.cmp(&right.variable));
@@ -84,10 +88,10 @@ pub fn need_variables(
     Ok(found)
 }
 
-/// Returns the need, the name and whether local mode requires it, of each
-/// provided variable of `spec` whose bind is one of multiverse's kinds and
-/// names a need.
-fn bound(spec: &Spec) -> impl Iterator<Item = (&str, &str, bool)> {
+/// Returns the need, the name, whether local mode requires it and whether
+/// its bind gives a URL, of each provided variable of `spec` whose bind is
+/// one of multiverse's kinds and names a need.
+fn bound(spec: &Spec) -> impl Iterator<Item = (&str, &str, bool, bool)> {
     spec.variables().filter_map(|(name, variable)| {
         let Source::Provided(reference) = variable.source() else {
             return None;
@@ -97,6 +101,43 @@ fn bound(spec: &Spec) -> impl Iterator<Item = (&str, &str, bool)> {
         }
         let need = reference.qualifier(NEED)?;
         let required = matches!(variable.unset().in_mode(Mode::Local), Unset::Required);
-        Some((need, name.as_str(), required))
+        Some((
+            need,
+            name.as_str(),
+            required,
+            reference.kind().as_str() == URL_KIND,
+        ))
     })
+}
+
+/// Returns each provided variable whose bind names a need, as
+/// [`need_variables`] does, from the starmap files that `read` returns by
+/// their path relative to the checkout, such as files of a branch of a
+/// mirror that no checkout holds yet. A file that `read` does not return,
+/// or that does not parse, gives no variable.
+pub(crate) fn need_variables_read(
+    manifest: &Manifest,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> Vec<NeedVariable> {
+    let mut found = Vec::new();
+    for (name, process) in &manifest.processes {
+        let (file, _) = starmap_file(Path::new(""), process);
+        let file = lexical(&file);
+        let Some(spec) = read(&file).and_then(|text| Spec::parse(&text).ok()) else {
+            continue;
+        };
+        let mut variables: Vec<NeedVariable> = bound(&spec)
+            .map(|(need, variable, required, url)| NeedVariable {
+                need: need.to_owned(),
+                variable: variable.to_owned(),
+                unit: name.clone(),
+                file: file.clone(),
+                required,
+                url,
+            })
+            .collect();
+        variables.sort_by(|left, right| left.variable.cmp(&right.variable));
+        found.extend(variables);
+    }
+    found
 }

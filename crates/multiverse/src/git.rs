@@ -68,6 +68,7 @@ use crate::store;
 mod archive;
 mod concealed;
 mod detached;
+mod mirror_file;
 mod modules;
 mod ssh;
 #[cfg(test)]
@@ -83,8 +84,7 @@ pub const FETCH_DEADLINE: Duration = Duration::from_secs(120);
 /// large files through a filter such as Git LFS.
 pub const CHECKOUT_DEADLINE: Duration = Duration::from_secs(600);
 
-/// The deadline of every other git command, which reads or writes only
-/// local files.
+/// The deadline of every other git command, which reads or writes only local files.
 pub const LOCAL_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The most bytes of each output stream that a command keeps.
