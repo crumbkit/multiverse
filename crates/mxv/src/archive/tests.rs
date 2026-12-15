@@ -165,7 +165,7 @@ fn restore_cases() -> Vec<ArchiveFailure> {
 /// What each case of the test below gave when `ArchiveFailure` had a
 /// hand-written `Failure` impl, recorded from that impl.
 const ARCHIVE_FAILURES: &str = r#"mxv::archive::not_found exits 1
-  recovery Run(Call { target: Command { path: ["list"], args: [] }, slot: None })
+  recovery Run(Call { target: Command { path: ["list"], args: [] }, slot: None, root: [] })
   field name = Text("triage")
 mxv::archive::name_taken exits 1
   recovery Hint("run `mxv restore triage` to bring the archive back, or `mxv remove --archived triage` to delete it")
@@ -238,7 +238,7 @@ mxv::restore::mirror_missing exits 1
   field mirrors = List([])
   field lost = List([])
 mxv::restore::not_found exits 1
-  recovery Run(Call { target: Command { path: ["list"], args: [] }, slot: None })
+  recovery Run(Call { target: Command { path: ["list"], args: [] }, slot: None, root: [] })
   field name = Text("triage")
 mxv::restore::unfinished exits 1
   recovery Hint("run `mxv archive -w triage`, which finishes the archive")

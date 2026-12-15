@@ -502,7 +502,7 @@ Children: one indented line under a unit for each note of `up` or `restart`, whi
 
 Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list.
 
-mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, or with --no-input, it fails with mxv::permissions::not\_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
+mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
 
 ### Arguments
 
@@ -1193,7 +1193,7 @@ Report the patterns in mxv's usage log where callers waste effort
 
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
-- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as flightdeck. Takes more than one value.
+- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 
 ### Examples
 
@@ -1228,7 +1228,7 @@ List the figures of each command in mxv's usage log
 
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
-- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as flightdeck. Takes more than one value.
+- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
 - `--limit <N>`: Print at most this many rows. Default: `25`.
 - `--all`: Print every row
@@ -1279,7 +1279,7 @@ List each run in mxv's usage log, grouped by session
 
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
-- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as flightdeck. Takes more than one value.
+- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
 - `--limit <N>`: Print at most this many rows. Default: `25`.
 - `--all`: Print every row

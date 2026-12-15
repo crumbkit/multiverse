@@ -19,7 +19,12 @@
 //! prompt. Their tests expect each to fail with its own code and a
 //! recovery that a person runs at a terminal. A new prompt without `--yes`
 //! needs a test here that the tree comparison does not ask for. `mxv preflight` asks only at a terminal and never fails for
-//! want of an answer, so it has no test here.
+//! want of an answer, so it has no test of its refusal here.
+//!
+//! A coding agent can run mxv at a pseudo-terminal and type an answer, so
+//! the tests at the end run `up`, `grant`, `proxy trust` and `preflight` at
+//! a terminal with `AGENT=claude-code` and `y` typed. mxv must ask nothing
+//! and approve nothing, as it does from a pipe.
 
 #![cfg(test)]
 #![expect(
@@ -40,7 +45,9 @@ mod terminal;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use clap::CommandFactory as _;
@@ -49,7 +56,7 @@ use snapbox::cmd::Command;
 use tempfile::TempDir;
 
 use crate::support::{GIT_ENV, PATH, git, repository};
-use crate::terminal::{document, script};
+use crate::terminal::{document, script, script_args};
 
 /// How long a run may take before the test fails, so a command that blocks
 /// on a question fails the test that runs it instead of the whole job.
@@ -102,22 +109,30 @@ impl Setup {
     /// root, the XDG directories and git without the person's
     /// configuration.
     fn with_variables(&self, command: Command) -> Command {
+        command
+            .current_dir(self.root())
+            .env_clear()
+            .envs(self.variables())
+    }
+
+    /// Returns the variables of a run: the workspace root, the XDG
+    /// directories and git without the person's configuration.
+    fn variables(&self) -> Vec<(String, String)> {
         let root = self.root();
         let at = |name: &str| root.join(name).display().to_string();
-        let mut command = command
-            .current_dir(&root)
-            .env_clear()
-            .env("HOME", at("home"))
-            .env("PATH", PATH)
-            .env("MXV_ROOT", at("mxv"))
-            .env("XDG_CONFIG_HOME", at("config"))
-            .env("XDG_STATE_HOME", at("state"))
-            .env("XDG_DATA_HOME", at("data"))
-            .env("XDG_CACHE_HOME", at("cache"));
+        let mut variables = vec![
+            ("HOME".to_owned(), at("home")),
+            ("PATH".to_owned(), PATH.to_owned()),
+            ("MXV_ROOT".to_owned(), at("mxv")),
+            ("XDG_CONFIG_HOME".to_owned(), at("config")),
+            ("XDG_STATE_HOME".to_owned(), at("state")),
+            ("XDG_DATA_HOME".to_owned(), at("data")),
+            ("XDG_CACHE_HOME".to_owned(), at("cache")),
+        ];
         for (name, value) in GIT_ENV {
-            command = command.env(name, value);
+            variables.push(((*name).to_owned(), (*value).to_owned()));
         }
-        command
+        variables
     }
 
     /// Runs `mxv` with `args` and `--json`, with standard input from a
@@ -156,6 +171,76 @@ impl Setup {
         let text = String::from_utf8_lossy(&output.stdout);
         let document = document(&format!("{args:?}"), &text);
         (output.status.code().unwrap(), document)
+    }
+
+    /// Runs `mxv` with `args` and `--json` at a pseudo-terminal that the
+    /// `script` program opens, with the variable `AGENT` that a coding agent
+    /// sets when `agent` names one, and types `y` when a question appears.
+    /// Returns the exit code and what the terminal showed.
+    fn typed_yes(&self, args: &[&str], agent: Option<&str>) -> (i32, String) {
+        let mut words = vec![env!("CARGO_BIN_EXE_mxv").to_owned()];
+        words.extend(args.iter().map(|&arg| arg.to_owned()));
+        words.push("--json".to_owned());
+        let mut variables = self.variables();
+        if let Some(agent) = agent {
+            variables.push(("AGENT".to_owned(), agent.to_owned()));
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test types at the terminal while mxv runs, which the snapshot harness cannot do"
+        )]
+        let mut child = std::process::Command::new("script")
+            .args(script_args(&words))
+            .env_clear()
+            .envs(variables)
+            .current_dir(self.root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut shown = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let count = stdout.read(&mut chunk).unwrap();
+            if count == 0 {
+                break;
+            }
+            shown.extend_from_slice(&chunk[..count]);
+            if String::from_utf8_lossy(&shown).ends_with("[y/N] ") {
+                writeln!(stdin, "y").unwrap();
+            }
+        }
+        drop(stdin);
+        let status = child.wait().unwrap();
+        (
+            status.code().unwrap(),
+            String::from_utf8_lossy(&shown).into_owned(),
+        )
+    }
+
+    /// Returns the grant files that mxv's state directory holds.
+    fn grant_files(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(self.root().join("state/mxv/phase/grants")) else {
+            return Vec::new();
+        };
+        entries
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect()
+    }
+
+    /// Writes an `mxv.toml` with one host unit into the checkout, which
+    /// asks for permissions that no person granted.
+    fn with_ungranted_unit(&self) {
+        write(
+            &self.checkout().join("mxv.toml"),
+            "[processes.idle]\nargv = [\"sleep\", \"60\"]\n",
+        );
     }
 }
 
@@ -443,4 +528,87 @@ fn grant_refuses_without_a_terminal_and_takes_no_answering_flag() {
         .filter_map(clap::Arg::get_long)
         .collect();
     assert!(!flags.contains(&"yes"), "{flags:?}");
+}
+
+/// The variable that Claude Code sets in the shell of each command it runs.
+const AGENT: Option<&str> = Some("claude-code");
+
+/// The first line of the question of `mxv up`, which only a person sees.
+const PERMISSIONS_QUESTION: &str = "asks for these permissions";
+
+#[test]
+fn mxv_up_run_by_an_agent_at_a_terminal_asks_nothing_and_refuses_the_wider_permissions() {
+    let setup = Setup::new();
+    setup.with_ungranted_unit();
+
+    let (exit, shown) = setup.typed_yes(&["up", "-w", "triage"], AGENT);
+
+    assert_eq!(exit, 1, "{shown}");
+    assert!(!shown.contains(PERMISSIONS_QUESTION), "{shown}");
+    let document = document("mxv up", &shown);
+    assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+    assert_eq!(setup.grant_files(), Vec::<PathBuf>::new(), "{shown}");
+}
+
+#[test]
+fn mxv_grant_run_by_an_agent_at_a_terminal_refuses_and_saves_no_stable_id() {
+    let setup = Setup::new();
+    setup.with_ungranted_unit();
+    let record = setup.root().join("state/mxv/workspaces/triage.json");
+    let before = fs::read_to_string(&record).unwrap();
+
+    let (exit, shown) = setup.typed_yes(&["grant", "--all"], AGENT);
+
+    assert_eq!(exit, 1, "{shown}");
+    assert!(!shown.contains("[y/N]"), "{shown}");
+    let document = document("mxv grant", &shown);
+    assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+    assert_eq!(fs::read_to_string(&record).unwrap(), before, "{shown}");
+    assert_eq!(setup.grant_files(), Vec::<PathBuf>::new(), "{shown}");
+}
+
+#[test]
+fn mxv_proxy_trust_run_by_an_agent_at_a_terminal_fails_with_trust_needs_terminal() {
+    let setup = Setup::new();
+    let args = ["proxy", "trust"];
+
+    let (exit, shown) = setup.typed_yes(&args, AGENT);
+
+    refused_for_a_person(
+        &args,
+        "by an agent at a terminal",
+        (exit, document("mxv proxy trust", &shown)),
+        "mxv::proxy::trust_needs_terminal",
+    );
+}
+
+#[test]
+fn mxv_preflight_run_by_an_agent_at_a_terminal_approves_nothing() {
+    let setup = Setup::new();
+    write(
+        &setup.checkout().join("mxv.toml"),
+        "[secrets.vault]\ncheck = [\"true\"]\nsign_in = \"never needed\"\n",
+    );
+
+    let (_, shown) = setup.typed_yes(&["preflight", "-w", "triage"], AGENT);
+
+    assert!(!shown.contains("[y/N]"), "{shown}");
+    let document = document("mxv preflight", &shown);
+    assert_eq!(
+        document["data"]["secrets"][0]["reason"], "not_approved",
+        "{shown}"
+    );
+}
+
+#[test]
+fn mxv_up_run_by_a_person_at_a_terminal_asks_and_a_yes_writes_the_grant() {
+    let setup = Setup::new();
+    setup.with_ungranted_unit();
+
+    let (_, shown) = setup.typed_yes(&["up", "-w", "triage"], None);
+    let (exit, document) = setup.piped(&["down", "-w", "triage"]);
+
+    assert!(shown.contains(PERMISSIONS_QUESTION), "{shown}");
+    assert_eq!(setup.grant_files().len(), 1, "{shown}");
+    assert_eq!(exit, 0, "{document}");
 }

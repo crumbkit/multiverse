@@ -16,7 +16,6 @@ use multiverse::{
     Granting, Manifest, ManifestError, Marker, Needed, Reclaimed, Runs, SecretAsk, Store, SyncMode,
     UpOutcome, Volumes, Workspace, WorkspaceLock, WorkspaceName, WorkspaceState,
 };
-use std::io::{BufRead, Write};
 use std::time::Duration;
 
 use crate::admission::Deadband;
@@ -491,30 +490,26 @@ fn selection(workspace: &Workspace, manifest: &Manifest, named: &[String]) -> Ve
 /// Asks the person at the terminal to grant the permissions that the units
 /// `units` returns for the workspace's manifest ask for beyond the grant of
 /// the workspace's repository, and the secret references they read, as
-/// [`ask_person`] does. Without a terminal, or with `--no-input`, it asks
-/// nothing, and the check under the lock refuses the permissions and
-/// leaves out each unit whose required secret no person granted.
+/// [`ask_person`] does. Without a terminal, with `--no-input`, or when a
+/// coding agent runs mxv, it asks nothing, and the check under the lock
+/// refuses the permissions and leaves out each unit whose required secret
+/// no person granted.
 ///
 /// # Errors
 ///
 /// Returns the errors of [`ask_person`].
 fn ask_first(
-    output: &Run,
+    output: &mut Run,
     context: &Context,
     units: impl FnOnce(&Manifest) -> Vec<String>,
 ) -> Result<(), crumbkit::Error> {
     if output.no_input() || !crate::person_can_answer() {
         return Ok(());
     }
-    ask_person(
-        &mut crate::stderr_writer(),
-        &mut crate::stdin_reader(),
-        context,
-        units,
-    )
+    ask_person(&mut |text| crate::ask(output, text), context, units)
 }
 
-/// Asks a person, by writing to `prompt` and reading `input`, to grant the
+/// Asks a person, by passing each question to `answer`, to grant the
 /// permissions that the units `units` returns for the workspace's manifest
 /// ask for beyond the grant of the workspace's repository, and adds them
 /// to the grant on yes. Then it asks, in a second question, to let mxv
@@ -534,8 +529,7 @@ fn ask_first(
 /// grant. An answer to the secret question that is not yes fails nothing
 /// here; the units that need the secrets fail alone under the lock.
 fn ask_person(
-    prompt: &mut dyn Write,
-    input: &mut dyn BufRead,
+    answer: &mut dyn FnMut(&str) -> bool,
     context: &Context,
     units: impl FnOnce(&Manifest) -> Vec<String>,
 ) -> Result<(), crumbkit::Error> {
@@ -561,7 +555,7 @@ fn ask_person(
         .map_err(MxvFailure::from)?;
     if let Granting::Asks(ask) = granting {
         let text = question(ask.repository(), ask.paths(), ask.growth());
-        if !answer(&text, prompt, input) {
+        if !answer(&text) {
             return Err(
                 RunFailure::not_granted(context.workspace.name.as_str(), &ask, true).into(),
             );
@@ -573,7 +567,7 @@ fn ask_person(
         .secret_granting(&id, &context.workspace, &manifest, &names)
     {
         let text = secret_question(&ask);
-        if answer(&text, prompt, input) {
+        if answer(&text) {
             context.runs.grant_secrets(&ask).map_err(MxvFailure::from)?;
         }
     }
@@ -582,8 +576,9 @@ fn ask_person(
 
 /// Returns the question, which names no value, that asks a person to let mxv
 /// read the secrets that `ask` names: the repository, then each secret's unit,
-/// variable, source and file, then `Grant them? [y/N] `. [`printable`] escapes
-/// all but the unit and the variable, which are validated names.
+/// variable, source and file, then `Grant them?`, to which [`crate::ask`]
+/// adds ` [y/N] `. [`printable`] escapes all but the unit and the variable,
+/// which are validated names.
 fn secret_question(ask: &SecretAsk) -> String {
     let paths: Vec<String> = ask
         .paths()
@@ -609,25 +604,13 @@ fn secret_question(ask: &SecretAsk) -> String {
             printable(&shown(file))
         ));
     }
-    text.push_str("Grant them? [y/N] ");
+    text.push_str("Grant them?");
     text
-}
-
-/// Writes `text`, a question, to `prompt`, reads one line from `input`,
-/// and reports whether the answer is `y` or `yes`, in any case and with
-/// any surrounding spaces. An answer that cannot be read is no.
-pub(crate) fn answer(text: &str, prompt: &mut dyn Write, input: &mut dyn BufRead) -> bool {
-    let _ = prompt.write_all(text.as_bytes());
-    let _ = prompt.flush();
-    let mut reply = String::new();
-    let _ = input.read_line(&mut reply);
-    let reply = reply.trim();
-    reply.eq_ignore_ascii_case("y") || reply.eq_ignore_ascii_case("yes")
 }
 
 /// Starts the units that `args` names and their dependencies, then warns of unused databases.
 pub(crate) fn up(
-    output: &Run,
+    output: &mut Run,
     environment: &Environment,
     args: &ProcessesArgs,
     served: &mut Served,
@@ -917,7 +900,7 @@ pub(crate) fn down(
 /// them again with their dependencies, once their builds have passed, so
 /// a build that fails leaves them running.
 pub(crate) fn restart(
-    output: &Run,
+    output: &mut Run,
     environment: &Environment,
     args: &ProcessesArgs,
     served: &mut Served,

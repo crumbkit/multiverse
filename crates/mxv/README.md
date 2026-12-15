@@ -890,9 +890,9 @@ nothing. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
 each repository's grant with exactly what the question printed. A
 repository that the question did not list, or a unit that asks for more
-afterwards, asks again at `mxv up`. Without a terminal it fails with
-`mxv::permissions::not_granted`, names the repositories and writes
-nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
+afterwards, asks again at `mxv up`. Without a terminal, or when a coding
+agent runs it, it fails with `mxv::permissions::not_granted`, names the
+repositories and writes nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
 grant of the workspace's current set of checkouts after a question that
 `--yes` answers, and asks nothing when there is no grant to remove; units
 that run keep running, and the next `mxv up` asks again.

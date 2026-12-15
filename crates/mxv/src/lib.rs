@@ -226,7 +226,8 @@ where
         Verb::Needs(args) => needs::finish(output, environment, &args),
         Verb::Definition(args) => definition::finish(output, environment, &args),
         Verb::Preflight(args) => {
-            let result = preflight::preflight(environment, &args, output.no_input());
+            let mut output = output;
+            let result = preflight::preflight(&mut output, environment, &args);
             crumbkit::finish(output, preflight::PREFLIGHT, result)
         }
         // `remove` reads `--dry-run` and asks for confirmation through
@@ -261,8 +262,8 @@ where
             let result = reclaim::pin(environment, &args, false);
             crumbkit::finish(output, reclaim::UNPIN, result)
         }
-        // `up` and `restart` read `--no-input` through `&output` before they
-        // ask for wider permissions, so each runs before `finish`.
+        // `up` and `restart` ask for wider permissions through `&mut output`,
+        // so each runs before `finish`.
         Verb::Up(args) => proxy::serving(
             output,
             |output, served| processes::up(output, environment, &args, served),
@@ -698,8 +699,10 @@ pub(crate) fn stdout_is_terminal() -> bool {
 }
 
 /// Reports whether a person can answer a question: mxv's standard input
-/// and standard error are both terminals. `mxv up` and `mxv restart` ask
-/// for wider permissions only then.
+/// and standard error are both terminals, and crumbkit detects no coding
+/// agent. It asks crumbkit about an agent only when both are terminals.
+/// `mxv up`, `restart`, `grant`, `preflight` and `proxy install` and
+/// `trust` ask only then.
 pub(crate) fn person_can_answer() -> bool {
     use std::io::IsTerminal as _;
     #[expect(
@@ -707,7 +710,36 @@ pub(crate) fn person_can_answer() -> bool {
         reason = "crates/mxv/src/lib.rs owns standard error, and `mxv up` asks only whether it is a terminal"
     )]
     let stderr = std::io::stderr();
-    stdin_is_terminal() && stderr.is_terminal()
+    stdin_is_terminal() && stderr.is_terminal() && crumbkit::agent::detect().is_none()
+}
+
+/// Asks `question` on standard error and reads the answer from standard
+/// input, as [`ask_to`] does. Call it only when [`person_can_answer`] is
+/// true and `output` has no `--no-input`.
+pub(crate) fn ask(output: &mut crumbkit::Run, question: &str) -> bool {
+    let mut sink =
+        crumbkit::Sink::with_input(std::io::sink(), stderr_writer(), stdin_reader(), true);
+    ask_to(output, &mut sink, question)
+}
+
+/// Asks `question` through `sink` with crumbkit's `Run::confirm_to`, which
+/// adds ` [y/N] ` and reads one line, and reports whether the answer was
+/// `y` or `yes`. Every failure of the question is no, and so is a dry run,
+/// which reads no input.
+pub(crate) fn ask_to<O, E, I>(
+    output: &mut crumbkit::Run,
+    sink: &mut crumbkit::Sink<O, E, I>,
+    question: &str,
+) -> bool
+where
+    O: std::io::Write,
+    E: std::io::Write,
+    I: std::io::BufRead,
+{
+    !output.is_dry_run()
+        && output
+            .confirm_to(sink, crumbkit::Yes::default(), question)
+            .is_ok()
 }
 
 /// Returns a reader of mxv's standard input, where a person answers the

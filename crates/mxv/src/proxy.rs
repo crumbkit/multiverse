@@ -775,9 +775,9 @@ pub(crate) fn stop(
 }
 
 /// Asks the person to confirm, then runs `caddy trust`, which adds the
-/// proxy's certificate authority to this machine's trust store. An agent's
-/// shell has no terminal, and a caller that passes `--no-input` says that
-/// nobody can answer, so either is refused before the proxy is touched.
+/// proxy's certificate authority to this machine's trust store. A run
+/// without a terminal, with `--no-input` or by a coding agent has nobody to
+/// answer, so each is refused before the proxy is touched.
 pub(crate) fn trust(
     output: &mut Run,
     environment: &Environment,
@@ -920,8 +920,8 @@ fn ran_line(
 /// with the routes of every workspace, or with none, so the person can trust
 /// the authority before any workspace declares a route. It never stops a
 /// Caddy that runs. Running it again changes nothing that is already set up.
-/// Without a terminal, or with `--no-input`, it starts Caddy and then
-/// refuses to ask.
+/// Without a terminal, with `--no-input` or by a coding agent, it starts
+/// Caddy and then refuses to ask.
 pub(crate) fn install(
     output: &mut Run,
     environment: &Environment,

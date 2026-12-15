@@ -12,7 +12,7 @@ use multiverse::{Checkout, Granting, Made, Runs, Store, Workspace, WorkspaceName
 use super::{
     GrantList, Selected, Skipped, batch_question, grant_with, question, revoke_with, waiting,
 };
-use crate::testing::write;
+use crate::testing::{Answers, write};
 
 /// A unit that runs outside the sandbox.
 const UNSANDBOXED: &str = "[processes.web]\nargv = [\"true\"]\n";
@@ -192,10 +192,11 @@ impl Place {
         reply: &str,
         runs: &Runs,
     ) -> (Option<String>, String) {
+        let mut person = Answers::new(reply);
         let mut prompt = Vec::new();
         let granted = grant_with(
+            &mut |text| person.ask(text),
             &mut prompt,
-            &mut reply.as_bytes(),
             can_answer,
             runs,
             &self.store(),
@@ -205,7 +206,7 @@ impl Place {
             granted
                 .err()
                 .map(|error| error.failure().code().as_str().to_owned()),
-            String::from_utf8(prompt).unwrap(),
+            person.shown() + &String::from_utf8(prompt).unwrap(),
         )
     }
 }
@@ -218,8 +219,8 @@ fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_no
     let mut prompt = Vec::new();
 
     let refused = grant_with(
+        &mut |text| Answers::new("y\n").ask(text),
         &mut prompt,
-        &mut "y\n".as_bytes(),
         false,
         &place.runs(),
         &place.store(),
@@ -445,8 +446,8 @@ fn a_busy_scope_stops_the_batch_and_names_the_scopes_left() {
 
     let mut prompt = Vec::new();
     let refused = grant_with(
+        &mut |text| Answers::new("y\n").ask(text),
         &mut prompt,
-        &mut "y\n".as_bytes(),
         true,
         &runs.with_lock_wait(Duration::from_millis(20)),
         &place.store(),
@@ -473,8 +474,8 @@ fn grant_with_nothing_waiting_reports_that_it_granted_nothing() {
     place.without_id("shop");
 
     let listed = grant_with(
+        &mut |text| Answers::new("").ask(text),
         &mut Vec::new(),
-        &mut "".as_bytes(),
         false,
         &place.runs(),
         &place.store(),
@@ -492,8 +493,8 @@ fn grant_that_writes_every_listed_repository_reports_that_it_granted_them() {
     place.workspace("shop", "web", UNSANDBOXED);
 
     let listed = grant_with(
+        &mut |text| Answers::new("y\n").ask(text),
         &mut Vec::new(),
-        &mut "y\n".as_bytes(),
         true,
         &place.runs(),
         &place.store(),
