@@ -1249,3 +1249,118 @@ fn a_mysql_service_added_back_revokes_before_it_creates() {
     assert!(ok, "{output}");
     assert_eq!(output.trim(), "4");
 }
+
+/// Returns the variables that a process saved in the file `env` of the
+/// checkout `checkout` of the workspace `name`, by name.
+fn saved_in(setup: &Setup, name: &str, checkout: &str, env: &str) -> Vec<(String, String)> {
+    let file = setup
+        .root()
+        .join("workspaces")
+        .join(name)
+        .join(checkout)
+        .join(env);
+    fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(variable, value)| (variable.to_owned(), value.to_owned()))
+        .collect()
+}
+
+#[test]
+fn two_checkouts_that_each_declare_db_get_two_databases() {
+    let Some(mysql) = mysql_directory("two_checkouts_that_each_declare_db_get_two_databases")
+    else {
+        return;
+    };
+    let setup = Setup::new(&mysql);
+    let name = "mxvtest-my-17";
+    let (exit, document) = setup.json(&["new", name, "--repo", "app", "--repo", "admin"]);
+    assert_eq!(exit, 0, "{document}");
+    let workspace = setup.root().join("workspaces").join(name);
+    for checkout in ["app", "admin"] {
+        fs::write(workspace.join(checkout).join("mxv.toml"), one_service()).unwrap();
+    }
+    setup.up(name);
+    let app = Url::parse(value(
+        &saved_in(&setup, name, "app", "web.env"),
+        "DATABASE_URL",
+    ));
+    let admin = Url::parse(value(
+        &saved_in(&setup, name, "admin", "web.env"),
+        "DATABASE_URL",
+    ));
+    assert_eq!(
+        (app.account.as_str(), app.database.as_str()),
+        ("app-web.app-db", "app-db")
+    );
+    assert_eq!(
+        (admin.account.as_str(), admin.database.as_str()),
+        ("admin-web.admin-db", "admin-db")
+    );
+    let (ok, output) = setup.sql(
+        &app,
+        "CREATE TABLE notes (id INT); INSERT INTO notes VALUES (17)",
+    );
+    assert!(ok, "{output}");
+    let (ok, output) = setup.sql(&admin, "SHOW TABLES");
+    assert!(ok, "{output}");
+    assert!(output.trim().is_empty(), "admin-db is empty: {output}");
+    let (ok, output) = setup.sql(&admin.with_database("app-db"), "SELECT 1");
+    assert!(!ok, "admin's account opened app-db: {output}");
+}
+
+#[test]
+fn a_mysql_service_of_the_workspace_manifest_is_shared() {
+    let Some(mysql) = mysql_directory("a_mysql_service_of_the_workspace_manifest_is_shared") else {
+        return;
+    };
+    let setup = Setup::new(&mysql);
+    let name = "mxvtest-my-18";
+    // mxv copies a workspace manifest only from outside every git work
+    // tree, and the data home lies in /tmp.
+    let file = setup.data_home().join("shared.toml");
+    let manifest = format!(
+        "{}{}{}",
+        service("db", "DATABASE_URL"),
+        saving_process("first", &["db"]).replace("argv = ", "cwd = \"app\"\nargv = "),
+        saving_process("second", &["db"]).replace("argv = ", "cwd = \"admin\"\nargv = "),
+    );
+    fs::write(&file, manifest).unwrap();
+    let file = file.display().to_string();
+    let args = [
+        "new",
+        name,
+        "--repo",
+        "app",
+        "--repo",
+        "admin",
+        "--manifest",
+        &file,
+    ];
+    let (exit, document) = setup.json(&args);
+    assert_eq!(exit, 0, "{document}");
+    setup.up(name);
+    let first = saved_in(&setup, name, "app", "first.env");
+    let second = saved_in(&setup, name, "admin", "second.env");
+    assert_eq!(value(&first, "DATABASE_URL_NAME"), "db");
+    assert_eq!(value(&second, "DATABASE_URL_NAME"), "db");
+    let first = Url::parse(value(&first, "DATABASE_URL"));
+    let second = Url::parse(value(&second, "DATABASE_URL"));
+    assert_eq!(
+        (first.account.as_str(), first.database.as_str()),
+        ("first.db", "db")
+    );
+    assert_eq!(
+        (second.account.as_str(), second.database.as_str()),
+        ("second.db", "db")
+    );
+    let (ok, output) = setup.sql(
+        &first,
+        "CREATE TABLE notes (id INT); INSERT INTO notes VALUES (18)",
+    );
+    assert!(ok, "{output}");
+    let (ok, output) = setup.sql(&second, "SELECT id FROM notes");
+    assert!(ok, "{output}");
+    assert_eq!(output.trim(), "18");
+}
