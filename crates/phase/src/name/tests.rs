@@ -1,6 +1,7 @@
 use super::{
     AppName, BadName, MOST_NAME_BYTES, PortName, ProcessName, VariableName, VolumeName,
-    WorkspaceId, WorkspaceName, is_loader_variable, is_variable_name,
+    WorkspaceId, WorkspaceName, check_unit_name, is_loader_variable, is_unit_name,
+    is_variable_name,
 };
 
 #[test]
@@ -139,5 +140,21 @@ fn a_loader_variable_starts_with_ld_or_dyld_and_an_underscore_in_upper_case() {
         "LOG_LEVEL",
     ] {
         assert!(!is_loader_variable(name), "{name}");
+    }
+}
+
+#[test]
+fn a_unit_name_check_gives_the_reason_that_is_unit_name_refuses() {
+    let long = "a".repeat(MOST_NAME_BYTES + 1);
+    let cases = [
+        ("", Err(BadName::Empty)),
+        (long.as_str(), Err(BadName::TooLong)),
+        ("-api", Err(BadName::BadStart)),
+        ("lint:fix", Err(BadName::BadCharacter(':'))),
+        ("Api_2-x", Ok(())),
+    ];
+    for (text, reason) in cases {
+        assert_eq!(check_unit_name(text), reason, "{text}");
+        assert_eq!(is_unit_name(text), reason.is_ok(), "{text}");
     }
 }

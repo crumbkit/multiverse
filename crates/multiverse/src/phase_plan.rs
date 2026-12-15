@@ -1011,7 +1011,7 @@ fn host_app(
     plan.depends = depends(&process.depends_on)?;
     plan.depends
         .extend(service_depends(inputs.manifest, process)?);
-    let mut main = ProcessPlan::new(main_process()?, process.argv.clone());
+    let mut main = ProcessPlan::new(main_process()?, process.argv.words().to_vec());
     main.cwd = cwd;
     main.inputs = service_inputs(inputs, process);
     // Each passed-through variable that the manifest does not set is
