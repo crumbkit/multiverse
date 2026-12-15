@@ -12,6 +12,8 @@ use crate::plan::probe::{JsonPointer, MOST_EXPECTED_STRING_BYTES, MOST_JSON_EXPE
 pub enum ProcessProblem {
     /// A host process's command is empty.
     EmptyCommand,
+    /// A host process's program, the first word of its command, is empty.
+    EmptyProgram,
     /// The process's working directory is absolute or leaves its app's
     /// directory.
     CwdOutsideApp,
@@ -106,6 +108,9 @@ impl fmt::Display for ProcessProblem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyCommand => formatter.write_str("its command is empty"),
+            Self::EmptyProgram => {
+                formatter.write_str("its program, the first word of its command, is empty")
+            }
             Self::CwdOutsideApp => {
                 formatter.write_str("its working directory is outside its app's directory")
             }

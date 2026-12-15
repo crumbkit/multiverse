@@ -89,7 +89,7 @@ pub use crate::lifecycle::{
 pub use crate::lookup::{ManifestInputs, ManifestSource, TaskHome, checkout_prefix, prefixed};
 pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};
 pub use crate::manifest::{
-    AWS_PROFILE, AwsField, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
+    AWS_PROFILE, AwsField, BadCommand, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
     FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
     MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
     ManifestProblem, Permissions, Process, Published, Ready, ReadyCheck, Secret, SharedDatabase,

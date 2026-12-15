@@ -313,7 +313,7 @@ fn unit_entry(
         return Some(UnitEntry::Command(CommandUnit {
             address,
             form: CommandForm::Command,
-            argv: process.argv.clone(),
+            argv: process.argv.words().to_vec(),
             build: process.build.as_ref().map(|build| build.words().to_vec()),
             cwd: process.cwd.display().to_string(),
             routes: routes(&ports),

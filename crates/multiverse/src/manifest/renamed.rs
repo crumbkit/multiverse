@@ -25,7 +25,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{EnvValue, Manifest, Part, Permissions, Process, Ready, ReadyCheck};
+use super::env_value::Part;
+use super::{EnvValue, Manifest, Permissions, Process, Ready, ReadyCheck};
 use crate::service::{Service, ServiceKind};
 
 /// The databases that the postgres services of a merged manifest had under
