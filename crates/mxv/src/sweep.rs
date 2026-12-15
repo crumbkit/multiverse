@@ -149,18 +149,41 @@ impl SweepRow {
     }
 }
 
-/// The note that `mxv sweep` prints after its rows.
-struct Summary {
+/// The note that `mxv sweep` prints after its rows, and that `mxv new`
+/// prints after its sweep.
+pub(crate) struct Summary {
     /// The workspaces that the run archived, or would archive.
     archived: usize,
     /// The bytes that they took.
     freed: u64,
     /// Whether the run is a dry run.
     planned: bool,
+    /// The name and bytes of each workspace that the run archived whole,
+    /// which the note names with the command that restores it. A dry run
+    /// and an archive that failed after it deleted the directory add none.
+    restorable: Vec<(String, u64)>,
 }
 
-impl fmt::Display for Summary {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Summary {
+    /// Returns the note's lines: one for each workspace in `restorable`,
+    /// then the total.
+    fn lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .restorable
+            .iter()
+            .map(|(name, bytes)| {
+                format!(
+                    "mxv archived the workspace {name} and freed {}; `mxv restore {name}` brings it back.",
+                    Size(*bytes)
+                )
+            })
+            .collect();
+        lines.push(self.total());
+        lines
+    }
+
+    /// Returns the sentence that counts the workspaces and the bytes.
+    fn total(&self) -> String {
         let (verb, noun) = if self.planned {
             ("would archive", "would free")
         } else {
@@ -171,11 +194,13 @@ impl fmt::Display for Summary {
         } else {
             format!("{} workspaces", self.archived)
         };
-        write!(
-            formatter,
-            "mxv {verb} {workspaces} and {noun} {}.",
-            Size(self.freed)
-        )
+        format!("mxv {verb} {workspaces} and {noun} {}.", Size(self.freed))
+    }
+}
+
+impl fmt::Display for Summary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.lines().join("\n"))
     }
 }
 
@@ -187,7 +212,8 @@ pub(crate) fn new(output: Run, environment: &Environment, args: &NewArgs) -> Exi
         |output, served| {
             if !args.no_sweep && !output.is_dry_run() {
                 match before_new(output, environment, &args.name, served) {
-                    Ok(note) => note.iter().for_each(|text| crate::notice(text)),
+                    Ok(Some(summary)) => crate::say(&summary.lines()),
+                    Ok(None) => {}
                     Err(error) => {
                         crate::warn(&[format!("mxv could not sweep merged workspaces: {error}")])
                     }
@@ -237,8 +263,9 @@ pub(crate) fn sweep(
 }
 
 /// Archives each merged workspace without a question, as `mxv new` does
-/// before it makes a workspace, and returns the note that names what it
-/// freed, or `None` when it archived nothing. It keeps the workspace
+/// before it makes a workspace, and returns the note that names each
+/// workspace that it archived and what it freed, or `None` when it archived
+/// nothing. It keeps the workspace
 /// `named`, the name that `mxv new` was given, so that `mxv new` refuses a
 /// name that a workspace holds as it does without the sweep.
 pub(crate) fn before_new(
@@ -246,11 +273,11 @@ pub(crate) fn before_new(
     environment: &Environment,
     named: &str,
     served: &mut Served,
-) -> Result<Option<String>, crumbkit::Error> {
+) -> Result<Option<Summary>, crumbkit::Error> {
     let verdicts = verdicts(environment, Some(BEFORE_NEW_BUDGET), Some(named))?;
     let (rows, summary) = archive_merged(output, environment, verdicts, false, served)?;
     let archived = rows.iter().any(|row| row.state == SweepState::Archived);
-    Ok(archived.then(|| summary.to_string()))
+    Ok(archived.then_some(summary))
 }
 
 /// The time after which the sweep before `mxv new` starts no new decision.
@@ -321,6 +348,7 @@ fn archive_merged(
     let mut rows = Vec::new();
     let mut freed: u64 = 0;
     let mut archived = 0;
+    let mut restorable = Vec::new();
     for (workspace, verdict) in verdicts {
         match verdict {
             Verdict::Merged => {}
@@ -346,6 +374,9 @@ fn archive_merged(
         if row.state == SweepState::Archived {
             freed = freed.saturating_add(bytes);
             archived += 1;
+            if row.reason.is_none() {
+                restorable.push((row.name.clone(), bytes));
+            }
         }
         rows.push(row);
     }
@@ -355,6 +386,7 @@ fn archive_merged(
             archived,
             freed,
             planned,
+            restorable,
         },
     ))
 }

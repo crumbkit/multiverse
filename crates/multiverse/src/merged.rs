@@ -9,8 +9,11 @@
 //! its own is merged, no checkout holds uncommitted changes or stashes, and
 //! at least one checkout holds a commit of its own.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use serde::Deserialize;
 
 use crate::backend::Backend;
 use crate::error::Error;
@@ -30,8 +33,60 @@ pub trait PullRequests {
     /// Returns whether a merged pull request of the repository that the
     /// checkout in `checkout` belongs to has the branch `branch` with the
     /// head commit `head`, and merged into origin's branch `base`, such as
-    /// `main`. A source that cannot tell answers `false`.
-    fn merged(&self, checkout: &Path, branch: &str, base: &str, head: &str) -> bool;
+    /// `main`. A source that cannot tell answers
+    /// [`PullRequestAnswer::Unknown`] with the cause.
+    fn merged(&self, checkout: &Path, branch: &str, base: &str, head: &str) -> PullRequestAnswer;
+}
+
+/// What a source of pull requests answers about a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PullRequestAnswer {
+    /// A merged pull request has the branch and its head commit.
+    Merged,
+    /// The source answered, and no merged pull request has the branch and
+    /// its head commit.
+    NotMerged,
+    /// The source could not answer, for the cause it holds.
+    Unknown(Unchecked),
+}
+
+/// Why mxv could not ask `gh` whether a branch's pull request merged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unchecked {
+    /// No absolute directory of the caller's `PATH` holds a `gh` program.
+    NoGh,
+    /// The `gh` program could not be started.
+    Unstartable,
+    /// `gh pr list` exited with an error, such as when `gh` is not signed
+    /// in.
+    Failed,
+    /// `gh pr list` was still running at [`HELPER_DEADLINE`].
+    TimedOut,
+    /// `gh pr list` printed something other than a list of pull requests
+    /// that each have a `headRefOid`.
+    Unreadable,
+}
+
+impl fmt::Display for Unchecked {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoGh => formatter.write_str(
+                "no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges",
+            ),
+            Self::Unstartable => formatter.write_str("`gh` could not be started"),
+            Self::Failed => formatter.write_str(
+                "`gh pr list` exited with an error; `gh auth status` says whether gh is signed in",
+            ),
+            Self::TimedOut => write!(
+                formatter,
+                "`gh pr list` did not finish in {} seconds",
+                HELPER_DEADLINE.as_secs()
+            ),
+            Self::Unreadable => {
+                formatter.write_str("mxv could not read the list that `gh pr list` printed")
+            }
+        }
+    }
 }
 
 /// The pull requests of GitHub, which the `gh` program lists. mxv runs the
@@ -57,9 +112,9 @@ impl GitHub {
 }
 
 impl PullRequests for GitHub {
-    fn merged(&self, checkout: &Path, branch: &str, base: &str, head: &str) -> bool {
+    fn merged(&self, checkout: &Path, branch: &str, base: &str, head: &str) -> PullRequestAnswer {
         let Some(gh) = find_program(&self.path, "gh") else {
-            return false;
+            return PullRequestAnswer::Unknown(Unchecked::NoGh);
         };
         let words: Vec<String> = [
             gh.to_string_lossy().as_ref(),
@@ -79,25 +134,46 @@ impl PullRequests for GitHub {
         .iter()
         .map(|word| (*word).to_owned())
         .collect();
-        let Ran::Exited {
-            success: true,
-            stdout,
-        } = run_on_path(
+        let ran = run_on_path(
             &words,
             checkout,
             &absolute_path(&self.path),
             HELPER_DEADLINE,
             true,
-        )
-        else {
-            return false;
-        };
-        let Ok(listed) = serde_json::from_slice::<Vec<serde_json::Value>>(&stdout) else {
-            return false;
-        };
-        listed
-            .iter()
-            .any(|pull| pull.get("headRefOid").and_then(serde_json::Value::as_str) == Some(head))
+        );
+        answer(ran, head)
+    }
+}
+
+/// One pull request of the list that `gh pr list --json headRefOid`
+/// prints.
+#[derive(Deserialize)]
+struct ListedPull {
+    /// The pull request's head commit.
+    #[serde(rename = "headRefOid")]
+    head_ref_oid: String,
+}
+
+/// Returns what the run `ran` of `gh pr list` says about the branch whose
+/// head commit is `head`.
+fn answer(ran: Ran, head: &str) -> PullRequestAnswer {
+    let stdout = match ran {
+        Ran::Exited {
+            success: true,
+            stdout,
+        } => stdout,
+        Ran::Exited { success: false, .. } => {
+            return PullRequestAnswer::Unknown(Unchecked::Failed);
+        }
+        Ran::Unstartable => return PullRequestAnswer::Unknown(Unchecked::Unstartable),
+        Ran::TimedOut => return PullRequestAnswer::Unknown(Unchecked::TimedOut),
+    };
+    match serde_json::from_slice::<Vec<ListedPull>>(&stdout) {
+        Ok(listed) if listed.iter().any(|pull| pull.head_ref_oid == head) => {
+            PullRequestAnswer::Merged
+        }
+        Ok(_) => PullRequestAnswer::NotMerged,
+        Err(_) => PullRequestAnswer::Unknown(Unchecked::Unreadable),
     }
 }
 
@@ -164,17 +240,25 @@ impl<B: Backend> Workspaces<B> {
                 "HEAD",
                 &format!("refs/remotes/origin/{branch}"),
             )? == Some(0);
-            if !(unmerged == Some(0) && published)
-                && !pulls.merged(
+            if !(unmerged == Some(0) && published) {
+                match pulls.merged(
                     &checkout.path,
                     &branch,
                     &default_branch(&checkout.base),
                     &commit,
-                )
-            {
-                return Ok(Verdict::Kept(format!(
-                    "the branch {branch} of {folder} is not merged"
-                )));
+                ) {
+                    PullRequestAnswer::Merged => {}
+                    PullRequestAnswer::NotMerged => {
+                        return Ok(Verdict::Kept(format!(
+                            "the branch {branch} of {folder} is not merged"
+                        )));
+                    }
+                    PullRequestAnswer::Unknown(cause) => {
+                        return Ok(Verdict::Kept(format!(
+                            "mxv could not check whether the branch {branch} of {folder} merged, so it keeps the workspace: {cause}"
+                        )));
+                    }
+                }
             }
             merged_any = true;
         }

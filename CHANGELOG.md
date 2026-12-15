@@ -7,6 +7,14 @@ workspace may need to act on.
 
 ### Changed
 
+- `mxv sweep` and the sweep before `mxv new` say that mxv could not check
+  whether a branch merged, and why, when `gh` is missing, fails, times out
+  or prints a list that mxv cannot read. Before, they said the branch was
+  not merged. `PullRequests::merged` returns `PullRequestAnswer` in place of
+  `bool`.
+- `mxv new` and `mxv sweep` name each workspace that the sweep archived, the
+  space it freed and the `mxv restore` command that brings it back. Before,
+  `mxv new` printed only the total.
 - `mxv up` and the log of `mxv-provision` name each MySQL account that
   stays locked because it defines a view, trigger, routine or event, with
   those objects.

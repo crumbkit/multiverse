@@ -136,6 +136,47 @@ impl Setup {
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// Puts a `gh` program that lists no merged pull request on the
+    /// `PATH`, as a signed-in `gh` does for a branch that never merged.
+    fn empty_gh(&self) {
+        let bin = self.root().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("gh");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test writes a program that stands in for gh"
+        )]
+        fs::write(&program, "#!/bin/sh\necho '[]'\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Returns a `PATH` whose directories hold every program of the usual
+    /// `PATH` except `gh`, as on a machine without the GitHub CLI. A CI
+    /// runner keeps `gh` in `/usr/bin`, so the directory holds a link to
+    /// each other program there.
+    fn path_without_gh(&self) -> String {
+        let programs = self.root().join("nogh");
+        fs::create_dir_all(&programs).unwrap();
+        for dir in PATH.split(':') {
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let link = programs.join(&name);
+                if name == "gh" || link.exists() {
+                    continue;
+                }
+                std::os::unix::fs::symlink(entry.path(), link).unwrap();
+            }
+        }
+        format!(
+            "{}:{}",
+            self.root().join("bin").display(),
+            programs.display()
+        )
+    }
+
     fn live(&self) -> Vec<String> {
         let list = self.json(&["list"]);
         list["data"]
@@ -171,18 +212,113 @@ fn row<'a>(document: &'a Value, name: &str) -> &'a Value {
 #[test]
 fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
     let setup = Setup::new();
+    setup.empty_gh();
     setup.workspace("merged", true, &[]);
     setup.workspace("open", false, &[]);
     let document = setup.json(&["sweep", "--dry-run"]);
     assert_eq!(row(&document, "merged")["state"], "would_archive");
     assert_eq!(row(&document, "open")["state"], "kept");
-    assert!(
-        row(&document, "open")["reason"]
-            .as_str()
-            .unwrap()
-            .contains("not merged")
+    assert_eq!(
+        row(&document, "open")["reason"],
+        "the branch open of app is not merged"
     );
     assert_eq!(setup.live().len(), 2);
+    let (exit, stdout, stderr) = setup.text(&["sweep", "--dry-run"]);
+    assert_eq!(exit, 0, "{stderr}");
+    let printed = format!("{stdout}{stderr}");
+    assert!(
+        printed.contains("would archive 1 workspace and would free"),
+        "{printed}"
+    );
+    assert!(!printed.contains("brings it back"), "{printed}");
+}
+
+#[test]
+fn sweep_without_gh_says_it_could_not_check_the_merge_and_why() {
+    let setup = Setup::new();
+    setup.workspace("open", false, &[]);
+    let path = setup.path_without_gh();
+    let output = setup
+        .command()
+        .env("PATH", path)
+        .args(["sweep", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
+    assert_eq!(row(&document, "open")["state"], "kept");
+    assert_eq!(
+        row(&document, "open")["reason"],
+        "mxv could not check whether the branch open of app merged, so it keeps the workspace: no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges"
+    );
+}
+
+#[test]
+fn sweep_with_a_failing_gh_says_gh_pr_list_exited_with_an_error() {
+    let setup = Setup::new();
+    setup.failing_gh();
+    setup.workspace("open", false, &[]);
+    let document = setup.json(&["sweep", "--dry-run"]);
+    assert_eq!(row(&document, "open")["state"], "kept");
+    assert_eq!(
+        row(&document, "open")["reason"],
+        "mxv could not check whether the branch open of app merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
+    );
+}
+
+/// Returns the line of `printed` that says mxv archived the workspace
+/// `name`, after checking that it names the restore command.
+fn archived_line<'a>(printed: &'a str, name: &str) -> &'a str {
+    let start = format!("mxv archived the workspace {name} and freed ");
+    let end = format!("; `mxv restore {name}` brings it back.");
+    let line = printed
+        .lines()
+        .find(|line| line.starts_with(&start))
+        .unwrap_or_else(|| panic!("no line for {name}: {printed}"));
+    assert!(line.ends_with(&end), "{line}");
+    line
+}
+
+#[test]
+fn sweep_names_each_archived_workspace_with_the_restore_command() {
+    let setup = Setup::new();
+    setup.workspace("merged", true, &[]);
+    let (exit, stdout, stderr) = setup.text(&["sweep", "--yes"]);
+    assert_eq!(exit, 0, "{stderr}");
+    let printed = format!("{stdout}{stderr}");
+    archived_line(&printed, "merged");
+    assert!(
+        printed.contains("mxv archived 1 workspace and freed"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn mxv_new_names_each_workspace_it_archives_with_the_space_and_the_restore_command() {
+    let setup = Setup::new();
+    setup.workspace("first", true, &[]);
+    setup.workspace("second", true, &[]);
+    let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app"]);
+    assert_eq!(exit, 0, "{stderr}");
+    archived_line(&stderr, "first");
+    archived_line(&stderr, "second");
+    assert!(
+        stderr.lines().any(
+            |line| line.starts_with("mxv archived 2 workspaces and freed ")
+                && line.ends_with('.')
+                && !line.ends_with("..")
+        ),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("mxv: mxv"), "{stderr}");
+    assert_eq!(setup.live(), vec!["fresh".to_owned()]);
+    // The printed command asks a person at a terminal to confirm; the test
+    // has no terminal, so it answers with `--yes`.
+    let (exit, _, stderr) = setup.text(&["restore", "first", "--yes"]);
+    assert_eq!(exit, 0, "{stderr}");
+    let mut live = setup.live();
+    live.sort();
+    assert_eq!(live, vec!["first".to_owned(), "fresh".to_owned()]);
 }
 
 #[test]
