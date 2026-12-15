@@ -361,16 +361,26 @@ fn chosen(
 /// # Errors
 ///
 /// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] when the spec with
-/// the references does not parse.
+/// the references does not parse. The failure names the workspace
+/// manifests that chose them and starmap's problem codes, and quotes no
+/// reference.
 fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunnable> {
     if chosen.is_empty() {
         return Ok(spec);
     }
+    let mut manifests: Vec<String> = Vec::new();
+    for chosen in chosen {
+        let shown = chosen.file.display().to_string();
+        if !manifests.contains(&shown) {
+            manifests.push(shown);
+        }
+    }
+    let manifests = manifests.join(" and ");
     let failed = |reason: String| Unrunnable {
         kind: UnrunnableKind::Plan,
         unit: Some(name.to_owned()),
         message: format!(
-            "the secret references that the workspace manifest chooses for `{name}` cannot be applied to its starmap file: {reason}"
+            "the secret references that {manifests} chooses for `{name}` cannot be applied to its starmap file: {reason}"
         ),
     };
     let mut table: toml::Table = spec
@@ -401,7 +411,14 @@ fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunn
         );
     }
     let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
-    Spec::parse(&text).map_err(|error| failed(error.to_string()))
+    // starmap's own message may quote the reference, so only its codes
+    // reach the failure.
+    Spec::parse(&text).map_err(|error| {
+        failed(format!(
+            "starmap rejected a reference ({}); check the manifest's secret references",
+            provided::refused_codes(&error)
+        ))
+    })
 }
 
 /// Returns the secret and generated variables of `spec`, the starmap file
