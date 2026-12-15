@@ -1,9 +1,9 @@
 # Written by crumbkit/trew's scripts/write-index from crumbkit/crumbkit at
 # `commit`, with crumbkit/standards at `groups_commit`. Each rule id
-# of the standard's profiles names its concern group, [groups] gives
-# each group's title, and each [[pin]] is read from the standard's
-# profiles/pins.toml. Do not edit; run the script.
-schema = "trew/index/v2"
+# of the standard's profiles names its concern group and its profile,
+# [groups] gives each group's title, and each [[pin]] is read from the
+# standard's profiles/pins.toml. Do not edit; run the script.
+schema = "trew/index/v3"
 standard = "crumbkit"
 source = "crumbkit/crumbkit"
 commit = "345875840f1149c9655afd554b6c69e1a499e551"
@@ -18,14 +18,14 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "testing" = "Tests"
 
 [rules]
-"KIT-DUR-1" = "effects"
-"KIT-DUR-2" = "concurrency"
-"KIT-PROC-1" = "effects"
-"KIT-SKILL-1" = "testing"
-"KIT-1" = "interface"
-"KIT-2" = "interface"
-"KIT-3" = "errors"
-"KIT-4" = "interface"
-"KIT-5" = "interface"
-"KIT-6" = "testing"
-"KIT-7" = "dependencies"
+"KIT-DUR-1" = { group = "effects", profile = "crumbkit-durable" }
+"KIT-DUR-2" = { group = "concurrency", profile = "crumbkit-durable" }
+"KIT-PROC-1" = { group = "effects", profile = "crumbkit-process" }
+"KIT-SKILL-1" = { group = "testing", profile = "crumbkit-skills" }
+"KIT-1" = { group = "interface", profile = "crumbkit" }
+"KIT-2" = { group = "interface", profile = "crumbkit" }
+"KIT-3" = { group = "errors", profile = "crumbkit" }
+"KIT-4" = { group = "interface", profile = "crumbkit" }
+"KIT-5" = { group = "interface", profile = "crumbkit" }
+"KIT-6" = { group = "testing", profile = "crumbkit" }
+"KIT-7" = { group = "dependencies", profile = "crumbkit" }
