@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::env_value::BadEnvValue;
 use crate::manifest::{
     DEFAULT_READY_TIMEOUT, EnvValue, Joined, Manifest, ManifestError, ManifestProblem, Permissions,
     Published, ReadyCheck, StarmapFound, TaskName, Unit,
@@ -45,7 +46,7 @@ fn a_manifest_of_three_processes_parses_with_its_defaults() {
     let manifest = parse(APP).unwrap();
     assert_eq!(manifest.ports, ["api", "web"]);
     let server = &manifest.processes["api"];
-    assert_eq!(server.argv[0], "cargo");
+    assert_eq!(server.argv.words()[0], "cargo");
     assert_eq!(server.cwd, PathBuf::from("."));
     assert_eq!(server.env["RUST_LOG"], "info");
     assert_eq!(server.ports["PORT"], "api");
@@ -948,7 +949,7 @@ fn a_brace_that_opens_no_port_placeholder_fails_with_its_line() {
         ));
         assert_eq!(line, Some(4), "{value}");
         assert!(
-            matches!(&problem, ManifestProblem::Invalid { message } if message.contains("{{") && message.contains("`URL`")),
+            matches!(&problem, ManifestProblem::Invalid { message } if message.contains("`URL`")),
             "{value}: {problem:?}"
         );
     }
@@ -975,33 +976,9 @@ fn an_env_value_reads_doubled_braces_as_literals_and_single_braces_as_port_place
         ("é{port.api}ü", "é1ü"),
     ];
     for (text, rendered) in cases {
-        let value = EnvValue::parse(text).unwrap_or_else(|| panic!("{text}"));
+        let value = EnvValue::parse(text).unwrap_or_else(|reason| panic!("{text}: {reason:?}"));
         assert_eq!(value.render(&ports), rendered, "{text}");
         assert_eq!(value, text, "{text}");
-    }
-}
-
-#[test]
-fn an_env_value_refuses_a_brace_that_is_neither_doubled_nor_a_port_placeholder() {
-    for text in [
-        "{",
-        "}",
-        "a}b",
-        "}{",
-        "{}",
-        "{{{",
-        "}}}",
-        "{port",
-        "{port}",
-        "{port.api",
-        "{{port.api}",
-        "{port.api}}",
-        "{port.api}{",
-        "{port.{api}}",
-        "{port.a.b}",
-        "{nope}{port.api}",
-    ] {
-        assert!(EnvValue::parse(text).is_none(), "{text}");
     }
 }
 
@@ -2254,4 +2231,149 @@ fn a_checkout_needs_entry_names_its_prefixed_service() {
         renamed.tasks[&TaskName::new("migrate").unwrap()].needs,
         ["api-db"]
     );
+}
+
+/// Returns the line and the message of the `Invalid` problem of `text`.
+fn invalid(text: &str) -> (Option<usize>, String) {
+    match problem(text) {
+        (line, ManifestProblem::Invalid { message }) => (line, message),
+        (_, other) => panic!("expected an invalid manifest, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_command_whose_program_is_empty_fails_with_its_line_and_says_the_program_is_empty() {
+    let cases = [
+        (
+            "[processes.a]\nargv = [\"\"]\n",
+            "the process `a` has an argv whose first word, the program, is empty",
+        ),
+        (
+            "[processes.a]\nargv = [\"\", \"serve\"]\n",
+            "the process `a` has an argv whose first word, the program, is empty",
+        ),
+        (
+            "[tasks.test]\nargv = [\"\"]\n",
+            "the task `test` has an argv whose first word, the program, is empty",
+        ),
+        (
+            "[secrets.aws]\ncheck = [\"\"]\nsign_in = \"x\"\n",
+            "the secret `aws` has a check whose first word, the program, is empty",
+        ),
+    ];
+    for (text, sentence) in cases {
+        assert_eq!(invalid(text), (Some(2), sentence.to_owned()), "{text}");
+    }
+    assert_eq!(
+        invalid("[processes.a]\nargv = [\"true\"]\nbuild = [\"\"]\n"),
+        (
+            Some(3),
+            "the process `a` has a build whose first word, the program, is empty".to_owned()
+        )
+    );
+}
+
+#[test]
+fn an_empty_command_keeps_its_sentence() {
+    let cases = [
+        (
+            "[processes.a]\nargv = []\n",
+            "the process `a` has an empty argv, which needs at least the program",
+        ),
+        (
+            "[tasks.test]\nargv = []\n",
+            "the task `test` has an empty argv, which needs at least the program",
+        ),
+        (
+            "[secrets.aws]\ncheck = []\nsign_in = \"x\"\n",
+            "the secret `aws` has an empty check, which needs at least the program",
+        ),
+    ];
+    for (text, sentence) in cases {
+        assert_eq!(invalid(text), (Some(2), sentence.to_owned()), "{text}");
+    }
+    assert_eq!(
+        invalid("[processes.a]\nargv = [\"true\"]\nbuild = []\n").1,
+        "the process `a` has an empty build, which needs at least the program"
+    );
+}
+
+#[test]
+fn a_refused_task_name_says_which_rule_it_breaks() {
+    let rule = " is not a task name, which holds 1 to 64 letters, digits, '-' and '_' and starts with a letter or a digit: ";
+    let long = "a".repeat(65);
+    let cases = [
+        (String::new(), "it is empty"),
+        (long, "it is longer than 64 bytes"),
+        (
+            "-x".to_owned(),
+            "it starts with a character other than a letter or a digit",
+        ),
+        (
+            "lint:fix".to_owned(),
+            "it holds a character other than a letter, a digit, '-' or '_'",
+        ),
+    ];
+    for (name, reason) in cases {
+        let (_, message) = invalid(&format!("[tasks.\"{name}\"]\nargv = [\"true\"]\n"));
+        assert!(
+            message.ends_with(&format!("{rule}{reason}")),
+            "{name}: {message}"
+        );
+    }
+}
+
+/// Each refused `env` value, with the reason it is refused.
+const REFUSED_ENV_VALUES: [(&str, BadEnvValue); 17] = [
+    ("{", BadEnvValue::UnclosedBrace),
+    ("}", BadEnvValue::LoneClosingBrace),
+    ("a}b", BadEnvValue::LoneClosingBrace),
+    ("}{", BadEnvValue::LoneClosingBrace),
+    ("{}", BadEnvValue::NotAPortPlaceholder),
+    ("{{{", BadEnvValue::UnclosedBrace),
+    ("}}}", BadEnvValue::LoneClosingBrace),
+    ("{port", BadEnvValue::UnclosedBrace),
+    ("{port}", BadEnvValue::NotAPortPlaceholder),
+    ("{port.api", BadEnvValue::UnclosedBrace),
+    ("{{port.api}", BadEnvValue::LoneClosingBrace),
+    ("{port.api}}", BadEnvValue::LoneClosingBrace),
+    ("{port.api}{", BadEnvValue::UnclosedBrace),
+    ("{port.{api}}", BadEnvValue::BadPortName),
+    ("{port.a.b}", BadEnvValue::BadPortName),
+    ("{port.}", BadEnvValue::BadPortName),
+    ("{nope}{port.api}", BadEnvValue::NotAPortPlaceholder),
+];
+
+#[test]
+fn a_refused_env_value_gives_the_reason_of_its_first_bad_brace() {
+    for (text, reason) in REFUSED_ENV_VALUES {
+        assert_eq!(EnvValue::parse(text).err(), Some(reason), "{text}");
+    }
+}
+
+#[test]
+fn a_refused_env_value_says_which_rule_it_breaks_and_never_quotes_the_value() {
+    for (text, reason) in REFUSED_ENV_VALUES {
+        let value = format!("FAKESECRET80{text}");
+        let (line, message) = invalid(&format!(
+            "ports = [\"api\"]\n[processes.a]\nargv = [\"true\"]\nenv = {{ URL = \"{value}\" }}\n"
+        ));
+        let sentence = match reason {
+            BadEnvValue::LoneClosingBrace => {
+                "the value of `URL` in `a` has a `}` that closes no placeholder; write `}}` for a literal brace"
+            }
+            BadEnvValue::UnclosedBrace => {
+                "the value of `URL` in `a` has a `{` with no `}` after it; write `{{` for a literal brace"
+            }
+            BadEnvValue::NotAPortPlaceholder => {
+                "the value of `URL` in `a` has a placeholder that is not a port placeholder such as `{port.api}`; write `{{` and `}}` for literal braces"
+            }
+            BadEnvValue::BadPortName => {
+                "the value of `URL` in `a` has a port placeholder whose name is not a port name, which holds 1 to 64 letters, digits, '-' and '_'"
+            }
+        };
+        assert_eq!(line, Some(4), "{text}");
+        assert_eq!(message, sentence, "{text}");
+        assert!(!message.contains("FAKESECRET80"), "{text}");
+    }
 }

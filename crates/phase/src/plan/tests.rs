@@ -217,6 +217,19 @@ fn a_plan_refuses_a_host_process_with_an_empty_command() {
 }
 
 #[test]
+fn a_plan_refuses_a_host_process_whose_program_is_empty() {
+    let mut api = host_app("api");
+    api.processes[0].run = vec![String::new(), "serve".into()];
+
+    let problem = process_problem(api);
+    assert_eq!(problem, ProcessProblem::EmptyProgram);
+    assert_eq!(
+        problem.to_string(),
+        "its program, the first word of its command, is empty"
+    );
+}
+
+#[test]
 fn a_plan_refuses_an_http_probe_on_a_process_without_a_port() {
     let mut api = host_app("api");
     api.processes[0].port = None;

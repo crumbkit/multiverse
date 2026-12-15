@@ -29,6 +29,15 @@ workspace may need to act on.
 - `mxv up` and the log of `mxv-provision` name each MySQL account that
   stays locked because it defines a view, trigger, routine or event, with
   those objects.
+- mxv.toml refuses a process, task, build or secret check whose first word
+  is empty when the manifest is read, where a process's empty program used
+  to fail only when `mxv up` started it. A refused task name or `env` value
+  now says which rule it breaks.
+- `Process::argv` is a `Command`. `Command::new` returns
+  `Result<Command, BadCommand>` and `TaskName::new` returns
+  `Result<TaskName, BadName>`, in place of `Option`. mxv-phase adds
+  `check_unit_name` and refuses a host process whose program is empty with
+  `ProcessProblem::EmptyProgram`.
 
 ## [0.12.0] - 2026-12-15
 

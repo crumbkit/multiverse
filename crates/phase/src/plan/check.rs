@@ -808,8 +808,12 @@ fn names_file_inside(path: &Path) -> bool {
 
 /// Checks one process against its app.
 fn check_process(app: &AppPlan, process: &ProcessPlan) -> Result<(), ProcessProblem> {
-    if app.runner == RunnerKind::Host && process.run.is_empty() {
-        return Err(ProcessProblem::EmptyCommand);
+    if app.runner == RunnerKind::Host {
+        match process.run.first() {
+            None => return Err(ProcessProblem::EmptyCommand),
+            Some(program) if program.is_empty() => return Err(ProcessProblem::EmptyProgram),
+            Some(_) => {}
+        }
     }
     let no_program = matches!(app.source, Source::Checkout { build: None, .. });
     if no_program && process.run.iter().any(|part| part.contains("{program}")) {

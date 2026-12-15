@@ -188,7 +188,10 @@ impl Home {
             MiseListing::Listed(names) => names.contains(name),
             MiseListing::Missing | MiseListing::Refused { .. } => false,
         });
-        match TaskName::new(name).and_then(|name| self.tasks.tasks.get_key_value(&name)) {
+        match TaskName::new(name)
+            .ok()
+            .and_then(|name| self.tasks.tasks.get_key_value(&name))
+        {
             Some((declared, task)) => {
                 Some((TaskRef::Declared(declared.clone(), task), mise.is_some()))
             }
@@ -214,6 +217,7 @@ impl Home {
             .iter()
             .filter(|name| {
                 TaskName::new(name.as_str())
+                    .ok()
                     .is_none_or(|name| !self.tasks.tasks.contains_key(&name))
             })
             .map(|name| TaskRow {

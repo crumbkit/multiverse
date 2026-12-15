@@ -301,7 +301,7 @@ fn cargo_run_warnings(manifest: &Manifest) -> impl Iterator<Item = String> + '_ 
     manifest
         .processes
         .iter()
-        .filter(|(_, process)| process.argv.get(..2) == Some(&["cargo".to_owned(), "run".to_owned()]))
+        .filter(|(_, process)| process.argv.words().get(..2) == Some(&["cargo".to_owned(), "run".to_owned()]))
         .map(|(name, _)| {
             format!(
                 "the process `{name}` compiles inside its argv with `cargo run`, which deadband does not limit, so run the built program in argv and put `cargo build` in a `build` step"

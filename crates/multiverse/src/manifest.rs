@@ -118,7 +118,6 @@ use self::not_parsed::Stage;
 pub use self::renamed::{FormerDatabases, SharedDatabase};
 pub use self::starmap_found::StarmapFound;
 
-use crate::braces::{self, Piece};
 use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
 use crate::name::{WorkspaceName, is_quotable, is_unit_name, quoted, quoted_path};
@@ -127,16 +126,23 @@ use crate::redacted::Redacted;
 use crate::service::{Backend, PROVISION_APP, RESERVED_PREFIX, Service};
 use crate::store;
 
+mod command;
 pub(crate) mod deployed;
+mod env_value;
 mod ignored;
 mod not_parsed;
 mod renamed;
 mod secret_source;
 mod services;
 mod starmap_found;
+mod task_name;
 
+use command::CommandKey;
+pub use command::{BadCommand, Command};
+pub use env_value::EnvValue;
 pub use secret_source::{AWS_PROFILE, AwsField, ENV, GITHUB_LOGIN, HostSource, Secret};
 use secret_source::{RawSecret, check_secrets};
+pub use task_name::TaskName;
 #[cfg(test)]
 mod tests;
 
@@ -234,31 +240,6 @@ pub struct Manifest {
     /// processes' MySQL accounts take, as a merged manifest's names already
     /// do; `None` for any other manifest.
     pub mysql_prefix: Option<String>,
-}
-
-/// The name of a task of a manifest, which follows the rule of a unit's
-/// name: 1 to 64 letters, digits, '-' and '_'.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TaskName(String);
-
-impl TaskName {
-    /// Returns the name `text`, or `None` when it breaks the rule.
-    #[must_use]
-    pub fn new(text: &str) -> Option<Self> {
-        is_unit_name(text).then(|| Self(text.to_owned()))
-    }
-
-    /// Returns the name as text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for TaskName {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
 }
 
 /// A command that `mxv run` runs, declared under `[tasks.<name>]`.
@@ -406,7 +387,7 @@ pub struct Published {
 pub struct Process {
     /// The program and its arguments, as separate values. No shell reads
     /// them.
-    pub argv: Vec<String>,
+    pub argv: Command,
     /// The directory the process starts in, relative to the repository's
     /// root. It defaults to `.`.
     pub cwd: PathBuf,
@@ -452,30 +433,6 @@ pub struct Process {
     /// file's paths are relative to. mxv checks that the file exists, and
     /// the plan of `mxv up` reads its provided variables.
     pub starmap: Option<PathBuf>,
-}
-
-/// A program and its arguments, as separate values that no shell reads.
-/// It always holds a program, because [`Command::new`] is the only way to
-/// make one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Command(Vec<String>);
-
-impl Command {
-    /// Returns the command of `words`, whose first word is the program, or
-    /// `None` when `words` is empty or its program is empty.
-    #[must_use]
-    pub fn new(words: Vec<String>) -> Option<Self> {
-        words
-            .first()
-            .is_some_and(|program| !program.is_empty())
-            .then_some(Self(words))
-    }
-
-    /// Returns the program and its arguments.
-    #[must_use]
-    pub fn words(&self) -> &[String] {
-        &self.0
-    }
 }
 
 /// What a sandboxed process may do beyond what phase's sandbox always
@@ -530,97 +487,6 @@ pub enum ReadyCheck {
     /// `mxv up` started it. A process that listens on no port, such as a
     /// worker that reads a queue, uses it.
     Log(LogPattern),
-}
-
-/// The value of an `env` variable, which may name host ports as
-/// `{port.<name>}` and writes a literal brace as `{{` or `}}`. Its
-/// `Debug` prints `<redacted>`, and it implements neither `Display` nor
-/// `Serialize`. [`EnvValue::render`] is the only way to read it.
-#[derive(Clone, PartialEq, Eq)]
-pub struct EnvValue {
-    /// The value as the manifest writes it.
-    text: String,
-    /// The value's literal text and port placeholders, in order.
-    parts: Vec<Part>,
-}
-
-/// One part of an [`EnvValue`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Part {
-    /// Literal text, with each doubled brace read as one brace.
-    Text(String),
-    /// The host port of the named port.
-    Port(String),
-}
-
-impl EnvValue {
-    /// Returns the value with each placeholder replaced by its host port in
-    /// `ports`, by port name, for the environment of the process. A
-    /// placeholder whose port `ports` lacks stays as the manifest writes
-    /// it.
-    #[must_use]
-    pub fn render(&self, ports: &BTreeMap<String, u16>) -> Redacted {
-        let mut rendered = String::new();
-        for part in &self.parts {
-            match part {
-                Part::Text(text) => rendered.push_str(text),
-                Part::Port(port) => match ports.get(port) {
-                    Some(number) => rendered.push_str(&number.to_string()),
-                    None => {
-                        rendered.push_str("{port.");
-                        rendered.push_str(port);
-                        rendered.push('}');
-                    }
-                },
-            }
-        }
-        Redacted::new(rendered)
-    }
-
-    /// Returns the names of the ports that the value's placeholders name,
-    /// in order.
-    pub fn ports(&self) -> impl Iterator<Item = &str> {
-        self.parts.iter().filter_map(|part| match part {
-            Part::Port(port) => Some(port.as_str()),
-            Part::Text(_) => None,
-        })
-    }
-
-    /// Reads `text`, or returns `None` when a brace is neither doubled nor
-    /// part of a `{port.<name>}` placeholder whose name is a port name.
-    fn parse(text: &str) -> Option<Self> {
-        let parts = braces::split(text, |inside| {
-            inside
-                .strip_prefix("port.")
-                .filter(|port| is_unit_name(port))
-                .map(str::to_owned)
-        })
-        .ok()?
-        .into_iter()
-        .map(|piece| match piece {
-            Piece::Text(literal) => Part::Text(literal),
-            Piece::Placeholder(port) => Part::Port(port),
-        })
-        .collect();
-        Some(Self {
-            text: text.to_owned(),
-            parts,
-        })
-    }
-}
-
-impl fmt::Debug for EnvValue {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("<redacted>")
-    }
-}
-
-/// A test compares a value with the text the manifest writes without
-/// showing it.
-impl PartialEq<&str> for EnvValue {
-    fn eq(&self, other: &&str) -> bool {
-        self.text == *other
-    }
 }
 
 /// A manifest that cannot be read or understood.
@@ -2315,22 +2181,12 @@ fn check_task(
     joined: &Joined,
 ) -> Result<(TaskName, Task), ManifestError> {
     let task = name.get_ref();
-    let task_name = TaskName::new(task).ok_or_else(|| {
-        errors.invalid(
-            &name.span(),
-            format!(
-                "{task_q} is not a task name, which holds 1 to 64 letters, digits, '-' and '_'",
-                task_q = quoted(task)
-            ),
-        )
-    })?;
-    let argv = Command::new(raw.argv.get_ref().clone()).ok_or_else(|| {
+    let task_name = TaskName::new(task)
+        .map_err(|bad| errors.invalid(&name.span(), task_name::refusal(quoted(task), &bad)))?;
+    let argv = Command::new(raw.argv.get_ref().clone()).map_err(|bad| {
         errors.invalid(
             &raw.argv.span(),
-            format!(
-                "the task {task_q} has an empty argv, which needs at least the program",
-                task_q = quoted(task)
-            ),
+            bad.sentence(&format!("the task {}", quoted(task)), CommandKey::Argv),
         )
     })?;
     let dir = match &raw.dir {
@@ -2409,27 +2265,15 @@ fn check_process(
             format!("{process_q} is not a process name, which holds 1 to 64 letters, digits, '-' and '_'", process_q = quoted(process)),
         ));
     }
-    if raw.argv.get_ref().is_empty() {
-        return Err(errors.invalid(
-            &raw.argv.span(),
-            format!(
-                "the process {process_q} has an empty argv, which needs at least the program",
-                process_q = quoted(process)
-            ),
-        ));
-    }
+    let holder = format!("the process {}", quoted(process));
+    let argv = Command::new(raw.argv.get_ref().clone())
+        .map_err(|bad| errors.invalid(&raw.argv.span(), bad.sentence(&holder, CommandKey::Argv)))?;
     let build = raw
         .build
         .as_ref()
         .map(|build| {
-            Command::new(build.get_ref().clone()).ok_or_else(|| {
-                errors.invalid(
-                    &build.span(),
-                    format!(
-                        "the process {process_q} has an empty build, which needs at least the program",
-                    process_q = quoted(process)
-                    ),
-                )
+            Command::new(build.get_ref().clone()).map_err(|bad| {
+                errors.invalid(&build.span(), bad.sentence(&holder, CommandKey::Build))
             })
         })
         .transpose()?;
@@ -2538,7 +2382,7 @@ fn check_process(
         None => None,
     };
     Ok(Process {
-        argv: raw.argv.get_ref().clone(),
+        argv,
         cwd,
         env,
         ports: port_variables,
@@ -2903,13 +2747,10 @@ fn check_env(
     let mut env = BTreeMap::new();
     for (variable, value) in &raw.env {
         check_variable(errors, process, variable)?;
-        let parsed = EnvValue::parse(value.get_ref()).ok_or_else(|| {
+        let parsed = EnvValue::parse(value.get_ref()).map_err(|bad| {
             errors.invalid(
                 &value.span(),
-                format!(
-                    "the value of {} in {process_q} has a brace that is not part of a port placeholder such as `{{port.api}}`; write `{{{{` or `}}}}` for a literal brace",
-                    quoted(variable.get_ref()), process_q = quoted(process)
-                ),
+                bad.sentence(quoted(variable.get_ref()), quoted(process)),
             )
         })?;
         if let Some(port) = parsed

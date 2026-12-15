@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::{Command, Errors, ManifestError};
+use super::{Command, CommandKey, Errors, ManifestError};
 use crate::name::{is_unit_name, quoted};
 use crate::needs::Holder;
 
@@ -282,7 +282,7 @@ impl HostSource {
             }
             Self::Env { .. } => return None,
         };
-        Command::new(words.iter().map(|word| (*word).to_owned()).collect())
+        Command::new(words.iter().map(|word| (*word).to_owned()).collect()).ok()
     }
 
     /// Returns mxv's own command line that signs in to the source, or
@@ -391,13 +391,10 @@ fn check_commands(
             ),
         ));
     };
-    let check_command = Command::new(check.get_ref().clone()).ok_or_else(|| {
+    let check_command = Command::new(check.get_ref().clone()).map_err(|bad| {
         errors.invalid(
             &check.span(),
-            format!(
-                "the secret {secret_q} has an empty check, which needs at least the program",
-                secret_q = quoted(secret)
-            ),
+            bad.sentence(&format!("the secret {}", quoted(secret)), CommandKey::Check),
         )
     })?;
     if sign_in.get_ref().trim().is_empty() {

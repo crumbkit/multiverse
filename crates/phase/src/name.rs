@@ -127,7 +127,18 @@ impl fmt::Display for VariableName {
 /// and a [`VolumeName`].
 #[must_use]
 pub fn is_unit_name(text: &str) -> bool {
-    check(text, Rule::Unit).is_ok()
+    check_unit_name(text).is_ok()
+}
+
+/// Checks `text` against the rule of [`is_unit_name`].
+///
+/// # Errors
+///
+/// Returns the reason that `text` breaks the rule: [`BadName::Empty`],
+/// [`BadName::TooLong`], [`BadName::BadStart`] or
+/// [`BadName::BadCharacter`].
+pub fn check_unit_name(text: &str) -> Result<(), BadName> {
+    check(text, Rule::Unit)
 }
 
 /// Reports whether a process can receive a variable named `name`: 1 or more
