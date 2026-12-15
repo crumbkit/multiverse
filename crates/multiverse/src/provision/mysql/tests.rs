@@ -8,6 +8,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use super::kept::{
+    Kept, MOST_NAMED, OBJECTS, Object, kept, kept_accounts, kept_line, kept_warning,
+};
 use super::{MysqlSpec, drops, locks, provision};
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::manifest::Manifest;
@@ -101,7 +104,7 @@ fn every_call_names_the_option_file_first_then_the_host_and_the_socket() {
     let data = ServiceData::at("/data/services/1".into());
     let spec = spec(Some("app"), Some(&data));
     assert_eq!(
-        spec.words(),
+        spec.words(&data.mysql_run().join("client.cnf")),
         [
             "/bin/mysql",
             "--defaults-file=/data/services/1/mysql.run/client.cnf",
@@ -238,7 +241,7 @@ fn every_mysql_call_passes_host_and_socket_and_a_missing_login_file() {
     .unwrap();
     let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
     let login = data.mysql_run().join("no-login-file");
-    let words = spec.words()[1..].join(" ");
+    let words = spec.words(&data.mysql_run().join("client.cnf"))[1..].join(" ");
     let mut count = 0;
     for line in calls.lines() {
         if let Some(args) = line.strip_prefix("args ") {
@@ -446,4 +449,432 @@ fn a_session_of_a_removed_account_that_cannot_be_ended_fails_the_provisioning() 
     assert!(error.contains("42 (app-gone.app-db)"), "{error}");
     let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
     assert!(!calls.contains("CREATE DATABASE"), "{calls}");
+}
+
+/// Returns the rows that [`OBJECTS`] lists for the account `definer`: one
+/// row for each of `objects`, a schema, a kind and a name, each with the
+/// count `total`.
+fn object_rows(definer: &str, objects: &[(&str, &str, &str)], total: usize) -> Vec<Vec<String>> {
+    objects
+        .iter()
+        .map(|(schema, kind, name)| {
+            vec![
+                definer.to_owned(),
+                (*schema).to_owned(),
+                (*kind).to_owned(),
+                (*name).to_owned(),
+                total.to_string(),
+            ]
+        })
+        .collect()
+}
+
+fn object(schema: &str, kind: &str, name: &str) -> Object {
+    Object {
+        schema: schema.to_owned(),
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn kept_names_each_stale_account_with_the_objects_it_defines() {
+    let spec = spec(Some("app"), None);
+    let stale = spec.stale(&rows(&[
+        &["app-web.app-db", "127.0.0.1"],
+        &["app-gone.app-db", "127.0.0.1"],
+        &["app-idle.app-db", "127.0.0.1"],
+    ]));
+    let mut listed = object_rows(
+        "app-gone.app-db@127.0.0.1",
+        &[("app-db", "event", "tick"), ("app-db", "trigger", "copy")],
+        2,
+    );
+    listed.extend(object_rows(
+        "app-web.app-db@127.0.0.1",
+        &[("app-db", "view", "v")],
+        1,
+    ));
+    assert_eq!(
+        kept(&stale, &listed),
+        [Kept {
+            user: "app-gone.app-db".to_owned(),
+            host: "127.0.0.1".to_owned(),
+            objects: vec![
+                object("app-db", "event", "tick"),
+                object("app-db", "trigger", "copy")
+            ],
+            total: 2,
+        }]
+    );
+}
+
+#[test]
+fn an_account_that_a_need_names_is_not_kept_even_when_it_defines_a_trigger() {
+    let spec = spec(Some("app"), None);
+    let stale = spec.stale(&rows(&[&["app-web.app-db", "127.0.0.1"]]));
+    let listed = object_rows(
+        "app-web.app-db@127.0.0.1",
+        &[("app-db", "trigger", "copy")],
+        1,
+    );
+    assert_eq!(kept(&stale, &listed), []);
+}
+
+#[test]
+fn mysql_own_accounts_are_never_reported_as_kept() {
+    let spec = spec(Some("app"), None);
+    let stale = spec.stale(&rows(&[
+        &["mysql.sys", "localhost"],
+        &["mysql.session", "localhost"],
+        &["mysql.infoschema", "localhost"],
+        &["mxv-admin", "localhost"],
+    ]));
+    let mut listed = object_rows("mysql.sys@localhost", &[("sys", "view", "version")], 1);
+    listed.extend(object_rows(
+        "mxv-admin@localhost",
+        &[("app-db", "event", "e")],
+        1,
+    ));
+    assert_eq!(kept(&stale, &listed), []);
+}
+
+fn one_kept(objects: Vec<Object>, total: usize) -> Kept {
+    Kept {
+        user: "api-web.api-db".to_owned(),
+        host: "127.0.0.1".to_owned(),
+        objects,
+        total,
+    }
+}
+
+#[test]
+fn a_kept_line_escapes_control_characters_in_an_object_name() {
+    // The client's batch mode writes a tab as `\t`; an escape byte reaches
+    // it as it is.
+    let spec = spec(Some("app"), None);
+    let stale = spec.stale(&rows(&[&["app-gone.app-db", "127.0.0.1"]]));
+    let listed = object_rows(
+        "app-gone.app-db@127.0.0.1",
+        &[("app-db", "trigger", "a\u{1b}[2Jb\\tc")],
+        1,
+    );
+    let found = kept(&stale, &listed);
+    let warning = kept_warning(&found[0]);
+    assert!(
+        warning.contains("`app-db`.`a\\u{1b}[2Jb\\u{9}c`"),
+        "{warning}"
+    );
+    assert!(!warning.chars().any(char::is_control), "{warning}");
+    let line = kept_line(&found[0]);
+    assert!(line.contains("app-db.a\\u{1b}[2Jb\\u{9}c"), "{line}");
+}
+
+#[test]
+fn a_kept_line_keeps_an_ordinary_name_whole() {
+    let kept = one_kept(
+        vec![
+            object("api-db", "trigger", "copy"),
+            object("api-db", "event", "tick"),
+        ],
+        2,
+    );
+    assert_eq!(
+        kept_warning(&kept),
+        "the MySQL account `api-web.api-db` is no longer used but stays locked, because it owns the trigger `api-db`.`copy` and the event `api-db`.`tick`, which still run with its rights; drop them and the next `mxv-provision` run removes the account"
+    );
+    assert_eq!(
+        kept_line(&kept),
+        "mysql account api-web.api-db is no longer used but stays locked, because it owns the trigger api-db.copy and the event api-db.tick, which still run with its rights; drop them and the next mxv-provision run removes the account"
+    );
+    let single = one_kept(vec![object("api-db", "trigger", "copy")], 1);
+    assert_eq!(
+        kept_warning(&single),
+        "the MySQL account `api-web.api-db` is no longer used but stays locked, because it owns the trigger `api-db`.`copy`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
+    );
+}
+
+fn numbered(count: usize) -> Vec<Object> {
+    (0..count)
+        .map(|n| object("api-db", "view", &format!("v{n}")))
+        .collect()
+}
+
+#[test]
+fn a_kept_line_names_ten_objects_and_counts_the_rest() {
+    let kept = one_kept(numbered(MOST_NAMED), 47);
+    let warning = kept_warning(&kept);
+    assert!(
+        warning.contains(
+            "the view `api-db`.`v8`, the view `api-db`.`v9` and 37 more objects, which still run"
+        ),
+        "{warning}"
+    );
+    assert_eq!(warning.matches("the view").count(), 10, "{warning}");
+    let one_more = kept_warning(&one_kept(numbered(MOST_NAMED), 11));
+    assert!(one_more.contains(" and 1 more object, which"), "{one_more}");
+}
+
+#[test]
+fn a_kept_line_with_ten_objects_counts_nothing() {
+    let warning = kept_warning(&one_kept(numbered(MOST_NAMED), 10));
+    assert!(
+        warning.contains(", the view `api-db`.`v8` and the view `api-db`.`v9`, which still run"),
+        "{warning}"
+    );
+    assert!(!warning.contains("more"), "{warning}");
+}
+
+#[test]
+fn the_object_query_lists_schema_kind_and_name_of_views_triggers_routines_and_events() {
+    for part in [
+        "TABLE_SCHEMA AS s, 'view' AS k, TABLE_NAME AS n FROM information_schema.VIEWS",
+        "TRIGGER_SCHEMA, 'trigger', TRIGGER_NAME FROM information_schema.TRIGGERS",
+        "ROUTINE_SCHEMA, 'routine', ROUTINE_NAME FROM information_schema.ROUTINES",
+        "EVENT_SCHEMA, 'event', EVENT_NAME FROM information_schema.EVENTS",
+        "SELECT DEFINER, s, k, n, total FROM",
+        "WHERE r <= 10",
+    ] {
+        assert!(OBJECTS.contains(part), "{part} is not in {OBJECTS}");
+    }
+}
+
+/// Writes a fake `mysql` into `dir` that appends its standard input to
+/// `calls`, lists the account `app-gone.app-db`@`127.0.0.1` when asked
+/// for the accounts, lists it as a definer when `defines` is set, and then
+/// lists its trigger and event.
+fn defining_client(dir: &Path, defines: bool) -> std::path::PathBuf {
+    let client = dir.join("mysql");
+    let calls = dir.join("calls");
+    let definer = if defines {
+        "*'SELECT DEFINER FROM'*) printf 'app-gone.app-db@127.0.0.1\\n';;\n*'ROW_NUMBER()'*) printf 'app-gone.app-db@127.0.0.1\\tapp-db\\tevent\\ttick\\t2\\napp-gone.app-db@127.0.0.1\\tapp-db\\ttrigger\\tcopy\\t2\\n';;\n"
+    } else {
+        ""
+    };
+    std::fs::write(
+        &client,
+        format!(
+            "#!/bin/sh\ninput=$(cat)\nprintf '%s\\n--\\n' \"$input\" >> {calls}\ncase \"$input\" in\n*'FROM mysql.user'*) printf 'app-gone.app-db\\t127.0.0.1\\n';;\n{definer}esac\nexit 0\n",
+            calls = calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
+    client
+}
+
+/// Runs the provisioning with [`defining_client`] and returns its log and
+/// the client's calls.
+fn provision_logged(defines: bool) -> (Vec<String>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let data = ServiceData::at(dir.path().join("services"));
+    std::fs::create_dir_all(data.mysql_run()).unwrap();
+    let client = defining_client(dir.path(), defines);
+    let mut manifest = Manifest::parse(MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
+    manifest.mysql_prefix = Some("app".to_owned());
+    let spec = MysqlSpec::of(&manifest, &client, Some(&data)).unwrap();
+    let secret = ServiceSecret::from_hex(SECRET).unwrap();
+    let mut logged = Vec::new();
+    provision(
+        &spec,
+        Some(&secret),
+        Instant::now() + Duration::from_secs(30),
+        &mut |line| logged.push(line.to_owned()),
+    )
+    .unwrap();
+    let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+    (logged, calls)
+}
+
+#[test]
+fn a_run_that_keeps_an_account_logs_it_with_its_objects() {
+    let (logged, calls) = provision_logged(true);
+    assert_eq!(
+        logged,
+        [
+            "mysql account app-gone.app-db is no longer used but stays locked, because it owns the event app-db.tick and the trigger app-db.copy, which still run with its rights; drop them and the next mxv-provision run removes the account",
+            "mysql databases app-api_db, app-db and their accounts exist",
+        ]
+    );
+    assert!(!calls.contains("DROP USER"), "{calls}");
+}
+
+#[test]
+fn a_run_that_keeps_nothing_logs_only_its_databases() {
+    let (logged, calls) = provision_logged(false);
+    assert_eq!(
+        logged,
+        ["mysql databases app-api_db, app-db and their accounts exist"]
+    );
+    assert!(
+        calls.contains("DROP USER IF EXISTS 'app-gone.app-db'@'127.0.0.1';"),
+        "{calls}"
+    );
+    assert!(!calls.contains("ROW_NUMBER()"), "{calls}");
+}
+
+/// A workspace's service data with a server socket, and a fake `mysql`
+/// for `mxv up`'s query: it appends its arguments, its login-file and
+/// client variables, and the permission bits of its option file and that
+/// file's directory to `calls`, then lists the account
+/// `app-gone.app-db`@`127.0.0.1` with its trigger, or exits with 1 when
+/// `fail` is set.
+struct UpQuery {
+    dir: tempfile::TempDir,
+    spec: MysqlSpec,
+}
+
+impl UpQuery {
+    fn new(fail: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data = ServiceData::at(dir.path().join("services"));
+        std::fs::create_dir_all(data.mysql_run()).unwrap();
+        let client = dir.path().join("mysql");
+        let calls = dir.path().join("calls");
+        let ending = if fail {
+            "echo 'ERROR 2002 (HY000): no server' >&2; exit 1\n"
+        } else {
+            "case \"$input\" in *'FROM mysql.user'*) printf 'app-gone.app-db\\t127.0.0.1\\n';; *'ROW_NUMBER()'*) printf 'app-gone.app-db@127.0.0.1\\tapp-db\\ttrigger\\tcopy\\t1\\n';; esac\nexit 0\n"
+        };
+        std::fs::write(
+            &client,
+            format!(
+                "#!/bin/sh\ninput=$(cat)\nfile=${{1#--defaults-file=}}\n{{ echo \"args $*\"; echo \"login ${{MYSQL_TEST_LOGIN_FILE-unset}}\"; echo \"host ${{MYSQL_HOST-unset}} ${{MYSQL_TCP_PORT-unset}} ${{MYSQL_UNIX_PORT-unset}} ${{MYSQL_PWD-unset}}\"; echo \"file $(ls -l \"$file\" | cut -c1-10)\"; echo \"dir $(ls -ld \"$(dirname \"$file\")\" | cut -c1-10)\"; }} >> {calls}\n{ending}",
+                calls = calls.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manifest = Manifest::parse(MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
+        manifest.mysql_prefix = Some("app".to_owned());
+        let spec = MysqlSpec::of(&manifest, &client, Some(&data)).unwrap();
+        std::fs::write(&spec.socket, "").unwrap();
+        Self { dir, spec }
+    }
+
+    fn run(&self) -> Vec<String> {
+        kept_accounts(&self.spec, &ServiceSecret::from_hex(SECRET).unwrap())
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default()
+    }
+
+    /// Returns the names in `mysql.run/` other than the socket.
+    fn left(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.spec.run)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "mysqld.sock")
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+#[test]
+fn ups_query_removes_its_option_file_and_directory_also_when_a_call_fails() {
+    let query = UpQuery::new(true);
+    assert_eq!(query.run(), Vec::<String>::new());
+    let calls = query.calls();
+    assert!(calls.contains("file -rw-------"), "{calls}");
+    assert_eq!(query.left(), Vec::<String>::new());
+}
+
+#[test]
+fn ups_query_removes_its_option_file_and_directory_when_it_succeeds() {
+    let query = UpQuery::new(false);
+    assert_eq!(
+        query.run(),
+        [
+            "the MySQL account `app-gone.app-db` is no longer used but stays locked, because it owns the trigger `app-db`.`copy`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
+        ]
+    );
+    let calls = query.calls();
+    assert!(calls.contains("file -rw-------"), "{calls}");
+    assert!(calls.contains("dir drwx------"), "{calls}");
+    assert_eq!(query.left(), Vec::<String>::new());
+}
+
+#[test]
+fn ups_query_leaves_an_existing_client_cnf_byte_identical() {
+    let query = UpQuery::new(false);
+    let client_cnf = query.spec.run.join("client.cnf");
+    let bytes = b"[client]\nuser=mxv-admin\npassword=provisioning\n";
+    std::fs::write(&client_cnf, bytes).unwrap();
+    std::fs::set_permissions(&client_cnf, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(query.run().len(), 1);
+    assert_eq!(std::fs::read(&client_cnf).unwrap(), bytes);
+    let calls = query.calls();
+    assert!(
+        !calls.contains(&format!("--defaults-file={} ", client_cnf.display())),
+        "{calls}"
+    );
+    assert_eq!(query.left(), ["client.cnf"]);
+}
+
+#[test]
+fn ups_query_creates_no_client_cnf_when_none_existed() {
+    let query = UpQuery::new(false);
+    assert_eq!(query.run().len(), 1);
+    assert!(!query.spec.run.join("client.cnf").exists());
+    let calls = query.calls();
+    assert!(
+        !calls.contains(&format!(
+            "--defaults-file={} ",
+            query.spec.run.join("client.cnf").display()
+        )),
+        "{calls}"
+    );
+}
+
+#[test]
+fn ups_query_removes_a_leftover_up_directory() {
+    let query = UpQuery::new(true);
+    let left = query.spec.run.join("up-abc123");
+    std::fs::create_dir(&left).unwrap();
+    std::fs::write(left.join("client.cnf"), "[client]\npassword=old\n").unwrap();
+    std::fs::write(query.spec.run.join("up-file"), "kept").unwrap();
+    query.run();
+    assert_eq!(query.left(), ["up-file"]);
+}
+
+#[test]
+fn ups_query_passes_host_and_socket_and_a_missing_login_file() {
+    let query = UpQuery::new(false);
+    query.run();
+    let calls = query.calls();
+    let login = query.spec.run.join("no-login-file");
+    let mut count = 0;
+    for line in calls.lines() {
+        if let Some(args) = line.strip_prefix("args ") {
+            count += 1;
+            let (file, rest) = args.split_once(' ').unwrap();
+            let file = Path::new(file.strip_prefix("--defaults-file=").unwrap());
+            assert_eq!(file.parent().unwrap().parent().unwrap(), query.spec.run);
+            assert!(
+                file.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("up-"),
+                "{args}"
+            );
+            assert_eq!(
+                rest,
+                format!(
+                    "--host=localhost --socket={} --protocol=SOCKET --connect-timeout=10 --batch --skip-column-names",
+                    query.spec.socket.display()
+                )
+            );
+        } else if let Some(file) = line.strip_prefix("login ") {
+            assert_eq!(Path::new(file), login);
+        } else if let Some(variables) = line.strip_prefix("host ") {
+            assert_eq!(variables, "unset unset unset unset");
+        }
+    }
+    // The accounts and the objects.
+    assert_eq!(count, 2, "{calls}");
+    assert!(!login.exists());
 }

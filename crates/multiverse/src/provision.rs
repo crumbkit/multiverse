@@ -39,6 +39,7 @@ mod postgres;
 mod tests;
 
 pub use mysql::MysqlSpec;
+pub(crate) use mysql::kept_accounts;
 pub use postgres::PostgresSpec;
 pub(crate) use postgres::{database_warnings, existing_databases};
 

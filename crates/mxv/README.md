@@ -1891,8 +1891,11 @@ names the host and the socket on its command line, reads no
 the caller can send the admin's password to another server. Each run
 first locks every account that no need names, ends its sessions, and drops
 it unless it defines a view, trigger, routine or event. Such an account
-stays locked, because MySQL runs the object with its rights, and a later
-run drops it once it defines nothing. Only then does the run create each
+stays locked, because MySQL runs the object with its rights, so the
+object keeps changing that database with the removed account's rights
+until someone drops it. The log of `mxv-provision` and each `mxv up` name
+every such account and its objects, and a later run drops the account
+once it defines nothing. Only then does the run create each
 database and account, set every password and grant each account its
 database. A process that loses its need is disconnected and cannot log in
 again, and a need named again logs in with the same password and finds

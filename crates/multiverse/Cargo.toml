@@ -56,6 +56,10 @@ starmap-resolve = { workspace = true, features = ["one-password", "keychain", "a
 # `remove` run a manifest's containers with, the run directory's paths, and
 # the rules of workspace and unit names. phase never depends on multiverse.
 phase = { package = "mxv-phase", path = "../phase", version = "0.12.0" }
+# tempfile makes the private directory in `mysql.run/` that holds the
+# option file of `mxv up`'s query of the kept MySQL accounts, and removes it
+# when the query ends. The tests use it for their own directories.
+tempfile = { workspace = true }
 
 # macOS clones a new checkout's ignored directories with clonefile(2)
 # through reflink-copy, and tells its ENOTSUP failure by libc's errno.
@@ -63,6 +67,3 @@ phase = { package = "mxv-phase", path = "../phase", version = "0.12.0" }
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { workspace = true }
 reflink-copy = { workspace = true }
-
-[dev-dependencies]
-tempfile = { workspace = true }

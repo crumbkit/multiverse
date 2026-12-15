@@ -5,6 +5,12 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- `mxv up` and the log of `mxv-provision` name each MySQL account that
+  stays locked because it defines a view, trigger, routine or event, with
+  those objects.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added

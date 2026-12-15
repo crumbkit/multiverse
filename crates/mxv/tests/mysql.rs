@@ -170,6 +170,23 @@ impl Setup {
         assert_eq!(exit, 0, "{document}\n{log}");
     }
 
+    /// Runs `mxv up` of the workspace `name`, asserts that it succeeds, and
+    /// returns its standard error.
+    fn up_stderr(&self, name: &str) -> String {
+        let output = self
+            .command(&["up", "-w", name])
+            .arg("--json")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            output.status.success(),
+            "{}{stderr}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        stderr
+    }
+
     /// Returns the variables that the process of the workspace `name` saved
     /// in `file` of its checkout, by name.
     fn saved(&self, name: &str, file: &str) -> Vec<(String, String)> {
@@ -1363,4 +1380,104 @@ fn a_mysql_service_of_the_workspace_manifest_is_shared() {
     let (ok, output) = setup.sql(&second, "SELECT id FROM notes");
     assert!(ok, "{output}");
     assert_eq!(output.trim(), "18");
+}
+
+/// Starts the workspace `name` with the processes `web` and `worker`, which
+/// both need `db`, makes `web` create the trigger `copy`, then takes away
+/// `web`'s need and starts the workspace again. Returns the second `up`'s
+/// standard error with the URLs of `web` and `worker`.
+fn kept_trigger(setup: &Setup, name: &str) -> (String, Url, Url) {
+    let both = format!(
+        "{}{}{}",
+        service("db", "DATABASE_URL"),
+        saving_process("web", &["db"]),
+        saving_process("worker", &["db"])
+    );
+    setup.workspace(name, &both);
+    setup.up(name);
+    let web = Url::parse(value(&setup.saved(name, "web.env"), "DATABASE_URL"));
+    let worker = Url::parse(value(&setup.saved(name, "worker.env"), "DATABASE_URL"));
+    let (ok, output) = setup.sql(
+        &web,
+        "CREATE TABLE notes (id INT); CREATE TABLE seen (id INT); CREATE TRIGGER copy AFTER INSERT ON notes FOR EACH ROW INSERT INTO seen VALUES (NEW.id)",
+    );
+    assert!(ok, "{output}");
+    let without = format!(
+        "{}{}{}",
+        service("db", "DATABASE_URL"),
+        saving_process("web", &[]),
+        saving_process("worker", &["db"])
+    );
+    fs::write(setup.checkout(name).join("mxv.toml"), without).unwrap();
+    let stderr = setup.up_stderr(name);
+    (stderr, web, worker)
+}
+
+#[test]
+fn up_and_the_provision_log_name_a_kept_account_and_its_trigger() {
+    let Some(mysql) =
+        mysql_directory("up_and_the_provision_log_name_a_kept_account_and_its_trigger")
+    else {
+        return;
+    };
+    let setup = Setup::new(&mysql);
+    let (stderr, web, _) = kept_trigger(&setup, "mxvtest-my-kept");
+    let database = &web.database;
+    let warning = format!(
+        "warning: the MySQL account `{}` is no longer used but stays locked, because it owns the trigger `{database}`.`copy`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account.",
+        web.account
+    );
+    assert!(stderr.contains(&warning), "{stderr}");
+    let logs = provision_logs(&setup);
+    let line = format!(
+        "mysql account {} is no longer used but stays locked, because it owns the trigger {database}.copy, which still runs with its rights; drop it and the next mxv-provision run removes the account",
+        web.account
+    );
+    assert!(logs.contains(&line), "{logs}");
+    let run = setup.service_data().join("mysql.run");
+    assert!(!run.join("client.cnf").exists());
+    let left: Vec<String> = fs::read_dir(&run)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("up-"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
+}
+
+#[test]
+fn up_names_no_kept_account_once_its_trigger_is_dropped() {
+    let Some(mysql) = mysql_directory("up_names_no_kept_account_once_its_trigger_is_dropped")
+    else {
+        return;
+    };
+    let setup = Setup::new(&mysql);
+    let name = "mxvtest-my-unkept";
+    let (stderr, _, worker) = kept_trigger(&setup, name);
+    assert!(stderr.contains("stays locked"), "{stderr}");
+    let (ok, output) = setup.sql(&worker, "DROP TRIGGER copy");
+    assert!(ok, "{output}");
+    // The account stays until a provisioning run drops it, and defines
+    // nothing now, so `up` names it no longer.
+    let stderr = setup.up_stderr(name);
+    assert!(!stderr.contains("MySQL account"), "{stderr}");
+}
+
+#[test]
+fn up_without_a_kept_account_prints_no_mysql_warning() {
+    let Some(mysql) = mysql_directory("up_without_a_kept_account_prints_no_mysql_warning") else {
+        return;
+    };
+    let setup = Setup::new(&mysql);
+    let name = "mxvtest-my-nokept";
+    setup.workspace(name, &one_service());
+    let first = setup.up_stderr(name);
+    assert!(!first.contains("MySQL account"), "{first}");
+    let without = format!(
+        "{}{}",
+        service("db", "DATABASE_URL"),
+        saving_process("web", &[])
+    );
+    fs::write(setup.checkout(name).join("mxv.toml"), without).unwrap();
+    let second = setup.up_stderr(name);
+    assert!(!second.contains("MySQL account"), "{second}");
 }
