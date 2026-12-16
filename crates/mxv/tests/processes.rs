@@ -174,8 +174,6 @@ impl Setup {
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("MXV_ROOT", root.join("workspaces"))
-            // A test that wants a daemon sets its own socket after this one.
-            .env("DEADBAND_SOCKET", MISSING_SOCKET)
     }
 
     /// Starts `mxv up` for the workspace `name` as a child process that the

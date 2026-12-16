@@ -57,15 +57,6 @@ use crate::fixture::{ENV, Repositories, repositories};
 /// test.
 const NO_CADDY: &str = "caddy = \"/nonexistent/caddy\"\n";
 
-/// The variables of every run beside [`ENV`] and the XDG directories: a
-/// `TERM` that names a colour terminal, and a deadband socket that does not
-/// exist, so `mxv exec` starts its command at once and never waits for a
-/// place from the deadband daemon of the machine that runs the test.
-const RUN_ENV: &[(&str, &str)] = &[
-    ("TERM", "xterm-256color"),
-    ("DEADBAND_SOCKET", "/nonexistent/deadband.sock"),
-];
-
 /// The XDG variables of every run, each with the directory of the run's
 /// temporary directory that it names.
 const XDG: &[(&str, &str)] = &[
@@ -187,7 +178,7 @@ fn run_once(repositories: &Repositories, run: &Path, words: &[&str], streams: St
         .args(words)
         .env_clear()
         .envs(ENV.iter().copied())
-        .envs(RUN_ENV.iter().copied())
+        .env("TERM", "xterm-256color")
         .envs(
             XDG.iter()
                 .map(|(variable, name)| (*variable, xdg.join(name))),
