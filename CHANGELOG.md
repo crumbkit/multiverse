@@ -28,6 +28,15 @@ workspace may need to act on.
   mxv, as `mxv remove` already did, so an agent in a
   terminal pane gets the refusal a script gets instead of a question it
   cannot answer.
+- `mxv exec` and `mxv run` pass the id of the coding agent that runs mxv to
+  their command as `AI_AGENT`, such as `AI_AGENT=claude-code`, so an mxv
+  that the command runs asks the agent no question. Before, the command's
+  environment held no sign of the agent, and an `mxv up` or `mxv grant`
+  inside it asked the agent to grant permissions. Another tool that reads
+  `AI_AGENT` may now change its output there. An `AI_AGENT` that the
+  manifest declares keeps its value, and a command that a person runs gets
+  the environment it got before. `Exec::run` and `PreparedTask::run` take an
+  `Option<AgentMarker>`.
 - The failure code `mxv::proxy::trust_needs_terminal` is renamed
   `mxv::proxy::trust_needs_person`. `mxv proxy trust` and
   `mxv proxy install` return it whenever no person can answer the trust

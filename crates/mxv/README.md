@@ -747,7 +747,18 @@ form. A declared task receives the
 variables of the services it `needs`, and a mise task those of every service
 the manifest declares. mxv does not start the services or the units, so run
 `mxv up` first when a task talks to them. The other variables are those that
-a host process receives from your environment.
+a host process receives from your environment, and `AI_AGENT` when a coding
+agent runs mxv, as the next paragraph says.
+
+When a coding agent runs `mxv run` or `mxv exec`, the command receives the
+agent's id as `AI_AGENT`, such as `AI_AGENT=claude-code`, so an mxv inside the
+command also knows that an agent runs it, and asks no question that only a
+person may answer. Another tool that reads `AI_AGENT` may change its output or
+stop prompting, as it does when the agent runs it without mxv. The command
+does not receive the agent's session or any other variable that the agent
+sets. An `AI_AGENT` that the manifest gives the command, in a process's or a
+service's `env`, keeps its value. When no agent runs mxv, mxv adds nothing.
+`mxv up` passes no `AI_AGENT` to the units it starts.
 
 A Ctrl-C at a terminal reaches the task directly, because the task shares
 mxv's process group. mxv sends the task nothing more, waits for it to end, and
@@ -1488,7 +1499,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     the workspace's ports as `MXV_PORT_<NAME>`, with the ports of the checkout
     it runs in short and the others as `MXV_PORT_<CHECKOUT>_<NAME>`, the
     variables of every service that the manifest declares, and the variables
-    that a host process receives from your environment. A variable outside
+    that a host process receives from your environment. When a coding agent
+    runs mxv, the command also receives the agent's id as `AI_AGENT`, with a
+    UNIT or without, as [Tasks](#tasks) says. A variable outside
     that list does not reach the command, so `FOO=1 mxv exec -- cmd` does not
     set `FOO`, and `mxv exec -- env FOO=1 cmd` does. mxv starts no services
     and no units, so run `mxv up` first when the command talks to them. The

@@ -12,7 +12,8 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 use phase::{
-    AppName, Cancel, ExecIo, ExecRequest, PhaseError, ProcessName, StatusRow, WorkspaceId,
+    AppName, Cancel, ExecIo, ExecRequest, PhaseError, ProcessName, StatusRow, VariableName,
+    WorkspaceId,
 };
 
 use super::{app, main_process, state_of};
@@ -33,6 +34,39 @@ mod tests;
 /// running command: `exec` runs without a deadline, and a build's deadline
 /// is its own.
 pub(super) const EXEC_WAIT: Duration = Duration::from_secs(600);
+
+/// The variable that names the coding agent that runs a process, as
+/// agents.md proposes it. `crumbkit::agent::detect` reads it first.
+const AI_AGENT: &str = "AI_AGENT";
+
+/// The mark of the coding agent that runs the caller, which [`Exec::run`]
+/// and [`PreparedTask::run`](crate::PreparedTask::run) pass to their
+/// command as the variable `AI_AGENT`.
+///
+/// phase clears a command's environment, and with it each variable that an
+/// agent sets. Without the mark, an mxv that the command runs would take
+/// the agent for a person, and ask it a question that only a person may
+/// answer. The mark holds the agent's id alone, which is fixed text and no
+/// secret, and never the agent's session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentMarker {
+    /// The agent's id, such as `claude-code`.
+    id: &'static str,
+}
+
+impl AgentMarker {
+    /// Returns the mark of the agent with the id `id`, such as
+    /// `claude-code`, as `crumbkit::agent::Agent::id` returns it.
+    #[must_use]
+    pub const fn new(id: &'static str) -> Self {
+        Self { id }
+    }
+
+    /// Returns the variable that carries the mark.
+    pub(super) fn variable(self) -> Option<(VariableName, String)> {
+        Some((AI_AGENT.parse().ok()?, self.id.to_owned()))
+    }
+}
 
 /// The outcome of [`Runs::exec_target`].
 #[derive(Debug)]
@@ -210,7 +244,9 @@ impl Exec<'_> {
     /// terminal, which mxv does when its standard input and output are
     /// both terminals: a container's command then gets a terminal of its own
     /// through `docker exec --tty`, and a sandboxed host command is
-    /// refused with [`ExecEnd::NeedsTerminal`]. When `cancel` is set,
+    /// refused with [`ExecEnd::NeedsTerminal`]. `agent` is the coding agent
+    /// that runs the caller, which the command receives as `AI_AGENT`
+    /// unless the unit declares that variable. When `cancel` is set,
     /// phase stops the command with `TERM`, and with `KILL` after its kill
     /// wait.
     ///
@@ -229,6 +265,7 @@ impl Exec<'_> {
         self,
         command: Vec<String>,
         terminal: bool,
+        agent: Option<AgentMarker>,
         cancel: &Cancel,
     ) -> Result<ExecEnd, Error> {
         let request = ExecRequest::new(
@@ -236,7 +273,8 @@ impl Exec<'_> {
             self.process,
             command,
             ExecIo::Inherit { terminal },
-        );
+        )
+        .with_variables(agent.and_then(AgentMarker::variable).into_iter().collect());
         let deadline = clock::now() + EXEC_WAIT;
         match self.runs.phase.exec(
             &self.built.plan,

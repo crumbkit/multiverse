@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crumbkit::{Call, Code, Failure, Recovery, Run, Sink};
 use multiverse::phase::Cancel;
-use multiverse::{Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart};
+use multiverse::{
+    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart,
+};
 
 use crate::cli::ExecArgs;
 use crate::environment::Environment;
@@ -356,6 +358,14 @@ fn run_in_process(
     Ok((ended(&workspace, process, end)?, caught))
 }
 
+/// Returns the mark of the coding agent that runs mxv, or `None` when
+/// crumbkit detects none. A command of `mxv exec` or `mxv run` receives it,
+/// so an mxv inside the command detects the agent too, and asks it no
+/// question that only a person may answer.
+pub(crate) fn agent_marker() -> Option<AgentMarker> {
+    crumbkit::agent::detect().map(|agent| AgentMarker::new(agent.id()))
+}
+
 /// Runs `command` in the context that `exec` holds, with mxv's standard
 /// streams, and handles Ctrl-C while it runs.
 ///
@@ -389,7 +399,7 @@ fn hand_over(exec: Exec<'_>, command: Vec<String>) -> Result<(ExecEnd, bool), mu
     let caught = catch_interrupts(exec.sandboxed().then(|| cancel.clone()));
     crumbkit::events::handed_over();
     let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
-    let end = exec.run(command, terminal, &cancel)?;
+    let end = exec.run(command, terminal, agent_marker(), &cancel)?;
     Ok((end, caught.load(Ordering::SeqCst)))
 }
 
