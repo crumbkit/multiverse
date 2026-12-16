@@ -1,6 +1,7 @@
 # The binary release. It runs the advisory check, builds `mxv` for macOS and
 # Linux, checks that each binary prints the release's version, and attaches
-# the archives to a GitHub release with SHA256SUMS.
+# the archives to a GitHub release with SHA256SUMS and a build provenance
+# attestation for each archive.
 #
 # A push of the tag `v<version>` releases that tag, where <version> is the
 # workspace version in Cargo.toml. A manual run with a tag releases that
@@ -145,8 +146,17 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # The release gets the archives and SHA256SUMS. A run again after a failure
-  # replaces the files of a release that the failed run created.
+  # The release gets the archives, SHA256SUMS and an attestation of each
+  # archive. The attestation comes before the upload, so a refused one
+  # publishes nothing. There are two ways to release again after a failure.
+  # GitHub's "Re-run failed jobs" runs this job again on the same archives,
+  # so those archives get a second attestation. A manual run with the same
+  # tag builds every archive again and attests the new archives. Either way
+  # the run replaces the files of a release that the failed run created.
+  # A manual run started from a branch signs the attestation with that
+  # branch's ref, so `gh attestation verify --source-ref` pinned to the tag
+  # fails for its archives, while `gh attestation verify -R
+  # crumbkit/multiverse` passes.
   release:
     if: needs.version.outputs.tag != ''
     needs: [version, advisories, build]
@@ -154,6 +164,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write # gh creates the release and uploads its files.
+      id-token: write # the attestation signs with the run's OIDC identity.
+      attestations: write # the attestation is stored with the repository.
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.version.outputs.tag }}
@@ -167,6 +179,9 @@ jobs:
           cd dist
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
       - run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*

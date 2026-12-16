@@ -15,6 +15,10 @@ workspace may need to act on.
 - `mxv status --long` adds the columns `checkout` and `endpoints`, which
   give each unit's checkout and each of its ports' address, URL and route
   URL, with an smtp service's inbox page and an ses service's outbox.
+- The release attests each mxv archive it publishes, so
+  `gh attestation verify <archive> -R crumbkit/multiverse` passes on the
+  archives of this release and later ones. Earlier releases have no
+  attestation.
 
 ### Changed
 
