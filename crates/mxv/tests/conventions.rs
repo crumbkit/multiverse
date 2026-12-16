@@ -804,19 +804,6 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
 
 /// The reason that a code of the process verbs is unprovoked here.
 const LIVE: &str = "Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.";
-/// The variables of the runs that create the live workspaces, beside the
-/// XDG directories: git without the person's configuration, with an author
-/// for the commits.
-const LIVE_ENV: &[(&str, &str)] = &[
-    ("PATH", support::PATH),
-    ("GIT_CONFIG_GLOBAL", "/dev/null"),
-    ("GIT_CONFIG_NOSYSTEM", "1"),
-    ("GIT_AUTHOR_NAME", "Test"),
-    ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
-    ("GIT_COMMITTER_NAME", "Test"),
-    ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
-    ("MXV_TEST_KEYCHAIN", "1"),
-];
 
 /// Real workspaces of the clone `app` in a temporary directory, which
 /// [`live_workspaces`] creates, and the XDG fixture that holds their
@@ -850,7 +837,8 @@ fn live_workspaces() -> Live {
             .args(["new", name, "--repo"])
             .arg(&app)
             .env_clear()
-            .envs(LIVE_ENV.iter().copied())
+            .env("PATH", support::PATH)
+            .envs(support::GIT_ENV.iter().copied())
             .env("HOME", root.join("home"))
             .env("MXV_ROOT", root.join("workspaces"))
             .env("XDG_CONFIG_HOME", xdg.join("config"))
@@ -918,7 +906,8 @@ fn two_checkouts_with_one_task(
         .arg(app)
         .args(["--as", "second"])
         .env_clear()
-        .envs(LIVE_ENV.iter().copied())
+        .env("PATH", support::PATH)
+        .envs(support::GIT_ENV.iter().copied())
         .env("HOME", root.join("home"))
         .env("MXV_ROOT", root.join("workspaces"))
         .env("XDG_CONFIG_HOME", xdg.join("config"))
@@ -1138,13 +1127,17 @@ impl Fixtures {
 
 crumbkit_test::conventions!(fixtures().suite());
 
-/// The words by which a test file sets `MXV_TEST_KEYCHAIN` on each run of
-/// mxv: the variable itself, `GIT_ENV` of `support/git.rs`, or `ENV` of
-/// `support/fixture.rs`, which a file names by mounting that file.
-const TEST_KEYCHAIN_WORDS: &[&str] = &[
-    "MXV_TEST_KEYCHAIN",
-    "GIT_ENV",
-    "#[path = \"support/fixture.rs\"]",
+/// The words by which a test file names the shared variables of each run
+/// of mxv: `GIT_ENV` of `support/git.rs`, or `ENV` of `support/fixture.rs`,
+/// which a file names by mounting that file.
+const SHARED_ENV_WORDS: &[&str] = &["GIT_ENV", "#[path = \"support/fixture.rs\"]"];
+
+/// What each run of mxv in a test must carry, as the support files spell it:
+/// the variable that keeps saved secrets off the login Keychain, and a
+/// deadband socket that no daemon listens on.
+const SHARED_ENV_PAIRS: &[&str] = &[
+    "(\"MXV_TEST_KEYCHAIN\", \"1\")",
+    "(\"DEADBAND_SOCKET\", \"/nonexistent/deadband.sock\")",
 ];
 
 #[test]
@@ -1152,15 +1145,14 @@ const TEST_KEYCHAIN_WORDS: &[&str] = &[
     clippy::disallowed_methods,
     reason = "the test reads the source files of mxv's tests, which no store module holds"
 )]
-fn every_test_file_that_runs_mxv_mounts_the_release_guard_and_keeps_secrets_off_the_login_keychain()
-{
+fn every_test_file_that_runs_mxv_takes_the_shared_variables_that_keep_it_off_the_login_keychain_and_the_real_deadband()
+ {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     for support in ["support/git.rs", "support/fixture.rs"] {
         let text = std::fs::read_to_string(tests.join(support)).unwrap();
-        assert!(
-            text.contains("(\"MXV_TEST_KEYCHAIN\", \"1\")"),
-            "{support} no longer sets MXV_TEST_KEYCHAIN"
-        );
+        for pair in SHARED_ENV_PAIRS {
+            assert!(text.contains(pair), "{support} no longer sets {pair}");
+        }
     }
     let mut missing = Vec::new();
     for entry in std::fs::read_dir(&tests).unwrap() {
@@ -1176,16 +1168,24 @@ fn every_test_file_that_runs_mxv_mounts_the_release_guard_and_keeps_secrets_off_
         if !text.contains("#[path = \"support/git.rs\"]") {
             missing.push(format!("{name} does not mount support/git.rs"));
         }
-        if !TEST_KEYCHAIN_WORDS.iter().any(|word| text.contains(word)) {
-            missing.push(format!("{name} does not set MXV_TEST_KEYCHAIN"));
+        if !SHARED_ENV_WORDS.iter().any(|word| text.contains(word)) {
+            missing.push(format!("{name} does not use GIT_ENV or support/fixture.rs"));
+        }
+        // A command that set the Keychain variable by hand would lack the
+        // other shared variables.
+        if text.contains(".env(\"MXV_TEST_KEYCHAIN\"") || text.contains(SHARED_ENV_PAIRS[0]) {
+            missing.push(format!(
+                "{name} sets MXV_TEST_KEYCHAIN itself in place of GIT_ENV"
+            ));
         }
     }
     missing.sort();
     assert!(
         missing.is_empty(),
         "each test file that runs mxv mounts support/git.rs, whose compile_error! \
-         refuses a build without debug assertions, and sets MXV_TEST_KEYCHAIN, so \
-         that no run reads or deletes an item of the login Keychain:\n{}",
+         refuses a build without debug assertions, and gives each run GIT_ENV or \
+         the ENV of support/fixture.rs, so that no run reads or deletes an item of \
+         the login Keychain or waits for the machine's own deadband daemon:\n{}",
         missing.join("\n")
     );
 }
