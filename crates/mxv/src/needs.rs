@@ -27,6 +27,7 @@ use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row, Run};
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{
     Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
+    printable,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -94,7 +95,7 @@ pub(crate) enum NeedsFailure {
     /// repository, such as a path on this machine.
     #[failure(
         code = NEEDS_NO_ORIGIN,
-        hint = "give the checkout an origin remote with a hosted URL, such as `git -C {dir} remote add origin https://github.com/<owner>/<repository>`, and run the command again",
+        recovery = origin_missing(dir),
         field(dir = dir)
     )]
     NoOrigin {
@@ -118,13 +119,22 @@ pub(crate) enum NeedsFailure {
     },
 }
 
+/// Returns what to do about the checkout `dir`, which has no `origin`.
+pub(crate) fn origin_missing(dir: &str) -> Recovery {
+    Recovery::hint(format!(
+        "give the checkout an origin remote with a hosted URL, such as `git -C {} remote add origin https://github.com/<owner>/<repository>`, and run the command again",
+        printable(dir)
+    ))
+}
+
 /// Returns what to do about the `origin` of the checkout `dir`, which
 /// exists, so the step changes it with `git remote set-url`.
 pub(crate) fn origin_not_hosted(dir: &str, refusal: Option<RepoUrlError>) -> Recovery {
     match refusal {
         Some(refusal) => repository_origin_recovery(Path::new(dir), refusal),
         None => Recovery::hint(format!(
-            "set the checkout's origin to a hosted URL, such as with `git -C {dir} remote set-url origin https://github.com/<owner>/<repository>`, and run the command again"
+            "set the checkout's origin to a hosted URL, such as with `git -C {} remote set-url origin https://github.com/<owner>/<repository>`, and run the command again",
+            printable(dir)
         )),
     }
 }
@@ -134,11 +144,13 @@ impl fmt::Display for NeedsFailure {
         match self {
             Self::NotACheckout { dir } => write!(
                 formatter,
-                "{dir} is missing or is outside any git checkout, so mxv reads no needs from it"
+                "{} is missing or is outside any git checkout, so mxv reads no needs from it",
+                printable(dir)
             ),
             Self::NoOrigin { dir } | Self::OriginNotHosted { dir, .. } => write!(
                 formatter,
-                "the checkout {dir} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot give its origin key"
+                "the checkout {} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot give its origin key",
+                printable(dir)
             ),
         }
     }

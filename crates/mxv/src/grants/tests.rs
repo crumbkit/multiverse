@@ -551,6 +551,52 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
 }
 
 #[test]
+fn the_questions_print_a_zero_width_space_in_a_repository_folder_as_its_code() {
+    let place = Place::new();
+    place.workspace_at("shop", "copy", "co\u{200b}py", UNSANDBOXED);
+    let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
+    let ask = &listed.repositories.first().unwrap().ask;
+
+    let one = question(ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(&listed);
+
+    assert!(
+        one.starts_with(
+            "Repository co\\u{200b}py (/nowhere/co\\u{200b}py) asks for these permissions:\n"
+        ),
+        "{one:?}"
+    );
+    assert!(
+        batch.contains("  co\\u{200b}py (/nowhere/co\\u{200b}py), for shop"),
+        "{batch:?}"
+    );
+}
+
+#[test]
+fn the_questions_and_the_list_print_a_hostile_write_path_escaped_and_json_keeps_it() {
+    let place = Place::new();
+    place.workspace(
+        "shop",
+        "app",
+        "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"co\\u200Bpy\", \"re\\u202Everse\"] }\n",
+    );
+    let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
+    let ask = &listed.repositories.first().unwrap().ask;
+
+    let one = question(ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(&listed);
+    let list = GrantList::new(listed, false, &Selected::All);
+
+    for text in [one, batch, list.to_string()] {
+        assert!(text.contains("write to co\\u{200b}py in"), "{text:?}");
+        assert!(text.contains("write to re\\u{202e}verse in"), "{text:?}");
+    }
+    let json = serde_json::to_value(&list).unwrap();
+    let asks = json["repositories"][0]["asks"][0].as_str().unwrap();
+    assert!(asks.contains("write to co\u{200b}py in"), "{asks:?}");
+}
+
+#[test]
 fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
     let place = Place::new();
     place.workspace("shop", "web", UNSANDBOXED);

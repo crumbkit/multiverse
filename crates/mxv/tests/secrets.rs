@@ -466,6 +466,32 @@ fn an_ungranted_secret_fails_only_its_unit_and_its_dependents_say_why_without_ru
 }
 
 #[test]
+fn the_refusal_of_an_ungranted_secret_escapes_its_reference() {
+    let spec = SPEC.replace("acme-staging", "li\\u2028ne co\\u200Bpy re\\u202Everse");
+    assert_ne!(spec, SPEC);
+    let setup = Setup::with_spec(true, &spec);
+
+    for verb in ["up", "restart"] {
+        let (exit, document) = setup.json(&[verb, "-w", "triage", "--no-input"]);
+
+        assert_eq!(exit, 1, "{document}");
+        let failure = failure(&document);
+        assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
+        let reference = failure["fields"]["reference"].as_str().unwrap();
+        assert!(reference.contains("li\u{2028}ne"), "{document}");
+        let message = failure["message"].as_str().unwrap();
+        assert!(
+            message.contains("li\\u{2028}ne co\\u{200b}py re\\u{202e}verse"),
+            "{message:?}"
+        );
+        assert!(
+            !message.contains(['\u{2028}', '\u{200b}', '\u{202e}']),
+            "{message:?}"
+        );
+    }
+}
+
+#[test]
 fn a_store_that_cannot_read_a_granted_secret_names_the_table_of_a_sign_in_that_no_one_approved() {
     let setup = Setup::new(false);
     setup.grant_secrets();

@@ -189,13 +189,13 @@ impl Failure for ProxyFailure {
                 ProxyError::PortHeld { config, .. } | ProxyError::PortDenied { config, .. },
             ) => Recovery::hint(format!(
                 "stop the process that holds the address, or set `proxy_http` or `proxy_https` in {} to another loopback address, and run `mxv proxy start`",
-                config.display()
+                crate::question::seen(config)
             )),
             Self::Library(
                 ProxyError::CaddyMissing { config, .. } | ProxyError::CaddyTooOld { config, .. },
             ) => Recovery::hint(format!(
                 "install Caddy 2.8 or later, for example `brew install caddy`, or set `caddy` in {} to its path, and run `mxv proxy start`",
-                config.display()
+                crate::question::seen(config)
             )),
             Self::Library(ProxyError::SocketPathTooLong { .. }) => Recovery::hint(
                 "set XDG_STATE_HOME to a shorter directory, and run `mxv proxy start`",
@@ -803,13 +803,11 @@ fn ask_and_trust(output: &mut Run, proxy: &Proxy) -> Result<String, crumbkit::Er
         .settings()
         .caddy_data()
         .join("pki/authorities/local/root.key");
-    output.confirm(
-        Yes::default(),
-        &format!(
-            "mxv will ask Caddy to add its local certificate authority, \"{authority}\", to this machine's trust store.\nThe system will ask for your password. Any program that can read the authority's key at {} could then sign a certificate that this machine trusts for any name.\nContinue?",
-            key.display()
-        ),
-    )?;
+    let question = format!(
+        "mxv will ask Caddy to add its local certificate authority, \"{authority}\", to this machine's trust store.\nThe system will ask for your password. Any program that can read the authority's key at {} could then sign a certificate that this machine trusts for any name.\nContinue?",
+        key.display()
+    );
+    crate::question::confirm(output, Yes::default(), &question)?;
     let ended = proxy.trust().map_err(fail)?;
     if !ended.success() {
         return Err(ProxyFailure::TrustFailed {

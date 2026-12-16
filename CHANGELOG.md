@@ -57,6 +57,12 @@ workspace may need to act on.
   `Result<TaskName, BadName>`, in place of `Option`. mxv-phase adds
   `check_unit_name` and refuses a host process whose program is empty with
   `ProcessProblem::EmptyProgram`.
+- In its questions, and in the refusals that list a repository's paths
+  or branches, mxv writes each invisible formatting character as a code,
+  such as `\u{200b}` for a zero-width space. A name that holds one
+  therefore no longer looks like the same name without it. Names that
+  need such a character, such as some Persian words and joined emoji,
+  show the code too.
 
 ### Fixed
 
@@ -67,6 +73,16 @@ workspace may need to act on.
   manifest's secret sources also names only the codes, and ends "check the
   manifest's secret sources and the starmap binds". mxv takes starmap
   0.4.6.
+- `mxv logs` prints the log of a unit in mxv's run record even when the
+  workspace's manifest, such as its `mxv.toml`, cannot be read or does
+  not parse. It warns on standard error that the manifest cannot be
+  used. Before, it failed and printed no log lines. The record holds
+  each unit that `mxv up` started until mxv stops it or cleans up after
+  it, for example when `mxv down` runs or when a failed `mxv up` stops
+  the units it had started. A unit that ends by itself stays in the
+  record until then. For a unit that is not in the record, `mxv logs`
+  still fails with the manifest's error, such as
+  `mxv::manifest::invalid`, because the manifest may declare the unit.
 
 ## [0.12.0] - 2026-12-15
 

@@ -10,7 +10,7 @@ use multiverse::{
     AddOutcome, Allow, ArchiveState, Checkout, Cloned, Git, Joined, Lifecycle, Manifest,
     ManifestProblem, Mode, NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo,
     RepoSource, Store, Workspace, WorkspaceName, WorkspaceState, Workspaces, checkout_prefix,
-    prefixed,
+    prefixed, printable,
 };
 
 use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
@@ -713,7 +713,7 @@ fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool
     let mut question = if from_manifest {
         format!(
             "Remove the workspace {name}, {parts}? It deletes {}, which only the repository's mxv.toml declares disposable.",
-            removal.manifest.join(", ")
+            crate::question::listed(&removal.manifest)
         )
     } else {
         format!("Remove the workspace {name}, {parts}?")
@@ -723,8 +723,8 @@ fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool
 }
 
 /// Returns the sentence of a removal's question that names the process
-/// outside phase that `outside` gives, or nothing.
-fn outside_clause(outside: Option<&str>) -> String {
+/// outside phase that `outside` gives in its printable form, or nothing.
+fn outside_clause(outside: Option<String>) -> String {
     outside.map_or_else(String::new, |reason| format!(" It is in use: {reason}."))
 }
 
@@ -826,11 +826,11 @@ pub(crate) fn remove(
     }
     let mut question = removal_question(&name, &removal, from_manifest);
     question.push_str(&services_clause(services.as_deref()));
-    question.push_str(&outside_clause(outside.as_deref()));
+    question.push_str(&outside_clause(outside.as_deref().map(printable)));
     if args.delete_volumes {
         question.push_str(&crate::archive::volumes_clause(&names));
     }
-    output.confirm(args.yes, &question)?;
+    crate::question::confirm(output, args.yes, &question)?;
     let runs = environment.runs()?;
     let archives = crate::archive::archives(environment)?;
     let asked = RemoveAsked::new(args.force, names.clone());

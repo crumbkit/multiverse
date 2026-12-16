@@ -11,6 +11,7 @@ use multiverse::{
 };
 
 use super::shown;
+use crate::question::seen;
 
 #[cfg(test)]
 mod tests;
@@ -145,7 +146,7 @@ impl RemoveUnfinished {
         };
         format!(
             "An archive of {name} {state}, and `mxv repair --orphans` skips what it holds. `mxv remove --archived {name}` and `mxv restore {name}` can also delete the workspace's directory {}, so first move the files that you want to keep out of it. To delete what remains, run {steps}",
-            shown(directory)
+            seen(directory)
         )
     }
 
@@ -275,7 +276,7 @@ impl RemoveUnfinished {
             };
             words.push(format!(
                 "service data at {}, which holds {held},",
-                shown(dir)
+                seen(dir)
             ));
         }
         words

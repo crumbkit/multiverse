@@ -6,7 +6,6 @@
 //! the one that holds the current directory. Its positional words name
 //! processes.
 
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -19,7 +18,7 @@ use multiverse::{
 use std::time::Duration;
 
 use crate::admission::Deadband;
-use crate::cli::{LogsArgs, PortsResetArgs, ProcessesArgs, StatusArgs};
+use crate::cli::{PortsResetArgs, ProcessesArgs, StatusArgs};
 use crate::endpoints::{self, StatusRow};
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, shown};
@@ -28,8 +27,10 @@ use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::RunFailure;
 use crate::verbs;
+pub(crate) use logs::logs;
 use started::{not_started, started};
 
+mod logs;
 mod started;
 #[cfg(test)]
 mod tests;
@@ -964,61 +965,6 @@ pub(crate) fn status(
         error.map(RunFailure::Manifest).as_ref(),
         checkouts,
     )))
-}
-
-/// Prints the last lines of the log of the process that `args` names, and
-/// with `--follow` each later line until the reader stops.
-pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> ExitCode {
-    let mut streaming = match crumbkit::stream(output, LOGS) {
-        Ok(streaming) => streaming,
-        Err(code) => return code,
-    };
-    let context = match context(environment, args.workspace.as_ref(), &[]) {
-        Ok(context) => context,
-        Err(error) => return streaming.end(Err(error)),
-    };
-    // A person who follows a log is using the workspace, so mxv touches it
-    // while it follows.
-    let _toucher = args.follow.then(|| {
-        context
-            .runs
-            .keep_touched(&context.workspace.name, TOUCH_EVERY)
-    });
-    let manifest = match manifest(&context.workspace) {
-        Ok(manifest) => manifest,
-        Err(error) => return streaming.end(Err(crumbkit::Error::from(error))),
-    };
-    let mut pass = |line: String| {
-        if streaming.item(&LogLine::new(line)).is_break() {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    };
-    // phase gives each note at most once for a read, and says in it why
-    // the log passed no lines.
-    let mut noted = |note: multiverse::phase::LogNote| {
-        crate::warn(&[format!("`{}`: {note}", args.process)]);
-    };
-    let found = context.runs.logs(
-        &context.workspace,
-        manifest.as_ref(),
-        &args.process,
-        args.lines,
-        args.follow,
-        &mut multiverse::LogOutput {
-            pass: &mut pass,
-            noted: &mut noted,
-        },
-    );
-    match found {
-        Ok(true) => streaming.end(Ok::<(), crumbkit::Error>(())),
-        Ok(false) => streaming.end(Err(crumbkit::Error::from(RunFailure::UnknownProcess {
-            workspace: context.workspace.name.to_string(),
-            process: args.process.clone(),
-        }))),
-        Err(error) => streaming.end(Err(MxvFailure::from(error))),
-    }
 }
 
 /// Gives the workspace that `args` names new host ports for the ports that
