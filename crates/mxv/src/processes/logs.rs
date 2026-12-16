@@ -1,0 +1,79 @@
+//! The verb `logs`, which prints the log of one unit of a workspace, also
+//! while the workspace's manifest does not load.
+
+use std::ops::ControlFlow;
+use std::process::ExitCode;
+
+use crumbkit::Run;
+
+use super::{LOGS, TOUCH_EVERY, context, manifest_or_error};
+use crate::cli::LogsArgs;
+use crate::environment::Environment;
+use crate::failures::MxvFailure;
+use crate::grants::printable;
+use crate::rows::LogLine;
+use crate::run_failures::RunFailure;
+
+/// Prints the last lines of the log of the process that `args` names, and
+/// with `--follow` each later line until the reader stops. When the manifest
+/// does not load, it warns and finds the process in phase's run record.
+pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> ExitCode {
+    let mut streaming = match crumbkit::stream(output, LOGS) {
+        Ok(streaming) => streaming,
+        Err(code) => return code,
+    };
+    let context = match context(environment, args.workspace.as_ref(), &[]) {
+        Ok(context) => context,
+        Err(error) => return streaming.end(Err(error)),
+    };
+    // A person who follows a log is using the workspace, so mxv touches it
+    // while it follows.
+    let _toucher = args.follow.then(|| {
+        context
+            .runs
+            .keep_touched(&context.workspace.name, TOUCH_EVERY)
+    });
+    let (manifest, manifest_error) = manifest_or_error(&context.workspace);
+    let manifest_error = manifest_error.map(RunFailure::Manifest);
+    if let Some(error) = &manifest_error {
+        crate::warn(&[format!(
+            "the manifest cannot be used, so the units come from the run records: {}",
+            printable(&error.to_string())
+        )]);
+    }
+    let mut pass = |line: String| {
+        if streaming.item(&LogLine::new(line)).is_break() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    // phase gives each note at most once for a read, and says in it why
+    // the log passed no lines.
+    let mut noted = |note: multiverse::phase::LogNote| {
+        crate::warn(&[format!("`{}`: {note}", args.process)]);
+    };
+    let found = context.runs.logs(
+        &context.workspace,
+        manifest.as_ref(),
+        &args.process,
+        args.lines,
+        args.follow,
+        &mut multiverse::LogOutput {
+            pass: &mut pass,
+            noted: &mut noted,
+        },
+    );
+    match found {
+        Ok(true) => streaming.end(Ok::<(), crumbkit::Error>(())),
+        // The manifest that does not load may declare the unit, so its
+        // error is the one to fix.
+        Ok(false) => streaming.end(Err(crumbkit::Error::from(manifest_error.unwrap_or_else(
+            || RunFailure::UnknownProcess {
+                workspace: context.workspace.name.to_string(),
+                process: args.process.clone(),
+            },
+        )))),
+        Err(error) => streaming.end(Err(MxvFailure::from(error))),
+    }
+}

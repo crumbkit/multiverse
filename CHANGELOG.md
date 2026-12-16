@@ -63,6 +63,13 @@ workspace may need to act on.
   manifest's secret sources also names only the codes, and ends "check the
   manifest's secret sources and the starmap binds". mxv takes starmap
   0.4.6.
+- `mxv logs` prints the log of a unit that `mxv up` started when the
+  workspace's manifest, such as its `mxv.toml`, cannot be read or does not
+  parse. It warns on standard error that the manifest cannot be used, and
+  finds the unit in the run record, as `mxv status` does. Before, it failed
+  and printed no log lines. For a unit that the run record does not hold,
+  it still fails with the manifest's error, such as
+  `mxv::manifest::invalid`, because the manifest may declare the unit.
 
 ## [0.12.0] - 2026-12-15
 

@@ -1463,8 +1463,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   that it restarted because its part of the plan changed, as [Sandboxed
   processes](#sandboxed-processes) describes. The JSON holds these lines
   in each row's `notes`.
-- `mxv status` and `mxv down` read phase's run record when the manifest does
-  not parse, so a broken manifest never keeps processes running.
+- `mxv status`, `mxv down` and `mxv logs` read phase's run record when the
+  manifest does not parse, so a broken manifest never keeps processes
+  running and never hides a unit's log.
 - `mxv logs` prints the last 50 lines of a log, or `--lines N`. With `-f`
   it prints each new line until the process has exited. A line longer than
   1 MiB comes out in parts. An unfinished last line counts as one of the
