@@ -114,8 +114,7 @@ impl Setup {
             .env("XDG_CONFIG_HOME", at("config"))
             .env("XDG_STATE_HOME", at("state"))
             .env("XDG_DATA_HOME", at("data"))
-            .env("XDG_CACHE_HOME", at("cache"))
-            .env("DEADBAND_SOCKET", "/nonexistent/deadband.sock");
+            .env("XDG_CACHE_HOME", at("cache"));
         for (name, value) in GIT_ENV {
             command = command.env(name, value);
         }

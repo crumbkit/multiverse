@@ -23,9 +23,17 @@ use std::process::Command;
 pub(crate) const PATH: &str = "/usr/bin:/bin";
 
 /// The variables that keep git from reading the person's own configuration
-/// and give commits an author, and that keep mxv's saved secrets in a
+/// and give commits an author, that keep mxv's saved secrets in a
 /// directory under the test's state directory in place of the person's
-/// login Keychain.
+/// login Keychain, and that keep mxv away from the deadband daemon of the
+/// machine that runs the tests.
+///
+/// No daemon listens on the `DEADBAND_SOCKET` here, so mxv starts a build, a
+/// task or an `mxv exec` command at once. Without it mxv would ask the
+/// machine's own daemon for a place. A test run that deadband admitted may
+/// hold the only place, and then the test and the run would wait for each
+/// other without end. A test that starts a daemon of its own sets
+/// `DEADBAND_SOCKET` after these variables.
 pub(crate) const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -34,6 +42,7 @@ pub(crate) const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_COMMITTER_NAME", "Test"),
     ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
     ("MXV_TEST_KEYCHAIN", "1"),
+    ("DEADBAND_SOCKET", "/nonexistent/deadband.sock"),
 ];
 
 /// Runs git in `dir` with `args` and returns its standard output.

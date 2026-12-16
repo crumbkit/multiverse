@@ -32,11 +32,6 @@ use crate::test_ports::PortBlock;
 /// The longest that a test waits for a child mxv to reach a step.
 const MOST_WAIT: Duration = Duration::from_secs(30);
 
-/// A deadband socket that no daemon listens on, so a build that `mxv up`
-/// or `mxv restart` runs starts at once and never waits for a place on the
-/// machine that runs the tests.
-const MISSING_SOCKET: &str = "/nonexistent/deadband.sock";
-
 /// The manifest of each workspace: one process that sleeps.
 const SLEEPER: &str = "[processes.sleeper]\nargv = [\"sh\", \"-c\", \"exec sleep 600\"]\n";
 
@@ -150,8 +145,7 @@ impl Setup {
             .env("HOME", &root)
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
-            .env("MXV_ROOT", root.join("workspaces"))
-            .env("DEADBAND_SOCKET", MISSING_SOCKET);
+            .env("MXV_ROOT", root.join("workspaces"));
         command
     }
 

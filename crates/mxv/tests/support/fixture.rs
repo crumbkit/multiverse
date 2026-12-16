@@ -13,12 +13,14 @@ use crate::support::{PATH, git, repository};
 /// the person's configuration. `MXV_ROOT` is unset, so the workspace root
 /// comes from the config file of `tests/fixtures/xdg`. The saved secrets go
 /// to a directory under the state directory in place of the login
-/// Keychain.
+/// Keychain, and no daemon listens on the deadband socket, as `GIT_ENV` of
+/// `support/git.rs` explains.
 pub(crate) const ENV: &[(&str, &str)] = &[
     ("PATH", PATH),
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("MXV_TEST_KEYCHAIN", "1"),
+    ("DEADBAND_SOCKET", "/nonexistent/deadband.sock"),
 ];
 
 /// The directory of repositories that each run starts in a fresh copy of,
