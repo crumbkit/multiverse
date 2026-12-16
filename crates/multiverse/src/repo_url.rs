@@ -157,6 +157,14 @@ impl GitRemote {
     pub fn for_git(&self) -> &str {
         &self.text
     }
+
+    /// Reports whether reading the origin left a password or other user
+    /// information out of its [`RepoUrl`], so the text that git reads
+    /// differs from the text that [`GitRemote::url`] prints.
+    #[must_use]
+    pub fn dropped_password(&self) -> bool {
+        self.url.to_string() != self.text
+    }
 }
 
 impl From<RepoUrl> for GitRemote {

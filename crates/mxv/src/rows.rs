@@ -662,6 +662,12 @@ pub(crate) struct NewRow {
     /// manifest that mxv ignores although its name is close to one of
     /// mxv's own, or null.
     warnings: Option<String>,
+    /// The notes, joined with a space, for each checkout whose origin held
+    /// a password, which mxv left out of the clone's copy of the origin, so
+    /// a fetch or a push in the clone asks git's credential helper for it.
+    /// Each note ends with a full stop. Null when no origin held one, and on a
+    /// dry run.
+    notes: Option<String>,
 }
 
 impl Row for NewRow {
@@ -677,6 +683,7 @@ impl Row for NewRow {
         "manifest",
         "manifest_from",
         "warnings",
+        "notes",
     ];
     const LONG_COLUMNS: &'static [&'static str] = &["id", "kind", "manifest_path", "repositories"];
     // A person copies the name into the next command.
@@ -751,12 +758,19 @@ impl NewRow {
             clone_warning: cloned.warning,
             manifest_from: copied.map(|path| path.display().to_string()),
             warnings: None,
+            notes: None,
         }
     }
 
     /// Returns the row with `warnings`.
     pub(crate) fn with_warnings(mut self, warnings: &[String]) -> Self {
         self.warnings = joined(warnings);
+        self
+    }
+
+    /// Returns the row with `notes`.
+    pub(crate) fn with_notes(mut self, notes: &[String]) -> Self {
+        self.notes = (!notes.is_empty()).then(|| notes.join(" "));
         self
     }
 }

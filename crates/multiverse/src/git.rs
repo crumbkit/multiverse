@@ -1017,9 +1017,13 @@ impl Backend for Git {
             CHECKOUT_DEADLINE,
         )?
         .ok("clone --shared", parent)?;
+        // The clone's origin is the URL without its password, so the
+        // clone's config, which the workspace's units can read, never holds
+        // one. git's credential helper supplies it to a fetch or a push.
+        let origin = url.url().to_string();
         run(
             checkout,
-            ["remote", "set-url", "--", "origin", url.for_git()],
+            ["remote", "set-url", "--", "origin", origin.as_str()],
             "remote set-url",
             LOCAL_DEADLINE,
         )?

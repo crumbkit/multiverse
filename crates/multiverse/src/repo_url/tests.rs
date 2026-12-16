@@ -162,6 +162,22 @@ fn a_repository_origin_loses_its_password_and_keeps_it_only_for_git() {
 }
 
 #[test]
+fn a_repository_origin_says_whether_it_dropped_a_password() {
+    for (text, dropped) in [
+        ("https://someone:s3cret@github.com/acme/app", true),
+        ("https://s3cret@github.com/acme/app", true),
+        ("ssh://git:s3cret@github.com/acme/app", true),
+        ("ssh://git@github.com/acme/app", false),
+        ("https://github.com/acme/app", false),
+        ("git@github.com:acme/app.git", false),
+        ("../origin.git", false),
+    ] {
+        let remote = RepoUrl::from_remote(text).unwrap();
+        assert_eq!(remote.dropped_password(), dropped, "{text}");
+    }
+}
+
+#[test]
 fn a_repository_origin_with_a_query_a_foreign_scheme_or_a_dash_is_refused() {
     for (text, error) in [
         (

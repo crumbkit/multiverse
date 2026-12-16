@@ -100,6 +100,7 @@ mxv new triage --repo app --repo web --dry-run
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, or null.
+- `notes`: The notes, joined with a space, for each checkout whose origin held a password, which mxv left out of the clone's copy of the origin, so a fetch or a push in the clone asks git's credential helper for it. Each note ends with a full stop. Null when no origin held one, and on a dry run.
 
 ### Columns that `--long` adds
 
@@ -147,6 +148,7 @@ mxv add -w triage --repo web --dry-run
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
 - `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, or null.
+- `notes`: The notes, joined with a space, for each checkout whose origin held a password, which mxv left out of the clone's copy of the origin, so a fetch or a push in the clone asks git's credential helper for it. Each note ends with a full stop. Null when no origin held one, and on a dry run.
 
 ### Columns that `--long` adds
 
