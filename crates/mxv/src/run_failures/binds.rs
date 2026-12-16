@@ -1,5 +1,6 @@
 //! The `binds` field of a `provided_unknown` failure, which describes each
-//! refused bind by what it names.
+//! refused bind by what it names, and the `failures` field of a plan whose
+//! checks failed.
 
 use crumbkit::FieldValue;
 use multiverse::{BindTarget, RefusedBind};
@@ -56,5 +57,15 @@ pub(super) fn refused_bind(bind: &RefusedBind) -> FieldValue<'_> {
         ),
         ("file", FieldValue::from(need.map(|need| shown(&need.file)))),
         ("reason", FieldValue::from(&bind.reason)),
+    ])
+}
+
+/// Returns the object of the `failures` field that describes `failure`.
+pub(super) fn check_failure(failure: &multiverse::needs::CheckFailure) -> FieldValue<'_> {
+    FieldValue::object([
+        ("check", FieldValue::from(failure.check.name())),
+        ("unit", FieldValue::from(&failure.unit)),
+        ("variable", FieldValue::from(failure.variable.as_deref())),
+        ("reason", FieldValue::from(&failure.reason)),
     ])
 }

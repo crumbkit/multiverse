@@ -13,6 +13,7 @@ mod recovery;
 mod tests;
 pub(crate) mod unfinished;
 
+use crate::question::seen;
 use origin::origin_recovery;
 use recovery::{library_recovery, remove_in_use_recovery};
 
@@ -920,47 +921,49 @@ impl Failure for MxvFailure {
                 ..
             } => Recovery::hint(format!(
                 "when nothing else uses the checkout, run `git -C {} worktree unlock {}`, and then `{}` again",
-                shown(repository),
-                shown(path),
+                seen(repository),
+                seen(path),
                 remove_line(name, *allow)
             )),
             Self::StrayCommits {
                 name, path, allow, ..
             } => Recovery::hint(format!(
                 "keep the commits on a branch with `git -C {} switch -c <BRANCH>` and run `{}` again; `--delete-unmerged` deletes them",
-                shown(path),
+                seen(path),
                 remove_line(name, *allow)
             )),
             Self::Unpushed {
                 name, path, allow, ..
             } => Recovery::hint(format!(
                 "push the branches with `git -C {} push origin HEAD` and run `{}` again, which clears the count for a commit that a branch of origin then holds; a tag or note is cleared only by a later `mxv new` or `mxv add` of the repository that refreshes the mirror (a note is not cleared at all, because the mirror holds no notes); `--delete-unmerged` deletes the commits with the clone",
-                shown(path),
+                seen(path),
                 remove_line(name, *allow)
             )),
             Self::Stashed {
                 name, path, allow, ..
             } => Recovery::hint(format!(
                 "apply or drop the stash entries with `git -C {} stash pop` or `git -C {} stash drop` and run `{}` again; `--force` deletes them with the clone",
-                shown(path),
-                shown(path),
+                seen(path),
+                seen(path),
                 remove_line(name, *allow)
             )),
             Self::DirectoryTaken { path } => Recovery::hint(format!(
                 "choose another name, or move {} out of the way",
-                shown(path)
+                seen(path)
             )),
             Self::Unowned { path, .. } => Recovery::hint(format!(
                 "move {} out of the way, because git does not list it as a checkout, and run the removal again",
-                shown(path)
+                seen(path)
             )),
             Self::BranchExists { repository, branch } => Recovery::hint(format!(
-                "choose another name, or delete the branch {branch} in {}",
-                shown(repository)
+                "choose another name, or delete the branch {} in {}",
+                printable(branch),
+                seen(repository)
             )),
             Self::FolderTaken { repository, folder } => Recovery::hint(format!(
-                "give the checkout of {} another folder with `--as <FOLDER>` right after its `--repo`, because the folder {folder} is taken",
-                shown(repository)
+                "give the checkout of {} another folder with `--as <FOLDER>` right after its `--repo`, because the folder {} is taken",
+                seen(repository),
+                printable(folder)
             )),
             Self::BadFolder { .. } => Recovery::hint(
                 "give the checkout a folder with `--as <FOLDER>` right after its `--repo`, of 1 to 64 lowercase letters, digits, '-', '_' and '.', starting with a letter or a digit, other than mxv.toml",
@@ -978,22 +981,25 @@ impl Failure for MxvFailure {
                 folder,
             } => Recovery::hint(format!(
                 "write the workspace manifest that the workspace reads once it has two checkouts, in a file outside the workspace, with each path relative to the workspace's directory, such as `cwd = \"{folder}\"` for a process that ran at the root of {folder}, and pass it to `mxv add -w {name} --manifest <FILE>`, which replaces {} with a copy of it and leaves your file as it is",
-                shown(manifest)
+                seen(manifest),
+                folder = printable(folder)
             )),
             Self::Incomplete {
                 name,
                 folder,
                 repository,
             } => Recovery::hint(format!(
-                "finish the unfinished checkout first with `mxv add -w {name} --repo {} --as {folder}`, which resumes it, and then run this command again",
-                shown(repository)
+                "finish the unfinished checkout first with `mxv add -w {name} --repo {} --as {}`, which resumes it, and then run this command again",
+                seen(repository),
+                printable(folder)
             )),
             Self::ExistingFolderInvalid { name, folder, .. } => Recovery::hint(format!(
-                "mxv cannot rename the folder {folder} of the workspace {name}, so create a new workspace with every repository and a valid folder for each, such as `mxv new <NAME> --repo <PATH> --as <FOLDER> --repo <OTHER>`"
+                "mxv cannot rename the folder {} of the workspace {name}, so create a new workspace with every repository and a valid folder for each, such as `mxv new <NAME> --repo <PATH> --as <FOLDER> --repo <OTHER>`",
+                printable(folder)
             )),
             Self::ResumeBlocked { path, .. } => Recovery::hint(format!(
                 "look in {}, keep what you need somewhere else, delete the directory, and run the same `mxv add` again",
-                shown(path)
+                seen(path)
             )),
             Self::NoHome => Recovery::hint("set HOME to your home directory"),
             Self::RelativeRoot { .. } => Recovery::hint(
@@ -1002,26 +1008,25 @@ impl Failure for MxvFailure {
             Self::BadConfig { path, line, .. } => Recovery::hint(match line {
                 Some(line) => format!(
                     "fix line {line} of {}, which may set only {}",
-                    shown(path),
+                    seen(path),
                     settings()
                 ),
-                None => format!("fix {}, which may set only {}", shown(path), settings()),
+                None => format!("fix {}, which may set only {}", seen(path), settings()),
             }),
             // Deleting an entry needs write permission on the directory
             // that holds it, so the hint names that directory.
             Self::PartlyCleaned { name, path, .. } => Recovery::hint(format!(
                 "give the directory {} write permission, or delete {} yourself, and run `mxv clean {name}` again",
-                shown(path.parent().unwrap_or(path)),
-                shown(path)
+                seen(path.parent().unwrap_or(path)),
+                seen(path)
             )),
             Self::NoLimit { path } => Recovery::hint(format!(
                 "set `max_disposable = \"50GiB\"` in {}, or name the workspaces to clean, or pass `--all`",
-                shown(path)
+                seen(path)
             )),
-            Self::ConfigUnreadable { path, .. } => Recovery::hint(format!(
-                "make {} a readable file, or remove it",
-                shown(path)
-            )),
+            Self::ConfigUnreadable { path, .. } => {
+                Recovery::hint(format!("make {} a readable file, or remove it", seen(path)))
+            }
             Self::Library(error) => library_recovery(error),
         }
     }
@@ -1502,27 +1507,32 @@ fn add_message(failure: &MxvFailure) -> String {
             manifest,
             folder,
         } => format!(
-            "the workspace {name} has one checkout, {folder}, and a workspace manifest {} whose paths are relative to that checkout, so mxv cannot tell which paths the workspace manifest of two checkouts names",
-            shown(manifest)
+            "the workspace {name} has one checkout, {}, and a workspace manifest {} whose paths are relative to that checkout, so mxv cannot tell which paths the workspace manifest of two checkouts names",
+            printable(folder),
+            seen(manifest)
         ),
         MxvFailure::Incomplete {
             name,
             folder,
             repository,
         } => format!(
-            "an earlier `mxv add` to the workspace {name} stopped before it finished the checkout {folder} of {}",
-            shown(repository)
+            "an earlier `mxv add` to the workspace {name} stopped before it finished the checkout {} of {}",
+            printable(folder),
+            seen(repository)
         ),
         MxvFailure::ExistingFolderInvalid {
             name,
             folder,
             reason,
         } => format!(
-            "the folder {folder} of the one checkout of the workspace {name} is not a folder name, so it cannot prefix that checkout's names once the workspace has two checkouts: {reason}"
+            "the folder {} of the one checkout of the workspace {name} is not a folder name, so it cannot prefix that checkout's names once the workspace has two checkouts: {}",
+            printable(folder),
+            printable(reason)
         ),
         MxvFailure::ResumeBlocked { name, path, reason } => format!(
-            "mxv cannot resume the unfinished checkout {} of the workspace {name}, because {reason}",
-            shown(path)
+            "mxv cannot resume the unfinished checkout {} of the workspace {name}, because {}",
+            seen(path),
+            printable(reason)
         ),
         MxvFailure::NotFound { .. }
         | MxvFailure::Replaced { .. }
@@ -1578,13 +1588,15 @@ fn bad_config(
     match line {
         Some(line) => write!(
             formatter,
-            "the config file {} is invalid at line {line}: {reason}",
-            shown(path)
+            "the config file {} is invalid at line {line}: {}",
+            seen(path),
+            printable(reason)
         ),
         None => write!(
             formatter,
-            "the config file {} is invalid: {reason}",
-            shown(path)
+            "the config file {} is invalid: {}",
+            seen(path),
+            printable(reason)
         ),
     }
 }
@@ -1641,8 +1653,8 @@ impl fmt::Display for MxvFailure {
             } => write!(
                 formatter,
                 "the checkout {} of the workspace {name} is locked: {}",
-                shown(path),
-                if reason.is_empty() { "git gives no reason" } else { reason }
+                seen(path),
+                if reason.is_empty() { "git gives no reason".to_owned() } else { printable(reason) }
             ),
             Self::StrayCommits {
                 name,
@@ -1652,7 +1664,7 @@ impl fmt::Display for MxvFailure {
             } => write!(
                 formatter,
                 "the checkout {} of the workspace {name} holds {commits} {} that no branch holds",
-                shown(path),
+                seen(path),
                 if *commits == 1 { "commit" } else { "commits" }
             ),
             Self::Unpushed {
@@ -1670,36 +1682,36 @@ impl fmt::Display for MxvFailure {
             } => write!(
                 formatter,
                 "the clone {} of the workspace {name} holds {stashes} stash {}",
-                shown(path),
+                seen(path),
                 if *stashes == 1 { "entry" } else { "entries" }
             ),
             Self::DirectoryTaken { path } => {
-                write!(formatter, "the directory {} already exists", shown(path))
+                write!(formatter, "the directory {} already exists", seen(path))
             }
             Self::Unowned { name, path } => write!(
                 formatter,
                 "the checkout {} of the workspace {name} is not a checkout that git lists",
-                shown(path)
+                seen(path)
             ),
             Self::BranchExists { repository, branch } => write!(
                 formatter,
-                "the repository {} already has a branch named {branch}",
-                shown(repository)
+                "the repository {} already has a branch named {}",
+                seen(repository), printable(branch)
             ),
             Self::FolderTaken { repository, folder } => write!(
                 formatter,
-                "the checkout of {} would take the folder {folder}, which another checkout of the workspace or a file that mxv writes already has",
-                shown(repository)
+                "the checkout of {} would take the folder {}, which another checkout of the workspace or a file that mxv writes already has",
+                seen(repository), printable(folder)
             ),
             Self::BadFolder { folder, reason } => {
-                write!(formatter, "`{folder}` is not a folder name: {reason}")
+                write!(formatter, "`{}` is not a folder name: {}", printable(folder), printable(reason))
             }
             Self::OriginRefused { refusal } => origin::fmt_refused(formatter, *refusal),
             Self::CheckoutNotFound {
                 name, checkout, ..
             } => write!(
                 formatter,
-                "the workspace {name} has no checkout in the folder {checkout}"
+                "the workspace {name} has no checkout in the folder {}", printable(checkout)
             ),
             Self::Worktrees { name } => write!(
                 formatter,
@@ -1715,23 +1727,23 @@ impl fmt::Display for MxvFailure {
             Self::RelativeRoot { value } => write!(
                 formatter,
                 "MXV_ROOT is the relative path {}, and mxv needs an absolute path",
-                shown(value)
+                seen(value)
             ),
             Self::BadConfig { path, line, reason } => bad_config(formatter, path, *line, reason),
             Self::ConfigUnreadable { path, source } => write!(
                 formatter,
                 "mxv cannot read the config file {}: {source}",
-                shown(path)
+                seen(path)
             ),
             Self::NoLimit { path } => write!(
                 formatter,
                 "--over-limit needs a limit, and the config file {} sets no `max_disposable`",
-                shown(path)
+                seen(path)
             ),
             Self::PartlyCleaned { name, path, .. } => write!(
                 formatter,
                 "mxv could not delete {} in the workspace {name}, and it deleted the workspace's other disposable paths",
-                shown(path)
+                seen(path)
             ),
             Self::Library(error) => error.fmt(formatter),
         }
@@ -1794,37 +1806,11 @@ fn unpushed_text(
     write!(
         formatter,
         "the clone {} of the workspace {name} holds {commits} {} that origin did not hold",
-        shown(path),
+        seen(path),
         if commits == 1 { "commit" } else { "commits" }
     )?;
     match fetched_ago {
         Some(age) => write!(formatter, " when its mirror last fetched origin {age} ago"),
         None => write!(formatter, " and its mirror has never fetched origin"),
     }
-}
-
-/// Returns what a person does about ssh's `refusal` to connect to `host`
-/// as `login`, which is `user@host` or `host`, on `port`. A changed host key
-/// may mean that someone stands between the person and the host, so its
-/// advice never says to accept the new key without finding out why it
-/// changed.
-fn ssh_recovery(host: &str, login: &str, port: Option<u16>, refusal: SshRefusal) -> Recovery {
-    let ssh = port.map_or_else(
-        || format!("ssh {login}"),
-        |port| format!("ssh -p {port} {login}"),
-    );
-    // A known hosts file names a host on another port as `[host]:port`,
-    // which a shell would read as a pattern unless it is quoted.
-    let known = port.map_or_else(|| host.to_owned(), |port| format!("'[{host}]:{port}'"));
-    Recovery::hint(match refusal {
-        SshRefusal::AuthenticationFailed => format!(
-            "load your key into ssh-agent with `ssh-add`, check that `ssh-add -l` lists a key that {host} accepts, and run the command again"
-        ),
-        SshRefusal::HostKeyUnverified => format!(
-            "run `{ssh}` in a terminal once, compare the fingerprint it shows with the one that {host} publishes, answer yes if they match, and run the command again"
-        ),
-        SshRefusal::HostKeyChanged => format!(
-            "the key of {host} differs from the one in your known hosts file; find out why before you trust it, then remove the old key with `ssh-keygen -R {known}`, connect once by hand with `{ssh}`, and run the command again"
-        ),
-    })
 }

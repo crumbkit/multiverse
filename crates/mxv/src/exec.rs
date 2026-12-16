@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crumbkit::{Call, Code, Failure, Recovery, Run, Sink};
 use multiverse::phase::Cancel;
-use multiverse::{Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart};
+use multiverse::{
+    Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, printable,
+};
 
 use crate::cli::ExecArgs;
 use crate::environment::Environment;
@@ -125,11 +127,13 @@ impl fmt::Display for ExecFailure {
                 process, reason, ..
             } => write!(
                 formatter,
-                "the command could not start in the context of {process}: {reason}"
+                "the command could not start in the context of {process}: {}",
+                printable(reason)
             ),
             Self::UnstartableInWorkspace { workspace, reason } => write!(
                 formatter,
-                "the command could not start in the workspace {workspace}: {reason}"
+                "the command could not start in the workspace {workspace}: {}",
+                printable(reason)
             ),
             Self::SandboxedTerminal { process, .. } => write!(
                 formatter,

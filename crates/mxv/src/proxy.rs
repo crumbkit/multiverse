@@ -189,13 +189,13 @@ impl Failure for ProxyFailure {
                 ProxyError::PortHeld { config, .. } | ProxyError::PortDenied { config, .. },
             ) => Recovery::hint(format!(
                 "stop the process that holds the address, or set `proxy_http` or `proxy_https` in {} to another loopback address, and run `mxv proxy start`",
-                config.display()
+                crate::question::seen(config)
             )),
             Self::Library(
                 ProxyError::CaddyMissing { config, .. } | ProxyError::CaddyTooOld { config, .. },
             ) => Recovery::hint(format!(
                 "install Caddy 2.8 or later, for example `brew install caddy`, or set `caddy` in {} to its path, and run `mxv proxy start`",
-                config.display()
+                crate::question::seen(config)
             )),
             Self::Library(ProxyError::SocketPathTooLong { .. }) => Recovery::hint(
                 "set XDG_STATE_HOME to a shorter directory, and run `mxv proxy start`",

@@ -12,7 +12,7 @@ use std::process::{ExitCode, ExitStatus};
 
 use crumbkit::{Call, Document, Failure, FieldValue, Recovery, Row, Run, Sink};
 use multiverse::{MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices};
-use multiverse::{Store, TaskStart, Workspace};
+use multiverse::{Store, TaskStart, Workspace, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -22,6 +22,7 @@ use crate::environment::Environment;
 use crate::exec::{ExecFailure, exit_number};
 use crate::failures::MxvFailure;
 use crate::processes::{self, Context};
+use crate::question::listed;
 use crate::run_failures::{RunFailure, TASK_AMBIGUOUS, TASK_UNKNOWN};
 use crate::signals::Kind;
 
@@ -65,8 +66,9 @@ pub(crate) enum TaskFailure {
     #[failure(
         code = TASK_AMBIGUOUS,
         recovery = Recovery::hint(format!(
-            "choose a checkout with --repo, such as `mxv run -w {workspace} --repo {} {task}`",
-            checkouts.first().map_or("CHECKOUT", String::as_str)
+            "choose a checkout with --repo, such as `mxv run -w {workspace} --repo {} {}`",
+            checkouts.first().map_or("CHECKOUT", String::as_str),
+            printable(task)
         )),
         field(
             workspace = workspace,
@@ -102,12 +104,13 @@ impl fmt::Display for TaskFailure {
             } => {
                 write!(
                     formatter,
-                    "the workspace {workspace} has no task named {task}"
+                    "the workspace {workspace} has no task named {}",
+                    printable(task)
                 )?;
                 if names.is_empty() {
                     formatter.write_str(", and it has no tasks")?;
                 } else {
-                    write!(formatter, "; its tasks are {}", names.join(", "))?;
+                    write!(formatter, "; its tasks are {}", listed(names))?;
                 }
                 if *mise_unasked {
                     formatter.write_str(
@@ -120,7 +123,8 @@ impl fmt::Display for TaskFailure {
                 task, checkouts, ..
             } => write!(
                 formatter,
-                "the task {task} is in several checkouts: {}",
+                "the task {} is in several checkouts: {}",
+                printable(task),
                 checkouts.join(", ")
             ),
             Self::JsonRefused => formatter.write_str(

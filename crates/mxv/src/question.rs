@@ -10,9 +10,13 @@
 //! could only add a line. clippy.toml refuses crumbkit's own two methods
 //! everywhere else.
 
+use std::path::Path;
+
 use crumbkit::{Run, Yes};
 use multiverse::printable;
 
+#[cfg(test)]
+mod refusals_tests;
 #[cfg(test)]
 mod tests;
 
@@ -38,9 +42,21 @@ pub(crate) fn lines(question: &str) -> String {
     lines.join("\n")
 }
 
+/// Returns `path` as [`printable`] shows it, for a question, or for the
+/// message or the hint of a refusal. A field of a refusal keeps the raw
+/// path, which `crate::failures::shown` returns.
+pub(crate) fn seen(path: &Path) -> String {
+    printable(&path.display().to_string())
+}
+
 /// Returns `texts`, each as [`printable`] shows it, joined by commas, as a
 /// question lists them.
 pub(crate) fn listed(texts: &[String]) -> String {
+    joined(texts, ", ")
+}
+
+/// Returns `texts`, each as [`printable`] shows it, joined by `separator`.
+pub(crate) fn joined(texts: &[String], separator: &str) -> String {
     let texts: Vec<String> = texts.iter().map(|text| printable(text)).collect();
-    texts.join(", ")
+    texts.join(separator)
 }

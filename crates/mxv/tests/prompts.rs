@@ -897,3 +897,46 @@ fn the_refusals_of_remove_and_archive_with_yes_escape_a_line_separator_in_a_path
         assert!(!refusal.contains('\u{2028}'), "{args:?}: {refusal:?}");
     }
 }
+
+/// Fails unless `text` shows `li`, a line separator and `ne`, `co`, a
+/// zero-width space and `py`, and `re`, U+202E and `verse` in their escaped
+/// form, and holds no raw one.
+fn assert_three_escaped(text: &str) {
+    for shown in ["li\\u{2028}ne", "co\\u{200b}py", "re\\u{202e}verse"] {
+        assert!(text.contains(shown), "{shown} is missing: {text:?}");
+    }
+    assert_plain(text);
+    assert!(!text.contains('\u{2028}'), "{text:?}");
+}
+
+#[test]
+fn the_refusals_of_up_and_restart_escape_each_write_path_in_their_text_and_their_message() {
+    let setup = Setup::new();
+    write(
+        &setup.checkout().join("mxv.toml"),
+        "[processes.idle]\nargv = [\"sleep\", \"60\"]\npermissions = { write = [\"li\\u2028ne\", \"co\\u200Bpy\", \"re\\u202Everse\"] }\n",
+    );
+
+    for verb in ["up", "restart"] {
+        let args = [verb, "-w", "triage"];
+        let output = setup
+            .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
+            .args(args)
+            .timeout(DEADLINE)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{verb}");
+        assert_three_escaped(&String::from_utf8(output.stderr).unwrap());
+
+        let (_, document) = setup.piped(&args);
+        assert_eq!(document["code"], "mxv::permissions::not_granted");
+        assert_three_escaped(document["message"].as_str().unwrap());
+        assert!(
+            document["fields"]["asks"][0]
+                .as_str()
+                .unwrap()
+                .contains("li\u{2028}ne"),
+            "the field keeps the raw path: {document}"
+        );
+    }
+}

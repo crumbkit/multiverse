@@ -12,13 +12,13 @@
 use std::fmt;
 use std::process::ExitCode;
 
-use crumbkit::{Batch, Code, Document, Failure, Row, Run};
+use crumbkit::{Batch, Code, Document, Failure, Recovery, Row, Run};
 use multiverse::needs::follow::{
     self, Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, checkout_of,
     walk_needs,
 };
 use multiverse::needs::{self, Provider};
-use multiverse::{Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces};
+use multiverse::{Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -43,18 +43,21 @@ pub(crate) const NEEDED: Document<Batch<NeededRow, crumbkit::Error>> = Document:
 #[derive(Debug, Failure)]
 #[failure(
     code = NEEDS_UNREACHABLE,
-    hint = "check that you can fetch it, such as with `git ls-remote https://{origin}`, and run `mxv add --needed` again",
+    recovery = Recovery::hint(format!(
+        "check that you can fetch it, such as with `git ls-remote https://{}`, and run `mxv add --needed` again",
+        printable(origin)
+    )),
     field(origin = origin, consumer = consumer, need = need, reason = reason)
 )]
 pub(crate) struct Unreachable {
     /// The provider's origin key.
-    origin: String,
+    pub(crate) origin: String,
     /// The folder of the checkout that needs it.
-    consumer: String,
+    pub(crate) consumer: String,
     /// The need.
-    need: String,
+    pub(crate) need: String,
     /// git's reason, which holds no password.
-    reason: String,
+    pub(crate) reason: String,
 }
 
 impl fmt::Display for Unreachable {
@@ -62,7 +65,9 @@ impl fmt::Display for Unreachable {
         write!(
             formatter,
             "mxv could not fetch {}, which {} needs for {}",
-            self.origin, self.consumer, self.need
+            printable(&self.origin),
+            self.consumer,
+            self.need
         )
     }
 }
@@ -74,16 +79,19 @@ impl std::error::Error for Unreachable {}
 #[derive(Debug, Failure)]
 #[failure(
     code = CHECKOUT_NAME_TAKEN,
-    hint = "give the checkout of {second} another folder with `mxv add --repo {second} --as <FOLDER>`, and run `mxv add --needed` again",
+    recovery = Recovery::hint(format!(
+        "give the checkout of {second} another folder with `mxv add --repo {second} --as <FOLDER>`, and run `mxv add --needed` again",
+        second = printable(second)
+    )),
     field(folder = folder, first = first, second = second)
 )]
 pub(crate) struct SharedFolder {
     /// The folder that both would take.
-    folder: String,
+    pub(crate) folder: String,
     /// The origin key of the provider that the walk found first.
-    first: String,
+    pub(crate) first: String,
     /// The origin key of the provider that the walk found second.
-    second: String,
+    pub(crate) second: String,
 }
 
 impl fmt::Display for SharedFolder {
@@ -91,7 +99,9 @@ impl fmt::Display for SharedFolder {
         write!(
             formatter,
             "the checkouts of {} and {} would both take the folder {}",
-            self.first, self.second, self.folder
+            printable(&self.first),
+            printable(&self.second),
+            printable(&self.folder)
         )
     }
 }

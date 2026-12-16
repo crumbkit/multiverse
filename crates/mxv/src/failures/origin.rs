@@ -6,7 +6,7 @@ use std::path::Path;
 use crumbkit::Recovery;
 use multiverse::RepoUrlError;
 
-use super::shown;
+use crate::question::seen;
 
 /// Writes why mxv refuses a `--repo` URL that `refusal` refuses.
 pub(super) fn fmt_refused(
@@ -54,6 +54,6 @@ pub(crate) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlErro
                 "an ssh, git, http or https origin, or a path on this machine,"
             }
         },
-        shown(repository)
+        seen(repository)
     ))
 }
