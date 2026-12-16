@@ -333,8 +333,11 @@ fn add_needed_prints_the_password_note_of_a_provider_on_a_line_of_its_own() {
         !document.to_string().contains("s3cret") && !stderr.contains("s3cret"),
         "{document}{stderr}"
     );
-    let config = fs::read_to_string(setup.workspace().join("auth/.git/config")).unwrap();
-    assert!(!config.contains("s3cret"), "{config}");
+    let checkout = setup.workspace().join("auth");
+    assert_eq!(
+        git(&checkout, &["config", "--local", "remote.origin.url"]).trim(),
+        "https://github.com/acme/auth"
+    );
 }
 
 #[test]

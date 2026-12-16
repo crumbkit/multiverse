@@ -290,8 +290,7 @@ pub(crate) fn new(
             } else {
                 workspace
             };
-            let checkouts: Vec<&Checkout> = workspace.checkouts.iter().collect();
-            let notes = password_notes(&checkouts, mode);
+            let notes = password_notes(&workspace.checkouts, mode);
             let row = NewRow::new(&workspace, &root, cloned, from)
                 .with_warnings(&warnings)
                 .with_notes(&notes);
@@ -494,8 +493,7 @@ pub(crate) fn add(
                 .unwrap_or_default()
         })
         .unwrap_or_else(|error| vec![error.to_string()]);
-    let added: Vec<&Checkout> = workspace.checkouts.last().into_iter().collect();
-    let notes = password_notes(&added, mode);
+    let notes = password_notes(workspace.checkouts.last(), mode);
     crate::say(&notes);
     Ok(NewRow::new(&workspace, &root, cloned, None)
         .with_warnings(&warnings)

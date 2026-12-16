@@ -285,13 +285,21 @@ const PATH_BUDGETS: PathBudgets<'_> =
         "An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.",
     )]);
 
-/// The budgets of the `-h` pages: crumbkit's defaults, and a larger one
-/// for `add`, whose page names `--needed`.
-const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[Budget::new(
-    "add",
-    1_400,
-    "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
-)]);
+/// The budgets of the `-h` pages: crumbkit's defaults, and larger ones for
+/// `new`, whose page says where its notes print, and for `add`, whose page
+/// also names `--needed`.
+const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[
+    Budget::new(
+        "new",
+        1_260,
+        "The page says that each note prints on standard error, beside seven options and two examples.",
+    ),
+    Budget::new(
+        "add",
+        1_400,
+        "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
+    ),
+]);
 /// Returns the settings that run the built binary in a fresh copy of the
 /// repositories at `path`, with the XDG state of `tests/fixtures/xdg`.
 fn examples(path: &str) -> Examples<'_> {

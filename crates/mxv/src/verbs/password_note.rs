@@ -18,12 +18,15 @@ pub fn password_note(name: &str) -> String {
 /// without the password, so a fetch or a push in the clone asks git's
 /// credential helper for it. A checkout whose origin mxv cannot read again
 /// gets no note, and a dry run, which clones nothing, gets none.
-pub(super) fn password_notes(checkouts: &[&Checkout], mode: Mode) -> Vec<String> {
+pub(super) fn password_notes<'a>(
+    checkouts: impl IntoIterator<Item = &'a Checkout>,
+    mode: Mode,
+) -> Vec<String> {
     if mode == Mode::DryRun {
         return Vec::new();
     }
     checkouts
-        .iter()
+        .into_iter()
         .filter(|checkout| checkout.mirror().is_some())
         .filter_map(|checkout| Some((checkout, checkout.working_source()?)))
         .filter(|(_, source)| {

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crumbkit::Row;
+use crumbkit::{Children, Row};
 use multiverse::{Checkout, Cloned, MANIFEST_FILE, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -62,12 +62,15 @@ impl Row for NewRow {
         "manifest_from",
         "warnings",
     ];
-    // A fitted table cuts a long cell, so `new` and `add` print each note as
-    // a line on standard error, and only `--long` has a column for them.
-    const LONG_COLUMNS: &'static [&'static str] =
-        &["id", "kind", "manifest_path", "repositories", "notes"];
+    const LONG_COLUMNS: &'static [&'static str] = &["id", "kind", "manifest_path", "repositories"];
     // A person copies the name into the next command.
     const UNCUT_COLUMNS: &'static [&'static str] = &["name"];
+    // A fitted table cuts a long cell, so `new` and `add` print each note on
+    // standard error, and no column holds them. crumbkit's `--json` holds
+    // the children field beside the columns, and the field is one string, so
+    // crumbkit prints no child line for it.
+    const CHILDREN: Option<Children<Self>> =
+        Some(Children::field("notes").help("no lines; each note is a line on standard error."));
 }
 
 /// Reports whether `checkout` holds an `mxv.toml`: in the checkout once it
