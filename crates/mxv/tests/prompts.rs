@@ -612,3 +612,61 @@ fn mxv_up_run_by_a_person_at_a_terminal_asks_and_a_yes_writes_the_grant() {
     assert_eq!(setup.grant_files().len(), 1, "{shown}");
     assert_eq!(exit, 0, "{document}");
 }
+
+/// Returns the words of `mxv <outer> -- mxv grant triage`, which runs a
+/// second mxv as the command of the first.
+fn nested_grant(outer: &[&'static str]) -> Vec<&'static str> {
+    let mut words = outer.to_vec();
+    words.extend(["--", env!("CARGO_BIN_EXE_mxv"), "grant", "triage"]);
+    words
+}
+
+/// The outer commands that run a command at mxv's terminal: `mxv exec`, and
+/// the task `nested`, whose program is `env`, so it runs the words after it.
+const OUTER: [&[&str]; 2] = [
+    &["exec", "-w", "triage", "--no-gate"],
+    &["run", "-w", "triage", "nested"],
+];
+
+/// Gives the checkout a unit that no person granted and the task that
+/// [`OUTER`] names.
+fn with_nested_task(setup: &Setup) {
+    write(
+        &setup.checkout().join("mxv.toml"),
+        "[processes.idle]\nargv = [\"sleep\", \"60\"]\n\n[tasks.nested]\nargv = [\"env\"]\ngate = false\n",
+    );
+}
+
+#[test]
+fn an_mxv_inside_an_agents_mxv_exec_or_mxv_run_asks_no_question_and_writes_no_grant() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        with_nested_task(&setup);
+
+        let (exit, shown) = setup.typed_yes(&nested_grant(outer), AGENT);
+
+        assert!(!shown.contains("[y/N]"), "{outer:?}: {shown}");
+        assert_eq!(exit, 1, "{outer:?}: {shown}");
+        let document = document("the inner mxv grant", &shown);
+        assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+        assert_eq!(
+            setup.grant_files(),
+            Vec::<PathBuf>::new(),
+            "{outer:?}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn an_mxv_inside_a_persons_mxv_exec_or_mxv_run_still_asks_and_a_yes_writes_the_grant() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        with_nested_task(&setup);
+
+        let (exit, shown) = setup.typed_yes(&nested_grant(outer), None);
+
+        assert!(shown.contains("[y/N]"), "{outer:?}: {shown}");
+        assert_eq!(exit, 0, "{outer:?}: {shown}");
+        assert_eq!(setup.grant_files().len(), 1, "{outer:?}: {shown}");
+    }
+}

@@ -1745,6 +1745,70 @@ fn exec_gives_the_command_none_of_mxvs_own_variables_outside_the_passed_through_
     assert!(!env.contains("AWS_PROFILE"), "{env}");
 }
 
+/// Runs `env` in the context of the running unit `api` of `triage`, under
+/// a coding agent when `agent` holds, and returns each `AI_AGENT` line that
+/// it printed.
+fn agent_lines(setup: &Setup, agent: bool) -> Vec<String> {
+    let command = setup.command_in(&setup.root(), &["exec", "-w", "triage", "api", "--", "env"]);
+    let command = if agent {
+        command.env("CLAUDECODE", "1")
+    } else {
+        command
+    };
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("AI_AGENT="))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn an_agents_mxv_exec_in_a_units_context_passes_the_agent_and_a_persons_passes_none() {
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", EXEC_MANIFEST);
+    fs::create_dir(checkout.join("sub")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+
+    assert_eq!(agent_lines(&setup, true), ["AI_AGENT=claude-code"]);
+    assert_eq!(agent_lines(&setup, false), Vec::<String>::new());
+}
+
+#[test]
+fn an_agent_variable_that_a_unit_declares_keeps_its_value_under_an_agents_mxv_exec() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"exec sleep 300\"]\nenv = { AI_AGENT = \"none\" }\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+
+    assert_eq!(agent_lines(&setup, true), ["AI_AGENT=none"]);
+}
+
+#[test]
+fn a_unit_that_an_agents_mxv_up_starts_gets_no_agent_variable() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"env > seen; echo ready; exec sleep 300\"]\nready = { log = \"^ready$\" }\n",
+    );
+    let output = setup
+        .command_in(&setup.root(), &["up", "-w", "triage"])
+        .env("CLAUDECODE", "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let seen = fs::read_to_string(checkout.join("seen")).unwrap();
+    assert!(seen.contains("HOME="), "{seen}");
+    assert!(!seen.contains("AI_AGENT"), "{seen}");
+}
+
 #[test]
 fn exec_exits_with_128_plus_the_signal_that_ended_the_command() {
     let setup = Setup::new();

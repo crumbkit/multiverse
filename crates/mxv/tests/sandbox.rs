@@ -549,6 +549,44 @@ fn exec_in_a_sandboxed_process_runs_the_command_under_the_processs_sandbox() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn an_agents_mxv_exec_in_a_sandboxed_process_passes_the_agent_and_a_persons_passes_none() {
+    let sandboxed = Sandboxed::new(
+        "[processes.writer]\nargv = [\"/bin/sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\npermissions = { write = [\"out\"] }\n",
+    );
+    let (exit, up) = sandboxed.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{up}");
+    let args = [
+        "exec",
+        "-w",
+        "triage",
+        "writer",
+        "--",
+        "/bin/sh",
+        "-c",
+        "echo \"[${AI_AGENT-unset}]\"",
+    ];
+
+    let agent = sandboxed
+        .command(&args)
+        .env("CLAUDECODE", "1")
+        .output()
+        .unwrap();
+    let person = sandboxed.command(&args).output().unwrap();
+
+    assert_eq!(
+        String::from_utf8_lossy(&agent.stdout),
+        "[claude-code]\n",
+        "{agent:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&person.stdout),
+        "[unset]\n",
+        "{person:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn sigint_to_mxv_stops_a_sandboxed_command_that_ignores_sigint() {
     use std::io::BufRead as _;
     let sandboxed = Sandboxed::new(
