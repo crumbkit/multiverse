@@ -1,6 +1,6 @@
 use super::{
-    DatabaseProblem, MOST_ACCOUNT_BYTES, account, case_clash, check_database, grant_pattern,
-    task_account, url,
+    DatabaseProblem, MOST_ACCOUNT_BYTES, Need, TASK_UNIT, account, account_clash, case_clash,
+    check_database, grant_pattern, url,
 };
 
 #[test]
@@ -76,7 +76,7 @@ fn two_databases_that_differ_in_more_than_case_are_admitted() {
 #[test]
 fn an_account_is_the_unit_and_the_database() {
     assert_eq!(account("web", "api-db"), "web.api-db");
-    assert_eq!(task_account("api-db"), "mxv-task.api-db");
+    assert_eq!(account(TASK_UNIT, "api-db"), "mxv-task.api-db");
 }
 
 #[test]
@@ -129,4 +129,60 @@ fn the_url_names_the_account_its_database_and_127_0_0_1() {
         url("api-web.api-db", "secret", "3306", "api-db"),
         "mysql://api-web.api-db:secret@127.0.0.1:3306/api-db"
     );
+}
+
+/// Returns the need of `unit` for the mysql service `service` of a manifest
+/// without a prefix.
+fn need(unit: &str, service: &str) -> Need {
+    Need::of(unit, service, service.to_owned())
+}
+
+#[test]
+fn two_needs_whose_accounts_shorten_to_one_are_refused() {
+    let needs = [
+        need("web", "db"),
+        need("checkout-payments-worker-59765", "db"),
+        need("checkout-payments-worker-60970", "db"),
+    ];
+    assert_eq!(needs[1].account, needs[2].account);
+    let (later, problem) = account_clash(&needs).unwrap();
+    assert_eq!(later, &needs[2]);
+    assert_eq!(
+        problem,
+        DatabaseProblem::AccountClash {
+            name: "checkout-payments-worker-59765.db".to_owned(),
+            other: "checkout-payments-worker-60970.db".to_owned(),
+            account: "checkout-payments-worke-ca16e5d1".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn two_needs_with_one_long_start_and_distinct_accounts_are_admitted() {
+    let needs = [
+        need("checkout-payments-worker-1", "orders-db"),
+        need("checkout-payments-worker-2", "orders-db"),
+    ];
+    assert_eq!(needs[0].account[..24], needs[1].account[..24]);
+    assert!(needs[0].name.len() > MOST_ACCOUNT_BYTES);
+    assert_eq!(account_clash(&needs), None);
+}
+
+#[test]
+fn two_needs_with_one_name_are_no_clash_of_shortened_names() {
+    let unit = need(TASK_UNIT, "db");
+    assert_eq!(account_clash(&[unit.clone(), unit]), None);
+}
+
+#[test]
+fn a_clash_prints_a_control_character_in_a_name_as_its_unicode_escape() {
+    let problem = DatabaseProblem::AccountClash {
+        name: "a\u{1b}[2J.db".to_owned(),
+        other: "b\u{202e}.db".to_owned(),
+        account: "c\u{7}".to_owned(),
+    };
+    let text = problem.to_string();
+    for shown in ["`a\\u{1b}[2J.db`", "`b\\u{202e}.db`", "`c\\u{7}`"] {
+        assert!(text.contains(shown), "{text}");
+    }
 }

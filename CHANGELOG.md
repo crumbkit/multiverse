@@ -63,6 +63,9 @@ workspace may need to act on.
   manifest's secret sources also names only the codes, and ends "check the
   manifest's secret sources and the starmap binds". mxv takes starmap
   0.4.6.
+- `mxv up` refuses a manifest in which two MySQL account names shorten to
+  the same name. Before, two logins that should be separate shared one
+  account and one password, and that account could reach both databases.
 
 ## [0.12.0] - 2026-12-15
 

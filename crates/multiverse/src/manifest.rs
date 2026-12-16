@@ -576,14 +576,14 @@ pub enum ManifestProblem {
         /// The service's merged name, `<prefix>-<service>`.
         service: String,
     },
-    /// A mysql service's database name is one that MySQL cannot hold.
+    /// MySQL cannot hold a mysql service's database, or two accounts clash.
     MysqlDatabase {
         /// The checkout's folder, for a service of a checkout's own file.
         checkout: Option<String>,
         /// The service's name, as its file writes it.
         service: String,
-        /// Why MySQL cannot hold the database, boxed so that every
-        /// manifest error stays small.
+        /// What is wrong with the database or the accounts, boxed so that
+        /// every manifest error stays small.
         problem: Box<crate::service::native::mysql::DatabaseProblem>,
     },
     /// The file that a process's `starmap` key names is missing, is a
