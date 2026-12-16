@@ -12,7 +12,7 @@ Options:
           Read this usage log instead of the tool's own
 
       --exclude-program <NAME>
-          Leave out the runs that a program with this name marked, such as flightdeck
+          Leave out the runs that a program with this name marked, such as a test runner
 
       --json
           Print the result as a JSON document. The default prints text.

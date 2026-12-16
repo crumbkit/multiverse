@@ -127,7 +127,7 @@ fn a_mise_name_is_not_found_when_mise_refused() {
 /// What each case of the test below gave when `TaskFailure` had a
 /// hand-written `Failure` impl, recorded from that impl.
 const TASK_FAILURES: &str = r#"mxv::task::unknown exits 1
-  recovery Run(Call { target: Command { path: ["run"], args: [Value { id: "workspace", value: "triage" }] }, slot: None })
+  recovery Run(Call { target: Command { path: ["run"], args: [Value { id: "workspace", value: "triage" }] }, slot: None, root: [] })
   field workspace = Text("triage")
   field task = Text("test")
   field names = List([Text("check"), Text("lint")])

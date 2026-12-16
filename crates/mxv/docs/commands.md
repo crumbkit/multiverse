@@ -265,7 +265,7 @@ Effects: read-only, closed-world.
 
 Check that each secret the manifest declares works, and list every sign-in that is needed.
 
-A manifest declares a secret as `[secrets.<name>]` with a `check` command and a `sign_in` command line. Preflight runs each check, which should be the real command that uses the credential, such as `aws sts get-caller-identity --profile work` or an `op item list --vault <vault>` of the vault that holds the item, because a status command such as `op whoami` can succeed while a read fails. Avoid an `op read` check, which prints the value, and an `op item get` check, which prints each field that is not of the concealed type, and every field in JSON output or from an `op` older than 2.30. Preflight discards each check's output, so no value of a credential is printed, stored or passed on, and it stops a check that runs longer than 20 seconds. The result names every secret whose check did not work in one message, which quotes each one's `sign_in` with its `[secrets.<name>]` table. A check is a command that the repository declares and a `sign_in` can print a secret, so mxv runs a check, and prints its `sign_in`, only after a person approved the check's command line and the `sign_in` together: at a terminal `mxv preflight` lists each unapproved check with its `sign_in` and asks, and an approval covers every workspace of the same repositories that declares the same secret with the same check and `sign_in`. A change to either one, or a renamed table, asks again, and a yes withdraws any other check or `sign_in` approved earlier for the same secret. `mxv new`, `mxv restore` and `mxv up` run only approved checks and print the same message as one warning, and it also names each check that was not run for want of approval.
+A manifest declares a secret as `[secrets.<name>]` with a `check` command and a `sign_in` command line. Preflight runs each check, which should be the real command that uses the credential, such as `aws sts get-caller-identity --profile work` or an `op item list --vault <vault>` of the vault that holds the item, because a status command such as `op whoami` can succeed while a read fails. Avoid an `op read` check, which prints the value, and an `op item get` check, which prints each field that is not of the concealed type, and every field in JSON output or from an `op` older than 2.30. Preflight discards each check's output, so no value of a credential is printed, stored or passed on, and it stops a check that runs longer than 20 seconds. The result names every secret whose check did not work in one message, which quotes each one's `sign_in` with its `[secrets.<name>]` table. A check is a command that the repository declares and a `sign_in` can print a secret, so mxv runs a check, and prints its `sign_in`, only after a person approved the check's command line and the `sign_in` together: when a person runs `mxv preflight` at a terminal, it lists each unapproved check with its `sign_in` and asks, and an approval covers every workspace of the same repositories that declares the same secret with the same check and `sign_in`. A change to either one, or a renamed table, asks again, and a yes withdraws any other check or `sign_in` approved earlier for the same secret. Without a terminal, with --no-input, or when a coding agent runs it, `mxv preflight` asks nothing, and no check is approved. `mxv new`, `mxv restore` and `mxv up` run only approved checks and print the same message as one warning, and it also names each check that was not run for want of approval.
 
 ### Arguments
 
@@ -337,7 +337,7 @@ Effects: read-only, closed-world.
 
 Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
 
-Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. At a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, or with --no-input, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant.
+Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant.
 
 ### Arguments
 
@@ -421,7 +421,7 @@ Children: one indented line under a unit for each note of `up` or `restart`, whi
 
 Build a workspace's units through deadband, then stop them and start them again.
 
-Before anything builds, stops or starts, mxv checks the selected host units' permissions against the repository's grant and asks at a terminal, as `mxv up` does. A unit that a running unit depends on still restarts.
+Before anything builds, stops or starts, mxv checks the selected host units' permissions against the repository's grant and asks a person at a terminal, as `mxv up` does. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. A unit that a running unit depends on still restarts.
 
 ### Arguments
 
@@ -502,7 +502,7 @@ Children: one indented line under a unit for each note of `up` or `restart`, whi
 
 Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list.
 
-mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, or with --no-input, it fails with mxv::permissions::not\_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
+mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
 
 ### Arguments
 
@@ -1193,7 +1193,7 @@ Report the patterns in mxv's usage log where callers waste effort
 
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
-- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as flightdeck. Takes more than one value.
+- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 
 ### Examples
 
@@ -1228,7 +1228,7 @@ List the figures of each command in mxv's usage log
 
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
-- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as flightdeck. Takes more than one value.
+- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
 - `--limit <N>`: Print at most this many rows. Default: `25`.
 - `--all`: Print every row
@@ -1279,7 +1279,7 @@ List each run in mxv's usage log, grouped by session
 
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
-- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as flightdeck. Takes more than one value.
+- `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
 - `--limit <N>`: Print at most this many rows. Default: `25`.
 - `--all`: Print every row

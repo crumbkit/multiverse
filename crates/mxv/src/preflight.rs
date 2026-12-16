@@ -9,7 +9,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crumbkit::{Code, Document, Failure, Field, Prose, Recovery};
+use crumbkit::{Code, Document, Failure, Field, Prose, Recovery, Run};
 use multiverse::{Approvals, CHECK_TIMEOUT, HostSource, Outcome, Preflight, Secret, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -290,27 +290,22 @@ pub(crate) fn approvals(environment: &Environment, workspace: &Workspace) -> App
 
 /// Lists the check commands and `sign_in`s that no approval covers and
 /// asks the person at the terminal whether mxv may run the checks and
-/// print the `sign_in`s, and records a yes. Without a terminal, or with
-/// `--no-input`, it asks nothing and approves nothing. Each command prints
-/// as a list of its quoted words and each `sign_in` as a quoted string, so
-/// escape characters and the boundaries between words show.
+/// print the `sign_in`s, and records a yes. Without a terminal, with
+/// `--no-input`, or when a coding agent runs mxv, it asks nothing and
+/// approves nothing. Each command prints as a list of its quoted words and
+/// each `sign_in` as a quoted string, so escape characters and the
+/// boundaries between words show.
 fn approve_first(
+    output: &mut Run,
     environment: &Environment,
     workspace: &Workspace,
     secrets: &[Checkable],
-    no_input: bool,
 ) -> Result<(), crumbkit::Error> {
-    if no_input || !crate::person_can_answer() {
+    if output.no_input() || !crate::person_can_answer() {
         return Ok(());
     }
     let approvals = Approvals::in_state(&environment.state()?, &workspace.approval_scope());
-    ask_and_approve(&approvals, secrets, |text| {
-        processes::answer(
-            text,
-            &mut crate::stderr_writer(),
-            &mut crate::stdin_reader(),
-        )
-    })?;
+    ask_and_approve(&approvals, secrets, |text| crate::ask(output, text))?;
     Ok(())
 }
 
@@ -427,7 +422,7 @@ fn approval_prompt<'a>(
     text.push_str(APPROVAL_WARNING);
     text.push_str("mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n");
     text.push_str("A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n");
-    text.push_str("Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails? [y/N] ");
+    text.push_str("Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails?");
     text
 }
 
@@ -436,12 +431,13 @@ fn approval_prompt<'a>(
 const APPROVAL_WARNING: &str = "A check command can print the credential it uses, such as `op read` does. mxv discards what a check prints, so do not run one by hand.\n";
 
 /// Checks the secrets of the workspace that `args` names, or of the one
-/// that holds the current directory. At a terminal, unless `--no-input` is set, it first asks the person
-/// to approve each check command that no approval covers.
+/// that holds the current directory. When a person can answer and
+/// `--no-input` is not set, it first asks the person to approve each check
+/// command that no approval covers.
 pub(crate) fn preflight(
+    output: &mut Run,
     environment: &Environment,
     args: &PreflightArgs,
-    no_input: bool,
 ) -> Result<Prose<PreflightResult>, crumbkit::Error> {
     let context = processes::context(environment, args.workspace.as_ref(), &[])?;
     let secrets = context
@@ -452,7 +448,7 @@ pub(crate) fn preflight(
         .workspace
         .secret_sources()
         .map_err(|error| crumbkit::Error::from(RunFailure::Manifest(error)))?;
-    approve_first(environment, &context.workspace, &secrets, no_input)?;
+    approve_first(output, environment, &context.workspace, &secrets)?;
     let report = check(environment, &context.workspace, &secrets, &sources);
     Ok(Prose::new(PreflightResult::from((
         context.workspace.name.as_str(),

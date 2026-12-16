@@ -8,17 +8,27 @@ use super::{
     APPROVAL_WARNING, Checkable, PreflightResult, approval_failure, approval_prompt,
     ask_and_approve,
 };
-use crate::processes;
+use crate::testing::Answers;
 
 fn words(text: &str) -> Vec<String> {
     text.split(' ').map(str::to_owned).collect()
+}
+
+/// Returns what the question `text` shows a person at a terminal.
+fn shown(text: &str) -> String {
+    let mut person = Answers::new("n\n");
+    person.ask(text);
+    person.shown()
 }
 
 #[test]
 fn the_approval_prompt_warns_that_a_check_prints_its_credential_and_must_not_be_run_by_hand() {
     let words = words("op read op://acme-vault/acme-item/credential");
 
-    let prompt = approval_prompt(&[], [("acme", words.as_slice(), "op signin")]);
+    let prompt = shown(&approval_prompt(
+        &[],
+        [("acme", words.as_slice(), "op signin")],
+    ));
 
     assert!(prompt.contains(APPROVAL_WARNING), "{prompt}");
     assert!(prompt.contains("do not run one by hand"), "{prompt}");
@@ -31,10 +41,10 @@ fn the_approval_prompt_warns_that_a_check_prints_its_credential_and_must_not_be_
 fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
     let words = words("aws sts get-caller-identity --profile work");
 
-    let prompt = approval_prompt(
+    let prompt = shown(&approval_prompt(
         &[],
         [("aws", words.as_slice(), "aws sso login --profile work")],
-    );
+    ));
 
     assert_eq!(
         prompt,
@@ -86,12 +96,12 @@ fn checkables(text: &str) -> Vec<Checkable> {
         .collect()
 }
 
-/// Answers `text` with `reply` through the same function a person's
+/// Answers `text` with `reply` through the same question a person's
 /// answer passes, and returns the prompt that was shown.
 fn reply(text: &str, reply: &str, shown: &mut String) -> bool {
-    let mut prompt = Vec::new();
-    let yes = processes::answer(text, &mut prompt, &mut reply.as_bytes());
-    *shown = String::from_utf8(prompt).unwrap();
+    let mut person = Answers::new(reply);
+    let yes = person.ask(text);
+    *shown = person.shown();
     yes
 }
 

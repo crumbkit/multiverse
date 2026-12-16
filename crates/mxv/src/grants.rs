@@ -13,7 +13,7 @@
 //! answers, so an agent can revoke but never grant.
 
 use std::fmt;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -29,7 +29,7 @@ use serde::Serialize;
 
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, shown};
-use crate::processes::{answer, refuse_unfinished};
+use crate::processes::refuse_unfinished;
 use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure};
 use crate::verbs::parse_name;
 
@@ -315,7 +315,8 @@ fn ask_of(
 
 /// Returns the question that asks a person to grant `growth` to the
 /// repository `repository` at `paths`: the repository, each unit and what
-/// it asks for in plain words, and `Grant them? [y/N] `. It shows no hash.
+/// it asks for in plain words, and `Grant them?`, to which
+/// [`crate::ask`] adds ` [y/N] `. It shows no hash.
 pub(crate) fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> String {
     let paths: Vec<String> = paths.iter().map(|path| printable(&shown(path))).collect();
     let mut text = format!(
@@ -327,7 +328,7 @@ pub(crate) fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> 
         text.push_str(&line);
         text.push('\n');
     }
-    text.push_str("Grant them? [y/N] ");
+    text.push_str("Grant them?");
     text
 }
 
@@ -354,8 +355,8 @@ fn paths_of(ask: &PermissionAsk) -> String {
 /// Returns the question that asks a person to grant everything that
 /// `waiting` lists: each workspace left out, then each repository with its
 /// paths and workspaces and what each unit asks for in plain words, how
-/// many units would run outside the sandbox, and `Grant all of them?
-/// [y/N] `. It shows no hash.
+/// many units would run outside the sandbox, and `Grant all of them?`, to
+/// which [`crate::ask`] adds ` [y/N] `. It shows no hash.
 fn batch_question(waiting: &Waiting) -> String {
     let mut text = String::new();
     for skipped in &waiting.skipped {
@@ -390,7 +391,7 @@ fn batch_question(waiting: &Waiting) -> String {
         1 => text.push_str("1 unit would run outside the sandbox.\n"),
         count => text.push_str(&format!("{count} units would run outside the sandbox.\n")),
     }
-    text.push_str("Grant all of them? [y/N] ");
+    text.push_str("Grant all of them?");
     text
 }
 
@@ -401,7 +402,7 @@ fn batch_question(waiting: &Waiting) -> String {
 ///
 /// Returns the errors of [`grant_with`].
 pub(crate) fn grant(
-    output: &Run,
+    output: &mut Run,
     environment: &Environment,
     args: &GrantArgs,
 ) -> Result<Prose<GrantList>, crumbkit::Error> {
@@ -416,8 +417,8 @@ pub(crate) fn grant(
     }
     let can_answer = !output.no_input() && crate::person_can_answer();
     grant_with(
+        &mut |text| crate::ask(output, text),
         &mut crate::stderr_writer(),
-        &mut crate::stdin_reader(),
         can_answer,
         &runs,
         &store,
@@ -425,10 +426,14 @@ pub(crate) fn grant(
     )
 }
 
-/// Runs `mxv grant` and prints its result. `grant` reads `--no-input`
-/// through `&output` before it asks, so it runs before `finish`.
-pub(crate) fn finish_grant(output: Run, environment: &Environment, args: &GrantArgs) -> ExitCode {
-    let result = grant(&output, environment, args);
+/// Runs `mxv grant` and prints its result. `grant` asks through
+/// `&mut output`, so it runs before `finish`.
+pub(crate) fn finish_grant(
+    mut output: Run,
+    environment: &Environment,
+    args: &GrantArgs,
+) -> ExitCode {
+    let result = grant(&mut output, environment, args);
     crumbkit::finish(output, GRANT, result)
 }
 
@@ -443,13 +448,14 @@ pub(crate) fn finish_revoke(
     crumbkit::finish(output, REVOKE, result)
 }
 
-/// Grants what the workspaces of `selected` wait on, asking by writing to
-/// `prompt` and reading `input`. When `can_answer` is false, because no
-/// person is at a terminal, it reads the repositories that wait, writes
-/// nothing and asks nothing, and refuses when any wait. Otherwise it saves
-/// each missing stable id, prints one question that lists every repository,
-/// reads one answer, and on yes writes each repository's grant, in the
-/// order printed, with exactly the growth printed. A unit whose manifest
+/// Grants what the workspaces of `selected` wait on, passing its question
+/// to `ask` and writing `Granted nothing.` to `prompt` after a no. When
+/// `can_answer` is false, because no person is at a terminal, it reads the
+/// repositories that wait, writes nothing and asks nothing, and refuses
+/// when any wait. Otherwise it saves each missing stable id, prints one
+/// question that lists every repository, reads one answer, and on yes
+/// writes each repository's grant, in the order printed, with exactly the
+/// growth printed. A unit whose manifest
 /// widens meanwhile asks again at `mxv up`, which compares under the
 /// workspace's lock.
 ///
@@ -461,8 +467,8 @@ pub(crate) fn finish_revoke(
 /// lock, with the grants before it written, and the failures of reading the
 /// workspaces and writing a grant.
 fn grant_with(
+    ask: &mut dyn FnMut(&str) -> bool,
     prompt: &mut dyn Write,
-    input: &mut dyn BufRead,
     can_answer: bool,
     runs: &Runs,
     store: &Store,
@@ -480,7 +486,7 @@ fn grant_with(
         }
         .into());
     }
-    if !answer(&batch_question(&waiting), prompt, input) {
+    if !ask(&batch_question(&waiting)) {
         let _ = prompt.write_all(b"Granted nothing.\n");
         return Err(GrantFailure::Declined {
             repositories: waiting.names(),

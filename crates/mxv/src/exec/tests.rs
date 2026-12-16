@@ -341,7 +341,7 @@ fn a_current_directory_that_cannot_be_read_counts_as_outside_the_workspace() {
 /// What each case of the test below gave when `ExecFailure` had a
 /// hand-written `Failure` impl, recorded from that impl.
 const EXEC_FAILURES: &str = r#"mxv::process::not_running exits 1
-  recovery Run(Call { target: Command { path: ["up"], args: [Value { id: "workspace", value: "triage" }, Value { id: "processes", value: "web" }] }, slot: None })
+  recovery Run(Call { target: Command { path: ["up"], args: [Value { id: "workspace", value: "triage" }, Value { id: "processes", value: "web" }] }, slot: None, root: [] })
   field workspace = Text("triage")
   field process = Text("web")
 mxv::exec::unstartable exits 1

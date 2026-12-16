@@ -7,25 +7,40 @@ use snapbox::cmd::Command;
 
 /// Returns a `script` command that runs `words` at a pseudo-terminal,
 /// prints nothing of its own and exits with the code of the command.
-#[cfg(target_os = "macos")]
 pub(crate) fn script(words: &[String]) -> Command {
-    Command::new("script")
-        .args(["-q", "-e", "/dev/null"])
-        .args(words)
+    Command::new("script").args(script_args(words))
 }
 
-/// Returns a `script` command that runs `words` at a pseudo-terminal,
-/// prints nothing of its own and exits with the code of the command.
-/// util-linux's `script` takes the command as one line of shell, so each
-/// word is quoted.
+/// Returns the arguments of `script` that run `words` at a
+/// pseudo-terminal, print nothing of `script`'s own and exit with the code
+/// of the command.
+#[cfg(target_os = "macos")]
+pub(crate) fn script_args(words: &[String]) -> Vec<String> {
+    ["-q", "-e", "/dev/null"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(words.iter().cloned())
+        .collect()
+}
+
+/// Returns the arguments of `script` that run `words` at a
+/// pseudo-terminal, print nothing of `script`'s own and exit with the code
+/// of the command. util-linux's `script` takes the command as one line of
+/// shell, so each word is quoted.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn script(words: &[String]) -> Command {
+pub(crate) fn script_args(words: &[String]) -> Vec<String> {
     let line = words
         .iter()
         .map(|word| format!("'{}'", word.replace('\'', r"'\''")))
         .collect::<Vec<_>>()
         .join(" ");
-    Command::new("script").args(["-q", "-e", "-c", &line, "/dev/null"])
+    vec![
+        "-q".to_owned(),
+        "-e".to_owned(),
+        "-c".to_owned(),
+        line,
+        "/dev/null".to_owned(),
+    ]
 }
 
 /// Returns the JSON document in `text`, what a command that printed one

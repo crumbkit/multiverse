@@ -46,9 +46,9 @@ pub const PROXY_LOAD_FAILED: Code = Code::from_spelling("mxv::proxy::load_failed
 /// The code of a state directory whose admin socket path is too long.
 pub const PROXY_SOCKET_PATH_TOO_LONG: Code =
     Code::from_spelling("mxv::proxy::socket_path_too_long");
-/// The code of `mxv proxy trust` run without a terminal or with `--no-input`.
-pub const PROXY_TRUST_NEEDS_TERMINAL: Code =
-    Code::from_spelling("mxv::proxy::trust_needs_terminal");
+/// The code of `mxv proxy trust` or `mxv proxy install` when no person can
+/// answer: without a terminal, with `--no-input` or by a coding agent.
+pub const PROXY_TRUST_NEEDS_PERSON: Code = Code::from_spelling("mxv::proxy::trust_needs_person");
 /// The code of a `caddy trust` that ended with a failure.
 pub const PROXY_TRUST_FAILED: Code = Code::from_spelling("mxv::proxy::trust_failed");
 /// The code of `mxv proxy check` when a row is missing or failed.
@@ -63,7 +63,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     PROXY_START_FAILED,
     PROXY_LOAD_FAILED,
     PROXY_SOCKET_PATH_TOO_LONG,
-    PROXY_TRUST_NEEDS_TERMINAL,
+    PROXY_TRUST_NEEDS_PERSON,
     PROXY_TRUST_FAILED,
     PROXY_CHECK_FAILED,
 ];
@@ -124,10 +124,10 @@ pub(crate) const INSTALL: Document<Prose<InstallResult>> = Document::new(
 pub(crate) enum ProxyFailure {
     /// The library could not start Caddy or load the routes.
     Library(ProxyError),
-    /// `mxv proxy trust` or `mxv proxy install` ran without a terminal, or
-    /// with `--no-input`. It holds the words of the command that the person
-    /// runs.
-    TrustNeedsTerminal(&'static [&'static str]),
+    /// `mxv proxy trust` or `mxv proxy install` ran without a terminal,
+    /// with `--no-input` or by a coding agent. It holds the words of the
+    /// command that the person runs.
+    TrustNeedsPerson(&'static [&'static str]),
     /// `mxv proxy check` found rows that are missing or failed.
     CheckFailed {
         /// The number of rows that are missing or failed.
@@ -177,7 +177,7 @@ impl Failure for ProxyFailure {
     fn code(&self) -> Code<'_> {
         match self {
             Self::Library(error) => code_of(error),
-            Self::TrustNeedsTerminal(_) => PROXY_TRUST_NEEDS_TERMINAL,
+            Self::TrustNeedsPerson(_) => PROXY_TRUST_NEEDS_PERSON,
             Self::CheckFailed { .. } => PROXY_CHECK_FAILED,
             Self::TrustFailed { .. } => PROXY_TRUST_FAILED,
         }
@@ -206,7 +206,7 @@ impl Failure for ProxyFailure {
             Self::Library(_) => Recovery::hint(
                 "fix the cause that the message names, and run `mxv proxy start` again; `mxv proxy status` shows what runs",
             ),
-            Self::TrustNeedsTerminal(words) => Recovery::Terminal(Call::new(words)),
+            Self::TrustNeedsPerson(words) => Recovery::Terminal(Call::new(words)),
             Self::CheckFailed { .. } => Recovery::hint(
                 "fix each row marked missing or failed, and run `mxv proxy check` again; `mxv proxy install` sets up Caddy and the certificate authority",
             ),
@@ -225,7 +225,7 @@ impl Failure for ProxyFailure {
                 Field::new("path", path.display().to_string()),
                 Field::new("version", found),
             ],
-            Self::Library(_) | Self::TrustNeedsTerminal(_) => Vec::new(),
+            Self::Library(_) | Self::TrustNeedsPerson(_) => Vec::new(),
             Self::CheckFailed { failing, total } => vec![
                 Field::new("failing", failing.to_string()),
                 Field::new("total", total.to_string()),
@@ -239,8 +239,8 @@ impl fmt::Display for ProxyFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Library(error) => write!(formatter, "mxv could not run the proxy: {error}"),
-            Self::TrustNeedsTerminal(_) => formatter.write_str(
-                "mxv refuses to trust the certificate authority without a terminal, because the system asks the person for a password",
+            Self::TrustNeedsPerson(_) => formatter.write_str(
+                "mxv refuses to trust the certificate authority unless a person runs it at a terminal, because the system asks that person for a password",
             ),
             Self::CheckFailed { failing, total } => {
                 write!(formatter, "{failing} of {total} proxy checks failed")
@@ -775,15 +775,15 @@ pub(crate) fn stop(
 }
 
 /// Asks the person to confirm, then runs `caddy trust`, which adds the
-/// proxy's certificate authority to this machine's trust store. An agent's
-/// shell has no terminal, and a caller that passes `--no-input` says that
-/// nobody can answer, so either is refused before the proxy is touched.
+/// proxy's certificate authority to this machine's trust store. A run
+/// without a terminal, with `--no-input` or by a coding agent has nobody to
+/// answer, so each is refused before the proxy is touched.
 pub(crate) fn trust(
     output: &mut Run,
     environment: &Environment,
 ) -> Result<Prose<TrustResult>, crumbkit::Error> {
     if output.no_input() || !crate::person_can_answer() {
-        return Err(ProxyFailure::TrustNeedsTerminal(&["proxy", "trust"]).into());
+        return Err(ProxyFailure::TrustNeedsPerson(&["proxy", "trust"]).into());
     }
     let proxy = environment.proxy()?;
     let authority = ask_and_trust(output, &proxy)?;
@@ -887,7 +887,7 @@ pub(crate) fn install_with(steps: InstallSteps<'_>) -> Result<Installed, crumbki
         None
     } else {
         if !steps.can_answer {
-            return Err(ProxyFailure::TrustNeedsTerminal(&["proxy", "install"]).into());
+            return Err(ProxyFailure::TrustNeedsPerson(&["proxy", "install"]).into());
         }
         Some((steps.trust)()?)
     };
@@ -920,8 +920,8 @@ fn ran_line(
 /// with the routes of every workspace, or with none, so the person can trust
 /// the authority before any workspace declares a route. It never stops a
 /// Caddy that runs. Running it again changes nothing that is already set up.
-/// Without a terminal, or with `--no-input`, it starts Caddy and then
-/// refuses to ask.
+/// Without a terminal, with `--no-input` or by a coding agent, it starts
+/// Caddy and then refuses to ask.
 pub(crate) fn install(
     output: &mut Run,
     environment: &Environment,

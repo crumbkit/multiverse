@@ -115,3 +115,29 @@ fn each_predicate_ignores_the_program_and_refuses_a_second_word_that_is_not_utf_
         assert!(!predicate(&[program, first.into(), word]), "{first}");
     }
 }
+
+#[test]
+fn ask_answers_no_without_reading_input_in_a_dry_run() {
+    let mut person = crate::testing::Answers::of(&["mxv", "remove", "triage", "--dry-run"], "y\n");
+
+    assert!(!person.ask("Remove it?"));
+    assert_eq!(person.shown(), "");
+    assert!(person.unread());
+}
+
+#[test]
+fn ask_answers_no_without_reading_input_with_no_input() {
+    let mut person = crate::testing::Answers::of(&["mxv", "up", "--no-input"], "y\n");
+
+    assert!(!person.ask("Grant them?"));
+    assert_eq!(person.shown(), "");
+    assert!(person.unread());
+}
+
+#[test]
+fn ask_adds_the_y_n_hint_and_a_yes_in_any_case_answers_yes() {
+    let mut person = crate::testing::Answers::new(" YES \n");
+
+    assert!(person.ask("Grant them?"));
+    assert_eq!(person.shown(), "Grant them? [y/N] ");
+}

@@ -13,9 +13,9 @@ use crumbkit::Failure as _;
 use multiverse::phase::{Grant, Grants, Growth, Permissions};
 use multiverse::{Manifest, Reclaimed, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
 
-use super::{Context, answer, ask_person, question, selection};
+use super::{Context, ask_person, question, selection};
 use crate::failures::WORKSPACE_NOT_FOUND;
-use crate::testing::write;
+use crate::testing::{Answers, write};
 
 /// Returns what a new sandboxed unit `api` that writes `target`, and a new
 /// unit `worker` that runs outside the sandbox, ask for.
@@ -28,19 +28,22 @@ fn growth() -> Growth {
     ]))
 }
 
-/// Returns what `answer` reports for the reply `reply`, and what it wrote.
+/// Returns what a person's reply `reply` to `Grant them?` reports, and
+/// what the question showed.
 fn answered(reply: &str) -> (bool, String) {
-    let mut written = Vec::new();
-    let granted = answer("Grant them? [y/N] ", &mut written, &mut reply.as_bytes());
-    (granted, String::from_utf8(written).unwrap())
+    let mut person = Answers::new(reply);
+    let granted = person.ask("Grant them?");
+    (granted, person.shown())
 }
 
 #[test]
 fn the_question_names_the_repository_and_each_unit_in_plain_words_and_holds_no_hash() {
     let text = question("multiverse", &[PathBuf::from("/src/multiverse")], &growth());
+    let mut person = Answers::new("n\n");
+    person.ask(&text);
 
     assert_eq!(
-        text,
+        person.shown(),
         "Repository multiverse (/src/multiverse) asks for these permissions:\n\
          \x20 api, a new unit:\n\
          \x20   write to target in its checkout\n\
@@ -203,13 +206,13 @@ fn ask_after_wait(
 ) -> (Option<String>, String) {
     let held = place.runs().lock(&Place::name()).unwrap();
     let asker = thread::spawn(move || {
-        let mut prompt = Vec::new();
-        let asked = ask_person(&mut prompt, &mut "n\n".as_bytes(), &context, |_| Vec::new());
+        let mut person = Answers::new("n\n");
+        let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
         (
             asked
                 .err()
                 .map(|error| error.failure().code().as_str().to_owned()),
-            String::from_utf8(prompt).unwrap(),
+            person.shown(),
         )
     });
     meanwhile();
@@ -255,14 +258,14 @@ fn a_question_whose_lock_wait_runs_out_is_busy_and_saves_no_id() {
     let before = fs::read(place.record()).unwrap();
     let _held = place.runs().lock(&Place::name()).unwrap();
 
-    let mut prompt = Vec::new();
-    let asked = ask_person(&mut prompt, &mut "y\n".as_bytes(), &context, |_| Vec::new());
+    let mut person = Answers::new("y\n");
+    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
 
     let code = asked
         .err()
         .map(|error| error.failure().code().as_str().to_owned());
     assert_eq!(code.as_deref(), Some("mxv::workspace::busy"));
-    assert!(prompt.is_empty());
+    assert!(person.shown().is_empty());
     assert_eq!(fs::read(place.record()).unwrap(), before);
 }
 
@@ -356,13 +359,11 @@ fn a_yes_to_the_secret_question_after_the_permission_question_grants_the_referen
     let (_place, context) = with_secret();
     assert!(secret_asks(&context));
 
-    let mut prompt = Vec::new();
-    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
-        Vec::new()
-    });
+    let mut person = Answers::new("y\ny\n");
+    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
 
     assert!(asked.is_ok(), "{asked:?}");
-    let prompt = String::from_utf8(prompt).unwrap();
+    let prompt = person.shown();
     let secrets = prompt
         .split_once("asks mxv to read these secrets:\n")
         .map(|(_, rest)| rest)
@@ -387,13 +388,11 @@ fn the_secret_question_shows_a_bidi_override_in_a_reference_as_its_unicode_escap
     write(place.dir.path().join("triage/starmap.toml"), &spec);
     let context = place.context();
 
-    let mut prompt = Vec::new();
-    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
-        Vec::new()
-    });
+    let mut person = Answers::new("y\ny\n");
+    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
 
     assert!(asked.is_ok(), "{asked:?}");
-    let prompt = String::from_utf8(prompt).unwrap();
+    let prompt = person.shown();
     assert!(!prompt.contains('\u{202e}'), "{prompt:?}");
     assert!(
         prompt.contains("op://acme-staging/client\\u{202e}/credential in 1password"),
@@ -405,13 +404,11 @@ fn the_secret_question_shows_a_bidi_override_in_a_reference_as_its_unicode_escap
 fn a_no_to_the_secret_question_fails_nothing_and_grants_nothing() {
     let (_place, context) = with_secret();
 
-    let mut prompt = Vec::new();
-    let asked = ask_person(&mut prompt, &mut "y\nn\n".as_bytes(), &context, |_| {
-        Vec::new()
-    });
+    let mut person = Answers::new("y\nn\n");
+    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
 
     assert!(asked.is_ok(), "{asked:?}");
-    assert!(String::from_utf8(prompt).unwrap().contains("these secrets"));
+    assert!(person.shown().contains("these secrets"));
     assert!(secret_asks(&context));
 }
 
@@ -430,13 +427,11 @@ fn the_secret_question_names_each_source_by_what_it_reads_and_the_file_that_name
     write(dir.join("starmap.toml"), SOURCES_SPEC);
     let context = place.context();
 
-    let mut prompt = Vec::new();
-    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
-        Vec::new()
-    });
+    let mut person = Answers::new("y\ny\n");
+    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
 
     assert!(asked.is_ok(), "{asked:?}");
-    let prompt = String::from_utf8(prompt).unwrap();
+    let prompt = person.shown();
     let file = dir.join("mxv.toml").display().to_string();
     let secrets = prompt
         .split_once("asks mxv to read these secrets:\n")
@@ -467,13 +462,11 @@ fn the_secret_question_shows_an_escape_sequence_in_a_checkout_path_as_its_unicod
     write(dir.join("starmap.toml"), SOURCES_SPEC);
     let context = place.context();
 
-    let mut prompt = Vec::new();
-    let asked = ask_person(&mut prompt, &mut "y\ny\n".as_bytes(), &context, |_| {
-        Vec::new()
-    });
+    let mut person = Answers::new("y\ny\n");
+    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
 
     assert!(asked.is_ok(), "{asked:?}");
-    let prompt = String::from_utf8(prompt).unwrap();
+    let prompt = person.shown();
     let secrets = prompt
         .split_once("Grant them? [y/N] ")
         .map(|(_, rest)| rest)
