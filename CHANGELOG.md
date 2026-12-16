@@ -54,10 +54,10 @@ workspace may need to act on.
   `check_unit_name` and refuses a host process whose program is empty with
   `ProcessProblem::EmptyProgram`.
 - mxv writes every invisible formatting character in a name it prints, such
-  as a zero-width space or a line separator, as its `\u{…}` code, so two
-  different names never look the same in a question or a refusal. A name
-  that uses a joiner on purpose, such as some Persian words and joined
-  emoji, shows the code too.
+  as a zero-width space or a line separator, as its `\u{…}` code, so a name
+  that holds one no longer looks like the same name without it. A name that
+  uses a joiner on purpose, such as some Persian words and joined emoji,
+  shows the code too.
 
 ### Fixed
 
