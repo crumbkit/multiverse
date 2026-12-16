@@ -15,16 +15,17 @@ repository = "https://github.com/crumbkit/multiverse"
 # starmap parses `starmap.toml`, which declares the environment variables that
 # a process reads. The multiverse library reads each host process's file to
 # find its provided variables, and mxv's tests check a spec with it. It needs
-# no feature.
-starmap = { version = "0.4.3", default-features = false }
+# no feature. 0.4.5 is the first release whose parse failures never quote a
+# 1Password reference that is malformed or still ends in the guess mark `?`.
+starmap = { version = "0.4.5", default-features = false }
 
 # starmap-resolve resolves the variables of a process's `starmap.toml`:
 # multiverse implements its `Provider` trait for the kinds `multiverse/port`
 # and `multiverse/url`, and resolves a process's secret and generated
 # variables with its 1Password, Keychain and agent resolvers. The workspace
 # entry turns off its default features, and multiverse turns on the three
-# resolvers it uses.
-starmap-resolve = { version = "0.4.3", default-features = false }
+# resolvers it uses. It moves with starmap.
+starmap-resolve = { version = "0.4.5", default-features = false }
 
 # clap parses the `mxv` command line. The workspace entry enables only
 # `std`, and mxv enables the user-facing features it needs. Cargo turns on a

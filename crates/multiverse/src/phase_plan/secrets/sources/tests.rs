@@ -963,3 +963,47 @@ fn a_read_that_starts_after_the_units_deadline_does_not_run_and_a_later_unit_run
         SourceFailure::TimedOutBefore
     );
 }
+
+#[test]
+fn a_secret_source_re_parse_failure_names_codes_only() {
+    // The group lists GH_TOKEN, so removing GH_TOKEN, whose value the
+    // `[secrets.*]` table's source gives, leaves a group that names a
+    // variable the file no longer declares.
+    let spec = starmap::Spec::parse(
+        r#"[variables.GH_TOKEN]
+purpose = "The token that the app calls GitHub with."
+type = "string"
+unset = "optional"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-vault/harness-client/token" }
+
+[variables.GH_USER]
+purpose = "The login that the token belongs to."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "setting"
+
+[groups.github]
+variables = ["GH_TOKEN", "GH_USER"]
+"#,
+    )
+    .unwrap();
+    let declared = [super::super::Declared {
+        name: "GH_TOKEN".parse().unwrap(),
+        source: SecretSource::Host(github()),
+        fallback: super::super::Fallback::Optional,
+        chosen_by: "/work/triage/mxv.toml".into(),
+    }];
+
+    let failure = super::without("web", spec, &declared).unwrap_err();
+
+    assert_eq!(
+        failure.message,
+        "the secret sources of mxv.toml cannot replace the binds of the starmap file of `web`: starmap rejected the result (starmap::spec::group_undeclared); check the manifest's secret sources and the starmap binds"
+    );
+    for part in ["acme-vault", "harness-client", "op://"] {
+        assert!(!failure.message.contains(part), "{}", failure.message);
+    }
+}

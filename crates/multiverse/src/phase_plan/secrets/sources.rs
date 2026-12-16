@@ -273,7 +273,8 @@ pub(super) fn tables(
 /// # Errors
 ///
 /// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] when the spec
-/// without them does not parse.
+/// without them does not parse. The failure names starmap's problem codes
+/// and quotes no bind.
 pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<Spec, Unrunnable> {
     let variables: Vec<&str> = declared
         .iter()
@@ -301,7 +302,14 @@ pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<S
         declared.retain(|variable, _| !variables.contains(&variable));
     }
     let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
-    Spec::parse(&text).map_err(|error| failed(error.to_string()))
+    // starmap's own message may quote a bind's value, so only its codes
+    // reach the failure.
+    Spec::parse(&text).map_err(|error| {
+        failed(format!(
+            "starmap rejected the result ({}); check the manifest's secret sources and the starmap binds",
+            super::reparsed::refused_codes(&error)
+        ))
+    })
 }
 
 /// Returns a warning for each of `tables` whose variable the starmap file

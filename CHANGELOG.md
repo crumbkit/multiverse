@@ -57,6 +57,16 @@ workspace may need to act on.
   `check_unit_name` and refuses a host process whose program is empty with
   `ProcessProblem::EmptyProgram`.
 
+### Fixed
+
+- `mxv up` and `mxv restart` no longer print a 1Password reference that a
+  workspace manifest chose when starmap rejects it. The failure names the
+  manifest and starmap's problem codes, and ends "check the manifest's
+  secret references". A failure to replace a starmap file's binds with the
+  manifest's secret sources also names only the codes, and ends "check the
+  manifest's secret sources and the starmap binds". mxv takes starmap
+  0.4.6.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added
