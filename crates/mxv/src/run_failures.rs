@@ -8,20 +8,23 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 use multiverse::{
     Allow, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem,
-    UnrunnableKind, Waited,
+    UnrunnableKind, Waited, printable,
 };
 
 use crate::failures::{remove_volumes_line, shown};
-use binds::{refused_bind, unit_port};
+use crate::question::{listed, seen};
+use binds::{check_failure, refused_bind, unit_port};
 use grants::fmt_not_granted;
 pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
 use manifest::{manifest_fields, manifest_recovery};
+use ready::fmt_not_ready;
 use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
 use unrunnable::{unrunnable_code, unrunnable_recovery};
 
 mod binds;
 mod grants;
 mod manifest;
+mod ready;
 pub(crate) mod secrets;
 #[cfg(test)]
 mod tests;
@@ -568,8 +571,8 @@ impl Failure for RunFailure {
                 workspace,
             } => Recovery::hint(format!(
                 "write a workspace manifest at {} or an {MANIFEST_FILE} at the root of {} that declares the app's units",
-                shown(workspace),
-                shown(checkout)
+                seen(workspace),
+                seen(checkout)
             )),
             Self::Manifest(error) => manifest_recovery(error),
             Self::UnknownProcess { workspace, .. } => {
@@ -908,16 +911,6 @@ fn unrunnable_fields<'a>(
     }
 }
 
-/// Returns the object of the `failures` field that describes `failure`.
-fn check_failure(failure: &multiverse::needs::CheckFailure) -> FieldValue<'_> {
-    FieldValue::object([
-        ("check", FieldValue::from(failure.check.name())),
-        ("unit", FieldValue::from(&failure.unit)),
-        ("variable", FieldValue::from(failure.variable.as_deref())),
-        ("reason", FieldValue::from(&failure.reason)),
-    ])
-}
-
 /// Returns the causes of a plan that phase cannot run, by its `kind`: the
 /// sentence of each bind that names no port, or of each failed check, when
 /// there are several, and none otherwise, because the message already
@@ -1029,10 +1022,12 @@ fn binds_recovery(workspace: &str, binds: &[BindRepo<'_>]) -> Recovery {
     if !others.is_empty() {
         repairs.push(format!("{}, as each cause names", change_binds(&others)));
     }
-    repairs.extend(
-        rest.iter()
-            .map(|origin| format!("run `mxv {}`", add_words(workspace, origin).join(" "))),
-    );
+    repairs.extend(rest.iter().map(|origin| {
+        format!(
+            "run `mxv {}`",
+            printable(&add_words(workspace, origin).join(" "))
+        )
+    }));
     if repairs.is_empty() {
         Recovery::Run(add)
     } else {
@@ -1059,7 +1054,7 @@ impl fmt::Display for RunFailure {
             } => write!(
                 formatter,
                 "the workspace {workspace} has docker volumes, which may hold data: {}",
-                volumes.join(", ")
+                listed(volumes)
             ),
             Self::VolumeRenamed { .. }
             | Self::Unrunnable { .. }
@@ -1072,13 +1067,14 @@ impl fmt::Display for RunFailure {
             } => write!(
                 formatter,
                 "the workspace has no manifest: neither {} nor {} exists",
-                shown(workspace),
-                shown(&checkout.join(MANIFEST_FILE))
+                seen(workspace),
+                seen(&checkout.join(MANIFEST_FILE))
             ),
             Self::Manifest(error) => error.fmt(formatter),
             Self::UnknownProcess { workspace, process } => write!(
                 formatter,
-                "the workspace {workspace} has no unit named {process}"
+                "the workspace {workspace} has no unit named {}",
+                printable(process)
             ),
             Self::Exited {
                 process,
@@ -1104,21 +1100,7 @@ impl fmt::Display for RunFailure {
                 waited,
                 seconds,
                 ..
-            } => match &**waited {
-                Waited::Log { pattern } => write!(
-                    formatter,
-                    "the unit {process} wrote no log line that matches {} within {seconds} seconds, so mxv stopped it",
-                    multiverse::quoted(pattern)
-                ),
-                Waited::Port { port, number } => write!(
-                    formatter,
-                    "the unit {process} did not accept a connection on {port} (port {number}) within {seconds} seconds, so mxv stopped it"
-                ),
-                _ => write!(
-                    formatter,
-                    "the unit {process} was not ready within {seconds} seconds, so mxv stopped it"
-                ),
-            },
+            } => fmt_not_ready(formatter, process, waited, *seconds),
             Self::ForeignListener {
                 process,
                 port,
@@ -1178,7 +1160,8 @@ impl fmt::Display for RunFailure {
             ),
             Self::UnknownPort { workspace, port } => write!(
                 formatter,
-                "the manifest of the workspace {workspace} declares no port named {port}"
+                "the manifest of the workspace {workspace} declares no port named {}",
+                printable(port)
             ),
             Self::PermissionsNotGranted {
                 repository,
@@ -1341,16 +1324,12 @@ impl RunFailure {
             {
                 formatter.write_str(message)
             }
-            Self::Unrunnable {
-                unit: Some(unit),
-                message,
-                ..
-            } => write!(formatter, "phase cannot run the unit {unit}: {message}"),
-            Self::Unrunnable {
-                unit: None,
-                message,
-                ..
-            } => write!(formatter, "phase cannot run the manifest: {message}"),
+            Self::Unrunnable { unit, message, .. } => {
+                let unit = unit.as_deref().map(printable);
+                let place =
+                    unit.map_or_else(|| "manifest".to_owned(), |unit| format!("unit {unit}"));
+                write!(formatter, "phase cannot run the {place}: {message}")
+            }
             Self::BuildFailed {
                 process,
                 code,
@@ -1374,7 +1353,8 @@ impl RunFailure {
                 process, reason, ..
             } => write!(
                 formatter,
-                "the build of {process} could not start, so mxv stopped and started nothing: {reason}"
+                "the build of {process} could not start, so mxv stopped and started nothing: {}",
+                printable(reason)
             ),
             Self::BuildTimedOut {
                 process, seconds, ..

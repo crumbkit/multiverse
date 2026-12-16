@@ -19,6 +19,7 @@ use crate::environment::Environment;
 use crate::failures::{MxvFailure, WORKSPACE_BUSY, shown};
 use crate::grants::printable;
 use crate::processes;
+use crate::question::seen;
 use crate::run_failures::RunFailure;
 
 /// The document that `mxv preflight` prints.
@@ -162,7 +163,7 @@ impl From<(&str, &Preflight)> for PreflightResult {
                     chosen_by: checked
                         .chosen_host()
                         .and(checked.file.as_deref())
-                        .map(|file| printable(&shown(file))),
+                        .map(|file| printable(&seen(file))),
                 })
                 .collect(),
             message,
@@ -362,9 +363,9 @@ fn approval_failure(error: multiverse::Error) -> crumbkit::Error {
 /// another workspace, and the recovery names that command and not the
 /// workspace lock's.
 #[derive(Debug)]
-struct ApprovalsBusy {
+pub(crate) struct ApprovalsBusy {
     /// The approvals file's lock file.
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 impl Failure for ApprovalsBusy {
@@ -388,7 +389,7 @@ impl fmt::Display for ApprovalsBusy {
         write!(
             formatter,
             "another `mxv preflight` holds the lock {} on the file of approved checks, so mxv recorded no approval",
-            shown(&self.path)
+            seen(&self.path)
         )
     }
 }

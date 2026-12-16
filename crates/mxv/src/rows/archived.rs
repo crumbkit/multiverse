@@ -3,11 +3,14 @@
 
 use std::fmt;
 
-use multiverse::{Archive, StoppedBranch, StoppedRestore};
+use multiverse::{Archive, StoppedBranch, StoppedRestore, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::{DirectoryFate, LifecycleState, RemovalResult, unmerged};
+
+#[cfg(test)]
+mod tests;
 
 /// A branch that a stopped restore created for a worktree, and that the
 /// deletion of its archive deletes.
@@ -33,13 +36,15 @@ impl From<&StoppedBranch> for DeletedBranchRow {
     }
 }
 
-/// Prints the branch as the object of a sentence that deletes it.
+/// Prints the branch as the object of a sentence that deletes it, with the
+/// names that a repository controls as [`printable`] shows them.
 impl fmt::Display for DeletedBranchRow {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
             "the branch {} of {}",
-            self.branch, self.repository
+            printable(&self.branch),
+            printable(&self.repository)
         )?;
         if self.unmerged_commits != Some(0) {
             write!(formatter, ", although {}", unmerged(self.unmerged_commits))?;

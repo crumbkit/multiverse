@@ -53,6 +53,12 @@ workspace may need to act on.
   `Result<TaskName, BadName>`, in place of `Option`. mxv-phase adds
   `check_unit_name` and refuses a host process whose program is empty with
   `ProcessProblem::EmptyProgram`.
+- In its questions, and in the refusals that list a repository's paths
+  or branches, mxv writes each invisible formatting character as a code,
+  such as `\u{200b}` for a zero-width space. A name that holds one
+  therefore no longer looks like the same name without it. Names that
+  need such a character, such as some Persian words and joined emoji,
+  show the code too.
 
 ### Fixed
 

@@ -2,7 +2,9 @@ use super::{outside_clause, services_clause};
 
 #[test]
 fn a_removal_question_names_the_process_outside_phase() {
-    let clause = outside_clause(Some("process 42 outside phase works in it, in /w/app"));
+    let clause = outside_clause(Some(
+        "process 42 outside phase works in it, in /w/app".to_owned(),
+    ));
     assert_eq!(
         clause,
         " It is in use: process 42 outside phase works in it, in /w/app."
