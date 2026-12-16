@@ -551,6 +551,28 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
 }
 
 #[test]
+fn the_questions_print_a_zero_width_space_in_a_repository_folder_as_its_code() {
+    let place = Place::new();
+    place.workspace_at("shop", "copy", "co\u{200b}py", UNSANDBOXED);
+    let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
+    let ask = &listed.repositories.first().unwrap().ask;
+
+    let one = question(ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(&listed);
+
+    assert!(
+        one.starts_with(
+            "Repository co\\u{200b}py (/nowhere/co\\u{200b}py) asks for these permissions:\n"
+        ),
+        "{one:?}"
+    );
+    assert!(
+        batch.contains("  co\\u{200b}py (/nowhere/co\\u{200b}py), for shop"),
+        "{batch:?}"
+    );
+}
+
+#[test]
 fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
     let place = Place::new();
     place.workspace("shop", "web", UNSANDBOXED);
