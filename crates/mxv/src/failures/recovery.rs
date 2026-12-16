@@ -33,10 +33,19 @@ fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
     })
 }
 
+/// Returns the next step when git could not fetch from `origin`.
+fn mirror_fetch_failed(origin: &str) -> Recovery {
+    let origin = command_word(origin).unwrap_or("<ORIGIN>");
+    Recovery::hint(format!(
+        "check that the machine is online and that `git ls-remote {origin}` works with your credentials, and run the command again"
+    ))
+}
+
 /// Returns the next step when `origin` has no default branch.
 fn origin_no_branch(origin: &str) -> Recovery {
+    let word = command_word(origin).unwrap_or("<ORIGIN>");
     Recovery::hint(format!(
-        "push a commit to the default branch of {origin}, or check that `git ls-remote --symref {origin} HEAD` names a branch, and run the command again"
+        "push a commit to the default branch of {origin}, or check that `git ls-remote --symref {word} HEAD` names a branch, and run the command again"
     ))
 }
 
@@ -105,10 +114,7 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
         Error::MirrorBusy { .. } => Recovery::hint(
             "wait for the other mxv command that fetches the mirror to finish, such as another `mxv new` of the same repository, and run the command again",
         ),
-        Error::MirrorFetchFailed { origin, .. } => Recovery::hint(format!(
-            "check that the machine is online and that `git ls-remote {}` works with your credentials, and run the command again",
-            printable(&origin.to_string())
-        )),
+        Error::MirrorFetchFailed { origin, .. } => mirror_fetch_failed(&origin.to_string()),
         Error::SshRefused {
             login,
             port,
@@ -193,19 +199,34 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
     }
 }
 
+/// Returns `word` when a shell reads it as it is written, and `None`
+/// otherwise. An origin and its user name can be text that somebody else
+/// wrote, so a command that a person can paste holds one only when it is
+/// plain, and a placeholder such as `<HOST>` otherwise.
+fn command_word(word: &str) -> Option<&str> {
+    let plain =
+        |character: char| character.is_ascii_alphanumeric() || "@._+-:/%".contains(character);
+    (!word.starts_with('-') && word.chars().all(plain)).then_some(word)
+}
+
 /// Returns what a person does about ssh's `refusal` to connect to `host`
 /// as `login`, which is `user@host` or `host`, on `port`. A changed host key
 /// may mean that someone stands between the person and the host, so its
 /// advice never says to accept the new key without finding out why it
-/// changed.
+/// changed. An IPv6 address loses its brackets, which ssh takes only in a
+/// URL.
 fn ssh_recovery(host: &str, login: &str, port: Option<u16>, refusal: SshRefusal) -> Recovery {
+    let bare = |text: &str| text.replace(['[', ']'], "");
+    let (login, name) = (bare(login), bare(host));
+    let login = command_word(&login).unwrap_or("<HOST>");
+    let name = command_word(&name).unwrap_or("<HOST>");
     let ssh = port.map_or_else(
         || format!("ssh {login}"),
         |port| format!("ssh -p {port} {login}"),
     );
     // A known hosts file names a host on another port as `[host]:port`,
     // which a shell would read as a pattern unless it is quoted.
-    let known = port.map_or_else(|| host.to_owned(), |port| format!("'[{host}]:{port}'"));
+    let known = port.map_or_else(|| name.to_owned(), |port| format!("'[{name}]:{port}'"));
     Recovery::hint(match refusal {
         SshRefusal::AuthenticationFailed => format!(
             "load your key into ssh-agent with `ssh-add`, check that `ssh-add -l` lists a key that {host} accepts, and run the command again"

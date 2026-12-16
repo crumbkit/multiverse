@@ -16,6 +16,10 @@
 )]
 mod held_lock;
 #[path = "support/secret_origins.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests use the origins that mxv reads, and the helper also has some that it refuses"
+)]
 mod secret_origins;
 #[path = "support/ssh.rs"]
 mod ssh;
@@ -3463,6 +3467,24 @@ fn a_workspace_clone_keeps_an_encoded_ssh_user_name_and_loses_the_password_besid
             "{stdout}{stderr}"
         );
     }
+}
+
+#[test]
+fn restore_makes_a_clone_again_whose_origin_has_an_encoded_ssh_user_name() {
+    let setup = Setup::new();
+    let url = "ssh://first.last%40corp.invalid@example.invalid/acme/app";
+    git(&setup.clone, &["remote", "set-url", "origin", url]);
+    reaching(&setup, "example.invalid/acme/app.git", url, "origin.git");
+    for args in [
+        &["new", "reading-list", "--repo", "app"][..],
+        &["archive", "-w", "reading-list", "--yes"],
+        &["restore", "reading-list", "--yes"],
+    ] {
+        let (exit, stdout, stderr) = outputs(setup.command(args));
+        assert_eq!(exit, 0, "{args:?}: {stdout}{stderr}");
+    }
+    let checkout = setup.workspace("reading-list").join("app");
+    assert_eq!(git(&checkout, &["remote", "get-url", "origin"]).trim(), url);
 }
 
 #[test]

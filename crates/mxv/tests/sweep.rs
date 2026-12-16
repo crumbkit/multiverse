@@ -28,7 +28,7 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
-use crate::secret_origins::secret_origins;
+use crate::secret_origins::{secret_origins, unreadable_origins};
 use crate::ssh::fake_ssh;
 use crate::support::{GIT_ENV, PATH, git, repository};
 
@@ -515,7 +515,13 @@ fn sweep_prints_no_part_of_an_origins_password_when_the_fetch_fails() {
     setup.workspace("open", false, &[]);
     let checkout = setup.checkout("open");
     let ssh = fake_ssh(&setup.root(), &setup.root().join("origin.git"));
-    for origin in secret_origins() {
+    // git reads this origin with the login that its own setting gives.
+    let login = "url.ssh://someone:pl4nt t41l@example.invalid/.insteadOf";
+    git(&checkout, &["config", login, "ssh://alias.invalid/"]);
+    let mut origins = secret_origins();
+    origins.extend(unreadable_origins());
+    origins.push(secret_origins::aliased("ssh://alias.invalid/acme/app"));
+    for origin in origins {
         git(&checkout, &["remote", "set-url", "origin", &origin.url]);
         for format in [&[][..], &["--json"]] {
             let output = setup

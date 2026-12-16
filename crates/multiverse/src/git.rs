@@ -67,13 +67,16 @@ use crate::store;
 
 mod archive;
 mod concealed;
+mod contact;
 mod detached;
 mod mirror_file;
+mod mirror_record;
 mod modules;
 mod ssh;
 #[cfg(test)]
 mod tests;
 
+use contact::contact;
 use modules::{git_dirs, is_module_git_dir, module_dirs};
 
 /// The deadline of `git fetch`, which talks to the network.
@@ -502,18 +505,14 @@ impl Backend for Git {
     }
 
     fn fetch(&self, repository: &Path) -> Result<(), Error> {
-        let fetched = run(
-            repository,
-            ["fetch", "--quiet", "origin"],
-            "fetch origin",
-            FETCH_DEADLINE,
-        )?;
-        if fetched.status.success() {
+        let operation = "fetch origin";
+        let Err(failed) = contact(run, repository, ["fetch", "--quiet", "origin"], operation)?
+        else {
             return Ok(());
-        }
+        };
         // The URL is read only after a failure, so a fetch that succeeds
-        // costs no second command. A URL that cannot be read leaves git's
-        // own failure as it is.
+        // costs no second command. An error about a URL that cannot be read
+        // names no host.
         let url = run(
             repository,
             ["remote", "get-url", "origin"],
@@ -523,11 +522,13 @@ impl Backend for Git {
         .ok()
         .filter(|origin| origin.status.success())
         .and_then(|origin| RepoUrl::from_remote(&trimmed(&origin.stdout)).ok());
-        let failure = |fetched: &Finished| fetched.failure("fetch origin", repository);
-        Err(match url {
-            Some(url) => ssh::failure_about(fetched, &url, failure),
-            None => failure(&fetched),
-        })
+        let url = url.as_ref().map(GitRemote::url);
+        Err(failed.about(url, |message| Error::CommandFailed {
+            operation,
+            dir: repository.to_path_buf(),
+            code: failed.code,
+            message,
+        }))
     }
 
     fn base(&self, repository: &Path) -> Result<String, Error> {
@@ -887,30 +888,25 @@ impl Backend for Git {
     }
 
     fn fetch_mirror(&self, mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error> {
-        let fetched = run_in_mirror(
+        mirror_record::forget_refused_address(mirror, url)?;
+        contact(
+            run_in_mirror,
             mirror,
             [
                 "fetch",
                 "--quiet",
                 "--prune",
                 "--no-auto-gc",
+                "--no-write-fetch-head",
                 "--",
                 url.for_git(),
                 "+refs/heads/*:refs/heads/*",
                 "+refs/tags/*:refs/tags/*",
             ],
             "fetch mirror",
-            FETCH_DEADLINE,
-        )?;
-        if !fetched.status.success() {
-            return Err(ssh::failure_about(fetched, url, |fetched| {
-                Error::MirrorFetchFailed {
-                    origin: Box::new(url.url().clone()),
-                    mirror: mirror.to_path_buf(),
-                    message: explanation(fetched.status, &fetched.stderr),
-                }
-            }));
-        }
+        )?
+        .map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
+        mirror_record::mark_fetched(mirror)?;
         let head = format!("refs/heads/{default}");
         run_in_mirror(
             mirror,
@@ -919,9 +915,8 @@ impl Backend for Git {
             LOCAL_DEADLINE,
         )?
         .ok("symbolic-ref", mirror)?;
-        // git writes the URL into `FETCH_HEAD` without its user name, so
-        // the mirror keeps its own copy, without a password, for a later
-        // fetch of the short form.
+        // The mirror keeps the URL, without a password, for a later fetch
+        // of the short form.
         let recorded = url.url().to_string();
         run_in_mirror(
             mirror,
@@ -934,38 +929,20 @@ impl Backend for Git {
     }
 
     fn mirror_origin(&self, mirror: &Path) -> Result<Option<String>, Error> {
-        if !mirror.join("HEAD").is_file() {
-            return Ok(None);
-        }
-        let found = run_in_mirror(
-            mirror,
-            ["config", "--get", MIRROR_ORIGIN_KEY],
-            "config",
-            LOCAL_DEADLINE,
-        )?;
-        let url = trimmed(&found.stdout);
-        Ok((found.status.success() && !url.is_empty()).then_some(url))
+        mirror_record::recorded(mirror)
     }
 
     fn remote_default(&self, mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error> {
         // The origin is read before the mirror may exist, and `ls-remote`
         // needs no repository, so it runs in the root directory.
-        let listed = run(
+        let listed = contact(
+            run,
             Path::new("/"),
             ["ls-remote", "--symref", "--", url.for_git(), "HEAD"],
             "ls-remote",
-            FETCH_DEADLINE,
-        )?;
-        if !listed.status.success() {
-            return Err(ssh::failure_about(listed, url, |listed| {
-                Error::MirrorFetchFailed {
-                    origin: Box::new(url.url().clone()),
-                    mirror: mirror.to_path_buf(),
-                    message: explanation(listed.status, &listed.stderr),
-                }
-            }));
-        }
-        Ok(listed.stdout.lines().find_map(|line| {
+        )?
+        .map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
+        Ok(listed.lines().find_map(|line| {
             let (reference, name) = line.strip_prefix("ref: ")?.split_once('\t')?;
             let branch = reference.strip_prefix("refs/heads/")?;
             (name == "HEAD" && !branch.is_empty()).then(|| branch.to_owned())
@@ -973,7 +950,7 @@ impl Backend for Git {
     }
 
     fn mirror_default(&self, mirror: &Path) -> Result<Option<String>, Error> {
-        if !mirror.join("HEAD").is_file() {
+        if !mirror.join("HEAD").is_file() || mirror_record::records_a_refused_address(mirror)? {
             return Ok(None);
         }
         let head = run_in_mirror(

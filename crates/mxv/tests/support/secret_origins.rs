@@ -16,7 +16,7 @@ pub(crate) struct SecretOrigin {
     pub(crate) url: String,
     /// The host that the error names.
     host: &'static str,
-    /// The words of git or ssh that say why the fetch failed.
+    /// The words of mxv that say why the fetch failed.
     cause: &'static str,
 }
 
@@ -36,20 +36,12 @@ pub(crate) fn secret_origins() -> Vec<SecretOrigin> {
     }
     let mut origins = Vec::new();
     for (scheme, host, cause) in [
-        ("ssh", "example.invalid", "Permission denied (publickey)."),
-        (
-            "git+ssh",
-            "example.invalid",
-            "Permission denied (publickey).",
-        ),
-        (
-            "ssh+git",
-            "example.invalid",
-            "Permission denied (publickey).",
-        ),
-        ("git", "example.invalid", "unable to look up"),
-        ("http", "127.0.0.1:9", "unable to access"),
-        ("https", "127.0.0.1:9", "unable to access"),
+        ("ssh", "example.invalid", "accepted none of the keys"),
+        ("git+ssh", "example.invalid", "accepted none of the keys"),
+        ("ssh+git", "example.invalid", "accepted none of the keys"),
+        ("git", "example.invalid", "git could not find"),
+        ("http", "127.0.0.1:9", "git could not"),
+        ("https", "127.0.0.1:9", "git could not"),
     ] {
         for password in [PASSWORD, &encoded] {
             origins.push(SecretOrigin {
@@ -63,10 +55,35 @@ pub(crate) fn secret_origins() -> Vec<SecretOrigin> {
         origins.push(SecretOrigin {
             url: format!("http://someone:pl4nt@m1d{quote}t41l@127.0.0.1:9/acme/app"),
             host: "127.0.0.1:9",
-            cause: "unable to access",
+            cause: "git could not",
         });
     }
     origins
+}
+
+/// Returns origins that mxv reads no host from, each with a part of the
+/// password. Only a person who edits a checkout's config makes one.
+pub(crate) fn unreadable_origins() -> Vec<SecretOrigin> {
+    [
+        "http://someone:pl4nt/t41l@127.0.0.1:9/acme/app",
+        "http://127.0.0.1:9/acme/app?private_token=pl4nt",
+        "ssh://someone:pl4nt%2Ft41l@example.invalid/acme/app",
+    ]
+    .map(|url| SecretOrigin {
+        url: url.to_owned(),
+        host: "the origin",
+        cause: "",
+    })
+    .into()
+}
+
+/// Returns the origin `url`, whose login git's `insteadOf` setting gives.
+pub(crate) fn aliased(url: &str) -> SecretOrigin {
+    SecretOrigin {
+        url: url.to_owned(),
+        host: "example.invalid",
+        cause: "accepted none of the keys",
+    }
 }
 
 impl SecretOrigin {

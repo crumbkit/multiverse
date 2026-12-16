@@ -47,6 +47,12 @@ workspace may need to act on.
   which may be a user name, a password or a token, no longer copies them
   into the clone's `.git/config`, except an SSH user name. `mxv new` and
   `mxv add` say when they left sign-in details out.
+- `mxv new --repo`, a need's `repo` and a deployed table's `repo` take an
+  SSH user name with an encoded character when it decodes to letters, digits
+  and `@._+-`, such as `first.last%40example.com`. A URL's host must be
+  ASCII letters, digits and `._+-`, or an IPv6 address in brackets.
+- When git cannot fetch from an origin, the error names the host and the
+  cause in mxv's words. `git ls-remote <ORIGIN>` shows git's own words.
 - `mxv sweep` and the sweep before `mxv new` say that mxv could not check
   whether a branch merged, and why, when `gh` is missing, fails, times out
   or prints a list that mxv cannot read. Before, they said the branch was

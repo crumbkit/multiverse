@@ -9,7 +9,8 @@ const ORIGIN: &str = "ssh://git@example.invalid/acme/app.git";
 /// Returns the refusal that ssh reported in `stderr` for the repository
 /// origin `url`.
 fn refused(url: &str, stderr: &str) -> Option<Error> {
-    super::refused(crate::RepoUrl::from_remote(url).unwrap().url(), stderr)
+    let url = crate::RepoUrl::from_remote(url).unwrap();
+    super::refused(url.url(), super::refusal(stderr)?)
 }
 
 #[test]
@@ -34,10 +35,7 @@ fn a_permission_denied_line_from_ssh_is_an_authentication_failure() {
     assert_eq!(remote.to_string(), ORIGIN);
     assert_eq!(login, "git@example.invalid");
     assert_eq!(port, None);
-    assert_eq!(
-        message,
-        "git@example.invalid: Permission denied (publickey)."
-    );
+    assert_eq!(message, "Permission denied.");
 }
 
 #[test]

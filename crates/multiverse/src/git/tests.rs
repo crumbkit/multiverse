@@ -700,6 +700,68 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
     assert!(!fetch_head.contains("hunter2"), "{fetch_head}");
 }
 
+#[test]
+fn a_mirror_keeps_no_part_of_a_password_with_an_at_sign_and_its_fetch_has_a_time() {
+    let fixture = fixture();
+    let ssh = fake_ssh(fixture.dir.path(), &fixture.origin);
+    let mirror = fixture.dir.path().join("mirror.git");
+    Git.prepare_mirror(&mirror).unwrap();
+    let command = ssh.command("accept");
+    git(
+        &mirror,
+        &["--git-dir=.", "config", "core.sshCommand", &command],
+    );
+    assert_eq!(crate::mirror::fetched_at(&mirror), None);
+    let url = remote("ssh://git:pl4nt@m1d t41l@example.invalid/acme/app");
+    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    for file in ["config", "FETCH_HEAD"] {
+        let text = crate::store::read_to_string(mirror.join(file)).unwrap();
+        assert!(!text.contains("t41l"), "{file}: {text}");
+    }
+    assert!(crate::mirror::fetched_at(&mirror).is_some());
+}
+
+#[test]
+fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origin_again() {
+    let fixture = fixture();
+    let ssh = fake_ssh(fixture.dir.path(), &fixture.origin);
+    let mirror = fixture.dir.path().join("mirror.git");
+    Git.prepare_mirror(&mirror).unwrap();
+    let config = |args: &[&str]| git(&mirror, &[&["--git-dir=."], args].concat());
+    config(&["config", "core.sshCommand", &ssh.command("accept")]);
+    let url = remote(SSH_ORIGIN);
+    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    config(&["update-ref", "refs/heads/stale", "refs/heads/main"]);
+    config(&[
+        "config",
+        "mxv.origin",
+        "ssh://a@[b.invalid]@example.invalid/a",
+    ]);
+
+    assert_eq!(Git.mirror_default(&mirror).unwrap(), None);
+    let error = Git.fetch_mirror(&mirror, &url, "main").unwrap_err();
+    let Error::MirrorFetchFailed { message, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        message.contains("an address that mxv does not take"),
+        "{message}"
+    );
+    assert_eq!(Git.mirror_origin(&mirror).unwrap(), None);
+
+    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    assert_eq!(
+        Git.mirror_origin(&mirror).unwrap().as_deref(),
+        Some(SSH_ORIGIN)
+    );
+    assert_eq!(
+        Git.mirror_default(&mirror).unwrap().as_deref(),
+        Some("main")
+    );
+    let heads = config(&["for-each-ref", "--format=%(refname)", "refs/heads"]);
+    assert_eq!(heads.trim(), "refs/heads/main");
+}
+
 /// Returns the origin `url` of a repository, as `Backend::origin_url` reads
 /// it.
 fn remote(url: &str) -> crate::GitRemote {
