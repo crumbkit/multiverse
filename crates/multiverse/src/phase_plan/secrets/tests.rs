@@ -623,6 +623,75 @@ bind = { one-password = "op://acme-staging/old/credential", cache = false }
     assert_eq!(reference.as_str(), "op://acme-staging/new/credential");
 }
 
+/// The starmap file of the unit `web`: one secret, `API_TOKEN`, bound to a
+/// made-up 1Password reference.
+const API_TOKEN_SPEC: &str = r#"[variables.API_TOKEN]
+purpose = "The token that web calls its partner with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/web/token" }
+"#;
+
+/// Returns `API_TOKEN_SPEC` with the reference of `API_TOKEN` replaced by
+/// `reference`, as the workspace manifest at `file` chooses it.
+fn with_chosen_api_token(
+    reference: &str,
+    file: &str,
+) -> Result<starmap::Spec, crate::phase_plan::Unrunnable> {
+    let spec = starmap::Spec::parse(API_TOKEN_SPEC).unwrap();
+    let chosen = [super::Chosen {
+        variable: "API_TOKEN".parse().unwrap(),
+        reference: reference.parse().unwrap(),
+        file: file.into(),
+    }];
+    super::with_chosen("web", spec, &chosen)
+}
+
+#[test]
+fn a_chosen_reference_that_ends_in_a_guess_mark_is_never_printed_in_the_plan_failure() {
+    let failure = with_chosen_api_token(
+        "op://acme-vault/harness-client/password?",
+        "/work/triage/mxv.toml",
+    )
+    .unwrap_err();
+
+    for part in ["acme-vault", "harness-client", "op://"] {
+        assert!(
+            !failure.message.contains(part),
+            "the failure quotes the reference: {}",
+            failure.message
+        );
+    }
+    assert_eq!(
+        failure.message,
+        "the secret references that /work/triage/mxv.toml chooses for `web` cannot be applied to its starmap file: starmap rejected a reference (starmap::spec::guess); check the manifest's secret references"
+    );
+    assert_eq!(failure.unit.as_deref(), Some("web"));
+}
+
+#[test]
+fn a_well_formed_chosen_reference_reaches_the_spec_unchanged() {
+    let spec = with_chosen_api_token(
+        "op://acme-vault/harness-client/password",
+        "/work/triage/mxv.toml",
+    )
+    .unwrap();
+
+    let variable = spec.variable(&"API_TOKEN".parse().unwrap()).unwrap();
+    let starmap::Source::Secret { bind: Some(bind) } = variable.source() else {
+        panic!("no secret bind: {:?}", variable.source());
+    };
+    let starmap::SecretRef::OnePassword(reference) = bind.reference() else {
+        panic!("not a 1Password reference");
+    };
+    assert_eq!(
+        reference.as_str(),
+        "op://acme-vault/harness-client/password"
+    );
+}
+
 /// The reason that [`super::describe`] gives when `error` left the
 /// variable `name` of the starmap file `spec` without a value.
 fn described(spec: &str, name: &str, error: SecretError) -> String {

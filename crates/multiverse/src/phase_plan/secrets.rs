@@ -65,11 +65,13 @@ use crate::needs::{SecretKind, SecretVariable};
 use crate::phase_plan::CallerEnvironment;
 use crate::runs::ProcessNote;
 
+mod reparsed;
 mod scratch;
 mod sources;
 #[cfg(test)]
 mod tests;
 
+use reparsed::with_chosen;
 pub use scratch::KeychainPlace;
 use scratch::ScratchKeychain;
 pub(crate) use sources::HostReader;
@@ -348,60 +350,6 @@ fn chosen(
         }
     }
     Ok(chosen)
-}
-
-/// Returns `spec` with the reference of the bind of each variable of
-/// `chosen` replaced by its chosen 1Password reference. Every other key of
-/// the bind, such as `cache`, stays.
-///
-/// starmap 0.4 cannot set a bind's reference on a parsed [`Spec`], so this
-/// edits the spec's TOML and parses it again; a starmap setter replaces
-/// this round trip once one exists.
-///
-/// # Errors
-///
-/// Returns [`Unrunnable`] of [`UnrunnableKind::Plan`] when the spec with
-/// the references does not parse.
-fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<Spec, Unrunnable> {
-    if chosen.is_empty() {
-        return Ok(spec);
-    }
-    let failed = |reason: String| Unrunnable {
-        kind: UnrunnableKind::Plan,
-        unit: Some(name.to_owned()),
-        message: format!(
-            "the secret references that the workspace manifest chooses for `{name}` cannot be applied to its starmap file: {reason}"
-        ),
-    };
-    let mut table: toml::Table = spec
-        .to_toml()
-        .parse()
-        .map_err(|error: toml::de::Error| failed(error.message().to_owned()))?;
-    for chosen in chosen {
-        let entry = table
-            .get_mut("variables")
-            .and_then(|variables| variables.get_mut(chosen.variable.as_str()))
-            .and_then(toml::Value::as_table_mut)
-            .ok_or_else(|| failed(format!("it has no entry {}", chosen.variable.as_str())))?;
-        // Only the reference changes, so a `cache = false` that the file
-        // wrote on its bind still keeps the value out of every cache.
-        let bind = entry
-            .entry("bind")
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-            .as_table_mut()
-            .ok_or_else(|| {
-                failed(format!(
-                    "the bind of {} is not a table",
-                    chosen.variable.as_str()
-                ))
-            })?;
-        bind.insert(
-            "one-password".to_owned(),
-            toml::Value::String(chosen.reference.as_str().to_owned()),
-        );
-    }
-    let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
-    Spec::parse(&text).map_err(|error| failed(error.to_string()))
 }
 
 /// Returns the secret and generated variables of `spec`, the starmap file
