@@ -19,13 +19,15 @@ workspace may need to act on.
 ### Changed
 
 - mxv asks the questions of `mxv up`, `mxv restart`, `mxv grant`,
-  `mxv preflight`, `mxv proxy install` and `mxv proxy trust` only when no
-  coding agent runs it, as `mxv remove` already did, so an agent in a
+  `mxv preflight`, `mxv proxy install` and `mxv proxy trust` only when a
+  person can answer them, meaning at a terminal with no coding agent running
+  mxv, as `mxv remove` already did, so an agent in a
   terminal pane gets the refusal a script gets instead of a question it
   cannot answer.
 - The failure code `mxv::proxy::trust_needs_terminal` is renamed
-  `mxv::proxy::trust_needs_person`, because `mxv proxy trust` and
-  `mxv proxy install` now refuse a coding agent at a terminal with it too.
+  `mxv::proxy::trust_needs_person`. `mxv proxy trust` and
+  `mxv proxy install` return it whenever no person can answer the trust
+  question, including when a coding agent runs them at a terminal.
   A script that matches on the old code must match on the new one.
 - `mxv sweep` and the sweep before `mxv new` say that mxv could not check
   whether a branch merged, and why, when `gh` is missing, fails, times out

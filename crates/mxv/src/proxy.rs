@@ -240,7 +240,7 @@ impl fmt::Display for ProxyFailure {
         match self {
             Self::Library(error) => write!(formatter, "mxv could not run the proxy: {error}"),
             Self::TrustNeedsPerson(_) => formatter.write_str(
-                "mxv refuses to trust the certificate authority without a terminal, because the system asks the person for a password",
+                "mxv refuses to trust the certificate authority unless a person runs it at a terminal, because the system asks that person for a password",
             ),
             Self::CheckFailed { failing, total } => {
                 write!(formatter, "{failing} of {total} proxy checks failed")

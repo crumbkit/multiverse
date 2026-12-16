@@ -874,7 +874,8 @@ process, in `$XDG_STATE_HOME/mxv/phase/grants/`. Before `mxv up` or
 host processes and their dependencies with that grant. A process that is
 new, that adds a `write`, `listen` or `connect` entry, or that loses its
 `permissions` table asks for more. When a person runs the command at a
-terminal, mxv lists what each one asks for and asks `Grant them? [y/N]`,
+terminal, mxv lists what each host process asks for and asks
+`Grant them? [y/N]`,
 and a yes widens the grant for every workspace of the repository. After `mxv reclaim`, `mxv up` without
 names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
@@ -1215,9 +1216,8 @@ is. The Keychain exists only on macOS; elsewhere a secret without a
 bind and a generated variable are unavailable.
 
 mxv reads a 1Password reference or a source table's credential for a unit
-only after a person granted it. When a person runs them at a terminal, `up`
-and `restart` ask after
-the permission question, naming each unit, variable, store, reference and
+only after a person granted it. When a person runs `up` or `restart` at a
+terminal, each asks about the secret grant after the permission question, naming each unit, variable, store, reference and
 the file that chose the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
 table, the manifest that holds it, and end with `Grant them? [y/N]`. A
@@ -2076,9 +2076,9 @@ HTTPS uses Caddy's own certificate authority. Until `mxv proxy trust` or
 first, need a terminal and raise the system's own password prompt, so an agent
 never runs them and a person runs one of them once. No flag answers their
 question. Without a terminal, with `--no-input`, or when a coding agent runs
-them, `mxv proxy trust` refuses
-with `mxv::proxy::trust_needs_person`, and `mxv proxy install` still starts
-Caddy and then refuses with the same code. A machine with no workspace that
+it, `mxv proxy trust` refuses with `mxv::proxy::trust_needs_person`. In the
+same cases `mxv proxy install` starts Caddy and then refuses with the same
+code. A machine with no workspace that
 declares a route gets a Caddy that holds only its certificate authority, so a
 person can trust it before the first route exists. `mxv proxy install` never
 stops a Caddy that runs. The HTTP names work without trust.
@@ -2300,7 +2300,8 @@ host, so you can judge the host before you sign in to it.
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's
 `sign_in`. When a person runs it at a terminal, `mxv preflight` lists each
-secret whose check and `sign_in` no approval covers and asks `[y/N]`. A yes adds a line of the
+secret whose check and `sign_in` are not yet approved together, and asks
+`[y/N]`. A yes adds a line of the
 scope, the secret's name, the check's words and the `sign_in` to
 `$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
 approval covers every workspace of the same repositories that declares the
