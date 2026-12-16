@@ -21,7 +21,7 @@ use multiverse::{
     ArchiveRecords, ArchiveState, Archived, ArchivedCheckout, Archives, DisposablePath, FinishDone,
     Finished, Git, IgnoredEntry, IgnoredKind, KEPT_NAMESPACE, Lifecycle, Mode, PutBack,
     Restoration, RestorePlanned, Uncommitted, Volumes, VolumesAsked, Workspace, WorkspaceName,
-    Workspaces,
+    Workspaces, printable,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -110,7 +110,7 @@ impl ArchiveArgs {
         if self.unattended {
             return Ok(());
         }
-        output.confirm(self.yes, question)
+        crate::question::confirm(output, self.yes, question)
     }
 }
 
@@ -1167,14 +1167,14 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
     if !plan.removal.manifest.is_empty() {
         text.push_str(&format!(
             " It deletes {}, which only the repository's mxv.toml declares disposable.",
-            plan.removal.manifest.join(", ")
+            crate::question::listed(&plan.removal.manifest)
         ));
     }
-    let uncommitted: Vec<&str> = plan
+    let uncommitted: Vec<String> = plan
         .uncommitted
         .iter()
         .filter(|work| !work.changes.is_empty())
-        .map(|work| work.folder.as_str())
+        .map(|work| printable(&work.folder))
         .collect();
     if !uncommitted.is_empty() {
         text.push_str(&format!(
@@ -1185,7 +1185,7 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
     let ignored = IgnoredRow::planned(plan);
     if !ignored.is_empty() {
         let count: usize = ignored.iter().map(|row| row.paths.len()).sum();
-        let folders: Vec<String> = ignored.into_iter().map(|row| row.folder).collect();
+        let folders: Vec<String> = ignored.iter().map(|row| printable(&row.folder)).collect();
         text.push_str(&format!(
             " It keeps {} of {} in a private file that only you can read, and restore writes them back.",
             counted(count, "ignored file", "ignored files"),
@@ -1193,10 +1193,13 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
         ));
     }
     if !plan.lost.is_empty() {
-        text.push_str(&format!(" It loses {}.", plan.lost.join(", ")));
+        text.push_str(&format!(
+            " It loses {}.",
+            crate::question::listed(&plan.lost)
+        ));
     }
     for warning in &plan.warnings {
-        text.push_str(&format!(" Warning: {warning}."));
+        text.push_str(&format!(" Warning: {}.", printable(warning)));
     }
     text.push_str(&volumes_clause(volumes));
     text
@@ -1499,12 +1502,10 @@ fn restored_already(
     if let Some(confirmed) = stale {
         stale_pins = Some(pins(&confirmed));
         if !output.is_dry_run() {
-            output.confirm(
-                args.yes,
-                &format!(
-                    "The workspace {name} is already restored. Delete the archive record that an earlier restore left, with its pins?"
-                ),
-            )?;
+            let question = format!(
+                "The workspace {name} is already restored. Delete the archive record that an earlier restore left, with its pins?"
+            );
+            crate::question::confirm(output, args.yes, &question)?;
             let lock = processes::lock(environment, name)?;
             let runs = environment.runs()?;
             let lifecycle = Lifecycle::new(workspaces, records, &runs);
@@ -1676,10 +1677,8 @@ pub(crate) fn restore(
             planned: true,
         }));
     }
-    output.confirm(
-        args.yes,
-        &stopped::restore_question(&plan.archive, &plan.stopped),
-    )?;
+    let question = stopped::restore_question(&plan.archive, &plan.stopped);
+    crate::question::confirm(output, args.yes, &question)?;
     // The library takes the lock after the question, so a prompt holds up
     // nobody, plans again under it and holds it to the last write.
     let archive = plan.archive.clone();
@@ -1954,7 +1953,7 @@ pub(crate) fn remove(
     text.push_str(&volumes_clause(&names));
     text.push_str(&crate::verbs::services_clause(services.as_deref()));
     text.push_str(&stopped::removal_clause(&stopped));
-    output.confirm(args.yes, &text)?;
+    crate::question::confirm(output, args.yes, &text)?;
     // The archive holds the only record of the volumes' stable id, so it
     // stays until the volumes are gone, and a failure can be tried again.
     // Under the lock, the library reads the archive again and deletes only

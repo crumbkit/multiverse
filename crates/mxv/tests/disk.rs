@@ -550,6 +550,33 @@ fn a_path_that_cannot_be_deleted_in_full_fails_its_workspace_and_names_the_entry
 }
 
 #[test]
+fn the_refusal_of_clean_escapes_the_path_that_it_cannot_delete() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let setup = Setup::new();
+    let checkout = setup.created("reading-list");
+    let locked = checkout.join("target/li\u{2028}ne co\u{200b}py re\u{202e}verse");
+    write_bytes(&locked.join("app"), 1024);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(exit, 1, "{document}");
+    let failure = &document["failures"][0];
+    let path = failure["fields"]["path"].as_str().unwrap();
+    assert!(path.contains("li\u{2028}ne"), "{document}");
+    for text in [&failure["message"], &failure["recovery"]["text"]] {
+        let text = text.as_str().unwrap();
+        assert!(
+            text.contains("li\\u{2028}ne co\\u{200b}py re\\u{202e}verse"),
+            "{text:?}"
+        );
+        assert!(
+            !text.contains(['\u{2028}', '\u{200b}', '\u{202e}']),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn remove_with_yes_refuses_a_path_that_only_the_manifest_declares_disposable() {
     let setup = Setup::new();
     let checkout = setup.created("reading-list");

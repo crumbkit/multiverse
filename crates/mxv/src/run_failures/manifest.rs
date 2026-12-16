@@ -4,6 +4,7 @@ use crumbkit::{Field, Recovery};
 use multiverse::{ManifestError, ManifestProblem};
 
 use crate::failures::shown;
+use crate::question::seen;
 
 /// The hint for a database or role name that the checkout's folder makes
 /// too long.
@@ -15,13 +16,13 @@ pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
         ManifestProblem::UnknownKey { key } => Recovery::hint(match key {
             Some(key) => format!(
                 "remove or rename `{key}` in {}, because the manifest schema does not declare it",
-                shown(&error.path)
+                seen(&error.path)
             ),
             // A key that is not a plain name can be a secret, so the hint
             // names its line in place of the key.
             None => format!(
                 "remove or rename the unknown key on the line that the error names in {}, because the manifest schema does not declare it",
-                shown(&error.path)
+                seen(&error.path)
             ),
         }),
         ManifestProblem::Newer { .. } => {
@@ -29,25 +30,25 @@ pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
         }
         ManifestProblem::Reserved { section } => Recovery::hint(format!(
             "remove the section `{section}` from {}, because this version of mxv does not run it",
-            shown(&error.path)
+            seen(&error.path)
         )),
         ManifestProblem::Unreadable { .. } => {
-            Recovery::hint(format!("make {} readable", shown(&error.path)))
+            Recovery::hint(format!("make {} readable", seen(&error.path)))
         }
         ManifestProblem::UnitName { name } => Recovery::hint(format!(
             "rename the unit {} in {} to 1 to 64 lowercase letters, digits, `-` and `_`, starting with a letter or a digit",
             multiverse::quoted(name),
-            shown(&error.path)
+            seen(&error.path)
         )),
         ManifestProblem::NameClash { name, other } => Recovery::hint(format!(
             "rename {} in {} or in {}, or give one of the checkouts another folder, whose name prefixes its names, with `--as`",
             multiverse::quoted(name),
-            shown(&error.path),
-            shown(other)
+            seen(&error.path),
+            seen(other)
         )),
         ManifestProblem::ServiceClash { name, .. } => Recovery::hint(format!(
             "declare `{name}` the same way in every service of the workspace, or rename it in one of them, in {}",
-            shown(&error.path)
+            seen(&error.path)
         )),
         // The file's path is relative to the directory that the manifest's
         // paths start from, which is the workspace directory for the
@@ -56,7 +57,7 @@ pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
         ManifestProblem::StarmapFile { unit, file, .. } => Recovery::hint(format!(
             "create the regular file {} below the directory that the paths of {} are relative to, or change or remove the `starmap` key of {} in that manifest",
             multiverse::quoted_path(file),
-            shown(&error.path),
+            seen(&error.path),
             multiverse::quoted(unit)
         )),
         ManifestProblem::PostgresNameTooLong { .. } => Recovery::hint(SHORTER_FOLDER),
@@ -70,18 +71,18 @@ pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
         ManifestProblem::MysqlDatabase { service, .. } => Recovery::hint(format!(
             "rename the mysql service {} in {}",
             multiverse::quoted(service),
-            shown(&error.path)
+            seen(&error.path)
         )),
         _ if error.line.is_some() => Recovery::hint(format!(
             "fix the line of {} that the message names",
-            shown(&error.path)
+            seen(&error.path)
         )),
         ManifestProblem::Invalid { .. } | ManifestProblem::Unrunnable { .. } => Recovery::hint(
-            format!("fix what the message names in {}", shown(&error.path)),
+            format!("fix what the message names in {}", seen(&error.path)),
         ),
         _ => Recovery::hint(format!(
             "fix what the message names in {}",
-            shown(&error.path)
+            seen(&error.path)
         )),
     }
 }

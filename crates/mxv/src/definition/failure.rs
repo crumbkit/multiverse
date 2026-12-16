@@ -3,9 +3,9 @@
 use std::fmt;
 
 use crumbkit::{Call, Code, Failure, Recovery};
-use multiverse::{RepoUrlError, quoted};
+use multiverse::{RepoUrlError, printable, quoted};
 
-use crate::needs::origin_not_hosted;
+use crate::needs::{origin_missing, origin_not_hosted};
 
 /// The code of a directory that is missing or outside any git checkout.
 pub const DEFINITION_NOT_A_CHECKOUT: Code = Code::from_spelling("mxv::definition::not_a_checkout");
@@ -34,7 +34,7 @@ pub(crate) enum DefinitionFailure {
     /// The checkout has no `origin` remote.
     #[failure(
         code = DEFINITION_NO_ORIGIN,
-        hint = "give the checkout an origin remote with a hosted URL, such as `git -C {dir} remote add origin https://github.com/<owner>/<repository>`, and run the command again",
+        recovery = origin_missing(dir),
         field(dir = dir)
     )]
     NoOrigin {
@@ -75,7 +75,7 @@ pub(crate) enum DefinitionFailure {
     #[failure(
         code = DEFINITION_INCOMPLETE,
         recovery = incomplete_recovery(*tables, *binds),
-        causes = causes.clone()
+        causes = causes.iter().map(|cause| printable(cause)).collect::<Vec<_>>()
     )]
     Incomplete {
         /// One line for each refused table or bind, which names its file.
@@ -126,11 +126,13 @@ impl fmt::Display for DefinitionFailure {
         match self {
             Self::NotACheckout { dir } => write!(
                 formatter,
-                "{dir} is missing or is outside any git checkout, so mxv prints no definition of it"
+                "{} is missing or is outside any git checkout, so mxv prints no definition of it",
+                printable(dir)
             ),
             Self::NoOrigin { dir } | Self::OriginNotHosted { dir, .. } => write!(
                 formatter,
-                "the checkout {dir} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot name its service"
+                "the checkout {} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot name its service",
+                printable(dir)
             ),
             Self::UnknownUnit {
                 unit,

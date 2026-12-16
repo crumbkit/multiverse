@@ -11,6 +11,7 @@ use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
 use super::{PERMISSIONS_NOT_GRANTED, RunFailure};
 use crate::failures::{GRANTS_BUSY, shown};
 use crate::grants::printable;
+use crate::question::seen;
 
 impl RunFailure {
     /// Returns the failure of the workspace `workspace`, whose units ask
@@ -50,7 +51,7 @@ pub(super) fn fmt_not_granted(
     declined: bool,
 ) -> fmt::Result {
     let repository = printable(repository);
-    let paths: Vec<String> = paths.iter().map(|path| printable(&shown(path))).collect();
+    let paths: Vec<String> = paths.iter().map(|path| seen(path)).collect();
     if declined {
         write!(
             formatter,
@@ -62,7 +63,7 @@ pub(super) fn fmt_not_granted(
             formatter,
             "the repository {repository} ({}) asks for permissions that no person has granted, so mxv started, stopped and ran nothing: {}",
             paths.join(", "),
-            asks.join("; ")
+            crate::question::joined(asks, "; ")
         )
     }
 }
@@ -170,7 +171,7 @@ impl fmt::Display for GrantFailure {
             } => write!(
                 formatter,
                 "another grant held the lock {} for the whole wait, so mxv granted {} and not {}",
-                shown(path),
+                seen(path),
                 joined(granted),
                 joined(left)
             ),
@@ -251,7 +252,7 @@ impl fmt::Display for RevokeFailure {
             } => write!(
                 formatter,
                 "another grant held the lock {} for the whole wait, so mxv revoked {} and not {}",
-                shown(path),
+                seen(path),
                 joined(revoked),
                 joined(left)
             ),

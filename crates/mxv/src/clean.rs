@@ -26,7 +26,9 @@ use std::time::{Duration, SystemTime};
 
 use crumbkit::{Age, Batch, Document, Row, Run};
 use multiverse::phase::host::TableEntry;
-use multiverse::{DisposablePath, DisposableSource, Error, Git, KeptPath, Workspace, Workspaces};
+use multiverse::{
+    DisposablePath, DisposableSource, Error, Git, KeptPath, Workspace, Workspaces, printable,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -280,7 +282,7 @@ fn question(picked: &[&Candidate]) -> String {
         .flat_map(|candidate| {
             from_manifest(&candidate.paths)
                 .into_iter()
-                .map(|path| format!("{path} in {}", candidate.workspace.name))
+                .map(|path| format!("{} in {}", printable(&path), candidate.workspace.name))
         })
         .collect();
     if !declared.is_empty() {
@@ -740,7 +742,7 @@ pub(crate) fn run(
         let picked = passes.picked_candidates();
         let archived = passes.archived_candidates();
         if let Some(text) = whole_question(&passes.repairs, &picked, &archived) {
-            output.confirm(yes, &text)?;
+            crate::question::confirm(output, yes, &text)?;
         }
     }
     let (mut ordered, derived) = repair::run(

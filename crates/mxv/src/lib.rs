@@ -26,6 +26,7 @@ mod postgres;
 mod preflight;
 mod processes;
 mod proxy;
+mod question;
 mod reclaim;
 mod repair;
 mod rows;
@@ -736,10 +737,14 @@ where
     E: std::io::Write,
     I: std::io::BufRead,
 {
-    !output.is_dry_run()
-        && output
-            .confirm_to(sink, crumbkit::Yes::default(), question)
-            .is_ok()
+    let question = question::lines(question);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ask_to asks the questions that no flag answers, and escapes each"
+    )]
+    let mut answer =
+        |output: &mut crumbkit::Run| output.confirm_to(sink, crumbkit::Yes::default(), &question);
+    !output.is_dry_run() && answer(output).is_ok()
 }
 
 /// Returns a reader of mxv's standard input, where a person answers the
