@@ -19,6 +19,12 @@ mod held_lock;
 mod ssh;
 #[path = "support/git.rs"]
 mod support;
+#[path = "support/terminal.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests read what a person sees at a terminal, and the helper also reads a JSON document there"
+)]
+mod terminal;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,9 +88,15 @@ impl Setup {
     /// Returns the command `mxv` with `args`, a home directory and base
     /// directories of its own, and no `MXV_ROOT`.
     fn without_mxv_root(&self, args: &[&str]) -> Command {
+        self.with_environment(Command::new(env!("CARGO_BIN_EXE_mxv")).args(args))
+    }
+
+    /// Returns `command` in the setup's directory with the environment of
+    /// every run: a home directory and base directories of its own, and no
+    /// `MXV_ROOT`.
+    fn with_environment(&self, command: Command) -> Command {
         let root = self.root();
-        Command::new(env!("CARGO_BIN_EXE_mxv"))
-            .args(args)
+        command
             .current_dir(&root)
             .env_clear()
             .env("PATH", PATH)
@@ -3113,10 +3125,6 @@ fn new_refuses_a_repository_whose_origin_has_a_query_before_its_mirror_is_prepar
 /// config and no output may hold.
 const PASSWORD_ORIGIN: &str = "https://someone:s3cret@example.invalid/acme/app";
 
-/// The note that `mxv new` and `mxv add` print in their result for the
-/// checkout `app` whose origin held a password.
-const PASSWORD_NOTE: &str = "note: the origin of app holds a password, which mxv left out of the workspace's copy of the origin. When you fetch or push in the workspace, git asks your credential helper for the password.";
-
 /// Makes the mirror `key` that mxv keeps below its data directory, such as
 /// `example.invalid/acme/app.git`, with a config that sends `url` to the
 /// bare repository `origin` in the setup's directory. mxv fetches the
@@ -3131,6 +3139,21 @@ fn reaching(setup: &Setup, key: &str, url: &str, origin: &str) {
     git(&mirror, &["config", &format!("url.{base}.insteadOf"), url]);
 }
 
+/// Makes the repository `lib` in the setup's directory, whose origin holds a
+/// password, and its mirror, which reaches no network.
+fn password_lib(setup: &Setup) {
+    let root = setup.root();
+    git(
+        &root,
+        &["clone", "--quiet", "--bare", "origin.git", "lib.git"],
+    );
+    git(&root, &["clone", "--quiet", "lib.git", "lib"]);
+    let lib = root.join("lib");
+    let url = "https://someone:s3cret@example.invalid/acme/lib";
+    git(&lib, &["remote", "set-url", "origin", url]);
+    reaching(setup, "example.invalid/acme/lib.git", url, "lib.git");
+}
+
 /// Runs `command` and returns the exit code, standard output and standard
 /// error.
 fn outputs(command: Command) -> (i32, String, String) {
@@ -3140,6 +3163,70 @@ fn outputs(command: Command) -> (i32, String, String) {
         String::from_utf8(output.stdout).unwrap(),
         String::from_utf8(output.stderr).unwrap(),
     )
+}
+
+/// Runs `mxv` with `args` at a terminal of 80 columns, and returns the exit
+/// code and the text that the terminal showed on both streams. A line that
+/// was wrapped is joined again, because the text holds no line ends.
+fn at_80_columns(setup: &Setup, args: &[&str]) -> (i32, String) {
+    let words: Vec<String> = [
+        "sh",
+        "-c",
+        "stty cols 80 && exec \"$0\" \"$@\"",
+        env!("CARGO_BIN_EXE_mxv"),
+    ]
+    .iter()
+    .chain(args)
+    .map(|word| (*word).to_owned())
+    .collect();
+    let command = setup
+        .with_environment(terminal::script(&words))
+        .env("MXV_ROOT", setup.root().join("workspaces"));
+    let (exit, stdout, stderr) = outputs(command);
+    let shown = format!("{stdout}{stderr}").replace(['\r', '\n'], "");
+    (exit, shown)
+}
+
+/// Asserts that `stderr` holds the note of the checkout `name` once, as a
+/// line of its own.
+fn assert_noted_on_one_line(stderr: &str, name: &str) {
+    let note = mxv::password_note(name);
+    assert_eq!(
+        stderr.lines().filter(|line| *line == note).count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
+fn new_and_add_show_the_whole_password_note_at_a_terminal_of_80_columns() {
+    let setup = Setup::new();
+    git(
+        &setup.clone,
+        &["remote", "set-url", "origin", PASSWORD_ORIGIN],
+    );
+    reaching(
+        &setup,
+        "example.invalid/acme/app.git",
+        PASSWORD_ORIGIN,
+        "origin.git",
+    );
+    let (exit, shown) = at_80_columns(&setup, &["new", "reading-list", "--repo", "app"]);
+    assert_eq!(exit, 0, "{shown}");
+    assert!(shown.contains('…'), "the table is not cut: {shown}");
+    assert_eq!(
+        shown.matches(&mxv::password_note("app")).count(),
+        1,
+        "{shown}"
+    );
+    password_lib(&setup);
+    let (exit, shown) = at_80_columns(&setup, &["add", "-w", "reading-list", "--repo", "lib"]);
+    assert_eq!(exit, 0, "{shown}");
+    assert_eq!(
+        shown.matches(&mxv::password_note("lib")).count(),
+        1,
+        "{shown}"
+    );
 }
 
 #[test]
@@ -3165,7 +3252,8 @@ fn a_workspace_clone_of_an_origin_with_a_password_holds_no_password_in_its_confi
         git(&checkout, &["remote", "get-url", "origin"]).trim(),
         "https://example.invalid/acme/app"
     );
-    assert_eq!(stdout.matches(PASSWORD_NOTE).count(), 1, "{stdout}");
+    assert_noted_on_one_line(&stderr, "app");
+    assert!(!stdout.contains("password"), "{stdout}");
     assert!(
         !stdout.contains("s3cret") && !stderr.contains("s3cret"),
         "{stdout}{stderr}"
@@ -3186,10 +3274,19 @@ fn new_json_carries_the_password_note_and_no_password() {
         "origin.git",
     );
     let command = setup.command(&["new", "reading-list", "--repo", "app"]);
-    let (exit, document) = Setup::run_json(command);
-    assert_eq!(exit, 0, "{document}");
-    assert_eq!(document["data"]["notes"], PASSWORD_NOTE, "{document}");
-    assert!(!document.to_string().contains("s3cret"), "{document}");
+    let (exit, stdout, stderr) = outputs(command.arg("--json"));
+    assert_eq!(exit, 0, "{stdout}{stderr}");
+    let document: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        document["data"]["notes"],
+        mxv::password_note("app"),
+        "{document}"
+    );
+    assert_noted_on_one_line(&stderr, "app");
+    assert!(
+        !stdout.contains("s3cret") && !stderr.contains("s3cret"),
+        "{stdout}{stderr}"
+    );
 }
 
 #[test]
@@ -3227,16 +3324,7 @@ fn a_workspace_clone_of_an_origin_without_a_password_keeps_the_origin_unchanged(
 fn add_leaves_the_password_of_the_added_checkouts_origin_out_of_its_clone_and_notes_it() {
     let setup = Setup::new();
     created(&setup, "reading-list");
-    let root = setup.root();
-    git(
-        &root,
-        &["clone", "--quiet", "--bare", "origin.git", "lib.git"],
-    );
-    git(&root, &["clone", "--quiet", "lib.git", "lib"]);
-    let lib = root.join("lib");
-    let url = "https://someone:s3cret@example.invalid/acme/lib";
-    git(&lib, &["remote", "set-url", "origin", url]);
-    reaching(&setup, "example.invalid/acme/lib.git", url, "lib.git");
+    password_lib(&setup);
     let command = setup.command(&["add", "-w", "reading-list", "--repo", "lib"]);
     let (exit, stdout, stderr) = outputs(command);
     assert_eq!(exit, 0, "{stdout}{stderr}");
@@ -3247,9 +3335,9 @@ fn add_leaves_the_password_of_the_added_checkouts_origin_out_of_its_clone_and_no
         git(&checkout, &["remote", "get-url", "origin"]).trim(),
         "https://example.invalid/acme/lib"
     );
-    let note = PASSWORD_NOTE.replace(" of app ", " of lib ");
-    assert_eq!(stdout.matches(&note).count(), 1, "{stdout}");
-    assert!(!stdout.contains(" of app "), "{stdout}");
+    assert_noted_on_one_line(&stderr, "lib");
+    assert!(!stderr.contains(" of app "), "{stderr}");
+    assert!(!stdout.contains("password"), "{stdout}");
     assert!(
         !stdout.contains("s3cret") && !stderr.contains("s3cret"),
         "{stdout}{stderr}"

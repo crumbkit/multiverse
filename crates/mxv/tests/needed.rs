@@ -288,6 +288,55 @@ fn add_needed_adds_each_missing_provider_and_a_rerun_finds_it_present() {
     );
 }
 
+/// A provider `github.com/acme/auth` that is also a directory below the
+/// directory that the person runs mxv in is cloned from that directory, so
+/// its origin can hold a password.
+#[test]
+fn add_needed_prints_the_password_note_of_a_provider_on_a_line_of_its_own() {
+    let setup = Setup::new();
+    inbox_case(&setup);
+    let root = setup.root();
+    let auth = root.join("github.com/acme/auth");
+    fs::create_dir_all(auth.parent().unwrap()).unwrap();
+    git(
+        &root,
+        &[
+            "clone",
+            "--quiet",
+            "origins/auth.git",
+            "github.com/acme/auth",
+        ],
+    );
+    let url = "https://someone:s3cret@github.com/acme/auth";
+    git(&auth, &["remote", "set-url", "origin", url]);
+    let mirror = root.join("data/mxv/mirrors/github.com/acme/auth.git");
+    fs::create_dir_all(&mirror).unwrap();
+    git(&mirror, &["init", "--quiet", "--bare", "--template="]);
+    let base = format!("file://{}/origins/auth.git", root.display());
+    git(&mirror, &["config", &format!("url.{base}.insteadOf"), url]);
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert_eq!(
+        rows(&document)[0],
+        row("inbox", "auth", "added", Some("auth"))
+    );
+    let note = mxv::password_note("auth");
+    assert_eq!(
+        stderr.lines().filter(|line| *line == note).count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        !document.to_string().contains("s3cret") && !stderr.contains("s3cret"),
+        "{document}{stderr}"
+    );
+    let config = fs::read_to_string(setup.workspace().join("auth/.git/config")).unwrap();
+    assert!(!config.contains("s3cret"), "{config}");
+}
+
 #[test]
 fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
     let setup = Setup::new();

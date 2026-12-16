@@ -61,9 +61,11 @@ impl Row for NewRow {
         "manifest",
         "manifest_from",
         "warnings",
-        "notes",
     ];
-    const LONG_COLUMNS: &'static [&'static str] = &["id", "kind", "manifest_path", "repositories"];
+    // A fitted table cuts a long cell, so `new` and `add` print each note as
+    // a line on standard error, and only `--long` has a column for them.
+    const LONG_COLUMNS: &'static [&'static str] =
+        &["id", "kind", "manifest_path", "repositories", "notes"];
     // A person copies the name into the next command.
     const UNCUT_COLUMNS: &'static [&'static str] = &["name"];
 }

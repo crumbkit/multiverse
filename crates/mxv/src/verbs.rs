@@ -23,10 +23,13 @@ use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 use crate::run_failures::RunFailure;
 
 mod ignored;
+mod password_note;
 mod services;
 #[cfg(test)]
 mod tests;
 use ignored::clone_into;
+pub use password_note::password_note;
+use password_note::password_notes;
 pub(crate) use services::{service_dir, services_clause};
 
 /// The document that `mxv new` prints.
@@ -288,11 +291,13 @@ pub(crate) fn new(
                 workspace
             };
             let checkouts: Vec<&Checkout> = workspace.checkouts.iter().collect();
+            let notes = password_notes(&checkouts, mode);
             let row = NewRow::new(&workspace, &root, cloned, from)
                 .with_warnings(&warnings)
-                .with_notes(&password_notes(&checkouts, mode));
+                .with_notes(&notes);
             // The checks may take a while, so the lock is released first.
             drop(lock);
+            crate::say(&notes);
             if mode == Mode::Change {
                 crate::preflight::announce(environment, &workspace);
             }
@@ -490,36 +495,11 @@ pub(crate) fn add(
         })
         .unwrap_or_else(|error| vec![error.to_string()]);
     let added: Vec<&Checkout> = workspace.checkouts.last().into_iter().collect();
+    let notes = password_notes(&added, mode);
+    crate::say(&notes);
     Ok(NewRow::new(&workspace, &root, cloned, None)
         .with_warnings(&warnings)
-        .with_notes(&password_notes(&added, mode)))
-}
-
-/// Returns the note for each of `checkouts` that is a clone of the person's
-/// repository whose origin holds a password. mxv sets the clone's origin
-/// without the password, so a fetch or a push in the clone asks git's
-/// credential helper for it. A checkout whose origin mxv cannot read again
-/// gets no note, and a dry run, which clones nothing, gets none.
-fn password_notes(checkouts: &[&Checkout], mode: Mode) -> Vec<String> {
-    use multiverse::Backend as _;
-    if mode == Mode::DryRun {
-        return Vec::new();
-    }
-    checkouts
-        .iter()
-        .filter(|checkout| checkout.mirror().is_some())
-        .filter_map(|checkout| Some((checkout, checkout.working_source()?)))
-        .filter(|(_, source)| {
-            Git.origin_url(source)
-                .is_ok_and(|origin| origin.dropped_password())
-        })
-        .map(|(checkout, _)| {
-            format!(
-                "note: the origin of {} holds a password, which mxv left out of the workspace's copy of the origin. When you fetch or push in the workspace, git asks your credential helper for the password.",
-                multiverse::printable(&checkout.name)
-            )
-        })
-        .collect()
+        .with_notes(&notes))
 }
 
 /// Returns the first page of the workspaces: a row for each broken record

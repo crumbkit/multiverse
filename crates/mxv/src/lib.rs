@@ -131,6 +131,8 @@ pub use crate::run_failures::{
 };
 #[doc(hidden)]
 pub use crate::signals::start_usage_log;
+#[doc(hidden)]
+pub use crate::verbs::password_note;
 
 /// Every failure code of `mxv archive`, `mxv restore` and `mxv remove
 /// --archived`, which the tests pass to crumbkit-test's codes, recovery and
