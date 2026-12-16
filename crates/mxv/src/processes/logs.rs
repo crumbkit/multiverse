@@ -16,7 +16,8 @@ use crate::run_failures::RunFailure;
 
 /// Prints the last lines of the log of the process that `args` names, and
 /// with `--follow` each later line until the reader stops. When the manifest
-/// does not load, it warns and finds the process in phase's run record.
+/// does not load, it finds the process in phase's run record and warns, or
+/// fails with the manifest's error when the record does not hold it.
 pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> ExitCode {
     let mut streaming = match crumbkit::stream(output, LOGS) {
         Ok(streaming) => streaming,
@@ -35,7 +36,15 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
     });
     let (manifest, manifest_error) = manifest_or_error(&context.workspace);
     let manifest_error = manifest_error.map(RunFailure::Manifest);
-    if let Some(error) = &manifest_error {
+    // A unit that the run record does not hold fails with this error below,
+    // so the warning would only say it twice.
+    let absent = || {
+        context
+            .runs
+            .status(&context.workspace, None)
+            .is_ok_and(|units| units.iter().all(|unit| unit.name != args.process))
+    };
+    if let Some(error) = manifest_error.as_ref().filter(|_| !absent()) {
         crate::warn(&[format!(
             "the manifest cannot be used, so the units come from the run records: {}",
             printable(&error.to_string())

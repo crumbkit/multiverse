@@ -1266,6 +1266,10 @@ fn logs_of_a_unit_the_run_record_does_not_hold_fails_with_the_manifest_error_whe
     let (exit, document) = setup.json(&["logs", "-w", "triage", "api"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::manifest::invalid", "{document}");
+
+    let (exit, errors) = setup.errors(&["logs", "-w", "triage", "api"]);
+    assert_eq!(exit, 1, "{errors}");
+    assert_eq!(errors.matches("is not valid TOML").count(), 1, "{errors}");
 }
 
 #[test]
