@@ -14,6 +14,7 @@ use super::kept::{
 use super::{MysqlSpec, drops, locks, provision};
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::manifest::Manifest;
+use crate::service::native::mysql;
 
 const SECRET: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
@@ -87,6 +88,21 @@ fn each_need_gets_an_account_for_its_database_alone_and_each_database_a_task_acc
             ("mxv-task.app-db", "app-db"),
         ]
     );
+}
+
+#[test]
+fn mysql_spec_lists_every_need_of_a_manifest_without_a_clash() {
+    for prefix in [None, Some("app")] {
+        let mut manifest = Manifest::parse(MANIFEST, Path::new("/repo/mxv.toml")).unwrap();
+        manifest.mysql_prefix = prefix.map(str::to_owned);
+        let needs = mysql::needs(&manifest);
+        assert_eq!(needs.len(), 4, "two processes' needs and two tasks' rows");
+        let spec = spec(prefix, None);
+        assert_eq!(spec.accounts.len(), needs.len());
+        for need in needs {
+            assert_eq!(spec.accounts.get(&need.account), Some(&need.database));
+        }
+    }
 }
 
 #[test]
