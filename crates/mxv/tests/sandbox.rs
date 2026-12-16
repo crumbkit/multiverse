@@ -224,8 +224,6 @@ impl Sandboxed {
             .env("XDG_STATE_HOME", root.join("state"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("MXV_ROOT", root.join("workspaces"))
-            // No test here wants a daemon that happens to run on the machine.
-            .env("DEADBAND_SOCKET", "/nonexistent/deadband.sock")
     }
 
     /// Runs `mxv` with `args` and `--json`, and returns the exit code and
