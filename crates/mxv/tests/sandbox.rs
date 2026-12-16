@@ -35,6 +35,11 @@ use multiverse::phase::{
 };
 use mxv::{Bases, Environment};
 
+/// The `PATH` of each run and of each app: the system's own directories. On
+/// macOS `/usr/bin/git` is there the stand-in that asks `xcrun` for git, so
+/// these tests run mxv as on a Mac whose `PATH` holds no other git.
+const SYSTEM_PATH: &str = "/usr/bin:/bin";
+
 /// An environment source that gives each process no variables.
 struct Nothing;
 
@@ -81,7 +86,7 @@ fn a_sandboxed_app_starts_under_mxvs_own_layout_and_writes_its_own_state() {
     let checkout = workspace.join("api");
     std::fs::create_dir_all(&checkout).unwrap();
     let caller = CallerEnvironment::from_vars([
-        (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
+        (OsString::from("PATH"), OsString::from(SYSTEM_PATH)),
         (OsString::from("HOME"), home.clone().into_os_string()),
     ]);
     // The reader returns MXV_TEST_KEYCHAIN, so the run files keep saved
@@ -217,7 +222,7 @@ impl Sandboxed {
             .args(args)
             .current_dir(&root)
             .env_clear()
-            .env("PATH", support::PATH)
+            .env("PATH", SYSTEM_PATH)
             .envs(support::GIT_ENV.iter().copied())
             .env("HOME", &root)
             .env("XDG_CONFIG_HOME", root.join("config"))
@@ -448,7 +453,7 @@ ready = {{ log = "^ready$" }}
     reason = "the test prints on standard output why it skips, which the test runner shows"
 )]
 fn a_sandboxed_node_reports_its_version_into_the_log_that_mxv_keeps() {
-    if !support::PATH
+    if !SYSTEM_PATH
         .split(':')
         .any(|dir| std::path::Path::new(dir).join("node").is_file())
     {
@@ -573,7 +578,7 @@ fn sigint_to_mxv_stops_a_sandboxed_command_that_ignores_sigint() {
         ])
         .current_dir(&root)
         .env_clear()
-        .env("PATH", support::PATH)
+        .env("PATH", SYSTEM_PATH)
         .envs(support::GIT_ENV.iter().copied())
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", root.join("config"))
@@ -596,7 +601,7 @@ fn sigint_to_mxv_stops_a_sandboxed_command_that_ignores_sigint() {
 
     let sent = snapbox::cmd::Command::new("kill")
         .args(["-INT", &child.id().to_string()])
-        .env("PATH", support::PATH)
+        .env("PATH", SYSTEM_PATH)
         .output()
         .unwrap();
     assert!(sent.status.success(), "{sent:?}");

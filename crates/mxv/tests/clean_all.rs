@@ -91,7 +91,7 @@ impl Setup {
             &bin,
             "git",
             &format!(
-                "#!/bin/sh\necho \"$@\" >> {}\nexec /usr/bin/git \"$@\"\n",
+                "#!/bin/sh\necho \"$@\" >> {}\nPATH={PATH}\nexec git \"$@\"\n",
                 calls.display()
             ),
         );
