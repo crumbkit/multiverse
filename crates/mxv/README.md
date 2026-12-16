@@ -750,15 +750,18 @@ the manifest declares. mxv does not start the services or the units, so run
 a host process receives from your environment, and `AI_AGENT` when a coding
 agent runs mxv, as the next paragraph says.
 
-When a coding agent runs `mxv run` or `mxv exec`, the command receives the
-agent's id as `AI_AGENT`, such as `AI_AGENT=claude-code`, so an mxv inside the
-command also knows that an agent runs it, and asks no question that only a
-person may answer. Another tool that reads `AI_AGENT` may change its output or
-stop prompting, as it does when the agent runs it without mxv. The command
-does not receive the agent's session or any other variable that the agent
-sets. An `AI_AGENT` that the manifest gives the command, in a process's or a
-service's `env`, keeps its value. When no agent runs mxv, mxv adds nothing.
-`mxv up` passes no `AI_AGENT` to the units it starts.
+When mxv detects that a coding agent is running `mxv run` or `mxv exec`, it
+passes the agent's id to the command as `AI_AGENT`, for example
+`AI_AGENT=claude-code`, or `AI_AGENT=unknown` when it does not recognise the
+agent. If that command runs mxv again, the inner mxv knows that an agent is
+running it and does not ask questions that only a person may answer. Other
+tools that read `AI_AGENT` may change their output or stop prompting too. mxv
+does not pass on the agent's session or the other variables that identify the
+agent. If the manifest sets `AI_AGENT` for the command, the command gets that
+value instead. When mxv detects no agent, it does not add `AI_AGENT`. mxv
+treats any command typed in a terminal that an agent opened as run by that
+agent, even when a person types it. `mxv up` does not pass `AI_AGENT` to the
+units it starts.
 
 A Ctrl-C at a terminal reaches the task directly, because the task shares
 mxv's process group. mxv sends the task nothing more, waits for it to end, and

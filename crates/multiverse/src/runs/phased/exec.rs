@@ -43,8 +43,8 @@ const AI_AGENT: &str = "AI_AGENT";
 /// and [`PreparedTask::run`](crate::PreparedTask::run) pass to their
 /// command as the variable `AI_AGENT`.
 ///
-/// phase clears a command's environment, and with it each variable that an
-/// agent sets. Without the mark, an mxv that the command runs would take
+/// phase clears a command's environment, and with it each variable that
+/// identifies the agent. Without the mark, an mxv that the command runs would take
 /// the agent for a person, and ask it a question that only a person may
 /// answer. The mark holds the agent's id alone, which is fixed text and no
 /// secret, and never the agent's session.
