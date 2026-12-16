@@ -267,7 +267,14 @@ jobs:
   # crates/multiverse/Cargo.toml, Cargo.toml or Cargo.lock. Other pull requests do not wait for it, because macOS
   # runners queue longer than Linux ones. The container tests skip on this
   # runner, which has no docker daemon.
-  macos:
+  #
+  # The tests are split into parts by a hash of each test's name, so a test
+  # stays in the same part from run to run. One job took up to 28 of its 30
+  # minutes for them in December 2026, and some runs were cancelled at the
+  # limit. Each part runs its own share of every test, and the first part
+  # also runs clippy and the doctests. To change the number of parts, edit
+  # the partition list. The `macos` job below gives the parts one result.
+  macos-tests:
     needs: sandbox-changes
     # !cancelled() lets the lane run when sandbox-changes was skipped, as it
     # is on every event other than a pull request.
@@ -275,6 +282,13 @@ jobs:
       !cancelled() && (github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
       || needs.sandbox-changes.outputs.sandbox == 'true')
+    strategy:
+      # A part that fails does not stop the other, so one run reports every
+      # failing test.
+      fail-fast: false
+      matrix:
+        partition: [1, 2]
+    name: macos tests (${{ matrix.partition }}/${{ strategy.job-total }})
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
@@ -288,13 +302,45 @@ jobs:
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
+      # The parts share one cache, and the first part saves it, because it
+      # builds what the others build and clippy's and the doctests' output
+      # too.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ matrix.partition == 1 }}
       - name: clippy
+        if: matrix.partition == 1
         run: cargo clippy --locked --workspace --all-targets --all-features
       - name: tests
-        run: cargo nextest run --locked --workspace --all-features
+        run: >-
+          cargo nextest run --locked --workspace --all-features
+          --partition "hash:$PART/$PARTS"
+        env:
+          PART: ${{ matrix.partition }}
+          PARTS: ${{ strategy.job-total }}
       - name: doctests
+        if: matrix.partition == 1
         run: cargo test --locked --doc --workspace --all-features
+
+  # The one result of the macOS lane. The job runs on the events that the
+  # parts run on, also when a part failed, was cancelled or was skipped, and
+  # it fails unless every part succeeded. It has `always()` because GitHub
+  # would otherwise skip it after a failed part, and a required check that is
+  # skipped counts as passed.
+  macos:
+    needs: [sandbox-changes, macos-tests]
+    if: >-
+      always() && (github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || needs.sandbox-changes.outputs.sandbox == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: every part of the macOS tests succeeded
+        env:
+          RESULT: ${{ needs.macos-tests.result }}
+        run: test "$RESULT" = success
 
   advisories:
     if: github.event_name != 'pull_request'
