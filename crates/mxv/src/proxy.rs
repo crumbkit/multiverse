@@ -46,9 +46,8 @@ pub const PROXY_LOAD_FAILED: Code = Code::from_spelling("mxv::proxy::load_failed
 /// The code of a state directory whose admin socket path is too long.
 pub const PROXY_SOCKET_PATH_TOO_LONG: Code =
     Code::from_spelling("mxv::proxy::socket_path_too_long");
-/// The code of `mxv proxy trust` or `mxv proxy install` run without a
-/// terminal, with `--no-input` or by a coding agent, when no person can
-/// answer the trust question.
+/// The code of `mxv proxy trust` or `mxv proxy install` when no person can
+/// answer: without a terminal, with `--no-input` or by a coding agent.
 pub const PROXY_TRUST_NEEDS_PERSON: Code = Code::from_spelling("mxv::proxy::trust_needs_person");
 /// The code of a `caddy trust` that ended with a failure.
 pub const PROXY_TRUST_FAILED: Code = Code::from_spelling("mxv::proxy::trust_failed");
