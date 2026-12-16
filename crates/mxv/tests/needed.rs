@@ -364,6 +364,9 @@ fn add_needed_prints_the_password_note_of_a_provider_on_a_line_of_its_own() {
     let (exit, document, stderr) =
         setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
     assert_eq!(exit, 0, "{document}{stderr}");
+    let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed", "--dry-run"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert!(!stderr.contains("sign-in details"), "{stderr}");
     let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
     assert_eq!(exit, 0, "{document}{stderr}");
     assert_eq!(

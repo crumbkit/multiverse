@@ -3464,3 +3464,26 @@ fn a_workspace_clone_keeps_an_encoded_ssh_user_name_and_loses_the_password_besid
         );
     }
 }
+
+#[test]
+fn a_dry_run_of_new_and_of_add_prints_no_password_note() {
+    let setup = Setup::new();
+    created(&setup, "reading-list");
+    password_lib(&setup);
+    for args in [
+        &["new", "triage", "--repo", "lib"][..],
+        &["add", "-w", "reading-list", "--repo", "lib"],
+    ] {
+        let command = setup.command(&[args, &["--dry-run", "--json"]].concat());
+        let (exit, stdout, stderr) = outputs(command);
+        assert_eq!(exit, 0, "{args:?}: {stdout}{stderr}");
+        assert!(!stderr.contains("sign-in details"), "{args:?}: {stderr}");
+        let document: Value = serde_json::from_str(&stdout).unwrap();
+        let data = document["data"].as_object().unwrap();
+        assert_eq!(
+            data.get("notes"),
+            Some(&Value::Null),
+            "{args:?}: {document}"
+        );
+    }
+}
