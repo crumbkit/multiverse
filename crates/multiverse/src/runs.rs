@@ -36,7 +36,7 @@ mod tests;
 pub(crate) use phased::Forgotten;
 
 pub use phased::{
-    Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Exec, ExecEnd, ExecTarget,
+    Admission, AgentMarker, Asked, BuildEnd, BuildStop, BuildsPassed, Exec, ExecEnd, ExecTarget,
     GrantRepository, Granting, LogOutput, MiseListing, MiseTaskName, PermissionAsk, Place,
     PreparedTask, SecretAsk, TaskEnd, TaskServices, TaskStart, Volumes,
 };

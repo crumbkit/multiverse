@@ -747,7 +747,21 @@ form. A declared task receives the
 variables of the services it `needs`, and a mise task those of every service
 the manifest declares. mxv does not start the services or the units, so run
 `mxv up` first when a task talks to them. The other variables are those that
-a host process receives from your environment.
+a host process receives from your environment, and `AI_AGENT` when a coding
+agent runs mxv, as the next paragraph says.
+
+When mxv detects that a coding agent is running `mxv run` or `mxv exec`, it
+passes the agent's id to the command as `AI_AGENT`, for example
+`AI_AGENT=claude-code`, or `AI_AGENT=unknown` when it does not recognise the
+agent. If that command runs mxv again, the inner mxv knows that an agent is
+running it and does not ask questions that only a person may answer. Other
+tools that read `AI_AGENT` may change their output or stop prompting too. mxv
+does not pass on the agent's session or the other variables that identify the
+agent. If the manifest sets `AI_AGENT` for the command, the command gets that
+value instead. When mxv detects no agent, it does not add `AI_AGENT`. mxv
+treats any command typed in a terminal that an agent opened as run by that
+agent, even when a person types it. `mxv up` does not pass `AI_AGENT` to the
+units it starts.
 
 A Ctrl-C at a terminal reaches the task directly, because the task shares
 mxv's process group. mxv sends the task nothing more, waits for it to end, and
@@ -1492,7 +1506,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     the workspace's ports as `MXV_PORT_<NAME>`, with the ports of the checkout
     it runs in short and the others as `MXV_PORT_<CHECKOUT>_<NAME>`, the
     variables of every service that the manifest declares, and the variables
-    that a host process receives from your environment. A variable outside
+    that a host process receives from your environment. When a coding agent
+    runs mxv, the command also receives the agent's id as `AI_AGENT`, with a
+    UNIT or without, as [Tasks](#tasks) says. A variable outside
     that list does not reach the command, so `FOO=1 mxv exec -- cmd` does not
     set `FOO`, and `mxv exec -- env FOO=1 cmd` does. mxv starts no services
     and no units, so run `mxv up` first when the command talks to them. The
