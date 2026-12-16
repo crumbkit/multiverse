@@ -15,6 +15,8 @@
     reason = "these tests only hold a lock, and the helper also deletes a record while it holds one"
 )]
 mod held_lock;
+#[path = "support/secret_origins.rs"]
+mod secret_origins;
 #[path = "support/ssh.rs"]
 mod ssh;
 #[path = "support/git.rs"]
@@ -33,6 +35,7 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
+use crate::secret_origins::secret_origins;
 use crate::ssh::{SSH_ORIGIN, fake_ssh};
 use crate::support::{GIT_ENV, PATH, git, repository};
 
@@ -3398,4 +3401,66 @@ fn add_leaves_the_password_of_the_added_checkouts_origin_out_of_its_clone_and_no
         !stdout.contains("s3cret") && !stderr.contains("s3cret"),
         "{stdout}{stderr}"
     );
+}
+
+#[test]
+fn new_and_add_print_no_part_of_an_origins_password_when_the_fetch_fails() {
+    let setup = Setup::new();
+    created(&setup, "reading-list");
+    password_lib(&setup);
+    let lib = setup.root().join("lib");
+    let ssh = fake_ssh(&setup.root(), &setup.root().join("origin.git"));
+    for origin in secret_origins() {
+        for repository in [&setup.clone, &lib] {
+            git(repository, &["remote", "set-url", "origin", &origin.url]);
+        }
+        for args in [
+            &["new", "triage", "--repo", "app", "--no-sweep"][..],
+            &["add", "-w", "reading-list", "--repo", "lib"],
+        ] {
+            for format in [&[][..], &["--json"]] {
+                let command = setup
+                    .command(&[args, format].concat())
+                    .env("GIT_SSH_COMMAND", ssh.command("told"));
+                let (exit, stdout, stderr) = outputs(command);
+                assert_eq!(exit, 1, "{args:?}: {stdout}{stderr}");
+                origin.assert_explained(&format!("{stdout}{stderr}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_workspace_clone_keeps_an_encoded_ssh_user_name_and_loses_the_password_beside_it() {
+    let kept = "ssh://first.last%40corp.invalid@example.invalid/acme/app";
+    for (url, origin, noted) in [
+        (kept, kept, false),
+        (
+            "ssh://first.last%40corp.invalid:s3cret@example.invalid/acme/app",
+            kept,
+            true,
+        ),
+        (
+            "ssh://first.last%3As3cret@example.invalid/acme/app",
+            "ssh://example.invalid/acme/app",
+            true,
+        ),
+    ] {
+        let setup = Setup::new();
+        git(&setup.clone, &["remote", "set-url", "origin", url]);
+        reaching(&setup, "example.invalid/acme/app.git", url, "origin.git");
+        let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+        let (exit, stdout, stderr) = outputs(command);
+        assert_eq!(exit, 0, "{stdout}{stderr}");
+        let checkout = setup.workspace("reading-list").join("app");
+        assert_eq!(
+            git(&checkout, &["remote", "get-url", "origin"]).trim(),
+            origin
+        );
+        assert_eq!(stderr.contains("sign-in details"), noted, "{url}: {stderr}");
+        assert!(
+            !stdout.contains("s3cret") && !stderr.contains("s3cret"),
+            "{stdout}{stderr}"
+        );
+    }
 }

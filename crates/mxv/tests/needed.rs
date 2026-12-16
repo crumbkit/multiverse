@@ -9,6 +9,18 @@
 
 #[path = "support/grants.rs"]
 mod grants;
+#[path = "support/secret_origins.rs"]
+#[expect(
+    dead_code,
+    reason = "`mxv add --needed` says only which provider it could not fetch, and the helper also checks the cause"
+)]
+mod secret_origins;
+#[path = "support/ssh.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests read what mxv prints, and the helper also names an origin and reads a log"
+)]
+mod ssh;
 #[path = "support/git.rs"]
 #[expect(
     dead_code,
@@ -25,6 +37,8 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
+use crate::secret_origins::secret_origins;
+use crate::ssh::fake_ssh;
 use crate::support::{GIT_ENV, PATH, git};
 use crate::test_ports::PortBlock;
 
@@ -288,13 +302,9 @@ fn add_needed_adds_each_missing_provider_and_a_rerun_finds_it_present() {
     );
 }
 
-/// A provider `github.com/acme/auth` that is also a directory below the
-/// directory that the person runs mxv in is cloned from that directory, so
-/// its origin can hold a password.
-#[test]
-fn add_needed_prints_the_password_note_of_a_provider_on_a_line_of_its_own() {
-    let setup = Setup::new();
-    inbox_case(&setup);
+/// Clones the origin of `auth` to the directory `github.com/acme/auth` below
+/// the setup's directory, and returns that directory.
+fn local_auth(setup: &Setup) -> PathBuf {
     let root = setup.root();
     let auth = root.join("github.com/acme/auth");
     fs::create_dir_all(auth.parent().unwrap()).unwrap();
@@ -307,6 +317,43 @@ fn add_needed_prints_the_password_note_of_a_provider_on_a_line_of_its_own() {
             "github.com/acme/auth",
         ],
     );
+    auth
+}
+
+#[test]
+fn add_needed_prints_no_part_of_a_providers_password_when_the_fetch_fails() {
+    let setup = Setup::new();
+    inbox_case(&setup);
+    let auth = local_auth(&setup);
+    let ssh = fake_ssh(&setup.root(), &setup.root().join("origins/auth.git"));
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    for origin in secret_origins() {
+        git(&auth, &["remote", "set-url", "origin", &origin.url]);
+        for format in [&[][..], &["--json"]] {
+            let output = setup
+                .command(&[&["add", "-w", "triage", "--needed"], format].concat())
+                .env("GIT_SSH_COMMAND", ssh.command("told"))
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+            origin.assert_hidden(&format!("{stdout}{stderr}"));
+        }
+    }
+}
+
+/// A provider `github.com/acme/auth` that is also a directory below the
+/// directory that the person runs mxv in is cloned from that directory, so
+/// its origin can hold a password.
+#[test]
+fn add_needed_prints_the_password_note_of_a_provider_on_a_line_of_its_own() {
+    let setup = Setup::new();
+    inbox_case(&setup);
+    let root = setup.root();
+    let auth = local_auth(&setup);
     let url = "https://someone:s3cret@github.com/acme/auth";
     git(&auth, &["remote", "set-url", "origin", url]);
     let mirror = root.join("data/mxv/mirrors/github.com/acme/auth.git");

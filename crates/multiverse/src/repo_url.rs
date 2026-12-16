@@ -14,6 +14,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+mod said;
 #[cfg(test)]
 mod tests;
 
@@ -357,18 +358,21 @@ fn remote(
 
 /// Returns the user name that the user information `info` keeps: an SSH
 /// user name, or none. A password, any user name of an http, https or git
-/// URL, and a user name with a `%`, which git decodes and so can hide a
-/// `:` and a password, are refused or removed as `credential` says.
+/// URL, and a user name that git decodes to one with a `:`, which starts a
+/// password, are refused or removed as `credential` says. A user name that
+/// still holds a `%` once it is decoded counts as hiding a `:` too. Any
+/// other encoded user name, such as `first.last%40example.com`, is kept as
+/// written.
 fn ssh_user(info: &str, ssh: bool, credential: Credential) -> Result<Option<String>, RepoUrlError> {
     let (user, password) = match info.split_once(':') {
         Some((user, password)) => (user, Some(password)),
         None => (info, None),
     };
-    let encoded = user.contains('%');
-    if credential == Credential::Refuse && (!ssh || password.is_some() || encoded) {
+    let hides = decoded(user).contains([':', '%']);
+    if credential == Credential::Refuse && (!ssh || password.is_some() || hides) {
         return Err(RepoUrlError::UserInfo);
     }
-    Ok((ssh && !user.is_empty() && !encoded).then(|| user.to_owned()))
+    Ok((ssh && !user.is_empty() && !hides).then(|| user.to_owned()))
 }
 
 /// Returns `text` with each `%` and two hex digits replaced by the byte
@@ -396,6 +400,34 @@ fn decoded(text: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Returns `user`, the user name of an SSH URL, as ssh reads it, which is
+/// decoded, for a command that a person can run. A name whose decoded form
+/// holds a character that a shell could read as its own stays as written.
+pub(crate) fn shell_safe_user(user: &str) -> String {
+    let plain = decoded(user);
+    let safe = |character: char| character.is_ascii_alphanumeric() || "@._+-".contains(character);
+    if plain.chars().all(safe) {
+        plain
+    } else {
+        user.to_owned()
+    }
+}
+
+/// Returns `text` with each byte percent-encoded that is not a letter, a
+/// digit, `-`, `.`, `_` or `~`, the characters that no URL encodes.
+fn encoded(text: &str) -> String {
+    use fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 /// Returns the host and the port of `hostport`, such as `github.com` and

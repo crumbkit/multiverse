@@ -487,3 +487,120 @@ fn a_percent_encoded_at_sign_in_an_ssh_path_is_refused_and_the_same_path_without
     );
     parsed("ssh://git@example.invalid/acme/a%20b");
 }
+
+/// Returns `said` without the sign-in details of the origin `url`.
+fn hidden(url: &str, said: &str) -> String {
+    RepoUrl::from_remote(url)
+        .unwrap()
+        .without_sign_in_details(said)
+}
+
+#[test]
+fn what_git_and_ssh_say_about_an_origin_loses_its_sign_in_details_in_every_form() {
+    for (url, said, shown) in [
+        (
+            "ssh://git:s3cret@example.invalid/acme/app",
+            "git:s3cret@example.invalid: Permission denied (publickey).",
+            "example.invalid: Permission denied (publickey).",
+        ),
+        (
+            "ssh://git%3As3cret@example.invalid/acme/app",
+            "git:s3cret@example.invalid: Permission denied (publickey).",
+            "example.invalid: Permission denied (publickey).",
+        ),
+        (
+            "git://u:s3%40c%20r:et@example.invalid/acme/app",
+            "fatal: unable to look up u:s3@c r:et@example.invalid (port 9418)",
+            "fatal: unable to look up example.invalid (port 9418)",
+        ),
+        (
+            "ssh://u:s3@c r:et@example.invalid/acme/app",
+            "debug1: as 'u:s3@c r:et', then s3%40c%20r%3Aet or s3@c r:et",
+            "debug1: as '', then  or ",
+        ),
+        (
+            "https://t0ken@example.invalid/acme/app",
+            "fatal: t0ken was refused by example.invalid",
+            "fatal:  was refused by example.invalid",
+        ),
+        // git drops the text before the first `@` itself.
+        (
+            "http://u:s3@cr'et@example.invalid/acme/app",
+            "fatal: unable to access 'http://cr'et@example.invalid/acme/app/': timed out",
+            "fatal: unable to access 'http://example.invalid/acme/app/': timed out",
+        ),
+        // ssh prints each byte that is not ASCII as its number.
+        (
+            "ssh://git:s3cr\u{e9} t@example.invalid/acme/app",
+            "git:s3cr\\303\\251 t@Example.invalid: Permission denied (publickey).",
+            "Example.invalid: Permission denied (publickey).",
+        ),
+        // git reads the text after a decoded `/` as the path.
+        (
+            "ssh://git:s3%2Fcret@example.invalid/acme/app",
+            "ssh: Could not resolve hostname git:s3: not known",
+            "ssh: Could not resolve hostname : not known",
+        ),
+        (
+            "ssh://git:s3@cr%2Fet@example.invalid/acme/app",
+            "ssh: Could not resolve hostname cr: not known",
+            "ssh: Could not resolve hostname : not known",
+        ),
+    ] {
+        assert_eq!(hidden(url, said), shown, "{url}");
+    }
+}
+
+#[test]
+fn what_git_says_about_an_origin_keeps_the_host_the_cause_and_an_ssh_user_name() {
+    for (url, said) in [
+        (
+            "ssh://git:git@example.invalid/acme/app.git",
+            "fatal: could not read app.git from example.invalid",
+        ),
+        (
+            "ssh://git:s3cret@example.invalid/acme/app",
+            "git@example.invalid: Permission denied (publickey).\nfatal: no s3crets here\n",
+        ),
+        (
+            "ssh://git@example.invalid/acme/app",
+            "git@example.invalid: Permission denied (publickey).",
+        ),
+        ("git@example.invalid:acme/app", "git@example.invalid: no"),
+        ("/srv/a@b/app", "fatal: '/srv/a@b/app' is no repository"),
+    ] {
+        assert_eq!(hidden(url, said), said, "{url}");
+    }
+}
+
+#[test]
+fn an_encoded_ssh_user_name_is_kept_as_written_unless_it_hides_a_password() {
+    let url = "ssh://first.last%40corp.invalid@example.invalid/acme/app";
+    assert_eq!(parsed(url).to_string(), url);
+    for (text, shown) in [
+        (url, url),
+        (
+            "ssh://first.last%40corp.invalid:s3cret@example.invalid/acme/app",
+            url,
+        ),
+        (
+            "ssh://git%253As3cret@example.invalid/acme/app",
+            "ssh://example.invalid/acme/app",
+        ),
+    ] {
+        let remote = RepoUrl::from_remote(text).unwrap();
+        assert_eq!(remote.url().to_string(), shown, "{text}");
+    }
+}
+
+#[test]
+fn a_user_name_for_a_command_is_decoded_only_when_a_shell_reads_it_as_one_word() {
+    for (user, login) in [
+        ("git", "git"),
+        ("first.last%40corp.invalid", "first.last@corp.invalid"),
+        ("a%3Bb", "a%3Bb"),
+        ("a%20b", "a%20b"),
+    ] {
+        assert_eq!(super::shell_safe_user(user), login);
+    }
+}

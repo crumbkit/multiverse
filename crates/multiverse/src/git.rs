@@ -522,11 +522,12 @@ impl Backend for Git {
         )
         .ok()
         .filter(|origin| origin.status.success())
-        .map(|origin| trimmed(&origin.stdout));
-        Err(url
-            .and_then(|url| RepoUrl::from_remote(&url).ok())
-            .and_then(|url| ssh::refused(url.url(), &fetched.stderr))
-            .unwrap_or_else(|| fetched.failure("fetch origin", repository)))
+        .and_then(|origin| RepoUrl::from_remote(&trimmed(&origin.stdout)).ok());
+        let failure = |fetched: &Finished| fetched.failure("fetch origin", repository);
+        Err(match url {
+            Some(url) => ssh::failure_about(fetched, &url, failure),
+            None => failure(&fetched),
+        })
     }
 
     fn base(&self, repository: &Path) -> Result<String, Error> {
@@ -902,14 +903,13 @@ impl Backend for Git {
             FETCH_DEADLINE,
         )?;
         if !fetched.status.success() {
-            if let Some(refused) = ssh::refused(url.url(), &fetched.stderr) {
-                return Err(refused);
-            }
-            return Err(Error::MirrorFetchFailed {
-                origin: Box::new(url.url().clone()),
-                mirror: mirror.to_path_buf(),
-                message: explanation(fetched.status, &fetched.stderr),
-            });
+            return Err(ssh::failure_about(fetched, url, |fetched| {
+                Error::MirrorFetchFailed {
+                    origin: Box::new(url.url().clone()),
+                    mirror: mirror.to_path_buf(),
+                    message: explanation(fetched.status, &fetched.stderr),
+                }
+            }));
         }
         let head = format!("refs/heads/{default}");
         run_in_mirror(
@@ -957,14 +957,13 @@ impl Backend for Git {
             FETCH_DEADLINE,
         )?;
         if !listed.status.success() {
-            if let Some(refused) = ssh::refused(url.url(), &listed.stderr) {
-                return Err(refused);
-            }
-            return Err(Error::MirrorFetchFailed {
-                origin: Box::new(url.url().clone()),
-                mirror: mirror.to_path_buf(),
-                message: explanation(listed.status, &listed.stderr),
-            });
+            return Err(ssh::failure_about(listed, url, |listed| {
+                Error::MirrorFetchFailed {
+                    origin: Box::new(url.url().clone()),
+                    mirror: mirror.to_path_buf(),
+                    message: explanation(listed.status, &listed.stderr),
+                }
+            }));
         }
         Ok(listed.stdout.lines().find_map(|line| {
             let (reference, name) = line.strip_prefix("ref: ")?.split_once('\t')?;

@@ -14,7 +14,8 @@ pub(crate) const SSH_ORIGIN: &str = "ssh://git@example.invalid/acme/app.git";
 
 /// A stand-in for ssh that answers at once, as the library's test fixture
 /// writes it. Its first word chooses how the host answers: `deny` refuses
-/// every key, `unknown` shows a host key that the known hosts file lacks,
+/// every key, `told` does the same and names the login that git gave it, as
+/// ssh does, `unknown` shows a host key that the known hosts file lacks,
 /// and `accept` serves the repository `ORIGIN` with `git upload-pack`. Each
 /// run appends its words and the values of `SSH_ASKPASS` and
 /// `SSH_ASKPASS_REQUIRE` to the file `LOG`. The stand-in prints ssh's own
@@ -27,6 +28,8 @@ shift
 printf 'args: %s %s\nSSH_ASKPASS=%s\nSSH_ASKPASS_REQUIRE=%s\n' "$mode" "$*" "${SSH_ASKPASS-}" "${SSH_ASKPASS_REQUIRE-}" >> 'LOG'
 for word in "$@"; do
   [ "$word" = -G ] && exit 0
+  login=$last
+  last=$word
 done
 if [ "$mode" = accept ]; then
   exec git upload-pack 'ORIGIN'
@@ -34,6 +37,7 @@ fi
 if [ "${SSH_ASKPASS_REQUIRE-}" = force ] && [ -n "${SSH_ASKPASS-}" ]; then
   case $mode in
     deny) echo 'git@example.invalid: Permission denied (publickey).' >&2 ;;
+    told) printf '%s: Permission denied (publickey).\n' "$login" >&2 ;;
     *) echo 'Host key verification failed.' >&2 ;;
   esac
   exit 255

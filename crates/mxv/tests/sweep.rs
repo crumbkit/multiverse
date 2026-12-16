@@ -9,6 +9,14 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "support/secret_origins.rs"]
+mod secret_origins;
+#[path = "support/ssh.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests read what mxv prints, and the helper also names an origin and reads a log"
+)]
+mod ssh;
 #[path = "support/git.rs"]
 mod support;
 
@@ -20,6 +28,8 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
+use crate::secret_origins::secret_origins;
+use crate::ssh::fake_ssh;
 use crate::support::{GIT_ENV, PATH, git, repository};
 
 struct Setup {
@@ -497,4 +507,28 @@ fn mxv_new_warns_and_creates_the_workspace_when_the_sweep_itself_fails() {
     let mut live = setup.live();
     live.sort();
     assert_eq!(live, vec!["fresh".to_owned(), "merged".to_owned()]);
+}
+
+#[test]
+fn sweep_prints_no_part_of_an_origins_password_when_the_fetch_fails() {
+    let setup = Setup::new();
+    setup.workspace("open", false, &[]);
+    let checkout = setup.checkout("open");
+    let ssh = fake_ssh(&setup.root(), &setup.root().join("origin.git"));
+    for origin in secret_origins() {
+        git(&checkout, &["remote", "set-url", "origin", &origin.url]);
+        for format in [&[][..], &["--json"]] {
+            let output = setup
+                .command()
+                .env("GIT_SSH_COMMAND", ssh.command("told"))
+                .args(["sweep", "--dry-run"])
+                .args(format)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+            origin.assert_explained(&format!("{stdout}{stderr}"));
+        }
+    }
 }

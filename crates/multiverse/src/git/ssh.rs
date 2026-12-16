@@ -20,10 +20,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::GIT;
+use super::{Finished, GIT};
 use crate::error::{Error, SshRefusal};
 use crate::mirror::redacted;
-use crate::repo_url::RepoUrl;
+use crate::repo_url::{GitRemote, RepoUrl, shell_safe_user};
 
 #[cfg(test)]
 mod tests;
@@ -68,7 +68,7 @@ const REFUSALS: [(&str, SshRefusal); 3] = [
 
 /// The user, host and port of an SSH URL.
 struct Target {
-    /// The user name, if the URL names one.
+    /// The user name, if the URL names one, as [`shell_safe_user`] gives it.
     user: Option<String>,
     /// The host name in lower case.
     host: String,
@@ -99,13 +99,31 @@ fn target(url: &RepoUrl) -> Option<Target> {
         return None;
     }
     Some(Target {
-        user: ssh_user.clone(),
+        // git decodes a URL, and leaves the scp-like form as it is.
+        user: ssh_user.as_deref().map(|user| match scheme {
+            Some(_) => shell_safe_user(user),
+            None => user.to_owned(),
+        }),
         host: host.to_ascii_lowercase(),
         port: port
             .as_deref()
             .and_then(|port| port.parse().ok())
             .filter(|port| *port != 22),
     })
+}
+
+/// Returns the failure of `finished`, a command that contacted `origin`: the
+/// refusal that ssh reported, or else what `other` makes of the command.
+/// Every failed command that contacted an origin passes through here, which
+/// leaves the origin's sign-in details out of its standard error before
+/// anything else reads it.
+pub(super) fn failure_about(
+    mut finished: Finished,
+    origin: &GitRemote,
+    other: impl FnOnce(&Finished) -> Error,
+) -> Error {
+    finished.stderr = origin.without_sign_in_details(&finished.stderr);
+    refused(origin.url(), &finished.stderr).unwrap_or_else(|| other(&finished))
 }
 
 /// Returns the refusal that ssh reported in `stderr`, the standard error of
