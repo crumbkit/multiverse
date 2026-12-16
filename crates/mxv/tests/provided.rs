@@ -24,6 +24,7 @@ mod test_ports;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 use snapbox::cmd::Command;
@@ -31,6 +32,9 @@ use tempfile::TempDir;
 
 use crate::support::{GIT_ENV, PATH, git};
 use crate::test_ports::PortBlock;
+
+/// The longest that a test lets one `mxv` command run.
+const MOST_WAIT: Duration = Duration::from_secs(60);
 
 /// The catalogue's manifest: `api` listens on `http` and is ready once it
 /// prints `ready`.
@@ -112,6 +116,7 @@ impl Setup {
             .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("MXV_ROOT", root.join("workspaces"))
+            .timeout(MOST_WAIT)
     }
 
     /// Runs `mxv` with `args`, and returns the exit code and standard
@@ -119,7 +124,7 @@ impl Setup {
     fn text(&self, args: &[&str]) -> (i32, String) {
         let output = self.command(args).output().unwrap();
         (
-            output.status.code().unwrap(),
+            exit_code(args, &output),
             String::from_utf8(output.stderr).unwrap(),
         )
     }
@@ -128,6 +133,7 @@ impl Setup {
     /// the JSON document.
     fn json(&self, args: &[&str]) -> (i32, Value) {
         let output = self.command(args).arg("--json").output().unwrap();
+        let exit = exit_code(args, &output);
         let document = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
             panic!(
                 "printed no JSON ({error}): {}{}",
@@ -135,7 +141,7 @@ impl Setup {
                 String::from_utf8_lossy(&output.stderr)
             )
         });
-        (output.status.code().unwrap(), document)
+        (exit, document)
     }
 
     /// Creates the workspace `triage` with a checkout of `catalogue` and
@@ -158,6 +164,21 @@ impl Drop for Setup {
             let _ = self.json(&["down", "-w", name]);
         }
     }
+}
+
+/// Returns the exit code of the run of `mxv` with `args`, or panics with
+/// what it printed when a signal ended it, as [`MOST_WAIT`] does.
+fn exit_code(args: &[&str], output: &std::process::Output) -> i32 {
+    output.status.code().unwrap_or_else(|| {
+        panic!(
+            "`mxv {}` ended without an exit code ({}); a test stops a run that takes longer \
+             than {MOST_WAIT:?}. It printed: {}{}",
+            args.join(" "),
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
 }
 
 /// Writes `text` to the file at `path`, as a person editing a file by hand

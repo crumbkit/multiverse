@@ -39,9 +39,6 @@ use crate::test_ports::PortBlock;
 /// How long a test waits for Caddy to answer.
 const MOST_WAIT: Duration = Duration::from_secs(30);
 
-/// A deadband socket that no daemon listens on.
-const MISSING_SOCKET: &str = "/nonexistent/deadband.sock";
-
 /// Writes `text` to the file at `path`.
 fn write(path: &Path, text: &str) {
     #[expect(
@@ -163,7 +160,6 @@ impl Setup {
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("MXV_ROOT", root.join("workspaces"))
-            .env("DEADBAND_SOCKET", MISSING_SOCKET)
     }
 
     /// Runs `mxv` with `args` and `--json`, and returns the exit code, the
