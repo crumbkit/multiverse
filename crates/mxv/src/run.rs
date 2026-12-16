@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::admission::Deadband;
 use crate::cli::RunArgs;
 use crate::environment::Environment;
-use crate::exec::{ExecFailure, exit_number};
+use crate::exec::{ExecFailure, agent_marker, exit_number};
 use crate::failures::MxvFailure;
 use crate::processes::{self, Context};
 use crate::question::listed;
@@ -501,7 +501,7 @@ pub(crate) fn run_start(
     let mut admission = Deadband::for_task(environment, gate, kind);
     let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
     let ended = prepared
-        .run(&mut admission, terminal)
+        .run(&mut admission, terminal, agent_marker())
         .map_err(MxvFailure::from)?;
     Ok((ended, admission.caught().is_some()))
 }

@@ -630,6 +630,66 @@ fn mxv_up_run_by_a_person_at_a_terminal_asks_and_a_yes_writes_the_grant() {
     assert_eq!(exit, 0, "{document}");
 }
 
+/// Returns the words of `mxv <outer> -- mxv grant triage`, which runs a
+/// second mxv as the command of the first.
+fn nested_grant(outer: &[&'static str]) -> Vec<&'static str> {
+    let mut words = outer.to_vec();
+    words.extend(["--", env!("CARGO_BIN_EXE_mxv"), "grant", "triage"]);
+    words
+}
+
+/// The outer commands that run a command at mxv's terminal: `mxv exec`, and
+/// the task `nested`, whose program is `env`, so it runs the words after it.
+const OUTER: [&[&str]; 2] = [
+    &["exec", "-w", "triage", "--no-gate"],
+    &["run", "-w", "triage", "nested"],
+];
+
+/// The task that [`OUTER`] names.
+const NESTED_TASK: &str = "[tasks.nested]\nargv = [\"env\"]\ngate = false\n";
+
+/// Gives the checkout a unit that no person granted and [`NESTED_TASK`].
+fn with_nested_task(setup: &Setup) {
+    write(
+        &setup.checkout().join("mxv.toml"),
+        &format!("[processes.idle]\nargv = [\"sleep\", \"60\"]\n\n{NESTED_TASK}"),
+    );
+}
+
+#[test]
+fn an_mxv_inside_an_agents_mxv_exec_or_mxv_run_asks_no_question_and_writes_no_grant() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        with_nested_task(&setup);
+
+        let (exit, shown) = setup.typed_yes(&nested_grant(outer), AGENT);
+
+        assert!(!shown.contains("[y/N]"), "{outer:?}: {shown}");
+        assert_eq!(exit, 1, "{outer:?}: {shown}");
+        let document = document("the inner mxv grant", &shown);
+        assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+        assert_eq!(
+            setup.grant_files(),
+            Vec::<PathBuf>::new(),
+            "{outer:?}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn an_mxv_inside_a_persons_mxv_exec_or_mxv_run_still_asks_and_a_yes_writes_the_grant() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        with_nested_task(&setup);
+
+        let (exit, shown) = setup.typed_yes(&nested_grant(outer), None);
+
+        assert!(shown.contains("[y/N]"), "{outer:?}: {shown}");
+        assert_eq!(exit, 0, "{outer:?}: {shown}");
+        assert_eq!(setup.grant_files().len(), 1, "{outer:?}: {shown}");
+    }
+}
+
 /// Four names that the author of a repository can give a directory, each
 /// with the form that mxv shows: ESC `[2K`, which erases the terminal's
 /// line, a zero-width space, U+202E, which reverses text, and a line feed,
@@ -802,6 +862,27 @@ fn the_question_of_grant_all_shows_a_write_path_without_a_raw_format_character()
 
     assert_writes_escaped(&setup.question(&["grant", "--all"]));
     assert!(setup.grant_files().is_empty());
+}
+
+#[test]
+fn an_mxv_inside_mxv_exec_or_mxv_run_shows_a_person_escaped_write_paths_and_refuses_an_agent() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        write(
+            &setup.checkout().join("mxv.toml"),
+            &format!("{HOSTILE_WRITES}\n{NESTED_TASK}"),
+        );
+        let nested = nested_grant(outer);
+
+        assert_writes_escaped(&setup.question(&nested));
+        let (exit, shown) = setup.typed_yes(&nested, AGENT);
+
+        assert!(!shown.contains("[y/N]"), "{outer:?}: {shown:?}");
+        assert_eq!(exit, 1, "{outer:?}: {shown:?}");
+        let document = document("the inner mxv grant", &shown);
+        assert_eq!(document["code"], "mxv::permissions::not_granted");
+        assert!(setup.grant_files().is_empty(), "{outer:?}: {shown:?}");
+    }
 }
 
 #[test]
