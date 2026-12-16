@@ -66,8 +66,8 @@ impl fmt::Display for Unreachable {
             formatter,
             "mxv could not fetch {}, which {} needs for {}",
             printable(&self.origin),
-            self.consumer,
-            self.need
+            printable(&self.consumer),
+            printable(&self.need)
         )
     }
 }

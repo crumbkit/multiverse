@@ -635,7 +635,8 @@ fn archived_origin_refused(folder: &str, refusal: RepoUrlError) -> Recovery {
         RepoUrlError::Malformed | _ => "a URL that names a host and a path",
     };
     Recovery::hint(format!(
-        "make the workspace again from the repository with `mxv new`, or change the origin that the archive's record holds for the clone {folder} to {to}"
+        "make the workspace again from the repository with `mxv new`, or change the origin that the archive's record holds for the clone {} to {to}",
+        printable(folder)
     ))
 }
 
@@ -697,6 +698,34 @@ fn lost(checkouts: &[MirrorLoss]) -> FieldValue<'static> {
     }))
 }
 
+/// Writes the message of [`ArchiveFailure::RestoreMirrorMissing`] for the
+/// archive `name`, whose `checkouts` lost their mirrors.
+fn fmt_mirrors_missing(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    checkouts: &[MirrorLoss],
+) -> fmt::Result {
+    write!(
+        formatter,
+        "mxv cannot restore {name}, because the mirror that held its pins is gone:"
+    )?;
+    for loss in checkouts {
+        let folder = printable(&loss.folder);
+        write!(formatter, "\n- {folder}: {}", seen(&loss.mirror))?;
+    }
+    write!(
+        formatter,
+        "\nRestoring from origin would lose what only the mirror held, and it restores a commit only when origin holds it"
+    )?;
+    for loss in checkouts {
+        let folder = printable(&loss.folder);
+        for item in &loss.items {
+            write!(formatter, "\n- {folder}: {}", printable(item))?;
+        }
+    }
+    Ok(())
+}
+
 impl fmt::Display for ArchiveFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -710,13 +739,15 @@ impl fmt::Display for ArchiveFailure {
                 ..
             } => write!(
                 formatter,
-                "the checkout {folder} changed after mxv admitted it, and mxv put it back: {}",
+                "the checkout {} changed after mxv admitted it, and mxv put it back: {}",
+                printable(folder),
                 crate::question::joined(differences, "; ")
             ),
             Self::MirrorMissing { folder, mirror } => write!(
                 formatter,
-                "the mirror {} of the checkout {folder} is gone, so nothing could keep its commit",
-                printable(mirror)
+                "the mirror {} of the checkout {} is gone, so nothing could keep its commit",
+                printable(mirror),
+                printable(folder)
             ),
             Self::Unkeepable { name, items } => {
                 write!(
@@ -735,7 +766,8 @@ impl fmt::Display for ArchiveFailure {
             Self::Unusable { folder, reason } => {
                 write!(
                     formatter,
-                    "mxv cannot archive the checkout {folder}: {}",
+                    "mxv cannot archive the checkout {}: {}",
+                    printable(folder),
                     printable(reason)
                 )
             }
@@ -792,12 +824,14 @@ impl fmt::Display for ArchiveFailure {
                 ..
             } => write!(
                 formatter,
-                "the branch {} of {folder} points at {tip}, and the archive pinned {pinned}",
-                printable(branch)
+                "the branch {} of {} points at {tip}, and the archive pinned {pinned}",
+                printable(branch),
+                printable(folder)
             ),
             Self::CommitMissing { folder, commit, .. } => write!(
                 formatter,
-                "the commit {commit} of {folder} is gone from every repository that mxv can read"
+                "the commit {commit} of {} is gone from every repository that mxv can read",
+                printable(folder)
             ),
             Self::RootFileChanged { path, .. } => write!(
                 formatter,
@@ -828,23 +862,7 @@ impl fmt::Display for ArchiveFailure {
                 "the archive of {name} holds files that the host {owner} kept, and mxv has no hook to check them, so it restored nothing"
             ),
             Self::RestoreMirrorMissing { name, checkouts } => {
-                write!(
-                    formatter,
-                    "mxv cannot restore {name}, because the mirror that held its pins is gone:"
-                )?;
-                for loss in checkouts {
-                    write!(formatter, "\n- {}: {}", loss.folder, seen(&loss.mirror))?;
-                }
-                write!(
-                    formatter,
-                    "\nRestoring from origin would lose what only the mirror held, and it restores a commit only when origin holds it"
-                )?;
-                for loss in checkouts {
-                    for item in &loss.items {
-                        write!(formatter, "\n- {}: {}", loss.folder, printable(item))?;
-                    }
-                }
-                Ok(())
+                fmt_mirrors_missing(formatter, name, checkouts)
             }
         }
     }

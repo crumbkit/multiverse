@@ -940,3 +940,105 @@ fn the_refusals_of_up_and_restart_escape_each_write_path_in_their_text_and_their
         );
     }
 }
+
+/// The name of a repository's directory that holds a line separator, a
+/// zero-width space and U+202E.
+const HOSTILE_FOLDER: &str = "li\u{2028}ne co\u{200b}py re\u{202e}verse";
+
+/// Creates the workspace `hidden` of a repository whose directory is named
+/// [`HOSTILE_FOLDER`], and returns its checkout.
+fn with_hostile_folder(setup: &Setup) -> PathBuf {
+    fs::rename(setup.root().join("app"), setup.root().join(HOSTILE_FOLDER)).unwrap();
+    let repository = format!("./{HOSTILE_FOLDER}");
+    let (exit, document) = setup.piped(&["new", "hidden", "--repo", &repository]);
+    assert_eq!(exit, 0, "{document}");
+    setup.root().join("mxv/hidden").join(HOSTILE_FOLDER)
+}
+
+/// Runs `mxv` with `args` without `--json` and with it, fails unless both
+/// refuse with `code` and show [`HOSTILE_FOLDER`] escaped, and returns the
+/// document.
+fn refused_with_escapes(setup: &Setup, args: &[&str], code: &str) -> Value {
+    let run = |json: Option<&str>| {
+        // `--json` goes first, because each word after a task is the task's.
+        setup
+            .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
+            .args(json)
+            .args(args)
+            .timeout(DEADLINE)
+            .output()
+            .unwrap()
+    };
+    let output = run(None);
+    assert!(!output.status.success(), "{args:?}");
+    assert_three_escaped(&String::from_utf8(output.stderr).unwrap());
+
+    let document: Value = serde_json::from_slice(&run(Some("--json")).stdout).unwrap();
+    assert_eq!(document["code"], code, "{document}");
+    assert_three_escaped(document["message"].as_str().unwrap());
+    document
+}
+
+#[test]
+fn the_refusal_of_archive_escapes_the_folder_of_a_checkout_that_it_cannot_read() {
+    let setup = Setup::new();
+    let checkout = with_hostile_folder(&setup);
+    git(&checkout, &["switch", "--quiet", "--orphan", "empty"]);
+
+    let document = refused_with_escapes(
+        &setup,
+        &["archive", "-w", "hidden", "--yes"],
+        "mxv::archive::checkout_unusable",
+    );
+
+    assert_eq!(document["fields"]["folder"], HOSTILE_FOLDER, "{document}");
+}
+
+#[test]
+fn the_refusal_of_restore_escapes_the_folder_of_a_checkout_whose_mirror_is_gone() {
+    let setup = Setup::new();
+    with_hostile_folder(&setup);
+    let (_, shown) = setup.piped(&["show", "hidden", "--full"]);
+    let mirror = shown["data"][0]["checkouts"][0]["mirror"].as_str().unwrap();
+    let (exit, document) = setup.piped(&["archive", "-w", "hidden", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    fs::remove_dir_all(mirror).unwrap();
+
+    refused_with_escapes(
+        &setup,
+        &["restore", "hidden", "--yes"],
+        "mxv::restore::mirror_missing",
+    );
+}
+
+#[test]
+fn the_refusal_of_a_task_that_two_checkouts_hold_escapes_their_folders() {
+    let setup = Setup::new();
+    let first = with_hostile_folder(&setup);
+    let repository = format!("./{HOSTILE_FOLDER}");
+    let (exit, document) = setup.piped(&[
+        "add",
+        "-w",
+        "hidden",
+        "--repo",
+        &repository,
+        "--as",
+        "second",
+    ]);
+    assert_eq!(exit, 0, "{document}");
+    let task = "[tasks.check]\nargv = [\"true\"]\n";
+    write(&first.join("mxv.toml"), task);
+    write(&first.with_file_name("second").join("mxv.toml"), task);
+
+    let document = refused_with_escapes(
+        &setup,
+        &["run", "-w", "hidden", "check"],
+        "mxv::task::ambiguous",
+    );
+
+    assert_three_escaped(document["recovery"]["text"].as_str().unwrap());
+    assert_eq!(
+        document["fields"]["checkouts"][0], HOSTILE_FOLDER,
+        "{document}"
+    );
+}

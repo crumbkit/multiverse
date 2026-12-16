@@ -67,7 +67,7 @@ pub(crate) enum TaskFailure {
         code = TASK_AMBIGUOUS,
         recovery = Recovery::hint(format!(
             "choose a checkout with --repo, such as `mxv run -w {workspace} --repo {} {}`",
-            checkouts.first().map_or("CHECKOUT", String::as_str),
+            printable(checkouts.first().map_or("CHECKOUT", String::as_str)),
             printable(task)
         )),
         field(
@@ -125,7 +125,7 @@ impl fmt::Display for TaskFailure {
                 formatter,
                 "the task {} is in several checkouts: {}",
                 printable(task),
-                checkouts.join(", ")
+                listed(checkouts)
             ),
             Self::JsonRefused => formatter.write_str(
                 "--json is not available, because mxv run hands the terminal to the task",

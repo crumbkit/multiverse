@@ -12,7 +12,7 @@ use multiverse::{
 };
 
 use crate::failures::{remove_volumes_line, shown};
-use crate::question::seen;
+use crate::question::{listed, seen};
 use binds::{check_failure, refused_bind, unit_port};
 use grants::fmt_not_granted;
 pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
@@ -1054,7 +1054,7 @@ impl fmt::Display for RunFailure {
             } => write!(
                 formatter,
                 "the workspace {workspace} has docker volumes, which may hold data: {}",
-                volumes.join(", ")
+                listed(volumes)
             ),
             Self::VolumeRenamed { .. }
             | Self::Unrunnable { .. }
@@ -1324,16 +1324,12 @@ impl RunFailure {
             {
                 formatter.write_str(message)
             }
-            Self::Unrunnable {
-                unit: Some(unit),
-                message,
-                ..
-            } => write!(formatter, "phase cannot run the unit {unit}: {message}"),
-            Self::Unrunnable {
-                unit: None,
-                message,
-                ..
-            } => write!(formatter, "phase cannot run the manifest: {message}"),
+            Self::Unrunnable { unit, message, .. } => {
+                let unit = unit.as_deref().map(printable);
+                let place =
+                    unit.map_or_else(|| "manifest".to_owned(), |unit| format!("unit {unit}"));
+                write!(formatter, "phase cannot run the {place}: {message}")
+            }
             Self::BuildFailed {
                 process,
                 code,
