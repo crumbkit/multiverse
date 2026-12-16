@@ -64,11 +64,14 @@ workspace may need to act on.
   manifest's secret sources and the starmap binds". mxv takes starmap
   0.4.6.
 - `mxv logs` prints the log of a unit in mxv's run record even when the
-  workspace's manifest, such as its `mxv.toml`, cannot be read or does not
-  parse. It warns on standard error that the manifest cannot be used.
-  Before, it failed and printed no log lines. The record holds each unit
-  that `mxv up` started until `mxv down` stops it. For any other unit,
-  `mxv logs` still fails with the manifest's error, such as
+  workspace's manifest, such as its `mxv.toml`, cannot be read or does
+  not parse. It warns on standard error that the manifest cannot be
+  used. Before, it failed and printed no log lines. The record holds
+  each unit that `mxv up` started until mxv stops it or cleans up after
+  it, for example when `mxv down` runs or when a failed `mxv up` stops
+  the units it had started. A unit that ends by itself stays in the
+  record until then. For a unit that is not in the record, `mxv logs`
+  still fails with the manifest's error, such as
   `mxv::manifest::invalid`, because the manifest may declare the unit.
 
 ## [0.12.0] - 2026-12-15
