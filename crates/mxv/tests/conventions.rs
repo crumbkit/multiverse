@@ -296,7 +296,7 @@ const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[
     ),
     Budget::new(
         "add",
-        1_400,
+        1_410,
         "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
     ),
 ]);

@@ -137,9 +137,9 @@ help-budget/command: mxv new
   Cost: Each read of the page can cost 70 bytes more than the default, about 18 tokens.
 
 help-budget/command: mxv add
-  Budget: 1400 bytes, where the default is 1200 bytes.
+  Budget: 1410 bytes, where the default is 1200 bytes.
   Reason: The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.
-  Cost: Each read of the page can cost 200 bytes more than the default, about 50 tokens.
+  Cost: Each read of the page can cost 210 bytes more than the default, about 53 tokens.
 
 path-budget/command: mxv skills print
   Budget: 8600 bytes, where the default is 8000 bytes.

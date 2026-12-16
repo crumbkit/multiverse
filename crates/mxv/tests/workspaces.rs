@@ -3286,6 +3286,37 @@ fn a_workspace_clone_of_an_origin_with_only_a_user_name_or_a_token_holds_neither
 }
 
 #[test]
+fn the_password_note_prints_a_direction_reversing_character_in_a_checkouts_name_as_its_code() {
+    let setup = Setup::new();
+    let name = "re\u{202e}verse";
+    let repository = setup.root().join(name);
+    fs::rename(&setup.clone, &repository).unwrap();
+    git(
+        &repository,
+        &["remote", "set-url", "origin", PASSWORD_ORIGIN],
+    );
+    reaching(
+        &setup,
+        "example.invalid/acme/app.git",
+        PASSWORD_ORIGIN,
+        "origin.git",
+    );
+    let command = setup.command(&["new", "reading-list", "--repo", name]);
+    let (exit, stdout, stderr) = outputs(command);
+    assert_eq!(exit, 0, "{stdout}{stderr}");
+    assert!(setup.workspace("reading-list").join(name).is_dir());
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("note: re\\u{202e}verse's origin address contains"))
+            .count(),
+        1,
+        "{stderr:?}"
+    );
+    assert!(!stderr.contains('\u{202e}'), "{stderr:?}");
+}
+
+#[test]
 fn new_json_carries_the_password_note_and_no_password() {
     let setup = Setup::new();
     git(
