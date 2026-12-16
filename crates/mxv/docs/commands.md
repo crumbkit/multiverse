@@ -110,7 +110,7 @@ mxv new triage --repo app --repo web --dry-run
 
 Effects: additive, not idempotent, open-world.
 
-Children: no lines; each note is a line on standard error.
+Children: none. mxv prints each note on its own line on standard error.
 
 ## `mxv add`
 
@@ -159,7 +159,7 @@ mxv add -w triage --repo web --dry-run
 
 Effects: additive, not idempotent, open-world.
 
-Children: no lines; each note is a line on standard error.
+Children: none. mxv prints each note on its own line on standard error.
 
 ## `mxv list`
 

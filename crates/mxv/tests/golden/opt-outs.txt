@@ -132,9 +132,9 @@ twins/no-twin: mxv new triage --repo app --dry-run
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
 
 help-budget/command: mxv new
-  Budget: 1260 bytes, where the default is 1200 bytes.
+  Budget: 1270 bytes, where the default is 1200 bytes.
   Reason: The page says that each note prints on standard error, beside seven options and two examples.
-  Cost: Each read of the page can cost 60 bytes more than the default, about 15 tokens.
+  Cost: Each read of the page can cost 70 bytes more than the default, about 18 tokens.
 
 help-budget/command: mxv add
   Budget: 1400 bytes, where the default is 1200 bytes.
@@ -153,10 +153,10 @@ root-verbs: mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up,
   Reason: Workspaces are mxv's everyday resource, and people type these verbs many times a day.
 
 children: mxv new
-  Declares: The text prints lines under each row for its notes, and help describes them as: no lines; each note is a line on standard error.
+  Declares: The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error.
 
 children: mxv add
-  Declares: The text prints lines under each row for its notes, and help describes them as: no lines; each note is a line on standard error.
+  Declares: The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error.
 
 children: mxv needs
   Declares: The text prints lines under each row for its warnings, and help describes them as: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.

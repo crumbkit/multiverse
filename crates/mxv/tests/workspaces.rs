@@ -3253,11 +3253,36 @@ fn a_workspace_clone_of_an_origin_with_a_password_holds_no_password_in_its_confi
         "https://example.invalid/acme/app"
     );
     assert_noted_on_one_line(&stderr, "app");
-    assert!(!stdout.contains("password"), "{stdout}");
+    assert!(!stdout.contains("sign-in details"), "{stdout}");
     assert!(
         !stdout.contains("s3cret") && !stderr.contains("s3cret"),
         "{stdout}{stderr}"
     );
+}
+
+#[test]
+fn a_workspace_clone_of_an_origin_with_only_a_user_name_or_a_token_holds_neither_and_is_noted() {
+    for detail in ["someone", "t0ken"] {
+        let setup = Setup::new();
+        let url = format!("https://{detail}@example.invalid/acme/app");
+        git(&setup.clone, &["remote", "set-url", "origin", &url]);
+        reaching(&setup, "example.invalid/acme/app.git", &url, "origin.git");
+        let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+        let (exit, stdout, stderr) = outputs(command);
+        assert_eq!(exit, 0, "{stdout}{stderr}");
+        let checkout = setup.workspace("reading-list").join("app");
+        let config = fs::read_to_string(checkout.join(".git/config")).unwrap();
+        assert!(!config.contains(detail), "{config}");
+        assert_eq!(
+            git(&checkout, &["remote", "get-url", "origin"]).trim(),
+            "https://example.invalid/acme/app"
+        );
+        assert_noted_on_one_line(&stderr, "app");
+        assert!(
+            !stdout.contains(detail) && !stderr.contains(detail),
+            "{stdout}{stderr}"
+        );
+    }
 }
 
 #[test]
@@ -3301,7 +3326,7 @@ fn a_workspace_clone_of_an_ssh_origin_keeps_its_user_name_and_prints_no_password
     let checkout = setup.workspace("reading-list").join("app");
     assert_eq!(git(&checkout, &["remote", "get-url", "origin"]).trim(), url);
     assert!(
-        !stdout.contains("password") && !stderr.contains("password"),
+        !stdout.contains("sign-in details") && !stderr.contains("sign-in details"),
         "{stdout}{stderr}"
     );
 }
@@ -3336,8 +3361,8 @@ fn add_leaves_the_password_of_the_added_checkouts_origin_out_of_its_clone_and_no
         "https://example.invalid/acme/lib"
     );
     assert_noted_on_one_line(&stderr, "lib");
-    assert!(!stderr.contains(" of app "), "{stderr}");
-    assert!(!stdout.contains("password"), "{stdout}");
+    assert!(!stderr.contains("app's origin"), "{stderr}");
+    assert!(!stdout.contains("sign-in details"), "{stdout}");
     assert!(
         !stdout.contains("s3cret") && !stderr.contains("s3cret"),
         "{stdout}{stderr}"

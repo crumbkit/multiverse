@@ -127,7 +127,7 @@
           ]
         },
         "notes": {
-          "description": "The notes, joined with a space, for each checkout whose origin held\na password, which mxv left out of the clone's copy of the origin, so\na fetch or a push in the clone asks git's credential helper for it.\nEach note ends with a full stop. Null when no origin held one, and on a\ndry run.",
+          "description": "The notes, joined with a space, for each checkout whose origin held\nsign-in details, which may be a user name, a password or a token.\nmxv left them out of the clone's copy of the origin, so git uses the\nperson's credential helper or asks the person when a fetch or a push\nin the clone needs them. Each note ends with a full stop. Null when\nmxv left none out, and on a dry run.",
           "type": [
             "string",
             "null"

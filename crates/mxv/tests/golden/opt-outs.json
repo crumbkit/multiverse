@@ -282,13 +282,13 @@
       "applies_to": "mxv new",
       "reason": "The page says that each note prints on standard error, beside seven options and two examples.",
       "costs": [
-        "Each read of the page can cost 60 bytes more than the default, about 15 tokens."
+        "Each read of the page can cost 70 bytes more than the default, about 18 tokens."
       ],
       "budget": {
-        "bytes": 1260,
+        "bytes": 1270,
         "default": 1200,
-        "extra_bytes": 60,
-        "extra_tokens": 15
+        "extra_bytes": 70,
+        "extra_tokens": 18
       }
     },
     {
@@ -330,12 +330,12 @@
     {
       "declaration": "children",
       "applies_to": "mxv new",
-      "declares": "The text prints lines under each row for its notes, and help describes them as: no lines; each note is a line on standard error."
+      "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
     },
     {
       "declaration": "children",
       "applies_to": "mxv add",
-      "declares": "The text prints lines under each row for its notes, and help describes them as: no lines; each note is a line on standard error."
+      "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
     },
     {
       "declaration": "children",

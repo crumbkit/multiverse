@@ -33,9 +33,10 @@ workspace may need to act on.
   `mxv proxy install` return it whenever no person can answer the trust
   question, including when a coding agent runs them at a terminal.
   A script that matches on the old code must match on the new one.
-- A workspace clone of a repository whose origin holds a password no longer
-  copies that password into the clone's `.git/config`. `mxv new` and
-  `mxv add` say when they left a password out.
+- A workspace clone of a repository whose origin holds sign-in details,
+  which may be a user name, a password or a token, no longer copies them
+  into the clone's `.git/config`, except an SSH user name. `mxv new` and
+  `mxv add` say when they left sign-in details out.
 - `mxv sweep` and the sweep before `mxv new` say that mxv could not check
   whether a branch merged, and why, when `gh` is missing, fails, times out
   or prints a list that mxv cannot read. Before, they said the branch was

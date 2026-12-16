@@ -475,9 +475,10 @@ pub trait Backend {
     /// Clones the bare `mirror` into `checkout` with `--shared` and without
     /// git's templates, so the clone borrows the mirror's objects and starts
     /// with no hooks, and checks out no files yet. It then sets the clone's
-    /// `origin` to `url` without its password, as [`GitRemote::url`]
-    /// prints it, so a push or a fetch in the clone goes to the origin
-    /// itself and the clone's config holds no password.
+    /// `origin` to `url` as [`GitRemote::url`] prints it, without sign-in
+    /// details other than an SSH user name, so a push or a fetch in the
+    /// clone goes to the origin itself and the clone's config holds no
+    /// password and no token.
     ///
     /// # Errors
     ///

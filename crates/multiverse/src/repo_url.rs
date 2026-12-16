@@ -158,9 +158,10 @@ impl GitRemote {
         &self.text
     }
 
-    /// Reports whether reading the origin left a password or other user
-    /// information out of its [`RepoUrl`], so the text that git reads
-    /// differs from the text that [`GitRemote::url`] prints.
+    /// Reports whether reading the origin left sign-in details, which may be
+    /// a user name, a password or a token, out of its [`RepoUrl`], so the
+    /// text that git reads differs from the text that [`GitRemote::url`]
+    /// prints.
     #[must_use]
     pub fn dropped_password(&self) -> bool {
         self.url.to_string() != self.text

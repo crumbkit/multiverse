@@ -291,7 +291,7 @@ const PATH_BUDGETS: PathBudgets<'_> =
 const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[
     Budget::new(
         "new",
-        1_260,
+        1_270,
         "The page says that each note prints on standard error, beside seven options and two examples.",
     ),
     Budget::new(

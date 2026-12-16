@@ -41,10 +41,11 @@ pub(crate) struct NewRow {
     /// mxv's own, or null.
     warnings: Option<String>,
     /// The notes, joined with a space, for each checkout whose origin held
-    /// a password, which mxv left out of the clone's copy of the origin, so
-    /// a fetch or a push in the clone asks git's credential helper for it.
-    /// Each note ends with a full stop. Null when no origin held one, and on a
-    /// dry run.
+    /// sign-in details, which may be a user name, a password or a token.
+    /// mxv left them out of the clone's copy of the origin, so git uses the
+    /// person's credential helper or asks the person when a fetch or a push
+    /// in the clone needs them. Each note ends with a full stop. Null when
+    /// mxv left none out, and on a dry run.
     notes: Option<String>,
 }
 
@@ -69,8 +70,10 @@ impl Row for NewRow {
     // standard error, and no column holds them. crumbkit's `--json` holds
     // the children field beside the columns, and the field is one string, so
     // crumbkit prints no child line for it.
-    const CHILDREN: Option<Children<Self>> =
-        Some(Children::field("notes").help("no lines; each note is a line on standard error."));
+    const CHILDREN: Option<Children<Self>> = Some(
+        Children::field("notes")
+            .help("none. mxv prints each note on its own line on standard error."),
+    );
 }
 
 /// Reports whether `checkout` holds an `mxv.toml`: in the checkout once it
