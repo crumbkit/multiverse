@@ -47,7 +47,7 @@ workspace may need to act on.
   secret references". A failure to replace a starmap file's binds with the
   manifest's secret sources also names only the codes, and ends "check the
   manifest's secret sources and the starmap binds". mxv takes starmap
-  0.4.5.
+  0.4.6.
 
 ## [0.12.0] - 2026-12-15
 

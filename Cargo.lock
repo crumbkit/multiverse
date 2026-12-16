@@ -2054,9 +2054,9 @@ checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"
-version = "0.11.3"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -2309,9 +2309,9 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "starmap"
-version = "0.4.5"
+version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0819074583fb5f4418fd0f95b293340fef33b14a2e46454e1ab99804a7541a9"
+checksum = "ce83652f7c709373f06bc8cec92d35566d0a474e4d44ab0b7f29f286f74ac65e"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -2324,9 +2324,9 @@ dependencies = [
 
 [[package]]
 name = "starmap-resolve"
-version = "0.4.5"
+version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc48ef65bfea60165beeab251e9ceeeaaf7b5eae003c2f2077916dfe2887fa49"
+checksum = "dc9bf68bbf0e3f9d77aa734d6dd42dc01a7f8d1e185fdc62c4ea316dd71e870a"
 dependencies = [
  "core-foundation",
  "crumbkit-process",
