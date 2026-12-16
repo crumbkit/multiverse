@@ -277,7 +277,7 @@ fn an_install_without_a_terminal_leaves_caddy_started_and_asks_for_a_person() {
     let error = run_install(&calls, &mut || false, false, false).unwrap_err();
     assert_eq!(*calls.borrow(), ["start", "trusted"]);
     assert!(
-        format!("{error:?}").contains("TrustNeedsTerminal"),
+        format!("{error:?}").contains("TrustNeedsPerson"),
         "{error:?}"
     );
 }

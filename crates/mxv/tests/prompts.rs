@@ -497,7 +497,7 @@ fn proxy_trust_with_no_input_refuses_at_a_terminal() {
         &args,
         "with --no-input at a terminal",
         setup.at_terminal(&args),
-        "mxv::proxy::trust_needs_terminal",
+        "mxv::proxy::trust_needs_person",
     );
 }
 
@@ -568,7 +568,7 @@ fn mxv_grant_run_by_an_agent_at_a_terminal_refuses_and_saves_no_stable_id() {
 }
 
 #[test]
-fn mxv_proxy_trust_run_by_an_agent_at_a_terminal_fails_with_trust_needs_terminal() {
+fn mxv_proxy_trust_run_by_an_agent_at_a_terminal_fails_with_trust_needs_person() {
     let setup = Setup::new();
     let args = ["proxy", "trust"];
 
@@ -578,7 +578,7 @@ fn mxv_proxy_trust_run_by_an_agent_at_a_terminal_fails_with_trust_needs_terminal
         &args,
         "by an agent at a terminal",
         (exit, document("mxv proxy trust", &shown)),
-        "mxv::proxy::trust_needs_terminal",
+        "mxv::proxy::trust_needs_person",
     );
 }
 

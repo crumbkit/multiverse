@@ -271,7 +271,7 @@ fn trust_without_a_terminal_refuses_and_names_the_person_to_ask() {
     let (exit, document, errors) = setup.json_and_errors(&["proxy", "trust"]);
     assert_eq!(exit, 1, "{document}{errors}");
     let text = document.to_string();
-    assert!(text.contains("mxv::proxy::trust_needs_terminal"), "{text}");
+    assert!(text.contains("mxv::proxy::trust_needs_person"), "{text}");
     assert!(text.contains("mxv proxy trust"), "{text}");
 }
 
@@ -813,7 +813,7 @@ fn a_real_caddy_that_install_starts_before_any_route_exists_leaves_the_trust_to_
     assert!(
         document
             .to_string()
-            .contains("mxv::proxy::trust_needs_terminal"),
+            .contains("mxv::proxy::trust_needs_person"),
         "{document}"
     );
     let (exit, status) = setup.json(&["proxy", "status"]);
@@ -1024,7 +1024,7 @@ fn a_real_caddy_that_install_starts_with_no_input_at_a_terminal_leaves_the_trust
     let (exit, document) = setup.at_terminal(&["proxy", "install"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(
-        document["code"], "mxv::proxy::trust_needs_terminal",
+        document["code"], "mxv::proxy::trust_needs_person",
         "{document}"
     );
     assert_eq!(document["recovery"]["kind"], "terminal", "{document}");
@@ -1048,7 +1048,7 @@ fn a_real_caddy_that_install_starts_leaves_the_trust_to_a_person_at_a_terminal()
     assert!(
         document
             .to_string()
-            .contains("mxv::proxy::trust_needs_terminal"),
+            .contains("mxv::proxy::trust_needs_person"),
         "{document}"
     );
     assert!(

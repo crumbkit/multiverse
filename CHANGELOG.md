@@ -23,6 +23,10 @@ workspace may need to act on.
   coding agent runs it, as `mxv remove` already did, so an agent in a
   terminal pane gets the refusal a script gets instead of a question it
   cannot answer.
+- The failure code `mxv::proxy::trust_needs_terminal` is renamed
+  `mxv::proxy::trust_needs_person`, because `mxv proxy trust` and
+  `mxv proxy install` now refuse a coding agent at a terminal with it too.
+  A script that matches on the old code must match on the new one.
 - `mxv sweep` and the sweep before `mxv new` say that mxv could not check
   whether a branch merged, and why, when `gh` is missing, fails, times out
   or prints a list that mxv cannot read. Before, they said the branch was

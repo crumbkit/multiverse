@@ -2077,7 +2077,7 @@ first, need a terminal and raise the system's own password prompt, so an agent
 never runs them and a person runs one of them once. No flag answers their
 question. Without a terminal, with `--no-input`, or when a coding agent runs
 them, `mxv proxy trust` refuses
-with `mxv::proxy::trust_needs_terminal`, and `mxv proxy install` still starts
+with `mxv::proxy::trust_needs_person`, and `mxv proxy install` still starts
 Caddy and then refuses with the same code. A machine with no workspace that
 declares a route gets a Caddy that holds only its certificate authority, so a
 person can trust it before the first route exists. `mxv proxy install` never
