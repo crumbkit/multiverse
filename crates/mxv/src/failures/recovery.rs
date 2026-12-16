@@ -3,10 +3,11 @@
 use std::path::Path;
 
 use crumbkit::Recovery;
-use multiverse::{Allow, Error, OtherFiles};
+use multiverse::{Allow, Error, OtherFiles, SshRefusal, printable};
 
 use super::origin::repository_origin_recovery;
-use super::{forced, lock_recovery, remove_line, shown, ssh_recovery};
+use super::{forced, lock_recovery, remove_line};
+use crate::question::seen;
 
 /// Returns the recovery of a removal that a process outside phase stops.
 pub(super) fn remove_in_use_recovery(name: &str, allow: Allow) -> Recovery {
@@ -20,16 +21,23 @@ pub(super) fn remove_in_use_recovery(name: &str, allow: Allow) -> Recovery {
 /// Returns the next step when `found`, which a stopped restore did not make,
 /// is at the directory `path` that it made.
 fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
-    let path = shown(path);
+    let path = seen(path);
     Recovery::hint(match found {
         OtherFiles::Link => format!(
             "move or delete the symbolic link {path}, which the stopped restore did not make, and run the command again"
         ),
         OtherFiles::Entries(paths) => format!(
             "move or delete these entries of {path}, which the stopped restore did not make, and run the command again: {}",
-            paths.join(", ")
+            crate::question::listed(paths)
         ),
     })
+}
+
+/// Returns the next step when `origin` has no default branch.
+fn origin_no_branch(origin: &str) -> Recovery {
+    Recovery::hint(format!(
+        "push a commit to the default branch of {origin}, or check that `git ls-remote --symref {origin} HEAD` names a branch, and run the command again"
+    ))
 }
 
 /// Returns the next step after a technical failure of the library.
@@ -38,54 +46,51 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
         Error::RepositoryNotFound { .. } => {
             Recovery::hint("pass --repo the path of a git repository that has a working tree")
         }
-        Error::NoOrigin { repository } => Recovery::hint(format!(
-            "add a remote named origin to {}",
-            shown(repository)
-        )),
+        Error::NoOrigin { repository } => {
+            Recovery::hint(format!("add a remote named origin to {}", seen(repository)))
+        }
         Error::OriginRefused {
             repository,
             refusal,
         } => repository_origin_recovery(repository, *refusal),
         Error::EmptyOrigin { repository } => Recovery::hint(format!(
             "push an initial commit to the default branch of origin, such as with `git commit --allow-empty -m 'Start' && git push -u origin HEAD:main` in {}, and run the command again",
-            shown(repository)
+            seen(repository)
         )),
         Error::NoDefaultBranch { repository } => Recovery::hint(format!(
             "push an initial commit to the default branch of origin, or run `git remote set-head origin --auto` in {} when origin already has one",
-            shown(repository)
+            seen(repository)
         )),
-        Error::OriginNoBranch { origin, .. } => Recovery::hint(format!(
-            "push a commit to the default branch of {origin}, or check that `git ls-remote --symref {origin} HEAD` names a branch, and run the command again"
-        )),
+        Error::OriginNoBranch { origin, .. } => origin_no_branch(&printable(&origin.to_string())),
         Error::ProgramMissing { .. } => Recovery::hint("install git and put it on PATH"),
         Error::CommandFailed { .. } => {
             Recovery::hint("fix the cause that git's message names, and run the command again")
         }
         Error::TimedOut { operation, dir, .. } => Recovery::hint(format!(
             "check that git {operation} can finish in {}, such as that its origin answers and no other git command holds a lock there, and run the command again; when `mxv list` still lists the workspace, `mxv remove <NAME> --force` removes what is left",
-            shown(dir)
+            seen(dir)
         )),
         Error::StateUnreadable { path, .. } => {
-            Recovery::hint(format!("make {} readable", shown(path)))
+            Recovery::hint(format!("make {} readable", seen(path)))
         }
         Error::CorruptRecord { path, .. } => Recovery::hint(format!(
             "repair {} or delete it, which makes mxv forget that workspace",
-            shown(path)
+            seen(path)
         )),
         Error::NewerRecord { .. } => {
             Recovery::hint("upgrade mxv to the version that wrote the record, or a later one")
         }
         Error::Inaccessible { path, .. } => Recovery::hint(format!(
             "make the directories above {} searchable, and run the command again",
-            shown(path)
+            seen(path)
         )),
         Error::MismatchedRecord { path, .. } => Recovery::hint(format!(
             "rename {} to the name that it holds, or delete it, which makes mxv forget that workspace",
-            shown(path)
+            seen(path)
         )),
         Error::Unwritable { path, .. } => Recovery::hint(format!(
             "make {} writable, and run the command again",
-            shown(path)
+            seen(path)
         )),
         Error::ProcessUnstartable { process, .. } => Recovery::hint(format!(
             "check that the cwd of {process} in mxv.toml exists in the checkout, and run the command again"
@@ -101,24 +106,31 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
             "wait for the other mxv command that fetches the mirror to finish, such as another `mxv new` of the same repository, and run the command again",
         ),
         Error::MirrorFetchFailed { origin, .. } => Recovery::hint(format!(
-            "check that the machine is online and that `git ls-remote {origin}` works with your credentials, and run the command again"
+            "check that the machine is online and that `git ls-remote {}` works with your credentials, and run the command again",
+            printable(&origin.to_string())
         )),
         Error::SshRefused {
             login,
             port,
             refusal,
             ..
-        } => ssh_recovery(error.ssh_host().unwrap_or(login), login, *port, *refusal),
+        } => ssh_recovery(
+            &printable(error.ssh_host().unwrap_or(login)),
+            &printable(login),
+            *port,
+            *refusal,
+        ),
         Error::TemplateInvalid { path, .. } => Recovery::hint(format!(
             "fix {} as the README's section on templates describes, with a top-level [template] table that lists its origins, or move it out of the templates directory, and run the command again; `--manifest <FILE>` copies a file of your choice in place of a template",
-            shown(path)
+            seen(path)
         )),
         Error::TemplateAmbiguous { origin, .. } => Recovery::hint(format!(
-            "list {origin} in the [template] table of one template only, or pass `--manifest <FILE>` to choose the file, and run the command again"
+            "list {} in the [template] table of one template only, or pass `--manifest <FILE>` to choose the file, and run the command again",
+            printable(origin)
         )),
         Error::ManifestUntrusted { path, .. } => Recovery::hint(format!(
             "read {}, copy it to a file of your own outside every git repository and outside the workspaces' root, such as a template in the config directory's `mxv/templates`, and pass that file to `--manifest`",
-            shown(path)
+            seen(path)
         )),
         Error::Busy { .. } | Error::GrantsBusy { .. } | Error::KeychainRefused { .. } => {
             lock_recovery(error)
@@ -143,7 +155,8 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
             "read docker's message, fix what `docker {operation}` reports, such as an image name that cannot be pulled, and run the command again"
         )),
         Error::DockerForeign { kind, name } => Recovery::hint(format!(
-            "find out who made the docker {kind} {name}, rename or remove it with docker if nobody needs it, and run the command again"
+            "find out who made the docker {kind} {}, rename or remove it with docker if nobody needs it, and run the command again",
+            printable(name)
         )),
         Error::Phase { .. } => Recovery::hint(
             "read phase's message, fix what it names, and run the command again; `mxv status` shows what runs",
@@ -178,4 +191,30 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
         | Error::HostFilesTooLarge { .. } => Recovery::Retry,
         _ => Recovery::Retry,
     }
+}
+
+/// Returns what a person does about ssh's `refusal` to connect to `host`
+/// as `login`, which is `user@host` or `host`, on `port`. A changed host key
+/// may mean that someone stands between the person and the host, so its
+/// advice never says to accept the new key without finding out why it
+/// changed.
+fn ssh_recovery(host: &str, login: &str, port: Option<u16>, refusal: SshRefusal) -> Recovery {
+    let ssh = port.map_or_else(
+        || format!("ssh {login}"),
+        |port| format!("ssh -p {port} {login}"),
+    );
+    // A known hosts file names a host on another port as `[host]:port`,
+    // which a shell would read as a pattern unless it is quoted.
+    let known = port.map_or_else(|| host.to_owned(), |port| format!("'[{host}]:{port}'"));
+    Recovery::hint(match refusal {
+        SshRefusal::AuthenticationFailed => format!(
+            "load your key into ssh-agent with `ssh-add`, check that `ssh-add -l` lists a key that {host} accepts, and run the command again"
+        ),
+        SshRefusal::HostKeyUnverified => format!(
+            "run `{ssh}` in a terminal once, compare the fingerprint it shows with the one that {host} publishes, answer yes if they match, and run the command again"
+        ),
+        SshRefusal::HostKeyChanged => format!(
+            "the key of {host} differs from the one in your known hosts file; find out why before you trust it, then remove the old key with `ssh-keygen -R {known}`, connect once by hand with `{ssh}`, and run the command again"
+        ),
+    })
 }

@@ -571,6 +571,24 @@ fn a_kept_line_escapes_control_characters_in_an_object_name() {
 }
 
 #[test]
+fn a_kept_line_escapes_an_arabic_letter_mark_in_the_user_name() {
+    let kept = Kept {
+        user: "a\u{61c}b".to_owned(),
+        ..one_kept(vec![object("api-db", "trigger", "copy")], 1)
+    };
+    let warning = kept_warning(&kept);
+    assert!(
+        warning.starts_with("the MySQL account `a\\u{61c}b` is no longer used"),
+        "{warning:?}"
+    );
+    let line = kept_line(&kept);
+    assert!(
+        line.starts_with("mysql account a\\u{61c}b is no longer used"),
+        "{line:?}"
+    );
+}
+
+#[test]
 fn a_kept_line_keeps_an_ordinary_name_whole() {
     let kept = one_kept(
         vec![

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crumbkit::{Call, Code, Failure, Recovery, Run, Sink};
 use multiverse::phase::Cancel;
 use multiverse::{
-    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart,
+    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, printable,
 };
 
 use crate::cli::ExecArgs;
@@ -70,7 +70,10 @@ pub(crate) enum ExecFailure {
     /// The command could not start in the process's context.
     #[failure(
         code = EXEC_UNSTARTABLE,
-        hint = "check that the command's program exists on the PATH of {process}, or give its full path, and run the command again",
+        recovery = Recovery::hint(format!(
+            "check that the command's program exists on the PATH of {}, or give its full path, and run the command again",
+            printable(process)
+        )),
         field(workspace = workspace, process = process, reason = reason)
     )]
     Unstartable {
@@ -121,17 +124,21 @@ impl fmt::Display for ExecFailure {
         match self {
             Self::NotRunning { workspace, process } => write!(
                 formatter,
-                "{process} of the workspace {workspace} is not running, so mxv runs no command in its context"
+                "{} of the workspace {workspace} is not running, so mxv runs no command in its context",
+                printable(process)
             ),
             Self::Unstartable {
                 process, reason, ..
             } => write!(
                 formatter,
-                "the command could not start in the context of {process}: {reason}"
+                "the command could not start in the context of {}: {}",
+                printable(process),
+                printable(reason)
             ),
             Self::UnstartableInWorkspace { workspace, reason } => write!(
                 formatter,
-                "the command could not start in the workspace {workspace}: {reason}"
+                "the command could not start in the workspace {workspace}: {}",
+                printable(reason)
             ),
             Self::SandboxedTerminal { process, .. } => write!(
                 formatter,

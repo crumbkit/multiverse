@@ -514,7 +514,7 @@ pub(crate) fn repair(
         .map_err(MxvFailure::from)?;
     let (repaired, finish) = match question(&name, &planned) {
         Some(text) if !dry => {
-            output.confirm(args.yes, &text)?;
+            crate::question::confirm(output, args.yes, &text)?;
             // The person confirmed one repair, so the library locks every
             // name it touches, plans the records again, and refuses before
             // anything changes when that plan is another repair.
@@ -719,7 +719,7 @@ fn orphans(
         .collect();
     let dry = output.is_dry_run();
     if !dry && !swept.is_empty() {
-        output.confirm(args.yes, &sweep_question(&swept))?;
+        crate::question::confirm(output, args.yes, &sweep_question(&swept))?;
     }
     // A failure keeps its item, or names what of it is gone, with the error
     // as the reason, and the sweep goes on, so the result still names each
