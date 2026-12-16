@@ -95,24 +95,33 @@ jobs:
           docker pull --quiet busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
           docker tag busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec busybox:1.37.0
       # The host servers that mxv runs from PATH: the PostgreSQL of the
-      # runner's image, Redis from Redis's apt repository, because Ubuntu
-      # 24.04's own redis-server is 7.0, older than mxv's floor of 7.2, and
-      # Mailpit 1.27.6, mxv's floor, checked against the sha256 of its
-      # GitHub release asset. The tests of crates/multiverse/src/host_binary
-      # check each one against its floor, and MXV_REQUIRE_HOST_BINARIES makes
-      # a missing one, Rustack and MySQL included, fail them here, where
+      # runner's image, Redis 7.2.17, and Mailpit 1.27.6, mxv's floor,
+      # checked against the sha256 of its GitHub release asset. The step
+      # builds redis-server and redis-cli from Redis's release tarball,
+      # because Ubuntu 24.04's own redis-server is 7.0, older than mxv's
+      # floor of 7.2. The tarball is checked against the sha256 that Redis
+      # published on 2026-10-26 in github.com/redis/redis-hashes, commit
+      # 23787fd60188bbefaab8e9c94aedaf48749388c5. To move Redis, take the
+      # version and the sha256 from the commit there that adds the newest 7.2
+      # release, and change both in the step and the version, the date and
+      # the commit here. The tests of crates/multiverse/src/host_binary check
+      # each server against its floor, and MXV_REQUIRE_HOST_BINARIES makes a
+      # missing one, Rustack and MySQL included, fail them here, where
       # elsewhere it skips them.
       - name: host servers
         run: |
-          curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb noble main" | sudo tee /etc/apt/sources.list.d/redis.list
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql redis-server
+          sudo apt-get install -y -qq postgresql
           ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1 >> "$GITHUB_PATH"
           curl -fsSL -o "$RUNNER_TEMP/mailpit.tar.gz" https://github.com/axllent/mailpit/releases/download/v1.27.6/mailpit-linux-amd64.tar.gz
           echo "89ed051c24045f7fd2d6097fa27ae24911ba3408c1fb6c79ebf738321e325f70  $RUNNER_TEMP/mailpit.tar.gz" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/host-bin"
+          mkdir -p "$RUNNER_TEMP/host-bin" "$RUNNER_TEMP/redis"
           tar -xzf "$RUNNER_TEMP/mailpit.tar.gz" -C "$RUNNER_TEMP/host-bin" mailpit
+          curl -fsSL -o "$RUNNER_TEMP/redis.tar.gz" https://download.redis.io/releases/redis-7.2.17.tar.gz
+          echo "07c679c013fd82513299733bddf91999bbbc830351ec9ea985a533b09a595d76  $RUNNER_TEMP/redis.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/redis.tar.gz" -C "$RUNNER_TEMP/redis" --strip-components=1
+          make -C "$RUNNER_TEMP/redis/src" -j"$(nproc)" BUILD_TLS=no redis-server redis-cli
+          cp "$RUNNER_TEMP/redis/src/redis-server" "$RUNNER_TEMP/redis/src/redis-cli" "$RUNNER_TEMP/host-bin"
           echo "$RUNNER_TEMP/host-bin" >> "$GITHUB_PATH"
       # MySQL 9.7.4.1, from Oracle's minimal Linux tarball, checked against
       # the sha256 of the file that cdn.mysql.com served on 2026-12-13. 9.7
@@ -157,7 +166,7 @@ jobs:
       - run: echo "$RUNNER_TEMP/rustack/bin" >> "$GITHUB_PATH"
       - name: host server versions
         run: |
-          command -v postgres initdb psql redis-server mailpit rustack mysqld mysql mysql_config_editor
+          command -v postgres initdb psql redis-server redis-cli mailpit rustack mysqld mysql mysql_config_editor
           postgres --version
           redis-server --version
           mailpit version --no-release-check
