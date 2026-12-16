@@ -250,7 +250,8 @@ pub(crate) fn sweep(
         .map(|(workspace, _)| workspace.name.as_str())
         .collect();
     if !planned && !merged.is_empty() {
-        output.confirm(
+        crate::question::confirm(
+            output,
             args.yes,
             &format!(
                 "Archive the merged workspaces {}? Each archive deletes the workspace's directory, build output and docker volumes.",

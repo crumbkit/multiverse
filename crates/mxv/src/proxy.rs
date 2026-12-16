@@ -803,13 +803,11 @@ fn ask_and_trust(output: &mut Run, proxy: &Proxy) -> Result<String, crumbkit::Er
         .settings()
         .caddy_data()
         .join("pki/authorities/local/root.key");
-    output.confirm(
-        Yes::default(),
-        &format!(
-            "mxv will ask Caddy to add its local certificate authority, \"{authority}\", to this machine's trust store.\nThe system will ask for your password. Any program that can read the authority's key at {} could then sign a certificate that this machine trusts for any name.\nContinue?",
-            key.display()
-        ),
-    )?;
+    let question = format!(
+        "mxv will ask Caddy to add its local certificate authority, \"{authority}\", to this machine's trust store.\nThe system will ask for your password. Any program that can read the authority's key at {} could then sign a certificate that this machine trusts for any name.\nContinue?",
+        key.display()
+    );
+    crate::question::confirm(output, Yes::default(), &question)?;
     let ended = proxy.trust().map_err(fail)?;
     if !ended.success() {
         return Err(ProxyFailure::TrustFailed {

@@ -6,7 +6,7 @@ use std::fmt;
 use crumbkit::{Call, Code, Failure, FieldValue, Recovery, Yes};
 use multiverse::{
     ArchivePlanned, ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, Operation, RepoUrlError,
-    RestoreRefusal, Unkept, UnkeptKind, WorkspaceName,
+    RestoreRefusal, Unkept, UnkeptKind, WorkspaceName, printable,
 };
 
 /// The code of a name that no workspace or archive has.
@@ -718,11 +718,12 @@ impl fmt::Display for ArchiveFailure {
                     "mxv cannot archive {name}, because it holds work an archive cannot keep:"
                 )?;
                 for item in items {
-                    write!(formatter, "\n- {}", item_line(item))?;
+                    write!(formatter, "\n- {}", printable(&item_line(item)))?;
                 }
                 Ok(())
             }
             Self::InUse { name, reason } => {
+                let reason = printable(reason);
                 write!(formatter, "the workspace {name} is in use: {reason}")
             }
             Self::Unusable { folder, reason } => {
@@ -749,7 +750,7 @@ impl fmt::Display for ArchiveFailure {
             Self::ManifestDisposable { name, paths } => write!(
                 formatter,
                 "archiving {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
-                paths.join(", ")
+                crate::question::listed(paths)
             ),
             Self::RecordTooLarge { name, bytes, most } => write!(
                 formatter,
@@ -783,7 +784,8 @@ impl fmt::Display for ArchiveFailure {
                 ..
             } => write!(
                 formatter,
-                "the branch {branch} of {folder} points at {tip}, and the archive pinned {pinned}"
+                "the branch {} of {folder} points at {tip}, and the archive pinned {pinned}",
+                printable(branch)
             ),
             Self::CommitMissing { folder, commit, .. } => write!(
                 formatter,
@@ -791,17 +793,18 @@ impl fmt::Display for ArchiveFailure {
             ),
             Self::RootFileChanged { path, .. } => write!(
                 formatter,
-                "the archive's copy of {path} differs from its recorded digest"
+                "the archive's copy of {} differs from its recorded digest",
+                printable(path)
             ),
             Self::IgnoredDamaged { paths, .. } => write!(
                 formatter,
                 "the archive's copy of {} is missing or differs from its recorded digest",
-                paths.join(", ")
+                crate::question::listed(paths)
             ),
             Self::IgnoredTaken { paths, .. } => write!(
                 formatter,
                 "the rebuilt workspace already holds {}",
-                paths.join(", ")
+                crate::question::listed(paths)
             ),
             Self::OriginRefused { name, refusal, .. } => write!(
                 formatter,
@@ -830,7 +833,7 @@ impl fmt::Display for ArchiveFailure {
                 )?;
                 for loss in checkouts {
                     for item in &loss.items {
-                        write!(formatter, "\n- {}: {item}", loss.folder)?;
+                        write!(formatter, "\n- {}: {}", loss.folder, printable(item))?;
                     }
                 }
                 Ok(())

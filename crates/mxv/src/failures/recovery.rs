@@ -27,7 +27,7 @@ fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
         ),
         OtherFiles::Entries(paths) => format!(
             "move or delete these entries of {path}, which the stopped restore did not make, and run the command again: {}",
-            paths.join(", ")
+            crate::question::listed(paths)
         ),
     })
 }

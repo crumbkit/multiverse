@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
-use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal};
+use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal, printable};
 
 pub(crate) mod origin;
 mod recovery;
@@ -1619,14 +1619,14 @@ impl fmt::Display for MxvFailure {
             Self::ManifestDisposable { name, paths, .. } => write!(
                 formatter,
                 "the removal of the workspace {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
-                paths.join(", ")
+                crate::question::listed(paths)
             ),
             Self::Changed { name, .. } => write!(
                 formatter,
                 "the workspace {name} changed while mxv waited for the confirmation, so the removal would lose more than mxv showed, and mxv removed nothing"
             ),
             Self::RemoveInUse { name, reason, .. } => {
-                write!(formatter, "the workspace {name} is in use: {reason}")
+                write!(formatter, "the workspace {name} is in use: {}", printable(reason))
             }
             Self::RepairChanged { name } => write!(
                 formatter,

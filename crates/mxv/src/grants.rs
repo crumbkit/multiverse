@@ -325,7 +325,7 @@ pub(crate) fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> 
         paths.join(", ")
     );
     for line in growth.lines() {
-        text.push_str(&line);
+        text.push_str(&printable(&line));
         text.push('\n');
     }
     text.push_str("Grant them?");
@@ -381,7 +381,7 @@ fn batch_question(waiting: &Waiting) -> String {
             listed(&waits.workspaces)
         ));
         for line in waits.ask.growth().lines() {
-            text.push_str(&format!("  {line}\n"));
+            text.push_str(&format!("  {}\n", printable(&line)));
         }
         unsandboxed += waits.ask.growth().unsandboxed();
     }
@@ -602,7 +602,7 @@ impl GrantList {
                 row.workspaces.join(", ")
             )?;
             for line in &row.lines {
-                writeln!(formatter, "  {line}")?;
+                writeln!(formatter, "  {}", printable(line))?;
             }
         }
         Ok(())
@@ -687,7 +687,7 @@ pub(crate) fn revoke(
         .collect::<Result<Vec<_>, _>>()?;
     let yes = args.yes;
     revoke_with(
-        &mut |question| output.confirm(yes, question),
+        &mut |question| crate::question::confirm(output, yes, question),
         &runs,
         &store,
         &names,
