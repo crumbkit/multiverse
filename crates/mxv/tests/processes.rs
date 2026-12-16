@@ -1230,6 +1230,92 @@ fn down_and_status_work_from_the_run_records_when_the_manifest_does_not_parse() 
 }
 
 #[test]
+fn logs_prints_a_running_units_log_from_the_run_record_when_the_manifest_does_not_parse() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    write(&checkout.join("mxv.toml"), "[processes.api\n");
+    let (_, status) = setup.json(&["status", "-w", "triage"]);
+    let error = status["summary"]["manifest_error"].as_str().unwrap();
+
+    let output = setup
+        .command_in(&setup.root(), &["logs", "-w", "triage", "api"])
+        .output()
+        .unwrap();
+
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "ready\n");
+    assert_eq!(
+        errors,
+        format!(
+            "warning: the manifest cannot be used, so the units come from the run records: {error}.\n"
+        )
+    );
+}
+
+#[test]
+fn logs_of_a_unit_the_run_record_does_not_hold_fails_with_the_manifest_error_when_the_manifest_does_not_parse()
+ {
+    let setup = Setup::new();
+    setup.workspace("triage", "[processes.api\n");
+    let (exit, document) = setup.json(&["logs", "-w", "triage", "api"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::manifest::invalid", "{document}");
+
+    let (exit, errors) = setup.errors(&["logs", "-w", "triage", "api"]);
+    assert_eq!(exit, 1, "{errors}");
+    assert_eq!(errors.matches("is not valid TOML").count(), 1, "{errors}");
+}
+
+#[test]
+fn logs_follow_ends_once_the_process_has_exited_when_the_manifest_does_not_parse() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.brief]\nargv = [\"sh\", \"-c\", \"sleep 1; echo done; sleep 1\"]\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    write(&checkout.join("mxv.toml"), "[processes.brief\n");
+    let (exit, lines) = setup.text(&["logs", "-w", "triage", "brief", "--follow"]);
+    assert_eq!(exit, 0, "{lines}");
+    assert_eq!(lines, "done\n");
+}
+
+/// The warning quotes the manifest's path, which can hold any character
+/// that a directory's name can.
+#[test]
+fn logs_escapes_a_control_character_in_the_manifest_error_that_it_warns_with() {
+    let setup = Setup::new();
+    let workspaces = setup.root().join("work\u{1b}[2Jspaces");
+    let made = setup
+        .command_in(&setup.root(), &["new", "triage", "--repo", "app"])
+        .env("MXV_ROOT", &workspaces)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let manifest = workspaces.join("triage/app/mxv.toml");
+    write(
+        &manifest,
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"exec sleep 60\"]\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    write(&manifest, "[processes.api\n");
+
+    let (exit, errors) = setup.errors(&["logs", "-w", "triage", "api"]);
+
+    assert_eq!(exit, 0, "{errors}");
+    assert!(errors.contains("work\\u{1b}[2Jspaces"), "{errors:?}");
+    assert!(!errors.contains('\u{1b}'), "{errors:?}");
+}
+
+#[test]
 fn a_command_that_waited_for_the_lock_reads_the_workspace_record_again() {
     let setup = Setup::new();
     setup.workspace(
