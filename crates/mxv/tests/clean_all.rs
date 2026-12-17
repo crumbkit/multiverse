@@ -366,7 +366,9 @@ fn clean_all_archives_a_merged_workspace_as_sweep_does() {
     let log = fs::read_to_string(setup.root().join("board.log")).unwrap();
     assert!(log.contains("mount update /repos/app"), "{log}");
     assert!(
-        setup.git_calls().contains("fetch --quiet origin"),
+        setup
+            .git_calls()
+            .contains("fetch --quiet --no-recurse-submodules origin"),
         "the merged check fetches origin"
     );
 }
@@ -532,12 +534,13 @@ fn reclaim_need_disk_stops_after_the_pass_that_meets_the_need_and_runs_no_fetch(
         .skip(before)
         .map(str::to_owned)
         .collect();
-    // The merged check runs `git fetch --quiet origin`. The archive's own
-    // fetches copy commits between this machine's mirrors and checkouts.
+    // The merged check runs `git fetch --quiet --no-recurse-submodules
+    // origin`. The archive's own fetches copy commits between this
+    // machine's mirrors and checkouts.
     assert!(
         calls
             .iter()
-            .all(|call| !call.contains("fetch --quiet origin")),
+            .all(|call| !call.contains("fetch --quiet --no-recurse-submodules origin")),
         "{calls:?}"
     );
 }
