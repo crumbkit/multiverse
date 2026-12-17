@@ -2020,10 +2020,7 @@ fn new_over_ssh_that_would_prompt_fails_with_the_ssh_code_names_the_remote_and_l
     assert_eq!(document["code"], "mxv::ssh::authentication_failed");
     assert_eq!(document["fields"]["remote"], SSH_ORIGIN);
     assert_eq!(document["fields"]["host"], "example.invalid");
-    assert_eq!(
-        document["fields"]["message"],
-        "git@example.invalid: Permission denied (publickey)."
-    );
+    assert_eq!(document["fields"]["message"], "Permission denied.");
     assert!(
         document["recovery"]["text"]
             .as_str()
