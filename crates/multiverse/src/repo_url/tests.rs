@@ -542,14 +542,15 @@ fn a_host_is_letters_digits_and_four_marks_or_an_ipv6_address_in_brackets() {
         "[example.invalid]",
         "[::1%25en0]",
         "ex\u{e4}mple.invalid",
-        "example.invalid:65536",
     ] {
-        refused_everywhere(
-            &format!("ssh://git@{host}/acme/app"),
-            RepoUrlError::Malformed,
-        );
-        refused_everywhere(&format!("https://{host}/acme/app"), RepoUrlError::Malformed);
+        refused_everywhere(&format!("ssh://git@{host}/acme/app"), RepoUrlError::Host);
+        refused_everywhere(&format!("https://{host}/acme/app"), RepoUrlError::Host);
     }
+    refused_everywhere("git@b\u{fc}cher.example:acme/app", RepoUrlError::Host);
+    refused_everywhere(
+        "https://example.invalid:65536/acme/app",
+        RepoUrlError::Malformed,
+    );
     for host in [
         "build_host-1.example.invalid",
         "a+b",
@@ -559,6 +560,16 @@ fn a_host_is_letters_digits_and_four_marks_or_an_ipv6_address_in_brackets() {
         parsed(&format!("ssh://git@{host}/acme/app"));
         parsed(&format!("https://{host}/acme/app"));
     }
+}
+
+#[test]
+fn a_refused_host_is_named_as_the_fault_and_its_characters_are_not_printed() {
+    let text = RepoUrlError::Host.to_string();
+    assert_eq!(
+        text,
+        "whose host mxv does not take: a host name must be ASCII letters, digits and `._+-`, and an IPv6 address goes in brackets without a zone"
+    );
+    assert!(!text.contains("names no host"), "{text}");
 }
 
 #[test]

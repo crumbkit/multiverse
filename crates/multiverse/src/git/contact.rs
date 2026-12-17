@@ -77,6 +77,7 @@ const CAUSES: [(Cause, &[&str]); 11] = [
             "ssl connect error",
             "tls connect error",
             "ssl_connect",
+            "ssl routines",
         ],
     ),
     (

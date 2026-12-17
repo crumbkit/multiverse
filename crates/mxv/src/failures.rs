@@ -1372,6 +1372,7 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
             origin,
             mirror,
             message,
+            ..
         } => vec![
             Field::new("origin", origin.to_string()),
             Field::new("mirror", shown(mirror)),

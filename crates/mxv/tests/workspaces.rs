@@ -3063,6 +3063,71 @@ fn new_refuses_a_repo_url_that_can_carry_a_credential_before_any_mirror_and_prin
 }
 
 #[test]
+fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
+    let setup = Setup::new();
+    let fault = "whose host mxv does not take: a host name must be ASCII letters, digits and `._+-`, and an IPv6 address goes in brackets without a zone";
+    for url in [
+        "https://gitea.b\u{fc}cher.example/acme/app",
+        "ssh://git@[fe80::1%25en0]/acme/app",
+        "git@b\u{fc}cher.example:acme/app",
+    ] {
+        let argument = format!("--repo={url}");
+        let (exit, document) = setup.json(&["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{url}: {document}");
+        assert_eq!(document["code"], "mxv::origin::refused", "{document}");
+        let json = document.to_string();
+        assert!(json.contains(fault), "{url}: {json}");
+        assert!(json.contains("xn--bcher-kva.example"), "{url}: {json}");
+        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{stderr}");
+        assert!(
+            stderr.contains(&format!("error: the --repo value is a URL {fault}")),
+            "{url}: {stderr}"
+        );
+        assert!(
+            stderr.contains("help:  give the URL with its host in its ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone"),
+            "{url}: {stderr}"
+        );
+        for printed in [&json, &stderr] {
+            assert!(!printed.contains('\u{fc}'), "{url}: {printed}");
+            assert!(!printed.contains("fe80"), "{url}: {printed}");
+            assert!(!printed.contains("names no host"), "{url}: {printed}");
+        }
+        git(&setup.clone, &["remote", "set-url", "origin", url]);
+        let (exit, document) = setup.json(&["new", "reading-list", "--repo", "app"]);
+        assert_eq!(exit, 1, "{url}: {document}");
+        assert_eq!(
+            document["code"], "mxv::repository::origin_refused",
+            "{document}"
+        );
+        let json = document.to_string();
+        assert!(json.contains(fault), "{url}: {json}");
+        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", "--repo", "app"]);
+        assert_eq!(exit, 1, "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "error: the origin of the repository at {} is a URL {fault}",
+                setup.clone.display()
+            )),
+            "{url}: {stderr}"
+        );
+        assert!(
+            stderr.contains(&format!(
+                "help:  set the origin with its host in its ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone, with `git -C {} remote set-url origin <url>`",
+                setup.clone.display()
+            )),
+            "{url}: {stderr}"
+        );
+        for printed in [&json, &stderr] {
+            assert!(!printed.contains('\u{fc}'), "{url}: {printed}");
+            assert!(!printed.contains("fe80"), "{url}: {printed}");
+        }
+    }
+    assert!(!setup.root().join("data/mxv/mirrors").exists());
+    assert!(!setup.workspace("reading-list").exists());
+}
+
+#[test]
 fn new_takes_an_ssh_url_with_its_user_name_as_an_origin() {
     let setup = Setup::new();
     let (exit, document) = setup.json(&[

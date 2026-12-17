@@ -79,7 +79,9 @@ pub enum Error {
         dir: PathBuf,
         /// The command's exit code, or `None` when a signal ended it.
         code: Option<i32>,
-        /// The last line of the command's standard error.
+        /// The last line of the command's standard error, or, for a command
+        /// that contacted an origin, a sentence of mxv that names the cause
+        /// and holds no text of git, ssh or the server.
         message: String,
     },
     /// A version-control command did not end before its deadline, so the
@@ -352,8 +354,13 @@ pub enum Error {
         origin: Box<RepoUrl>,
         /// The mirror's directory.
         mirror: PathBuf,
-        /// The line of git's standard error that says what failed.
+        /// A sentence of mxv that says why the fetch failed, which holds no
+        /// text of git, ssh or the server.
         message: String,
+        /// Whether mxv removed the mirror's record of an address that it
+        /// does not take, so that running the command again fetches the
+        /// mirror and the person has nothing to check.
+        record_removed: bool,
     },
     /// ssh refused to connect to the host of an SSH origin, at once and
     /// without asking a question. mxv makes ssh refuse where it would have
@@ -370,7 +377,8 @@ pub enum Error {
         port: Option<u16>,
         /// Why ssh refused.
         refusal: SshRefusal,
-        /// The line of ssh's standard error that says why.
+        /// The fixed line that mxv prints for the refusal, in the words that
+        /// ssh uses for it, and never ssh's own text.
         message: String,
     },
     /// A template of workspace manifests cannot be used, such as one that
@@ -508,6 +516,7 @@ impl Error {
                 origin,
                 mirror,
                 message,
+                ..
             } => write!(
                 formatter,
                 "mxv could not fetch {origin} into the mirror {}{}",

@@ -437,6 +437,58 @@ fn a_fetch_from_a_local_origin_that_is_gone_still_fails_as_a_plain_git_failure()
 }
 
 #[test]
+fn the_fetch_of_origin_contacts_no_submodule_origin() {
+    let fixture = fixture();
+    let root = fixture.dir.path().canonicalize().unwrap();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    git(&lib, &["init", "--quiet", "--initial-branch=main"]);
+    git(&lib, &["commit", "--quiet", "--allow-empty", "-m", "Start"]);
+    let file = ["-c", "protocol.file.allow=always"];
+    let lib_path = lib.to_string_lossy().into_owned();
+    git(
+        &fixture.clone,
+        &[
+            file[0],
+            file[1],
+            "submodule",
+            "add",
+            "--quiet",
+            &lib_path,
+            "lib",
+        ],
+    );
+    git(&fixture.clone, &["commit", "--quiet", "-m", "Lib"]);
+    git(&fixture.clone, &["push", "--quiet", "origin", "main"]);
+    // The submodule's origin in the clone answers nothing, so a fetch that
+    // contacts it fails.
+    let unreachable = "http://127.0.0.1:9/lib";
+    git(
+        &fixture.clone,
+        &["config", "submodule.lib.url", unreachable],
+    );
+    git(
+        &fixture.clone.join("lib"),
+        &["remote", "set-url", "origin", unreachable],
+    );
+    // A second clone moves the submodule to a commit that only it holds.
+    git(&root, &["clone", "--quiet", "origin.git", "other"]);
+    let other = root.join("other");
+    git(
+        &other,
+        &[file[0], file[1], "submodule", "update", "--quiet", "--init"],
+    );
+    git(
+        &other.join("lib"),
+        &["commit", "--quiet", "--allow-empty", "-m", "Moved"],
+    );
+    git(&other, &["commit", "--quiet", "-am", "Move lib"]);
+    git(&other, &["push", "--quiet", "origin", "main"]);
+    Git.fetch(&fixture.clone)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+#[test]
 fn a_clone_of_an_origin_without_commits_has_an_empty_origin() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -740,9 +792,15 @@ fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origi
 
     assert_eq!(Git.mirror_default(&mirror).unwrap(), None);
     let error = Git.fetch_mirror(&mirror, &url, "main").unwrap_err();
-    let Error::MirrorFetchFailed { message, .. } = &error else {
+    let Error::MirrorFetchFailed {
+        message,
+        record_removed,
+        ..
+    } = &error
+    else {
         panic!("{error:?}");
     };
+    assert!(record_removed, "{error:?}");
     assert!(
         message.contains("an address that mxv does not take"),
         "{message}"

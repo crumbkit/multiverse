@@ -14,7 +14,10 @@ pub(super) fn fmt_refused(
 ) -> fmt::Result {
     let tail = match refusal {
         RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from",
-        RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed => "",
+        RepoUrlError::Scheme
+        | RepoUrlError::Option
+        | RepoUrlError::Malformed
+        | RepoUrlError::Host => "",
     };
     write!(
         formatter,

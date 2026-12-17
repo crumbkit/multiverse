@@ -506,7 +506,14 @@ impl Backend for Git {
 
     fn fetch(&self, repository: &Path) -> Result<(), Error> {
         let operation = "fetch origin";
-        let Err(failed) = contact(run, repository, ["fetch", "--quiet", "origin"], operation)?
+        // The merged check needs only origin's refs, and a submodule's
+        // origin is another host than the one an error names.
+        let Err(failed) = contact(
+            run,
+            repository,
+            ["fetch", "--quiet", "--no-recurse-submodules", "origin"],
+            operation,
+        )?
         else {
             return Ok(());
         };
@@ -898,6 +905,7 @@ impl Backend for Git {
                 "--prune",
                 "--no-auto-gc",
                 "--no-write-fetch-head",
+                "--no-recurse-submodules",
                 "--",
                 url.for_git(),
                 "+refs/heads/*:refs/heads/*",

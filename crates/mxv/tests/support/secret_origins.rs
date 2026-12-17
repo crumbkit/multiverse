@@ -100,9 +100,16 @@ impl SecretOrigin {
     }
 
     /// Asserts that `printed` holds no part of the password, and that it
-    /// names the host and why the fetch failed.
+    /// names the host and why the fetch failed. For an origin with a cause,
+    /// that is a cause that mxv knows, so a cause that mxv no longer
+    /// recognises fails the test.
     pub(crate) fn assert_explained(&self, printed: &str) {
         self.assert_hidden(printed);
+        assert!(
+            self.cause.is_empty() || !printed.contains("for a reason that mxv does not know"),
+            "{}: an unknown cause in {printed}",
+            self.url
+        );
         for word in [self.host, self.cause] {
             assert!(
                 printed.contains(word),

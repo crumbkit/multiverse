@@ -152,8 +152,8 @@ fn a_command_in_an_ssh_recovery_holds_a_login_only_when_a_shell_reads_it_as_writ
             "ssh first.last@corp.invalid@example.invalid`",
         ),
         ("git@[::1]", "ssh git@::1`"),
-        ("a;id@example.invalid", "ssh <HOST>`"),
-        ("$(id)@example.invalid", "ssh <HOST>`"),
+        ("a;id@example.invalid", "ssh example.invalid`"),
+        ("$(id)@example.invalid", "ssh example.invalid`"),
     ] {
         let failure = MxvFailure::from(multiverse::Error::SshRefused {
             remote: Box::new(multiverse::RepoUrl::parse("ssh://git@example.invalid/a").unwrap()),
@@ -179,15 +179,23 @@ fn a_command_in_a_fetch_recovery_holds_an_origin_only_when_a_shell_reads_it_as_w
         ),
         ("ssh://a;id@example.invalid/acme/app", "<ORIGIN>"),
         ("https://example.invalid/acme/$(id)", "<ORIGIN>"),
+        ("git@git.sr.ht:~someone/app", "'git@git.sr.ht:~someone/app'"),
     ] {
         let origin = Box::new(multiverse::RepoUrl::parse(origin).unwrap());
         let fetch = MxvFailure::from(multiverse::Error::MirrorFetchFailed {
             origin: origin.clone(),
             mirror: "/srv/mirror.git".into(),
             message: String::new(),
+            record_removed: false,
         });
         assert!(
             hint(&fetch).contains(&format!("`git ls-remote {word}`")),
+            "{}",
+            hint(&fetch)
+        );
+        assert_eq!(
+            hint(&fetch).contains("with <ORIGIN> replaced by the origin that the error names"),
+            word == "<ORIGIN>",
             "{}",
             hint(&fetch)
         );
@@ -201,6 +209,20 @@ fn a_command_in_a_fetch_recovery_holds_an_origin_only_when_a_shell_reads_it_as_w
             hint(&branch)
         );
     }
+}
+
+#[test]
+fn a_removed_mirror_record_asks_only_for_the_command_again() {
+    let failure = MxvFailure::from(multiverse::Error::MirrorFetchFailed {
+        origin: Box::new(multiverse::RepoUrl::parse("https://example.invalid/acme/app").unwrap()),
+        mirror: "/srv/mirror.git".into(),
+        message: String::new(),
+        record_removed: true,
+    });
+    assert_eq!(
+        hint(&failure),
+        "run the command again, which fetches the mirror from its origin"
+    );
 }
 
 #[test]

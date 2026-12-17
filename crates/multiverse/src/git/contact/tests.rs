@@ -49,6 +49,10 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
             "git could not make a secure connection to example.invalid",
         ),
         (
+            "fatal: unable to access 'https://example.invalid/a/': error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version",
+            "git could not make a secure connection to example.invalid",
+        ),
+        (
             "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled",
             "example.invalid refused the sign-in details, or needs some that git does not have",
         ),

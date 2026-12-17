@@ -96,9 +96,14 @@ pub enum RepoUrlError {
     /// The text or its host starts with `-`, which git would read as an
     /// option.
     Option,
-    /// The URL names no host or no path of a repository, or a host or port
-    /// that git can read as another one.
+    /// The URL names no host or no path of a repository, or a port that is
+    /// not a number up to 65535.
     Malformed,
+    /// The URL's host is neither ASCII letters, digits and `._+-` nor an
+    /// IPv6 address in brackets without a zone, so git could read it as
+    /// another host. A host name that is not ASCII, an IPv6 address with a
+    /// zone and a host with a `%` count.
+    Host,
 }
 
 /// The origin of the person's own repository, as git's config holds it,
@@ -134,10 +139,11 @@ impl RepoUrl {
     /// form, user information that git reads as a part of the host, or an
     /// `@` in the path; [`RepoUrlError::Query`] for a query or a
     /// fragment; [`RepoUrlError::Scheme`] for any other scheme;
-    /// [`RepoUrlError::Option`] for a text or host that starts with `-`; and
-    /// [`RepoUrlError::Malformed`] for a URL with no host or path, or with
+    /// [`RepoUrlError::Option`] for a text or host that starts with `-`;
+    /// [`RepoUrlError::Malformed`] for a URL with no host or path, or with a
+    /// port that is not a number up to 65535; and [`RepoUrlError::Host`] for
     /// a host that is neither ASCII letters, digits and `._+-` nor a
-    /// bracketed IPv6 address.
+    /// bracketed IPv6 address without a zone.
     pub fn parse(text: &str) -> Result<Self, RepoUrlError> {
         read(text, Credential::Refuse)
     }
@@ -245,6 +251,9 @@ impl fmt::Display for RepoUrlError {
             Self::Scheme => "whose scheme mxv does not fetch from",
             Self::Option => "that starts with `-`, which git would read as an option",
             Self::Malformed => "that names no host and path of a repository",
+            Self::Host => {
+                "whose host mxv does not take: a host name must be ASCII letters, digits and `._+-`, and an IPv6 address goes in brackets without a zone"
+            }
         })
     }
 }
@@ -373,8 +382,11 @@ fn remote(
     } else {
         (hostport, None)
     };
-    if !is_host(host) {
+    if host.is_empty() {
         return Err(RepoUrlError::Malformed);
+    }
+    if !is_host(host) {
+        return Err(RepoUrlError::Host);
     }
     // git looks for the port after the first `:` outside brackets, so a
     // password there makes the port a part of the host's name.

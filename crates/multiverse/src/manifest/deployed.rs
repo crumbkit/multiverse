@@ -313,6 +313,9 @@ fn check_table(
                     }
                     RepoUrlError::Scheme => "names a scheme that mxv does not fetch from",
                     RepoUrlError::Option | RepoUrlError::Malformed => "is not a repository origin",
+                    RepoUrlError::Host => {
+                        "names a host that mxv does not take; write the host in its ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone"
+                    }
                 })
             })
         })

@@ -632,6 +632,9 @@ fn archived_origin_refused(folder: &str, refusal: RepoUrlError) -> Recovery {
         RepoUrlError::Query => "a URL without the query and fragment",
         RepoUrlError::Scheme => "an ssh, git, http or https URL or a path on this machine",
         RepoUrlError::Option => "a URL that does not start with `-`",
+        RepoUrlError::Host => {
+            "a URL whose host is in its ASCII form, such as xn--bcher-kva.example, or is a host name in place of an IPv6 address with a zone"
+        }
         RepoUrlError::Malformed | _ => "a URL that names a host and a path",
     };
     Recovery::hint(format!(

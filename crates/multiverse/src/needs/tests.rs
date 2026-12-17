@@ -233,6 +233,27 @@ fn a_need_whose_repo_holds_a_query_or_a_fragment_is_refused_without_quoting_it()
 }
 
 #[test]
+fn a_need_whose_repo_names_a_host_that_mxv_does_not_take_says_how_to_write_the_host() {
+    for repo in [
+        "https://gitea.b\u{fc}cher.example/acme/auth",
+        "ssh://git@[fe80::1%25en0]/acme/auth",
+        "git@b\u{fc}cher.example:acme/auth",
+    ] {
+        let text = format!("ports = []\n[needs.auth-api]\nrepo = \"{repo}\"\nfrom = \"api\"\n");
+        let parsed = parsed(&text);
+        let [refusal] = parsed.refusals.as_slice() else {
+            panic!("{repo}: {:?}", parsed.refusals);
+        };
+        assert_eq!(refusal.code, RefusalCode::Invalid, "{repo}");
+        assert_eq!(
+            refusal.message,
+            "the key repo of the need `auth-api` names a host that mxv does not take; write the host in its ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone",
+            "{repo}"
+        );
+    }
+}
+
+#[test]
 fn a_need_with_both_a_repository_and_a_contract_is_refused_with_its_line() {
     let text = "ports = []\n[needs.auth-api]\nrepo = \"github.com/acme/auth\"\ncontract = \"acme.auth.v1\"\nfrom = \"api\"\n";
     assert_eq!(refused(text), [(RefusalCode::Invalid, Some(2))]);

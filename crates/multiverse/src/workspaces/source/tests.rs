@@ -51,9 +51,15 @@ fn a_value_that_is_not_utf8_is_refused_when_it_holds_a_password_and_is_a_path_ot
             "{bytes:?}"
         );
     }
-    let path = PathBuf::from(OsStr::from_bytes(b"no-such-\xff-directory"));
-    assert_eq!(
-        RepoSource::from_argument(path.clone()),
-        Ok(RepoSource::Path(path))
-    );
+    for bytes in [
+        &b"no-such-\xff-directory"[..],
+        &b"no-such-\xff:directory"[..],
+    ] {
+        let path = PathBuf::from(OsStr::from_bytes(bytes));
+        assert_eq!(
+            RepoSource::from_argument(path.clone()),
+            Ok(RepoSource::Path(path)),
+            "{bytes:?}"
+        );
+    }
 }

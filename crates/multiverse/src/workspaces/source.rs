@@ -45,7 +45,11 @@ impl RepoSource {
             // unless its text shows a URL that mxv refuses.
             let lossy = path.to_string_lossy();
             return match RepoOrigin::parse(&lossy) {
-                Err(RepoUrlError::Malformed) if !lossy.contains("://") => Ok(Self::Path(path)),
+                // The lossy text's replacement character is no host that a
+                // person wrote, so such a value stays a path too.
+                Err(RepoUrlError::Malformed | RepoUrlError::Host) if !lossy.contains("://") => {
+                    Ok(Self::Path(path))
+                }
                 Ok(_) => Ok(Self::Path(path)),
                 Err(refusal) => Err(refusal),
             };
