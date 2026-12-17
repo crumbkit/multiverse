@@ -3384,8 +3384,8 @@ fn a_restore_of_an_archive_whose_origin_has_a_query_refuses_before_any_clone() {
         ),
         (
             "https://example.invalid:99999/acme/s3cret",
-            "records an origin whose port is not a number up to 65535, so restore made nothing",
-            "to a URL whose port is a number up to 65535",
+            "records an origin whose port is not a number from 0 to 65535, so restore made nothing",
+            "to a URL whose port is a number from 0 to 65535",
         ),
     ] {
         record["checkouts"][0]["origin"] = Value::from(origin);

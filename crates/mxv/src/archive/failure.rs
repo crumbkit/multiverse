@@ -635,7 +635,7 @@ fn archived_origin_refused(folder: &str, refusal: RepoUrlError) -> Recovery {
         RepoUrlError::Host => {
             "a URL with its host in ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone"
         }
-        RepoUrlError::Port => "a URL whose port is a number up to 65535",
+        RepoUrlError::Port => "a URL whose port is a number from 0 to 65535",
         RepoUrlError::Malformed | _ => "a URL that names a host and a path",
     };
     Recovery::hint(format!(

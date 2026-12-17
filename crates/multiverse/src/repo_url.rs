@@ -255,7 +255,7 @@ impl fmt::Display for RepoUrlError {
             Self::Scheme => "whose scheme mxv does not fetch from",
             Self::Option => "that starts with `-`, which git would read as an option",
             Self::Malformed => "that names no host and path of a repository",
-            Self::Port => "whose port is not a number up to 65535",
+            Self::Port => "whose port is not a number from 0 to 65535",
             Self::Host => {
                 "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone"
             }

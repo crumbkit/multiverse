@@ -585,7 +585,7 @@ fn a_refused_host_is_named_as_the_fault_and_its_characters_are_not_printed() {
 #[test]
 fn a_port_over_65535_is_named_as_the_fault() {
     let text = RepoUrlError::Port.to_string();
-    assert_eq!(text, "whose port is not a number up to 65535");
+    assert_eq!(text, "whose port is not a number from 0 to 65535");
     assert!(!text.contains("names no host"), "{text}");
 }
 
