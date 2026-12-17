@@ -374,6 +374,55 @@ fn each_job_that_the_report_takes_a_result_from_runs_in_every_run_and_hides_no_f
 }
 
 #[test]
+fn the_macos_job_fails_unless_every_part_of_the_macos_tests_succeeded() {
+    let ci = text(".github/workflows/ci.yml");
+    let parts = job(&ci, "macos-tests");
+    let gate = job(&ci, "macos");
+    let partitions: Vec<usize> = parts
+        .split_once("        partition: [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .expect("the `macos-tests` job lists its partitions")
+        .0
+        .split(", ")
+        .map(|number| number.parse().expect("a partition is a number"))
+        .collect();
+    assert_eq!(
+        partitions,
+        (1..=partitions.len()).collect::<Vec<_>>(),
+        "nextest numbers the partitions from 1, and each one runs: {parts}"
+    );
+    assert!(
+        parts.contains(
+            "cargo nextest run --locked --workspace --all-features\n          --partition \"hash:$PART/$PARTS\"\n"
+        ) && parts.contains("          PART: ${{ matrix.partition }}\n")
+            && parts.contains("          PARTS: ${{ strategy.job-total }}\n"),
+        "each part runs its own share of every test: {parts}"
+    );
+    assert!(
+        parts.contains("      fail-fast: false\n") && !parts.contains("continue-on-error"),
+        "a part that fails stops no other part and hides no failure: {parts}"
+    );
+    assert!(
+        gate.contains("    needs: [sandbox-changes, macos-tests]\n")
+            && gate.contains("      always() && (")
+            && gate.contains("          RESULT: ${{ needs.macos-tests.result }}\n")
+            && gate.contains("run: test \"$RESULT\" = success"),
+        "the `macos` job runs after a part failed, was cancelled or was skipped, and then fails: {gate}"
+    );
+    let events = |job: &str| {
+        job.split_once(" && (")
+            .and_then(|(_, rest)| rest.split_once("'true')"))
+            .map(|(events, _)| events.to_owned())
+            .expect("the job's condition lists its events")
+    };
+    assert_eq!(
+        events(parts),
+        events(gate),
+        "the `macos` job runs on the events that its parts run on"
+    );
+}
+
+#[test]
 fn the_results_job_passes_each_jobs_result_to_the_script_and_trew_v0_5_0_reports_it() {
     let ci = text(".github/workflows/ci.yml");
     let results = job(&ci, "results");
