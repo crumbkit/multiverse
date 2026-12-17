@@ -1089,3 +1089,113 @@ fn a_real_mise_refusal_of_an_untrusted_config_is_shown_and_the_task_stays_unknow
     assert!(stderr.contains("trust"), "{stderr}");
     assert!(!checkout.join("ran").exists());
 }
+
+impl Setup {
+    /// Runs `mxv` with `args`, and with `agent` as the variables that a
+    /// coding agent sets, and returns the lines of its standard output,
+    /// which is what the `env` that `args` run printed, in name order.
+    ///
+    /// [`Setup::command`] clears the environment first, so the agent that
+    /// runs the tests never counts.
+    fn environment_of(&self, args: &[&str], agent: &[(&str, &str)]) -> Vec<String> {
+        let output = self
+            .command(args)
+            .envs(agent.iter().copied())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        let mut lines: Vec<String> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines.sort();
+        lines
+    }
+}
+
+/// The variables that Claude Code sets in the shell of each command it
+/// runs, with a session id that mxv must not pass on.
+const CLAUDE_CODE: &[(&str, &str)] = &[
+    ("CLAUDECODE", "1"),
+    ("CLAUDE_CODE_SESSION_ID", "not-for-the-command"),
+];
+
+/// A manifest with the ungated task `env`, which prints its environment.
+const ENV_TASK: &str = "[tasks.env]\nargv = [\"env\"]\ngate = false\n";
+
+/// The command lines whose command is `env`, in a workspace `triage` with
+/// [`ENV_TASK`]: a command of `mxv exec` with no unit, and a declared task.
+const PRINT_ENV: [&[&str]; 2] = [
+    &["exec", "-w", "triage", "--no-gate", "--", "env"],
+    &["run", "-w", "triage", "env"],
+];
+
+#[test]
+fn an_agents_mxv_exec_and_mxv_run_pass_the_agents_id_to_their_command_and_nothing_else() {
+    let setup = Setup::new();
+    setup.workspace("triage", Some(ENV_TASK));
+    for args in PRINT_ENV {
+        let mut expected = setup.environment_of(args, &[]);
+        expected.push("AI_AGENT=claude-code".to_owned());
+        expected.sort();
+        for agent in [CLAUDE_CODE, &[("AGENT", "claude-code")]] {
+            assert_eq!(setup.environment_of(args, agent), expected, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn with_no_agent_the_command_of_mxv_exec_and_mxv_run_gets_exactly_the_passed_through_variables() {
+    let setup = Setup::new();
+    setup.workspace("triage", Some(ENV_TASK));
+    let root = setup.root();
+    let expected = [
+        format!("HOME={}", root.display()),
+        format!("PATH={PATH}"),
+        format!("XDG_CONFIG_HOME={}", root.join("config").display()),
+        format!("XDG_STATE_HOME={}", root.join("state").display()),
+    ];
+    for args in PRINT_ENV {
+        assert_eq!(setup.environment_of(args, &[]), expected, "{args:?}");
+    }
+}
+
+#[test]
+fn an_agents_mise_task_gets_the_agents_id_beside_the_jobs_variables() {
+    let mut setup = Setup::new();
+    setup.fake_mise(
+        "if [ \"$1\" = tasks ]; then printf '[{\"name\":\"test\"}]'; exit 0; fi\nexec env",
+    );
+    setup.workspace("triage", None);
+    let args = ["run", "-w", "triage", "test"];
+    let person = setup.environment_of(&args, &[]);
+    let agent = setup.environment_of(&args, CLAUDE_CODE);
+    assert!(person.contains(&"MISE_JOBS=1".to_owned()), "{person:?}");
+    assert!(
+        !person.iter().any(|line| line.starts_with("AI_AGENT=")),
+        "{person:?}"
+    );
+    assert!(agent.contains(&"MISE_JOBS=1".to_owned()), "{agent:?}");
+    assert!(
+        agent.contains(&"AI_AGENT=claude-code".to_owned()),
+        "{agent:?}"
+    );
+}
+
+#[test]
+fn an_agent_variable_that_a_service_declares_keeps_its_value_under_an_agent() {
+    let setup = Setup::new();
+    let manifest = format!(
+        "[service.queues]\nkind = \"dynamodb\"\ntables.jobs = {{ hash = \"pk:S\" }}\nenv = {{ AI_AGENT = \"none\" }}\n\n{ENV_TASK}needs = [\"queues\"]\n"
+    );
+    setup.workspace("triage", Some(&manifest));
+    for args in PRINT_ENV {
+        let lines = setup.environment_of(args, CLAUDE_CODE);
+        let agents: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.starts_with("AI_AGENT="))
+            .collect();
+        assert_eq!(agents, ["AI_AGENT=none"], "{args:?}");
+    }
+}

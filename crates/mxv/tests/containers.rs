@@ -525,6 +525,46 @@ fn exec_runs_a_command_inside_a_running_container_and_exits_with_its_code() {
 }
 
 #[test]
+fn an_agents_mxv_exec_in_a_container_passes_the_agent_and_a_persons_passes_none() {
+    if !docker_runs("an_agents_mxv_exec_in_a_container") {
+        return;
+    }
+    let setup = Setup::new("mxvtest-exec-agent", &web());
+    let (exit, document) = setup.json(&["up", "-w", "mxvtest-exec-agent"]);
+    assert_eq!(exit, 0, "{document}");
+    let args = [
+        "exec",
+        "-w",
+        "mxvtest-exec-agent",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "echo \"[${AI_AGENT-unset}]\"",
+    ];
+
+    let agent = setup
+        .command(PATH, &args)
+        .env("CLAUDECODE", "1")
+        .output()
+        .unwrap();
+    let person = setup.command(PATH, &args).output().unwrap();
+
+    assert_eq!(
+        String::from_utf8_lossy(&agent.stdout),
+        "[claude-code]\n",
+        "{agent:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&person.stdout),
+        "[unset]\n",
+        "{person:?}"
+    );
+    let (exit, document) = setup.json(&["down", "-w", "mxvtest-exec-agent"]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+#[test]
 fn a_container_that_exits_before_it_is_ready_fails_up_with_its_exit_code() {
     if !docker_runs("a_container_that_exits_before_it_is_ready") {
         return;
