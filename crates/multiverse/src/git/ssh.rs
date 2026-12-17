@@ -1,5 +1,5 @@
 //! The environment that keeps git, and the ssh that git starts, from asking
-//! a question, and the reading of an ssh refusal from git's standard error.
+//! a question, and the refusals of ssh that git's standard error names.
 //!
 //! mxv runs git for a person or an agent who may not be at the terminal,
 //! so no git command may wait for an answer. `GIT_TERMINAL_PROMPT=0` stops
@@ -22,8 +22,7 @@ use std::process::Command;
 
 use super::GIT;
 use crate::error::{Error, SshRefusal};
-use crate::mirror::redacted;
-use crate::repo_url::RepoUrl;
+use crate::repo_url::{RepoUrl, decoded};
 
 #[cfg(test)]
 mod tests;
@@ -50,10 +49,10 @@ pub(super) fn git_command(dir: &Path) -> Command {
     command
 }
 
-/// The lines that OpenSSH prints when it refuses, each with its refusal,
-/// in the order that [`refused`] looks for them. ssh prints both the
-/// warning about a changed key and the line about a failed verification
-/// when a host key changed, so the warning comes first.
+/// The words that OpenSSH prints when it refuses, each with its refusal, in
+/// the order that [`refusal`] looks for them. ssh prints both the warning
+/// about a changed key and the line about a failed verification when a host
+/// key changed, so the warning comes first.
 const REFUSALS: [(&str, SshRefusal); 3] = [
     (
         "REMOTE HOST IDENTIFICATION HAS CHANGED",
@@ -68,7 +67,7 @@ const REFUSALS: [(&str, SshRefusal); 3] = [
 
 /// The user, host and port of an SSH URL.
 struct Target {
-    /// The user name, if the URL names one.
+    /// The user name, if the URL names one, as ssh reads it.
     user: Option<String>,
     /// The host name in lower case.
     host: String,
@@ -99,7 +98,11 @@ fn target(url: &RepoUrl) -> Option<Target> {
         return None;
     }
     Some(Target {
-        user: ssh_user.clone(),
+        // git decodes a URL, and leaves the scp-like form as it is.
+        user: ssh_user.as_deref().map(|user| match scheme {
+            Some(_) => decoded(user),
+            None => user.to_owned(),
+        }),
         host: host.to_ascii_lowercase(),
         port: port
             .as_deref()
@@ -109,26 +112,31 @@ fn target(url: &RepoUrl) -> Option<Target> {
 }
 
 /// Returns the refusal that ssh reported in `stderr`, the standard error of
-/// a failed fetch from `url`, or `None` when `url` is not an SSH URL or
-/// `stderr` holds none of the lines of [`REFUSALS`]. A failure that ssh
-/// words differently, such as one from an older ssh, keeps git's own
-/// failure.
-pub(super) fn refused(url: &RepoUrl, stderr: &str) -> Option<Error> {
+/// a failed fetch, or `None` when it holds none of the words of
+/// [`REFUSALS`], such as when an older ssh words its refusal differently.
+pub(super) fn refusal(stderr: &str) -> Option<SshRefusal> {
+    REFUSALS
+        .iter()
+        .find(|(words, _)| stderr.contains(words))
+        .map(|(_, refusal)| *refusal)
+}
+
+/// Returns the failure of a fetch from `url` that ssh refused with
+/// `refusal`, or `None` when `url` is not an SSH URL. Its message is the
+/// part of ssh's line that names no user, host or server.
+pub(super) fn refused(url: &RepoUrl, refusal: SshRefusal) -> Option<Error> {
     let Target { user, host, port } = target(url)?;
-    let (line, refusal) = REFUSALS.iter().find_map(|(marker, refusal)| {
-        stderr
-            .lines()
-            .find(|line| line.contains(marker))
-            .map(|line| (line, *refusal))
-    })?;
-    // The warning about a changed key sits inside a frame of `@`.
-    let message = line.trim().trim_matches('@').trim().to_owned();
     let login = user.map_or_else(|| host.clone(), |user| format!("{user}@{host}"));
+    let message = match refusal {
+        SshRefusal::AuthenticationFailed => "Permission denied.",
+        SshRefusal::HostKeyUnverified => "Host key verification failed.",
+        SshRefusal::HostKeyChanged => "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!",
+    };
     Some(Error::SshRefused {
         remote: Box::new(url.clone()),
         login,
         port,
         refusal,
-        message: redacted(&message),
+        message: message.to_owned(),
     })
 }

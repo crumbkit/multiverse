@@ -7,10 +7,10 @@ use std::path::PathBuf;
 use multiverse::Host;
 use multiverse::health::{self, Problem};
 use multiverse::{
-    AddOutcome, Allow, ArchiveState, Checkout, Cloned, DEFAULT_CLONE_ON_NEW, Git, Joined,
-    Lifecycle, Manifest, ManifestProblem, Mode, NewOutcome, PathGlob, Removal, RemovalPlan,
-    RemoveAsked, Removed, Repo, RepoSource, Store, Workspace, WorkspaceName, WorkspaceState,
-    Workspaces, checkout_prefix, prefixed, printable,
+    AddOutcome, Allow, ArchiveState, Checkout, Cloned, Git, Joined, Lifecycle, Manifest,
+    ManifestProblem, Mode, NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo,
+    RepoSource, Store, Workspace, WorkspaceName, WorkspaceState, Workspaces, checkout_prefix,
+    prefixed, printable,
 };
 
 use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
@@ -22,9 +22,14 @@ use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 use crate::run_failures::RunFailure;
 
+mod ignored;
+mod password_note;
 mod services;
 #[cfg(test)]
 mod tests;
+use ignored::clone_into;
+pub use password_note::password_note;
+use password_note::password_notes;
 pub(crate) use services::{service_dir, services_clause};
 
 /// The document that `mxv new` prints.
@@ -227,80 +232,6 @@ impl Copied {
     }
 }
 
-/// Returns the globs of the ignored directories that `new` or `add` clones
-/// from the repository of `checkout`: the config file's `clone_on_new`, or
-/// else [`DEFAULT_CLONE_ON_NEW`], and the manifest's. In a workspace with
-/// one checkout, the manifest is the one that the workspace reads, which
-/// is `copied` when `new` copies a workspace manifest, or else the
-/// repository's own. In a workspace with several checkouts, it is the
-/// repository's own and the globs of the workspace manifest, `copied` or
-/// the one the workspace holds, that apply in the checkout. A manifest that
-/// does not parse adds nothing, and its error becomes the warning that the
-/// result returns.
-fn clone_globs(
-    environment: &Environment,
-    workspace: &Workspace,
-    checkout: &Checkout,
-    copied: Option<&Copied>,
-) -> Result<(Vec<PathGlob>, Option<String>), MxvFailure> {
-    let mut globs = match environment.config()?.clone_on_new {
-        Some(globs) => globs,
-        None => DEFAULT_CLONE_ON_NEW
-            .iter()
-            .filter_map(|text| PathGlob::parse_clone(text).ok())
-            .collect(),
-    };
-    let failed = |error: multiverse::ManifestError| {
-        Some(format!(
-            "mxv cloned only the directories that the config file names, because the manifest does not parse: {error}"
-        ))
-    };
-    let shared = match copied {
-        Some(copied) => copied.parse().map(Some),
-        None => workspace.workspace_manifest(),
-    };
-    if !workspace.has_several_checkouts() {
-        let read = match shared {
-            Ok(Some(manifest)) => Ok(Some(manifest)),
-            Ok(None) => Manifest::read(&checkout.source),
-            Err(error) => Err(error),
-        };
-        return Ok(match read {
-            Ok(manifest) => {
-                globs.extend(
-                    manifest
-                        .map(|manifest| manifest.clone_on_new)
-                        .unwrap_or_default(),
-                );
-                (globs, None)
-            }
-            Err(error) => (globs, failed(error)),
-        });
-    }
-    let mut warning = None;
-    match Manifest::read(&checkout.source) {
-        Ok(manifest) => {
-            globs.extend(
-                manifest
-                    .map(|manifest| manifest.clone_on_new)
-                    .unwrap_or_default(),
-            );
-        }
-        Err(error) => warning = failed(error),
-    }
-    match shared {
-        Ok(manifest) => globs.extend(
-            manifest
-                .map(|manifest| manifest.clone_on_new)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|glob| glob.within(&checkout.name)),
-        ),
-        Err(error) => warning = failed(error),
-    }
-    Ok((globs, warning))
-}
-
 /// Creates the workspace that `args` names, or plans it on a dry run.
 pub(crate) fn new(
     output: &Run,
@@ -359,9 +290,13 @@ pub(crate) fn new(
             } else {
                 workspace
             };
-            let row = NewRow::new(&workspace, &root, cloned, from).with_warnings(&warnings);
+            let notes = password_notes(&workspace.checkouts, mode);
+            let row = NewRow::new(&workspace, &root, cloned, from)
+                .with_warnings(&warnings)
+                .with_notes(&notes);
             // The checks may take a while, so the lock is released first.
             drop(lock);
+            crate::say(&notes);
             if mode == Mode::Change {
                 crate::preflight::announce(environment, &workspace);
             }
@@ -395,55 +330,6 @@ fn taken(name: &WorkspaceName, found: &Workspace) -> MxvFailure {
             name: name.to_string(),
         }
     }
-}
-
-/// Clones the ignored directories of the repositories of `checkouts`, which
-/// belong to `workspace`, that the config file and the manifests name,
-/// into each checkout, or names them on a dry run. The workspace exists by
-/// then, so a failure of the cloning becomes the warning of the result. A
-/// checkout made from an origin has no repository to clone from, so it
-/// receives nothing, and the result notes that once when the manifest names
-/// `clone_on_new` globs.
-fn clone_into(
-    environment: &Environment,
-    workspaces: &Workspaces<Git>,
-    workspace: &Workspace,
-    checkouts: &[&Checkout],
-    mode: Mode,
-    copied: Option<&Copied>,
-) -> Result<Cloned, MxvFailure> {
-    let mut each = Vec::new();
-    let mut warning = None;
-    for checkout in checkouts {
-        if checkout.working_source().is_none() {
-            let shared = match copied {
-                Some(copied) => copied.parse().ok(),
-                None => workspace.workspace_manifest().ok().flatten(),
-            };
-            if warning.is_none() && shared.is_some_and(|manifest| !manifest.clone_on_new.is_empty())
-            {
-                warning = Some(format!(
-                    "mxv cloned no ignored directory into {}, because it was cloned from an origin and no repository on this machine holds its ignored directories",
-                    checkout.name
-                ));
-            }
-            continue;
-        }
-        let (globs, failed) = clone_globs(environment, workspace, checkout, copied)?;
-        warning = warning.or(failed);
-        each.push((*checkout, globs));
-    }
-    let mut cloned = workspaces
-        .clone_ignored_each(&each, mode)
-        .unwrap_or_else(|error| {
-            let mut failed = Cloned::default();
-            failed.warning = Some(format!("mxv cloned no ignored directory: {error}"));
-            failed
-        });
-    if cloned.warning.is_none() {
-        cloned.warning = warning;
-    }
-    Ok(cloned)
 }
 
 /// Adds the checkout that `args` names to a workspace, or plans it on a
@@ -607,7 +493,11 @@ pub(crate) fn add(
                 .unwrap_or_default()
         })
         .unwrap_or_else(|error| vec![error.to_string()]);
-    Ok(NewRow::new(&workspace, &root, cloned, None).with_warnings(&warnings))
+    let notes = password_notes(workspace.checkouts.last(), mode);
+    crate::say(&notes);
+    Ok(NewRow::new(&workspace, &root, cloned, None)
+        .with_warnings(&warnings)
+        .with_notes(&notes))
 }
 
 /// Returns the first page of the workspaces: a row for each broken record

@@ -1,5 +1,6 @@
 //! The next step after a technical failure of the multiverse library.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use crumbkit::Recovery;
@@ -33,11 +34,33 @@ fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
     })
 }
 
+/// Returns the next step when git could not fetch from `origin`.
+fn mirror_fetch_failed(origin: &str) -> Recovery {
+    let (word, stands) = command_origin(origin);
+    Recovery::hint(format!(
+        "check that the machine is online and that `git ls-remote {word}` works with your credentials{stands}, and run the command again"
+    ))
+}
+
 /// Returns the next step when `origin` has no default branch.
 fn origin_no_branch(origin: &str) -> Recovery {
+    let (word, stands) = command_origin(origin);
     Recovery::hint(format!(
-        "push a commit to the default branch of {origin}, or check that `git ls-remote --symref {origin} HEAD` names a branch, and run the command again"
+        "push a commit to the default branch of {origin}, or check that `git ls-remote --symref {word} HEAD` names a branch{stands}, and run the command again"
     ))
+}
+
+/// Returns `origin` as a word of a command that a person can paste, and
+/// nothing more, or the placeholder `<ORIGIN>` and the words that say what
+/// it stands for.
+fn command_origin(origin: &str) -> (Cow<'_, str>, &'static str) {
+    command_word(origin).map_or(
+        (
+            Cow::Borrowed("<ORIGIN>"),
+            ", replacing <ORIGIN> with the origin that the error names",
+        ),
+        |word| (word, ""),
+    )
 }
 
 /// Returns the next step after a technical failure of the library.
@@ -105,10 +128,11 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
         Error::MirrorBusy { .. } => Recovery::hint(
             "wait for the other mxv command that fetches the mirror to finish, such as another `mxv new` of the same repository, and run the command again",
         ),
-        Error::MirrorFetchFailed { origin, .. } => Recovery::hint(format!(
-            "check that the machine is online and that `git ls-remote {}` works with your credentials, and run the command again",
-            printable(&origin.to_string())
-        )),
+        Error::MirrorFetchFailed {
+            record_removed: true,
+            ..
+        } => Recovery::hint("run the command again to fetch the mirror from its origin"),
+        Error::MirrorFetchFailed { origin, .. } => mirror_fetch_failed(&origin.to_string()),
         Error::SshRefused {
             login,
             port,
@@ -193,28 +217,58 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
     }
 }
 
+/// Returns `word` when a shell reads it as it is written, and `None`
+/// otherwise. An origin and its user name can be text that somebody else
+/// wrote, so a command that a person can paste holds one only when it is
+/// plain, and a placeholder such as `<HOST>` otherwise. A word with a `~`,
+/// as in `git@git.sr.ht:~someone/app`, comes in single quotes, because some
+/// shells expand a `~` or read it as a pattern.
+fn command_word(word: &str) -> Option<Cow<'_, str>> {
+    let plain =
+        |character: char| character.is_ascii_alphanumeric() || "@._+-:/%~".contains(character);
+    (!word.starts_with('-') && word.chars().all(plain)).then(|| {
+        if word.contains('~') {
+            Cow::Owned(format!("'{word}'"))
+        } else {
+            Cow::Borrowed(word)
+        }
+    })
+}
+
 /// Returns what a person does about ssh's `refusal` to connect to `host`
 /// as `login`, which is `user@host` or `host`, on `port`. A changed host key
 /// may mean that someone stands between the person and the host, so its
 /// advice never says to accept the new key without finding out why it
-/// changed.
+/// changed. An IPv6 address loses its brackets, which ssh takes only in a
+/// URL.
 fn ssh_recovery(host: &str, login: &str, port: Option<u16>, refusal: SshRefusal) -> Recovery {
+    let bare = |text: &str| text.replace(['[', ']'], "");
+    let (login, name) = (bare(login), bare(host));
+    // The host alone is enough to check a host key, so a login that is not
+    // plain gives way to its host before it gives way to a placeholder.
+    let name = command_word(&name).unwrap_or(Cow::Borrowed("<HOST>"));
+    let login = command_word(&login).unwrap_or_else(|| name.clone());
     let ssh = port.map_or_else(
         || format!("ssh {login}"),
         |port| format!("ssh -p {port} {login}"),
     );
     // A known hosts file names a host on another port as `[host]:port`,
     // which a shell would read as a pattern unless it is quoted.
-    let known = port.map_or_else(|| host.to_owned(), |port| format!("'[{host}]:{port}'"));
+    let known = port.map_or_else(|| name.to_string(), |port| format!("'[{name}]:{port}'"));
+    let stands = if name == "<HOST>" {
+        ", replacing <HOST> with the host that the error names"
+    } else {
+        ""
+    };
     Recovery::hint(match refusal {
         SshRefusal::AuthenticationFailed => format!(
             "load your key into ssh-agent with `ssh-add`, check that `ssh-add -l` lists a key that {host} accepts, and run the command again"
         ),
         SshRefusal::HostKeyUnverified => format!(
-            "run `{ssh}` in a terminal once, compare the fingerprint it shows with the one that {host} publishes, answer yes if they match, and run the command again"
+            "run `{ssh}` in a terminal once{stands}, compare the fingerprint it shows with the one that {host} publishes, answer yes if they match, and run the command again"
         ),
         SshRefusal::HostKeyChanged => format!(
-            "the key of {host} differs from the one in your known hosts file; find out why before you trust it, then remove the old key with `ssh-keygen -R {known}`, connect once by hand with `{ssh}`, and run the command again"
+            "the key of {host} differs from the one in your known hosts file; find out why before you trust it, then remove the old key with `ssh-keygen -R {known}`, connect once by hand with `{ssh}`{stands}, and run the command again"
         ),
     })
 }

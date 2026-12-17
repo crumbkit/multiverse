@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::Path;
 
-use crumbkit::Recovery;
+use crumbkit::{Field, Recovery};
 use multiverse::RepoUrlError;
 
 use crate::question::seen;
@@ -36,6 +36,9 @@ pub(super) const fn origin_recovery(refusal: RepoUrlError) -> &'static str {
         RepoUrlError::Scheme => {
             "give an ssh, git, http or https URL, the short form such as github.com/acme/app, or the path of a repository on this machine"
         }
+        RepoUrlError::Host => {
+            "give the URL with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone"
+        }
         RepoUrlError::Option | RepoUrlError::Malformed | _ => {
             "give the path of a repository on this machine, a git URL, or the short form such as github.com/acme/app"
         }
@@ -50,10 +53,22 @@ pub(crate) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlErro
         match refusal {
             RepoUrlError::Query => "the origin without the query",
             RepoUrlError::UserInfo => "the origin without the user name and password",
+            RepoUrlError::Host => {
+                "the origin with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone,"
+            }
             RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => {
                 "an ssh, git, http or https origin, or a path on this machine,"
             }
         },
         seen(repository)
     ))
+}
+
+/// Returns the values at fault in a failure that names the origin `origin`
+/// and its mirror `mirror`.
+pub(super) fn origin_fields<'a>(origin: &multiverse::RepoUrl, mirror: &Path) -> Vec<Field<'a>> {
+    vec![
+        Field::new("origin", origin.to_string()),
+        Field::new("mirror", super::shown(mirror)),
+    ]
 }

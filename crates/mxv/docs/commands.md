@@ -110,6 +110,8 @@ mxv new triage --repo app --repo web --dry-run
 
 Effects: additive, not idempotent, open-world.
 
+Children: none. mxv prints each note on its own line on standard error.
+
 ## `mxv add`
 
 Add a clone of a repository to a workspace, on the workspace's branch.
@@ -156,6 +158,8 @@ mxv add -w triage --repo web --dry-run
 - `repositories`: The top-level directory of each repository that the workspace checks out.
 
 Effects: additive, not idempotent, open-world.
+
+Children: none. mxv prints each note on its own line on standard error.
 
 ## `mxv list`
 

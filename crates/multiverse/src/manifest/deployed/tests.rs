@@ -192,6 +192,23 @@ fn a_repo_with_a_query_or_a_fragment_is_refused_without_quoting_it() {
 }
 
 #[test]
+fn a_repo_that_names_a_host_that_mxv_does_not_take_says_how_to_write_the_host() {
+    for repo in [
+        "https://gitea.b\u{fc}cher.example/acme/auth",
+        "ssh://git@[fe80::1%25en0]/acme/auth",
+        "git@b\u{fc}cher.example:acme/auth",
+    ] {
+        let (line, message) = refused(&format!("\n[deployed.auth]\nrepo = \"{repo}\"\n"));
+        assert_eq!(line, Some(3), "{repo}");
+        assert_eq!(
+            message,
+            "the `repo` key of `[deployed.auth]` names a host that mxv does not take; write the host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone",
+            "{repo}"
+        );
+    }
+}
+
+#[test]
 fn an_unknown_key_a_bad_consumer_or_a_bad_reference_is_refused() {
     let (_, message) = refused("[deployed.auth]\nurl = \"https://auth.example\"\nport = 443\n");
     assert!(message.contains("port"), "{message}");

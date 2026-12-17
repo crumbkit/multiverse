@@ -115,10 +115,13 @@ fn a_url_without_a_host_or_a_path_names_no_repository() {
         "https://github.com",
         "https://github.com/",
         "https:///acme/app",
-        "https://github.com:port/acme/app",
     ] {
         assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::Malformed), "{text}");
     }
+    assert_eq!(
+        RepoUrl::parse("https://github.com:port/acme/app"),
+        Err(RepoUrlError::Port)
+    );
 }
 
 #[test]
@@ -158,6 +161,22 @@ fn a_repository_origin_loses_its_password_and_keeps_it_only_for_git() {
         assert_eq!(remote.url().to_string(), shown, "{text}");
         assert_eq!(remote.for_git(), text);
         assert_eq!(format!("{remote:?}"), "GitRemote(..)");
+    }
+}
+
+#[test]
+fn a_repository_origin_says_whether_it_dropped_a_password() {
+    for (text, dropped) in [
+        ("https://someone:s3cret@github.com/acme/app", true),
+        ("https://s3cret@github.com/acme/app", true),
+        ("ssh://git:s3cret@github.com/acme/app", true),
+        ("ssh://git@github.com/acme/app", false),
+        ("https://github.com/acme/app", false),
+        ("git@github.com:acme/app.git", false),
+        ("../origin.git", false),
+    ] {
+        let remote = RepoUrl::from_remote(text).unwrap();
+        assert_eq!(remote.dropped_password(), dropped, "{text}");
     }
 }
 
@@ -260,13 +279,16 @@ fn user_information_is_refused_before_a_url_is_found_to_name_no_host_or_path() {
     // host and path of a repository.
     for text in [
         "https://example.invalid",
-        "https://example.invalid:x/a",
         "ssh://example.invalid",
         "https://[::1/a",
         ":example.invalid/a",
     ] {
         assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::Malformed), "{text}");
     }
+    assert_eq!(
+        RepoUrl::parse("https://example.invalid:x/a"),
+        Err(RepoUrlError::Port)
+    );
 }
 
 #[test]
@@ -470,4 +492,132 @@ fn a_percent_encoded_at_sign_in_an_ssh_path_is_refused_and_the_same_path_without
         "ssh://git@example.invalid/acme/ledger"
     );
     parsed("ssh://git@example.invalid/acme/a%20b");
+}
+
+#[test]
+fn an_encoded_ssh_user_name_is_kept_as_written_unless_it_hides_a_password() {
+    let url = "ssh://first.last%40corp.invalid@example.invalid/acme/app";
+    assert_eq!(parsed(url).to_string(), url);
+    for (text, shown) in [
+        (url, url),
+        (
+            "ssh://first.last%40corp.invalid:s3cret@example.invalid/acme/app",
+            url,
+        ),
+        (
+            "ssh://git%253As3cret@example.invalid/acme/app",
+            "ssh://example.invalid/acme/app",
+        ),
+    ] {
+        let remote = RepoUrl::from_remote(text).unwrap();
+        assert_eq!(remote.url().to_string(), shown, "{text}");
+    }
+}
+
+/// Asserts that `text` is refused with `error`, wherever mxv reads it.
+fn refused_everywhere(text: &str, error: RepoUrlError) {
+    assert_eq!(RepoUrl::parse(text), Err(error), "{text}");
+    assert_eq!(RepoUrl::from_remote(text).unwrap_err(), error, "{text}");
+}
+
+#[test]
+fn user_information_that_git_would_read_as_a_host_is_refused() {
+    for text in [
+        "ssh://other.invalid%2Fx@example.invalid/acme/app",
+        "ssh://%5Bother.invalid%5D@example.invalid/acme/app",
+        "ssh://git%40%5Bother.invalid%5D@example.invalid/acme/app",
+        "ssh://git@[other.invalid]@example.invalid/acme/app",
+        "git@[other.invalid]@example.invalid:acme/app",
+        "ssh://git:s3%2Fcret@example.invalid/acme/app",
+        "git://u:s3%2Fcret@example.invalid/acme/app",
+        "ssh://git:s3cret@example.invalid:2222/acme/app",
+        "git://example.invalid/acme/a%40%5Bother.invalid%5D/b",
+    ] {
+        refused_everywhere(text, RepoUrlError::UserInfo);
+    }
+}
+
+#[test]
+fn a_host_is_letters_digits_and_four_marks_or_an_ipv6_address_in_brackets() {
+    for host in [
+        "other.invalid%2Fx.example.invalid",
+        "ex%61mple.invalid",
+        "a b",
+        "a;b",
+        "[ab:22]",
+        "[example.invalid]",
+        "[::1%25en0]",
+        "ex\u{e4}mple.invalid",
+    ] {
+        refused_everywhere(&format!("ssh://git@{host}/acme/app"), RepoUrlError::Host);
+        refused_everywhere(&format!("https://{host}/acme/app"), RepoUrlError::Host);
+    }
+    refused_everywhere("git@b\u{fc}cher.example:acme/app", RepoUrlError::Host);
+    for text in [
+        "https://example.invalid:65536/acme/app",
+        "ssh://git@example.invalid:99999/acme/app",
+        "https://[::1]:65536/acme/app",
+        "git://example.invalid:/acme/app",
+    ] {
+        refused_everywhere(text, RepoUrlError::Port);
+    }
+    for host in [
+        "build_host-1.example.invalid",
+        "a+b",
+        "[::1]:65535",
+        "[::ffff:127.0.0.1]",
+    ] {
+        parsed(&format!("ssh://git@{host}/acme/app"));
+        parsed(&format!("https://{host}/acme/app"));
+    }
+}
+
+#[test]
+fn a_refused_host_is_named_as_the_fault_and_its_characters_are_not_printed() {
+    let text = RepoUrlError::Host.to_string();
+    assert_eq!(
+        text,
+        "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone"
+    );
+    assert!(!text.contains("names no host"), "{text}");
+}
+
+#[test]
+fn a_port_over_65535_is_named_as_the_fault() {
+    let text = RepoUrlError::Port.to_string();
+    assert_eq!(text, "whose port is not a number from 0 to 65535");
+    assert!(!text.contains("names no host"), "{text}");
+}
+
+/// git looks up all that comes before a `git://` URL's host, such as
+/// `someone:s3cret@example.invalid`, as one host name, so the host that
+/// mxv would show is not the one that git contacts.
+#[test]
+fn user_information_in_a_git_url_is_refused_even_in_a_repository_origin() {
+    for text in [
+        "git://someone:s3cret@example.invalid/acme/app",
+        "git://someone@example.invalid/acme/app",
+        "GIT://someone:s3cret@example.invalid:9418/acme/app",
+        "git://someone%3As3cret@example.invalid/acme/app",
+        "git://:s3cret@[::1]/acme/app",
+    ] {
+        refused_everywhere(text, RepoUrlError::UserInfo);
+    }
+    for text in [
+        "ssh://git:s3cret@example.invalid/acme/app",
+        "https://someone:s3cret@example.invalid/acme/app",
+    ] {
+        assert!(RepoUrl::from_remote(text).is_ok(), "{text}");
+    }
+}
+
+#[test]
+fn an_encoded_user_name_with_another_character_is_refused_and_left_out_of_an_origin() {
+    for name in ["a%3Bb", "a%20b", "CORP%5Cjane", "jos%C3%A9", "a%00b", "a%"] {
+        let text = format!("ssh://{name}@example.invalid/acme/app");
+        assert_eq!(RepoUrl::parse(&text), Err(RepoUrlError::UserInfo), "{text}");
+        let remote = RepoUrl::from_remote(&text).unwrap();
+        assert_eq!(remote.url().to_string(), "ssh://example.invalid/acme/app");
+        assert!(remote.dropped_password());
+    }
 }

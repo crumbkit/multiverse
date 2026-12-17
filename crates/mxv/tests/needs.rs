@@ -1471,3 +1471,24 @@ fn a_checkout_with_no_origin_is_told_to_add_one_and_one_with_a_refused_origin_to
     );
     assert!(!said.contains("FAKEQ1"), "{said}");
 }
+
+#[test]
+fn a_checkout_whose_origin_has_a_refused_host_is_told_why() {
+    let setup = Setup::new();
+    setup.repository("shelf", &[("README.md", "Notes.\n")]);
+    setup.origin("shelf", "https://gitea.b\u{fc}cher.example/acme/app");
+    let (document, said) = setup.needs_said(&["needs", "--repo", "shelf"]);
+    let failures = document["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{document}");
+    assert_eq!(failures[0]["code"], "mxv::needs::no_origin", "{document}");
+    assert_eq!(
+        failures[0]["message"],
+        format!(
+            "the origin of the checkout {} is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot give its origin key",
+            setup.root().join("shelf").display()
+        ),
+        "{document}"
+    );
+    assert!(!said.contains("names a hosted repository"), "{said}");
+    assert!(!said.contains('\u{fc}'), "{said}");
+}

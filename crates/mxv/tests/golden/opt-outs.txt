@@ -1,4 +1,4 @@
-mxv has 29 opt-outs from the conventions and sets 2 budgets.
+mxv has 29 opt-outs from the conventions and sets 3 budgets.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -131,21 +131,32 @@ twins/no-twin: mxv new triage --repo app --dry-run
   Reason: The directory at the config file's path causes the failure, and no word of the command line names the config file.
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
 
+help-budget/command: mxv new
+  Budget: 1270 bytes, where the default is 1200 bytes.
+  Reason: The page says that each note prints on standard error, beside seven options and two examples.
+  Cost: Each read of the page can cost 70 bytes more than the default, about 18 tokens.
+
 help-budget/command: mxv add
-  Budget: 1400 bytes, where the default is 1200 bytes.
+  Budget: 1410 bytes, where the default is 1200 bytes.
   Reason: The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.
-  Cost: Each read of the page can cost 200 bytes more than the default, about 50 tokens.
+  Cost: Each read of the page can cost 210 bytes more than the default, about 53 tokens.
 
 path-budget/command: mxv skills print
   Budget: 8600 bytes, where the default is 8000 bytes.
   Reason: An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.
   Cost: An agent that finds and runs the command can read 600 bytes more than the default, about 150 tokens.
 
-mxv has 14 declarations.
+mxv has 16 declarations.
 
 root-verbs: mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs, mxv definition
   Declares: Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.
   Reason: Workspaces are mxv's everyday resource, and people type these verbs many times a day.
+
+children: mxv new
+  Declares: The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error.
+
+children: mxv add
+  Declares: The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error.
 
 children: mxv needs
   Declares: The text prints lines under each row for its warnings, and help describes them as: one indented line under a checkout for each table of its mxv.toml that the parser refused or that mxv ignores, which starts with `warning:` and names the file, line and code.

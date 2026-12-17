@@ -279,16 +279,30 @@
     },
     {
       "rule": "help-budget/command",
+      "applies_to": "mxv new",
+      "reason": "The page says that each note prints on standard error, beside seven options and two examples.",
+      "costs": [
+        "Each read of the page can cost 70 bytes more than the default, about 18 tokens."
+      ],
+      "budget": {
+        "bytes": 1270,
+        "default": 1200,
+        "extra_bytes": 70,
+        "extra_tokens": 18
+      }
+    },
+    {
+      "rule": "help-budget/command",
       "applies_to": "mxv add",
       "reason": "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
       "costs": [
-        "Each read of the page can cost 200 bytes more than the default, about 50 tokens."
+        "Each read of the page can cost 210 bytes more than the default, about 53 tokens."
       ],
       "budget": {
-        "bytes": 1400,
+        "bytes": 1410,
         "default": 1200,
-        "extra_bytes": 200,
-        "extra_tokens": 50
+        "extra_bytes": 210,
+        "extra_tokens": 53
       }
     },
     {
@@ -312,6 +326,16 @@
       "applies_to": "mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs, mxv definition",
       "declares": "Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.",
       "reason": "Workspaces are mxv's everyday resource, and people type these verbs many times a day."
+    },
+    {
+      "declaration": "children",
+      "applies_to": "mxv new",
+      "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
+    },
+    {
+      "declaration": "children",
+      "applies_to": "mxv add",
+      "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
     },
     {
       "declaration": "children",

@@ -437,6 +437,58 @@ fn a_fetch_from_a_local_origin_that_is_gone_still_fails_as_a_plain_git_failure()
 }
 
 #[test]
+fn the_fetch_of_origin_contacts_no_submodule_origin() {
+    let fixture = fixture();
+    let root = fixture.dir.path().canonicalize().unwrap();
+    let lib = root.join("lib");
+    fs::create_dir(&lib).unwrap();
+    git(&lib, &["init", "--quiet", "--initial-branch=main"]);
+    git(&lib, &["commit", "--quiet", "--allow-empty", "-m", "Start"]);
+    let file = ["-c", "protocol.file.allow=always"];
+    let lib_path = lib.to_string_lossy().into_owned();
+    git(
+        &fixture.clone,
+        &[
+            file[0],
+            file[1],
+            "submodule",
+            "add",
+            "--quiet",
+            &lib_path,
+            "lib",
+        ],
+    );
+    git(&fixture.clone, &["commit", "--quiet", "-m", "Lib"]);
+    git(&fixture.clone, &["push", "--quiet", "origin", "main"]);
+    // The submodule's origin in the clone answers nothing, so a fetch that
+    // contacts it fails.
+    let unreachable = "http://127.0.0.1:9/lib";
+    git(
+        &fixture.clone,
+        &["config", "submodule.lib.url", unreachable],
+    );
+    git(
+        &fixture.clone.join("lib"),
+        &["remote", "set-url", "origin", unreachable],
+    );
+    // A second clone moves the submodule to a commit that only it holds.
+    git(&root, &["clone", "--quiet", "origin.git", "other"]);
+    let other = root.join("other");
+    git(
+        &other,
+        &[file[0], file[1], "submodule", "update", "--quiet", "--init"],
+    );
+    git(
+        &other.join("lib"),
+        &["commit", "--quiet", "--allow-empty", "-m", "Moved"],
+    );
+    git(&other, &["commit", "--quiet", "-am", "Move lib"]);
+    git(&other, &["push", "--quiet", "origin", "main"]);
+    Git.fetch(&fixture.clone)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+#[test]
 fn a_clone_of_an_origin_without_commits_has_an_empty_origin() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -698,6 +750,74 @@ fn a_mirror_records_the_url_it_fetched_from_with_its_user_and_without_a_password
     assert!(!config.contains("hunter2"), "{config}");
     let fetch_head = std::fs::read_to_string(mirror.join("FETCH_HEAD")).unwrap();
     assert!(!fetch_head.contains("hunter2"), "{fetch_head}");
+}
+
+#[test]
+fn a_mirror_keeps_no_part_of_a_password_with_an_at_sign_and_its_fetch_has_a_time() {
+    let fixture = fixture();
+    let ssh = fake_ssh(fixture.dir.path(), &fixture.origin);
+    let mirror = fixture.dir.path().join("mirror.git");
+    Git.prepare_mirror(&mirror).unwrap();
+    let command = ssh.command("accept");
+    git(
+        &mirror,
+        &["--git-dir=.", "config", "core.sshCommand", &command],
+    );
+    assert_eq!(crate::mirror::fetched_at(&mirror), None);
+    let url = remote("ssh://git:pl4nt@m1d t41l@example.invalid/acme/app");
+    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    for file in ["config", "FETCH_HEAD"] {
+        let text = crate::store::read_to_string(mirror.join(file)).unwrap();
+        assert!(!text.contains("t41l"), "{file}: {text}");
+    }
+    assert!(crate::mirror::fetched_at(&mirror).is_some());
+}
+
+#[test]
+fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origin_again() {
+    let fixture = fixture();
+    let ssh = fake_ssh(fixture.dir.path(), &fixture.origin);
+    let mirror = fixture.dir.path().join("mirror.git");
+    Git.prepare_mirror(&mirror).unwrap();
+    let config = |args: &[&str]| git(&mirror, &[&["--git-dir=."], args].concat());
+    config(&["config", "core.sshCommand", &ssh.command("accept")]);
+    let url = remote(SSH_ORIGIN);
+    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    config(&["update-ref", "refs/heads/stale", "refs/heads/main"]);
+    config(&[
+        "config",
+        "mxv.origin",
+        "ssh://a@[b.invalid]@example.invalid/a",
+    ]);
+
+    assert_eq!(Git.mirror_default(&mirror).unwrap(), None);
+    let error = Git.fetch_mirror(&mirror, &url, "main").unwrap_err();
+    let Error::MirrorFetchFailed {
+        message,
+        record_removed,
+        ..
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert!(record_removed, "{error:?}");
+    assert!(
+        message.contains("an address mxv does not accept"),
+        "{message}"
+    );
+    assert_eq!(Git.mirror_origin(&mirror).unwrap(), None);
+
+    Git.fetch_mirror(&mirror, &url, "main").unwrap();
+    assert_eq!(
+        Git.mirror_origin(&mirror).unwrap().as_deref(),
+        Some(SSH_ORIGIN)
+    );
+    assert_eq!(
+        Git.mirror_default(&mirror).unwrap().as_deref(),
+        Some("main")
+    );
+    let heads = config(&["for-each-ref", "--format=%(refname)", "refs/heads"]);
+    assert_eq!(heads.trim(), "refs/heads/main");
 }
 
 /// Returns the origin `url` of a repository, as `Backend::origin_url` reads
