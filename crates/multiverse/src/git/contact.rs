@@ -133,24 +133,22 @@ impl Cause {
     fn sentence(self, origin: &str) -> String {
         match self {
             Self::DiskFull => "the disk is full".to_owned(),
-            Self::Locked => {
-                "git found a lock file that another git command holds or left behind".to_owned()
-            }
+            Self::Locked => "git found a lock file held by another git command or left behind; when `pgrep -l git` lists no other git command, remove the file ending in .lock below the directory that the error names".to_owned(),
             Self::UnknownHost => format!("git could not find {origin} by its name"),
-            Self::TimedOut => format!("{origin} did not answer in time"),
+            Self::TimedOut => format!("{origin} did not answer before git or ssh timed out"),
             Self::Unreachable => format!("git could not connect to {origin}"),
             Self::Address => format!("git could not read the address of {origin}"),
             Self::Certificate => format!("git could not make a secure connection to {origin}"),
             Self::SignIn => format!(
-                "{origin} refused the sign-in details, or needs some that git does not have"
+                "{origin} refused the sign-in details, or git does not have the sign-in details it needs; set them up in git's credential helper for an http or https origin, or load a key that {origin} accepts with `ssh-add` for an ssh origin"
             ),
-            Self::NoRepository => {
-                format!("{origin} has no repository at this address that git may read")
-            }
+            Self::NoRepository => format!(
+                "{origin} has no repository at this address that git may read; check the origin's address, and that your account on {origin} may read the repository"
+            ),
             Self::Closed => format!("{origin} closed the connection early"),
-            Self::ServerFault => format!("{origin} reported a fault of its own"),
+            Self::ServerFault => format!("{origin} reported an error on its side"),
             Self::Unknown => format!(
-                "git could not read from {origin}, for a reason that mxv does not know and does not print, because git's text can hold sign-in details"
+                "git could not read from {origin} for a reason that mxv does not recognise. mxv does not print git's text, because it can hold sign-in details"
             ),
         }
     }

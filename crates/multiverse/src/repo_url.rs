@@ -96,9 +96,10 @@ pub enum RepoUrlError {
     /// The text or its host starts with `-`, which git would read as an
     /// option.
     Option,
-    /// The URL names no host or no path of a repository, or a port that is
-    /// not a number up to 65535.
+    /// The URL names no host or no path of a repository.
     Malformed,
+    /// The URL's port is not a number up to 65535, such as `99999`.
+    Port,
     /// The URL's host is neither ASCII letters, digits and `._+-` nor an
     /// IPv6 address in brackets without a zone, so git could read it as
     /// another host. A host name that is not ASCII, an IPv6 address with a
@@ -140,8 +141,9 @@ impl RepoUrl {
     /// `@` in the path; [`RepoUrlError::Query`] for a query or a
     /// fragment; [`RepoUrlError::Scheme`] for any other scheme;
     /// [`RepoUrlError::Option`] for a text or host that starts with `-`;
-    /// [`RepoUrlError::Malformed`] for a URL with no host or path, or with a
-    /// port that is not a number up to 65535; and [`RepoUrlError::Host`] for
+    /// [`RepoUrlError::Malformed`] for a URL with no host or path;
+    /// [`RepoUrlError::Port`] for a port that is not a number up to 65535;
+    /// and [`RepoUrlError::Host`] for
     /// a host that is neither ASCII letters, digits and `._+-` nor a
     /// bracketed IPv6 address without a zone.
     pub fn parse(text: &str) -> Result<Self, RepoUrlError> {
@@ -149,15 +151,17 @@ impl RepoUrl {
     }
 
     /// Returns the origin that git's config holds as `text`, for the
-    /// person's own repository. A password, and the user name of an http,
-    /// https or git URL, is left out of the [`RepoUrl`] and kept in the
+    /// person's own repository. A password, and the user name of an http or
+    /// https URL, is left out of the [`RepoUrl`] and kept in the
     /// [`GitRemote`] that git reads.
     ///
     /// # Errors
     ///
     /// Returns the errors of [`RepoUrl::parse`] other than for user
-    /// information, which an `@` in the path still gives, and user
-    /// information that makes git read another host.
+    /// information, which an `@` in the path still gives, as do user
+    /// information that makes git read another host and any user
+    /// information of a `git://` URL, which git reads as a part of the
+    /// host.
     pub fn from_remote(text: &str) -> Result<GitRemote, RepoUrlError> {
         let text = text.trim();
         let url = read(text, Credential::Remove)?;
@@ -251,8 +255,9 @@ impl fmt::Display for RepoUrlError {
             Self::Scheme => "whose scheme mxv does not fetch from",
             Self::Option => "that starts with `-`, which git would read as an option",
             Self::Malformed => "that names no host and path of a repository",
+            Self::Port => "whose port is not a number up to 65535",
             Self::Host => {
-                "whose host mxv does not take: a host name must be ASCII letters, digits and `._+-`, and an IPv6 address goes in brackets without a zone"
+                "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone"
             }
         })
     }
@@ -371,7 +376,10 @@ fn remote(
     let ssh_user = match userinfo {
         None => None,
         Some(info) => {
-            if split_by_git && decoded(info).contains(['/', '[', ']']) {
+            // git reads all of a `git://` URL's user information as a part
+            // of its host, so such a URL never reaches the host that mxv
+            // shows.
+            if split_by_git && (!ssh || decoded(info).contains(['/', '[', ']'])) {
                 return Err(RepoUrlError::UserInfo);
             }
             ssh_user(info, scheme.is_some(), ssh, credential)?
@@ -489,13 +497,14 @@ fn host_and_port(hostport: &str) -> Result<(&str, Option<&str>), RepoUrlError> {
         return match rest.strip_prefix(':') {
             None if rest.is_empty() => Ok((host, None)),
             Some(port) if digits(port) => Ok((host, Some(port))),
-            _ => Err(RepoUrlError::Malformed),
+            Some(_) => Err(RepoUrlError::Port),
+            None => Err(RepoUrlError::Malformed),
         };
     }
     match hostport.split_once(':') {
         None => Ok((hostport, None)),
         Some((host, port)) if digits(port) => Ok((host, Some(port))),
-        Some(_) => Err(RepoUrlError::Malformed),
+        Some(_) => Err(RepoUrlError::Port),
     }
 }
 

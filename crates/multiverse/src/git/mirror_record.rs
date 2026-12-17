@@ -51,7 +51,7 @@ pub(super) fn forget_refused_address(mirror: &Path, url: &GitRemote) -> Result<(
     Err(Error::MirrorFetchFailed {
         origin: Box::new(url.url().clone()),
         mirror: mirror.to_path_buf(),
-        message: "the mirror was last fetched from an address that mxv does not take, so mxv removed its record of that address, and the next run replaces the mirror's branches and tags with the origin's".to_owned(),
+        message: "The mirror was last fetched from an address mxv does not accept. mxv removed that address from its record. On the next run, mxv replaces the mirror's branches and tags with the origin's.".to_owned(),
         record_removed: true,
     })
 }

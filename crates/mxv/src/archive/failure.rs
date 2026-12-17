@@ -633,12 +633,13 @@ fn archived_origin_refused(folder: &str, refusal: RepoUrlError) -> Recovery {
         RepoUrlError::Scheme => "an ssh, git, http or https URL or a path on this machine",
         RepoUrlError::Option => "a URL that does not start with `-`",
         RepoUrlError::Host => {
-            "a URL whose host is in its ASCII form, such as xn--bcher-kva.example, or is a host name in place of an IPv6 address with a zone"
+            "a URL with its host in ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone"
         }
+        RepoUrlError::Port => "a URL whose port is a number up to 65535",
         RepoUrlError::Malformed | _ => "a URL that names a host and a path",
     };
     Recovery::hint(format!(
-        "make the workspace again from the repository with `mxv new`, or change the origin that the archive's record holds for the clone {} to {to}",
+        "make the workspace again with `mxv new`, or change the origin in the archive's record for the clone {} to {to}",
         printable(folder)
     ))
 }

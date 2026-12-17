@@ -115,10 +115,13 @@ fn a_url_without_a_host_or_a_path_names_no_repository() {
         "https://github.com",
         "https://github.com/",
         "https:///acme/app",
-        "https://github.com:port/acme/app",
     ] {
         assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::Malformed), "{text}");
     }
+    assert_eq!(
+        RepoUrl::parse("https://github.com:port/acme/app"),
+        Err(RepoUrlError::Port)
+    );
 }
 
 #[test]
@@ -276,13 +279,16 @@ fn user_information_is_refused_before_a_url_is_found_to_name_no_host_or_path() {
     // host and path of a repository.
     for text in [
         "https://example.invalid",
-        "https://example.invalid:x/a",
         "ssh://example.invalid",
         "https://[::1/a",
         ":example.invalid/a",
     ] {
         assert_eq!(RepoUrl::parse(text), Err(RepoUrlError::Malformed), "{text}");
     }
+    assert_eq!(
+        RepoUrl::parse("https://example.invalid:x/a"),
+        Err(RepoUrlError::Port)
+    );
 }
 
 #[test]
@@ -547,10 +553,14 @@ fn a_host_is_letters_digits_and_four_marks_or_an_ipv6_address_in_brackets() {
         refused_everywhere(&format!("https://{host}/acme/app"), RepoUrlError::Host);
     }
     refused_everywhere("git@b\u{fc}cher.example:acme/app", RepoUrlError::Host);
-    refused_everywhere(
+    for text in [
         "https://example.invalid:65536/acme/app",
-        RepoUrlError::Malformed,
-    );
+        "ssh://git@example.invalid:99999/acme/app",
+        "https://[::1]:65536/acme/app",
+        "git://example.invalid:/acme/app",
+    ] {
+        refused_everywhere(text, RepoUrlError::Port);
+    }
     for host in [
         "build_host-1.example.invalid",
         "a+b",
@@ -567,9 +577,38 @@ fn a_refused_host_is_named_as_the_fault_and_its_characters_are_not_printed() {
     let text = RepoUrlError::Host.to_string();
     assert_eq!(
         text,
-        "whose host mxv does not take: a host name must be ASCII letters, digits and `._+-`, and an IPv6 address goes in brackets without a zone"
+        "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone"
     );
     assert!(!text.contains("names no host"), "{text}");
+}
+
+#[test]
+fn a_port_over_65535_is_named_as_the_fault() {
+    let text = RepoUrlError::Port.to_string();
+    assert_eq!(text, "whose port is not a number up to 65535");
+    assert!(!text.contains("names no host"), "{text}");
+}
+
+/// git looks up all that comes before a `git://` URL's host, such as
+/// `someone:s3cret@example.invalid`, as one host name, so the host that
+/// mxv would show is not the one that git contacts.
+#[test]
+fn user_information_in_a_git_url_is_refused_even_in_a_repository_origin() {
+    for text in [
+        "git://someone:s3cret@example.invalid/acme/app",
+        "git://someone@example.invalid/acme/app",
+        "GIT://someone:s3cret@example.invalid:9418/acme/app",
+        "git://someone%3As3cret@example.invalid/acme/app",
+        "git://:s3cret@[::1]/acme/app",
+    ] {
+        refused_everywhere(text, RepoUrlError::UserInfo);
+    }
+    for text in [
+        "ssh://git:s3cret@example.invalid/acme/app",
+        "https://someone:s3cret@example.invalid/acme/app",
+    ] {
+        assert!(RepoUrl::from_remote(text).is_ok(), "{text}");
+    }
 }
 
 #[test]

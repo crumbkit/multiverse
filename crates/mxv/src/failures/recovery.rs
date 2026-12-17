@@ -57,7 +57,7 @@ fn command_origin(origin: &str) -> (Cow<'_, str>, &'static str) {
     command_word(origin).map_or(
         (
             Cow::Borrowed("<ORIGIN>"),
-            ", with <ORIGIN> replaced by the origin that the error names",
+            ", replacing <ORIGIN> with the origin that the error names",
         ),
         |word| (word, ""),
     )
@@ -131,7 +131,7 @@ pub(super) fn library_recovery(error: &Error) -> Recovery {
         Error::MirrorFetchFailed {
             record_removed: true,
             ..
-        } => Recovery::hint("run the command again, which fetches the mirror from its origin"),
+        } => Recovery::hint("run the command again to fetch the mirror from its origin"),
         Error::MirrorFetchFailed { origin, .. } => mirror_fetch_failed(&origin.to_string()),
         Error::SshRefused {
             login,
@@ -256,7 +256,7 @@ fn ssh_recovery(host: &str, login: &str, port: Option<u16>, refusal: SshRefusal)
     // which a shell would read as a pattern unless it is quoted.
     let known = port.map_or_else(|| name.to_string(), |port| format!("'[{name}]:{port}'"));
     let stands = if name == "<HOST>" {
-        ", with <HOST> replaced by the host that the error names"
+        ", replacing <HOST> with the host that the error names"
     } else {
         ""
     };

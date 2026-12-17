@@ -802,7 +802,7 @@ fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origi
     };
     assert!(record_removed, "{error:?}");
     assert!(
-        message.contains("an address that mxv does not take"),
+        message.contains("an address mxv does not accept"),
         "{message}"
     );
     assert_eq!(Git.mirror_origin(&mirror).unwrap(), None);

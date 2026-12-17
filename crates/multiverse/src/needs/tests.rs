@@ -247,7 +247,7 @@ fn a_need_whose_repo_names_a_host_that_mxv_does_not_take_says_how_to_write_the_h
         assert_eq!(refusal.code, RefusalCode::Invalid, "{repo}");
         assert_eq!(
             refusal.message,
-            "the key repo of the need `auth-api` names a host that mxv does not take; write the host in its ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone",
+            "the `repo` key of the need `auth-api` names a host that mxv does not take; write the host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone",
             "{repo}"
         );
     }

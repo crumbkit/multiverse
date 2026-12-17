@@ -129,7 +129,15 @@ impl fmt::Display for DefinitionFailure {
                 "{} is missing or is outside any git checkout, so mxv prints no definition of it",
                 printable(dir)
             ),
-            Self::NoOrigin { dir } | Self::OriginNotHosted { dir, .. } => write!(
+            Self::OriginNotHosted {
+                dir,
+                refusal: Some(refusal),
+            } => write!(
+                formatter,
+                "the origin of the checkout {} is a URL {refusal}, so mxv cannot name its service",
+                printable(dir)
+            ),
+            Self::NoOrigin { dir } | Self::OriginNotHosted { dir, refusal: None } => write!(
                 formatter,
                 "the checkout {} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot name its service",
                 printable(dir)

@@ -24,12 +24,11 @@ fn a_url_with_a_password_and_no_path_port_or_closed_bracket_is_refused_and_never
 #[test]
 fn a_value_with_a_scheme_that_names_no_repository_is_refused_and_a_plain_missing_path_stays_a_path()
 {
-    for text in ["https://example.invalid", "https://example.invalid:x/a"] {
-        assert_eq!(
-            RepoSource::from_argument(text),
-            Err(RepoUrlError::Malformed),
-            "{text}"
-        );
+    for (text, refusal) in [
+        ("https://example.invalid", RepoUrlError::Malformed),
+        ("https://example.invalid:x/a", RepoUrlError::Port),
+    ] {
+        assert_eq!(RepoSource::from_argument(text), Err(refusal), "{text}");
     }
     assert_eq!(
         RepoSource::from_argument("no-such-directory"),

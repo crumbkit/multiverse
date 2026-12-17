@@ -24,6 +24,8 @@ pub(crate) struct SecretOrigin {
 /// password as a person types it and once percent-encoded, and two http
 /// origins whose password holds a quote character after an `@`. Nothing
 /// answers at port 9 of this machine, and no network resolves `.invalid`.
+/// A `git://` origin with a password is in [`unreadable_origins`], because
+/// mxv refuses it before any fetch.
 /// The caller answers the SSH origins with the `told` mode of the fake ssh.
 pub(crate) fn secret_origins() -> Vec<SecretOrigin> {
     let mut encoded = String::new();
@@ -39,7 +41,6 @@ pub(crate) fn secret_origins() -> Vec<SecretOrigin> {
         ("ssh", "example.invalid", "accepted none of the keys"),
         ("git+ssh", "example.invalid", "accepted none of the keys"),
         ("ssh+git", "example.invalid", "accepted none of the keys"),
-        ("git", "example.invalid", "git could not find"),
         ("http", "127.0.0.1:9", "git could not"),
         ("https", "127.0.0.1:9", "git could not"),
     ] {
@@ -65,6 +66,8 @@ pub(crate) fn secret_origins() -> Vec<SecretOrigin> {
 /// password. Only a person who edits a checkout's config makes one.
 pub(crate) fn unreadable_origins() -> Vec<SecretOrigin> {
     [
+        "git://someone:pl4nt%20t41l@example.invalid/acme/app",
+        "git://someone:pl4nt t41l@example.invalid/acme/app",
         "http://someone:pl4nt/t41l@127.0.0.1:9/acme/app",
         "http://127.0.0.1:9/acme/app?private_token=pl4nt",
         "ssh://someone:pl4nt%2Ft41l@example.invalid/acme/app",
@@ -106,7 +109,7 @@ impl SecretOrigin {
     pub(crate) fn assert_explained(&self, printed: &str) {
         self.assert_hidden(printed);
         assert!(
-            self.cause.is_empty() || !printed.contains("for a reason that mxv does not know"),
+            self.cause.is_empty() || !printed.contains("for a reason that mxv does not recognise"),
             "{}: an unknown cause in {printed}",
             self.url
         );

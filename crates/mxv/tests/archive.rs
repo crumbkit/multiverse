@@ -3366,14 +3366,26 @@ fn a_restore_of_an_archive_whose_origin_has_a_query_refuses_before_any_clone() {
     );
     assert!(!setup.workspace().exists());
     assert_eq!(fs::read_to_string(&path).unwrap(), older);
-    for (origin, says) in [
+    for (origin, fault, says) in [
         (
             "https://someone:s3cret@example.invalid/acme/app",
+            "records an origin that holds a user name or a password, which mxv does not fetch from, so restore made nothing",
             "to a URL without the user name and password",
         ),
         (
             "op://acme-vault/s3cret/field",
+            "records an origin whose scheme mxv does not fetch from, so restore made nothing",
             "to an ssh, git, http or https URL or a path on this machine",
+        ),
+        (
+            "https://gitea.b\u{fc}cher.example/acme/s3cret",
+            "records an origin whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so restore made nothing",
+            "make the workspace again with `mxv new`, or change the origin in the archive's record for the clone app to a URL with its host in ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone",
+        ),
+        (
+            "https://example.invalid:99999/acme/s3cret",
+            "records an origin whose port is not a number up to 65535, so restore made nothing",
+            "to a URL whose port is a number up to 65535",
         ),
     ] {
         record["checkouts"][0]["origin"] = Value::from(origin);
@@ -3384,8 +3396,11 @@ fn a_restore_of_an_archive_whose_origin_has_a_query_refuses_before_any_clone() {
             document["code"], "mxv::archive::origin_refused",
             "{document}"
         );
+        let message = document["message"].as_str().unwrap();
+        assert!(message.contains(fault), "{origin}: {message}");
         let hint = recovery(&document);
         assert!(hint.contains(says), "{origin}: {hint}");
+        assert!(!hint.contains('\u{fc}'), "{origin}: {hint}");
         assert!(!hint.contains("without the query"), "{origin}: {hint}");
         assert!(!document.to_string().contains("s3cret"), "{document}");
         assert!(!setup.workspace().exists());

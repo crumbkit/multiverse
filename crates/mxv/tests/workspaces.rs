@@ -39,7 +39,7 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
-use crate::secret_origins::secret_origins;
+use crate::secret_origins::{secret_origins, unreadable_origins};
 use crate::ssh::{SSH_ORIGIN, fake_ssh};
 use crate::support::{GIT_ENV, PATH, git, repository};
 
@@ -3065,7 +3065,7 @@ fn new_refuses_a_repo_url_that_can_carry_a_credential_before_any_mirror_and_prin
 #[test]
 fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
     let setup = Setup::new();
-    let fault = "whose host mxv does not take: a host name must be ASCII letters, digits and `._+-`, and an IPv6 address goes in brackets without a zone";
+    let fault = "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone";
     for url in [
         "https://gitea.b\u{fc}cher.example/acme/app",
         "ssh://git@[fe80::1%25en0]/acme/app",
@@ -3085,7 +3085,7 @@ fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
             "{url}: {stderr}"
         );
         assert!(
-            stderr.contains("help:  give the URL with its host in its ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone"),
+            stderr.contains("help:  give the URL with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone"),
             "{url}: {stderr}"
         );
         for printed in [&json, &stderr] {
@@ -3113,7 +3113,7 @@ fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
         );
         assert!(
             stderr.contains(&format!(
-                "help:  set the origin with its host in its ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone, with `git -C {} remote set-url origin <url>`",
+                "help:  set the origin with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone, with `git -C {} remote set-url origin <url>`",
                 setup.clone.display()
             )),
             "{url}: {stderr}"
@@ -3476,7 +3476,9 @@ fn new_and_add_print_no_part_of_an_origins_password_when_the_fetch_fails() {
     password_lib(&setup);
     let lib = setup.root().join("lib");
     let ssh = fake_ssh(&setup.root(), &setup.root().join("origin.git"));
-    for origin in secret_origins() {
+    let mut origins = secret_origins();
+    origins.extend(unreadable_origins());
+    for origin in origins {
         for repository in [&setup.clone, &lib] {
             git(repository, &["remote", "set-url", "origin", &origin.url]);
         }

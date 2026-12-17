@@ -202,7 +202,7 @@ fn a_repo_that_names_a_host_that_mxv_does_not_take_says_how_to_write_the_host() 
         assert_eq!(line, Some(3), "{repo}");
         assert_eq!(
             message,
-            "the repo of [deployed.auth] names a host that mxv does not take; write the host in its ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone",
+            "the `repo` key of `[deployed.auth]` names a host that mxv does not take; write the host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone",
             "{repo}"
         );
     }

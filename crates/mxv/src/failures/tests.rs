@@ -194,7 +194,7 @@ fn a_command_in_a_fetch_recovery_holds_an_origin_only_when_a_shell_reads_it_as_w
             hint(&fetch)
         );
         assert_eq!(
-            hint(&fetch).contains("with <ORIGIN> replaced by the origin that the error names"),
+            hint(&fetch).contains("replacing <ORIGIN> with the origin that the error names"),
             word == "<ORIGIN>",
             "{}",
             hint(&fetch)
@@ -221,7 +221,7 @@ fn a_removed_mirror_record_asks_only_for_the_command_again() {
     });
     assert_eq!(
         hint(&failure),
-        "run the command again, which fetches the mirror from its origin"
+        "run the command again to fetch the mirror from its origin"
     );
 }
 

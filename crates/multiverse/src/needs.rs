@@ -471,9 +471,9 @@ impl Reader<'_> {
                             "the key repo of the need {name_q} names a scheme that mxv does not fetch from"
                         ),
                         RepoUrlError::Host => format!(
-                            "the key repo of the need {name_q} names a host that mxv does not take; write the host in its ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone"
+                            "the `repo` key of the need {name_q} names a host that mxv does not take; write the host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone"
                         ),
-                        RepoUrlError::Option | RepoUrlError::Malformed => format!(
+                        RepoUrlError::Option | RepoUrlError::Malformed | RepoUrlError::Port => format!(
                             "the key repo of the need {name_q} is an origin, such as github.com/acme/dispatcher or a git URL"
                         ),
                     })

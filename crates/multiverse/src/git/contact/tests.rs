@@ -29,6 +29,10 @@ fn said(url: Option<&str>, stderr: &str) -> Error {
 fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
     for (stderr, sentence) in [
         (
+            "fatal: Unable to create '/srv/app/.git/shallow.lock': File exists.",
+            "git found a lock file held by another git command or left behind; when `pgrep -l git` lists no other git command, remove the file ending in .lock below the directory that the error names",
+        ),
+        (
             "fatal: unable to access 'https://example.invalid/a/': Could not resolve host: example.invalid",
             "git could not find example.invalid by its name",
         ),
@@ -42,7 +46,7 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
         ),
         (
             "ssh: connect to host example.invalid port 22: Operation timed out",
-            "example.invalid did not answer in time",
+            "example.invalid did not answer before git or ssh timed out",
         ),
         (
             "fatal: unable to access 'https://example.invalid/a/': SSL certificate problem: self signed certificate",
@@ -54,19 +58,19 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
         ),
         (
             "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled",
-            "example.invalid refused the sign-in details, or needs some that git does not have",
+            "example.invalid refused the sign-in details, or git does not have the sign-in details it needs; set them up in git's credential helper for an http or https origin, or load a key that example.invalid accepts with `ssh-add` for an ssh origin",
         ),
         (
             "remote: Repository not found.\nfatal: repository 'https://example.invalid/a/' not found",
-            "example.invalid has no repository at this address that git may read",
+            "example.invalid has no repository at this address that git may read; check the origin's address, and that your account on example.invalid may read the repository",
         ),
         (
             "fatal: unable to access 'https://example.invalid/a/': The requested URL returned error: 503",
-            "example.invalid reported a fault of its own",
+            "example.invalid reported an error on its side",
         ),
         (
             "fatal: something that no version of git says today",
-            "git could not read from example.invalid, for a reason that mxv does not know and does not print, because git's text can hold sign-in details",
+            "git could not read from example.invalid for a reason that mxv does not recognise. mxv does not print git's text, because it can hold sign-in details",
         ),
     ] {
         let Error::CommandFailed { message, .. } =
@@ -106,7 +110,7 @@ fn a_failed_fetch_prints_no_part_of_a_password_whatever_git_and_ssh_print() {
             "u:pl4nt t41l@example.invalid: Permission denied (publickey).",
         ),
         (
-            Some("git://u:pl4nt%01t41l@[::1]/a/b"),
+            Some("git://[::1]/a/b"),
             "fatal: unable to look up u:pl4nt\u{1}t41l@::1 (port 9418)",
         ),
         (
@@ -289,6 +293,9 @@ fn the_host_that_mxv_shows_is_the_host_that_git_gives_to_a_git_proxy() {
                 let Ok(remote) = RepoUrl::from_remote(&text) else {
                     continue;
                 };
+                // git reads a `git://` URL's user information as a part of
+                // its host, so mxv takes none.
+                assert!(user.is_empty(), "{text} is taken");
                 let RepoUrl::Remote { host, .. } = remote.url() else {
                     panic!("{text} is read as a path");
                 };
@@ -302,5 +309,5 @@ fn the_host_that_mxv_shows_is_the_host_that_git_gives_to_a_git_proxy() {
             }
         }
     }
-    assert!(compared > 20, "only {compared} forms are accepted");
+    assert!(compared >= 10, "only {compared} forms are accepted");
 }
