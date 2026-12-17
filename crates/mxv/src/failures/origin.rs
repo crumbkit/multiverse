@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::Path;
 
-use crumbkit::Recovery;
+use crumbkit::{Field, Recovery};
 use multiverse::RepoUrlError;
 
 use crate::question::seen;
@@ -62,4 +62,13 @@ pub(crate) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlErro
         },
         seen(repository)
     ))
+}
+
+/// Returns the values at fault in a failure that names the origin `origin`
+/// and its mirror `mirror`.
+pub(super) fn origin_fields<'a>(origin: &multiverse::RepoUrl, mirror: &Path) -> Vec<Field<'a>> {
+    vec![
+        Field::new("origin", origin.to_string()),
+        Field::new("mirror", super::shown(mirror)),
+    ]
 }

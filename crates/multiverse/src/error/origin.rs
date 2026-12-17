@@ -1,4 +1,5 @@
-//! The text of a repository's origin that mxv refuses.
+//! The text of a repository's origin that mxv refuses, and the end of the
+//! text of a failed fetch from an origin.
 
 use std::fmt;
 use std::path::Path;
@@ -24,4 +25,14 @@ pub(super) fn fmt_refused(
         "the origin of the repository at {} is a URL {refusal}{tail}",
         repository.display()
     )
+}
+
+/// Returns `message` after `: `, or nothing when it is empty, for the end
+/// of a failure's text.
+pub(super) fn detail(message: &str) -> String {
+    if message.is_empty() {
+        String::new()
+    } else {
+        format!(": {message}")
+    }
 }

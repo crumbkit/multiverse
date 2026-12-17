@@ -1254,15 +1254,6 @@ fn lock_fields(error: &Error) -> Vec<Field<'_>> {
     }
 }
 
-/// Returns the values at fault in a failure that names the origin `origin`
-/// and its mirror `mirror`.
-fn origin_fields<'a>(origin: &multiverse::RepoUrl, mirror: &std::path::Path) -> Vec<Field<'a>> {
-    vec![
-        Field::new("origin", origin.to_string()),
-        Field::new("mirror", shown(mirror)),
-    ]
-}
-
 /// Returns the values at fault in a docker command that failed: its
 /// operation, the container when it names one, and docker's message.
 fn docker_fields<'a>(
@@ -1367,7 +1358,7 @@ fn library_fields(error: &Error) -> Vec<Field<'_>> {
                 FieldValue::list(templates.iter().map(|path| shown(path))),
             ),
         ],
-        Error::OriginNoBranch { origin, mirror } => origin_fields(origin, mirror),
+        Error::OriginNoBranch { origin, mirror } => origin::origin_fields(origin, mirror),
         Error::MirrorFetchFailed {
             origin,
             mirror,
