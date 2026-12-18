@@ -28,6 +28,9 @@ use crate::failures::{CHECKOUT_NAME_TAKEN, MxvFailure};
 use crate::run_failures::RunFailure;
 use crate::{processes, verbs};
 
+#[cfg(test)]
+mod tests;
+
 /// The code of a provider that mxv could not fetch.
 pub(crate) const NEEDS_UNREACHABLE: Code = Code::from_spelling("mxv::needs::unreachable");
 
@@ -206,12 +209,7 @@ fn needed(
         &walk
             .no_manifest
             .iter()
-            .map(|origin| {
-                format!(
-                    "info: {} has no mxv.toml on its default branch, so mxv follows no needs from it",
-                    key_of(origin)
-                )
-            })
+            .map(|origin| no_manifest_line(&key_of(origin)))
             .collect::<Vec<_>>(),
     );
     if !output.is_dry_run() {
@@ -277,6 +275,16 @@ fn consumers(workspace: &Workspace) -> Result<Vec<Consumer>, crumbkit::Error> {
         ));
     }
     Ok(found)
+}
+
+/// Returns the line of standard error that says that the provider whose
+/// origin's key is `key` has no manifest, so the walk follows no needs
+/// from it, with each control and format character of the key escaped.
+fn no_manifest_line(key: &str) -> String {
+    format!(
+        "info: {} has no mxv.toml on its default branch, so mxv follows no needs from it",
+        printable(key)
+    )
 }
 
 /// Returns the origin key of `origin`, such as `github.com/acme/auth`, or

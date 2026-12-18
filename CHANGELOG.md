@@ -22,6 +22,12 @@ workspace may need to act on.
 
 ### Changed
 
+- mxv: the results of `mxv remove`, `mxv archive`, `mxv restore` and
+  `mxv repair`, the `warning:` lines, the `info:` lines of `mxv run` and
+  `mxv add --needed`, and the questions print a control character, a
+  format character or a line separator in a file name, branch, origin or
+  path as its escape, such as `\u{a}`, so each name stays on its own
+  line. `--json` keeps each name as it is.
 - mxv asks the questions of `mxv up`, `mxv restart`, `mxv grant`,
   `mxv preflight`, `mxv proxy install` and `mxv proxy trust` only when a
   person can answer them, meaning at a terminal with no coding agent running

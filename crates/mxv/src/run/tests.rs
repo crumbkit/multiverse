@@ -4,7 +4,7 @@ use std::path::Path;
 use clap::Parser as _;
 use multiverse::{Manifest, MiseListing, MiseTaskName, TaskHome, TaskName};
 
-use super::{Home, TaskFailure, TaskRef, names, resolve};
+use super::{Home, TaskFailure, TaskRef, info_line, names, resolve};
 use crate::cli::{Cli, RunArgs, Verb};
 use crate::failures::rendered;
 
@@ -173,4 +173,15 @@ fn task_failures_give_the_code_exit_recovery_and_fields_recorded_from_their_hand
 #[test]
 fn the_task_row_keeps_only_its_name_uncut() {
     assert_eq!(<super::TaskRow as crumbkit::Row>::UNCUT_COLUMNS, &["name"]);
+}
+
+#[test]
+fn a_note_prints_a_name_with_a_line_feed_or_an_escape_sequence_on_one_info_line_escaped() {
+    assert_eq!(
+        info_line(
+            "a\u{1b}[2Kb",
+            "left AUTH_URL unset, because the workspace has no checkout of github.com/acme/a\nb\u{2028}c"
+        ),
+        "info: a\\u{1b}[2Kb: left AUTH_URL unset, because the workspace has no checkout of github.com/acme/a\\u{a}b\\u{2028}c"
+    );
 }

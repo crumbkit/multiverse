@@ -725,8 +725,8 @@ pub(crate) fn ask(output: &mut crumbkit::Run, question: &str) -> bool {
     ask_to(output, &mut sink, question)
 }
 
-/// Asks `question` through `sink` with crumbkit's `Run::confirm_to`, which
-/// adds ` [y/N] ` and reads one line, and reports whether the answer was
+/// Asks `question` through `sink` with crumbkit's `Run::confirm_lines_to`,
+/// which adds ` [y/N] ` and reads one line, and reports whether the answer was
 /// `y` or `yes`. Every failure of the question is no, and so is a dry run,
 /// which reads no input.
 pub(crate) fn ask_to<O, E, I>(
@@ -744,8 +744,9 @@ where
         clippy::disallowed_methods,
         reason = "ask_to asks the questions that no flag answers, and escapes each"
     )]
-    let mut answer =
-        |output: &mut crumbkit::Run| output.confirm_to(sink, crumbkit::Yes::default(), &question);
+    let mut answer = |output: &mut crumbkit::Run| {
+        output.confirm_lines_to(sink, crumbkit::Yes::default(), question.clone())
+    };
     !output.is_dry_run() && answer(output).is_ok()
 }
 
@@ -815,9 +816,16 @@ pub(crate) fn warn(warnings: &[String]) {
     let mut stderr = std::io::stderr();
     for warning in warnings {
         // A warning that cannot be written changes nothing the command
-        // does, so its failure is ignored.
-        drop(writeln!(stderr, "warning: {warning}."));
+        // does, so its failure is ignored. A warning names files and
+        // branches that a repository chose, so it prints escaped.
+        drop(writeln!(stderr, "{}", warning_line(warning)));
     }
+}
+
+/// Returns the line of standard error that prints `warning`, with each
+/// control and format character of it escaped.
+fn warning_line(warning: &str) -> String {
+    format!("warning: {}.", multiverse::printable(warning))
 }
 
 /// Tells the person at a terminal that `mxv new` waits up to `wait` for

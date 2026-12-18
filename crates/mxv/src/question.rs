@@ -2,17 +2,16 @@
 //! which a question shows text that a repository controls, such as a path
 //! that its `mxv.toml` declares disposable.
 //!
-//! crumbkit writes a question to the terminal as it gets it. Each question
-//! passes every such text through [`printable`], which also escapes a line
-//! feed. [`confirm`] and [`crate::ask_to`] then pass each line of the whole
-//! question through it again, so a text that a question forgot to escape
-//! still cannot hide, erase or reorder what the person reads. Such a text
-//! could only add a line. clippy.toml refuses crumbkit's own two methods
-//! everywhere else.
+//! Each question passes every such text through [`printable`], which also
+//! escapes a line feed. [`confirm`] and [`crate::ask_to`] then give crumbkit
+//! each line of the whole question as one item of [`Lines`], which escapes
+//! it again, so a text that a question forgot to escape still cannot hide,
+//! erase or reorder what the person reads. Such a text could only add a
+//! line. clippy.toml refuses crumbkit's own methods everywhere else.
 
 use std::path::Path;
 
-use crumbkit::{Run, Yes};
+use crumbkit::{Lines, Run, Yes};
 use multiverse::printable;
 
 #[cfg(test)]
@@ -32,14 +31,15 @@ pub(crate) fn confirm(output: &mut Run, yes: Yes, question: &str) -> Result<(), 
         clippy::disallowed_methods,
         reason = "crates/mxv/src/question.rs owns the questions, and escapes this one"
     )]
-    output.confirm(yes, &lines(question))
+    output.confirm_lines(yes, lines(question))
 }
 
-/// Returns `question` with each of its lines as [`printable`] shows it, so
-/// only its line feeds reach the terminal as control characters.
-pub(crate) fn lines(question: &str) -> String {
-    let lines: Vec<String> = question.split('\n').map(printable).collect();
-    lines.join("\n")
+/// Returns one line of [`Lines`] for each line of `question`, each as
+/// [`printable`] shows it, so only the breaks between them reach the
+/// terminal as line feeds. A line feed at the end of `question` adds no line.
+pub(crate) fn lines(question: &str) -> Lines {
+    let question = question.strip_suffix('\n').unwrap_or(question);
+    Lines::new(question.split('\n').map(printable))
 }
 
 /// Returns `path` as [`printable`] shows it, for a question, or for the

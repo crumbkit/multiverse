@@ -113,24 +113,34 @@ impl RemovalResult {
         deletes: &str,
     ) -> fmt::Result {
         for pin in &self.pins {
-            writeln!(formatter, "mxv {deletes} the pin {pin}.")?;
+            writeln!(formatter, "mxv {deletes} the pin {}.", printable(pin))?;
         }
         for volume in &self.volumes {
             writeln!(
                 formatter,
-                "mxv {deletes} the docker volume {volume} and the data in it."
+                "mxv {deletes} the docker volume {} and the data in it.",
+                printable(volume)
             )?;
         }
         if let Some(path) = &self.services {
-            writeln!(formatter, "mxv {deletes} the service data {path}.")?;
+            writeln!(
+                formatter,
+                "mxv {deletes} the service data {}.",
+                printable(path)
+            )?;
         }
         if self.directory == DirectoryFate::Removed {
-            writeln!(formatter, "mxv {deletes} {}.", left_directory(&self.path))?;
+            let path = printable(&self.path);
+            writeln!(formatter, "mxv {deletes} {}.", left_directory(&path))?;
         }
         for branch in &self.branches_deleted {
             writeln!(formatter, "mxv {deletes} {branch}.")?;
         }
-        write!(formatter, "mxv {deletes} the archive {}.", self.name)
+        write!(
+            formatter,
+            "mxv {deletes} the archive {}.",
+            printable(&self.name)
+        )
     }
 }
 

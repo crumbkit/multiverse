@@ -260,7 +260,7 @@ pub(crate) fn sweep(
         )?;
     }
     let (rows, summary) = archive_merged(output, environment, verdicts, planned, served)?;
-    Ok(Listing::from_all(rows, None).note(summary.to_string()))
+    Ok(Listing::from_all(rows, None).note(crumbkit::Lines::new(summary.lines())))
 }
 
 /// Archives each merged workspace without a question, as `mxv new` does
