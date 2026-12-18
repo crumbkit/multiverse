@@ -84,6 +84,26 @@ workspace may need to act on.
 
 ### Fixed
 
+- The fetch of the merged check of `mxv sweep`, and of the sweep that
+  `mxv new` runs first, uses the proxy that your own git config names for
+  origin, or else the proxy of the `https_proxy`, `http_proxy` or
+  `all_proxy` variable that git reads for origin, when the workspace
+  clone's own `.git/config` names a proxy (`remote.origin.proxy`,
+  `http.proxy` or `http.<url>.proxy`) or when mxv cannot read that
+  config, so the host that mxv's message names is the host that git
+  contacted. mxv chooses that proxy by the URL that git fetches origin
+  from, after your `url.<base>.insteadOf` rewrites. In a checkout that
+  an older mxv made as a git worktree, a proxy in your own repository's
+  `.git/config` stays in place. When mxv can read neither that config
+  nor your own, cannot tell which of your proxies git would use for
+  origin, or fails to read a proxy variable or to match origin's URL,
+  the fetch does not run and mxv says it could not read git's settings.
+  The rest of the clone's config and its hooks apply to mxv's git
+  commands in the clone, including that fetch under `mxv sweep
+  --dry-run`, as they apply to every git command there. A failed fetch
+  through a proxy names the proxy, with no user name or password, as the
+  host that git could not reach. A fetch that `no_proxy` or `NO_PROXY`
+  sends past the proxy names origin's host.
 - `mxv up` and `mxv restart` no longer print a 1Password reference that a
   workspace manifest chose when starmap rejects it. The failure names the
   manifest and starmap's problem codes, and ends "check the manifest's

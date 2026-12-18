@@ -19,7 +19,10 @@
 //!   answer that nobody gives, `SSH_ASKPASS_REQUIRE=force` and
 //!   `SSH_ASKPASS=false`, so the ssh that git starts fails where it would
 //!   have asked a question, as [`ssh`] describes, and `LC_ALL=C`, so the
-//!   messages that the errors quote are in English. The commands that write the commits of
+//!   messages that the errors quote are in English. The fetch of a
+//!   workspace clone's origin also gets the options and variables of
+//!   [`settings`], which replace a proxy that the clone's own config
+//!   names. The commands that write the commits of
 //!   an archive's uncommitted work also get `GIT_INDEX_FILE`, a temporary
 //!   index under the archive's directory, so the checkout's own index
 //!   stays as it is, and `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE`, the
@@ -60,7 +63,6 @@ use crate::backend::{
 };
 use crate::error::Error;
 use crate::host::Host;
-use crate::mirror::redacted;
 use crate::process::{deadline_in, ran_to_its_end};
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::store;
@@ -72,12 +74,16 @@ mod detached;
 mod mirror_file;
 mod mirror_record;
 mod modules;
+mod settings;
 mod ssh;
+mod stderr;
 #[cfg(test)]
 mod tests;
 
 use contact::contact;
 use modules::{git_dirs, is_module_git_dir, module_dirs};
+pub(crate) use stderr::explanation;
+use stderr::signal;
 
 /// The deadline of `git fetch`, which talks to the network.
 pub const FETCH_DEADLINE: Duration = Duration::from_secs(120);
@@ -198,62 +204,6 @@ fn copy_mirror_refs(checkout: &Path, host: &Host) -> Result<(), Error> {
     )?
     .ok("fetch from mirror", checkout)
     .map(drop)
-}
-
-/// The most lines of standard error that a failure quotes when git printed
-/// no `fatal:` or `error:` line.
-const MOST_QUOTED_LINES: usize = 5;
-
-/// Returns the part of git's standard error that explains a failure: the
-/// last line that starts with `fatal:` or `error:`, or else the last
-/// [`MOST_QUOTED_LINES`] lines that are not empty and are not `hint:`
-/// lines, joined with ` / `.
-fn message(stderr: &str) -> String {
-    let lines: Vec<&str> = stderr
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    if let Some(line) = lines
-        .iter()
-        .rev()
-        .find(|line| line.starts_with("fatal:") || line.starts_with("error:"))
-    {
-        return (*line).to_owned();
-    }
-    let kept: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| !line.starts_with("hint:"))
-        .collect();
-    let start = kept.len().saturating_sub(MOST_QUOTED_LINES);
-    kept.get(start..).unwrap_or_default().join(" / ")
-}
-
-/// Returns why a command with exit status `status` failed: [`message`]
-/// of its standard error, followed by the signal that ended it, if a signal
-/// did. A command that a signal ended may print nothing, so naming the
-/// signal keeps the failure from reading as empty.
-pub(crate) fn explanation(status: ExitStatus, stderr: &str) -> String {
-    let explained = redacted(&message(stderr));
-    match signal(status) {
-        None => explained,
-        Some(signal) if explained.is_empty() => format!("git was ended by signal {signal}"),
-        Some(signal) => format!("{explained} (git was ended by signal {signal})"),
-    }
-}
-
-/// Returns the signal that ended a command, or `None` when it exited.
-#[cfg(unix)]
-fn signal(status: ExitStatus) -> Option<i32> {
-    use std::os::unix::process::ExitStatusExt as _;
-    status.signal()
-}
-
-/// Returns `None`, because only Unix ends a command with a signal.
-#[cfg(not(unix))]
-fn signal(_status: ExitStatus) -> Option<i32> {
-    None
 }
 
 /// Runs `git -C <dir> <args>` as the module docs describe, and returns
@@ -507,9 +457,15 @@ impl Backend for Git {
     fn fetch(&self, repository: &Path) -> Result<(), Error> {
         let operation = "fetch origin";
         // The merged check needs only origin's refs, and a submodule's
-        // origin is another host than the one an error names.
+        // origin is another host than the one an error names. A proxy that
+        // the clone's own config names gives way to the person's, as
+        // `settings` describes.
+        let proxy =
+            settings::proxy(repository).map_err(|unknown| unknown.error(operation, repository))?;
         let Err(failed) = contact(
-            run,
+            |dir: &Path, args: [&str; 4], operation, deadline| {
+                proxy.run(dir, args, operation, deadline)
+            },
             repository,
             ["fetch", "--quiet", "--no-recurse-submodules", "origin"],
             operation,
@@ -530,6 +486,7 @@ impl Backend for Git {
         .filter(|origin| origin.status.success())
         .and_then(|origin| RepoUrl::from_remote(&trimmed(&origin.stdout)).ok());
         let url = url.as_ref().map(GitRemote::url);
+        let failed = failed.through(url.and_then(|url| proxy.named_for(repository, url)));
         Err(failed.about(url, |message| Error::CommandFailed {
             operation,
             dir: repository.to_path_buf(),

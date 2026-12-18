@@ -46,7 +46,11 @@ const CAUSES: [(Cause, &[&str]); 11] = [
     (Cause::Locked, &[".lock': file exists"]),
     (
         Cause::UnknownHost,
-        &["could not resolve host", "unable to look up"],
+        &[
+            "could not resolve host",
+            "could not resolve proxy",
+            "unable to look up",
+        ],
     ),
     (
         Cause::TimedOut,
@@ -129,8 +133,29 @@ impl Cause {
     }
 
     /// Returns the sentence that an error prints for the cause. `origin` is
-    /// the origin's host, or `the origin` when mxv read none.
-    fn sentence(self, origin: &str) -> String {
+    /// the origin's host, or `the origin` when mxv read none. `proxy` is the
+    /// proxy that git contacted in place of the origin, when it used one.
+    fn sentence(self, origin: &str, proxy: Option<&Proxy>) -> String {
+        if let Some(proxy) = proxy {
+            let named = match &proxy.host {
+                Some(host) => format!("the proxy {host} that git's settings name for {origin}"),
+                None => format!("the proxy that git's settings or environment name for {origin}"),
+            };
+            match self {
+                Self::UnknownHost => return format!("git could not find {named} by its name"),
+                Self::TimedOut => return format!("{named} did not answer before git timed out"),
+                Self::Unreachable => return format!("git could not connect to {named}"),
+                Self::DiskFull
+                | Self::Locked
+                | Self::Address
+                | Self::Certificate
+                | Self::SignIn
+                | Self::NoRepository
+                | Self::Closed
+                | Self::ServerFault
+                | Self::Unknown => {}
+            }
+        }
         match self {
             Self::DiskFull => "the disk is full".to_owned(),
             Self::Locked => "git found a lock file held by another git command or left behind; when `pgrep -l git` lists no other git command, remove the file ending in .lock below the directory that the error names".to_owned(),
@@ -154,6 +179,42 @@ impl Cause {
     }
 }
 
+/// The words, in lower case, by which curl says that it could not reach
+/// the proxy that git gave it, rather than the origin. curl 7 leaves them
+/// out of some failures, so mxv also asks git which proxy it uses.
+const PROXIED: [&str; 4] = ["over proxy", "resolve proxy", "from proxy", "proxy connect"];
+
+/// A proxy that git contacted in place of an origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Proxy {
+    /// The proxy's host, and its port when its address names one, as
+    /// git's settings name it, or `None` when only curl's words showed
+    /// that git used a proxy, such as one that an environment variable
+    /// names.
+    host: Option<String>,
+}
+
+impl Proxy {
+    /// Returns the proxy of the address `address`, which git's settings
+    /// name, such as `http://user:password@proxy.invalid:8080`. Its host
+    /// holds no user name or password, and an address whose host holds a
+    /// character other than letters, digits and `.-:[]_` names no host.
+    pub(super) fn named(address: &str) -> Self {
+        let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        let plain = !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-:[]_".contains(c));
+        Self {
+            host: plain.then(|| host.to_owned()),
+        }
+    }
+}
+
 /// What mxv knows about a command that contacted an origin and failed. It
 /// holds none of the command's text.
 #[derive(Debug)]
@@ -166,6 +227,12 @@ pub(super) struct Failed {
     refusal: Option<SshRefusal>,
     /// The cause that the command's standard error named.
     cause: Cause,
+    /// Whether curl's words in the command's standard error say that git
+    /// contacted a proxy.
+    proxied: bool,
+    /// The proxy that git's settings name for the origin, when git
+    /// contacted it, which [`Failed::through`] gives.
+    proxy: Option<Proxy>,
 }
 
 impl Failed {
@@ -176,7 +243,15 @@ impl Failed {
             signal: signal(finished.status),
             refusal: ssh::refusal(&finished.stderr),
             cause: Cause::of(&finished.stderr),
+            proxied: proxied(&finished.stderr),
+            proxy: None,
         }
+    }
+
+    /// Returns the failure, with `proxy` as the proxy that git's settings
+    /// name for the origin.
+    pub(super) fn through(self, proxy: Option<Proxy>) -> Self {
+        Self { proxy, ..self }
     }
 
     /// Returns the failure of a contact with `url`, or with an origin that
@@ -201,11 +276,28 @@ impl Failed {
             Some(RepoUrl::Remote { host, .. }) => host.clone(),
             Some(RepoUrl::Local { .. }) | None => "the origin".to_owned(),
         };
+        // curl says "could not resolve proxy" for the proxy and "could not
+        // resolve host" for the origin, so only its words tell which host
+        // git could not find.
+        let proxy = if self.cause == Cause::UnknownHost && !self.proxied {
+            None
+        } else {
+            self.proxy
+                .clone()
+                .or_else(|| self.proxied.then_some(Proxy { host: None }))
+        };
         other(match self.signal {
             Some(signal) => format!("git was ended by signal {signal}"),
-            None => self.cause.sentence(&origin),
+            None => self.cause.sentence(&origin, proxy.as_ref()),
         })
     }
+}
+
+/// Reports whether `stderr` holds curl's words for a failure to reach a
+/// proxy.
+fn proxied(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    PROXIED.iter().any(|words| stderr.contains(words))
 }
 
 /// Runs `args`, a command that contacts an origin, in `dir` with `run`, and
