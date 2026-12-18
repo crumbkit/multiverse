@@ -172,10 +172,17 @@ jobs:
           mailpit version --no-release-check
           rustack --version
           mysqld --version
+      # The tests read each command line that mxv prints back through sh,
+      # bash, zsh and fish. Ubuntu's sh is dash and it has bash, so the step
+      # installs zsh and fish, and CRUMBKIT_EVERY_SHELL makes a missing shell
+      # fail those tests here, where elsewhere they leave it out.
+      - name: shells
+        run: sudo apt-get install -y -qq zsh fish
       - name: tests
         run: cargo nextest run --locked --workspace --all-features
         env:
           MXV_REQUIRE_HOST_BINARIES: "1"
+          CRUMBKIT_EVERY_SHELL: "1"
       # mxv-phase without its default sandbox feature runs every app
       # unsandboxed, and its tests check that it never starts one sandboxed.
       # The step leaves out the engine::container::runner and exec tests

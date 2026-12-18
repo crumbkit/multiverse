@@ -66,9 +66,18 @@ pub(crate) enum TaskFailure {
     #[failure(
         code = TASK_AMBIGUOUS,
         recovery = Recovery::hint(format!(
-            "choose a checkout with --repo, such as `mxv run -w {workspace} --repo {} {}`",
-            printable(checkouts.first().map_or("CHECKOUT", String::as_str)),
-            printable(task)
+            "choose a checkout with --repo, such as {}",
+            crate::command::pasted(
+                crate::command::line("mxv", &[
+                    &"run", &"-w", workspace, &"--repo",
+                    &checkouts.first().map_or("CHECKOUT", String::as_str), task
+                ]),
+                &format!(
+                    "mxv run of {} with --repo {}",
+                    crate::command::named(task),
+                    crate::command::named(checkouts.first().map_or("CHECKOUT", String::as_str))
+                )
+            )
         )),
         field(
             workspace = workspace,

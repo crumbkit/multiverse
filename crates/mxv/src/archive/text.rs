@@ -3,6 +3,7 @@
 //! keeps the names raw.
 
 use std::fmt;
+use std::path::Path;
 
 use multiverse::{KEPT_NAMESPACE, printable};
 
@@ -10,6 +11,7 @@ use super::{
     ArchiveResult, DisposableRow, IgnoredRow, KeptRow, LifecycleState, PutBackRow, RestoreResult,
     counted, listed,
 };
+use crate::command;
 use crate::rows::left_directory;
 use crate::units::Size;
 
@@ -302,9 +304,14 @@ impl PutBackRow {
         for submodule in shown(&self.submodules) {
             writeln!(
                 formatter,
-                "Warning: the submodule {submodule} of {} comes back uninitialised. `git -C {} submodule update --init` initialises it.",
+                "Warning: the submodule {submodule} of {} comes back uninitialised. {} initialises it.",
                 self.folder,
-                printable(&self.path)
+                command::git_in(
+                    Path::new(&self.path),
+                    &[&"submodule", &"update", &"--init"],
+                    "",
+                    "submodule update --init"
+                )
             )?;
         }
         Ok(())
@@ -417,4 +424,15 @@ impl fmt::Display for RestoreResult {
 /// Returns each of `texts` as [`printable`] shows it.
 fn shown(texts: &[String]) -> Vec<String> {
     texts.iter().map(|text| printable(text)).collect()
+}
+
+/// The warnings of [`PutBackRow::write_submodules`], for a test.
+#[cfg(test)]
+pub(super) struct Submodules<'a>(pub(super) &'a PutBackRow);
+
+#[cfg(test)]
+impl fmt::Display for Submodules<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.write_submodules(formatter)
+    }
 }

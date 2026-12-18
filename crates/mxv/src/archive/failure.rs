@@ -5,11 +5,14 @@ use std::fmt;
 
 use crumbkit::{Call, Code, Failure, FieldValue, Recovery, Yes};
 use multiverse::{
-    ArchivePlanned, ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, Operation, RepoUrlError,
+    ArchivePlanned, ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, RepoUrlError,
     RestoreRefusal, Unkept, UnkeptKind, WorkspaceName, printable,
 };
 
+use crate::command;
 use crate::question::seen;
+
+pub(crate) mod remedy;
 
 /// The code of a name that no workspace or archive has.
 pub const ARCHIVE_NOT_FOUND: Code = Code::from_spelling("mxv::archive::not_found");
@@ -369,8 +372,11 @@ pub(crate) enum ArchiveFailure {
     #[failure(
         code = RESTORE_BRANCH_MOVED,
         recovery = Recovery::hint(format!(
-            "point the branch back with `git branch --force {} {pinned}`, or rename it, then restore again",
-            printable(branch)
+            "point the branch back with {}, or rename it, then restore again",
+            command::pasted(
+                command::line("git", &[&"branch", &"--force", branch, pinned]),
+                "git branch --force to the commit in the field pinned"
+            )
         )),
         field(
             name = name,
@@ -887,34 +893,10 @@ pub(crate) fn size(bytes: u64) -> String {
 /// Returns the line of the refusal that names `item`, with what the
 /// person can do about it.
 fn item_line(item: &Unkept) -> String {
-    let path = item.dir.display();
     let folder = &item.folder;
     match &item.kind {
         UnkeptKind::Paused { at, operation } => {
-            let dir = if at.is_empty() {
-                path.to_string()
-            } else {
-                item.dir
-                    .join(at.trim_end_matches('/'))
-                    .display()
-                    .to_string()
-            };
-            let remedy = match operation {
-                Operation::Merge => format!(
-                    "Finish it with `git -C {dir} commit`, or abort it with `git -C {dir} merge --abort`."
-                ),
-                Operation::Rebase => format!(
-                    "Finish it with `git -C {dir} rebase --continue`, or abort it with `git -C {dir} rebase --abort`."
-                ),
-                Operation::CherryPick | Operation::Sequence => format!(
-                    "Finish it with `git -C {dir} cherry-pick --continue`, or abort it with `git -C {dir} cherry-pick --abort`."
-                ),
-                Operation::Revert => format!(
-                    "Finish it with `git -C {dir} revert --continue`, or abort it with `git -C {dir} revert --abort`."
-                ),
-                Operation::Bisect => format!("End it with `git -C {dir} bisect reset`."),
-                _ => format!("Finish or abort it in {dir}."),
-            };
+            let remedy = remedy::paused(&item.dir, at, *operation);
             format!("{item}. {remedy}")
         }
         UnkeptKind::TooLarge {
@@ -950,9 +932,7 @@ fn item_line(item: &Unkept) -> String {
             } else {
                 "--no-assume-unchanged"
             };
-            format!(
-                "{item}. Clear the mark with `git -C {path} update-index {flag} {file}`, then archive again."
-            )
+            format!("{item}. {}", remedy::hidden(&item.dir, file, flag))
         }
         UnkeptKind::Ignored { .. } | UnkeptKind::Unlisted { .. } => {
             format!("{item}. Move it out of the workspace or delete it.")

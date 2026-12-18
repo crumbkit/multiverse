@@ -8,6 +8,7 @@ use multiverse::{Allow, Error, OtherFiles, SshRefusal, printable};
 
 use super::origin::repository_origin_recovery;
 use super::{forced, lock_recovery, remove_line};
+use crate::command::git_in;
 use crate::question::seen;
 
 /// Returns the recovery of a removal that a process outside phase stops.
@@ -16,6 +17,57 @@ pub(super) fn remove_in_use_recovery(name: &str, allow: Allow) -> Recovery {
         "stop that process or move it out of the workspace and run `{}` again, or run `{}`, which removes the workspace under it",
         remove_line(name, allow),
         remove_line(name, forced(allow))
+    ))
+}
+
+/// Returns the recovery of a removal of `name` that the lock of git's
+/// worktree at `path` of `repository` stops.
+pub(super) fn locked_recovery(
+    name: &str,
+    repository: &Path,
+    path: &Path,
+    allow: Allow,
+) -> Recovery {
+    Recovery::hint(format!(
+        "when nothing else uses the checkout, run {}, and then `{}` again",
+        git_in(
+            repository,
+            &[&"worktree", &"unlock", &path],
+            "",
+            "worktree unlock"
+        ),
+        remove_line(name, allow)
+    ))
+}
+
+/// Returns the recovery of a removal of `name` that commits on no branch
+/// of the checkout at `path` stop.
+pub(super) fn stray_recovery(name: &str, path: &Path, allow: Allow) -> Recovery {
+    Recovery::hint(format!(
+        "keep the commits on a branch with {} and run `{}` again; `--delete-unmerged` deletes them",
+        git_in(path, &[&"switch", &"-c"], "<BRANCH>", "switch -c"),
+        remove_line(name, allow)
+    ))
+}
+
+/// Returns the recovery of a removal of `name` that commits which origin
+/// does not hold stop in the clone at `path`.
+pub(super) fn unpushed_recovery(name: &str, path: &Path, allow: Allow) -> Recovery {
+    Recovery::hint(format!(
+        "push the branches with {} and run `{}` again, which clears the count for a commit that a branch of origin then holds; a tag or note is cleared only by a later `mxv new` or `mxv add` of the repository that refreshes the mirror (a note is not cleared at all, because the mirror holds no notes); `--delete-unmerged` deletes the commits with the clone",
+        git_in(path, &[&"push", &"origin", &"HEAD"], "", "push origin HEAD"),
+        remove_line(name, allow)
+    ))
+}
+
+/// Returns the recovery of a removal of `name` that stash entries of the
+/// clone at `path` stop.
+pub(super) fn stashed_recovery(name: &str, path: &Path, allow: Allow) -> Recovery {
+    Recovery::hint(format!(
+        "apply or drop the stash entries with {} or {} and run `{}` again; `--force` deletes them with the clone",
+        git_in(path, &[&"stash", &"pop"], "", "stash pop"),
+        git_in(path, &[&"stash", &"drop"], "", "stash drop"),
+        remove_line(name, allow)
     ))
 }
 

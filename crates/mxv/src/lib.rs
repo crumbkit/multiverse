@@ -12,6 +12,7 @@ mod archive;
 mod clean;
 mod cli;
 mod clock;
+mod command;
 mod config;
 mod definition;
 mod endpoints;

@@ -18,6 +18,7 @@ pub(super) fn fmt_refused(
         RepoUrlError::Scheme
         | RepoUrlError::Option
         | RepoUrlError::Malformed
+        | RepoUrlError::Character
         | RepoUrlError::Port
         | RepoUrlError::Host => "",
     };

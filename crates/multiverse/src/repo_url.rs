@@ -98,6 +98,8 @@ pub enum RepoUrlError {
     Option,
     /// The URL names no host or no path of a repository.
     Malformed,
+    /// The text holds a character that no repository origin holds.
+    Character,
     /// The URL's port is not a number up to 65535, such as `99999`.
     Port,
     /// The URL's host is neither ASCII letters, digits and `._+-` nor an
@@ -255,6 +257,7 @@ impl fmt::Display for RepoUrlError {
             Self::Scheme => "whose scheme mxv does not fetch from",
             Self::Option => "that starts with `-`, which git would read as an option",
             Self::Malformed => "that names no host and path of a repository",
+            Self::Character => "that holds a character that a repository origin cannot hold",
             Self::Port => "whose port is not a number from 0 to 65535",
             Self::Host => {
                 "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone"

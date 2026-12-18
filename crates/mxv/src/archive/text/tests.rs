@@ -4,6 +4,7 @@ use super::super::{
     ArchiveResult, DisposableRow, IgnoredRow, KeptRow, LostPinRow, PinRow, PutBackRow,
     RestoreResult, RestoredCheckout,
 };
+use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, leaves_out, words};
 use crate::rows::LifecycleState;
 
 /// A name with a line separator, a format character, an escape sequence and
@@ -118,4 +119,42 @@ fn a_restore_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
 
     assert!(!raw(&text), "{text}");
     assert_eq!(text.lines().count(), 12, "{text}");
+}
+
+#[test]
+fn a_submodule_that_a_restore_leaves_uninitialised_names_its_checkout_as_one_word() {
+    for value in VALUES.into_iter().chain(UNPRINTABLE) {
+        let path = format!("/w/{value}");
+        let row = PutBackRow {
+            folder: "app".to_owned(),
+            path: path.clone(),
+            uncommitted: false,
+            staged: 0,
+            unstaged: 0,
+            untracked: 0,
+            stashes: 0,
+            branches: Vec::new(),
+            tags: Vec::new(),
+            worktree: Vec::new(),
+            kept: Vec::new(),
+            submodules: vec!["vendor".to_owned()],
+            ignored: Vec::new(),
+        };
+        let text = super::super::text::Submodules(&row).to_string();
+        if UNPRINTABLE.contains(&value) {
+            assert!(leaves_out(&text, "git", value), "{text}");
+            continue;
+        }
+        check_read_back(
+            &text,
+            &[words(&[
+                "git",
+                "-C",
+                &path,
+                "submodule",
+                "update",
+                "--init",
+            ])],
+        );
+    }
 }

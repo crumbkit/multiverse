@@ -34,7 +34,8 @@ impl RepoSource {
     /// the short form, that can carry a credential or reach git as an
     /// option, such as `https://someone:token@github.com/acme/app`, and
     /// [`RepoUrlError::Malformed`] for a value with `://` that names no
-    /// repository.
+    /// repository, and [`RepoUrlError::Character`] for one that holds a
+    /// character that no origin holds.
     pub fn from_argument(argument: impl Into<PathBuf>) -> Result<Self, RepoUrlError> {
         let path = argument.into();
         if path.is_dir() {
@@ -47,7 +48,9 @@ impl RepoSource {
             return match RepoOrigin::parse(&lossy) {
                 // The lossy text's replacement character is no host that a
                 // person wrote, so such a value stays a path too.
-                Err(RepoUrlError::Malformed | RepoUrlError::Host) if !lossy.contains("://") => {
+                Err(RepoUrlError::Malformed | RepoUrlError::Character | RepoUrlError::Host)
+                    if !lossy.contains("://") =>
+                {
                     Ok(Self::Path(path))
                 }
                 Ok(_) => Ok(Self::Path(path)),
@@ -56,7 +59,9 @@ impl RepoSource {
         };
         match RepoOrigin::parse(text) {
             Ok(origin) => Ok(Self::Origin(origin)),
-            Err(RepoUrlError::Malformed) if !text.contains("://") => Ok(Self::Path(path)),
+            Err(RepoUrlError::Malformed | RepoUrlError::Character) if !text.contains("://") => {
+                Ok(Self::Path(path))
+            }
             Err(refusal) => Err(refusal),
         }
     }

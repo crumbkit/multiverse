@@ -47,8 +47,11 @@ pub(crate) const NEEDED: Document<Batch<NeededRow, crumbkit::Error>> = Document:
 #[failure(
     code = NEEDS_UNREACHABLE,
     recovery = Recovery::hint(format!(
-        "check that you can fetch it, such as with `git ls-remote https://{}`, and run `mxv add --needed` again",
-        printable(origin)
+        "check that you can fetch it, such as with {}, and run `mxv add --needed` again",
+        crate::command::pasted(
+            crate::command::line("git", &[&"ls-remote", &format!("https://{origin}")]),
+            "git ls-remote"
+        )
     )),
     field(origin = origin, consumer = consumer, need = need, reason = reason)
 )]
@@ -83,8 +86,12 @@ impl std::error::Error for Unreachable {}
 #[failure(
     code = CHECKOUT_NAME_TAKEN,
     recovery = Recovery::hint(format!(
-        "give the checkout of {second} another folder with `mxv add --repo {second} --as <FOLDER>`, and run `mxv add --needed` again",
-        second = printable(second)
+        "give the checkout of {} another folder with {}, and run `mxv add --needed` again",
+        crate::command::named(second),
+        crate::command::line("mxv", &[&"add", &"--repo", second, &"--as"]).map_or_else(
+            || "`mxv add` and `--as <FOLDER>`".to_owned(),
+            |line| format!("`{line} <FOLDER>`")
+        )
     )),
     field(folder = folder, first = first, second = second)
 )]
