@@ -1,4 +1,4 @@
-use super::{CAUSES, Cause, Failed};
+use super::{CAUSES, Cause, Failed, Proxy};
 use crate::backend::Backend as _;
 use crate::error::{Error, SshRefusal};
 use crate::git::{Git, ssh};
@@ -14,6 +14,8 @@ fn said(url: Option<&str>, stderr: &str) -> Error {
         signal: None,
         refusal: ssh::refusal(stderr),
         cause: Cause::of(stderr),
+        proxied: super::proxied(stderr),
+        proxy: None,
     };
     failed.about(url.as_ref().map(GitRemote::url), |message| {
         Error::CommandFailed {
@@ -310,4 +312,57 @@ fn the_host_that_mxv_shows_is_the_host_that_git_gives_to_a_git_proxy() {
         }
     }
     assert!(compared >= 10, "only {compared} forms are accepted");
+}
+
+/// Returns the message of a fetch from `url` that failed with `stderr`,
+/// when git's settings name the proxy `proxy` for the origin.
+fn said_through(url: &str, stderr: &str, proxy: &str) -> String {
+    let url = RepoUrl::from_remote(url).unwrap();
+    let failed = Failed {
+        code: Some(128),
+        signal: None,
+        refusal: None,
+        cause: Cause::of(stderr),
+        proxied: super::proxied(stderr),
+        proxy: None,
+    }
+    .through(Some(Proxy::named(proxy)));
+    let Error::CommandFailed { message, .. } =
+        failed.about(Some(GitRemote::url(&url)), |message| Error::CommandFailed {
+            operation: "fetch origin",
+            dir: "/srv/app".into(),
+            code: failed.code,
+            message,
+        })
+    else {
+        panic!("a fetch fails with CommandFailed");
+    };
+    message
+}
+
+#[test]
+fn a_host_that_git_could_not_find_is_the_proxy_only_when_curl_says_so() {
+    for (stderr, sentence) in [
+        (
+            "fatal: unable to access 'https://example.invalid/a/': Could not resolve host: example.invalid",
+            "git could not find example.invalid by its name",
+        ),
+        (
+            "fatal: unable to access 'https://example.invalid/a/': Could not resolve proxy: proxy.invalid",
+            "git could not find the proxy proxy.invalid:8080 that git's settings name for example.invalid by its name",
+        ),
+        (
+            "fatal: unable to access 'https://example.invalid/a/': Failed to connect to proxy.invalid port 8080: Connection refused",
+            "git could not connect to the proxy proxy.invalid:8080 that git's settings name for example.invalid",
+        ),
+    ] {
+        assert_eq!(
+            said_through(
+                "https://example.invalid/a.git",
+                stderr,
+                "http://proxy.invalid:8080"
+            ),
+            sentence
+        );
+    }
 }

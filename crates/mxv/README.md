@@ -3696,7 +3696,21 @@ waiting. mxv also sets `SSH_ASKPASS_REQUIRE=force` and `SSH_ASKPASS=false`,
 so the ssh that git starts sends each question it would ask, such as a key's
 passphrase or whether to trust a new host key, to the program `false`, which
 refuses it, and ssh fails at once. The SSH command that you set in
-`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH` runs as you wrote it. An
+`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH` runs as you wrote it.
+mxv's git commands in a workspace's clone, including the fetch of the
+merged check of `mxv sweep` and `mxv sweep --dry-run`, follow the clone's
+own `.git/config` and hooks, as every git command there does, with one
+exception: when the clone's own config names a proxy (`remote.origin.proxy`,
+`http.proxy` or `http.<url>.proxy`), or mxv cannot read that config, that
+fetch uses the proxy that your own git config, such as `~/.gitconfig`,
+names for origin, or else the proxy of the `https_proxy`, `http_proxy` or
+`all_proxy` variable that git reads for origin. mxv chooses that proxy by
+the URL that git fetches origin from, after your `url.<base>.insteadOf`
+rewrites, and in a checkout that an older mxv made as a git worktree it
+leaves a proxy in your own repository's `.git/config` in place. When mxv
+can read neither the clone's config nor yours, or git fails to read a proxy
+variable or to match origin's URL, the fetch does not run, and mxv says
+that it could not read git's settings. An
 `SSH_ASKPASS` program of your own does not run for mxv's git commands, so
 load a key that has a passphrase into ssh-agent with `ssh-add` before you
 run `mxv new`. An ssh older than OpenSSH 8.4 ignores

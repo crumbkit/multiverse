@@ -46,7 +46,34 @@ pub(super) fn git_command(dir: &Path) -> Command {
     )]
     let mut command = Command::new(GIT);
     command.arg("-C").arg(dir).envs(QUIET);
+    #[cfg(test)]
+    TEST_ENV.with_borrow(|variables| {
+        command.envs(variables.iter().map(|(name, value)| (name, value)));
+    });
     command
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The variables that a test adds to each git command that this thread
+    /// starts, as a person's environment would hold them.
+    static TEST_ENV: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Runs `body` with `variables` added to each git command that it starts
+/// on this thread, as when mxv's environment holds them, and returns what
+/// `body` returns.
+#[cfg(test)]
+pub(crate) fn with_env<T>(variables: &[(&str, &str)], body: impl FnOnce() -> T) -> T {
+    let added = variables
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+    let before = TEST_ENV.replace(added);
+    let result = body();
+    TEST_ENV.set(before);
+    result
 }
 
 /// The words that OpenSSH prints when it refuses, each with its refusal, in

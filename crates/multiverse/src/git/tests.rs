@@ -4,7 +4,9 @@ use std::fs;
 
 use crate::backend::{Backend as _, Changes};
 use crate::error::Error;
-use crate::git::{Git, explanation, message};
+use crate::git::ssh::with_env;
+use crate::git::stderr::message;
+use crate::git::{Git, explanation};
 use crate::testing::{SSH_ORIGIN, advance_origin, fake_ssh, fixture, git, write};
 
 #[test]
@@ -824,4 +826,358 @@ fn a_mirror_that_records_a_refused_address_fails_once_and_then_fetches_the_origi
 /// it.
 fn remote(url: &str) -> crate::GitRemote {
     crate::RepoUrl::from_remote(url).unwrap()
+}
+
+/// Writes a config file of the person's own into `dir` that holds `text`,
+/// and runs `body` with git reading it as the person's global config, and
+/// no system config.
+fn with_persons_config<T>(dir: &std::path::Path, text: &str, body: impl FnOnce() -> T) -> T {
+    with_persons_config_and_env(dir, text, &[], body)
+}
+
+/// Runs `body` as [`with_persons_config`] does, with `variables` also in
+/// git's environment.
+fn with_persons_config_and_env<T>(
+    dir: &std::path::Path,
+    text: &str,
+    variables: &[(&str, &str)],
+    body: impl FnOnce() -> T,
+) -> T {
+    let file = dir.join("person.gitconfig");
+    write(&file, text);
+    let file = file.display().to_string();
+    let mut all = vec![
+        ("GIT_CONFIG_GLOBAL", file.as_str()),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    all.extend_from_slice(variables);
+    with_env(&all, body)
+}
+
+/// Points the origin of `clone` at an http URL whose host does not exist.
+fn http_origin(clone: &std::path::Path) {
+    git(
+        clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "http://example.invalid/acme/app.git",
+        ],
+    );
+}
+
+/// Returns the message of a failed fetch.
+fn message_of(error: &Error) -> &str {
+    let Error::CommandFailed { message, .. } = error else {
+        panic!("{error:?}");
+    };
+    message
+}
+
+#[test]
+fn a_fetch_contacts_the_origin_and_not_a_proxy_that_the_clones_own_config_names() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:1"],
+    );
+    git(
+        &fixture.clone,
+        &["config", "remote.origin.proxy", "http://127.0.0.1:1"],
+    );
+    let error =
+        with_persons_config(fixture.dir.path(), "", || Git.fetch(&fixture.clone)).unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "git could not find example.invalid by its name"
+    );
+}
+
+#[test]
+fn a_fetch_that_cannot_reach_the_persons_proxy_names_the_proxy_without_its_password() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    let error = with_persons_config(
+        fixture.dir.path(),
+        "[http]\n\tproxy = http://someone:pl4nt@127.0.0.1:1\n",
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+    );
+}
+
+#[test]
+fn a_fetch_in_a_clone_that_names_a_proxy_uses_the_proxy_that_the_person_names_for_origins_host_pattern()
+ {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:2"],
+    );
+    let error = with_persons_config(
+        fixture.dir.path(),
+        "[http \"http://*.invalid\"]\n\tproxy = http://someone:pl4nt@127.0.0.1:1\n",
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+    );
+}
+
+#[test]
+fn a_fetch_that_no_proxy_sends_past_the_persons_proxy_names_the_origin_it_could_not_find() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    let error = with_persons_config_and_env(
+        fixture.dir.path(),
+        "[http]\n\tproxy = http://127.0.0.1:1\n",
+        &[("no_proxy", "example.invalid")],
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "git could not find example.invalid by its name"
+    );
+}
+
+#[test]
+fn a_fetch_that_no_proxy_sends_past_the_persons_proxy_names_the_origin_it_could_not_connect_to() {
+    let fixture = fixture();
+    git(
+        &fixture.clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "http://127.0.0.1:2/acme/app.git",
+        ],
+    );
+    let error = with_persons_config_and_env(
+        fixture.dir.path(),
+        "[http]\n\tproxy = http://127.0.0.1:1\n",
+        &[("NO_PROXY", "127.0.0.1")],
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(message_of(&error), "git could not connect to 127.0.0.1:2");
+}
+
+#[test]
+fn a_fetch_in_a_clone_whose_config_is_too_long_to_read_uses_the_proxy_that_the_person_names() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    // A value of 1 MiB makes the listing of the clone's config longer than
+    // mxv reads, so mxv cannot tell which proxy the clone names.
+    let config = fixture.clone.join(".git/config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(&format!("[mxv]\n\tpadding = {}\n", "x".repeat(1024 * 1024)));
+    write(&config, &text);
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:2"],
+    );
+    let error = with_persons_config(
+        fixture.dir.path(),
+        "[http]\n\tproxy = http://someone:pl4nt@127.0.0.1:1\n",
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+    );
+}
+
+#[test]
+fn a_fetch_in_a_clone_that_names_a_proxy_uses_the_proxy_of_the_environment_when_the_persons_config_names_none()
+ {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:2"],
+    );
+    let error = with_persons_config_and_env(
+        fixture.dir.path(),
+        "",
+        &[("http_proxy", "http://127.0.0.1:1")],
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+    );
+}
+
+#[test]
+fn a_fetch_does_not_run_when_mxv_can_read_neither_the_clones_config_nor_the_persons() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    let trace = fixture.dir.path().join("trace");
+    let trace_path = trace.display().to_string();
+    // A section that never ends makes every git command that reads the
+    // person's config fail.
+    let error = with_persons_config_and_env(
+        fixture.dir.path(),
+        "[http\n",
+        &[("GIT_TRACE", trace_path.as_str())],
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "mxv could not read git's settings, so it did not start the fetch"
+    );
+    let traced = fs::read_to_string(&trace).unwrap_or_default();
+    assert!(!traced.contains("git fetch"), "{traced}");
+}
+
+#[test]
+fn a_fetch_in_a_clone_that_names_a_proxy_uses_the_persons_proxy_for_the_url_that_insteadof_gives_origin()
+ {
+    let fixture = fixture();
+    git(
+        &fixture.clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@example.invalid:acme/app.git",
+        ],
+    );
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:2"],
+    );
+    let rewrite = "[url \"https://example.invalid/\"]\n\tinsteadOf = git@example.invalid:\n";
+    let through_environment = with_persons_config_and_env(
+        fixture.dir.path(),
+        rewrite,
+        &[("https_proxy", "http://127.0.0.1:1")],
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    let through_config = with_persons_config(
+        fixture.dir.path(),
+        &format!("{rewrite}[http]\n\tproxy = http://127.0.0.1:3\n"),
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&through_environment),
+        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+    );
+    assert_eq!(
+        message_of(&through_config),
+        "git could not connect to the proxy 127.0.0.1:3 that git's settings name for example.invalid"
+    );
+}
+
+/// Writes a program named `git` into `dir` that exits with status 2 when
+/// its arguments hold `failing`, and runs the real git otherwise, and
+/// returns the `PATH` that finds it first.
+fn failing_git(dir: &std::path::Path, failing: &str) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let exec_path = git(dir, &["--exec-path"]);
+    let real = std::path::Path::new(exec_path.trim()).join("git");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("git");
+    write(
+        &program,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in\n*'{failing}'*) exit 2 ;;\nesac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test puts its program before the PATH that git is found on"
+    )]
+    let path = std::env::var("PATH").unwrap_or_default();
+    format!("{}:{path}", bin.display())
+}
+
+#[test]
+fn a_fetch_does_not_run_when_mxv_fails_to_read_a_proxy_variable() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:2"],
+    );
+    let path = failing_git(fixture.dir.path(), "--config-env=mxv.variable=");
+    let error = with_persons_config_and_env(
+        fixture.dir.path(),
+        "",
+        &[
+            ("PATH", path.as_str()),
+            ("http_proxy", "http://127.0.0.1:1"),
+        ],
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "mxv could not read git's settings, so it did not start the fetch"
+    );
+}
+
+#[test]
+fn a_fetch_does_not_run_when_mxv_fails_to_match_the_persons_proxy_to_origin() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:2"],
+    );
+    let path = failing_git(fixture.dir.path(), "--get-urlmatch");
+    let error = with_persons_config_and_env(
+        fixture.dir.path(),
+        "[http \"http://example.invalid\"]\n\tproxy = http://127.0.0.1:1\n",
+        &[("PATH", path.as_str())],
+        || Git.fetch(&fixture.clone),
+    )
+    .unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "mxv could not read git's settings, so it did not start the fetch"
+    );
+}
+
+#[test]
+fn a_fetch_in_a_worktree_of_the_persons_repository_uses_the_proxy_of_that_repositorys_config() {
+    let fixture = fixture();
+    http_origin(&fixture.clone);
+    git(
+        &fixture.clone,
+        &["config", "http.proxy", "http://127.0.0.1:1"],
+    );
+    let worktree = fixture.dir.path().join("worktree");
+    git(
+        &fixture.clone,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            &worktree.display().to_string(),
+        ],
+    );
+    let error = with_persons_config(fixture.dir.path(), "", || Git.fetch(&worktree)).unwrap_err();
+    assert_eq!(
+        message_of(&error),
+        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+    );
 }
