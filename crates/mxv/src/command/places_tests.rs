@@ -16,7 +16,7 @@ use crate::failures::origin::repository_origin_recovery;
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::TaskFailure;
-use crate::run_failures::hints::volumes_renamed;
+use crate::run_failures::hints::{volume_copy, volumes_renamed};
 
 #[test]
 fn a_file_whose_mark_stops_an_archive_is_one_word_of_the_git_command() {
@@ -385,4 +385,33 @@ fn a_renamed_volume_with_a_label_is_one_word_of_each_docker_command() {
             ],
         );
     }
+}
+
+#[test]
+fn renamed_volumes_of_which_only_some_print_list_each_printable_command_and_one_step_in_words() {
+    let printable = ["app".to_owned()];
+    let unprintable = [UNPRINTABLE[0].to_owned()];
+    let commands = volume_copy("triage_data", "triage_app_data", &printable)
+        .expect("a plain label prints its commands");
+    let words_step =
+        "create a new Docker volume, copy the data into it, then remove the old volume";
+    let expected = |steps: &str| {
+        format!(
+            "to keep each old volume's data in the volume that the container mounts after the add, {steps}; run `mxv add` again. To drop the data instead, delete the old volumes."
+        )
+    };
+    let printable_first = volumes_renamed(&[
+        ("triage_data", "triage_app_data", &printable),
+        ("triage_cache", "triage_app_cache", &unprintable),
+        ("triage_logs", "triage_app_logs", &unprintable),
+    ]);
+    assert_eq!(
+        printable_first,
+        expected(&format!("{commands}; {words_step}"))
+    );
+    let words_first = volumes_renamed(&[
+        ("triage_cache", "triage_app_cache", &unprintable),
+        ("triage_data", "triage_app_data", &printable),
+    ]);
+    assert_eq!(words_first, expected(&format!("{words_step}; {commands}")));
 }
