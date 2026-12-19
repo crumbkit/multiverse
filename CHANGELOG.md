@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.13.0] - 2026-12-19
+
 ### Added
 
 - `mxv add --needed` adds each repository that a required need of the
