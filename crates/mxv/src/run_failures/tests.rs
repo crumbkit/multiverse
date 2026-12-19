@@ -275,3 +275,51 @@ fn an_origin_that_no_command_line_prints_is_named_in_words_and_never_run() {
         assert_eq!(*then, Then::Run(add("github.com/acme/agent")));
     }
 }
+
+#[test]
+fn a_punctuated_origin_is_one_word_of_mxv_add() {
+    use crate::command::testing::{advice, check_read_back, words};
+    for value in ["a;echo two", "a\\';echo two;#"] {
+        let recovery = binds_recovery(
+            "drive",
+            &[
+                ("DISPATCHER_URL", Some(value.to_owned())),
+                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+            ],
+        );
+        check_read_back(
+            &advice(&recovery),
+            &[words(&["mxv", "add", "-w", "drive", "--repo", value])],
+        );
+    }
+}
+
+/// An origin with a backtick and more words after it.
+const B: &str = "github.com/acme/a` echo two;echo '";
+
+#[test]
+fn an_origin_with_a_backtick_gets_no_mxv_add_and_prints_the_backtick_as_an_escape() {
+    for binds in [
+        vec![("DISPATCHER_URL", Some(B.to_owned()))],
+        vec![
+            ("DISPATCHER_URL", Some(B.to_owned())),
+            ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+        ],
+        vec![
+            ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+            ("DISPATCHER_URL", Some(B.to_owned())),
+        ],
+    ] {
+        let recovery = binds_recovery("drive", &binds);
+        let text = if let Recovery::Hint(text) = &recovery {
+            text.clone()
+        } else if let Recovery::After { repair, then } = &recovery {
+            assert_eq!(*then, Then::Run(add("github.com/acme/agent")));
+            repair.clone()
+        } else {
+            panic!("{recovery:?} gives a command for the origin")
+        };
+        assert!(!text.contains("a` echo two"), "{text}");
+        assert!(text.contains("a\\u{60} echo two;echo '"), "{text}");
+    }
+}

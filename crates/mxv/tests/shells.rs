@@ -89,3 +89,41 @@ fn the_archive_refusal_for_a_marked_file_names_it_as_one_word_of_git_update_inde
         ],
     )]);
 }
+
+#[test]
+fn the_archive_refusal_for_a_file_with_a_semicolon_names_it_as_one_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    repository(&root);
+    let (exit, document) = mxv(&root, &["new", "triage", "--repo", "app"]);
+    assert_eq!(exit, 0, "{document}");
+    let checkout = root.join("mxv/triage/app");
+    let file = "a;echo two";
+    write(&checkout.join(file), "shared\n");
+    git(&checkout, &["add", "--", file]);
+    git(&checkout, &["commit", "--quiet", "-m", "Notes"]);
+    git(&checkout, &["update-index", "--skip-worktree", "--", file]);
+    write(&checkout.join(file), "mine\n");
+
+    let (exit, document) = mxv(&root, &["archive", "-w", "triage", "--yes"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let item = document["fields"]["items"][0].as_str().unwrap_or_default();
+    let line = item
+        .split('`')
+        .nth(1)
+        .unwrap_or_else(|| panic!("{document}"));
+    let checkout = checkout.display().to_string();
+    crumbkit_test::check_shell_words(&[(
+        line,
+        &[
+            "git",
+            "-C",
+            &checkout,
+            "update-index",
+            "--no-skip-worktree",
+            "--",
+            file,
+        ],
+    )]);
+}

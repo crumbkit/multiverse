@@ -158,3 +158,36 @@ fn a_submodule_that_a_restore_leaves_uninitialised_names_its_checkout_as_one_wor
         );
     }
 }
+
+#[test]
+fn a_punctuated_checkout_path_is_one_word_of_the_submodule_command_of_a_restore() {
+    for value in ["a;echo two", "a\\';echo two;#"] {
+        let path = format!("/w/{value}");
+        let row = PutBackRow {
+            folder: "app".to_owned(),
+            path: path.clone(),
+            uncommitted: false,
+            staged: 0,
+            unstaged: 0,
+            untracked: 0,
+            stashes: 0,
+            branches: Vec::new(),
+            tags: Vec::new(),
+            worktree: Vec::new(),
+            kept: Vec::new(),
+            submodules: vec!["vendor".to_owned()],
+            ignored: Vec::new(),
+        };
+        check_read_back(
+            &super::super::text::Submodules(&row).to_string(),
+            &[words(&[
+                "git",
+                "-C",
+                &path,
+                "submodule",
+                "update",
+                "--init",
+            ])],
+        );
+    }
+}
