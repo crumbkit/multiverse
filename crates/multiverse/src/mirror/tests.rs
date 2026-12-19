@@ -266,6 +266,23 @@ fn a_value_that_is_neither_a_url_nor_a_short_form_names_no_origin() {
 }
 
 #[test]
+fn an_origin_that_holds_a_backtick_is_refused_in_every_form() {
+    for text in [
+        "github.com/acme/a`b",
+        "https://github.com/acme/a`b",
+        "ssh://git@github.com/acme/a`b.git",
+        "git@github.com:acme/a`b.git",
+        "file:///srv/repos/a`b.git",
+    ] {
+        assert_eq!(
+            RepoOrigin::parse(text),
+            Err(RepoUrlError::Character),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_value_that_starts_with_a_dash_is_refused_before_git_reads_it_as_an_option() {
     for text in ["--upload-pack=touch:x", "-x:y", "-github.com/acme/app"] {
         assert_eq!(RepoOrigin::parse(text), Err(RepoUrlError::Option), "{text}");

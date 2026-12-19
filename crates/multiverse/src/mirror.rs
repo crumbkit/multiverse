@@ -156,7 +156,9 @@ impl RepoOrigin {
     /// # Errors
     ///
     /// Returns [`RepoUrlError::Malformed`] when `text` is neither a URL nor
-    /// the short form, the refusals of [`RepoUrl::parse`] for a URL, and
+    /// the short form, [`RepoUrlError::Character`] when it holds a
+    /// backtick, which no hosted repository's name holds, the refusals of
+    /// [`RepoUrl::parse`] for a URL, and
     /// [`RepoUrlError::Query`] or [`RepoUrlError::UserInfo`] for a short
     /// form with a `?`, a `#` or an `@`.
     pub fn parse(text: &str) -> Result<Self, RepoUrlError> {
@@ -164,6 +166,9 @@ impl RepoOrigin {
         // A text that starts with `-` would reach git as an option.
         if given.starts_with('-') {
             return Err(RepoUrlError::Option);
+        }
+        if given.contains('`') {
+            return Err(RepoUrlError::Character);
         }
         let (url, short) = if given.contains("://") || scp_like(given).is_some() {
             (RepoUrl::parse(given)?, None)

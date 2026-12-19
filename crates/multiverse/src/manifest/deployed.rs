@@ -323,6 +323,7 @@ fn check_table(
                     RepoUrlError::Scheme => "names a scheme that mxv does not fetch from",
                     RepoUrlError::Option
                     | RepoUrlError::Malformed
+                    | RepoUrlError::Character
                     | RepoUrlError::Port
                     | RepoUrlError::Host => "is not a repository origin",
                 })

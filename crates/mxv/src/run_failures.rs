@@ -5,7 +5,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
+use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
 use multiverse::{
     Allow, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem,
     UnrunnableKind, Waited, printable,
@@ -16,6 +16,9 @@ use crate::question::{listed, seen};
 use binds::{check_failure, refused_bind, unit_port};
 use grants::fmt_not_granted;
 pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
+use hints::{binds_recovery, volumes_renamed};
+#[cfg(test)]
+use hints::{change_binds, joined};
 use manifest::{manifest_fields, manifest_recovery};
 use ready::fmt_not_ready;
 use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
@@ -23,6 +26,7 @@ use unrunnable::{unrunnable_code, unrunnable_recovery};
 
 mod binds;
 mod grants;
+pub(crate) mod hints;
 mod manifest;
 mod ready;
 pub(crate) mod secrets;
@@ -531,22 +535,11 @@ impl Failure for RunFailure {
             Self::Running { workspace, .. } => {
                 Recovery::Run(Call::new(&["down"]).value("workspace", workspace))
             }
-            Self::VolumeRenamed { volumes, .. } => Recovery::hint(format!(
-                "copy each volume's data into the volume that the container mounts after the add, {}, then delete each old volume, and run `mxv add` again; to drop the data instead, only delete the old volumes",
-                volumes
+            Self::VolumeRenamed { volumes, .. } => Recovery::hint(volumes_renamed(
+                &volumes
                     .iter()
-                    .map(|volume| format!(
-                        "with `docker volume create{} -- {new}` and `docker run --rm -v {old}:/from -v {new}:/to {COPY_IMAGE} cp -a /from/. /to/` and `docker volume rm {old}`",
-                        volume
-                            .labels
-                            .iter()
-                            .map(|label| format!(" --label {}", crumbkit::help::quote(label)))
-                            .collect::<String>(),
-                        new = volume.new,
-                        old = volume.old,
-                    ))
-                    .collect::<Vec<_>>()
-                    .join("; ")
+                    .map(|volume| (&*volume.old, &*volume.new, &*volume.labels))
+                    .collect::<Vec<_>>(),
             )),
             Self::Unrunnable {
                 kind, workspace, ..
@@ -638,7 +631,10 @@ impl Failure for RunFailure {
                 Recovery::Terminal(Call::new(&["up"]).value("workspace", workspace))
             }
             Self::StillNeeded {
-                workspace, unit, by, ..
+                workspace,
+                unit,
+                by,
+                ..
             } => down_all(workspace, unit, by),
             Self::Secret { workspace, failure } => secret_recovery(workspace, failure),
         }
@@ -935,103 +931,6 @@ fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
         | UnrunnableKind::MysqlDataUnreadable
         | UnrunnableKind::Plan => Vec::new(),
         _ => Vec::new(),
-    }
-}
-
-/// Returns the start of the recovery of binds whose variables are
-/// `variables`, one per bind: `change the bind of <variable> in the
-/// starmap file` for one bind, and `change the binds of <variables> in
-/// their starmap files` for several, naming each variable once, because
-/// several processes can bind a variable of the same name.
-fn change_binds(variables: &[&str]) -> String {
-    let mut named: Vec<&str> = Vec::new();
-    for variable in variables {
-        if !named.contains(variable) {
-            named.push(variable);
-        }
-    }
-    if variables.len() == 1 {
-        format!("change the bind of {} in the starmap file", joined(&named))
-    } else {
-        format!(
-            "change the binds of {} in their starmap files",
-            joined(&named)
-        )
-    }
-}
-
-/// Returns `names` joined as a person writes a list: `A`, `A and B`, or
-/// `A, B and C`.
-fn joined(names: &[&str]) -> String {
-    match names.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        Some((last, _)) => (*last).to_owned(),
-        None => String::new(),
-    }
-}
-
-/// Returns the words of `mxv add` that adds the repository `origin` to
-/// `workspace`.
-fn add_words(workspace: &str, origin: &str) -> Vec<String> {
-    ["add", "-w", workspace, "--repo", origin]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Returns the hint that tells the person to change the binds of
-/// `variables`, one per bind, and how a bind names a unit and a port.
-fn change_binds_hint(variables: &[&str], workspace: &str) -> String {
-    format!(
-        "{} to name a unit as `<unit>` for the process's own checkout or `<checkout>/<unit>` for another checkout, and one of its ports by its own manifest's name, or leave out `port` to name the port the unit listens on; `mxv status -w {workspace}` lists the units and `mxv show {workspace}` lists the checkouts and ports",
-        change_binds(variables)
-    )
-}
-
-/// A refused bind as its recovery sees it: the variable, and the origin of
-/// the repository that its need names when the workspace has no checkout
-/// of it.
-type BindRepo<'a> = (&'a str, Option<String>);
-
-/// Returns the recovery of refused binds of `workspace`. With no origin it
-/// is the hint to change the binds. Otherwise it runs `mxv add` for each
-/// origin, once: `mxv add` takes one repository, so the recovery runs it
-/// for the last origin, after a repair that changes the binds that name no
-/// missing repository and adds the other origins. No origin holds a
-/// password, because a need whose repo holds one is refused.
-fn binds_recovery(workspace: &str, binds: &[BindRepo<'_>]) -> Recovery {
-    let mut origins: Vec<&str> = Vec::new();
-    for (_, repo) in binds {
-        let Some(origin) = repo.as_deref() else {
-            continue;
-        };
-        if !origins.contains(&origin) {
-            origins.push(origin);
-        }
-    }
-    let others: Vec<&str> = binds
-        .iter()
-        .filter(|(_, repo)| repo.is_none())
-        .map(|(variable, _)| *variable)
-        .collect();
-    let Some((last, rest)) = origins.split_last() else {
-        return Recovery::hint(change_binds_hint(&others, workspace));
-    };
-    let add = Call::typed(add_words(workspace, last));
-    let mut repairs: Vec<String> = Vec::new();
-    if !others.is_empty() {
-        repairs.push(format!("{}, as each cause names", change_binds(&others)));
-    }
-    repairs.extend(rest.iter().map(|origin| {
-        format!(
-            "run `mxv {}`",
-            printable(&add_words(workspace, origin).join(" "))
-        )
-    }));
-    if repairs.is_empty() {
-        Recovery::Run(add)
-    } else {
-        Recovery::after(repairs.join("; then "), Then::Run(add))
     }
 }
 

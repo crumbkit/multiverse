@@ -138,11 +138,9 @@ impl SweepRow {
             let text = format!("{} in {}", mount.path, mount.board.display());
             match update_board_mount(mount) {
                 Ok(()) => self.board_mounts.push(text),
-                Err(why) => self.mount_failures.push(format!(
-                    "{text}: {why}; run `board -C {} mount update {}` to retry",
-                    mount.board.display(),
-                    mount.path
-                )),
+                Err(why) => self
+                    .mount_failures
+                    .push(format!("{text}: {why}; run {} to retry", retry(mount))),
             }
         }
         crate::warn(&self.mount_failures);
@@ -260,7 +258,7 @@ pub(crate) fn sweep(
         )?;
     }
     let (rows, summary) = archive_merged(output, environment, verdicts, planned, served)?;
-    Ok(Listing::from_all(rows, None).note(summary.to_string()))
+    Ok(Listing::from_all(rows, None).note(crumbkit::Lines::new(summary.lines())))
 }
 
 /// Archives each merged workspace without a question, as `mxv new` does
@@ -451,4 +449,12 @@ pub(crate) fn archive_one(
     crate::warn(&notes);
     row.update_board_mounts(workspace);
     Ok(row)
+}
+
+/// Returns the command that runs the update of `mount` again, between
+/// backticks, or its name alone when the board or the mount cannot print.
+pub(crate) fn retry(mount: &multiverse::BoardMount) -> String {
+    let words: [&dyn crate::command::Word; 5] =
+        [&"-C", &mount.board, &"mount", &"update", &mount.path];
+    crate::command::pasted(crate::command::line("board", &words), "board mount update")
 }

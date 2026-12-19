@@ -6,8 +6,6 @@ use std::path::Path;
 use crumbkit::{Field, Recovery};
 use multiverse::RepoUrlError;
 
-use crate::question::seen;
-
 /// Writes why mxv refuses a `--repo` URL that `refusal` refuses.
 pub(super) fn fmt_refused(
     formatter: &mut fmt::Formatter<'_>,
@@ -49,7 +47,7 @@ pub(super) const fn origin_recovery(refusal: RepoUrlError) -> &'static str {
 /// which `refusal` refuses. The origin exists, so the step changes it.
 pub(crate) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlError) -> Recovery {
     Recovery::hint(format!(
-        "set {} with `git -C {} remote set-url origin <url>`",
+        "set {} with {}",
         match refusal {
             RepoUrlError::Query => "the origin without the query",
             RepoUrlError::UserInfo => "the origin without the user name and password",
@@ -60,7 +58,12 @@ pub(crate) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlErro
                 "an ssh, git, http or https origin, or a path on this machine,"
             }
         },
-        seen(repository)
+        crate::command::git_in(
+            repository,
+            &[&"remote", &"set-url", &"origin"],
+            "<url>",
+            "remote set-url origin"
+        )
     ))
 }
 

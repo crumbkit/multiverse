@@ -66,9 +66,18 @@ pub(crate) enum TaskFailure {
     #[failure(
         code = TASK_AMBIGUOUS,
         recovery = Recovery::hint(format!(
-            "choose a checkout with --repo, such as `mxv run -w {workspace} --repo {} {}`",
-            printable(checkouts.first().map_or("CHECKOUT", String::as_str)),
-            printable(task)
+            "choose a checkout with --repo, such as {}",
+            crate::command::pasted(
+                crate::command::line("mxv", &[
+                    &"run", &"-w", workspace, &"--repo",
+                    &checkouts.first().map_or("CHECKOUT", String::as_str), task
+                ]),
+                &format!(
+                    "mxv run of {} with --repo {}",
+                    crate::command::named(task),
+                    crate::command::named(checkouts.first().map_or("CHECKOUT", String::as_str))
+                )
+            )
         )),
         field(
             workspace = workspace,
@@ -491,7 +500,7 @@ pub(crate) fn run_start(
             .flat_map(|(unit, notes)| {
                 notes
                     .iter()
-                    .map(move |note| format!("info: {unit}: {}", note.message()))
+                    .map(move |note| info_line(unit, note.message()))
             })
             .collect::<Vec<_>>(),
     );
@@ -504,6 +513,13 @@ pub(crate) fn run_start(
         .run(&mut admission, terminal, agent_marker())
         .map_err(MxvFailure::from)?;
     Ok((ended, admission.caught().is_some()))
+}
+
+/// Returns the line of standard error that prints `note`, a note of the
+/// plan about the unit `unit`, with each control and format character of
+/// both escaped.
+fn info_line(unit: &str, note: &str) -> String {
+    format!("info: {}: {}", printable(unit), printable(note))
 }
 
 /// Runs the task that `args` names and returns its exit code, or prints

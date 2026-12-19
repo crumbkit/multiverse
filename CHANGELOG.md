@@ -22,6 +22,23 @@ workspace may need to act on.
 
 ### Changed
 
+- mxv: suggested git, docker, board and mxv commands quote each value,
+  so a name with a space or a quote pastes as one word. A value that
+  holds a backtick, a line feed or another control character leaves the
+  command out of the hint. An origin that holds a backtick is refused, as
+  no hosted repository's name holds one. The message of a failed `board mount update`
+  names neither the board nor the mount, which the warning of `mxv sweep`
+  names in the command that runs it again.
+- In the multiverse library, `RepoUrlError` gains the variant `Character`,
+  which `RepoOrigin::parse` returns for an origin that holds a backtick,
+  and `mxv new --repo` and `mxv add --repo` refuse such a URL in its own
+  words.
+- mxv: the results of `mxv remove`, `mxv archive`, `mxv restore` and
+  `mxv repair`, the `warning:` lines, the `info:` lines of `mxv run` and
+  `mxv add --needed`, and the questions print a control character, a
+  format character or a line separator in a file name, branch, origin or
+  path as its escape, such as `\u{a}`, so each name stays on its own
+  line. `--json` keeps each name as it is.
 - mxv asks the questions of `mxv up`, `mxv restart`, `mxv grant`,
   `mxv preflight`, `mxv proxy install` and `mxv proxy trust` only when a
   person can answer them, meaning at a terminal with no coding agent running

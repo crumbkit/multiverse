@@ -7,7 +7,6 @@
 //! outside processes, and the docker volumes.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -32,15 +31,15 @@ use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
 use crate::reclaim::{user_reason, users};
-use crate::rows::{LifecycleState, RemovalResult, WorkspaceRow, left_directory};
+use crate::rows::{LifecycleState, RemovalResult, WorkspaceRow};
 use crate::run_failures::RunFailure;
-use crate::units::Size;
 use crate::verbs::{configured, parse_name};
 
 pub(crate) mod failure;
 mod stopped;
 #[cfg(test)]
 mod tests;
+mod text;
 
 pub(crate) use failure::ArchiveFailure;
 pub use failure::{
@@ -220,80 +219,6 @@ impl KeptRow {
             && row.orphans.is_empty();
         (!empty).then_some(row)
     }
-
-    /// Writes the sentences of this row, with `keeps` as the verb, such
-    /// as `would keep`.
-    fn write(&self, formatter: &mut fmt::Formatter<'_>, keeps: &str) -> fmt::Result {
-        let folder = &self.folder;
-        if !self.changes.is_empty() {
-            write!(
-                formatter,
-                "mxv {keeps} the staged and unstaged changes of {folder}, {}, as uncommitted work that restore brings back.",
-                counted(self.changes.len(), "file", "files")
-            )?;
-            match &self.branch {
-                Some(branch) => writeln!(formatter, " The branch {branch} stays where it is.")?,
-                None => writeln!(formatter)?,
-            }
-        }
-        for path in &self.untracked {
-            let what = if path.ends_with('/') {
-                "directory"
-            } else {
-                "file"
-            };
-            writeln!(
-                formatter,
-                "mxv {keeps} the untracked {what} {folder}/{path} with the uncommitted work."
-            )?;
-        }
-        if self.uncommitted && self.changes.is_empty() && self.untracked.is_empty() {
-            writeln!(
-                formatter,
-                "mxv {keeps} the uncommitted work of {folder}, which restore brings back."
-            )?;
-        }
-        if self.stashes > 0 {
-            writeln!(
-                formatter,
-                "mxv {keeps} {} of {folder}.",
-                counted(self.stashes, "stash", "stashes")
-            )?;
-        }
-        for branch in &self.branches {
-            writeln!(
-                formatter,
-                "mxv {keeps} the local branch {branch} of {folder}."
-            )?;
-        }
-        for tag in &self.tags {
-            writeln!(
-                formatter,
-                "mxv {keeps} the tag {tag} of {folder}, which origin does not hold."
-            )?;
-        }
-        for name in &self.worktree {
-            writeln!(
-                formatter,
-                "mxv {keeps} the per-worktree reference refs/worktree/{name} of {folder}."
-            )?;
-        }
-        if !self.orphans.is_empty() {
-            let references: Vec<String> = self
-                .orphans
-                .iter()
-                .map(|commit| format!("{KEPT_NAMESPACE}{commit}"))
-                .collect();
-            writeln!(
-                formatter,
-                "mxv {keeps} {} of {folder} that no branch reaches, {}, as {} after restore.",
-                counted(self.orphans.len(), "commit", "commits"),
-                self.orphans.join(", "),
-                listed(&references)
-            )?;
-        }
-        Ok(())
-    }
 }
 
 /// The ignored files and links of one checkout that an archive keeps in
@@ -351,19 +276,6 @@ impl IgnoredRow {
             (entry.folder().to_owned(), entry.path.clone(), bytes)
         }))
     }
-
-    /// Writes the sentence of this row, with `keeps` as the verb, such as
-    /// `would keep`.
-    fn write(&self, formatter: &mut fmt::Formatter<'_>, keeps: &str) -> fmt::Result {
-        writeln!(
-            formatter,
-            "mxv {keeps} {} of {}, {} in all, in a private file that only you can read: {}.",
-            counted(self.paths.len(), "ignored file", "ignored files"),
-            self.folder,
-            Size(self.bytes),
-            self.paths.join(", ")
-        )
-    }
 }
 
 /// One disposable directory that an archive deletes, because a build makes
@@ -390,28 +302,6 @@ impl DisposableRow {
                 bytes: found.bytes,
             })
             .collect()
-    }
-
-    /// Writes the one sentence that names every row of `rows`, with
-    /// `deletes` as the verb, such as `would delete`.
-    fn write_all(rows: &[Self], formatter: &mut fmt::Formatter<'_>, deletes: &str) -> fmt::Result {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let named: Vec<String> = rows
-            .iter()
-            .map(|row| format!("{}/{} ({})", row.folder, row.path, Size(row.bytes)))
-            .collect();
-        let noun = if rows.len() == 1 {
-            "directory"
-        } else {
-            "directories"
-        };
-        writeln!(
-            formatter,
-            "mxv {deletes} the disposable {noun} {}.",
-            listed(&named)
-        )
     }
 }
 
@@ -518,80 +408,6 @@ impl ArchiveResult {
     /// each.
     pub(crate) fn warnings(&self) -> &[String] {
         &self.warnings
-    }
-}
-
-impl fmt::Display for ArchiveResult {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.state == LifecycleState::Unchanged {
-            return writeln!(
-                formatter,
-                "The workspace {} is already archived, so there is nothing to do. `{}` brings it back.",
-                self.name, self.restore
-            );
-        }
-        for warning in &self.warnings {
-            writeln!(formatter, "Warning: {warning}.")?;
-        }
-        let (archived, stops, deletes, loses, keeps, is) = if self.planned {
-            (
-                "would archive",
-                "would stop",
-                "would delete",
-                "would lose",
-                "would keep",
-                "would stay",
-            )
-        } else {
-            ("archived", "stopped", "deleted", "lost", "kept", "stays")
-        };
-        for process in &self.stopped {
-            writeln!(formatter, "mxv {stops} the unit {process}.")?;
-        }
-        for row in &self.kept {
-            row.write(formatter, keeps)?;
-        }
-        for row in &self.ignored {
-            row.write(formatter, keeps)?;
-        }
-        for path in &self.lost {
-            writeln!(formatter, "mxv {loses} {path}.")?;
-        }
-        DisposableRow::write_all(&self.disposable, formatter, deletes)?;
-        for entry in &self.late {
-            writeln!(
-                formatter,
-                "mxv deleted {entry}, which was written into a disposable directory after mxv measured it."
-            )?;
-        }
-        for volume in &self.volumes {
-            writeln!(formatter, "mxv {deletes} the docker volume {volume}.")?;
-        }
-        for path in &self.root_files {
-            writeln!(formatter, "mxv {keeps} the file {path} in the archive.")?;
-        }
-        for pin in &self.pins {
-            writeln!(
-                formatter,
-                "The commit {} of {} {is} in {} as {}.",
-                pin.commit, pin.folder, pin.repository, pin.reference
-            )?;
-        }
-        for commit in &self.local_only {
-            writeln!(
-                formatter,
-                "The commit {commit} exists only on this machine."
-            )?;
-        }
-        writeln!(formatter, "mxv {archived} the workspace {}.", self.name)?;
-        writeln!(formatter, "`{}` brings it back.", self.restore)?;
-        if let Some(dir) = &self.cd {
-            write!(
-                formatter,
-                "The current directory was inside the workspace. Change to {dir}."
-            )?;
-        }
-        Ok(())
     }
 }
 
@@ -716,89 +532,6 @@ impl PutBackRow {
         }
     }
 
-    /// Writes the sentences of this row, with `puts` as the verb, such as
-    /// `would put`.
-    fn write(&self, formatter: &mut fmt::Formatter<'_>, puts: &str) -> fmt::Result {
-        let folder = &self.folder;
-        if self.uncommitted {
-            let parts: Vec<String> = [
-                (self.staged, "staged file", "staged files"),
-                (self.unstaged, "unstaged file", "unstaged files"),
-                (self.untracked, "untracked file", "untracked files"),
-            ]
-            .into_iter()
-            .filter(|(count, ..)| *count > 0)
-            .map(|(count, one, many)| counted(count, one, many))
-            .collect();
-            if parts.is_empty() {
-                writeln!(
-                    formatter,
-                    "mxv {puts} back the uncommitted work of {folder}."
-                )?;
-            } else {
-                writeln!(
-                    formatter,
-                    "mxv {puts} back the uncommitted work of {folder}: {}.",
-                    listed(&parts)
-                )?;
-            }
-        }
-        if self.stashes > 0 {
-            writeln!(
-                formatter,
-                "mxv {puts} back {} of {folder}.",
-                counted(self.stashes, "stash", "stashes")
-            )?;
-        }
-        let mut references: Vec<String> = self
-            .branches
-            .iter()
-            .map(|branch| format!("the local branch {branch}"))
-            .collect();
-        references.extend(self.tags.iter().map(|tag| format!("the tag {tag}")));
-        references.extend(
-            self.worktree
-                .iter()
-                .map(|name| format!("the per-worktree reference refs/worktree/{name}")),
-        );
-        if !references.is_empty() {
-            writeln!(
-                formatter,
-                "mxv {puts} back {} of {folder}.",
-                listed(&references)
-            )?;
-        }
-        if !self.kept.is_empty() {
-            writeln!(
-                formatter,
-                "mxv {puts} back {} of {folder} as {}.",
-                counted(self.kept.len(), "commit", "commits"),
-                listed(&self.kept)
-            )?;
-        }
-        if !self.ignored.is_empty() {
-            writeln!(
-                formatter,
-                "mxv {puts} back {} of {folder}: {}.",
-                counted(self.ignored.len(), "ignored file", "ignored files"),
-                self.ignored.join(", ")
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Writes a warning for each submodule that comes back uninitialised.
-    fn write_submodules(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for submodule in &self.submodules {
-            writeln!(
-                formatter,
-                "Warning: the submodule {submodule} of {} comes back uninitialised. `git -C {} submodule update --init` initialises it.",
-                self.folder, self.path
-            )?;
-        }
-        Ok(())
-    }
-
     /// Reports whether the row says nothing.
     fn is_empty(&self) -> bool {
         !self.uncommitted
@@ -858,106 +591,6 @@ pub(crate) struct RestoreResult {
     /// Whether the result reports a dry run, which changed nothing.
     #[serde(skip)]
     planned: bool,
-}
-
-impl fmt::Display for RestoreResult {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.state == LifecycleState::Unchanged {
-            for warning in &self.warnings {
-                writeln!(formatter, "Warning: {warning}.")?;
-            }
-            // Without a stale archive, the workspace of the name may be one
-            // that `mxv new` made after the archive was deleted.
-            if !self.stale {
-                return writeln!(
-                    formatter,
-                    "A workspace named {} exists and no archive of it is left, so there is nothing to do.",
-                    self.name
-                );
-            }
-            let deleted = if self.planned {
-                "would delete"
-            } else {
-                "deleted"
-            };
-            writeln!(
-                formatter,
-                "mxv {deleted} the archive record of {} that an earlier restore left, with its pins {}.",
-                self.name,
-                listed(&self.stale_pins)
-            )?;
-            return writeln!(
-                formatter,
-                "The workspace {} is already restored, so there is nothing to do.",
-                self.name
-            );
-        }
-        // The warning of a dry run names the directory.
-        if let Some(path) = self.directory_deleted.as_ref().filter(|_| !self.planned) {
-            writeln!(formatter, "mxv deleted {}.", left_directory(path))?;
-        }
-        for warning in &self.warnings {
-            writeln!(formatter, "Warning: {warning}.")?;
-        }
-        let (restored, gives, clones, puts) = if self.planned {
-            ("would restore", "would give", "would clone", "would put")
-        } else {
-            ("restored", "gave", "cloned", "put")
-        };
-        for folder in &self.missing_mirrors {
-            writeln!(formatter, "mxv {clones} the mirror of {folder} again.")?;
-        }
-        for checkout in &self.checkouts {
-            let place = checkout.branch.as_ref().map_or_else(
-                || format!("detached at {}", checkout.commit),
-                |branch| format!("on {branch} at {}", checkout.commit),
-            );
-            writeln!(formatter, "The checkout {} is {place}.", checkout.path)?;
-        }
-        for row in &self.put_back {
-            row.write(formatter, puts)?;
-        }
-        for path in &self.lost {
-            writeln!(
-                formatter,
-                "mxv lost the ignored file {path}, because the archive's copy of it is missing or damaged."
-            )?;
-        }
-        for row in &self.put_back {
-            row.write_submodules(formatter)?;
-        }
-        let mut folders: Vec<&str> = Vec::new();
-        for pin in &self.lost_pins {
-            if !folders.contains(&pin.folder.as_str()) {
-                folders.push(&pin.folder);
-            }
-        }
-        for folder in folders {
-            let what: Vec<&str> = self
-                .lost_pins
-                .iter()
-                .filter(|pin| pin.folder == folder)
-                .map(|pin| pin.what.as_str())
-                .collect();
-            writeln!(
-                formatter,
-                "mxv lost what only the old mirror of {folder} held: {}.",
-                what.join("; ")
-            )?;
-        }
-        for port in &self.ports {
-            writeln!(
-                formatter,
-                "mxv {gives} {} the port {}, because {} is taken.",
-                port.name, port.to, port.from
-            )?;
-        }
-        write!(
-            formatter,
-            "mxv {restored} the workspace {} at {}.",
-            self.name, self.path
-        )
-    }
 }
 
 /// Returns the archives that `environment` names.

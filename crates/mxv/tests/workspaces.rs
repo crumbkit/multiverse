@@ -3063,6 +3063,29 @@ fn new_refuses_a_repo_url_that_can_carry_a_credential_before_any_mirror_and_prin
 }
 
 #[test]
+fn new_refuses_a_repo_url_with_a_character_that_no_origin_holds_in_words_that_print_none_of_it() {
+    let setup = Setup::new();
+    for url in [
+        "https://example.invalid/ledgers/a`b",
+        "ssh://git@example.invalid/ledgers/a`b.git",
+    ] {
+        let argument = format!("--repo={url}");
+        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{url}: {stderr}");
+        assert!(
+            stderr.contains(
+                "error: the --repo value is a URL that holds a character that a repository origin cannot hold"
+            ),
+            "{url}: {stderr}"
+        );
+        assert!(stderr.contains("code:  mxv::origin::refused"), "{stderr}");
+        assert!(!stderr.contains("ledgers"), "{url}: {stderr}");
+    }
+    assert!(!setup.root().join("data/mxv/mirrors").exists());
+    assert!(!setup.workspace("reading-list").exists());
+}
+
+#[test]
 fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
     let setup = Setup::new();
     let fault = "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone";

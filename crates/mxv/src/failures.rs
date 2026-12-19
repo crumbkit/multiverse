@@ -11,11 +11,17 @@ pub(crate) mod origin;
 mod recovery;
 #[cfg(test)]
 mod tests;
+mod texts;
 pub(crate) mod unfinished;
 
+use crate::command;
 use crate::question::seen;
 use origin::origin_recovery;
-use recovery::{library_recovery, remove_in_use_recovery};
+use recovery::{
+    library_recovery, locked_recovery, remove_in_use_recovery, stashed_recovery, stray_recovery,
+    unpushed_recovery,
+};
+use texts::{bad_config, unpushed_text};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line
@@ -919,34 +925,16 @@ impl Failure for MxvFailure {
                 path,
                 allow,
                 ..
-            } => Recovery::hint(format!(
-                "when nothing else uses the checkout, run `git -C {} worktree unlock {}`, and then `{}` again",
-                seen(repository),
-                seen(path),
-                remove_line(name, *allow)
-            )),
+            } => locked_recovery(name, repository, path, *allow),
             Self::StrayCommits {
                 name, path, allow, ..
-            } => Recovery::hint(format!(
-                "keep the commits on a branch with `git -C {} switch -c <BRANCH>` and run `{}` again; `--delete-unmerged` deletes them",
-                seen(path),
-                remove_line(name, *allow)
-            )),
+            } => stray_recovery(name, path, *allow),
             Self::Unpushed {
                 name, path, allow, ..
-            } => Recovery::hint(format!(
-                "push the branches with `git -C {} push origin HEAD` and run `{}` again, which clears the count for a commit that a branch of origin then holds; a tag or note is cleared only by a later `mxv new` or `mxv add` of the repository that refreshes the mirror (a note is not cleared at all, because the mirror holds no notes); `--delete-unmerged` deletes the commits with the clone",
-                seen(path),
-                remove_line(name, *allow)
-            )),
+            } => unpushed_recovery(name, path, *allow),
             Self::Stashed {
                 name, path, allow, ..
-            } => Recovery::hint(format!(
-                "apply or drop the stash entries with `git -C {} stash pop` or `git -C {} stash drop` and run `{}` again; `--force` deletes them with the clone",
-                seen(path),
-                seen(path),
-                remove_line(name, *allow)
-            )),
+            } => stashed_recovery(name, path, *allow),
             Self::DirectoryTaken { path } => Recovery::hint(format!(
                 "choose another name, or move {} out of the way",
                 seen(path)
@@ -989,9 +977,18 @@ impl Failure for MxvFailure {
                 folder,
                 repository,
             } => Recovery::hint(format!(
-                "finish the unfinished checkout first with `mxv add -w {name} --repo {} --as {}`, which resumes it, and then run this command again",
-                seen(repository),
-                printable(folder)
+                "finish the unfinished checkout first with {}, which resumes it, and then run this command again",
+                command::pasted(
+                    command::line(
+                        "mxv",
+                        &[&"add", &"-w", name, &"--repo", repository, &"--as", folder]
+                    ),
+                    &format!(
+                        "mxv add of {} as {}",
+                        command::named(&repository.display().to_string()),
+                        command::named(folder)
+                    )
+                )
             )),
             Self::ExistingFolderInvalid { name, folder, .. } => Recovery::hint(format!(
                 "mxv cannot rename the folder {} of the workspace {name}, so create a new workspace with every repository and a valid folder for each, such as `mxv new <NAME> --repo <PATH> --as <FOLDER> --repo <OTHER>`",
@@ -1569,30 +1566,6 @@ fn replaced(formatter: &mut fmt::Formatter<'_>, name: &str, id: &str) -> fmt::Re
     )
 }
 
-/// Writes why the config file at `path` is invalid, at `line` when the
-/// parser names one.
-fn bad_config(
-    formatter: &mut fmt::Formatter<'_>,
-    path: &Path,
-    line: Option<usize>,
-    reason: &str,
-) -> fmt::Result {
-    match line {
-        Some(line) => write!(
-            formatter,
-            "the config file {} is invalid at line {line}: {}",
-            seen(path),
-            printable(reason)
-        ),
-        None => write!(
-            formatter,
-            "the config file {} is invalid: {}",
-            seen(path),
-            printable(reason)
-        ),
-    }
-}
-
 impl fmt::Display for MxvFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1781,28 +1754,5 @@ impl std::error::Error for MxvFailure {
             | Self::PartlyCleaned { .. }
             | Self::BadConfig { .. } => None,
         }
-    }
-}
-
-/// Writes the text of [`MxvFailure::Unpushed`]: the clone's unpushed
-/// commits, counted against the clone's remote branches and the heads and
-/// tags that the clone's mirror last fetched from origin, and when the
-/// mirror did so.
-fn unpushed_text(
-    formatter: &mut fmt::Formatter<'_>,
-    name: &str,
-    path: &Path,
-    commits: u32,
-    fetched_ago: Option<&crumbkit::Age>,
-) -> fmt::Result {
-    write!(
-        formatter,
-        "the clone {} of the workspace {name} holds {commits} {} that origin did not hold",
-        seen(path),
-        if commits == 1 { "commit" } else { "commits" }
-    )?;
-    match fetched_ago {
-        Some(age) => write!(formatter, " when its mirror last fetched origin {age} ago"),
-        None => write!(formatter, " and its mirror has never fetched origin"),
     }
 }

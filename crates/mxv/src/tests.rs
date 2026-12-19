@@ -2,7 +2,7 @@ use std::ffi::OsString;
 
 use super::{
     KEEPER_WORDS, POSTGRES_WORDS, PROVISION_WORDS, SERVICES_WORDS, is_keeper, is_postgres,
-    is_provisioner, is_services,
+    is_provisioner, is_services, warning_line,
 };
 
 /// A predicate that reports whether a whole command line starts one of
@@ -140,4 +140,12 @@ fn ask_adds_the_y_n_hint_and_a_yes_in_any_case_answers_yes() {
 
     assert!(person.ask("Grant them?"));
     assert_eq!(person.shown(), "Grant them? [y/N] ");
+}
+
+#[test]
+fn a_warning_prints_a_name_with_a_line_feed_or_an_escape_sequence_on_one_line_escaped() {
+    assert_eq!(
+        warning_line("the file a\nb\u{1b}[2K\u{2028}c stays"),
+        "warning: the file a\\u{a}b\\u{1b}[2K\\u{2028}c stays."
+    );
 }

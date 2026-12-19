@@ -28,6 +28,9 @@ use crate::failures::{CHECKOUT_NAME_TAKEN, MxvFailure};
 use crate::run_failures::RunFailure;
 use crate::{processes, verbs};
 
+#[cfg(test)]
+mod tests;
+
 /// The code of a provider that mxv could not fetch.
 pub(crate) const NEEDS_UNREACHABLE: Code = Code::from_spelling("mxv::needs::unreachable");
 
@@ -44,8 +47,11 @@ pub(crate) const NEEDED: Document<Batch<NeededRow, crumbkit::Error>> = Document:
 #[failure(
     code = NEEDS_UNREACHABLE,
     recovery = Recovery::hint(format!(
-        "check that you can fetch it, such as with `git ls-remote https://{}`, and run `mxv add --needed` again",
-        printable(origin)
+        "check that you can fetch it, such as with {}, and run `mxv add --needed` again",
+        crate::command::pasted(
+            crate::command::line("git", &[&"ls-remote", &format!("https://{origin}")]),
+            "git ls-remote"
+        )
     )),
     field(origin = origin, consumer = consumer, need = need, reason = reason)
 )]
@@ -80,8 +86,12 @@ impl std::error::Error for Unreachable {}
 #[failure(
     code = CHECKOUT_NAME_TAKEN,
     recovery = Recovery::hint(format!(
-        "give the checkout of {second} another folder with `mxv add --repo {second} --as <FOLDER>`, and run `mxv add --needed` again",
-        second = printable(second)
+        "give the checkout of {} another folder with {}, and run `mxv add --needed` again",
+        crate::command::named(second),
+        crate::command::line("mxv", &[&"add", &"--repo", second, &"--as"]).map_or_else(
+            || "`mxv add` and `--as <FOLDER>`".to_owned(),
+            |line| format!("`{line} <FOLDER>`")
+        )
     )),
     field(folder = folder, first = first, second = second)
 )]
@@ -206,12 +216,7 @@ fn needed(
         &walk
             .no_manifest
             .iter()
-            .map(|origin| {
-                format!(
-                    "info: {} has no mxv.toml on its default branch, so mxv follows no needs from it",
-                    key_of(origin)
-                )
-            })
+            .map(|origin| no_manifest_line(&key_of(origin)))
             .collect::<Vec<_>>(),
     );
     if !output.is_dry_run() {
@@ -277,6 +282,16 @@ fn consumers(workspace: &Workspace) -> Result<Vec<Consumer>, crumbkit::Error> {
         ));
     }
     Ok(found)
+}
+
+/// Returns the line of standard error that says that the provider whose
+/// origin's key is `key` has no manifest, so the walk follows no needs
+/// from it, with each control and format character of the key escaped.
+fn no_manifest_line(key: &str) -> String {
+    format!(
+        "info: {} has no mxv.toml on its default branch, so mxv follows no needs from it",
+        printable(key)
+    )
 }
 
 /// Returns the origin key of `origin`, such as `github.com/acme/auth`, or

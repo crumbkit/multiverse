@@ -16,7 +16,7 @@ use std::fmt;
 use clap::Args;
 use crumbkit::{Document, DryRun, Prose, Run, Yes};
 use multiverse::health::{Orphan, OrphanKind, Repaired, Swept, UNRECORDED};
-use multiverse::{Lifecycle, Mode, Repairing, WorkspaceName};
+use multiverse::{Lifecycle, Mode, Repairing, WorkspaceName, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -330,25 +330,29 @@ impl fmt::Display for OrphanRow {
         };
         let (what, comma, end) = match (self.paths.as_slice(), self.volumes.as_slice()) {
             ([path], []) => (
-                format!("{path} ({size}), {item}{clause}"),
+                format!("{} ({size}), {item}{clause}", printable(path)),
                 "",
                 ".".to_owned(),
             ),
             (paths, names) => {
                 let what = if paths.is_empty() {
-                    let id = self.id.as_deref().unwrap_or_default();
+                    let id = printable(self.id.as_deref().unwrap_or_default());
                     format!("the {volumes} of the workspace id {id}{clause}, and {data}")
                 } else if names.is_empty() {
                     format!("{item} ({size}){clause}")
                 } else {
                     format!("{item} ({size}){clause}, with its {volumes} and {data}")
                 };
-                let lines = (paths.iter().map(|path| format!("\n  {path}")))
-                    .chain(names.iter().map(|name| format!("\n  docker volume {name}")));
+                let lines = (paths.iter().map(|path| format!("\n  {}", printable(path)))).chain(
+                    names
+                        .iter()
+                        .map(|name| format!("\n  docker volume {}", printable(name))),
+                );
                 (what, ",", format!(":{}", lines.collect::<String>()))
             }
         };
-        let reasons = self.reasons.join("; ");
+        let reasons: Vec<String> = self.reasons.iter().map(|text| printable(text)).collect();
+        let reasons = reasons.join("; ");
         match self.state {
             OrphanState::Deleted => write!(formatter, "mxv deleted {what}{end}"),
             OrphanState::WouldDelete => write!(formatter, "mxv would delete {what}{end}"),
@@ -360,7 +364,7 @@ impl fmt::Display for OrphanRow {
             OrphanState::PartlyDeleted => write!(
                 formatter,
                 "mxv deleted {} of {what}{comma} and then stopped, because {reasons}{end}",
-                self.deleted.join(", ")
+                printable(&self.deleted.join(", "))
             ),
         }
     }
@@ -369,14 +373,16 @@ impl fmt::Display for OrphanRow {
 impl fmt::Display for RepairResult {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         for warning in &self.warnings {
-            writeln!(formatter, "Warning: {warning}.")?;
+            writeln!(formatter, "Warning: {}.", printable(warning))?;
         }
-        let name = self.name.as_deref().unwrap_or_default();
+        let name = printable(self.name.as_deref().unwrap_or_default());
+        let name = name.as_str();
         match self.state {
             RepairState::Unchanged if self.name.is_some() => match &self.repair {
                 Some(repair) => write!(
                     formatter,
-                    "mxv repair changed nothing, because `{repair}` repairs the records of {name}."
+                    "mxv repair changed nothing, because `{}` repairs the records of {name}.",
+                    printable(repair)
                 ),
                 None => write!(
                     formatter,
@@ -400,12 +406,12 @@ impl fmt::Display for RepairResult {
                 } else {
                     "would move"
                 };
-                let kept = self.kept.first().map_or("", String::as_str);
+                let kept = printable(self.kept.first().map_or("", String::as_str));
                 writeln!(
                     formatter,
                     "mxv {moved} the archive of {name} aside to {kept}, because its pins are gone and no restore could bring the workspace back."
                 )?;
-                if let Some(tar) = self.kept.get(1) {
+                if let Some(tar) = self.kept.get(1).map(|tar| printable(tar)) {
                     writeln!(formatter, "Its ignored files stay in {tar}.")?;
                 }
                 write!(
@@ -414,8 +420,11 @@ impl fmt::Display for RepairResult {
                 )
             }
             RepairState::Finished | RepairState::WouldFinish => {
-                let dated = self.archive.as_deref().unwrap_or_default();
-                let name = self.older.as_deref().unwrap_or(name);
+                let dated = printable(self.archive.as_deref().unwrap_or_default());
+                let name = self
+                    .older
+                    .as_deref()
+                    .map_or_else(|| name.to_owned(), printable);
                 if self.state == RepairState::Finished {
                     write!(
                         formatter,
@@ -439,7 +448,12 @@ impl fmt::Display for RepairResult {
             RepairState::Undone | RepairState::WouldUndo => {
                 let made = self.directory.as_deref().map_or_else(
                     || "what the restore had made".to_owned(),
-                    |directory| format!("what the restore had made, such as {directory}"),
+                    |directory| {
+                        format!(
+                            "what the restore had made, such as {}",
+                            printable(directory)
+                        )
+                    },
                 );
                 let done = if self.state == RepairState::Undone {
                     "undid"
