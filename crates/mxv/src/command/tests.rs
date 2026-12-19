@@ -61,3 +61,11 @@ fn a_named_value_escapes_a_backtick_as_it_escapes_a_line_feed() {
     assert_eq!(named("/w/a`b\nc"), "/w/a\\u{60}b\\u{a}c");
     assert_eq!(named("/w/Jane's notes"), "/w/Jane's notes");
 }
+
+#[test]
+fn a_punctuated_value_is_one_word_of_a_line() {
+    for value in ["a;echo two", "a\\';echo two;#"] {
+        let printed = line("git", &[&"log", &value]).unwrap();
+        crumbkit_test::check_shell_words(&[(&printed, &["git", "log", value])]);
+    }
+}

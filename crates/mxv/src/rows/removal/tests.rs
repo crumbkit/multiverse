@@ -107,3 +107,18 @@ fn a_branch_that_a_removal_keeps_is_one_word_of_each_git_command() {
         }
     }
 }
+
+#[test]
+fn a_punctuated_branch_is_one_word_of_the_git_commands_of_a_removal() {
+    for value in ["a;echo two", "a\\';echo two;#"] {
+        let repository = format!("/r/{value}");
+        for (fate, after) in [
+            (BranchState::KeptMoved, ["log", value].as_slice()),
+            (BranchState::KeptUnmerged, &["branch", "-D", value]),
+        ] {
+            let mut expected = words(&["git", "-C", &repository]);
+            expected.extend(words(after));
+            check_read_back(&removal_of(value, fate).to_string(), &[expected]);
+        }
+    }
+}

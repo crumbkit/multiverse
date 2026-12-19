@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crumbkit::Failure as _;
 use multiverse::{Allow, BoardMount, Operation, RepoUrlError};
 
-use super::testing::{UNPRINTABLE, VALUES, advice, check_read_back, leaves_out, words};
+use super::testing::{UNPRINTABLE, VALUES, advice, check_read_back, leaves_out, lines, words};
 use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
 use crate::failures::MxvFailure;
@@ -414,4 +414,141 @@ fn renamed_volumes_of_which_only_some_print_list_each_printable_command_and_one_
         ("triage_data", "triage_app_data", &printable),
     ]);
     assert_eq!(words_first, expected(&format!("{words_step}; {commands}")));
+}
+
+/// Values with a semicolon, a quote or a `#`, which each printed command
+/// line holds as one word.
+const PUNCTUATED: [&str; 2] = ["a;echo two", "a\\';echo two;#"];
+
+#[test]
+fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
+    for value in PUNCTUATED {
+        let dir = format!("/w/{value}");
+        check_read_back(
+            &remedy::hidden(Path::new(&dir), value, "--no-skip-worktree"),
+            &[words(&[
+                "git",
+                "-C",
+                &dir,
+                "update-index",
+                "--no-skip-worktree",
+                "--",
+                value,
+            ])],
+        );
+        let at = format!("/w/app/{value}");
+        check_read_back(
+            &remedy::paused(Path::new("/w/app"), value, Operation::Merge),
+            &[
+                words(&["git", "-C", &at, "commit"]),
+                words(&["git", "-C", &at, "merge", "--abort"]),
+            ],
+        );
+        let moved = ArchiveFailure::BranchMoved {
+            name: "triage".to_owned(),
+            folder: "app".to_owned(),
+            branch: value.to_owned(),
+            pinned: "0123abc".to_owned(),
+            tip: "4567def".to_owned(),
+        };
+        check_read_back(
+            &advice(&moved.recovery()),
+            &[words(&["git", "branch", "--force", value, "0123abc"])],
+        );
+        let unreachable = Unreachable {
+            origin: value.to_owned(),
+            consumer: "app".to_owned(),
+            need: "auth".to_owned(),
+            reason: String::new(),
+        };
+        check_read_back(
+            &advice(&unreachable.recovery()),
+            &[words(&["git", "ls-remote", &format!("https://{value}")])],
+        );
+        let shared = SharedFolder {
+            folder: "app".to_owned(),
+            first: "github.com/acme/app".to_owned(),
+            second: value.to_owned(),
+        };
+        let text = advice(&shared.recovery()).replace("`mxv add --needed`", "mxv add --needed");
+        check_read_back(&text, &[words(&["mxv", "add", "--repo", value, "--as"])]);
+        let repository = format!("/r/{value}");
+        let incomplete = MxvFailure::Incomplete {
+            name: "triage".to_owned(),
+            folder: "app".to_owned(),
+            repository: PathBuf::from(&repository),
+        };
+        check_read_back(
+            &advice(&incomplete.recovery()),
+            &[words(&[
+                "mxv",
+                "add",
+                "-w",
+                "triage",
+                "--repo",
+                &repository,
+                "--as",
+                "app",
+            ])],
+        );
+        for (failure, expected) in removal_refusals(&repository, &dir) {
+            check_read_back(&advice(&failure.recovery()), &expected);
+        }
+        check_read_back(
+            &advice(&repository_origin_recovery(
+                &PathBuf::from(&repository),
+                RepoUrlError::Query,
+            )),
+            &[words(&[
+                "git",
+                "-C",
+                &repository,
+                "remote",
+                "set-url",
+                "origin",
+            ])],
+        );
+        let ambiguous = TaskFailure::Ambiguous {
+            workspace: "triage".to_owned(),
+            task: value.to_owned(),
+            checkouts: vec!["app".to_owned()],
+        };
+        check_read_back(
+            &advice(&ambiguous.recovery()),
+            &[words(&[
+                "mxv", "run", "-w", "triage", "--repo", "app", value,
+            ])],
+        );
+        let board = format!("/b/{value}");
+        check_read_back(
+            &crate::sweep::retry(&BoardMount::new(PathBuf::from(&board), value.to_owned())),
+            &[words(&["board", "-C", &board, "mount", "update", value])],
+        );
+        let docker = volume_copy("triage_data", "triage_app_data", &[value.to_owned()])
+            .expect("a punctuated label prints its commands");
+        let create = words(&[
+            "docker",
+            "volume",
+            "create",
+            "--label",
+            value,
+            "--",
+            "triage_app_data",
+        ]);
+        let found = lines(&docker, "docker");
+        crumbkit_test::check_shell_words(&[(
+            found[0],
+            &create.iter().map(String::as_str).collect::<Vec<_>>(),
+        )]);
+    }
+}
+
+#[test]
+fn a_submodule_path_with_a_backtick_prints_the_backtick_as_an_escape() {
+    let value = "x` echo two;echo '";
+    let text = remedy::paused(Path::new("/w/app"), value, Operation::Merge);
+    assert_eq!(
+        text,
+        "Finish or abort it in /w/app/x\\u{60} echo two;echo '."
+    );
 }
