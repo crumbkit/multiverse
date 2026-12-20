@@ -467,6 +467,140 @@ fn run_as(
     }
 }
 
+/// Returns the postgres services `db`, whose `createdb` is `createdb`,
+/// and `audit`, which leaves it out, with the process `web`, which needs
+/// `db`, and `worker`, which needs `audit`.
+fn createdb_manifest(createdb: bool) -> String {
+    format!(
+        "{}{}{}",
+        TWO_SERVICES.replacen(
+            "kind = \"postgres\"\n",
+            &format!("kind = \"postgres\"\ncreatedb = {createdb}\n"),
+            1
+        ),
+        saving_process("web", &["db"]),
+        saving_process("worker", &["audit"])
+    )
+}
+
+/// Returns the owner of the database `database`, as `web` reads it in
+/// `db`, or an empty string when the cluster holds no such database.
+fn database_owner(postgres: &Path, port: &str, web: &str, database: &str) -> String {
+    run_as(
+        postgres,
+        port,
+        "web",
+        "db",
+        web,
+        &format!("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{database}'"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_process_of_a_createdb_service_creates_and_drops_a_database_and_one_without_it_is_refused() {
+    let Some(postgres) = postgres_directory("a_process_of_a_createdb_service_creates") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let (_, worker) = login(&setup.saved_in(name, "worker.env"), "AUDIT_URL");
+
+    // `web` connects to its service's own database and creates and drops
+    // a database there, as a test suite that makes its own databases does.
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "CREATE DATABASE db_test",
+    )
+    .unwrap();
+    assert_eq!(
+        database_owner(&postgres, &port, &web, "db_test"),
+        "mxv-db-db"
+    );
+    assert!(logs_in_as(&postgres, &port, "web", "db_test", &web));
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "DROP DATABASE db_test WITH (FORCE)",
+    )
+    .unwrap();
+    assert_eq!(database_owner(&postgres, &port, &web, "db_test"), "");
+
+    // `worker` needs `audit`, which leaves `createdb` out.
+    let refused = run_as(
+        &postgres,
+        &port,
+        "worker",
+        "audit",
+        &worker,
+        "CREATE DATABASE audit_test",
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("permission denied to create database"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn turning_createdb_off_takes_it_away_at_the_next_up_and_keeps_the_databases_the_app_made() {
+    let Some(postgres) = postgres_directory("turning_createdb_off_takes_it_away") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-createdb-off";
+    setup.workspace(name, &createdb_manifest(true));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (port, web) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "CREATE DATABASE db_made",
+    )
+    .unwrap();
+
+    fs::write(
+        setup.checkout(name).join("mxv.toml"),
+        createdb_manifest(false),
+    )
+    .unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let refused = run_as(
+        &postgres,
+        &port,
+        "web",
+        "db",
+        &web,
+        "CREATE DATABASE db_later",
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("permission denied to create database"),
+        "{refused}"
+    );
+    assert_eq!(
+        database_owner(&postgres, &port, &web, "db_made"),
+        "mxv-db-db"
+    );
+    assert!(logs_in_as(&postgres, &port, "web", "db_made", &web));
+}
+
 #[test]
 fn a_dropped_need_loses_the_direct_grants_made_under_it_and_a_kept_need_keeps_access() {
     let Some(postgres) = postgres_directory("a_dropped_need_loses_the_direct_grants") else {

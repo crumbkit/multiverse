@@ -109,6 +109,50 @@ fn the_sql_creates_what_is_missing_and_sets_every_password_without_dropping_anyt
     assert!(!sql.contains("\"worker\" IN DATABASE \"audit\""), "{sql}");
 }
 
+#[test]
+fn the_sql_gives_createdb_to_the_owner_role_of_a_service_that_sets_it_and_takes_it_from_every_other()
+ {
+    let text = MANIFEST.replace(
+        "[service.db]\nkind = \"postgres\"\n",
+        "[service.db]\nkind = \"postgres\"\ncreatedb = true\n",
+    );
+    let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+    let ports = BTreeMap::from([("mxv-postgres".to_owned(), 41_002)]);
+    let spec = PostgresSpec::of(&manifest, &ports, Path::new("/bin/psql")).unwrap();
+    assert_eq!(spec.createdb, set(&["db"]));
+    let sql = spec.sql(&ServiceSecret::from_bytes([5; 32]));
+    let lines: Vec<&str> = sql.lines().collect();
+    for (database, attribute) in [("db", "CREATEDB"), ("audit", "NOCREATEDB")] {
+        let created = format!(
+            "SELECT 'CREATE ROLE \"mxv-db-{database}\" NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'mxv-db-{database}') \\gexec"
+        );
+        let altered = format!("ALTER ROLE \"mxv-db-{database}\" {attribute};");
+        let at = |line: &str| lines.iter().position(|got| *got == line);
+        let (Some(created), Some(altered)) = (at(&created), at(&altered)) else {
+            panic!("{database} has no {attribute} after its role is created in\n{sql}");
+        };
+        assert!(created < altered, "{sql}");
+    }
+    assert!(!sql.contains("\"web\" CREATEDB"), "{sql}");
+    assert!(!sql.contains("\"mxv-task\" CREATEDB"), "{sql}");
+}
+
+#[test]
+fn a_provision_argument_without_createdb_gives_no_owner_role_createdb() {
+    // A spec that gives no owner role CREATEDB writes no `createdb`, so the
+    // argument of a workspace that sets none stays as it was.
+    let value = serde_json::to_value(spec(Path::new("/bin/psql"))).unwrap();
+    assert!(value.get("createdb").is_none(), "{value}");
+    let spec: PostgresSpec = serde_json::from_value(value).unwrap();
+    assert!(spec.createdb.is_empty());
+    let sql = spec.sql(&ServiceSecret::from_bytes([5; 32]));
+    assert!(!sql.contains(" CREATEDB;"), "{sql}");
+    for database in ["db", "audit"] {
+        let line = format!("ALTER ROLE \"mxv-db-{database}\" NOCREATEDB;");
+        assert!(sql.lines().any(|got| got == line), "{line} in\n{sql}");
+    }
+}
+
 /// Returns the step that sets the owner of `database`, takes PUBLIC's
 /// access to it, grants it to the owner and lets it accept connections,
 /// in one transaction, and runs the four statements again when a session

@@ -1623,6 +1623,7 @@ needs = ["store", "mail", "jobs", "keys"]
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
+| `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
 | `service.<name>.env` | Variables that each process that needs the service receives. A value is text with placeholders. |
 | `processes.<name>.needs` | The services that the process uses, by name. |
 
@@ -1869,7 +1870,8 @@ Each password is the hex HMAC-SHA256 of the workspace's secret and the
 role's name, so two workspaces never share one. `mxv-provision` creates
 each database and role that is missing and sets every password through
 `psql` on each run, and never drops a role or a database. A role can
-connect only to the databases of its services. Before it creates
+connect only to the databases of its services, apart from a database an
+app created with `createdb = true`, as described below. Before it creates
 anything, each run revokes a membership that the needs no longer name,
 revokes CONNECT and TEMPORARY that a role holds directly on a database
 that the needs do not pair it with, every CONNECT and TEMPORARY that a
@@ -1889,6 +1891,24 @@ needs one again.
 The provisioning runs again only when the databases or roles change, so
 a grant that a process makes between two such runs lasts until the next
 one.
+
+An app whose test suite creates its own databases sets `createdb = true`.
+Each provisioning run gives the owner role CREATEDB when it is true and
+takes it away otherwise, and the next `up` runs the provisioning when the
+setting changes. A database the app creates belongs to the owner role,
+stays when the setting is turned off, and is deleted with the cluster.
+PostgreSQL lets every role connect to a new database, so every role of
+the workspace can connect to a database the app created until the next
+provisioning run takes that away. Every provisioning run ends each open
+session of a process role in a database the app created, so an `up`
+that provisions for any reason, such as a changed setting or an added
+service, ends a running test suite's sessions there. The owner role can also create a database
+under the name that a `postgres` service added later will use.
+Connect to the service's own database to create one, because no role may
+connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`
+connect to the `postgres` database by default, and so fail with this
+setting. A Rails version that has the `maintenance_database` option can
+set it to the service's own database instead.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
