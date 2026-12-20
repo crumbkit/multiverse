@@ -16,8 +16,10 @@
 //! the needs do not pair it with, that holds or waits for a lock of a row
 //! of the role or database catalogs, or that is still starting, as
 //! `PostgresSpec::revoke_stale` orders it. A database it creates refuses
-//! connections until PUBLIC has lost its CONNECT. It never drops a role or
-//! a database. Before it creates any database, it renames each database
+//! connections until PUBLIC has lost its CONNECT. Each run gives
+//! CREATEDB to the owner role of each service that sets `createdb` and
+//! takes it from every other owner role. It never drops a role or a
+//! database. Before it creates any database, it renames each database
 //! that a checkout's postgres service had under its former name, as the
 //! `rename` module describes. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
@@ -122,6 +124,13 @@ pub struct PostgresSpec {
     /// them. No former name is a database of [`Self::databases`].
     #[serde(default)]
     pub renamed: BTreeMap<String, String>,
+    /// The databases whose owner role may create databases, one for each
+    /// postgres service that sets `createdb`. Every other owner role of
+    /// [`Self::databases`] may not. It is left out of the argument of
+    /// `mxv-provision` when empty, so a workspace that sets no `createdb`
+    /// keeps the plan it had.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub createdb: BTreeSet<String>,
 }
 
 impl PostgresSpec {
@@ -156,6 +165,12 @@ impl PostgresSpec {
             }
         }
         logins.insert(TASK_ROLE.to_owned(), databases.clone());
+        let createdb = manifest
+            .services
+            .iter()
+            .filter(|(name, service)| service.createdb && databases.contains(*name))
+            .map(|(name, _)| name.clone())
+            .collect();
         let renamed = manifest
             .former_databases
             .renamed
@@ -169,12 +184,14 @@ impl PostgresSpec {
             databases,
             logins,
             renamed,
+            createdb,
         })
     }
 
     /// Returns the SQL that renames each database of [`Self::renamed`],
-    /// creates the databases and roles and sets every login role's password
-    /// from `secret`, for `psql`'s standard input.
+    /// creates the databases and roles, gives CREATEDB to each owner role
+    /// of [`Self::createdb`] and takes it from every other, and sets every
+    /// login role's password from `secret`, for `psql`'s standard input.
     pub(crate) fn sql(&self, secret: &ServiceSecret) -> String {
         let mut sql = String::new();
         session_settings(&mut sql);
@@ -194,6 +211,14 @@ impl PostgresSpec {
                 format!("CREATE ROLE {} NOLOGIN", identifier(&owner)),
                 format!("SELECT FROM pg_roles WHERE rolname = {}", literal(&owner)),
             );
+            // A login role takes its owner role in the service's database,
+            // and PostgreSQL checks CREATEDB on the current role.
+            let createdb = if self.createdb.contains(database) {
+                "CREATEDB"
+            } else {
+                "NOCREATEDB"
+            };
+            let _ = writeln!(sql, "ALTER ROLE {} {createdb};", identifier(&owner));
             create(
                 &mut sql,
                 format!(

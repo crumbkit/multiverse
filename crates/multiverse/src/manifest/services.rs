@@ -33,6 +33,8 @@ pub(super) struct RawService {
     queues: Option<Spanned<BTreeMap<Spanned<String>, RawQueue>>>,
     /// The keys of a kms service.
     keys: Option<Spanned<Vec<Spanned<String>>>>,
+    /// Whether the owner role of a postgres service may create databases.
+    createdb: Option<Spanned<bool>>,
     /// The variables that each process that needs the service receives.
     #[serde(default)]
     env: BTreeMap<Spanned<String>, Spanned<String>>,
@@ -177,7 +179,22 @@ fn check_service(
             ));
         }
     }
+    if let Some(createdb) = &raw.createdb
+        && kind != ServiceKind::Postgres
+    {
+        return Err(errors.invalid(
+            &createdb.span(),
+            format!(
+                "the service {service_q} of kind {kind} declares `createdb`, and only a postgres service declares `createdb`",
+                service_q = quoted(service)
+            ),
+        ));
+    }
     let mut checked = Service::new(kind);
+    checked.createdb = raw
+        .createdb
+        .as_ref()
+        .is_some_and(|createdb| *createdb.get_ref());
     if let Some(tables) = &raw.tables {
         for (table, raw_table) in tables.get_ref() {
             checked.tables.insert(

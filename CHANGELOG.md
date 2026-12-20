@@ -5,6 +5,12 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- A `postgres` service takes `createdb = true`, which lets its owner role
+  create databases in the workspace's cluster, so an app whose test suite
+  creates its own databases can run it. It is off by default.
+
 ## [0.13.0] - 2026-12-19
 
 ### Added

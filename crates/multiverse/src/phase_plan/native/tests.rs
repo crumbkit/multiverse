@@ -494,6 +494,31 @@ fn a_process_that_needs_no_postgres_service_has_no_secret_input() {
     );
 }
 
+#[test]
+fn turning_createdb_on_changes_the_plan_part_of_mxv_provision() {
+    let host = Host::new();
+    host.postgres("18.6");
+    host.data().ensure_secret().unwrap();
+    let on = APP.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\ncreatedb = true\n",
+    );
+    let before = plan(host.native()).unwrap();
+    let after = plan_of(&on, host.native_of(&on)).unwrap();
+    let again = plan_of(&on, host.native_of(&on)).unwrap();
+    assert_ne!(
+        main_of(&before, "mxv-provision"),
+        main_of(&after, "mxv-provision")
+    );
+    assert_eq!(
+        main_of(&after, "mxv-provision"),
+        main_of(&again, "mxv-provision")
+    );
+    for name in ["mxv-postgres", "web"] {
+        assert_eq!(main_of(&before, name), main_of(&after, name), "{name}");
+    }
+}
+
 /// A manifest with the redis services `cache` and `sessions`, the smtp
 /// service `mail`, and the process `web`, which needs them.
 const CACHE_AND_MAIL: &str = r#"

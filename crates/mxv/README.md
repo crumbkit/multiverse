@@ -1623,6 +1623,7 @@ needs = ["store", "mail", "jobs", "keys"]
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
+| `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
 | `service.<name>.env` | Variables that each process that needs the service receives. A value is text with placeholders. |
 | `processes.<name>.needs` | The services that the process uses, by name. |
 
@@ -1889,6 +1890,15 @@ needs one again.
 The provisioning runs again only when the databases or roles change, so
 a grant that a process makes between two such runs lasts until the next
 one.
+
+An app whose test suite creates its own databases sets `createdb = true`.
+Each provisioning run gives the owner role CREATEDB when it is true and
+takes it away otherwise, and the next `up` runs the provisioning when the
+setting changes. A database the app creates belongs to the owner role,
+stays when the setting is turned off, and is deleted with the cluster.
+Connect to the service's own database to create one, because no role may
+connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`
+connect to the `postgres` database, and so still fail with this setting.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
