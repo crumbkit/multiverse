@@ -1899,14 +1899,16 @@ setting changes. A database the app creates belongs to the owner role,
 stays when the setting is turned off, and is deleted with the cluster.
 PostgreSQL lets every role connect to a new database, so every role of
 the workspace can connect to a database the app created until the next
-provisioning run takes that away. The `up` that runs the provisioning
-after the setting changes ends each open session of a process role in a
-database the app created. The owner role can also create a database
+provisioning run takes that away. Every provisioning run ends each open
+session of a process role in a database the app created, so an `up`
+that provisions for any reason, such as a changed setting or an added
+service, ends a running test suite's sessions there. The owner role can also create a database
 under the name that a `postgres` service added later will use.
 Connect to the service's own database to create one, because no role may
-connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`, up
-to Rails 8.1, connect to the `postgres` database, and so still fail with
-this setting.
+connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`
+connect to the `postgres` database by default, and so fail with this
+setting. A Rails version that has the `maintenance_database` option can
+set it to the service's own database instead.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
