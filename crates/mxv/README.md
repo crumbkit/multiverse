@@ -1870,7 +1870,8 @@ Each password is the hex HMAC-SHA256 of the workspace's secret and the
 role's name, so two workspaces never share one. `mxv-provision` creates
 each database and role that is missing and sets every password through
 `psql` on each run, and never drops a role or a database. A role can
-connect only to the databases of its services. Before it creates
+connect only to the databases of its services, apart from a database an
+app created with `createdb = true`, as described below. Before it creates
 anything, each run revokes a membership that the needs no longer name,
 revokes CONNECT and TEMPORARY that a role holds directly on a database
 that the needs do not pair it with, every CONNECT and TEMPORARY that a
@@ -1896,9 +1897,16 @@ Each provisioning run gives the owner role CREATEDB when it is true and
 takes it away otherwise, and the next `up` runs the provisioning when the
 setting changes. A database the app creates belongs to the owner role,
 stays when the setting is turned off, and is deleted with the cluster.
+PostgreSQL lets every role connect to a new database, so every role of
+the workspace can connect to a database the app created until the next
+provisioning run takes that away. The `up` that runs the provisioning
+after the setting changes ends each open session of a process role in a
+database the app created. The owner role can also create a database
+under the name that a `postgres` service added later will use.
 Connect to the service's own database to create one, because no role may
-connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`
-connect to the `postgres` database, and so still fail with this setting.
+connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`, up
+to Rails 8.1, connect to the `postgres` database, and so still fail with
+this setting.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
