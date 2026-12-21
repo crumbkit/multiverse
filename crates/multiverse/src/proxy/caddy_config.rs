@@ -55,6 +55,11 @@ pub(super) fn render(settings: &Settings, routes: &[Route], listen: Listen<'_>) 
             }),
         );
     } else if !routes.is_empty() {
+        let ported: Vec<String> = [settings.http, settings.https]
+            .into_iter()
+            .flat_map(both_loopbacks)
+            .map(|address| address.to_string())
+            .collect();
         apps.insert(
             "http".to_owned(),
             json!({
@@ -62,7 +67,7 @@ pub(super) fn render(settings: &Settings, routes: &[Route], listen: Listen<'_>) 
                 "https_port": settings.https.port(),
                 "servers": {
                     "mxv": {
-                        "listen": [settings.http.to_string(), settings.https.to_string()],
+                        "listen": ported,
                         "routes": routes.iter().map(forward).collect::<Vec<_>>(),
                         "errors": {
                             "routes": routes.iter().map(error_page).collect::<Vec<_>>(),

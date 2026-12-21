@@ -68,8 +68,8 @@ impl Mode {
     }
 
     /// Returns each TCP address that Caddy listens on, with the config key
-    /// that sets it. While the forwarder serves, Caddy holds both loopback
-    /// addresses at each port.
+    /// that sets it. Caddy holds both loopback addresses at each port, so no
+    /// other account can listen on the other one.
     pub(super) fn addresses(&self, settings: &Settings) -> Vec<(SocketAddr, &'static str)> {
         [
             (settings.http, "proxy_http"),
@@ -77,12 +77,9 @@ impl Mode {
         ]
         .into_iter()
         .flat_map(|(address, key)| {
-            let all = if self.forwarded {
-                both_loopbacks(address)
-            } else {
-                vec![address]
-            };
-            all.into_iter().map(move |one| (one, key))
+            both_loopbacks(address)
+                .into_iter()
+                .map(move |one| (one, key))
         })
         .collect()
     }
@@ -566,6 +563,26 @@ mod tests {
         let proxy = crate::proxy::Proxy::new(settings());
         assert_eq!(proxy.url_address().port(), 8443);
         assert!(!proxy.mode().forwarded);
+    }
+
+    #[test]
+    fn a_proxy_without_the_forwarder_holds_both_loopbacks_at_its_ported_numbers() {
+        let proxy = crate::proxy::Proxy::new(settings());
+        let addresses: Vec<String> = proxy
+            .mode()
+            .addresses(proxy.settings())
+            .iter()
+            .map(|(address, _)| address.to_string())
+            .collect();
+        assert_eq!(
+            addresses,
+            [
+                "127.0.0.1:8080",
+                "[::1]:8080",
+                "127.0.0.1:8443",
+                "[::1]:8443"
+            ]
+        );
     }
 
     #[test]
