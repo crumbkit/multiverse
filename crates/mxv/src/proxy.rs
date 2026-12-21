@@ -21,17 +21,18 @@ use multiverse::{
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::cli::{ForwardCommand, ProxyCommand};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::rows::ProcessRow;
 
 mod check;
+mod command;
 mod forward;
 #[cfg(test)]
 mod tests;
 
 use check::{CheckLine, finish_check};
+pub(crate) use command::{ForwardCommand, ProxyCommand};
 pub(crate) use forward::{FORWARD_INSTALL, FORWARD_REMOVE};
 
 /// The code of a proxy that cannot listen, because another process holds
