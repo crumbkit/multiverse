@@ -942,18 +942,14 @@ impl Backend for Git {
 
     fn clone_mirror(&self, mirror: &Path, checkout: &Path, url: &GitRemote) -> Result<(), Error> {
         let parent = checkout.parent().unwrap_or(checkout);
+        let options = concealed::CLONE_OPTIONS.map(OsStr::new);
+        let paths = [OsStr::new("--"), mirror.as_os_str(), checkout.as_os_str()];
         run(
             parent,
-            [
-                OsStr::new("clone"),
-                OsStr::new("--quiet"),
-                OsStr::new("--shared"),
-                OsStr::new("--no-checkout"),
-                OsStr::new("--template="),
-                OsStr::new("--"),
-                mirror.as_os_str(),
-                checkout.as_os_str(),
-            ],
+            [OsStr::new("clone")]
+                .into_iter()
+                .chain(options)
+                .chain(paths),
             "clone --shared",
             CHECKOUT_DEADLINE,
         )?

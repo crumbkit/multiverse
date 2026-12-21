@@ -575,10 +575,29 @@ fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, Error> {
         .collect())
 }
 
+/// The configuration key that every clone made from a mirror sets to
+/// false. Git ends a commit, fetch, merge or pull by starting `git
+/// maintenance run --auto --detach`, which runs in the clone for a moment
+/// after that command returns, and the in-use check of `mxv remove` and
+/// `mxv archive` would count it. The clone reads most of its objects from
+/// the mirror, and a person can still run `git maintenance run` there.
+const MAINTENANCE_AUTO: &str = "maintenance.auto";
+
+/// The options of the `git clone` that makes a clone from a mirror, after
+/// `clone` and before the paths.
+pub(super) const CLONE_OPTIONS: [&str; 5] = [
+    "--quiet",
+    "--shared",
+    "--no-checkout",
+    "--template=",
+    "--config=maintenance.auto=false",
+];
+
 /// Reports whether a new clone writes the local configuration key `key`, or
 /// another report names what it holds, as for a remote or a branch.
 fn rebuilt_key(key: &str) -> bool {
-    key.starts_with("remote.")
+    key == MAINTENANCE_AUTO
+        || key.starts_with("remote.")
         || key.starts_with("branch.")
         || matches!(
             key,
