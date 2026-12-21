@@ -458,9 +458,9 @@ fn run_task(
 
 /// Gives the workspace of `context` its ports, runs `start` on the host,
 /// through deadband when `gate` is true, and returns how it ended and
-/// whether mxv caught a signal while it ran. `kind` says whether a
-/// `SIGTERM` to mxv ends it: it does for a task of `mxv run`, and not for a
-/// command of `mxv exec`.
+/// whether a signal reached mxv while it ran. `kind` says which signals to
+/// mxv cancel it: a `SIGTERM` cancels a task of `mxv run` and a command of
+/// `mxv exec` alike.
 pub(crate) fn run_start(
     context: &mut Context,
     environment: &Environment,
@@ -512,7 +512,7 @@ pub(crate) fn run_start(
     let ended = prepared
         .run(&mut admission, terminal, agent_marker())
         .map_err(MxvFailure::from)?;
-    Ok((ended, admission.caught().is_some()))
+    Ok((ended, admission.heard()))
 }
 
 /// Returns the line of standard error that prints `note`, a note of the

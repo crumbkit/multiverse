@@ -3,7 +3,9 @@ use phase::{
     StatusRow,
 };
 
+use super::rollback::unstopped;
 use super::{notes_of, ready_of, started_from_nothing};
+use crate::name::WorkspaceName;
 use crate::runs::ProcessNote;
 
 fn row(state: Phase) -> StatusRow {
@@ -106,4 +108,57 @@ fn a_failed_up_rolls_back_only_the_apps_it_started_from_nothing() {
 
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].app.as_str(), "fresh");
+}
+
+#[test]
+fn a_rollback_that_cannot_stop_a_unit_names_it_in_a_warning() {
+    let name = |text: &str| AppName::try_from(text.to_owned()).unwrap();
+    let workspace: WorkspaceName = "triage".parse().unwrap();
+    let started = Report::new(vec![
+        AppReport::new(name("api"), AppOutcome::Started),
+        AppReport::new(name("web"), AppOutcome::Started),
+    ]);
+    let down = Report::new(vec![
+        AppReport::new(name("api"), AppOutcome::StopUncertain),
+        AppReport::new(name("web"), AppOutcome::Stopped),
+    ]);
+
+    let notes = unstopped(&workspace, &started_from_nothing(&started), Ok(down));
+
+    assert_eq!(
+        notes,
+        vec![ProcessNote::NotStopped {
+            unit: "api".to_owned(),
+            message: "mxv up started api and could not stop it after the failure: \
+                      the deadline passed while phase was stopping it; \
+                      `mxv down -w triage api` stops it"
+                .to_owned(),
+        }]
+    );
+    assert!(notes[0].is_warning());
+}
+
+#[test]
+fn a_rollback_whose_down_fails_names_each_unit_it_started_with_phases_reason() {
+    let name = |text: &str| AppName::try_from(text.to_owned()).unwrap();
+    let workspace: WorkspaceName = "triage".parse().unwrap();
+    let started = Report::new(vec![
+        AppReport::new(name("api"), AppOutcome::Started),
+        AppReport::new(name("db"), AppOutcome::AlreadyRunning),
+    ]);
+    let notes = unstopped(
+        &workspace,
+        &started_from_nothing(&started),
+        Err("phase could not read the process table: ps failed".to_owned()),
+    );
+
+    let messages: Vec<&str> = notes.iter().map(ProcessNote::message).collect();
+    assert_eq!(
+        messages,
+        vec![
+            "mxv up started api and could not stop it after the failure: \
+             phase could not read the process table: ps failed; \
+             `mxv down -w triage api` stops it"
+        ]
+    );
 }

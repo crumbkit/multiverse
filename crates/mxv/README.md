@@ -487,12 +487,12 @@ anything, so running units keep running:
 | `mxv::build::unstartable` | A build could not start, such as a program that does not exist. A sandboxed build that exits with 78, the status of the sandbox's launcher, counts as this. |
 | `mxv::build::timed_out` | The command's builds were still running one hour after their place was granted, so phase ended the running build's process group with `TERM` and then `KILL`. |
 
-Ctrl-C, `SIGHUP` or `SIGQUIT` during a build ends the build's process group, and
-mxv exits with 128 plus the signal. `SIGHUP` or `SIGQUIT` that mxv started out ignoring, as under `nohup`, stays
-ignored. `SIGTERM` during a build ends mxv alone: the
-place is freed, the build's process group runs on, uncounted by deadband, and
-the next `up` starts a second build. Making `SIGTERM` cancel a build, as it
-cancels a task of `mxv run`, would replace this. While the builds wait and run, mxv holds the
+Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
+process to be ready ends the build's process group and stops the processes that
+this `up` started, and mxv exits with 128 plus the signal. A second signal
+during that stop ends mxv at once and leaves the rest running; `mxv down` stops
+them. A signal that mxv started out ignoring, as `SIGHUP` under `nohup`, stays
+ignored. While the builds wait and run, mxv holds the
 workspace's lock, so other mxv commands that need it fail with
 `mxv::workspace::busy`, and `mxv reclaim` keeps the workspace.
 
@@ -1536,8 +1536,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     its standard input, output or error is a terminal. On Ctrl-C, and when
     the terminal closes, mxv stops the command's process group. It exits
     with 78 when its sandbox cannot be applied.
-  - An mxv that something sends `SIGTERM` alone ends at once, and the
-    command, of any kind, keeps running until it ends by itself.
+  - When something sends `SIGTERM` to mxv alone, mxv stops the command,
+    of any kind, waits for it to end, and then ends as `SIGTERM` ends it,
+    which a shell reports as 143.
   - A process that is not running fails with `mxv::process::not_running`,
     whose recovery starts it with `mxv up`. A host program that cannot
     start fails with `mxv::exec::unstartable` and exit code 1. A

@@ -2359,6 +2359,38 @@ fn sigquit_during_a_build_ends_its_group_and_exits_with_131() {
 }
 
 #[test]
+fn sigterm_during_a_build_ends_its_group_and_exits_with_143() {
+    a_signal_during_a_build_cancels_it("TERM", 143);
+}
+
+#[test]
+fn a_build_under_an_ignored_sigint_is_not_cancelled_by_sigint() {
+    let setup = Setup::new();
+    let manifest = "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"touch started; while [ ! -e go ]; do sleep 0.1; done\"]\n";
+    let checkout = setup.workspace("triage", manifest);
+    // A signal that a shell ignores stays ignored in the program it runs.
+    // The verb is inside the script, so the grant comes first.
+    setup.grant_before(&["up"]);
+    let mut up = setup.spawn_through(
+        "/bin/sh",
+        &[
+            "-c",
+            "trap '' INT; exec \"$0\" up -w triage",
+            env!("CARGO_BIN_EXE_mxv"),
+        ],
+        Path::new(MISSING_SOCKET),
+    );
+    wait_for(&checkout.join("started"));
+
+    interrupt(up.id());
+    write(&checkout.join("go"), "");
+    let ended = up.wait().unwrap();
+
+    assert_eq!(ended.code(), Some(0), "{ended:?}");
+    assert!(setup.started("api"));
+}
+
+#[test]
 fn an_interrupt_during_the_wait_for_a_place_ends_mxv_with_nothing_run_and_leaves_the_queue() {
     let setup = Setup::new();
     let manifest = "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"touch\", \"built\"]\n";
@@ -2392,18 +2424,99 @@ fn an_interrupt_during_the_wait_for_a_place_ends_mxv_with_nothing_run_and_leaves
     lease.end(Some(0));
 }
 
-#[test]
-fn an_interrupt_after_the_builds_ends_mxv_while_it_waits_for_a_process_to_be_ready() {
+/// Sends `SIGINT` to an `mxv up` while it waits for a process that `build`
+/// prepares, or none when `build` is empty, to be ready, and checks that the
+/// process ended and mxv exited with 130.
+fn an_interrupt_while_up_waits_for_readiness_stops_what_it_started(build: &str) {
     let setup = Setup::new();
-    let manifest = "[processes.api]\nargv = [\"sh\", \"-c\", \"touch running; exec sleep 60\"]\nbuild = [\"true\"]\nready = { log = \"^never$\", timeout_seconds = 60 }\n";
+    let manifest = format!(
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"echo $$ > pid; touch running; exec sleep 60\"]\n{build}ready = {{ log = \"^never$\", timeout_seconds = 60 }}\n"
+    );
+    let checkout = setup.workspace("triage", &manifest);
+    let mut up = setup.spawn_up("triage");
+    wait_for(&checkout.join("running"));
+    let pid: u64 = fs::read_to_string(checkout.join("pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    interrupt(up.id());
+    let ended = up.wait().unwrap();
+
+    assert_eq!(ended.code(), Some(130), "{ended:?}");
+    assert!(
+        !process_exists(pid),
+        "the process that up started still runs"
+    );
+}
+
+#[test]
+fn an_interrupt_while_up_waits_for_readiness_stops_what_it_started_and_exits_with_130() {
+    an_interrupt_while_up_waits_for_readiness_stops_what_it_started("build = [\"true\"]\n");
+}
+
+#[test]
+fn an_interrupt_while_up_with_no_build_waits_for_readiness_stops_what_it_started() {
+    an_interrupt_while_up_waits_for_readiness_stops_what_it_started("");
+}
+
+#[test]
+fn a_second_interrupt_while_up_stops_its_processes_ends_mxv_at_once() {
+    let setup = Setup::new();
+    // The process ignores TERM, so stopping it takes phase's kill wait.
+    let manifest = "[processes.api]\nargv = [\"sh\", \"-c\", \"trap '' TERM; touch running; exec sleep 60\"]\nready = { log = \"^never$\", timeout_seconds = 60 }\n";
     let checkout = setup.workspace("triage", manifest);
     let mut up = setup.spawn_up("triage");
     wait_for(&checkout.join("running"));
 
     interrupt(up.id());
+    // The pause keeps the two signals apart, so mxv sees each of them.
+    std::thread::sleep(Duration::from_millis(500));
+    let second = Instant::now();
+    interrupt(up.id());
     let ended = up.wait().unwrap();
+    let waited = second.elapsed();
 
-    assert_eq!(ended.signal().or(ended.code()), Some(2));
+    assert_eq!(ended.signal(), Some(2), "{ended:?}");
+    assert!(
+        waited < Duration::from_secs(3),
+        "mxv ended {waited:?} after the second interrupt"
+    );
+    let (exit, document) = setup.json(&["down", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+#[test]
+fn sigterm_to_mxv_stops_an_exec_command_before_mxv_ends() {
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", EXEC_MANIFEST);
+    fs::create_dir(checkout.join("sub")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    let script = "echo $$ > pid; trap 'touch terminated; exit 0' TERM; touch started; \
+                  while [ ! -e finish ]; do sleep 0.05; done";
+    let mut exec = setup.spawn_through(
+        env!("CARGO_BIN_EXE_mxv"),
+        &["exec", "-w", "triage", "api", "--", "sh", "-c", script],
+        Path::new(MISSING_SOCKET),
+    );
+    wait_for(&checkout.join("sub/started"));
+    let pid: u64 = fs::read_to_string(checkout.join("sub/pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    send("TERM", exec.id());
+    let ended = exec.wait().unwrap();
+
+    assert_eq!(ended.signal(), Some(15), "{ended:?}");
+    assert!(
+        checkout.join("sub/terminated").exists(),
+        "the command never received SIGTERM"
+    );
+    assert!(!process_exists(pid), "the command outlived mxv");
 }
 
 /// Sends `SIGINT` to the process `pid`, as Ctrl-C does.

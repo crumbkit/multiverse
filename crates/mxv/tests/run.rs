@@ -775,7 +775,8 @@ fn sigkill_of_mxv_leaves_the_task_running() {
 }
 
 #[test]
-fn sigterm_outside_a_task_ends_mxv_and_writes_an_interrupted_usage_line() {
+fn sigterm_to_mxv_exec_with_no_unit_ends_the_command_then_mxv_and_writes_an_interrupted_usage_line()
+{
     use std::os::unix::process::ExitStatusExt as _;
 
     let setup = Setup::new();
@@ -792,8 +793,8 @@ fn sigterm_outside_a_task_ends_mxv_and_writes_an_interrupted_usage_line() {
 
     assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
     assert!(
-        started.script_runs(),
-        "SIGTERM to mxv ended the command of mxv exec"
+        !started.script_runs(),
+        "the command of mxv exec outlived mxv"
     );
     let lines = usage_lines(&setup, "exec");
     assert_eq!(lines.len(), 1, "{lines:?}");

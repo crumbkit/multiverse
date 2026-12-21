@@ -253,6 +253,16 @@ pub enum ProcessNote {
         /// mxv's sentence, which names that unit.
         message: String,
     },
+    /// `up` or `restart` started the unit, then failed or was cancelled,
+    /// and could not stop the unit again, so it may still run until
+    /// `mxv down` stops it.
+    NotStopped {
+        /// The unit.
+        unit: String,
+        /// mxv's sentence, which names the unit, phase's reason and the
+        /// command that stops it.
+        message: String,
+    },
 }
 
 impl ProcessNote {
@@ -269,7 +279,8 @@ impl ProcessNote {
             | Self::ProvidedSkipped { message, .. }
             | Self::SecretDefaulted { message, .. }
             | Self::DeployedUnreachable { message, .. }
-            | Self::NotStarted { message, .. } => message,
+            | Self::NotStarted { message, .. }
+            | Self::NotStopped { message, .. } => message,
         }
     }
 
@@ -284,6 +295,7 @@ impl ProcessNote {
                 | Self::SecretDefaulted { .. }
                 | Self::DeployedUnreachable { .. }
                 | Self::NotStarted { .. }
+                | Self::NotStopped { .. }
         )
     }
 }
