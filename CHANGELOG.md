@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.15.0] - 2026-12-21
+
 ### Added
 
 - `mxv proxy forward install` gives each route's name no port on a Mac,
