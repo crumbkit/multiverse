@@ -1938,6 +1938,29 @@ fn remove_refuses_a_clone_with_unpushed_commits_and_its_alternative_deletes_them
     assert!(!workspace.exists());
 }
 
+/// A commit in a clone that `mxv new` made starts no `git maintenance`.
+/// Git's automatic maintenance runs detached in the clone for a moment
+/// after the command that started it returns, so the in-use check of an
+/// `mxv remove` straight after the commit would count it.
+#[test]
+fn a_commit_in_a_new_clone_starts_no_detached_git_maintenance() {
+    let setup = Setup::new();
+    let workspace = created(&setup, "reading-list");
+    let trace = setup.root().join("trace2.txt");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace.join("app"))
+        .args(["commit", "--quiet", "--allow-empty", "-m", "Work"])
+        .env("PATH", PATH)
+        .envs(GIT_ENV.iter().copied())
+        .env("GIT_TRACE2", &trace)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let traced = fs::read_to_string(&trace).unwrap();
+    assert!(!traced.contains("maintenance run"), "{traced}");
+}
+
 #[test]
 fn remove_deletes_a_clone_whose_commits_are_pushed() {
     let setup = Setup::new();

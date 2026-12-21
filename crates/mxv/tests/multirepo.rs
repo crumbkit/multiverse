@@ -74,6 +74,10 @@ impl Setup {
             &clone,
             &["remote", "set-url", "origin", &format!("../{origin}")],
         );
+        // As in `support::repository`: a worktree workspace shares this
+        // config, and git's detached maintenance would make `mxv remove`
+        // see the workspace in use.
+        git(&clone, &["config", "maintenance.auto", "false"]);
         clone
     }
 

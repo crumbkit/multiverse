@@ -95,5 +95,11 @@ pub(crate) fn repository(root: &Path) -> PathBuf {
     git(root, &["clone", "--quiet", "origin.git", "app"]);
     let clone = root.join("app");
     git(&clone, &["remote", "set-url", "origin", "../origin.git"]);
+    // A worktree workspace shares this repository's config, which mxv only
+    // reads. Without this setting each commit in such a worktree starts a
+    // detached `git maintenance run` that `mxv remove` counts as a process
+    // in the workspace when the machine is busy. mxv turns the setting off
+    // itself only in the clones that it makes.
+    git(&clone, &["config", "maintenance.auto", "false"]);
     clone
 }

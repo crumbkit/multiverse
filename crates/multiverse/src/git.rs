@@ -942,6 +942,12 @@ impl Backend for Git {
 
     fn clone_mirror(&self, mirror: &Path, checkout: &Path, url: &GitRemote) -> Result<(), Error> {
         let parent = checkout.parent().unwrap_or(checkout);
+        // Git ends a commit, fetch, merge or pull by starting `git
+        // maintenance run --auto --detach`, which runs in the clone for a
+        // moment after that command returns. The in-use check of `mxv
+        // remove` and `mxv archive` would count it, so the clone turns the
+        // automatic run off. The clone reads most of its objects from the
+        // mirror, and a person can still run `git maintenance run` there.
         run(
             parent,
             [
@@ -950,6 +956,7 @@ impl Backend for Git {
                 OsStr::new("--shared"),
                 OsStr::new("--no-checkout"),
                 OsStr::new("--template="),
+                OsStr::new("--config=maintenance.auto=false"),
                 OsStr::new("--"),
                 mirror.as_os_str(),
                 checkout.as_os_str(),
