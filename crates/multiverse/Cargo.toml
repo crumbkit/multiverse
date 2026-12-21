@@ -28,7 +28,11 @@ crumbkit-process = { workspace = true }
 # canonical form back with the secret reference that a workspace
 # manifest's `[deployed.*]` table chose for one of its variables.
 toml = { workspace = true, features = ["std", "parse", "serde", "display"] }
-rustix = { workspace = true }
+# `net`, `event` and `stdio` give mxv-forward's relay its listener on
+# standard input, the type of that socket, a connection to Caddy's socket
+# that gives up after its deadline, and the poll that ends an idle
+# connection, without unsafe code.
+rustix = { workspace = true, features = ["net", "event", "stdio"] }
 # crumbkit-durable replaces each record and file that `store::replace_file`
 # writes, and takes every lock of `store::lock`.
 crumbkit-durable = { workspace = true }

@@ -2096,11 +2096,17 @@ prints a warning that carries an error code, such as `mxv::proxy::port_held`,
 | `mxv proxy stop` | Stops Caddy. The next `mxv up` of a workspace with a route starts it again. |
 | `mxv proxy trust` | Installs Caddy's local certificate authority in the system trust store. |
 | `mxv proxy install` | Finds Caddy and checks its version, starts it with the routes of every workspace, or with none, and then runs the trust step of `mxv proxy trust`. It skips the question when this machine already trusts the authority, so running it again changes nothing. |
-| `mxv proxy check` | Reads what the proxy needs and prints a row for each: the Caddy program, the HTTP and HTTPS addresses, the certificate authority, a running Caddy and the extra host names. It exits with `mxv::proxy::check_failed` when a row is `missing` or `failed`. It never starts Caddy, loads a configuration, takes the proxy's lock or trusts anything. |
+| `mxv proxy check` | Reads what the proxy needs and prints a row for each: the Caddy program, the HTTP and HTTPS addresses, the certificate authority, a running Caddy, on macOS the forwarder, and the extra host names. It exits with `mxv::proxy::check_failed` when a row is `missing` or `failed`. It never starts Caddy, loads a configuration, takes the proxy's lock or trusts anything. |
+| `mxv proxy forward install` | On macOS, installs the forwarder, which gives each route's name no port, or brings it up to date. A person types the password for sudo. See "Names without a port on a Mac". |
+| `mxv proxy forward remove` | On macOS, removes the forwarder, so each URL carries the HTTPS port again. A person types the password for sudo. |
 
 Three config keys control it. `proxy_http` and `proxy_https` are the
-addresses Caddy listens on, by default `127.0.0.1:80` and `127.0.0.1:443`;
-the URL carries the HTTPS port unless it is 443. `caddy` is the absolute or
+addresses Caddy listens on. Their defaults are `127.0.0.1:80` and
+`127.0.0.1:443` on Linux, and `127.0.0.1:8080` and `127.0.0.1:8443` on
+macOS, which lets only root listen below port 1024 on a loopback address.
+The URL carries the HTTPS port unless it is 443, so on a Mac a route is at
+`https://web.reading-list.mxv.localhost:8443` until the forwarder is
+installed. `caddy` is the absolute or
 `~/` path of the Caddy program, found on `PATH` when unset. mxv needs
 Caddy 2.8 or later. A Caddy whose version has no numeric major and minor,
 such as a development build that prints `devel`, is refused with
@@ -2122,6 +2128,53 @@ code. A machine with no workspace that
 declares a route gets a Caddy that holds only its certificate authority, so a
 person can trust it before the first route exists. `mxv proxy install` never
 stops a Caddy that runs. The HTTP names work without trust.
+
+### Names without a port on a Mac
+
+`mxv proxy forward install` installs a small helper, `mxv-forward`, that
+gives each route's name no port on a Mac. It runs
+`/usr/bin/sudo mxv-forward install` at your terminal, so sudo asks for your
+password once. As root, the helper copies itself to
+`/Library/Application Support/mxv/forward/mxv-forward` and installs four
+launchd jobs, `dev.crumbkit.mxv.forward-{http,https}-{v4,v6}`, whose plists
+lie in `/Library/LaunchDaemons`. Each job listens on 127.0.0.1 or ::1 at
+port 80 or 443. When a connection arrives, launchd starts
+`mxv-forward relay` as you, and the relay passes the connection to
+`http.sock` or `https.sock` in the proxy's state directory, where Caddy
+serves the routes. The relay refuses to run as root.
+
+While all four jobs are loaded and name this state directory, mxv prints
+each route's URL without a port, such as
+`https://web.reading-list.mxv.localhost`, and gives units that URL. Caddy
+still holds 127.0.0.1 and ::1 at 8080 and 8443, or at the ports that
+`proxy_http` and `proxy_https` set, and answers a request for a route's name
+there with a redirect to the same URL without the port. When the jobs are not
+all loaded, mxv serves the routes on those ports and prints URLs with the
+port.
+
+The `forward` row of `mxv proxy check` says whether the jobs are loaded,
+switched off in Login Items, part installed or pointed at another state
+directory, and whether ports 80 and 443 on both addresses reach this Caddy.
+It says `out of date` when the installed copy's SHA-256 differs from the
+`mxv-forward` beside `mxv`; `mxv proxy start` and the lifecycle verbs then
+print a warning too. `mxv proxy forward install` replaces it.
+
+Things to know:
+
+- macOS shows a notice that a background item was added when the jobs are
+  installed. Switching the item off in System Settings, General, Login
+  Items stops the forwarder, and `mxv proxy check` says so.
+- Each mxv release whose `mxv-forward` differs asks for the password once,
+  when you run `mxv proxy forward install` again.
+- `brew uninstall mxv` leaves the forwarder installed. Run
+  `mxv proxy forward remove` first.
+- One account on a Mac can install the forwarder. An install by a second
+  account names the first and refuses.
+- Install refuses when another program holds port 80 or 443, and names it.
+  A program such as a container runtime that holds both ports must stop
+  first.
+- `mxv proxy forward remove` boots the jobs out, deletes the plists and the
+  copy, and deletes the probe token in the state directory.
 
 ### Extra host names
 

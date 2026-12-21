@@ -1,4 +1,4 @@
-mxv has 29 opt-outs from the conventions and sets 3 budgets.
+mxv has 32 opt-outs from the conventions and sets 4 budgets.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -102,6 +102,20 @@ examples/run: mxv proxy install
   Cost: The examples are not run, so help can show an example that fails.
   Cost: The command's output weight counts 0 bytes, so its path weight is too low.
 
+examples/run: mxv proxy forward install
+  Reason: The command runs on a Mac only, asks a person at a terminal and runs sudo, which a test cannot answer; the unit tests of mxv's forward module provoke each failure with stand-in steps, and tests/forward.rs runs the helper.
+  Cost: The examples are not run, so help can show an example that fails.
+  Cost: The command's output weight counts 0 bytes, so its path weight is too low.
+
+examples/run: mxv proxy forward remove
+  Reason: The command runs on a Mac only, asks a person at a terminal and runs sudo, which a test cannot answer; the unit tests of mxv's forward module provoke each failure with stand-in steps, and tests/forward.rs runs the helper.
+  Cost: The examples are not run, so help can show an example that fails.
+  Cost: The command's output weight counts 0 bytes, so its path weight is too low.
+
+effects/yes: mxv proxy forward remove
+  Reason: The command runs sudo at a terminal, so a person types the password before anything changes, and it deletes only the forwarder that mxv proxy forward install wrote.
+  Cost: An agent without a terminal cannot run the command, or the command runs without asking anyone.
+
 examples/run: mxv proxy check
   Reason: The command exits with 1 while anything is missing, and the fixture's machine has no Caddy; tests/proxy.rs checks its rows and its exit code.
   Cost: The examples are not run, so help can show an example that fails.
@@ -140,6 +154,11 @@ help-budget/command: mxv add
   Budget: 1410 bytes, where the default is 1200 bytes.
   Reason: The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.
   Cost: Each read of the page can cost 210 bytes more than the default, about 53 tokens.
+
+help-budget/command: mxv proxy
+  Budget: 860 bytes, where the default is 800 bytes.
+  Reason: The page lists seven commands, and forward, the seventh, takes the page past 800 bytes.
+  Cost: Each read of the page can cost 60 bytes more than the default, about 15 tokens.
 
 path-budget/command: mxv skills print
   Budget: 8600 bytes, where the default is 8000 bytes.

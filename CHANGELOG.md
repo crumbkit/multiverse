@@ -5,6 +5,26 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- `mxv proxy forward install` gives each route's name no port on a Mac,
+  such as `https://web.reading-list.mxv.localhost`. It runs the new helper
+  `mxv-forward` as root once through sudo, which installs four launchd jobs
+  that listen on 127.0.0.1 and ::1 at ports 80 and 443 and pass each
+  connection, as the person, to Caddy's sockets. `mxv proxy forward remove`
+  takes it away. `mxv proxy check` has a `forward` row on macOS. The release
+  archives hold `mxv-forward` beside `mxv`.
+
+### Changed
+
+- On macOS the proxy's default addresses are `127.0.0.1:8080` and
+  `127.0.0.1:8443`, because macOS lets only root listen below port 1024 on a
+  loopback address. URLs carry port 8443 there until the forwarder is
+  installed. Linux keeps 80 and 443.
+- `mxv proxy check` says that an address is free when Caddy runs with no
+  route, because Caddy then listens on neither address. On a Mac it no
+  longer advises stopping the program that holds port 80 or 443.
+
 ## [0.14.0] - 2026-12-20
 
 ### Added

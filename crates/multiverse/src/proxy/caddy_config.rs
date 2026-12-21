@@ -1,23 +1,65 @@
 //! The JSON that mxv gives Caddy: one HTTP server with a route and an error
 //! page for each host, a TLS policy that signs with Caddy's own authority,
 //! and the admin socket.
+//!
+//! While the forwarder serves, Caddy serves the routes on `http.sock` and
+//! `https.sock` alone, and its TCP addresses answer each route's host with
+//! a redirect to the same URL without the port.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use serde_json::{Map, Value, json};
 
 use super::Settings;
 use super::routes::Route;
+use crate::forward::{HTTP_SOCKET, HTTPS_SOCKET};
+
+/// The path at which Caddy answers the forwarder's probe with its token.
+pub(super) const TOKEN_PATH: &str = "/.well-known/mxv-forward";
+
+/// Where Caddy serves the routes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Listen<'a> {
+    /// On the TCP addresses of the settings.
+    Ports,
+    /// On the sockets that the forwarder passes ports 80 and 443 to, with
+    /// the token that answers the forwarder's probe below `domain`.
+    Sockets {
+        /// The token, or `None` before Caddy has one.
+        token: Option<&'a str>,
+        /// The domain that the routes lie below.
+        domain: &'a str,
+    },
+}
 
 /// Returns the configuration that serves `routes`. It is the same value
 /// for the same routes and settings, so a sync compares it with the running
 /// configuration.
-pub(super) fn render(settings: &Settings, routes: &[Route]) -> Value {
-    let hosts: Vec<&str> = routes.iter().flat_map(names).collect();
+pub(super) fn render(settings: &Settings, routes: &[Route], listen: Listen<'_>) -> Value {
+    let mut hosts: Vec<&str> = routes.iter().flat_map(names).collect();
     let mut apps = Map::new();
     apps.insert(
         "pki".to_owned(),
         json!({ "certificate_authorities": { "local": { "install_trust": false } } }),
     );
-    if !routes.is_empty() {
+    if let Listen::Sockets { token, domain } = listen {
+        hosts.push(domain);
+        apps.insert("http".to_owned(), sockets(settings, routes, token, domain));
+        apps.insert(
+            "tls".to_owned(),
+            json!({
+                "certificates": { "automate": hosts },
+                "automation": {
+                    "policies": [{ "subjects": hosts, "issuers": [{ "module": "internal" }] }],
+                },
+            }),
+        );
+    } else if !routes.is_empty() {
+        let ported: Vec<String> = [settings.http, settings.https]
+            .into_iter()
+            .flat_map(both_loopbacks)
+            .map(|address| address.to_string())
+            .collect();
         apps.insert(
             "http".to_owned(),
             json!({
@@ -25,7 +67,7 @@ pub(super) fn render(settings: &Settings, routes: &[Route]) -> Value {
                 "https_port": settings.https.port(),
                 "servers": {
                     "mxv": {
-                        "listen": [settings.http.to_string(), settings.https.to_string()],
+                        "listen": ported,
                         "routes": routes.iter().map(forward).collect::<Vec<_>>(),
                         "errors": {
                             "routes": routes.iter().map(error_page).collect::<Vec<_>>(),
@@ -55,6 +97,98 @@ pub(super) fn render(settings: &Settings, routes: &[Route]) -> Value {
         },
         "logging": logging(),
         "apps": apps,
+    })
+}
+
+/// Returns the HTTP app of socket mode: the routes on `http.sock` and
+/// `https.sock`, and the TCP addresses, on both loopback addresses, held by
+/// a server that redirects each route's host to its URL without a port.
+fn sockets(settings: &Settings, routes: &[Route], token: Option<&str>, domain: &str) -> Value {
+    let dir = settings.dir();
+    let mut served: Vec<Value> = token
+        .map(|token| probe(token, domain))
+        .into_iter()
+        .collect();
+    served.extend(routes.iter().map(forward));
+    let errors: Vec<Value> = routes.iter().map(error_page).collect();
+    let mut redirects: Vec<Value> = routes.iter().map(redirect).collect();
+    redirects.push(json!({
+        "handle": [{ "handler": "static_response", "status_code": "404" }],
+        "terminal": true,
+    }));
+    let listen: Vec<String> = [settings.http(), settings.https()]
+        .into_iter()
+        .flat_map(both_loopbacks)
+        .map(|address| address.to_string())
+        .collect();
+    json!({
+        "http_port": settings.http().port(),
+        "https_port": settings.https().port(),
+        "servers": {
+            "mxv-http": {
+                "listen": [format!("unix/{}|0600", dir.join(HTTP_SOCKET).display())],
+                "routes": served,
+                "errors": { "routes": errors },
+                "automatic_https": { "disable": true },
+            },
+            "mxv-https": {
+                "listen": [format!("unix/{}|0600", dir.join(HTTPS_SOCKET).display())],
+                "routes": served,
+                "errors": { "routes": errors },
+                "tls_connection_policies": [{}],
+                "automatic_https": { "disable_redirects": true },
+            },
+            "mxv-ported": {
+                "listen": listen,
+                "routes": redirects,
+                "automatic_https": { "disable_redirects": true },
+            },
+        },
+    })
+}
+
+/// Returns `address`, and the other loopback address at its port when it
+/// is 127.0.0.1 or ::1, so no other account can listen on either.
+pub(super) fn both_loopbacks(address: SocketAddr) -> Vec<SocketAddr> {
+    let other = match address.ip() {
+        IpAddr::V4(ip) if ip == Ipv4Addr::LOCALHOST => Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+        IpAddr::V6(ip) if ip == Ipv6Addr::LOCALHOST => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        IpAddr::V4(_) | IpAddr::V6(_) => None,
+    };
+    std::iter::once(address)
+        .chain(other.map(|ip| SocketAddr::new(ip, address.port())))
+        .collect()
+}
+
+/// Returns the route that answers the forwarder's probe with `token`.
+fn probe(token: &str, domain: &str) -> Value {
+    json!({
+        "match": [{ "host": [domain], "path": [TOKEN_PATH] }],
+        "handle": [{
+            "handler": "static_response",
+            "status_code": "200",
+            "headers": { "Cache-Control": ["no-store"] },
+            "body": token,
+        }],
+        "terminal": true,
+    })
+}
+
+/// Returns the route that sends a request for a host of `route` at a
+/// ported address to the same URL without the port. The answer sets no
+/// cookie and is never cached.
+fn redirect(route: &Route) -> Value {
+    json!({
+        "match": [{ "host": names(route).collect::<Vec<_>>() }],
+        "handle": [{
+            "handler": "static_response",
+            "status_code": "307",
+            "headers": {
+                "Location": ["{http.request.scheme}://{http.request.host}{http.request.uri}"],
+                "Cache-Control": ["no-store"],
+            },
+        }],
+        "terminal": true,
     })
 }
 

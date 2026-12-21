@@ -28,6 +28,7 @@ mod clone;
 mod disk;
 mod disposable;
 mod error;
+pub mod forward;
 mod git;
 pub mod health;
 mod host;
@@ -121,8 +122,8 @@ pub use crate::provision::{
 };
 pub use crate::proxy::{
     Authority, Check as ProxyCheck, CheckRow as ProxyCheckRow, CheckState as ProxyCheckState,
-    DOMAIN as ROUTE_DOMAIN, Declared, Derived, Ensured, Proxy, ProxyError, ProxyProblem,
-    Resolution, Resolver, Route, Settings as ProxySettings, Shadowed, ShadowedHost,
+    DOMAIN as ROUTE_DOMAIN, Declared, Derived, Ensured, ForwardVerb, Proxy, ProxyError,
+    ProxyProblem, Resolution, Resolver, Route, Settings as ProxySettings, Shadowed, ShadowedHost,
     Status as ProxyStatus, SyncMode, Synced, SystemResolver, derive as derive_routes,
     line_for as hosts_line, missing as missing_hosts,
 };

@@ -1,0 +1,12 @@
+Install the forwarder, or bring it up to date; a person types the password for sudo
+
+Usage: mxv proxy forward install [OPTIONS]
+
+Options:
+  -h, --help  Print help (see more with '--help')
+
+Examples:
+  mxv proxy forward install
+
+Effects: additive, idempotent, open-world.
+Global flags: --json, --no-input. `mxv proxy forward install --help` describes them.

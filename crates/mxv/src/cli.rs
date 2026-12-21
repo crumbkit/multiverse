@@ -23,8 +23,8 @@ use crate::needs::{NEEDS, NeedsArgs};
 use crate::preflight::PREFLIGHT;
 use crate::processes::{DOWN, LOGS, PORTS_RESET, RESTART, STATUS, UP};
 use crate::proxy::{
-    CHECK as PROXY_CHECK, INSTALL as PROXY_INSTALL, START as PROXY_START, STATUS as PROXY_STATUS,
-    STOP as PROXY_STOP, TRUST as PROXY_TRUST,
+    CHECK as PROXY_CHECK, FORWARD_INSTALL, FORWARD_REMOVE, INSTALL as PROXY_INSTALL, ProxyCommand,
+    START as PROXY_START, STATUS as PROXY_STATUS, STOP as PROXY_STOP, TRUST as PROXY_TRUST,
 };
 use crate::reclaim::{PIN, PinArgs, RECLAIM, ReclaimArgs, UNPIN};
 use crate::repair::{REPAIR, RepairArgs};
@@ -247,6 +247,17 @@ const HELP: Help = Help::new()
             )])
             .effects(Effects::read_only())
             .document(PROXY_CHECK),
+        Leaf::new(&["proxy", "forward", "install"])
+            .examples(&[Example::new(
+                &[],
+                "Serve each route's name at ports 80 and 443 on a Mac, so its URL has no port",
+            )])
+            .effects(Effects::additive().idempotent().open_world())
+            .document(FORWARD_INSTALL),
+        Leaf::new(&["proxy", "forward", "remove"])
+            .examples(&[Example::new(&[], "Remove the forwarder, so each URL carries the HTTPS port again")])
+            .effects(Effects::destructive().idempotent().open_world())
+            .document(FORWARD_REMOVE),
         Leaf::new(&["archive"])
             .examples(&[Example::new(
                 &["-w", "reading-list", "--dry-run"],
@@ -550,23 +561,6 @@ pub(crate) enum Verb {
 pub(crate) enum CommandsCommand {
     /// List a branch of mxv's commands with their arguments, examples and columns.
     List(CommandsList),
-}
-
-/// The commands for the proxy that serves the routes of workspaces.
-#[derive(Debug, Subcommand)]
-pub(crate) enum ProxyCommand {
-    /// Show whether the proxy runs, and each route that a workspace declares.
-    Status,
-    /// Start the proxy, and load the routes of every workspace.
-    Start,
-    /// Stop the proxy; the next `mxv up` of a workspace with routes starts it again.
-    Stop,
-    /// Ask a person to trust the proxy's certificate authority, so browsers accept its certificates.
-    Trust,
-    /// Start the proxy and ask a person to trust its authority; safe to run again.
-    Install,
-    /// Say what the proxy still needs; it changes nothing.
-    Check,
 }
 
 /// The commands for a workspace's host ports.

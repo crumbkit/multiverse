@@ -215,6 +215,35 @@
     },
     {
       "rule": "examples/run",
+      "applies_to": "mxv proxy forward install",
+      "reason": "The command runs on a Mac only, asks a person at a terminal and runs sudo, which a test cannot answer; the unit tests of mxv's forward module provoke each failure with stand-in steps, and tests/forward.rs runs the helper.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
+      "applies_to": "mxv proxy forward remove",
+      "reason": "The command runs on a Mac only, asks a person at a terminal and runs sudo, which a test cannot answer; the unit tests of mxv's forward module provoke each failure with stand-in steps, and tests/forward.rs runs the helper.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "effects/yes",
+      "applies_to": "mxv proxy forward remove",
+      "reason": "The command runs sudo at a terminal, so a person types the password before anything changes, and it deletes only the forwarder that mxv proxy forward install wrote.",
+      "costs": [
+        "An agent without a terminal cannot run the command, or the command runs without asking anyone."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
       "applies_to": "mxv proxy check",
       "reason": "The command exits with 1 while anything is missing, and the fixture's machine has no Caddy; tests/proxy.rs checks its rows and its exit code.",
       "costs": [
@@ -303,6 +332,20 @@
         "default": 1200,
         "extra_bytes": 210,
         "extra_tokens": 53
+      }
+    },
+    {
+      "rule": "help-budget/command",
+      "applies_to": "mxv proxy",
+      "reason": "The page lists seven commands, and forward, the seventh, takes the page past 800 bytes.",
+      "costs": [
+        "Each read of the page can cost 60 bytes more than the default, about 15 tokens."
+      ],
+      "budget": {
+        "bytes": 860,
+        "default": 800,
+        "extra_bytes": 60,
+        "extra_tokens": 15
       }
     },
     {

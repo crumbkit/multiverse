@@ -146,6 +146,20 @@ pub(super) fn trust(caddy: &Path, socket: &Path) -> std::io::Result<ExitStatus> 
         .status()
 }
 
+/// Runs `words`, a program and its arguments that no shell reads, with the
+/// terminal of the caller, so sudo can ask for a password, and returns how
+/// it ended.
+pub(super) fn at_terminal(words: &[String]) -> std::io::Result<ExitStatus> {
+    let Some((program, arguments)) = words.split_first() else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/proxy/process.rs runs sudo for the person at a terminal (PROC-1)"
+    )]
+    Command::new(program).args(arguments).status()
+}
+
 /// Reports whether this machine trusts the root certificate at
 /// `certificate`: `Some` on macOS, which `security verify-cert` answers,
 /// and `None` elsewhere.

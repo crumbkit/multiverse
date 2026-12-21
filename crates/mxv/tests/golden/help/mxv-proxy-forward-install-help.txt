@@ -1,0 +1,19 @@
+Install the forwarder, or bring it up to date; a person types the password for sudo
+
+Usage: mxv proxy forward install [OPTIONS]
+
+Options:
+      --json
+          Print the result as a JSON document. The default prints text.
+
+      --no-input
+          Fail instead of asking a question
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  mxv proxy forward install
+          Serve each route's name at ports 80 and 443 on a Mac, so its URL has no port
+
+Effects: additive, idempotent, open-world.

@@ -197,7 +197,10 @@ fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         }
         ProxyFailure {
             TrustNeedsPerson { 0 = &["proxy", "trust"] } CheckFailed { failing = 1, total = 2 }
-            TrustFailed { ended = made("the exit status of caddy") } ; Library { 0 }
+            TrustFailed { ended = made("the exit status of caddy") }
+            ForwardNeedsPerson { 0 = &["proxy", "forward", "install"] } ForwardUnsupported {}
+            ForwardHelperMissing {} ForwardFailed { ended = made("the exit status of sudo") }
+            ; Library { 0 }
         }
     }
 }

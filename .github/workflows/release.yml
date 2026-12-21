@@ -137,9 +137,13 @@ jobs:
             echo "the binary printed '$printed', and the release is $VERSION" >&2
             exit 1
           fi
+      # The archive holds mxv and mxv-forward, the forwarder's helper,
+      # which mxv finds beside itself. `mxv proxy forward` uses it on macOS
+      # only, and the Linux archives carry it too so every archive lists
+      # the same files.
       - run: |
           mkdir dist
-          tar -C "target/$TARGET/release" -czf "dist/mxv-$VERSION-$TARGET.tar.gz" mxv
+          tar -C "target/$TARGET/release" -czf "dist/mxv-$VERSION-$TARGET.tar.gz" mxv mxv-forward
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mxv-${{ matrix.target }}
