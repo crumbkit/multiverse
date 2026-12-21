@@ -1,0 +1,12 @@
+Remove the forwarder; a person types the password for sudo
+
+Usage: mxv proxy forward remove [OPTIONS]
+
+Options:
+  -h, --help  Print help (see more with '--help')
+
+Examples:
+  mxv proxy forward remove
+
+Effects: destructive, idempotent, open-world.
+Global flags: --json, --no-input. `mxv proxy forward remove --help` describes them.

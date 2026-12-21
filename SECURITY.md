@@ -88,7 +88,23 @@ Guards are in order.
 
 mxv keeps no listener open. The ledger allocates from `ports_range`, by default 20000 to 29999, and fails when none is free. Containers publish on 127.0.0.1. mxv connects to deadband's Unix socket.
 
-Caddy listens on `proxy_http` and `proxy_https`, by default 127.0.0.1:80 and 127.0.0.1:443, and its admin API is a Unix socket in the proxy state directory that only the person can open. Each address is bound only on loopback. A route forwards to `localhost` and the host port of its workspace, which reaches 127.0.0.1 and ::1, so it opens no port that the workspace did not already expose. Caddy's certificate authority key lives under `$XDG_DATA_HOME/mxv/proxy/caddy`, which `mxv clean` and `sweep` protect. `mxv proxy trust` installs that authority in the system trust store, which gives it the power to vouch for any name, so mxv asks first, refuses without a terminal, and the skill tells agents never to run it.
+Caddy listens on `proxy_http` and `proxy_https`, by default 127.0.0.1:80 and 127.0.0.1:443 on Linux and 127.0.0.1:8080 and 127.0.0.1:8443 on macOS, and its admin API is a Unix socket in the proxy state directory that only the person can open. Each address is bound only on loopback. A route forwards to `localhost` and the host port of its workspace, which reaches 127.0.0.1 and ::1, so it opens no port that the workspace did not already expose. Caddy's certificate authority key lives under `$XDG_DATA_HOME/mxv/proxy/caddy`, which `mxv clean` and `sweep` protect. `mxv proxy trust` installs that authority in the system trust store, which gives it the power to vouch for any name, so mxv asks first, refuses without a terminal, and the skill tells agents never to run it.
+
+## The forwarder on macOS
+
+`mxv proxy forward install` runs `mxv-forward install` as root through `/usr/bin/sudo`, without a shell. Root runs only launchd, that install and `mxv-forward uninstall`. The install refuses a missing `SUDO_UID`, a `SUDO_UID` of 0 and a uid that no account has; a state directory that is a link or that the account does not own with mode 0700; and any directory it writes in, or file it replaces, that is a link, is not root's, or that another user can write. It reads its own executable once and writes those bytes to `/Library/Application Support/mxv/forward/mxv-forward` (0755), and writes four plists to `/Library/LaunchDaemons` (0644). The plists stay readable by every account until `mxv proxy forward remove`, and name the account and its state directory. They set no environment and no output file.
+
+Each job binds one of 127.0.0.1 and ::1 at port 80 or 443 and starts `mxv-forward relay` as the installing account. The relay refuses root and any standard input but a loopback TCP listener. For each connection it opens the socket's directory without following a link, refuses one that is not the account's own at mode 0700 or that lies on a volume that ignores ownership, checks that the entry is a socket without following a link, and connects to it through that directory. It serves at most 256 connections at once, gives Caddy's socket 5 seconds to accept and closes a connection that passes no byte for 5 minutes. It keeps and logs none of the bytes. Caddy logs no requests, and the redirect that its ported addresses answer with sets no cookie and is never cached.
+
+`http.sock` and `https.sock` (0600) lie in the 0700 proxy state directory, and Caddy makes and removes them. `forward-token` (0600) there holds random bytes that each Caddy start writes, which `mxv proxy check` fetches through ports 80 and 443 to show that they reach this Caddy; `mxv proxy forward remove` deletes it.
+
+While all four jobs are loaded and Caddy runs, no other account can serve the names without a port or hold Caddy's ported addresses. These limits remain:
+
+- When the jobs are not all loaded, because the item is switched off in Login Items, an install stopped part way, or the forwarder was removed, any account can listen on `*:80` and `*:443` without root and receive requests for the names without a port, with the browser's cookies for those names. The `forward` row of `mxv proxy check` says so in those states.
+- While Caddy is stopped, or while it serves no route outside socket mode, any account can listen on the ported addresses and read and set the cookies of a browser sent there. Any web page can send the browser there.
+- Other accounts on the Mac reach the installing account's Caddy through ports 80 and 443, as they reach its ported addresses.
+- A program that runs as the person can replace the sockets in the state directory, or the `mxv-forward` that sudo runs, which a Homebrew install leaves writable by the person.
+- Any account can fill the relay's 256 connections, which stops the forwarder for the person until those connections close.
 
 ## Sandbox
 

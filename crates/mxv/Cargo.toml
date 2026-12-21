@@ -26,6 +26,14 @@ path = "src/main.rs"
 # that rustdoc gives the library docs (LIB-2).
 doc = false
 
+# The forwarder's helper: the relay that launchd starts for each job, and
+# the install and uninstall that `mxv proxy forward` runs as root. It ships
+# beside `mxv`, which finds it in its own directory.
+[[bin]]
+name = "mxv-forward"
+path = "src/forward_main.rs"
+doc = false
+
 [dependencies]
 # The `complete` feature answers a shell's completion request and gives
 # `mxv completion install`, `mxv completion check` and `mxv completion print`.

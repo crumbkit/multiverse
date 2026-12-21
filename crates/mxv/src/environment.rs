@@ -265,10 +265,7 @@ impl Environment {
         // clones borrow objects from. The workspaces themselves also lie
         // under mxv's data directory, so only the mirrors are protected
         // there.
-        let https = self
-            .config()?
-            .proxy_https
-            .unwrap_or_else(|| Settings::new(PathBuf::new(), PathBuf::new()).https());
+        let https = self.proxy()?.url_address();
         let mut runs = Runs::new(&self.state()?)
             .with_host(Host::mxv())
             .with_proxy_urls(self.state()?.join("workspaces"), https)
@@ -297,6 +294,13 @@ impl Environment {
         Ok(runs)
     }
 
+    /// Returns the path of `mxv-forward`, which ships beside the mxv
+    /// program, or `None` when mxv does not know its own path.
+    pub(crate) fn forward_helper(&self) -> Option<PathBuf> {
+        let program = self.program.as_ref()?;
+        Some(program.parent()?.join(multiverse::forward::HELPER))
+    }
+
     /// Returns the proxy: Caddy, supervised by phase, with the addresses
     /// and the program that the config file names.
     pub(crate) fn proxy(&self) -> Result<Proxy, MxvFailure> {
@@ -311,6 +315,10 @@ impl Environment {
             .with_caddy(config.caddy)
             .with_search(self.caller.path_dirs())
             .with_config(self.config_file()?);
+        let settings = match self.forward_helper() {
+            Some(helper) => settings.with_forwarder(helper),
+            None => settings,
+        };
         let mut proxy = Proxy::new(settings)
             .with_host(Host::mxv())
             .with_caller(&self.caller);

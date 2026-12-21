@@ -961,6 +961,7 @@ Serve the routes that workspaces declare at stable names
 - [`mxv proxy trust`](#mxv-proxy-trust): Ask a person to trust the proxy's certificate authority, so browsers accept its certificates
 - [`mxv proxy install`](#mxv-proxy-install): Start the proxy and ask a person to trust its authority; safe to run again
 - [`mxv proxy check`](#mxv-proxy-check): Say what the proxy still needs; it changes nothing
+- [`mxv proxy forward`](#mxv-proxy-forward): Serve the routes' names without a port on a Mac
 
 ## `mxv proxy status`
 
@@ -1083,6 +1084,43 @@ mxv proxy check
 Effects: read-only, closed-world.
 
 Children: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine.
+
+## `mxv proxy forward`
+
+Serve the routes' names without a port on a Mac
+
+### Commands
+
+- [`mxv proxy forward install`](#mxv-proxy-forward-install): Install the forwarder, or bring it up to date; a person types the password for sudo
+- [`mxv proxy forward remove`](#mxv-proxy-forward-remove): Remove the forwarder; a person types the password for sudo
+
+## `mxv proxy forward install`
+
+Install the forwarder, or bring it up to date; a person types the password for sudo
+
+### Examples
+
+Serve each route's name at ports 80 and 443 on a Mac, so its URL has no port.
+
+```sh
+mxv proxy forward install
+```
+
+Effects: additive, idempotent, open-world.
+
+## `mxv proxy forward remove`
+
+Remove the forwarder; a person types the password for sudo
+
+### Examples
+
+Remove the forwarder, so each URL carries the HTTPS port again.
+
+```sh
+mxv proxy forward remove
+```
+
+Effects: destructive, idempotent, open-world.
 
 ## `mxv commands`
 

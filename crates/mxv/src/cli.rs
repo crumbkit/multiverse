@@ -23,8 +23,8 @@ use crate::needs::{NEEDS, NeedsArgs};
 use crate::preflight::PREFLIGHT;
 use crate::processes::{DOWN, LOGS, PORTS_RESET, RESTART, STATUS, UP};
 use crate::proxy::{
-    CHECK as PROXY_CHECK, INSTALL as PROXY_INSTALL, START as PROXY_START, STATUS as PROXY_STATUS,
-    STOP as PROXY_STOP, TRUST as PROXY_TRUST,
+    CHECK as PROXY_CHECK, FORWARD_INSTALL, FORWARD_REMOVE, INSTALL as PROXY_INSTALL,
+    START as PROXY_START, STATUS as PROXY_STATUS, STOP as PROXY_STOP, TRUST as PROXY_TRUST,
 };
 use crate::reclaim::{PIN, PinArgs, RECLAIM, ReclaimArgs, UNPIN};
 use crate::repair::{REPAIR, RepairArgs};
@@ -247,6 +247,17 @@ const HELP: Help = Help::new()
             )])
             .effects(Effects::read_only())
             .document(PROXY_CHECK),
+        Leaf::new(&["proxy", "forward", "install"])
+            .examples(&[Example::new(
+                &[],
+                "Serve each route's name at ports 80 and 443 on a Mac, so its URL has no port",
+            )])
+            .effects(Effects::additive().idempotent().open_world())
+            .document(FORWARD_INSTALL),
+        Leaf::new(&["proxy", "forward", "remove"])
+            .examples(&[Example::new(&[], "Remove the forwarder, so each URL carries the HTTPS port again")])
+            .effects(Effects::destructive().idempotent().open_world())
+            .document(FORWARD_REMOVE),
         Leaf::new(&["archive"])
             .examples(&[Example::new(
                 &["-w", "reading-list", "--dry-run"],
@@ -567,6 +578,21 @@ pub(crate) enum ProxyCommand {
     Install,
     /// Say what the proxy still needs; it changes nothing.
     Check,
+    /// Serve the routes' names without a port on a Mac.
+    Forward {
+        /// What to do with the forwarder.
+        #[command(subcommand)]
+        command: ForwardCommand,
+    },
+}
+
+/// The commands for the forwarder, which passes ports 80 and 443 to the proxy on a Mac.
+#[derive(Debug, Subcommand)]
+pub(crate) enum ForwardCommand {
+    /// Install the forwarder, or bring it up to date; a person types the password for sudo.
+    Install,
+    /// Remove the forwarder; a person types the password for sudo.
+    Remove,
 }
 
 /// The commands for a workspace's host ports.

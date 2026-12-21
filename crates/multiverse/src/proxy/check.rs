@@ -36,7 +36,7 @@ pub struct CheckRow {
 }
 
 impl CheckRow {
-    fn new(name: &'static str, state: CheckState, detail: impl Into<String>) -> Self {
+    pub(super) fn new(name: &'static str, state: CheckState, detail: impl Into<String>) -> Self {
         Self {
             name,
             state,
@@ -78,11 +78,22 @@ impl Proxy {
         let (found, _) = declared(store, &self.host)?;
         let derived = super::derive_under(found, self.host.proxy_domain());
         let running = self.answering();
+        let mode = self.mode();
+        // Caddy listens on its TCP addresses while it serves a route, and
+        // always while the forwarder serves.
+        let listening = running && (mode.forwarded || !derived.served.is_empty());
         let mut rows = vec![self.caddy_row()];
-        rows.push(self.address_row("http", self.settings.http, "proxy_http", running));
-        rows.push(self.address_row("https", self.settings.https, "proxy_https", running));
+        for (name, address, key) in [
+            ("http", self.settings.http, "proxy_http"),
+            ("https", self.settings.https, "proxy_https"),
+        ] {
+            rows.push(self.address_row(name, address, key, (running, listening)));
+        }
         rows.push(self.authority_row());
         rows.push(self.runs_row(running, &derived.served));
+        if cfg!(target_os = "macos") {
+            rows.push(self.forward_row(running));
+        }
         let mut names: Vec<String> = derived
             .served
             .iter()
@@ -150,7 +161,7 @@ impl Proxy {
             .map_or_else(String::new, |pid| format!("pid {pid}, "));
         let routes = served.len();
         let noun = if routes == 1 { "route" } else { "routes" };
-        let wanted = caddy_config::render(&self.settings, served);
+        let wanted = caddy_config::render(&self.settings, served, self.mode().listen());
         if self.current().as_ref() == Some(&wanted) {
             CheckRow::new(
                 "caddy runs",
@@ -205,22 +216,54 @@ impl Proxy {
     }
 
     /// Returns the row for the address `address`, which `key` configures.
+    /// `caddy` says whether Caddy runs and whether it listens on its TCP
+    /// addresses, which a Caddy without routes does not do outside socket
+    /// mode.
     fn address_row(
         &self,
         name: &'static str,
         address: std::net::SocketAddr,
         key: &str,
-        running: bool,
+        caddy: (bool, bool),
     ) -> CheckRow {
-        if running {
-            return CheckRow::new(
-                name,
-                CheckState::Ok,
-                format!("{address} is held by mxv's Caddy"),
-            );
+        match caddy {
+            (true, true) => {
+                return CheckRow::new(
+                    name,
+                    CheckState::Ok,
+                    format!("{address} is held by mxv's Caddy"),
+                );
+            }
+            (true, false) => {
+                return CheckRow::new(
+                    name,
+                    CheckState::Ok,
+                    format!(
+                        "{address} is free; mxv's Caddy serves no route, so nothing listens on it"
+                    ),
+                );
+            }
+            (false, _) => {}
         }
         match ports::can_bind(address) {
             Ok(()) => CheckRow::new(name, CheckState::Ok, format!("{address} is free")),
+            // On a Mac only root can listen on ports 80 and 443 at a
+            // loopback address, so stopping the program that holds one
+            // would leave mxv refused there too.
+            Err(error)
+                if error.kind() == io::ErrorKind::AddrInUse
+                    && cfg!(target_os = "macos")
+                    && matches!(address.port(), 80 | 443) =>
+            {
+                CheckRow::new(
+                    name,
+                    CheckState::Failed,
+                    format!(
+                        "{address} is held by another process, and on a Mac mxv cannot listen below port 1024; set {key} in {} to a port above 1023, such as the default 8080 or 8443, and run `mxv proxy forward install` for names without a port",
+                        self.settings.config.display()
+                    ),
+                )
+            }
             Err(error) if error.kind() == io::ErrorKind::AddrInUse => CheckRow::new(
                 name,
                 CheckState::Failed,
@@ -531,6 +574,7 @@ mod tests {
         let wanted = super::super::caddy_config::render(
             &proxy.settings,
             &crate::proxy::derive(found).served,
+            super::super::caddy_config::Listen::Ports,
         );
         serve(&proxy, wanted.to_string());
         let check = proxy.check(&store, &Fake(BTreeMap::new())).unwrap();
