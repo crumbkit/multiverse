@@ -5,6 +5,23 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` while `mxv up` or `mxv restart`
+  waits for a process to be ready stops the processes that the command
+  started, and mxv exits with 128 plus the signal. Before, mxv ended and
+  left them running. A second signal during that stop ends mxv at once.
+- `SIGTERM` during a build of `mxv up` or `mxv restart` ends the build's
+  process group, and mxv exits with 143. Before, the build ran on after
+  mxv ended.
+- A run started with `SIGINT` ignored no longer has its builds cancelled by
+  `SIGINT`.
+- `SIGTERM` to `mxv exec` alone stops the command, and mxv ends as
+  `SIGTERM` ends it once the command has ended. Before, the command ran on.
+- When `mxv up` fails and cannot stop a unit that it started, it prints a
+  warning that names the unit, phase's reason and the `mxv down` command
+  that stops it.
+
 ## [0.15.0] - 2026-12-21
 
 ### Added

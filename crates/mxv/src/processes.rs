@@ -7,17 +7,15 @@
 //! processes.
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use crumbkit::{Batch, Document, Listing, Run, Stream};
 use multiverse::{
-    Approvals, AskedSecret, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Error, Git,
-    Granting, Manifest, ManifestError, Marker, Needed, Reclaimed, Runs, SecretAsk, Store, SyncMode,
-    UpOutcome, Volumes, Workspace, WorkspaceLock, WorkspaceName, WorkspaceState,
+    Approvals, AskedSecret, BuildsPassed, DownOutcome, DownResult, Error, Git, Granting, Manifest,
+    ManifestError, Marker, Needed, Reclaimed, Runs, SecretAsk, Store, SyncMode, UpOutcome, Volumes,
+    Workspace, WorkspaceLock, WorkspaceName, WorkspaceState,
 };
 use std::time::Duration;
 
-use crate::admission::Deadband;
 use crate::cli::{PortsResetArgs, ProcessesArgs, StatusArgs};
 use crate::endpoints::{self, StatusRow};
 use crate::environment::Environment;
@@ -27,9 +25,12 @@ use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::RunFailure;
 use crate::verbs;
+use building::Building;
+pub(crate) use building::{Interrupted, finish_interruptible};
 pub(crate) use logs::logs;
 use started::{not_started, started};
 
+mod building;
 mod logs;
 mod started;
 #[cfg(test)]
@@ -372,99 +373,6 @@ pub(crate) fn required_manifest(workspace: &Workspace) -> Result<Manifest, crumb
     )
 }
 
-/// The signal that interrupted a command's builds, which ends mxv with
-/// 128 plus its number and prints no document.
-#[derive(Debug)]
-pub(crate) struct Interrupted {
-    /// The signal's number.
-    signal: i32,
-}
-
-/// Prints `result` as [`crumbkit::finish`] does, or ends with 128 plus the
-/// signal that interrupted the command's builds, and returns the exit code.
-pub(crate) fn finish_interruptible(
-    output: Run,
-    document: Document<Started>,
-    result: Result<Result<Started, Interrupted>, crumbkit::Error>,
-) -> ExitCode {
-    match result {
-        Ok(Err(Interrupted { signal })) => {
-            crumbkit::events::interrupted();
-            crumbkit::events::ended(u8::try_from(128 + signal).unwrap_or(u8::MAX), None)
-        }
-        Ok(Ok(rows)) => crumbkit::finish(output, document, Ok::<_, crumbkit::Error>(rows)),
-        Err(error) => crumbkit::finish(output, document, Err::<Started, _>(error)),
-    }
-}
-
-/// Runs the builds of the context's processes through deadband, and
-/// returns the proof that they passed, the signal that interrupted them,
-/// or the failure of the first one that did not pass. Nothing has stopped
-/// or started when it returns.
-fn build<'lock>(
-    environment: &Environment,
-    context: &mut Context,
-    lock: &'lock WorkspaceLock,
-    manifest: &Manifest,
-) -> Result<Result<BuildsPassed<'lock>, Interrupted>, crumbkit::Error> {
-    // The warnings come first, so a long or failing build cannot hide them.
-    crate::warn(&start_warnings(&context.workspace, manifest));
-    let workspace = context.workspace.name.to_string();
-    let mut admission = Deadband::new(environment);
-    let end = context
-        .runs
-        .build(
-            lock,
-            &context.store,
-            &mut context.workspace,
-            manifest,
-            &context.processes,
-            &mut admission,
-        )
-        .map_err(MxvFailure::from)?;
-    match end {
-        BuildEnd::Passed(passed) => Ok(Ok(passed)),
-        BuildEnd::Stopped { process, why } => match why {
-            BuildStop::Failed { code, signal } => Err(RunFailure::BuildFailed {
-                workspace,
-                process,
-                code,
-                signal,
-            }
-            .into()),
-            BuildStop::Unstartable { reason } => Err(RunFailure::BuildUnstartable {
-                workspace,
-                process,
-                reason,
-            }
-            .into()),
-            BuildStop::TimedOut { waited } => Err(RunFailure::BuildTimedOut {
-                workspace,
-                process,
-                seconds: waited.as_secs(),
-            }
-            .into()),
-            BuildStop::Interrupted => Ok(Err(Interrupted {
-                // Only the signal thread sets the flag that ended the build,
-                // so a signal was caught. SIGINT stands in for an answer that
-                // cannot be missing.
-                signal: admission.caught().unwrap_or(2),
-            })),
-        },
-        BuildEnd::UnknownProcess(process) => {
-            Err(RunFailure::UnknownProcess { workspace, process }.into())
-        }
-        BuildEnd::Unrunnable(unrunnable) => Err(RunFailure::Unrunnable {
-            kind: Box::new(unrunnable.kind),
-            workspace,
-            unit: unrunnable.unit,
-            message: unrunnable.message,
-        }
-        .into()),
-        BuildEnd::NotGranted(ask) => Err(RunFailure::not_granted(&workspace, &ask, false).into()),
-    }
-}
-
 /// Returns the units that `up` starts in `workspace` when the command line
 /// names `named`: `named` itself, or, when it is empty and `mxv reclaim`
 /// marked the workspace, the marked units that `manifest` still declares.
@@ -627,11 +535,16 @@ pub(crate) fn up(
     context.mark(&lock)?;
     let manifest = required_manifest(&context.workspace)?;
     context.processes = selection(&context.workspace, &manifest, &context.processes);
-    let passed = match build(environment, &mut context, &lock, &manifest)? {
+    let mut building = Building::new(environment);
+    let passed = match building.build(&mut context, &lock, &manifest)? {
         Ok(passed) => passed,
         Err(interrupted) => return Ok(Err(interrupted)),
     };
-    let rows = start(&mut context, passed, &manifest, &args.processes, &["up"])?;
+    let started = start(&mut context, passed, &manifest, &args.processes, &["up"]);
+    let rows = match building.started(started)? {
+        Ok(rows) => rows,
+        Err(interrupted) => return Ok(Err(interrupted)),
+    };
     crate::warn(&context.runs.service_warnings(&context.workspace, &manifest));
     sync_proxy(environment, &context, SyncMode::Start, served);
     Ok(Ok(rows))
@@ -918,11 +831,16 @@ pub(crate) fn restart(
     ask_first(output, &context, |_| context.processes.clone())?;
     let lock = context.lock_live()?;
     context.mark(&lock)?;
-    let passed = match build(environment, &mut context, &lock, &manifest)? {
+    let mut building = Building::new(environment);
+    let passed = match building.build(&mut context, &lock, &manifest)? {
         Ok(passed) => passed,
         Err(interrupted) => return Ok(Err(interrupted)),
     };
-    let rows = replace(&mut context, &lock, passed, &manifest, &args.processes)?;
+    let replaced = replace(&mut context, &lock, passed, &manifest, &args.processes);
+    let rows = match building.started(replaced)? {
+        Ok(rows) => rows,
+        Err(interrupted) => return Ok(Err(interrupted)),
+    };
     sync_proxy(environment, &context, SyncMode::Start, served);
     Ok(Ok(rows))
 }

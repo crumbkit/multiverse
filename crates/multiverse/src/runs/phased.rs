@@ -13,7 +13,7 @@ use phase::container::{
     delete_app_volumes, volume_exists,
 };
 use phase::{
-    AppName, AppOutcome, Cancel, Handle, LineSink, LogLine, LogNote, LogRequest, Note, PhaseError,
+    AppName, AppOutcome, Handle, LineSink, LogLine, LogNote, LogRequest, Note, PhaseError,
     ProcessName, Report, RunnerKind, Selection, StartProblem, StatusRow, Target, UnknownReason,
     UpDeadlines, WorkspaceId,
 };
@@ -58,6 +58,7 @@ mod databases;
 mod exec;
 mod grants;
 mod needs_met;
+mod rollback;
 mod task;
 #[cfg(test)]
 mod tests;
@@ -776,7 +777,11 @@ impl Runs {
     ///
     /// When `up` fails after phase ran, `earlier` receives the notes of the
     /// apps it reached, such as the processes it restarted, which keep
-    /// running. An `up` that succeeds puts its notes on each status.
+    /// running, and a warning for each app that it started and could not
+    /// stop again. An `up` that succeeds puts its notes on each status.
+    /// When the cancel flag that `passed` carries from [`Runs::build`] is
+    /// set, phase stops what it started, and `up` returns [`Error::Phase`]
+    /// with the code `phase::up::cancelled`.
     pub fn up(
         &self,
         passed: BuildsPassed<'_>,
@@ -788,7 +793,11 @@ impl Runs {
     ) -> Result<UpOutcome, Error> {
         // The token says that the builds passed, and it borrows the lock
         // that `up` holds until it returns.
-        let BuildsPassed { lock, withheld } = passed;
+        let BuildsPassed {
+            lock,
+            withheld,
+            cancel,
+        } = passed;
         lock.check(&workspace.name)?;
         let mut withheld = withheld;
         let order = match manifest.start_order(names) {
@@ -874,13 +883,7 @@ impl Runs {
         let deadlines = UpDeadlines::new(now + BUILD_WAIT, now + ready_wait + START_MARGIN);
         let report = self
             .phase
-            .up(
-                &built.plan,
-                &selected,
-                &environment,
-                deadlines,
-                &Cancel::new(),
-            )
+            .up(&built.plan, &selected, &environment, deadlines, &cancel)
             .map_err(|error| self.phase_error(&id, error))?;
         // The plan's notes of the selected units, such as the provided
         // variables it left unset, come before phase's notes.
@@ -893,20 +896,19 @@ impl Runs {
         for (name, notes) in fell_back {
             planned.entry(name).or_default().extend(notes);
         }
-        match self.failure(workspace, manifest, &id, &report) {
-            Ok(None) => {}
-            Ok(Some(outcome)) => {
-                earlier.extend(planned.into_values().flatten());
-                earlier.extend(notes_of(&report).into_values().flatten());
-                self.roll_back_phase(&id, &report);
-                return Ok(outcome);
-            }
-            Err(error) => {
-                earlier.extend(planned.into_values().flatten());
-                earlier.extend(notes_of(&report).into_values().flatten());
-                self.roll_back_phase(&id, &report);
-                return Err(error);
-            }
+        let failed = if cancel.is_cancelled() {
+            Some(Err(Error::Phase {
+                code: "phase::up::cancelled",
+                message: "up was cancelled, so phase stopped what it had started".to_owned(),
+            }))
+        } else {
+            self.failure(workspace, manifest, &id, &report).transpose()
+        };
+        if let Some(failed) = failed {
+            earlier.extend(planned.into_values().flatten());
+            earlier.extend(notes_of(&report).into_values().flatten());
+            earlier.extend(self.roll_back_phase(&workspace.name, &id, &report));
+            return failed;
         }
         let rows = self.phase_rows(workspace, Some(manifest))?;
         let mut notes = notes_of(&report);
@@ -1003,19 +1005,6 @@ impl Runs {
         }
         let built = phase_plan::build(&self.inputs(workspace, &id, manifest));
         Ok((id, built))
-    }
-
-    /// Stops the apps that a failed `up` started from nothing, as its
-    /// `report` names them. An app that it restarted ran before it, so that
-    /// app keeps running. Each step is best effort, because the caller reports the
-    /// failure that stopped `up`.
-    fn roll_back_phase(&self, id: &WorkspaceId, report: &Report) {
-        let started = started_from_nothing(report);
-        if started.is_empty() {
-            return;
-        }
-        let deadline = clock::now() + self.stop_wait(started.len());
-        let _ = self.phase.down(id, &Selection::only(started), deadline);
     }
 
     /// Returns how long phase may take to stop `count` units.
