@@ -17,6 +17,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use secrecy::ExposeSecret;
+
 use crate::disk::service_data::{POSTGRES_INIT_DIR, ServiceData};
 use crate::process::{self, Ran};
 use crate::redacted::Redacted;
@@ -303,7 +305,7 @@ pub fn prepare(cluster: &Cluster, password: &Redacted) -> Result<(), ClusterErro
     let statement = format!(
         "ALTER ROLE {} PASSWORD {}\n",
         identifier(SUPERUSER),
-        literal(password.reveal())
+        literal(password.expose_secret())
     );
     let ran = process::run_logged(
         &words,
@@ -341,7 +343,7 @@ fn init(cluster: &Cluster, password: &Redacted) -> Result<(), ClusterError> {
         "--encoding=UTF8".to_owned(),
         "--no-locale".to_owned(),
     ];
-    let input = format!("{}\n", password.reveal()).into_bytes();
+    let input = format!("{}\n", password.expose_secret()).into_bytes();
     let ran = process::run_logged(&words, &[], &[PASSWORD_VARIABLE], input, INITDB_WAIT);
     if let Some(what) = what(&ran) {
         return Err(ClusterError::Init { what });

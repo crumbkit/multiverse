@@ -26,6 +26,7 @@ use std::path::Path;
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use rustix::fs::{Mode, OFlags};
+use secrecy::ExposeSecret;
 use sha2::Sha256;
 
 use crate::env::AppliedEnvironment;
@@ -139,7 +140,7 @@ pub(crate) fn walk<E: AppliedEnvironment + ?Sized>(
                 ),
             )
         })?;
-        framed(&mut mac, value.bytes());
+        framed(&mut mac, value.expose_secret());
     }
     Ok(EnvDigest(mac.finalize().into_bytes().into()))
 }

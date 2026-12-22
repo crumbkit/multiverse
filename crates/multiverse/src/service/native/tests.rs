@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use secrecy::ExposeSecret;
+
 use crate::disk::service_data::ServiceSecret;
 use crate::service::{Login, Service, ServiceKind, ServiceValue, variables};
 
@@ -105,12 +107,15 @@ fn a_process_that_needs_one_postgres_service_gets_its_url_and_libpqs_variables()
     let login = Login::of("web", Some(&secret));
     let password = secret.password("web");
     let got = variables([(&name, &db)], &all(&[("db", &db)]), &ports(), &login);
-    let url = format!("postgres://web:{}@127.0.0.1:41002/db", password.reveal());
+    let url = format!(
+        "postgres://web:{}@127.0.0.1:41002/db",
+        password.expose_secret()
+    );
     let expected: BTreeMap<String, String> = [
         ("DATABASE_URL", url.as_str()),
         ("PGDATABASE", "db"),
         ("PGHOST", "127.0.0.1"),
-        ("PGPASSWORD", password.reveal()),
+        ("PGPASSWORD", password.expose_secret()),
         ("PGPORT", "41002"),
         ("PGUSER", "web"),
     ]

@@ -77,6 +77,11 @@ static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 
 /// Returns [`OPEN`], whose data stays usable after a panic.
 fn open() -> MutexGuard<'static, Option<Open>> {
+    // BASE-50: every write to OPEN is one step. It replaces or takes the
+    // whole `Option`, or sets `heard` and then `cancelled_by` of the open
+    // work, and the state between those two writes is the one that a signal
+    // which cancels nothing leaves. A panic while the lock is held never
+    // leaves the data half-changed, so recovering a poisoned lock is safe.
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

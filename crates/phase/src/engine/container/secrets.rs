@@ -37,11 +37,12 @@
 
 use std::io;
 
+use secrecy::{ExposeSecret, SecretBox};
 use serde::Deserialize;
 
 use crate::engine::container::compose::literal;
 use crate::env::AppliedEnvironment;
-use crate::env::zeroing::{ZeroingBuffer, zero};
+use crate::env::zeroing::ZeroingBuffer;
 use crate::plan::{AppPlan, ProcessPlan};
 
 #[cfg(test)]
@@ -247,10 +248,11 @@ pub(crate) fn discard(id: &str) -> Vec<String> {
 }
 
 /// The bytes of one secret's value, framed for [`stage`]: its length in
-/// decimal and a newline, then the value. It implements neither `Debug`
-/// nor `Display`, has no accessor but [`SecretBytes::framed`], and
-/// overwrites its bytes with zeros when it is dropped.
-pub(crate) struct SecretBytes(Vec<u8>);
+/// decimal and a newline, then the value. It holds them in a [`SecretBox`],
+/// which overwrites them with zeros when it drops (BASE-24). It implements
+/// neither `Debug` nor `Display`, and has no accessor but
+/// [`SecretBytes::framed`].
+pub(crate) struct SecretBytes(SecretBox<Vec<u8>>);
 
 impl SecretBytes {
     /// Returns the framed value of the secret `name` of `environment`.
@@ -261,33 +263,31 @@ impl SecretBytes {
     pub(crate) fn of(environment: &dyn AppliedEnvironment, name: &str) -> io::Result<Self> {
         let mut value = ZeroingBuffer::default();
         let written = environment.write_value(name, &mut value);
-        let prefix = format!("{}\n", value.bytes().len());
-        let mut framed = Vec::with_capacity(prefix.len() + value.bytes().len());
-        framed.extend_from_slice(prefix.as_bytes());
-        framed.extend_from_slice(value.bytes());
-        let framed = Self(framed);
+        let bytes = value.expose_secret();
+        let prefix = format!("{}\n", bytes.len());
+        let framed = SecretBox::init_with_mut(|framed: &mut Vec<u8>| {
+            framed.reserve_exact(prefix.len() + bytes.len());
+            framed.extend_from_slice(prefix.as_bytes());
+            framed.extend_from_slice(bytes);
+        });
         drop(value);
-        written.map(|()| framed)
+        written.map(|()| Self(framed))
     }
 
     /// Returns the bytes to write to the staging script's standard input.
     pub(crate) fn framed(&self) -> &[u8] {
-        &self.0
+        self.0.expose_secret()
     }
 
     /// Returns the bytes with the value cut short by `missing` bytes,
     /// which a test feeds to show that a cut feed fails.
     #[cfg(test)]
     pub(crate) fn cut(mut self, missing: usize) -> Self {
-        let keep = self.0.len().saturating_sub(missing);
-        self.0.truncate(keep);
+        use secrecy::ExposeSecretMut as _;
+        let held = self.0.expose_secret_mut();
+        let keep = held.len().saturating_sub(missing);
+        held.truncate(keep);
         self
-    }
-}
-
-impl Drop for SecretBytes {
-    fn drop(&mut self) {
-        zero(&mut self.0);
     }
 }
 

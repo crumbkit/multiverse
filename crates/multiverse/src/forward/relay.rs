@@ -213,6 +213,8 @@ impl Upstream for SocketDir {
             // The relay connects by the name inside the directory it
             // checked, as connectat(2) would, by making that directory its
             // working directory while it connects.
+            // BASE-50: the lock guards `()`, so a poisoned lock holds no
+            // half-changed data, and recovering it is safe.
             let _turn = self
                 .turn
                 .lock()

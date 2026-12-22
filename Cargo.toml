@@ -27,6 +27,13 @@ starmap = { version = "0.4.5", default-features = false }
 # resolvers it uses. It moves with starmap.
 starmap-resolve = { version = "0.4.5", default-features = false }
 
+# secrecy holds the secrets that multiverse and phase pass to a process or a
+# container (BASE-24): a `SecretString` or `SecretBox` prints a placeholder
+# as `Debug` and overwrites its value with zeros when it drops, and only
+# the files that rust-standards.toml's BASE-24 binding lists call
+# `expose_secret`. starmap already holds its secrets in it.
+secrecy = { version = "0.10.3", default-features = false }
+
 # clap parses the `mxv` command line. The workspace entry enables only
 # `std`, and mxv enables the user-facing features it needs. Cargo turns on a
 # feature for every crate in a build when any one crate asks for it, so each

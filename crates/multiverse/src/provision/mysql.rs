@@ -31,6 +31,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 
 use super::ProvisionError;
@@ -242,7 +243,7 @@ impl MysqlSpec {
         }
         for (name, database) in &self.accounts {
             let user = user(name, HOST);
-            let password = literal(secret.password(name).reveal());
+            let password = literal(secret.password(name).expose_secret());
             let _ = writeln!(
                 sql,
                 "CREATE USER IF NOT EXISTS {user} IDENTIFIED BY {password};"
@@ -407,7 +408,7 @@ pub(crate) fn provision(
         use std::io::Write as _;
         let text = format!(
             "[client]\nuser={ADMIN}\npassword={}\n",
-            secret.password(ADMIN).reveal()
+            secret.password(ADMIN).expose_secret()
         );
         file.write_all(text.as_bytes())
             .map_err(|source| crate::Error::Unwritable {

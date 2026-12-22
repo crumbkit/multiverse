@@ -25,6 +25,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
+use secrecy::ExposeSecret;
 use sha2::Sha256;
 
 use crate::error::Error;
@@ -244,7 +245,7 @@ impl ServiceData {
         store::private_dir(&self.dir)?;
         let path = self.dir.join(SECRET_FILE);
         store::write_file_with(&path, 0o600, |file| {
-            file.write_all(format!("{}\n", secret.hex().reveal()).as_bytes())
+            file.write_all(format!("{}\n", secret.hex().expose_secret()).as_bytes())
                 .map_err(|source| Error::Unwritable {
                     path: path.clone(),
                     source,
@@ -304,7 +305,7 @@ impl ServiceSecret {
     /// password derives from the secret, so a new secret restarts them.
     #[must_use]
     pub(crate) fn fingerprint(&self) -> String {
-        self.password(FINGERPRINT_LABEL).reveal().to_owned()
+        self.password(FINGERPRINT_LABEL).expose_secret().to_owned()
     }
 }
 

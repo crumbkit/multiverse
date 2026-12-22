@@ -3,6 +3,8 @@
 
 use std::ffi::OsString;
 
+use secrecy::ExposeSecret;
+
 use super::CallerEnvironment;
 
 impl CallerEnvironment {
@@ -16,7 +18,7 @@ impl CallerEnvironment {
         self.vars
             .iter()
             .filter(|(name, _)| name.as_str() != "PATH" && !withheld.contains(&name.as_str()))
-            .map(|(name, value)| (name.clone(), OsString::from(value.reveal())))
+            .map(|(name, value)| (name.clone(), OsString::from(value.expose_secret())))
             .chain(std::iter::once(("PATH".to_owned(), path)))
             .collect()
     }
