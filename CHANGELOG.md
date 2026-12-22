@@ -55,6 +55,24 @@ workspace may need to act on.
 - mxv-phase syncs its state directory after it creates the digest key file,
   so a new key survives a power loss. A directory that cannot be synced
   fails the creation.
+- dynoxide-rs is now 5.0.1, the library of Dynoxide 1.9.1, in place of
+  4.1.1 (Dynoxide 1.8.1). A workspace's `dynamodb` service answers four
+  requests differently:
+  - CreateTable with neither `BillingMode` nor `ProvisionedThroughput`
+    fails with `ValidationException` and creates no table. Before, it made
+    a provisioned table with no throughput. mxv's own provisioning sends
+    `PAY_PER_REQUEST` and is unaffected, but an app that creates its own
+    tables must set `BillingMode` or give a `ProvisionedThroughput`.
+  - Table names and index names that differ only in case are kept apart,
+    as DynamoDB keeps them. Before, CreateTable `users` beside `Users` was
+    refused. A Query must name an index in its exact case.
+  - `if_not_exists` with a `list_append` as its fallback, such as
+    `SET c = if_not_exists(c, list_append(:a, :b))`, is refused. Before, it
+    was accepted.
+  - A request with an `Origin` header whose host is not `localhost`,
+    `127.0.0.1` or `[::1]` gets `403`. AWS SDKs and the AWS CLI send no
+    `Origin` and are unaffected. A web page served from another host can no
+    longer call the service.
 
 ## [0.15.0] - 2026-12-21
 
