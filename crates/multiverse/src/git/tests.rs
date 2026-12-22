@@ -656,6 +656,71 @@ fn the_patch_id_commands_carry_the_settings_that_stop_ssh_asking() {
     }
 }
 
+/// Returns `sh -c <script>`, which stands in for a git of the patch-id
+/// pipeline that does not exec.
+fn stand_in(script: &str) -> std::process::Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test hands the patch-id pipeline a stand-in for git"
+    )]
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(["-c", script]);
+    command
+}
+
+/// Returns the process id that a stand-in wrote to `file`, once it is
+/// there.
+fn written_pid(file: &std::path::Path) -> i32 {
+    for _ in 0..100 {
+        if let Ok(text) = fs::read_to_string(file)
+            && let Ok(pid) = text.trim().parse()
+        {
+            return pid;
+        }
+        crate::clock::pause(std::time::Duration::from_millis(50));
+    }
+    panic!("no process id in {}", file.display());
+}
+
+/// Reports whether the process `pid` is gone within five seconds.
+fn gone_soon(pid: i32) -> bool {
+    let pid = rustix::process::Pid::from_raw(pid).unwrap();
+    let gone = (0..100).any(|_| {
+        let gone = rustix::process::test_kill_process(pid).is_err();
+        if !gone {
+            crate::clock::pause(std::time::Duration::from_millis(50));
+        }
+        gone
+    });
+    if !gone {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+    gone
+}
+
+#[test]
+fn a_patch_id_run_past_its_deadline_leaves_neither_git_running() {
+    let fixture = fixture();
+    let files = fixture.dir.path();
+    let (log, patch_id) = (files.join("log.pid"), files.join("patch-id.pid"));
+    let commands = [&log, &patch_id]
+        .map(|file| stand_in(&format!("sleep 30 & echo $! > '{}'; wait", file.display())));
+    let error = super::detached::patch_ids_within(
+        &fixture.clone,
+        commands,
+        std::time::Duration::from_millis(500),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::TimedOut { .. }), "{error:?}");
+    for file in [&log, &patch_id] {
+        assert!(
+            gone_soon(written_pid(file)),
+            "the child that {} names outlived the run",
+            file.display()
+        );
+    }
+}
+
 #[test]
 fn a_git_command_whose_descendant_keeps_its_output_open_returns_once_git_exits() {
     let fixture = fixture();

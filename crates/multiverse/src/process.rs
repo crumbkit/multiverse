@@ -12,12 +12,11 @@ use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 use crumbkit_process::{
-    Capture, ChildFinished, Input, Outcome, OverLimit, RunError, RunOptions, Scope, Status,
-    Zeroizing,
+    Capture, ChildFinished, Input, Outcome, OverLimit, RunError, RunOptions, Scope, Zeroizing,
 };
 use phase::host::ProcessError;
 
-use crate::clock;
+use crate::clock::deadline_in;
 use crate::error::Error;
 
 /// Returns every process that has not ended, with its parent, its group,
@@ -383,33 +382,10 @@ pub(crate) fn exec(words: &[String], unset: &[&str]) -> std::io::Error {
 /// or `None` when the run stopped it at its deadline or on a cancel.
 pub(crate) fn ran_to_its_end(finished: &ChildFinished) -> Option<ExitStatus> {
     match finished.outcome() {
-        Outcome::Ended(status) => Some(exit_status(status)),
+        Outcome::Ended(status) => Some(phase::exit_status(status)),
         Outcome::TimedOut | Outcome::Stopped(_) => None,
         _ => None,
     }
-}
-
-/// Returns the exit status that `status`, as crumbkit-process reaped it,
-/// stands for, so the library's readers of a status keep the standard
-/// library's type.
-pub(crate) fn exit_status(status: Status) -> ExitStatus {
-    use std::os::unix::process::ExitStatusExt as _;
-    match status {
-        Status::Signal(signal) => ExitStatus::from_raw(signal & 0x7f),
-        Status::Code(code) => ExitStatus::from_raw((code & 0xff) << 8),
-        // A status that a later crumbkit-process adds reads as a failure.
-        _ => ExitStatus::from_raw(1 << 8),
-    }
-}
-
-/// Returns the deadline `wait` from now, or a century from now when `wait`
-/// is too long for an [`Instant`] to hold.
-pub(crate) fn deadline_in(wait: Duration) -> Instant {
-    let start = clock::now();
-    start
-        .checked_add(wait)
-        .or_else(|| start.checked_add(Duration::from_secs(100 * 365 * 24 * 60 * 60)))
-        .unwrap_or(start)
 }
 
 #[cfg(test)]

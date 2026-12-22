@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
-use crumbkit_process::{Capture, OverLimit, RunError, RunOptions, Scope};
+use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
+use crate::clock::deadline_in;
 use crate::host_binary::is_executable;
-use crate::process::{deadline_in, ran_to_its_end};
+use crate::process::ran_to_its_end;
 
 /// How long `caddy version` and `security verify-cert` may take.
 const VERSION_WAIT: Duration = Duration::from_secs(10);
@@ -133,17 +134,42 @@ pub(super) fn version(caddy: &Path) -> Version {
 }
 
 /// Runs `caddy trust --address unix//<socket>` with the terminal of the
-/// caller, so the system can ask for a password.
+/// caller, so the system can ask for a password, and returns how it ended.
+///
+/// crumbkit-process runs caddy in mxv's own process group, which holds the
+/// terminal, with mxv's standard streams and no deadline, because a person
+/// types the password. A Ctrl-C at the terminal reaches caddy, and the
+/// caller tells mxv's signal handling that caddy holds the terminal.
+///
+/// # Errors
+///
+/// Returns the error of starting caddy, and an error when crumbkit-process
+/// could not wait for it.
 pub(super) fn trust(caddy: &Path, socket: &Path) -> std::io::Result<ExitStatus> {
     #[expect(
         clippy::disallowed_methods,
         reason = "crates/multiverse/src/proxy/process.rs runs caddy trust for the person at a terminal (PROC-1)"
     )]
-    Command::new(caddy)
+    let mut command = Command::new(caddy);
+    command
         .arg("trust")
         .arg("--address")
-        .arg(format!("unix/{}", socket.display()))
-        .status()
+        .arg(format!("unix/{}", socket.display()));
+    let options = RunOptions::new()
+        .stdin(Input::Inherit)
+        .stdout(Capture::inherit())
+        .stderr(Capture::inherit())
+        .scope(Scope::Child);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/multiverse/src/proxy/process.rs runs caddy trust for the person at a terminal (PROC-1)"
+    )]
+    let finished = crumbkit_process::run(command, &options).map_err(|error| match error {
+        RunError::Start(source) | RunError::Run(source) => source,
+        other => std::io::Error::other(other.to_string()),
+    })?;
+    ran_to_its_end(&finished)
+        .ok_or_else(|| std::io::Error::other("caddy trust was stopped before it ended"))
 }
 
 /// Runs `words`, a program and its arguments that no shell reads, with the

@@ -332,6 +332,25 @@ fn a_caddy_whose_background_process_holds_its_output_still_gives_its_version() {
 }
 
 #[test]
+fn caddy_trust_reports_the_exit_status_of_caddy() {
+    let dir = tempfile::tempdir().unwrap();
+    let caddy = dir.path().join("caddy");
+    let args = dir.path().join("args");
+    write(
+        &caddy,
+        format!("#!/bin/sh\necho \"$@\" > '{}'\nexit 3\n", args.display()),
+    );
+    std::fs::set_permissions(&caddy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = dir.path().join("admin.sock");
+    let status = process::trust(&caddy, &socket).unwrap();
+    assert_eq!(status.code(), Some(3));
+    assert_eq!(
+        std::fs::read_to_string(&args).unwrap(),
+        format!("trust --address unix/{}\n", socket.display())
+    );
+}
+
+#[test]
 fn a_caddy_that_fails_is_unusable_and_names_the_first_line_it_wrote_on_standard_error() {
     let dir = tempfile::tempdir().unwrap();
     let caddy = dir.path().join("caddy");

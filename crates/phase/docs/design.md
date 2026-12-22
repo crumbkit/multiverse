@@ -1233,7 +1233,11 @@ records nothing more, until phase starts its process again.
 process: its app, runner, source, state, pid or container, address, start
 time, restart count, last exit and log path. `phase logs` prints a
 process's log, and
-`--follow` keeps printing it. Container logs come from `docker logs`.
+`--follow` keeps printing it. Container logs come from `docker logs`,
+which phase runs in a process group of its own. The request's `cancel`
+stops a read: a host process's follow stops at its next read of the log,
+and phase kills the group of `docker logs`, which also stops a child that
+a `docker` wrapper started without exec.
 
 `status` reads the run record and checks every entry that is not stopped:
 a host process and its keeper in the process table, by pid and start

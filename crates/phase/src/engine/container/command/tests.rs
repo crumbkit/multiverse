@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_macros,
-    reason = "a child test prints what it saw on standard output, where its parent test reads it"
-)]
-
 use std::ops::ControlFlow;
 use std::time::Duration;
 
@@ -24,7 +19,7 @@ fn streamed(
         "/bin/sh".as_ref(),
         ["-c", script],
         "test",
-        None,
+        (None, None),
         &mut |is_stderr, text| {
             lines.push((is_stderr, text.to_owned()));
             if keep(&lines) {
@@ -49,6 +44,58 @@ fn a_stream_that_its_reader_breaks_kills_and_reaps_the_program() {
     // A zombie still answers a test signal, so a pid that no longer
     // answers was reaped.
     assert!(rustix::process::test_kill_process(pid).is_err());
+}
+
+/// A `docker` wrapper that does not exec: it starts `sleep` in the
+/// background, prints the sleep's process id, and waits for it.
+const WRAPPER: &str = "sleep 30 & echo $!; wait";
+
+/// Reports whether the process `pid` is gone within five seconds. A
+/// process whose parent was killed is reaped by init, so a process id that
+/// no longer answers a test signal belongs to a process that ended.
+fn gone_soon(pid: &str) -> bool {
+    let pid = rustix::process::Pid::from_raw(pid.parse().unwrap()).unwrap();
+    let gone = (0..100).any(|_| {
+        let gone = rustix::process::test_kill_process(pid).is_err();
+        if !gone {
+            crate::clock::pause(Duration::from_millis(50));
+        }
+        gone
+    });
+    if !gone {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+    gone
+}
+
+#[test]
+fn a_stream_that_phase_breaks_ends_the_child_a_docker_wrapper_started() {
+    let (status, lines) = streamed(WRAPPER, |_| false);
+    assert!(status.is_none());
+    assert!(
+        gone_soon(&lines[0].1),
+        "the wrapper's child outlived the stream"
+    );
+}
+
+#[test]
+fn a_stream_that_idles_past_its_deadline_ends_the_child_a_docker_wrapper_started() {
+    let mut lines = Vec::new();
+    let result = stream_program(
+        "/bin/sh".as_ref(),
+        ["-c", WRAPPER],
+        "test",
+        (Some(Duration::from_millis(300)), None),
+        &mut |_, text| {
+            lines.push(text.to_owned());
+            ControlFlow::Continue(())
+        },
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert!(
+        gone_soon(&lines[0]),
+        "the wrapper's child outlived the stream"
+    );
 }
 
 #[test]
@@ -81,7 +128,7 @@ fn a_reader_that_panics_still_leaves_the_program_killed_and_reaped() {
             "/bin/sh".as_ref(),
             ["-c", "echo $$; exec sleep 30"],
             "test",
-            None,
+            (None, None),
             &mut |_, text| {
                 pid = text.parse::<i32>().ok();
                 panic!("the reader failed");
@@ -97,7 +144,7 @@ fn a_reader_that_panics_still_leaves_the_program_killed_and_reaped() {
 
 #[test]
 fn a_line_longer_than_the_bound_comes_out_in_parts() {
-    let most = super::MOST_LINE_BYTES;
+    let most = super::stream::MOST_LINE_BYTES;
     let script = format!("head -c {} /dev/zero | tr '\\000' a", most + 10);
     let (status, lines) = streamed(&script, |_| true);
     assert_eq!(status.and_then(|status| status.code()), Some(0));
@@ -113,7 +160,7 @@ fn a_stream_with_an_idle_deadline_kills_a_program_that_prints_nothing_for_it() {
         "/bin/sh".as_ref(),
         ["-c", "echo first; exec sleep 30"],
         "test",
-        Some(Duration::from_millis(300)),
+        (Some(Duration::from_millis(300)), None),
         &mut |_, text| {
             lines.push(text.to_owned());
             ControlFlow::Continue(())
@@ -133,90 +180,47 @@ fn a_stream_with_an_idle_deadline_kills_a_program_that_prints_nothing_for_it() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
-/// The variable that tells
-/// [`a_stream_runs_here_until_a_signal_ends_this_process`] to run its
-/// stream, which only
-/// [`a_sigint_to_the_callers_group_ends_the_streamed_program_with_the_caller`]
-/// sets.
-const STREAM_UNTIL_SIGNAL: &str = "PHASE_TEST_STREAM_UNTIL_SIGNAL";
-
-/// What the helper prints before the streamed program's process id.
-const STREAMED_PID: &str = "streamed-pid=";
+#[test]
+fn a_streamed_program_leads_a_process_group_of_its_own() {
+    // A Ctrl-C at the terminal reaches the caller's group and not the
+    // program's, so the caller's cancel stops the program.
+    let (status, lines) = streamed("echo $$; ps -o pgid= -p $$", |_| true);
+    assert_eq!(status.and_then(|status| status.code()), Some(0));
+    assert_eq!(lines[1].1.trim(), lines[0].1);
+    let own = rustix::process::getpgrp().as_raw_nonzero().get();
+    assert_ne!(lines[0].1.parse::<i32>().unwrap(), own);
+}
 
 #[test]
-fn a_stream_runs_here_until_a_signal_ends_this_process() {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the helper runs only when the test that starts it sets this variable"
-    )]
-    if std::env::var_os(STREAM_UNTIL_SIGNAL).is_none() {
-        return;
-    }
-    let _ = stream_program(
+fn a_stream_whose_caller_cancels_it_ends_the_child_a_docker_wrapper_started() {
+    let cancel = Cancel::new();
+    let mut lines = Vec::new();
+    let started = now();
+    let result = stream_program(
         "/bin/sh".as_ref(),
-        ["-c", "echo $$; exec sleep 30"],
+        ["-c", WRAPPER],
         "test",
-        None,
+        (None, Some(&cancel)),
         &mut |_, text| {
-            println!("{STREAMED_PID}{text}");
+            lines.push(text.to_owned());
+            cancel.cancel();
             ControlFlow::Continue(())
         },
+    );
+    assert!(
+        matches!(result, Err(ContainerError::Cancelled { .. })),
+        "{result:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        gone_soon(&lines[0]),
+        "the wrapper's child outlived the stream"
     );
 }
 
 #[test]
-fn a_sigint_to_the_callers_group_ends_the_streamed_program_with_the_caller() {
-    use std::io::BufRead as _;
-    use std::os::unix::process::CommandExt as _;
-    // The helper leads a process group of its own, so the SIGINT reaches
-    // only the helper and what it started, as Ctrl-C reaches the terminal's
-    // foreground group.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test starts its own binary as the caller of the stream"
-    )]
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command
-        .args([
-            "engine::container::command::tests::a_stream_runs_here_until_a_signal_ends_this_process",
-            "--exact",
-            "--nocapture",
-        ])
-        .env(STREAM_UNTIL_SIGNAL, "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .process_group(0);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test starts its own binary as the caller of the stream"
-    )]
-    let mut helper = command.spawn().unwrap();
-    let stdout = helper.stdout.take().unwrap();
-    let streamed = std::io::BufReader::new(stdout)
-        .lines()
-        .map_while(Result::ok)
-        .find_map(|line| line.strip_prefix(STREAMED_PID).map(str::to_owned))
-        .expect("the helper printed the streamed program's process id");
-    let streamed = rustix::process::Pid::from_raw(streamed.parse().unwrap()).unwrap();
-    let group = rustix::process::Pid::from_raw(i32::try_from(helper.id()).unwrap()).unwrap();
-    rustix::process::kill_process_group(group, rustix::process::Signal::INT).unwrap();
-    let status = helper.wait().unwrap();
-    assert!(!status.success(), "{status:?}");
-    // Once the helper is gone, init reaps the program, so a process id
-    // that no longer answers a test signal belongs to a program that ended.
-    let gone = (0..100).any(|_| {
-        let gone = rustix::process::test_kill_process(streamed).is_err();
-        if !gone {
-            crate::clock::pause(Duration::from_millis(50));
-        }
-        gone
-    });
-    assert!(gone, "the streamed program outlived its caller");
-}
-
-#[test]
 fn a_part_of_a_long_line_never_ends_inside_a_utf8_character() {
-    let most = super::MOST_LINE_BYTES;
+    let most = super::stream::MOST_LINE_BYTES;
     // One ASCII byte short of the bound, then a two-byte character that
     // the bound would cut in half.
     let script = format!(
@@ -446,4 +450,35 @@ fn a_docker_command_whose_wait_fails_fails_as_timed_out_as_a_missed_deadline_doe
         ),
         ContainerError::Missing { .. }
     ));
+}
+
+#[test]
+fn a_stream_whose_reader_pauses_as_the_program_exits_loses_no_output() {
+    // The program prints 3,000 lines of 8,000 bytes with their line
+    // endings and then `END`, over 16 MiB, which is more than a queue of
+    // 2,048 reads of 8 KiB and the pipe hold together. The reader pauses
+    // for 1.5 seconds at every hundredth line from line 500 to line 1,300,
+    // so one pause starts while the program prints its last bytes and
+    // exits. crumbkit-process reads the pipe for only one second after the
+    // exit, so every byte must be off the pipe by then.
+    let script = "yes \"$(printf '%07999d' 0)\" | head -n 3000; echo END";
+    let mut lines = Vec::new();
+    let status = stream_program(
+        "/bin/sh".as_ref(),
+        ["-c", script],
+        "test",
+        (None, None),
+        &mut |_, text| {
+            lines.push(text.len());
+            if lines.len() % 100 == 0 && (500..=1300).contains(&lines.len()) {
+                crate::clock::pause(Duration::from_millis(1500));
+            }
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    assert_eq!(status.and_then(|status| status.code()), Some(0));
+    assert_eq!(lines.len(), 3001, "the stream lost lines");
+    assert!(lines[..3000].iter().all(|length| *length == 7999));
+    assert_eq!(lines[3000], "END".len());
 }

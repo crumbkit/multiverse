@@ -372,7 +372,7 @@ pub(crate) fn recorded_logs(
         Ok(None) => return Ok(Some(LogNote::ContainerGone)),
         Err(error) => return Err(docker_error(&error)),
     }
-    objects::logs(id, request.lines, request.follow, line).map_err(|error| docker_error(&error))?;
+    objects::logs(id, request, line).map_err(|error| docker_error(&error))?;
     Ok(None)
 }
 

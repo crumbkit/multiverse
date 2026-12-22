@@ -10,6 +10,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::cancel::Cancel;
 use crate::clock::pause;
 use crate::engine::container::LabelPrefix;
 use crate::engine::host::LogFollower;
@@ -210,6 +211,9 @@ pub(crate) fn logs(
         }
     }
     loop {
+        if request.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+            return Ok(());
+        }
         let lines = follower.lines().map_err(unreadable)?;
         let quiet = lines.is_empty();
         for line in &lines {
@@ -307,6 +311,11 @@ pub struct LogRequest {
     /// unfinished last line longer than those bytes loses its start, so a
     /// follow, even one with `lines` set to 0, then starts inside it.
     pub lines: Option<usize>,
+    /// The flag that stops the read, or `None` for a read that only the
+    /// sink ends. Once it is set, a host process's follow stops at its next
+    /// read of the log, and a container's `docker logs` is stopped with
+    /// every process that it started, and `logs` then returns.
+    pub cancel: Option<Cancel>,
 }
 
 impl LogRequest {
@@ -320,6 +329,7 @@ impl LogRequest {
             follow: false,
             since: None,
             lines: None,
+            cancel: None,
         }
     }
 }

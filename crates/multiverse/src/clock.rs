@@ -32,6 +32,20 @@ pub(crate) fn now() -> Instant {
     Instant::now()
 }
 
+/// The deadline that [`deadline_in`] gives a wait too long for an
+/// [`Instant`] to hold: a century.
+const FURTHEST: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+
+/// Returns the deadline `wait` from now. A wait that an [`Instant`] cannot
+/// hold, such as [`Duration::MAX`], gives a deadline a century ahead.
+pub(crate) fn deadline_in(wait: Duration) -> Instant {
+    let start = now();
+    start
+        .checked_add(wait)
+        .or_else(|| start.checked_add(FURTHEST))
+        .unwrap_or(start)
+}
+
 /// Returns the wall-clock time, which a record stamps as the time a file
 /// was written or a workspace was archived.
 #[expect(
@@ -46,13 +60,23 @@ pub(crate) fn wall_now() -> SystemTime {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use super::{now, wall_now};
+    use super::{FURTHEST, deadline_in, now, wall_now};
 
     #[test]
     fn the_clock_never_runs_backwards() {
         let first = now();
         let second = now();
         assert!(second >= first);
+    }
+
+    #[test]
+    fn a_wait_too_long_for_an_instant_gives_a_deadline_a_century_ahead() {
+        let before = now();
+        let deadline = deadline_in(Duration::MAX);
+        assert!(deadline >= before + FURTHEST);
+        let soon = deadline_in(Duration::from_secs(5));
+        assert!(soon >= before + Duration::from_secs(5));
+        assert!(soon <= now() + Duration::from_secs(5));
     }
 
     #[test]

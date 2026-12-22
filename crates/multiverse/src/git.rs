@@ -49,10 +49,8 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::thread;
 use std::time::Duration;
 
 use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope, Zeroizing};
@@ -61,9 +59,10 @@ use crate::backend::{
     Backend, Changes, Concealed, Head, LargeFile, Listed, LocalNames, RefHolder, Repository,
     StashEntry, WipCommits, WipTrees,
 };
+use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::host::Host;
-use crate::process::{deadline_in, ran_to_its_end};
+use crate::process::ran_to_its_end;
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::store;
 
@@ -185,7 +184,7 @@ fn copy_mirror_refs(checkout: &Path, host: &Host) -> Result<(), Error> {
     let origin = host.origin_namespace();
     let heads = format!("+refs/heads/*:{origin}heads/*");
     let tags = format!("+refs/tags/*:{origin}tags/*");
-    run(
+    run_ok(
         checkout,
         [
             OsStr::new("fetch"),
@@ -201,8 +200,7 @@ fn copy_mirror_refs(checkout: &Path, host: &Host) -> Result<(), Error> {
         ],
         "fetch from mirror",
         LOCAL_DEADLINE,
-    )?
-    .ok("fetch from mirror", checkout)
+    )
     .map(drop)
 }
 
@@ -219,6 +217,22 @@ where
     S: AsRef<OsStr>,
 {
     run_keeping(dir, args, operation, deadline, MOST_OUTPUT_BYTES)
+}
+
+/// Runs `git -C <dir> <args>` as [`run`] does, and returns what it printed
+/// on standard output when it succeeded, or the failure of `operation` in
+/// `dir` when it exited with a failure.
+fn run_ok<I, S>(
+    dir: &Path,
+    args: I,
+    operation: &'static str,
+    deadline: Duration,
+) -> Result<String, Error>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run(dir, args, operation, deadline)?.ok(operation, dir)
 }
 
 /// Runs `git -C <mirror> --git-dir=. <args>` as [`run`] does. A bare mirror
@@ -391,27 +405,6 @@ where
     })
 }
 
-/// Reads `stream` on a thread of its own: the first `most` bytes into a
-/// buffer, and the rest into nothing, so the child never blocks on a full
-/// pipe.
-fn drain<R: Read + Send + 'static>(mut stream: R, most: u64) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut kept = Vec::new();
-        let _ = (&mut stream).take(most).read_to_end(&mut kept);
-        let _ = io::copy(&mut stream, &mut io::sink());
-        kept
-    })
-}
-
-/// Returns the text that a drain thread read, or an empty text when the
-/// stream was not piped or the thread panicked.
-fn joined(handle: Option<thread::JoinHandle<Vec<u8>>>) -> String {
-    let bytes = handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
 /// Returns `line` without its trailing line break.
 fn trimmed(line: &str) -> String {
     line.trim_end_matches(['\n', '\r']).to_owned()
@@ -520,7 +513,7 @@ impl Backend for Git {
                 return Ok(reference);
             }
         }
-        let branches = run(
+        let branches = run_ok(
             repository,
             [
                 "for-each-ref",
@@ -530,8 +523,7 @@ impl Backend for Git {
             ],
             "for-each-ref",
             LOCAL_DEADLINE,
-        )?
-        .ok("for-each-ref", repository)?;
+        )?;
         let repository = repository.to_path_buf();
         if branches.trim().is_empty() {
             Err(Error::EmptyOrigin { repository })
@@ -562,13 +554,12 @@ impl Backend for Git {
         base: &str,
     ) -> Result<Option<String>, Error> {
         let target = format!("{base}^{{commit}}");
-        let commit = run(
+        let commit = run_ok(
             repository,
             ["rev-parse", "--verify", "--quiet", target.as_str()],
             "rev-parse",
             LOCAL_DEADLINE,
-        )?
-        .ok("rev-parse", repository)?;
+        )?;
         let commit = trimmed(&commit);
         let reference = format!("refs/heads/{branch}");
         // An empty old value makes `update-ref` refuse when the reference
@@ -595,7 +586,7 @@ impl Backend for Git {
         checkout: &Path,
         branch: &str,
     ) -> Result<String, Error> {
-        run(
+        run_ok(
             repository,
             [
                 OsStr::new("worktree"),
@@ -606,26 +597,23 @@ impl Backend for Git {
             ],
             "worktree add",
             CHECKOUT_DEADLINE,
-        )?
-        .ok("worktree add", repository)?;
-        let commit = run(checkout, ["rev-parse", "HEAD"], "rev-parse", LOCAL_DEADLINE)?
-            .ok("rev-parse", checkout)?;
+        )?;
+        let commit = run_ok(checkout, ["rev-parse", "HEAD"], "rev-parse", LOCAL_DEADLINE)?;
         Ok(trimmed(&commit))
     }
 
     fn listed_checkout(&self, repository: &Path, checkout: &Path) -> Result<Option<Listed>, Error> {
-        let listed = run(
+        let listed = run_ok(
             repository,
             ["worktree", "list", "--porcelain"],
             "worktree list",
             LOCAL_DEADLINE,
-        )?
-        .ok("worktree list", repository)?;
+        )?;
         Ok(find_listed(&listed, checkout))
     }
 
     fn unlock_checkout(&self, repository: &Path, checkout: &Path) -> Result<(), Error> {
-        run(
+        run_ok(
             repository,
             [
                 OsStr::new("worktree"),
@@ -634,8 +622,7 @@ impl Backend for Git {
             ],
             "worktree unlock",
             LOCAL_DEADLINE,
-        )?
-        .ok("worktree unlock", repository)
+        )
         .map(drop)
     }
 
@@ -723,13 +710,12 @@ impl Backend for Git {
         // `:(literal)` keeps git from reading the path's `*` or `?` as a
         // pattern, so the listing names the path itself.
         let pathspec = format!(":(literal){path}");
-        let listed = run(
+        let listed = run_ok(
             checkout,
             ["ls-files", "-z", "--cached", "--", pathspec.as_str()],
             "ls-files",
             LOCAL_DEADLINE,
-        )?
-        .ok("ls-files", checkout)?;
+        )?;
         Ok(!listed.is_empty())
     }
 
@@ -744,19 +730,16 @@ impl Backend for Git {
             args.push(OsStr::new("--force"));
         }
         args.push(checkout.as_os_str());
-        run(repository, args, "worktree remove", LOCAL_DEADLINE)?
-            .ok("worktree remove", repository)
-            .map(drop)
+        run_ok(repository, args, "worktree remove", LOCAL_DEADLINE).map(drop)
     }
 
     fn prune_checkouts(&self, repository: &Path) -> Result<(), Error> {
-        run(
+        run_ok(
             repository,
             ["worktree", "prune"],
             "worktree prune",
             LOCAL_DEADLINE,
-        )?
-        .ok("worktree prune", repository)
+        )
         .map(drop)
     }
 
@@ -777,18 +760,17 @@ impl Backend for Git {
             return Ok(None);
         }
         let range = format!("{base}..{revision}");
-        let counted = run(
+        let counted = run_ok(
             repository,
             ["rev-list", "--count", range.as_str(), "--"],
             "rev-list",
             LOCAL_DEADLINE,
-        )?
-        .ok("rev-list", repository)?;
+        )?;
         Ok(Some(count(&counted)))
     }
 
     fn stray_commits(&self, dir: &Path, revision: &str) -> Result<u32, Error> {
-        let counted = run(
+        let counted = run_ok(
             dir,
             [
                 "rev-list",
@@ -802,8 +784,7 @@ impl Backend for Git {
             ],
             "rev-list",
             LOCAL_DEADLINE,
-        )?
-        .ok("rev-list", dir)?;
+        )?;
         Ok(count(&counted))
     }
 
@@ -944,7 +925,7 @@ impl Backend for Git {
         let parent = checkout.parent().unwrap_or(checkout);
         let options = concealed::CLONE_OPTIONS.map(OsStr::new);
         let paths = [OsStr::new("--"), mirror.as_os_str(), checkout.as_os_str()];
-        run(
+        run_ok(
             parent,
             [OsStr::new("clone")]
                 .into_iter()
@@ -952,41 +933,36 @@ impl Backend for Git {
                 .chain(paths),
             "clone --shared",
             CHECKOUT_DEADLINE,
-        )?
-        .ok("clone --shared", parent)?;
-        run(
+        )?;
+        run_ok(
             checkout,
             ["remote", "set-url", "--", "origin", &url.url().to_string()],
             "remote set-url",
             LOCAL_DEADLINE,
-        )?
-        .ok("remote set-url", checkout)
+        )
         .map(drop)
     }
 
     fn exclude_file(&self, repository: &Path) -> Result<PathBuf, Error> {
-        let path = run(
+        let path = run_ok(
             repository,
             ["rev-parse", "--git-path", "info/exclude"],
             "rev-parse",
             LOCAL_DEADLINE,
-        )?
-        .ok("rev-parse", repository)?;
+        )?;
         // git prints the path relative to the directory it ran in, unless
         // it is absolute.
         Ok(repository.join(trimmed(&path)))
     }
 
     fn switch_branch(&self, checkout: &Path, branch: &str) -> Result<String, Error> {
-        run(
+        run_ok(
             checkout,
             ["checkout", "--quiet", branch, "--"],
             "checkout",
             CHECKOUT_DEADLINE,
-        )?
-        .ok("checkout", checkout)?;
-        let commit = run(checkout, ["rev-parse", "HEAD"], "rev-parse", LOCAL_DEADLINE)?
-            .ok("rev-parse", checkout)?;
+        )?;
+        let commit = run_ok(checkout, ["rev-parse", "HEAD"], "rev-parse", LOCAL_DEADLINE)?;
         Ok(trimmed(&commit))
     }
 
@@ -995,7 +971,7 @@ impl Backend for Git {
         copy_mirror_refs(checkout, host)?;
         let origin = origin_refs(host);
         for dir in git_dirs(checkout)? {
-            let held = run(
+            let held = run_ok(
                 &dir,
                 [
                     "rev-list",
@@ -1010,8 +986,7 @@ impl Backend for Git {
                 ],
                 "rev-list",
                 LOCAL_DEADLINE,
-            )?
-            .ok("rev-list", &dir)?;
+            )?;
             let held = lines(&held);
             let detached = detached::detached_commits(&dir, host)?;
             unpushed.extend(detached.into_iter().filter(|commit| !held.contains(commit)));
@@ -1030,13 +1005,12 @@ impl Backend for Git {
         if !found.status.success() {
             return Ok(Vec::new());
         }
-        let listed = run(
+        let listed = run_ok(
             checkout,
             ["rev-list", "--walk-reflogs", "refs/stash", "--"],
             "rev-list",
             LOCAL_DEADLINE,
-        )?
-        .ok("rev-list", checkout)?;
+        )?;
         Ok(listed
             .lines()
             .filter(|line| !line.is_empty())
@@ -1046,13 +1020,12 @@ impl Backend for Git {
 
     fn delete_branch_at(&self, repository: &Path, branch: &str, commit: &str) -> Result<(), Error> {
         let reference = format!("refs/heads/{branch}");
-        run(
+        run_ok(
             repository,
             ["update-ref", "-d", reference.as_str(), commit],
             "update-ref -d",
             LOCAL_DEADLINE,
-        )?
-        .ok("update-ref -d", repository)
+        )
         .map(drop)
     }
 

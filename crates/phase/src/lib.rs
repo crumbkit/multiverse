@@ -23,6 +23,7 @@ mod clock;
 mod engine;
 mod env;
 mod error;
+mod exit;
 mod grants;
 mod logs;
 mod millis;
@@ -55,6 +56,7 @@ pub use crate::env::{
     AppliedEnvironment, DigestKey, EnvDigest, EnvironmentError, EnvironmentSource,
 };
 pub use crate::error::{NotRunnable, Operation, PhaseError, VolumeOwnerProblem};
+pub use crate::exit::exit_status;
 pub use crate::grants::{
     Asked, Grant, GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead,
 };
