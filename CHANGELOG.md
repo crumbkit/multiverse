@@ -29,6 +29,9 @@ workspace may need to act on.
   DUR-1 and DUR-4 of the Rust standards by the result of the `lane` job, and
   records an opt-out of PROC-1 with its reason. A failing `lane` on main now
   marks these rules failing.
+- mxv-phase syncs its state directory after it creates the digest key file,
+  so a new key survives a power loss. A directory that cannot be synced
+  fails the creation.
 
 ## [0.15.0] - 2026-12-21
 
