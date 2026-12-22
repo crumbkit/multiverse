@@ -13,7 +13,7 @@ use phase::container::{
     delete_app_volumes, volume_exists,
 };
 use phase::{
-    AppName, AppOutcome, Handle, LineSink, LogLine, LogNote, LogRequest, Note, PhaseError,
+    AppName, AppOutcome, Cancel, Handle, LineSink, LogLine, LogNote, LogRequest, Note, PhaseError,
     ProcessName, Report, RunnerKind, Selection, StartProblem, StatusRow, Target, UnknownReason,
     UpDeadlines, WorkspaceId,
 };
@@ -1404,11 +1404,11 @@ impl Runs {
     }
 
     /// Passes the last `lines` lines of the log of the process or container
-    /// `process` of `workspace` to `output`, and with `follow` each later
-    /// line until `output.pass` breaks or nothing can write to the log any
-    /// more. It returns `false`, and passes nothing, when the workspace
-    /// knows no process or container `process`. A note about the log, such
-    /// as that its container is gone, goes to `output.noted`.
+    /// `process` of `workspace` to `output`, and with `follow` each later line
+    /// until `output.pass` breaks, `cancel` is set or nothing can write to the log.
+    /// It returns `false`, and passes nothing, when the workspace knows no process
+    /// or container `process`. A note about the log, such as that its container is
+    /// gone, goes to `output.noted`.
     ///
     /// # Errors
     ///
@@ -1419,8 +1419,8 @@ impl Runs {
         workspace: &Workspace,
         manifest: Option<&Manifest>,
         process: &str,
-        lines: usize,
-        follow: bool,
+        (lines, follow): (usize, bool),
+        cancel: &Cancel,
         output: &mut LogOutput<'_>,
     ) -> Result<bool, Error> {
         let known = self.status(workspace, manifest)?;
@@ -1432,11 +1432,11 @@ impl Runs {
             return Ok(true);
         };
         let mut request = LogRequest::new(app, main);
-        request.follow = follow;
-        request.lines = Some(lines);
+        (request.follow, request.lines) = (follow, Some(lines));
+        request.cancel = Some(cancel.clone());
         match self.phase.logs(id, &request, output) {
-            // A unit that has never run has no log yet.
-            Ok(()) | Err(PhaseError::UnknownTarget { .. }) => Ok(true),
+            Ok(()) | Err(PhaseError::UnknownTarget { .. }) => Ok(true), // no log yet
+            Err(_) if cancel.is_cancelled() => Ok(true),                // the read was stopped
             Err(error) => Err(self.phase_error(id, error)),
         }
     }

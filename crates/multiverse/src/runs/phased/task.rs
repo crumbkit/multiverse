@@ -54,12 +54,12 @@ use secrecy::ExposeSecret;
 use serde::Deserialize;
 
 use super::exec::{AgentMarker, EXEC_WAIT};
-use crate::clock;
+use crate::clock::{self, deadline_in};
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{self, Built, BuiltTask, TaskEntry, Unrunnable};
-use crate::process::{deadline_in, ran_to_its_end};
+use crate::process::ran_to_its_end;
 use crate::record::Workspace;
 use crate::runs::{Admission, Asked, ProcessNote, Runs, WorkspaceLock};
 use crate::service::Service;

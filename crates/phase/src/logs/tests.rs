@@ -273,6 +273,29 @@ fn a_followed_log_ends_once_its_process_has_gone_and_its_last_lines_are_read() {
 }
 
 #[test]
+fn a_followed_log_of_a_running_process_ends_once_its_cancel_is_set() {
+    let state = tempfile::tempdir().unwrap();
+    write_log(state.path(), "only\n");
+    let writer = Spawned::sleeper();
+    write_record(state.path(), &running(writer.host()));
+    let cancel = crate::cancel::Cancel::new();
+    let mut followed = request(true);
+    followed.cancel = Some(cancel.clone());
+    let mut sink = Kept::new(100);
+
+    let reading = std::thread::scope(|scope| {
+        let reader = scope.spawn(|| read(state.path(), &followed, &mut sink, &System));
+        crate::clock::pause(Duration::from_millis(300));
+        cancel.cancel();
+        reader.join().unwrap()
+    });
+
+    reading.unwrap();
+    assert_eq!(sink.texts(), ["only"]);
+    drop(writer);
+}
+
+#[test]
 fn a_followed_log_of_a_process_that_the_table_shows_as_gone_ends_at_once() {
     let state = tempfile::tempdir().unwrap();
     write_log(state.path(), "only\n");

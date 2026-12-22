@@ -1321,7 +1321,6 @@ dependencies = [
  "tar",
  "tempfile",
  "toml",
- "wait-timeout",
 ]
 
 [[package]]

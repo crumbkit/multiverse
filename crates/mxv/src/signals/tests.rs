@@ -24,6 +24,10 @@ fn each_kind_of_work_is_cancelled_by_its_own_signals() {
         (Kind::SandboxedCommand, SIGHUP, true),
         (Kind::SandboxedCommand, SIGQUIT, true),
         (Kind::SandboxedCommand, SIGTERM, true),
+        (Kind::Follow, SIGINT, true),
+        (Kind::Follow, SIGHUP, true),
+        (Kind::Follow, SIGQUIT, true),
+        (Kind::Follow, SIGTERM, true),
     ];
     for (kind, signal, expected) in table {
         assert_eq!(cancels(kind, signal), expected, "{kind:?} on {signal}");
@@ -38,14 +42,21 @@ fn open(kind: Kind) -> (Option<Open>, Cancel) {
 
 #[test]
 fn a_signal_with_no_work_open_ends_mxv() {
-    assert!(matches!(act(&mut None, SIGINT), Act::End));
+    assert!(matches!(act(&mut None, false, SIGINT), Act::End));
+}
+
+#[test]
+fn an_interrupt_while_a_child_holds_the_terminal_reaches_the_child_alone() {
+    assert!(matches!(act(&mut None, true, SIGINT), Act::Wait));
+    assert!(matches!(act(&mut None, true, SIGTERM), Act::End));
+    assert!(matches!(act(&mut None, true, SIGHUP), Act::End));
 }
 
 #[test]
 fn a_signal_that_cancels_the_open_work_records_itself_before_the_flag_is_set() {
     let (mut work, cancel) = open(Kind::Build);
 
-    let Act::Cancel(flag) = act(&mut work, SIGTERM) else {
+    let Act::Cancel(flag) = act(&mut work, false, SIGTERM) else {
         panic!("SIGTERM did not cancel a build");
     };
 
@@ -60,9 +71,9 @@ fn a_signal_that_cancels_the_open_work_records_itself_before_the_flag_is_set() {
 #[test]
 fn a_second_signal_while_the_work_stops_ends_mxv_at_once() {
     let (mut work, _cancel) = open(Kind::Build);
-    assert!(matches!(act(&mut work, SIGINT), Act::Cancel(_)));
+    assert!(matches!(act(&mut work, false, SIGINT), Act::Cancel(_)));
 
-    assert!(matches!(act(&mut work, SIGINT), Act::End));
+    assert!(matches!(act(&mut work, false, SIGINT), Act::End));
     assert_eq!(work.unwrap().cancelled_by, Some(SIGINT));
 }
 
@@ -70,8 +81,8 @@ fn a_second_signal_while_the_work_stops_ends_mxv_at_once() {
 fn a_signal_that_does_not_cancel_the_open_work_is_heard_and_mxv_waits() {
     let (mut work, cancel) = open(Kind::Task);
 
-    assert!(matches!(act(&mut work, SIGINT), Act::Wait));
-    assert!(matches!(act(&mut work, SIGINT), Act::Wait));
+    assert!(matches!(act(&mut work, false, SIGINT), Act::Wait));
+    assert!(matches!(act(&mut work, false, SIGINT), Act::Wait));
 
     let work = work.unwrap();
     assert_eq!(work.cancelled_by, None);

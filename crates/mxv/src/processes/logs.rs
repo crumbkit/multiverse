@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use std::process::ExitCode;
 
 use crumbkit::Run;
+use multiverse::phase::Cancel;
 
 use super::{LOGS, TOUCH_EVERY, context, manifest_or_error};
 use crate::cli::LogsArgs;
@@ -13,11 +14,17 @@ use crate::failures::MxvFailure;
 use crate::grants::printable;
 use crate::rows::LogLine;
 use crate::run_failures::RunFailure;
+use crate::signals::{Cancelling, Kind};
 
 /// Prints the last lines of the log of the process that `args` names, and
 /// with `--follow` each later line until the reader stops. When the manifest
 /// does not load, it finds the process in phase's run record and warns, or
 /// fails with the manifest's error when the record does not hold it.
+///
+/// phase runs a container's `docker logs` in a process group of its own,
+/// which a Ctrl-C at the terminal does not reach, so the read is open work
+/// of mxv's signal module: a signal stops `docker logs` and every process
+/// that it started, and mxv then ends as the signal ends it.
 pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> ExitCode {
     let mut streaming = match crumbkit::stream(output, LOGS) {
         Ok(streaming) => streaming,
@@ -62,17 +69,22 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
     let mut noted = |note: multiverse::phase::LogNote| {
         crate::warn(&[format!("`{}`: {note}", args.process)]);
     };
+    let cancel = Cancel::new();
+    let reading = Cancelling::open(Kind::Follow, &cancel);
     let found = context.runs.logs(
         &context.workspace,
         manifest.as_ref(),
         &args.process,
-        args.lines,
-        args.follow,
+        (args.lines, args.follow),
+        &cancel,
         &mut multiverse::LogOutput {
             pass: &mut pass,
             noted: &mut noted,
         },
     );
+    // A signal that stopped the read ends mxv here, before anything more is
+    // printed.
+    reading.end();
     match found {
         Ok(true) => streaming.end(Ok::<(), crumbkit::Error>(())),
         // The manifest that does not load may declare the unit, so its

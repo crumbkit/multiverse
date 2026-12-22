@@ -10,7 +10,9 @@
 //!
 //! While no work is open, a signal makes the thread write the run's usage
 //! line with `"interrupted": true` and end mxv as the signal ends a
-//! process.
+//! process. Once mxv has handed the terminal to a child, as `mxv proxy
+//! trust` hands it to `caddy trust`, `SIGINT` from Ctrl-C belongs to the
+//! child, which shares mxv's process group, and mxv waits for it.
 //!
 //! A [`Cancelling`] opens work of a [`Kind`]. While it is open, a signal
 //! that [`cancels`] says cancels that kind records its number and then sets
@@ -19,7 +21,8 @@
 //! signal is noted and leaves mxv waiting for the work, because the
 //! terminal sends it to the work's processes as well. [`Cancelling::end`]
 //! returns the recorded signal. When a `SIGTERM` cancelled work other than
-//! a build, it writes the usage line and ends mxv as `SIGTERM` ends it.
+//! a build, or any signal cancelled a follow of a log, it writes the usage
+//! line and ends mxv as that signal ends it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
@@ -51,13 +54,17 @@ pub(crate) enum Kind {
     /// its own, which the terminal's signals do not reach, so every signal
     /// of [`TAKEN`] cancels it.
     SandboxedCommand,
+    /// A read or follow of a log by `mxv logs`. phase runs a container's
+    /// `docker logs` in a process group of its own, which the terminal's
+    /// signals do not reach, so every signal of [`TAKEN`] cancels it.
+    Follow,
 }
 
 /// Reports whether `signal`, caught by mxv while work of `kind` is open,
 /// cancels that work.
 pub(crate) const fn cancels(kind: Kind, signal: i32) -> bool {
     match kind {
-        Kind::Build | Kind::SandboxedCommand => {
+        Kind::Build | Kind::SandboxedCommand | Kind::Follow => {
             signal == SIGINT || signal == SIGHUP || signal == SIGQUIT || signal == SIGTERM
         }
         Kind::Task | Kind::Command => signal == SIGTERM,
@@ -71,6 +78,10 @@ static WRITE_LINE: OnceLock<fn()> = OnceLock::new();
 /// Whether this module's thread takes `SIGINT`, which [`Hands`] reports to
 /// crumbkit.
 static LISTENS: AtomicBool = AtomicBool::new(false);
+
+/// Whether mxv has handed the terminal to a child, which crumbkit reports
+/// to [`Hands`]. It stays set until mxv ends.
+static HELD: AtomicBool = AtomicBool::new(false);
 
 /// The open work, or `None` while no work is open.
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
@@ -125,10 +136,15 @@ enum Act {
 }
 
 /// Returns what the thread does with `signal` while `open` holds the open
-/// work, and records the signal in it.
-fn act(open: &mut Option<Open>, signal: i32) -> Act {
+/// work, and records the signal in it. With no work open, a `SIGINT` while
+/// a child `held` the terminal is the child's.
+fn act(open: &mut Option<Open>, held: bool, signal: i32) -> Act {
     let Some(open) = open else {
-        return Act::End;
+        return if held && signal == SIGINT {
+            Act::Wait
+        } else {
+            Act::End
+        };
     };
     open.heard = true;
     if !cancels(open.kind, signal) {
@@ -142,12 +158,17 @@ fn act(open: &mut Option<Open>, signal: i32) -> Act {
 }
 
 /// The observer that tells crumbkit that this module takes `SIGINT`, so a
-/// hand-over installs no `SIGINT` handler of its own.
+/// hand-over installs no `SIGINT` handler of its own, and hears when mxv
+/// hands the terminal to a child.
 struct Hands;
 
 impl crumbkit::events::Observer for Hands {
     fn handles_interrupt(&self) -> bool {
         LISTENS.load(Ordering::SeqCst)
+    }
+
+    fn handed_over(&self) {
+        HELD.store(true, Ordering::SeqCst);
     }
 }
 
@@ -167,7 +188,8 @@ pub fn start_usage_log() -> crumbkit_usage::Log {
     });
     // A full set of observers leaves crumbkit unaware that mxv takes
     // `SIGINT`, which matters only to a crate that hands the terminal over,
-    // and mxv uses none.
+    // and mxv uses none. It also leaves this module unaware that mxv handed
+    // the terminal to a child, so a Ctrl-C then ends mxv with the child.
     let _ = crumbkit::events::observe(&HANDS);
     let taken: Vec<i32> = TAKEN
         .into_iter()
@@ -175,6 +197,16 @@ pub fn start_usage_log() -> crumbkit_usage::Log {
         .collect();
     listen(taken);
     log
+}
+
+/// Runs `start`, which starts a child that takes the terminal and shares
+/// mxv's process group, such as `caddy trust`, which asks for a password.
+/// From then until mxv ends, a `SIGINT` with no work open is the child's,
+/// and mxv waits for the child. crumbkit hears of the hand-over too.
+pub(crate) fn handing_over<T>(start: impl FnOnce() -> T) -> T {
+    HELD.store(true, Ordering::SeqCst);
+    crumbkit::events::handed_over();
+    start()
 }
 
 /// Starts the thread that takes `taken`, and returns once it listens.
@@ -192,7 +224,7 @@ fn listen(taken: Vec<i32>) {
                 return;
             };
             for signal in signals.forever() {
-                let decided = act(&mut open(), signal);
+                let decided = act(&mut open(), HELD.load(Ordering::SeqCst), signal);
                 match decided {
                     Act::Cancel(cancel) => cancel.cancel(),
                     Act::Wait => {}
@@ -269,8 +301,9 @@ impl Cancelling {
     }
 
     /// Closes the work once it has ended, and returns what reached mxv
-    /// meanwhile. When a `SIGTERM` cancelled work other than a build, it
-    /// writes the usage line and ends mxv as `SIGTERM` ends a process.
+    /// meanwhile. When a `SIGTERM` cancelled work other than a build, or any
+    /// signal cancelled a follow, it writes the usage line and ends mxv as
+    /// that signal ends a process.
     pub(crate) fn end(self) -> Ended {
         let Some(closed) = open().take() else {
             return Ended {
@@ -278,8 +311,15 @@ impl Cancelling {
                 heard: false,
             };
         };
-        if closed.kind != Kind::Build && closed.cancelled_by == Some(SIGTERM) {
-            end(SIGTERM);
+        let ends = match closed.kind {
+            Kind::Build => None,
+            Kind::Follow => closed.cancelled_by,
+            Kind::Task | Kind::Command | Kind::SandboxedCommand => {
+                closed.cancelled_by.filter(|signal| *signal == SIGTERM)
+            }
+        };
+        if let Some(signal) = ends {
+            end(signal);
         }
         Ended {
             cancelled_by: closed.cancelled_by,

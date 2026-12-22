@@ -5,7 +5,28 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- mxv-phase exports `exit_status`, which gives the standard library's
+  `ExitStatus` for a crumbkit-process `Status`, and `LogRequest` has a
+  public `cancel` field, which stops a read of a log once it is set. Two
+  `Cancel` values are equal when they are clones of one flag.
+
 ### Changed
+
+- `mxv logs` of a container runs `docker logs` in a process group of its
+  own. When mxv stops it, because the reader stopped, docker printed
+  nothing for the idle time or a signal reached mxv, it ends every process
+  that `docker logs` started, such as the child of a `docker` wrapper
+  script that does not exec. Before, that child ran on. Ctrl-C, `SIGHUP`,
+  `SIGQUIT` or `SIGTERM` during `mxv logs` stops the read, and mxv ends as
+  the signal ends it, as before.
+- The check for commits that only a detached `HEAD` holds runs `git log`
+  and `git patch-id` in process groups of their own, and at the deadline it
+  ends every process that either started.
+- Ctrl-C at the password prompt of `caddy trust`, during `mxv proxy trust`
+  or `mxv proxy install`, reaches caddy alone. mxv then reports that
+  `caddy trust` failed. Before, mxv ended with caddy.
 
 - Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` while `mxv up` or `mxv restart`
   waits for a process to be ready stops the processes that the command

@@ -881,7 +881,7 @@ fn ask_and_trust(output: &mut Run, proxy: &Proxy) -> Result<String, crumbkit::Er
         key.display()
     );
     crate::question::confirm(output, Yes::default(), &question)?;
-    let ended = proxy.trust().map_err(fail)?;
+    let ended = crate::signals::handing_over(|| proxy.trust()).map_err(fail)?;
     if !ended.success() {
         return Err(ProxyFailure::TrustFailed {
             ended: ended.to_string(),

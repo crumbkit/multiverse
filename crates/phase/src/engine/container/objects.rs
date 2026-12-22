@@ -663,10 +663,10 @@ pub(crate) fn answers_within(port: u16, timeout: Duration, cancel: &Cancel) -> b
 const ANSWER_POLL: Duration = Duration::from_millis(50);
 
 /// Passes the log of the container `id` to `line`, as `docker logs`
-/// prints it: its last `lines` lines, or the whole log when `lines` is
-/// `None`, and with `follow` each later line until the container stops or
-/// `line` breaks. `line` receives whether the container wrote the line to
-/// standard error.
+/// prints it: the request's last `lines` lines, or the whole log when
+/// `lines` is `None`, and with `follow` each later line until the container
+/// stops, `line` breaks or the request's `cancel` is set. `line` receives
+/// whether the container wrote the line to standard error.
 ///
 /// docker prints its own errors on standard error, among the container's
 /// lines. phase recognises only the lines that start with one of
@@ -681,21 +681,22 @@ const ANSWER_POLL: Duration = Duration::from_millis(50);
 ///
 /// # Errors
 ///
-/// Returns [`Error::Missing`] when no `docker` program is on `PATH`, and
-/// [`Error::Failed`] when docker cannot start or exits with a failure,
-/// such as for a container that docker no longer has. The failure's message
-/// is a recognised line, under the rule above, or else docker's exit
-/// status. A line that does not start with a recognised prefix never
+/// Returns [`Error::Missing`] when no `docker` program is on `PATH`,
+/// [`Error::Cancelled`] once the request's `cancel` is set, and
+/// [`Error::Failed`] when docker cannot start or exits with a failure, such
+/// as for a container that docker no longer has. The failure's message is
+/// a recognised line, under the rule above, or else docker's exit status. A line that does not start with a recognised prefix never
 /// becomes the message, so a line that the container wrote, which may
 /// carry a secret, becomes it only when it imitates docker's own error
 /// and docker then exits with code 1.
 pub(crate) fn logs(
     id: &crate::record::ContainerId,
-    lines: Option<usize>,
-    follow: bool,
+    request: &crate::logs::LogRequest,
     line: &mut dyn FnMut(bool, &str) -> std::ops::ControlFlow<()>,
 ) -> Result<(), Error> {
-    logs_with(super::command::DOCKER.as_ref(), id, lines, follow, line)
+    let (lines, follow) = (request.lines, request.follow);
+    let docker = super::command::DOCKER.as_ref();
+    logs_with(docker, id, (lines, follow), request.cancel.as_ref(), line)
 }
 
 /// The starts of the lines that docker prints for its own errors during
@@ -720,8 +721,8 @@ const DOCKER_ERROR_EXIT: i32 = 1;
 fn logs_with(
     program: &std::ffi::OsStr,
     id: &crate::record::ContainerId,
-    lines: Option<usize>,
-    follow: bool,
+    (lines, follow): (Option<usize>, bool),
+    cancel: Option<&crate::cancel::Cancel>,
     line: &mut dyn FnMut(bool, &str) -> std::ops::ControlFlow<()>,
 ) -> Result<(), Error> {
     use std::ops::ControlFlow;
@@ -764,7 +765,17 @@ fn logs_with(
                 Some((true, text)) => line(true, text),
             }
         };
-        super::command::stream_with_ticks(program, args, "logs", idle, Some(HOLD), &mut pass)
+        super::command::stream_with_ticks(
+            program,
+            args,
+            "logs",
+            super::command::Watch {
+                idle,
+                tick: Some(HOLD),
+                cancel,
+            },
+            &mut pass,
+        )
     };
     let held = held.map(|(text, _)| text);
     let status = match status {
