@@ -451,3 +451,34 @@ fn a_docker_command_whose_wait_fails_fails_as_timed_out_as_a_missed_deadline_doe
         ContainerError::Missing { .. }
     ));
 }
+
+#[test]
+fn a_stream_whose_reader_pauses_as_the_program_exits_loses_no_output() {
+    // The program prints 3,000 lines of 8,000 bytes with their line
+    // endings and then `END`, over 16 MiB, which is more than a queue of
+    // 2,048 reads of 8 KiB and the pipe hold together. The reader pauses
+    // for 1.5 seconds at every hundredth line from line 500 to line 1,300,
+    // so one pause starts while the program prints its last bytes and
+    // exits. crumbkit-process reads the pipe for only one second after the
+    // exit, so every byte must be off the pipe by then.
+    let script = "yes \"$(printf '%07999d' 0)\" | head -n 3000; echo END";
+    let mut lines = Vec::new();
+    let status = stream_program(
+        "/bin/sh".as_ref(),
+        ["-c", script],
+        "test",
+        (None, None),
+        &mut |_, text| {
+            lines.push(text.len());
+            if lines.len() % 100 == 0 && (500..=1300).contains(&lines.len()) {
+                crate::clock::pause(Duration::from_millis(1500));
+            }
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    assert_eq!(status.and_then(|status| status.code()), Some(0));
+    assert_eq!(lines.len(), 3001, "the stream lost lines");
+    assert!(lines[..3000].iter().all(|length| *length == 7999));
+    assert_eq!(lines[3000], "END".len());
+}

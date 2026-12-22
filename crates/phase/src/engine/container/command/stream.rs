@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::process::{Command, ExitStatus};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
@@ -40,16 +40,6 @@ pub(crate) struct Watch<'a> {
 /// log follower splits one. A part never ends inside a UTF-8 character:
 /// the bytes of a character that the bound cuts start the next part.
 pub(crate) const MOST_LINE_BYTES: usize = 1024 * 1024;
-
-/// How many pieces of output the run of [`stream_with_ticks`] may hold for
-/// the calling thread. crumbkit-process 0.6 reads at most 8 KiB at a time,
-/// so the queue holds at most 16 MiB. A piece that does not fit waits, so
-/// a slow caller slows docker down instead of growing phase's memory. The
-/// queue holds more than docker's pipe, so a caller that reads slowly does
-/// not lose the last lines that docker printed before it exited: the run
-/// reads the pipe for one second after docker exits, and docker exits only
-/// once its pipe holds the rest of its output.
-const STREAMED_PIECES: usize = 2048;
 
 /// How often [`stream_with_ticks`] looks at the caller's cancel flag when
 /// it has no tick.
@@ -175,8 +165,16 @@ type Joined = thread::Result<Result<ChildFinished, RunError>>;
 impl Streaming {
     /// Starts the thread that runs `command` in a process group of its own,
     /// and copies each piece of its output to the receiver.
+    ///
+    /// The queue between the run and the calling thread has no bound, so
+    /// phase's memory holds each piece of output that the caller has not yet
+    /// taken. A bound would make a copy wait while the queue is full, and
+    /// crumbkit-process reads the pipes for only one second after the
+    /// program exits, so a caller that paused then would lose the end of the
+    /// output. With no bound, the run takes each piece off the pipe as soon
+    /// as the program prints it.
     fn start(command: Command) -> std::io::Result<Self> {
-        let (sender, receiver) = mpsc::sync_channel::<Piece>(STREAMED_PIECES);
+        let (sender, receiver) = mpsc::channel::<Piece>();
         let stop = crumbkit_process::Cancel::new();
         let options = RunOptions::new()
             .stdout(Capture::tail(0))
@@ -279,8 +277,7 @@ impl Streaming {
         }
     }
 
-    /// Drops the receiver, so that a copy which waits to send gives up,
-    /// stops the program's group when `stop`, and joins the thread that
+    /// Drops the receiver, so that each later copy drops its piece, stops the program's group when `stop`, and joins the thread that
     /// runs it, which returns once the program is reaped and its output
     /// read.
     fn finish(&mut self, stop: bool) -> Joined {
@@ -306,7 +303,7 @@ impl Drop for Streaming {
 /// Returns the copy function of one output stream, which sends each piece
 /// to `sender` marked with `is_stderr`, and drops it once the receiver is
 /// gone.
-fn copy_to(is_stderr: bool, sender: SyncSender<Piece>) -> impl Fn(&[u8]) + Send + Sync + 'static {
+fn copy_to(is_stderr: bool, sender: Sender<Piece>) -> impl Fn(&[u8]) + Send + Sync + 'static {
     move |piece| {
         let _ = sender.send((is_stderr, piece.to_vec()));
     }
