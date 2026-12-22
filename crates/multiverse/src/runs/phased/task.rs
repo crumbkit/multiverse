@@ -50,6 +50,7 @@ use std::time::Duration;
 
 use crumbkit_process::{Capture, OverLimit, RunError, RunOptions, Scope};
 use phase::{AppName, Cancel, ExecIo, ExecRequest, PhaseError, ProcessName, WorkspaceId};
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 
 use super::exec::{AgentMarker, EXEC_WAIT};
@@ -396,7 +397,7 @@ impl Runs {
             .envs(
                 self.caller
                     .passed()
-                    .map(|(name, value)| (name.as_str(), value.reveal())),
+                    .map(|(name, value)| (name.as_str(), value.expose_secret())),
             );
         listing_within(command, LIST_WAIT)
     }

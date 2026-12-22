@@ -56,6 +56,9 @@ wait-timeout = { workspace = true }
 # writes and its command probes, each with a deadline (BASE-34) and phase's
 # cancel.
 crumbkit-process = { workspace = true }
+# secrecy holds the bytes of a secret's value that phase writes into a
+# container, and the buffer an environment writes a value into (BASE-24).
+secrecy = { workspace = true }
 
 # Linux reads a process's start in clock ticks from /proc, and the `param`
 # feature gives the number of ticks in a second.

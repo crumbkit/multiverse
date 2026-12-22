@@ -2,6 +2,7 @@
 //! whether the variables changed without holding their values.
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
+use secrecy::ExposeSecret;
 use sha2::Sha256;
 
 use crate::redacted::Redacted;
@@ -16,7 +17,7 @@ pub(super) fn keyed_digest(key: &[u8; 32], vars: &[(String, Redacted)]) -> [u8; 
         return [0; 32];
     };
     for (name, value) in vars {
-        for bytes in [name.as_bytes(), value.reveal().as_bytes()] {
+        for bytes in [name.as_bytes(), value.expose_secret().as_bytes()] {
             mac.update(&(bytes.len() as u64).to_be_bytes());
             mac.update(bytes);
         }

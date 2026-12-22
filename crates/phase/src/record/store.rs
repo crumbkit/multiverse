@@ -414,14 +414,23 @@ pub(crate) fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
 /// Returns [`PhaseError::StateUnwritable`] when the directory cannot be
 /// opened or synced for another reason.
 pub(crate) fn sync_directory(dir: &Path) -> Result<(), PhaseError> {
-    let synced = open(dir).and_then(|handle| handle.sync_all());
-    match synced {
-        Ok(()) => Ok(()),
+    sync_directory_io(dir).map_err(|source| PhaseError::StateUnwritable {
+        path: dir.to_path_buf(),
+        source,
+    })
+}
+
+/// Syncs the directory `dir` as [`sync_directory`] does, and returns the
+/// error of the open or the sync itself.
+///
+/// # Errors
+///
+/// Returns the error of opening or syncing the directory, unless the file
+/// system cannot sync a directory.
+pub(crate) fn sync_directory_io(dir: &Path) -> io::Result<()> {
+    match open(dir).and_then(|handle| handle.sync_all()) {
         Err(error) if cannot_sync_directory(&error) => Ok(()),
-        Err(source) => Err(PhaseError::StateUnwritable {
-            path: dir.to_path_buf(),
-            source,
-        }),
+        synced => synced,
     }
 }
 

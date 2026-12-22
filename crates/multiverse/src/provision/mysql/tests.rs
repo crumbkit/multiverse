@@ -8,6 +8,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use secrecy::ExposeSecret;
+
 use super::kept::{
     Kept, MOST_NAMED, OBJECTS, Object, kept, kept_accounts, kept_line, kept_warning,
 };
@@ -189,8 +191,8 @@ fn creates_makes_each_database_and_grants_each_account_its_database_alone() {
     assert!(
         sql.contains(&format!(
             "CREATE USER IF NOT EXISTS 'app-web.app-db'@'127.0.0.1' IDENTIFIED BY '{}';\nALTER USER 'app-web.app-db'@'127.0.0.1' IDENTIFIED BY '{}' ACCOUNT UNLOCK;\nGRANT ALL ON `app-db`.* TO 'app-web.app-db'@'127.0.0.1';\n",
-            web.reveal(),
-            web.reveal()
+            web.expose_secret(),
+            web.expose_secret()
         )),
         "{sql}"
     );
@@ -258,7 +260,7 @@ fn every_mysql_call_passes_host_and_socket_and_a_missing_login_file() {
     assert!(!login.exists());
     assert!(!data.mysql_run().join("client.cnf").exists());
     assert!(
-        !calls.contains(secret.password("mxv-admin").reveal()),
+        !calls.contains(secret.password("mxv-admin").expose_secret()),
         "{calls}"
     );
     assert_eq!(

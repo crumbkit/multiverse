@@ -12,6 +12,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use phase::{AppName, EnvironmentSource as _, ProbeCheck, ProcessName, StopSignal, WorkspaceId};
+use secrecy::ExposeSecret;
 
 use super::Native;
 use crate::disk::service_data::{ServiceData, ServiceSecret};
@@ -417,13 +418,13 @@ fn each_process_receives_its_own_password_and_the_provisioning_and_server_receiv
     let built = plan(native).unwrap();
     let web = resolved(&built, "web");
     assert_eq!(web["PGUSER"], "web");
-    assert_eq!(web["PGPASSWORD"], secret.password("web").reveal());
-    assert!(web["DATABASE_URL"].contains(secret.password("web").reveal()));
+    assert_eq!(web["PGPASSWORD"], secret.password("web").expose_secret());
+    assert!(web["DATABASE_URL"].contains(secret.password("web").expose_secret()));
     assert!(!web.keys().any(|name| name.starts_with("AWS_")), "{web:?}");
     let server = resolved(&built, "mxv-postgres");
     assert_eq!(
         server["MXV_POSTGRES_PASSWORD"],
-        secret.password("mxv-admin").reveal()
+        secret.password("mxv-admin").expose_secret()
     );
     let provision = resolved(&built, "mxv-provision");
     assert_eq!(
@@ -458,8 +459,8 @@ fn a_new_secret_changes_the_plan_parts_of_mxv_postgres_mxv_provision_and_each_pr
         let fingerprint = input(&after, name, "secret-fingerprint");
         assert_eq!(fingerprint, second.fingerprint(), "{name}");
         assert_ne!(fingerprint, first.fingerprint(), "{name}");
-        assert_ne!(fingerprint, second.hex().reveal(), "{name}");
-        assert_ne!(fingerprint, second.password(name).reveal(), "{name}");
+        assert_ne!(fingerprint, second.hex().expose_secret(), "{name}");
+        assert_ne!(fingerprint, second.password(name).expose_secret(), "{name}");
     }
 }
 
@@ -1036,13 +1037,16 @@ fn mxv_mysql_runs_mxv_phase_mysql_waits_for_its_ready_line_and_stops_with_term()
     let server = resolved(&built, "mxv-mysql");
     assert_eq!(
         server["MXV_MYSQL_PASSWORD"],
-        secret.password("mxv-admin").reveal()
+        secret.password("mxv-admin").expose_secret()
     );
     let web = resolved(&built, "web");
     let password = secret.password("web.db");
     assert_eq!(
         web["DATABASE_URL"],
-        format!("mysql://web.db:{}@127.0.0.1:41007/db", password.reveal())
+        format!(
+            "mysql://web.db:{}@127.0.0.1:41007/db",
+            password.expose_secret()
+        )
     );
     assert_eq!(web["DATABASE_NAME"], "db");
     assert!(!web.contains_key("MXV_MYSQL_PASSWORD"), "{web:?}");

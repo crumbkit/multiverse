@@ -21,6 +21,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use secrecy::ExposeSecret;
+
 use crate::disk::service_data::{MYSQL_INIT_DIR, ServiceData};
 use crate::process::{self, Ran};
 use crate::redacted::Redacted;
@@ -227,7 +229,7 @@ pub fn prepare(server: &Server, password: &Redacted) -> Result<(), ServerError> 
 /// account with every privilege and drop `root`.
 pub(crate) fn init_sql(password: &Redacted) -> String {
     let admin = format!("{}@'localhost'", literal(ADMIN));
-    let password = literal(password.reveal());
+    let password = literal(password.expose_secret());
     let mut sql = String::new();
     let _ = writeln!(
         sql,

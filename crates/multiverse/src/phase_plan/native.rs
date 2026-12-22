@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use phase::{AppPlan, Probe, ProbeCheck, ProcessPlan, RunnerKind, Source, StopSignal};
+use secrecy::ExposeSecret;
 
 use super::services::{BACKEND_READY_TIMEOUT, Planned, own_command};
 use super::{
@@ -107,7 +108,7 @@ impl Native {
             .chain(
                 caller
                     .passed()
-                    .map(|(name, value)| (name.clone(), value.reveal().to_owned())),
+                    .map(|(name, value)| (name.clone(), value.expose_secret().to_owned())),
             )
             .collect();
         let look = |backend: Backend| -> Lookup {

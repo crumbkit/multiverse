@@ -56,6 +56,9 @@ tar = { workspace = true }
 # the workspace.
 starmap = { workspace = true }
 starmap-resolve = { workspace = true, features = ["one-password", "keychain", "agent"] }
+# secrecy holds the value of an `env` variable that mxv passes to a process
+# or a container, in `Redacted` (BASE-24).
+secrecy = { workspace = true }
 # phase holds the container engine that `up`, `down`, `status`, `logs` and
 # `remove` run a manifest's containers with, the run directory's paths, and
 # the rules of workspace and unit names. phase never depends on multiverse.

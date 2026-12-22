@@ -29,6 +29,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
+use secrecy::ExposeSecret;
+
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::FormerDatabases;
 use crate::name::WorkspaceName;
@@ -138,7 +140,10 @@ pub(crate) fn existing_databases(
         ("PGPORT", port.to_string()),
         ("PGUSER", SUPERUSER.to_owned()),
         ("PGDATABASE", "postgres".to_owned()),
-        ("PGPASSWORD", secret.password(SUPERUSER).reveal().to_owned()),
+        (
+            "PGPASSWORD",
+            secret.password(SUPERUSER).expose_secret().to_owned(),
+        ),
         ("PGCONNECT_TIMEOUT", "10".to_owned()),
     ]
     .map(|(variable, value)| (variable.to_owned(), value))

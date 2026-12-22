@@ -19,17 +19,100 @@ checks = [
 ]
 note = "rust-toolchain.toml's `channel` names an exact Rust release. Every job in ci.yml that builds or runs cargo installs it, through the shared lane or `rustup toolchain install`. Dependabot proposes each new release."
 
+# Each binding below but BASE-58 takes the result of the `lane` job, which
+# scripts/compliance-results.sh gives it. A failing `lane` on main marks
+# each of these rules failing.
+
+[[binding]]
+rule = "BASE-5"
+owners = [
+  "crates/multiverse/src/clock.rs",
+  "crates/phase/src/clock.rs",
+  "crates/mxv/src/clock.rs",
+  "crates/multiverse/src/store.rs",
+  "crates/phase/src/record/store.rs",
+  "crates/mxv/src/config.rs",
+  "crates/multiverse/src/ports.rs",
+  "crates/phase/src/net.rs",
+  "crates/mxv/src/lib.rs",
+  "crates/mxv/src/main.rs",
+  "crates/mxv/src/question.rs",
+  "crates/phase/src/engine/keeper/logfile.rs",
+  "crates/phase/src/engine/exec.rs",
+  "crates/phase/src/sandbox/launch.rs",
+  "crates/mxv/src/forward_main.rs",
+]
+checks = ["clippy disallowed_methods, disallowed_types and disallowed_macros (clippy.toml), in the clippy step of the `lane` job"]
+note = "Each effect has owning modules, which carry the #[expect] with a reason, and each is listed here. The clock: each crate's clock.rs. File reads and opens: multiverse's store.rs, phase's record/store.rs and mxv's config.rs, and phase's engine/keeper/logfile.rs, which opens the append-only logs of a keeper and its app. The network: multiverse's ports.rs and phase's net.rs. The environment and the current directory: mxv's main.rs, which reads them once into a snapshot, and the mxv-forward binary's forward_main.rs, which reads only SUDO_UID. The standard streams: mxv's lib.rs, through crumbkit::finish, and mxv's question.rs, which asks each question. Three modules use a standard stream narrowly: phase's engine/exec.rs asks whether the caller's streams are terminals, phase's sandbox/launch.rs writes why the sandbox failed to the launcher's standard error and reads the paths of the streams that the app inherits, and forward_main.rs gives mxv-forward's standard error to the relay for its failure. clippy.toml names the owner in each entry's reason. clippy checks paths, so it misses a call through a renamed import or a macro it does not list. It also does not see files opened through rustix::fs::open or rustix::fs::openat, which no clippy entry lists: phase's env/digest.rs (the digest key file), sandbox.rs (the directories of a sandbox's paths) and sandbox/launch.rs (the descriptor listing and /dev/tty), and multiverse's forward/relay.rs (the relay's socket directory) and disk/tree.rs (the directories that disk usage walks)."
+
+[[binding]]
+rule = "BASE-21"
+owners = ["crates/mxv/tests/standards.rs"]
+checks = ["the test `the_base_21_exception_lists_exactly_the_production_files_over_the_limit_and_only_shrinks` in crates/mxv/tests/standards.rs, in the tests step of the `lane` job"]
+note = "The test counts the lines of each production `.rs` file under crates/, leaving out test-only files as BASE-21 does, and requires the files over 1,000 lines to be exactly the paths of the BASE-21 exception below. The exception may name only the files that the test's OVER_THE_LINE_LIMIT pins, which were over the limit when the exception was written, so a file that newly goes over the limit fails and cannot be excused by adding it to the exception. A change that splits a file below the limit removes it from both lists. The `file-size-ratchet` decision also stops a pull request from making a listed file longer."
+
+[[binding]]
+rule = "BASE-24"
+owners = [
+  "crates/multiverse/src/redacted.rs",
+  "crates/multiverse/src/disk/service_data.rs",
+  "crates/multiverse/src/phase_plan.rs",
+  "crates/multiverse/src/phase_plan/digest.rs",
+  "crates/multiverse/src/phase_plan/native.rs",
+  "crates/multiverse/src/phase_plan/provided.rs",
+  "crates/multiverse/src/phase_plan/secrets.rs",
+  "crates/multiverse/src/phase_plan/secrets/scratch.rs",
+  "crates/multiverse/src/phase_plan/source_program.rs",
+  "crates/multiverse/src/provision/mysql.rs",
+  "crates/multiverse/src/provision/mysql/kept.rs",
+  "crates/multiverse/src/provision/postgres.rs",
+  "crates/multiverse/src/provision/postgres/rename.rs",
+  "crates/multiverse/src/runs/phased/task.rs",
+  "crates/multiverse/src/service/native.rs",
+  "crates/multiverse/src/service/native/mysql/server.rs",
+  "crates/multiverse/src/service/native/postgres.rs",
+  "crates/phase/src/engine/container/secrets.rs",
+  "crates/phase/src/env/digest.rs",
+  "crates/phase/src/env/zeroing.rs",
+]
+checks = ["the test `the_base_24_owners_are_exactly_the_production_files_that_read_a_secret` in crates/mxv/tests/standards.rs, in the tests step of the `lane` job"]
+note = "multiverse holds the value of each `env` variable, each database password and each service secret in `Redacted`, which wraps a secrecy SecretString. starmap holds a resolved secret in its own `Secret`, which wraps one too. phase holds the bytes an environment writes in `ZeroingBuffer` and a framed secret for a container in `SecretBytes`, each of which wraps a secrecy SecretBox. The owners call `expose_secret` or starmap's `expose` to build the environment, the standard input or the SQL of the process or container that receives the secret, to digest it, or to write the service secret's file. SecretBytes::framed in secrets.rs reads its box for the standard input of the `docker` command that stages the secret. Tests also call `expose_secret`, to compare what the code under test returned. The test is a text check of production files: it misses a call through a renamed import."
+
+[[binding]]
+rule = "BASE-50"
+owners = ["crates/mxv/src/signals.rs", "crates/multiverse/src/forward/relay.rs"]
+checks = ["the test `the_base_50_owners_are_exactly_the_production_files_that_take_a_lock_and_each_recovery_says_why` in crates/mxv/tests/standards.rs, in the tests step of the `lane` job"]
+note = "signals.rs's Mutex guards the open work, and every write to it is one step, so it recovers a poisoned lock. relay.rs's Mutex guards `()` and serialises the relay's change of working directory, so it recovers a poisoned lock too. A comment that starts `// BASE-50:` at each recovery says which case applies. The test requires the production files that name Mutex, RwLock, Condvar or PoisonError to be exactly these owners, and a `// BASE-50:` comment within the eight lines above each `PoisonError::into_inner`. It is a text check: it misses a lock type reached through a renamed import."
+
+[[binding]]
+rule = "DUR-1"
+owners = ["crates/multiverse/src/store.rs", "crates/phase/src/record/store.rs", "crates/phase/src/env/digest.rs"]
+checks = [
+  "clippy disallowed_methods (clippy.toml): the DUR-1 entries, in the clippy step of the `lane` job",
+  "the test `creating_the_key_syncs_the_state_directory_after_the_key_file_has_its_name` in crates/phase/src/env/digest/tests.rs, in the tests step of the `lane` job",
+]
+note = "multiverse's store.rs and phase's record/store.rs write every durable file through crumbkit_durable::write_atomically, which writes a temporary file beside the target, syncs it, renames it over the target and syncs the directory. phase's env/digest.rs writes one durable file itself, the digest key, because a key that another `up` created first must be kept and write_atomically would replace it: it writes and syncs a temporary file, hard-links it to the key's name, which fails when the key exists, removes the temporary file and syncs the state directory, which its test checks. clippy.toml refuses std::fs::write, File::create, OpenOptions::new, copy, rename, hard_link and write_atomically outside them, unless the call carries an #[expect] with a reason. clippy does not see a file created through rustix::fs::open or rustix::fs::openat, which no clippy entry lists. digest.rs is the only production module that creates a file that way; the other modules that open files through rustix (phase's sandbox.rs and sandbox/launch.rs, and multiverse's forward/relay.rs and disk/tree.rs) open them only to read them or to hold a directory, and sandbox.rs creates the directories of a sandbox's writable paths with mkdirat, which writes no file."
+
+[[binding]]
+rule = "DUR-4"
+owners = ["crates/multiverse/src/lifecycle.rs"]
+checks = [
+  "the test `remove_of_a_workspace_recreated_under_its_name_stops_nothing_and_refuses` in crates/multiverse/src/lifecycle/tests.rs, in the tests step of the `lane` job",
+  "the test `remove_fails_busy_while_another_command_holds_the_lock_and_deletes_nothing` in crates/multiverse/src/lifecycle/tests.rs, in the tests step of the `lane` job",
+]
+note = "Lifecycle::remove takes the lock of the workspace's name and reads the record again before it stops or deletes anything. It removes nothing and reports `Changed` when the record differs from the one the person confirmed, such as a workspace recreated under the same name, and `Busy` when another command holds the lock for the whole wait."
+
 [[decision]]
 id = "lanes"
 requirement = """
-- Lane: `lane` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC, so the scheduled run judges the crumbkit rules and the case of the suite `gates` that scripts/compliance-results.sh maps onto its result. It calls the standards' shared lane, .github/workflows/rust-lane.yml, with `library: true`, so its check is `lane / lane`. The shared lane runs every step of the pull-request lane in the standards' order (format, workflows, secrets, deny, shear, clippy, tests, doctests, rustdoc, features). Its budget is fifteen minutes, the job's timeout.
+- Lane: `lane` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC, so the scheduled run judges the crumbkit rules, the rules of this map that the bindings above give to `lane`, and the case of the suite `gates` that scripts/compliance-results.sh maps onto its result. It calls the standards' shared lane, .github/workflows/rust-lane.yml, with `library: true`, so its check is `lane / lane`. The shared lane runs every step of the pull-request lane in the standards' order (format, workflows, secrets, deny, shear, clippy, tests, doctests, rustdoc, features). Its budget is fifteen minutes, the job's timeout.
 - Lane: `multiverse` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC. It runs the steps that the shared lane does not: `msrv` (LIB-4), the tests again with the container test image present, so the container tests of phase and mxv run, `tests without the sandbox`, and `skill check`, which installs cargo-crumbkit 0.6.5 and runs `cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills` over both of mxv's skills, crumbkit's KIT-SKILL-1 check. The shared lane is a reusable workflow, so that step runs here. Its budget is thirty minutes, the job's timeout.
 - Lane: `postgres-18` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC. It runs mxv's PostgreSQL tests against PostgreSQL 18. It runs on the schedule because it is a case of the suite `gates` in standards.toml. Its budget is fifteen minutes, the job's timeout.
 - Lane: `file-size` in .github/workflows/ci.yml, on each pull request. It runs the tests of scripts/file-size-ratchet and then the script against the base branch, as the `file-size-ratchet` decision says. Its budget is five minutes, the job's timeout.
 - The ruleset on `main` requires `lane / lane`, `multiverse`, `postgres-18`, `sandbox-changes`, `file-size` and `standards / compliance` to merge a pull request. The first three run on main too and are the cases of the suite `gates` in standards.toml. `sandbox-changes`, `file-size` and `standards / compliance` judge a pull request and run on no other event.
 - Lane: `advisories` in .github/workflows/ci.yml, daily at 06:43 UTC and on demand (BASE-29). Nothing waits for it.
 - Lane: `macos` in .github/workflows/ci.yml, daily at 06:43 UTC and on demand. It runs clippy, tests and doctests on macOS, which builds the macOS-only code. The jobs `macos-tests (<part>)` each run a share of the tests, the first one clippy and the doctests too, and `macos` fails unless every part succeeded. The budget of each part is thirty minutes, the job's timeout. Nothing waits for it.
-- Lane: `compliance` in .github/workflows/ci.yml, on each push to main, each run started by hand on main and the daily schedule at 06:43 UTC, so the newest finished run of ci.yml on main holds a report. It calls crumbkit/trew's reusable compliance.yml at the v0.5.0 commit, 725528da81a527b19b0bca7a61ceaf28d1b570da, which runs `trew validate` and `trew report` over standards.toml and uploads the report as the artifact `compliance`. `trew report` judges the language-version pin that standards/rust-standards.toml declares, and the crumbkit rules and the suite `gates` of the artifact `compliance-results`, which the `results` job writes from the results of the `lane`, `multiverse` and `postgres-18` jobs with scripts/compliance-results.sh. Nothing waits for it.
+- Lane: `compliance` in .github/workflows/ci.yml, on each push to main, each run started by hand on main and the daily schedule at 06:43 UTC, so the newest finished run of ci.yml on main holds a report. It calls crumbkit/trew's reusable compliance.yml at the v0.5.0 commit, 725528da81a527b19b0bca7a61ceaf28d1b570da, which runs `trew validate` and `trew report` over standards.toml and uploads the report as the artifact `compliance`. `trew report` judges the language-version pin that standards/rust-standards.toml declares, and the crumbkit rules, the rules of this map bound to `lane` and the suite `gates` of the artifact `compliance-results`, which the `results` job writes from the results of the `lane`, `multiverse` and `postgres-18` jobs with scripts/compliance-results.sh. Nothing waits for it.
 - Lane: `standards` in .github/workflows/ci.yml, on each pull request. It calls crumbkit/trew's reusable compliance.yml at the same commit as `compliance` with `gate: true`, which runs `trew validate` and `trew report --gate` over standards.toml and fails when a rule is failing or not_readable, such as an AGENTS.md over REPO-1's limit (repo-standards.toml). Its check is `standards / compliance`, which the ruleset requires.
 - Lane: release in .github/workflows/release.yml, on each push of a `v*` tag. It runs `advisories` (BASE-29), builds `mxv` with `cargo auditable` (BASE-30) for aarch64-apple-darwin, aarch64-unknown-linux-gnu and x86_64-unknown-linux-gnu, and attaches the archives and SHA256SUMS to the tag's GitHub release, which waits for both. A pull request that changes the file builds the archives and releases nothing.
 """
@@ -39,14 +122,14 @@ realizations = [".github/workflows/ci.yml"]
 [[decision]]
 id = "file-size-ratchet"
 requirement = """
-- BASE-21 limits a production `.rs` file to 1,000 lines. Files that were already over the limit when this decision was made stay as they are until a change splits them; 27 production files were over it at commit 9b92290. This ratchet is the map's exception for those files.
+- BASE-21 limits a production `.rs` file to 1,000 lines. Files that were already over the limit when this decision was made stay as they are until a change splits them; 27 production files were over it at commit 9b92290. The map's BASE-21 exception lists the files over the limit today, and the BASE-21 binding's test lets that list only shrink. This ratchet also stops a listed file from growing.
 - A pull request may not take a production `.rs` file under crates/ from 1,000 lines or fewer, or from not existing, to more than 1,000 lines. It may not make a file that is already over 1,000 lines longer. A file over the limit may keep its length or shrink.
 - scripts/file-size-ratchet compares each such file at the pull request's head with the same file at the merge base of the head and the base branch, following a rename back to its old path, and exits 1 naming each file with both line counts. It leaves out test-only files as BASE-21 does: tests.rs, *_tests.rs, and files under a tests/, benches/ or fixtures/ directory. Run it locally with `scripts/file-size-ratchet origin/main`.
 - A file renamed from a test-only path to a production path counts as new, with a base length of 0. When git cannot read the merge base, a tree or a file, the script exits 2 and names what failed.
 - The `file-size` job of .github/workflows/ci.yml runs scripts/file-size-ratchet-test and then the script on each pull request.
 - The script shares its path rules with the audit's measurement, so both miss the same cases. These are known limits: a production file moved under a `tests/` directory and grown there, a new production file named `*_tests.rs`, a file that `include!` or `#[path]` loads under a name that does not end in `.rs`, and a `.rs` symbolic link to a file outside crates/. A change that closes one of these changes the script and the measurement together.
 """
-purpose = "Nothing checked the limit before a merge, so the count of files over it rose from 18 on 18 November to 27 on 2 December, and files already over it kept growing, such as crates/multiverse/src/manifest.rs from 2,941 to 3,526 lines. The owner chose a ratchet over a list of exceptions: a ratchet stops the count rising without requiring 27 splits at once, where a list would make today's files permanent permissions that could still grow."
+purpose = "Nothing checked the limit before a merge, so the count of files over it rose from 18 on 18 November to 27 on 2 December, and files already over it kept growing, such as crates/multiverse/src/manifest.rs from 2,941 to 3,526 lines. The owner chose a ratchet over a list of exceptions: a ratchet stops the count rising without requiring 27 splits at once, where a list would make today's files permanent permissions that could still grow. The BASE-21 exception that came later lists the files, so the lane on main checks BASE-21, and the ratchet still stops each listed file from growing."
 realizations = ["scripts/file-size-ratchet", "scripts/file-size-ratchet-test", ".github/workflows/ci.yml"]
 
 [[decision]]
@@ -109,3 +192,35 @@ paths = ["crates/mxv/src/processes.rs", "crates/mxv/src/grants.rs", "crates/mxv/
 owner = "the owner"
 reason = "Two questions have no flag that answers them: the grant of wider permissions that `mxv up`, `mxv restart` and `mxv grant` ask for, and the trust of the proxy's certificate authority that `mxv proxy trust` and `mxv proxy install` ask for. A flag would let an agent approve its own permissions or make the machine trust a certificate authority, so only a person at a terminal answers them. Without a terminal, with `--no-input`, or when a coding agent runs it, each refuses with its own code (`mxv::permissions::not_granted` or `mxv::proxy::trust_needs_person`) and a recovery that a person runs at a terminal, as crates/mxv/tests/prompts.rs pins. Every other prompt takes `--yes`, and that test runs each one without a terminal."
 correction = "Keep this exception while these questions stay person-only. Delete it if CLI-12 comes to name a prompt that only a person may answer, or if mxv gives up one of these questions."
+
+[[exception]]
+rule = "BASE-21"
+paths = [
+  "crates/multiverse/src/archive/admit.rs",
+  "crates/multiverse/src/archive/record.rs",
+  "crates/multiverse/src/archive/restore.rs",
+  "crates/multiverse/src/error.rs",
+  "crates/multiverse/src/git.rs",
+  "crates/multiverse/src/manifest.rs",
+  "crates/multiverse/src/phase_plan.rs",
+  "crates/multiverse/src/phase_plan/provided.rs",
+  "crates/multiverse/src/phase_plan/secrets.rs",
+  "crates/multiverse/src/runs/phased.rs",
+  "crates/multiverse/src/store.rs",
+  "crates/multiverse/src/workspaces.rs",
+  "crates/mxv/src/archive.rs",
+  "crates/mxv/src/cli.rs",
+  "crates/mxv/src/failures.rs",
+  "crates/mxv/src/processes.rs",
+  "crates/mxv/src/proxy.rs",
+  "crates/mxv/src/rows.rs",
+  "crates/mxv/src/run_failures.rs",
+  "crates/phase/src/engine/container/command.rs",
+  "crates/phase/src/engine/container/runner.rs",
+  "crates/phase/src/engine/run.rs",
+  "crates/phase/src/record/run.rs",
+  "crates/phase/src/sandbox.rs",
+]
+owner = "the owner"
+reason = "These 24 production files were over 1,000 lines when the exception was written. Splitting each by responsibility is work of its own, and the `file-size-ratchet` decision stops each from growing meanwhile."
+correction = "Split a file below 1,000 lines and remove it from this list and from OVER_THE_LINE_LIMIT in crates/mxv/tests/standards.rs in the same change. Delete the exception when the list is empty."

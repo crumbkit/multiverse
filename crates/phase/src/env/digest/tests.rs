@@ -9,7 +9,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::process::Command;
 use std::time::SystemTime;
 
-use super::{DigestKey, KEY_FILE, load_key};
+use super::{DigestKey, KEY_FILE, create_key, load_key};
 use crate::env::AppliedEnvironment;
 
 /// An environment that holds its values in a map, and writes each value
@@ -196,6 +196,49 @@ fn the_first_load_creates_a_key_file_that_only_its_owner_reads_and_later_loads_r
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(leftovers, vec![std::ffi::OsString::from(KEY_FILE)]);
+}
+
+#[test]
+fn creating_the_key_syncs_the_state_directory_after_the_key_file_has_its_name() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join(KEY_FILE);
+    let synced = std::cell::RefCell::new(Vec::new());
+
+    create_key(state.path(), &path, &|dir| {
+        let entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        synced.borrow_mut().push((dir.to_path_buf(), entries));
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(
+        synced.into_inner(),
+        vec![(
+            state.path().to_path_buf(),
+            vec![std::ffi::OsString::from(KEY_FILE)]
+        )]
+    );
+}
+
+#[test]
+fn a_state_directory_that_cannot_be_synced_fails_the_creation_of_the_key() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join(KEY_FILE);
+
+    let error = create_key(state.path(), &path, &|_| {
+        Err(io::Error::from_raw_os_error(
+            rustix::io::Errno::IO.raw_os_error(),
+        ))
+    })
+    .unwrap_err();
+
+    assert_eq!(
+        error.raw_os_error(),
+        Some(rustix::io::Errno::IO.raw_os_error())
+    );
 }
 
 #[test]

@@ -21,6 +21,17 @@ workspace may need to act on.
 - When `mxv up` fails and cannot stop a unit that it started, it prints a
   warning that names the unit, phase's reason and the `mxv down` command
   that stops it.
+- multiverse and mxv-phase hold the secrets they pass to a process or a
+  container in secrecy types, which overwrite each value with zeros when it
+  drops. `Redacted` implements secrecy's `ExposeSecret<str>` in place of
+  its crate-private `reveal`.
+- multiverse's compliance report judges BASE-5, BASE-21, BASE-24, BASE-50,
+  DUR-1 and DUR-4 of the Rust standards by the result of the `lane` job, and
+  records an opt-out of PROC-1 with its reason. A failing `lane` on main now
+  marks these rules failing.
+- mxv-phase syncs its state directory after it creates the digest key file,
+  so a new key survives a power loss. A directory that cannot be synced
+  fails the creation.
 
 ## [0.15.0] - 2026-12-21
 

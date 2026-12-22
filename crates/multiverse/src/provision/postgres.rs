@@ -33,6 +33,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 
 use super::ProvisionError;
@@ -253,7 +254,7 @@ impl PostgresSpec {
                 format!("CREATE ROLE {name} LOGIN"),
                 format!("SELECT FROM pg_roles WHERE rolname = {}", literal(role)),
             );
-            let password = literal(secret.password(role).reveal());
+            let password = literal(secret.password(role).expose_secret());
             let _ = writeln!(sql, "ALTER ROLE {name} WITH LOGIN PASSWORD {password};");
             for database in databases {
                 let owner = group(database);
@@ -511,7 +512,7 @@ pub(crate) fn provision(
         ("PGPORT", port.as_str()),
         ("PGUSER", SUPERUSER),
         ("PGDATABASE", "postgres"),
-        ("PGPASSWORD", password.reveal()),
+        ("PGPASSWORD", password.expose_secret()),
         ("PGCONNECT_TIMEOUT", CONNECT_SECONDS),
     ];
     let wait = deadline

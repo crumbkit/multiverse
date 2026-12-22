@@ -9,6 +9,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use secrecy::ExposeSecret;
+
 use super::{PostgresSpec, provision};
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
@@ -101,7 +103,7 @@ fn the_sql_creates_what_is_missing_and_sets_every_password_without_dropping_anyt
     }
     let worker = format!(
         "ALTER ROLE \"worker\" WITH LOGIN PASSWORD '{}';",
-        secret.password("worker").reveal()
+        secret.password("worker").expose_secret()
     );
     assert!(sql.lines().any(|got| got == worker), "{sql}");
     assert!(!sql.contains("DROP ROLE"), "{sql}");
@@ -195,7 +197,7 @@ fn the_sql_keeps_failing_statements_out_of_the_server_log_before_it_names_any_pa
     assert_eq!(first, "SET log_min_error_statement = panic;");
     assert_eq!(sql.lines().nth(1), Some("\\set VERBOSITY terse"));
     let password = secret.password("worker");
-    let at = sql.find(password.reveal()).unwrap();
+    let at = sql.find(password.expose_secret()).unwrap();
     assert!(at > first.len(), "{sql}");
 }
 
@@ -494,7 +496,10 @@ fn provisioning_runs_psql_as_the_superuser_with_the_password_in_its_environment_
     let password = secret.password("mxv-admin");
     assert_eq!(
         env.trim(),
-        format!("mxv-admin 127.0.0.1 41002 postgres {}", password.reveal())
+        format!(
+            "mxv-admin 127.0.0.1 41002 postgres {}",
+            password.expose_secret()
+        )
     );
     let input = fs::read_to_string(dir.path().join("input")).unwrap();
     assert_eq!(input, spec.sql(&secret));
