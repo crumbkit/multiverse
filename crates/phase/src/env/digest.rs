@@ -168,7 +168,8 @@ pub(crate) fn load_key(state_dir: &Path) -> Result<DigestKey, PhaseError> {
     };
     match open_key(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            create_key(state_dir, &path).map_err(unusable)?;
+            create_key(state_dir, &path, &crate::record::store::sync_directory_io)
+                .map_err(unusable)?;
             open_key(&path).map_err(unusable)
         }
         opened => opened.map_err(unusable),
@@ -225,8 +226,14 @@ fn check_key_file(metadata: &std::fs::Metadata, uid: u32) -> io::Result<()> {
 }
 
 /// Creates the key file at `path` in `state_dir`, as [`load_key`] says. A
-/// key file that another `up` created first is kept.
-fn create_key(state_dir: &Path, path: &Path) -> io::Result<()> {
+/// key file that another `up` created first is kept. Once the key file has
+/// its name, `sync_dir` syncs `state_dir`, so the name survives a power
+/// loss (DUR-1).
+fn create_key(
+    state_dir: &Path,
+    path: &Path,
+    sync_dir: &dyn Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -260,5 +267,5 @@ fn create_key(state_dir: &Path, path: &Path) -> io::Result<()> {
         _ => Ok(()),
     });
     let removed = std::fs::remove_file(&temp);
-    linked.and(removed)
+    linked.and(removed).and_then(|()| sync_dir(state_dir))
 }

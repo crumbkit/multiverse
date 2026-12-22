@@ -35,9 +35,15 @@ owners = [
   "crates/multiverse/src/ports.rs",
   "crates/phase/src/net.rs",
   "crates/mxv/src/lib.rs",
+  "crates/mxv/src/main.rs",
+  "crates/mxv/src/question.rs",
+  "crates/phase/src/engine/keeper/logfile.rs",
+  "crates/phase/src/engine/exec.rs",
+  "crates/phase/src/sandbox/launch.rs",
+  "crates/mxv/src/forward_main.rs",
 ]
 checks = ["clippy disallowed_methods, disallowed_types and disallowed_macros (clippy.toml), in the clippy step of the `lane` job"]
-note = "Each effect has one owning module per crate, which carries the #[expect] with a reason. The clock: each crate's clock.rs. File reads and opens: multiverse's store.rs, phase's record/store.rs and mxv's config.rs. The network: multiverse's ports.rs and phase's net.rs. The standard streams: mxv's lib.rs, through crumbkit::finish. clippy.toml names the owner in each entry's reason. clippy checks paths, so it misses a call through a renamed import or a macro it does not list."
+note = "Each effect has owning modules, which carry the #[expect] with a reason, and each is listed here. The clock: each crate's clock.rs. File reads and opens: multiverse's store.rs, phase's record/store.rs and mxv's config.rs, and phase's engine/keeper/logfile.rs, which opens the append-only logs of a keeper and its app. The network: multiverse's ports.rs and phase's net.rs. The environment and the current directory: mxv's main.rs, which reads them once into a snapshot, and the mxv-forward binary's forward_main.rs, which reads only SUDO_UID. The standard streams: mxv's lib.rs, through crumbkit::finish, and mxv's question.rs, which asks each question. Three modules use a standard stream narrowly: phase's engine/exec.rs asks whether the caller's streams are terminals, phase's sandbox/launch.rs writes why the sandbox failed to the launcher's standard error and reads the paths of the streams that the app inherits, and forward_main.rs gives mxv-forward's standard error to the relay for its failure. clippy.toml names the owner in each entry's reason. clippy checks paths, so it misses a call through a renamed import or a macro it does not list. It also does not see files opened through rustix::fs::open or rustix::fs::openat, which no clippy entry lists: phase's env/digest.rs (the digest key file), sandbox.rs (the directories of a sandbox's paths) and sandbox/launch.rs (the descriptor listing and /dev/tty), and multiverse's forward/relay.rs (the relay's socket directory) and disk/tree.rs (the directories that disk usage walks)."
 
 [[binding]]
 rule = "BASE-21"
@@ -80,9 +86,12 @@ note = "signals.rs's Mutex guards the open work, and every write to it is one st
 
 [[binding]]
 rule = "DUR-1"
-owners = ["crates/multiverse/src/store.rs", "crates/phase/src/record/store.rs"]
-checks = ["clippy disallowed_methods (clippy.toml): the DUR-1 entries, in the clippy step of the `lane` job"]
-note = "multiverse's store.rs and phase's record/store.rs write every durable file through crumbkit_durable::write_atomically, which writes a temporary file beside the target, syncs it, renames it over the target and syncs the directory. clippy.toml refuses std::fs::write, File::create, OpenOptions::new, copy, rename, hard_link and write_atomically outside them, unless the call carries an #[expect] with a reason."
+owners = ["crates/multiverse/src/store.rs", "crates/phase/src/record/store.rs", "crates/phase/src/env/digest.rs"]
+checks = [
+  "clippy disallowed_methods (clippy.toml): the DUR-1 entries, in the clippy step of the `lane` job",
+  "the test `creating_the_key_syncs_the_state_directory_after_the_key_file_has_its_name` in crates/phase/src/env/digest/tests.rs, in the tests step of the `lane` job",
+]
+note = "multiverse's store.rs and phase's record/store.rs write every durable file through crumbkit_durable::write_atomically, which writes a temporary file beside the target, syncs it, renames it over the target and syncs the directory. phase's env/digest.rs writes one durable file itself, the digest key, because a key that another `up` created first must be kept and write_atomically would replace it: it writes and syncs a temporary file, hard-links it to the key's name, which fails when the key exists, removes the temporary file and syncs the state directory, which its test checks. clippy.toml refuses std::fs::write, File::create, OpenOptions::new, copy, rename, hard_link and write_atomically outside them, unless the call carries an #[expect] with a reason. clippy does not see a file created through rustix::fs::open or rustix::fs::openat, which no clippy entry lists. digest.rs is the only production module that creates a file that way; the other modules that open files through rustix (phase's sandbox.rs and sandbox/launch.rs, and multiverse's forward/relay.rs and disk/tree.rs) open them only to read them or to hold a directory, and sandbox.rs creates the directories of a sandbox's writable paths with mkdirat, which writes no file."
 
 [[binding]]
 rule = "DUR-4"
