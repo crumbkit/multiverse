@@ -119,6 +119,25 @@ impl Setup {
         }
     }
 
+    /// Writes into the checkout `folder` of the workspace `name` an
+    /// `mxv.toml` that declares the units `units`, each running outside the
+    /// sandbox.
+    fn declare(&self, name: &str, folder: &str, units: &[&str]) {
+        let manifest: String = units
+            .iter()
+            .map(|unit| format!("[processes.{unit}]\nargv = [\"sleep\", \"60\"]\n"))
+            .collect();
+        fs::write(
+            self.root()
+                .join("mxv")
+                .join(name)
+                .join(folder)
+                .join("mxv.toml"),
+            manifest,
+        )
+        .unwrap();
+    }
+
     fn root(&self) -> PathBuf {
         self.dir.path().canonicalize().unwrap()
     }
@@ -390,6 +409,29 @@ fn up_in_a_workspace_of_the_same_repositories_in_other_folders_asks_again() {
         serde_json::json!(["second"]),
         "{list}"
     );
+}
+
+#[test]
+fn a_grant_entry_names_its_checkout() {
+    let setup = Setup::empty();
+    setup.two_repositories();
+    setup.swapped("first", "auth", "auth-api");
+    setup.declare("first", "auth", &["api-web", "keep"]);
+    setup.declare("first", "auth-api", &["other"]);
+    grants::grant_all(&setup.state());
+    setup.declare("first", "auth", &["keep"]);
+    setup.declare("first", "auth-api", &["other", "web"]);
+
+    let (exit, document) = setup.json(&["up", "-w", "first"]);
+    // A failing run started the units, which the test stops.
+    let (down, stopped) = setup.json(&["down", "-w", "first"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::permissions::not_granted",
+        "{document}"
+    );
+    assert_eq!(down, 0, "{stopped}");
 }
 
 #[test]
