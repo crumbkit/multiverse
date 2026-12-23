@@ -179,3 +179,79 @@ fn the_workspace_manifest_may_name_a_unit_of_a_checkout_as_checkout_and_unit() {
 
     assert_eq!(manifest.processes["probe"].depends_on, ["auth-api"]);
 }
+
+/// Returns the message of the refusal of the merged manifest of
+/// `workspace`, which must be [`ManifestProblem::Invalid`].
+fn invalid(workspace: &Workspace) -> String {
+    let error = workspace.manifest().unwrap_err();
+    let ManifestProblem::Invalid { message } = error.problem else {
+        panic!("{error:?}");
+    };
+    message
+}
+
+const WEB: &str = "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"a/b-c\"]\npermissions = { connect = [\"a/b-c\"] }\n";
+
+#[test]
+fn a_unit_whose_merged_name_another_checkout_declares_is_refused() {
+    // `a/b-c` and `a-b/c` both have the merged name `a-b-c`; only the
+    // checkout `a-b` declares it.
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = several(dir.path(), &["a", "a-b", "x"]);
+    write(
+        workspace.path.join("a/mxv.toml"),
+        "[processes.api]\nargv = [\"true\"]\n",
+    );
+    write(
+        workspace.path.join("a-b/mxv.toml"),
+        "[processes.c]\nargv = [\"true\"]\n",
+    );
+    write(workspace.path.join("x/mxv.toml"), WEB);
+
+    assert_eq!(
+        invalid(&workspace),
+        "`web` depends on `a/b-c`, and the checkout `a` declares no unit `b-c`"
+    );
+}
+
+#[test]
+fn a_folder_whose_prefix_another_checkout_shares_is_refused() {
+    // The folders `a.b` and `a-b` share the prefix `a-b`; only `a-b`
+    // declares `api`.
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = several(dir.path(), &["a.b", "a-b", "x"]);
+    write(
+        workspace.path.join("a-b/mxv.toml"),
+        "[processes.api]\nargv = [\"true\"]\n",
+    );
+    write(
+        workspace.path.join("x/mxv.toml"),
+        "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"a.b/api\"]\npermissions = { connect = [\"a.b/api\"] }\n",
+    );
+
+    assert_eq!(
+        invalid(&workspace),
+        "`web` depends on `a.b/api`, and the checkout `a.b` declares no unit `api`"
+    );
+}
+
+#[test]
+fn a_folder_that_differs_only_in_case_is_refused_on_a_case_sensitive_file_system() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("probe/auth")).unwrap();
+    if dir.path().join("probe/AUTH").exists() {
+        // The file system ignores case, so the two folders are one.
+        return;
+    }
+    let workspace = several(dir.path(), &["Auth", "auth", "x"]);
+    write(workspace.path.join("auth/mxv.toml"), AUTH);
+    write(
+        workspace.path.join("x/mxv.toml"),
+        "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"Auth/api\"]\n",
+    );
+
+    assert_eq!(
+        invalid(&workspace),
+        "`web` depends on `Auth/api`, and the checkout `Auth` declares no unit `api`"
+    );
+}

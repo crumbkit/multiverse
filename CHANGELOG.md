@@ -20,12 +20,14 @@ workspace may need to act on.
   it once its `depends_on` are ready, it counts as ready when it exits
   with status 0, and the units that depend on it start after that. `mxv
   up` runs it again when its plan changes or a unit it depends on has
-  started since, so write it so a second run changes nothing. A seed job
-  that needs another checkout's service is the case it is for.
+  started since, so write it so a second run changes nothing. It must
+  exit within 60 seconds, the fixed readiness timeout of a process
+  without a `ready` table; past that, `mxv up` stops it and fails with
+  `mxv::process::not_ready`. A seed job that needs another checkout's
+  service is the case it is for.
 - `mxv up` puts a note beside a sandboxed process whose starmap file binds
   a unit of another checkout that its `connect` omits, because the
   sandbox refuses its calls to that unit.
-
 - `mxv up` takes the service units that `mxv status` lists, such as
   `mxv-postgres` and `mxv-provision`, and the key of a `[service.<name>]`
   table. Any such name starts every backend of the manifest and then

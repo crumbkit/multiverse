@@ -712,6 +712,8 @@ impl Failure for RunFailure {
                     Waited::Log { pattern } => fields.extend(
                         multiverse::is_quotable(pattern).then(|| Field::new("pattern", pattern)),
                     ),
+                    // A oneshot waits for its exit, which has no port.
+                    Waited::Exit => {}
                     _ => {}
                 }
                 fields.extend([
@@ -976,8 +978,9 @@ impl fmt::Display for RunFailure {
                 process,
                 waited,
                 seconds,
+                log,
                 ..
-            } => fmt_not_ready(formatter, process, waited, *seconds),
+            } => fmt_not_ready(formatter, process, waited, *seconds, log.as_deref()),
             Self::ForeignListener {
                 process,
                 port,

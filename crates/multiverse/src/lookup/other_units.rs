@@ -11,26 +11,54 @@
 //! folder in a workspace of one checkout, is refused with
 //! [`ManifestProblem::NoCheckout`].
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use super::{checkout_prefix, prefixed};
 use crate::manifest::deployed::consumer_shown;
 use crate::manifest::{Manifest, ManifestError, ManifestProblem, OtherUnit};
 use crate::name::quoted;
+use crate::record::Checkout;
 
 #[cfg(test)]
 mod tests;
 
 /// What the units of other checkouts are resolved against.
 pub(super) struct Others<'a> {
-    /// The folders of the workspace's checkouts, when it has several, or
-    /// none for a workspace of one checkout.
-    pub(super) folders: &'a [String],
-    /// The merged names of the checkouts' units.
-    pub(super) units: &'a BTreeSet<String>,
+    /// The folders of the workspace's checkouts, each with the merged
+    /// names of the units that its own file declares, when the workspace
+    /// has several checkouts, or none for a workspace of one checkout.
+    pub(super) checkouts: &'a BTreeMap<String, BTreeSet<String>>,
     /// The folders that the workspace manifest marks deployed.
     pub(super) deployed: BTreeSet<String>,
+}
+
+/// Returns each of `folders`, the folders of the workspace's checkouts,
+/// with the merged names of the processes and containers that its own
+/// file declares, from `read`, each checkout's file, the checkout and its
+/// renamed manifest.
+pub(super) fn own_units(
+    folders: &[String],
+    read: &[(PathBuf, &Checkout, Manifest)],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut own: BTreeMap<String, BTreeSet<String>> = folders
+        .iter()
+        .map(|folder| (folder.clone(), BTreeSet::new()))
+        .collect();
+    for (_, checkout, manifest) in read {
+        if let Some(folder) = checkout.path.file_name() {
+            own.entry(folder.to_string_lossy().into_owned())
+                .or_default()
+                .extend(
+                    manifest
+                        .processes
+                        .keys()
+                        .chain(manifest.containers.keys())
+                        .cloned(),
+                );
+        }
+    }
+    own
 }
 
 /// Resolves the units of other checkouts that the units of `manifest`,
@@ -98,15 +126,18 @@ fn merged_name(
     if others.deployed.contains(&other.checkout) {
         return Ok(None);
     }
-    if !others.folders.contains(&other.checkout) {
+    let Some(own) = others.checkouts.get(&other.checkout) else {
         return Err(failure(ManifestProblem::NoCheckout {
             unit: unit.to_owned(),
             checkout: other.checkout.clone(),
             name: other.unit.clone(),
         }));
-    }
+    };
+    // The checkout's own units decide, because another checkout's folder
+    // and unit can make the same merged name: `a/b-c` and `a-b/c` are
+    // both `a-b-c`, and so are `a.b/c` and `a-b/c`.
     let merged = prefixed(&checkout_prefix(&other.checkout), &other.unit);
-    if !others.units.contains(&merged) {
+    if !own.contains(&merged) {
         return Err(failure(ManifestProblem::Invalid {
             message: format!(
                 "{} depends on {}, and the checkout {} declares no unit {}",

@@ -585,8 +585,7 @@ impl Workspace {
         let manifest = manifest
             .map(|mut manifest| {
                 let others = other_units::Others {
-                    folders: &[],
-                    units: &BTreeSet::new(),
+                    checkouts: &BTreeMap::new(),
                     deployed: manifest.deployed.keys().cloned().collect(),
                 };
                 other_units::resolve(&mut manifest, path, None, &others).map(|()| manifest)
@@ -895,6 +894,7 @@ impl Workspace {
             checkouts.push((checkout.path.join(&*self.names.file), checkout, renamed));
         }
         self.join_checkouts(&mut joined);
+        let own_units = other_units::own_units(&joined.checkouts, &checkouts);
         let shared = match (text, self.workspace_manifest_input()) {
             (Some(text), _) => {
                 let path = self.manifest_file();
@@ -915,8 +915,7 @@ impl Workspace {
         };
         let mut shared = shared;
         let others = other_units::Others {
-            folders: &joined.checkouts,
-            units: &joined.units.iter().cloned().collect(),
+            checkouts: &own_units,
             deployed: shared
                 .iter()
                 .flat_map(|(_, shared)| shared.deployed.keys().cloned())
