@@ -5,6 +5,17 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.16.0] - 2026-12-23
+
+### Breaking
+
+- Before you upgrade, if you set `CRUMBKIT_USAGE_LOG=off` to keep mxv's
+  usage log off, set `MXV_USAGE_LOG=off` as well. mxv now reads only
+  `MXV_USAGE_LOG`, with the same values as before: `off`, or any
+  non-empty value other than `1`, `on`, `true` or `yes`, in any letter
+  case, turns the log off, and an empty value leaves it on. With only
+  `CRUMBKIT_USAGE_LOG=off` set, the upgraded mxv writes its log again.
+
 ### Added
 
 - `mxv self runs export` prints the records of mxv's usage log, oldest
@@ -68,17 +79,11 @@ workspace may need to act on.
   entry of its secret grant, now names the checkout of its app in `from`:
   `{"checkout": "<source>"}`, the source directory of the checkout whose
   `mxv.toml` declares the unit, or `"workspace"` for a unit of the
-  workspace manifest. A grant of one checkout names no checkout in its
-  entries, as before. In mxv-phase, `Grants::growth` takes a
-  `GrantRequest` for each app, and `SecretGrants::missing` and
-  `Phase::grant_secrets` take a `SecretRequest`, each of which names the
-  app's `GrantPlace` or none.
-- Before you upgrade, if you set `CRUMBKIT_USAGE_LOG=off` to keep mxv's
-  usage log off, set `MXV_USAGE_LOG=off` as well. mxv now reads only
-  `MXV_USAGE_LOG`, with the same values as before: `off`, or any
-  non-empty value other than `1`, `on`, `true` or `yes`, in any letter
-  case, turns the log off, and an empty value leaves it on. With only
-  `CRUMBKIT_USAGE_LOG=off` set, the upgraded mxv writes its log again.
+  workspace manifest. A
+  grant of one checkout names no checkout in its entries, as before. In
+  mxv-phase, `Grants::growth` takes a `GrantRequest` for each app, and
+  `SecretGrants::missing` and `Phase::grant_secrets` take a
+  `SecretRequest`, each of which names the app's `GrantPlace` or none.
 - mxv takes crumbkit 0.6.17 and adopts its standard's usage-log rules,
   KIT-8, KIT-USE-1 and KIT-USE-2, and multiverse follows the Rust
   standards at the commit that withdraws CLI-2 to CLI-7, whose rules
@@ -104,8 +109,8 @@ workspace may need to act on.
   ends every process that either started.
 - Ctrl-C at the password prompt of `caddy trust`, during `mxv proxy trust`
   or `mxv proxy install`, reaches caddy alone. mxv then reports that
-  `caddy trust` failed. Before, mxv ended with caddy.
-
+  `caddy trust` failed. Before, mxv ended with caddy. mxv's tests use a
+  stand-in for caddy, so a real password prompt is untested.
 - Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` while `mxv up` or `mxv restart`
   waits for a process to be ready stops the processes that the command
   started, and mxv exits with 128 plus the signal. Before, mxv ended and
@@ -152,6 +157,24 @@ workspace may need to act on.
 - `mxv up` refuses a manifest in which two MySQL accounts would get the same
   name because mxv shortens names longer than 32 bytes. Before, two logins
   that should be separate shared one account and one password.
+- The clones that mxv makes set git's `maintenance.auto` to false, so git
+  starts no background maintenance in them after a commit, fetch, merge or
+  pull. Before, that maintenance could make `mxv remove` straight after a
+  commit refuse with `mxv::remove::in_use`. `mxv archive` no longer names
+  this setting as configuration that exists only in the clone.
+- mxv's sandbox uses nono 0.83 in place of 0.82.
+
+### Old mirror folders and archive records
+
+If you ever gave mxv an origin that holds a password, check mxv's mirror
+folder, `$XDG_DATA_HOME/mxv/mirrors` (`~/.local/share/mxv/mirrors` when
+`XDG_DATA_HOME` is unset), and your archive records, which `mxv list
+--archived` lists and which are kept in `$XDG_STATE_HOME/mxv/archives`
+(`~/.local/state/mxv/archives` when `XDG_STATE_HOME` is unset), for that
+origin, and change the password. Remove such an archive with `mxv remove
+--archived NAME`. Remove such a mirror folder by hand only after you have
+removed every workspace and archive that uses it, because their clones
+borrow objects from it. mxv does not remove them for you.
 
 ## [0.15.0] - 2026-12-21
 
