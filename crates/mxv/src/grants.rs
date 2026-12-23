@@ -725,7 +725,7 @@ fn revoke_with(
         };
         match targets
             .iter_mut()
-            .find(|(target, _)| target.paths() == repository.paths())
+            .find(|(target, _)| target.same_grant(&repository))
         {
             Some((_, workspaces)) => {
                 if !workspaces.contains(&name.to_string()) {

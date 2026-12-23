@@ -2,7 +2,7 @@
 //! one yes, and of its revoke.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use phase::WorkspaceId;
 
@@ -25,6 +25,10 @@ const WRITES_OUT_AND_CACHE: &str =
 
 /// The unit of [`WRITES_OUT`] with no write path.
 const WRITES_NOTHING: &str = "[processes.worker]\nargv = [\"true\"]\npermissions = {}\n";
+
+/// The merged manifest of a workspace with the checkouts `auth` and `web`,
+/// whose unit `api` in the checkout `auth` runs outside the sandbox.
+const AUTH_API_UNSANDBOXED: &str = "[processes.auth-api]\nargv = [\"true\"]\n";
 
 /// A state directory and the workspaces whose grants the tests compare.
 struct Place {
@@ -57,6 +61,28 @@ impl Place {
             unmade_clone(),
         );
         Workspace::new(name.parse().unwrap(), path, vec![checkout])
+    }
+
+    /// Returns the workspace `name`, with a checkout of the repository at
+    /// `/nowhere/<repository>` in the folder `folder` for each pair of
+    /// `checkouts`, in order.
+    fn workspace_of(&self, name: &str, checkouts: &[(&str, &str)]) -> Workspace {
+        let path = self.dir.path().join(name);
+        let checkouts = checkouts
+            .iter()
+            .map(|(repository, folder)| {
+                fs::create_dir_all(path.join(folder)).unwrap();
+                Checkout::new(
+                    (*folder).to_owned(),
+                    &Path::new("/nowhere").join(repository),
+                    path.join(folder),
+                    name.to_owned(),
+                    "origin/main".to_owned(),
+                    unmade_clone(),
+                )
+            })
+            .collect();
+        Workspace::new(name.parse().unwrap(), path, checkouts)
     }
 }
 
@@ -199,4 +225,78 @@ fn revoke_of_one_repository_leaves_another_repositorys_grant() {
 
     assert!(ask(&runs, &web, UNSANDBOXED).is_some());
     assert_eq!(ask(&runs, &mail, UNSANDBOXED), None);
+}
+
+#[test]
+fn a_workspace_whose_checkouts_sit_in_other_folders_asks_again() {
+    let place = Place::new();
+    let runs = place.runs();
+    let first = place.workspace_of("first", &[("x", "auth"), ("y", "web")]);
+    let second = place.workspace_of("second", &[("x", "web"), ("y", "auth")]);
+    runs.grant(&ask(&runs, &first, AUTH_API_UNSANDBOXED).unwrap())
+        .unwrap();
+    assert_eq!(ask(&runs, &first, AUTH_API_UNSANDBOXED), None);
+
+    let again = ask(&runs, &second, AUTH_API_UNSANDBOXED);
+
+    assert!(
+        again.is_some(),
+        "the second workspace found the first's grant"
+    );
+}
+
+#[test]
+fn two_workspaces_of_the_same_repositories_in_the_same_folders_share_one_grant() {
+    let place = Place::new();
+    let runs = place.runs();
+    let first = place.workspace_of("first", &[("x", "auth"), ("y", "web")]);
+    let second = place.workspace_of("second", &[("y", "web"), ("x", "auth")]);
+    runs.grant(&ask(&runs, &first, AUTH_API_UNSANDBOXED).unwrap())
+        .unwrap();
+
+    assert_eq!(ask(&runs, &second, AUTH_API_UNSANDBOXED), None);
+}
+
+#[test]
+fn a_one_checkout_workspace_in_another_folder_keeps_its_grant() {
+    let place = Place::new();
+    let runs = place.runs();
+    let first = place.workspace_of("first", &[("x", "x")]);
+    let second = place.workspace_of("second", &[("x", "renamed")]);
+    runs.grant(&ask(&runs, &first, UNSANDBOXED).unwrap())
+        .unwrap();
+
+    assert_eq!(ask(&runs, &second, UNSANDBOXED), None);
+}
+
+#[test]
+fn revoke_of_a_workspace_of_several_checkouts_removes_the_grant_written_before_folders_were_recorded()
+ {
+    let place = Place::new();
+    let runs = place.runs();
+    let workspace = place.workspace_of("first", &[("x", "auth"), ("y", "web")]);
+    let before = phase::GrantScope::new(
+        "x-y",
+        [PathBuf::from("/nowhere/x"), PathBuf::from("/nowhere/y")],
+    );
+    let growth = phase::Grants::default().growth(&std::collections::BTreeMap::from([(
+        "auth-api".parse().unwrap(),
+        phase::Grant::Unsandboxed,
+    )]));
+    phase::Phase::new(place.dir.path().join("phase"))
+        .grant(&before, &growth)
+        .unwrap();
+    let repository = GrantRepository::of(&workspace).unwrap();
+    assert!(runs.holds(&repository));
+
+    let revoked = runs.revoke(&repository).unwrap();
+
+    assert!(revoked.permissions);
+    assert!(!runs.holds(&repository));
+    assert!(
+        phase::Phase::new(place.dir.path().join("phase"))
+            .granted(&before)
+            .unwrap()
+            .is_none()
+    );
 }

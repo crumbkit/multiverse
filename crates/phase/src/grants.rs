@@ -3,11 +3,12 @@
 //!
 //! A grant file is `<state_dir>/grants/<label>-<hash>.json`, where
 //! `<label>` is the scope's label reduced to letters, digits and hyphens,
-//! and `<hash>` is 16 hex digits of the SHA-256 of the scope's paths. It
-//! holds, for each app, either that the app may run outside the sandbox or
-//! the sets of paths it may write, ports it may listen on, apps and hosts
-//! it may connect to, and names of its secrets. It never holds a secret's
-//! value.
+//! and `<hash>` is 16 hex digits of the SHA-256 of the scope's paths and,
+//! when the scope names them, its checkouts' sources and prefixes. It
+//! holds the same paths and checkouts and, for each app, either that the
+//! app may run outside the sandbox or the sets of paths it may write, ports
+//! it may listen on, apps and hosts it may connect to, and names of its
+//! secrets. It never holds a secret's value.
 //!
 //! A grant only grows. [`Phase::grant`](crate::Phase::grant) takes an
 //! exclusive `flock` on the file's `.lock` beside it, reads the file again,
@@ -33,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -43,8 +44,12 @@ use crate::name::AppName;
 use crate::plan::{Permissions, STATE};
 use crate::record::store::{self, Unreplaced, replace_file, secure_dir, sync_directory, take_lock};
 
+mod secrets;
 #[cfg(test)]
 mod tests;
+
+pub use secrets::{SecretGrants, SecretRead};
+pub(crate) use secrets::{grant_secrets, read_secrets, secrets_path};
 
 /// The directory under phase's state directory that holds the grants.
 const GRANTS_DIR: &str = "grants";
@@ -73,13 +78,20 @@ const MOST_LABEL_BYTES: usize = 48;
 
 /// The repositories whose apps share one grant, such as the checkouts of a
 /// workspace, named by their source directories and a label that a person
-/// recognises in the grant file's name.
+/// recognises in the grant file's name. A scope whose app names come from
+/// its checkouts' folders, such as a workspace of several checkouts, also
+/// names each checkout's source and the prefix of its app names, so the
+/// grant of one folder layout never covers another.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrantScope {
     /// The label, reduced to letters, digits and hyphens.
     label: String,
     /// The source directories, sorted and without repeats.
     paths: Vec<PathBuf>,
+    /// Each checkout's source directory and the prefix of its app names,
+    /// sorted and without repeats, or none when the app names do not come
+    /// from the checkouts' folders.
+    checkouts: Vec<(PathBuf, String)>,
 }
 
 impl GrantScope {
@@ -107,7 +119,23 @@ impl GrantScope {
         Self {
             label,
             paths: paths.into_iter().collect(),
+            checkouts: Vec::new(),
         }
+    }
+
+    /// Returns this scope with `checkouts`, in any order: each checkout's
+    /// source directory and the prefix that its app names carry, such as
+    /// the prefix of its folder. A scope with checkouts names another grant
+    /// file than the same scope without them, and an empty list leaves the
+    /// scope as it was.
+    #[must_use]
+    pub fn with_checkouts(
+        mut self,
+        checkouts: impl IntoIterator<Item = (PathBuf, String)>,
+    ) -> Self {
+        let checkouts: BTreeSet<(PathBuf, String)> = checkouts.into_iter().collect();
+        self.checkouts = checkouts.into_iter().collect();
+        self
     }
 
     /// Returns the label as it appears in the grant file's name.
@@ -122,13 +150,36 @@ impl GrantScope {
         &self.paths
     }
 
+    /// Returns each checkout's source directory and the prefix of its app
+    /// names, sorted, or none for a scope without checkouts.
+    #[must_use]
+    pub fn checkouts(&self) -> &[(PathBuf, String)] {
+        &self.checkouts
+    }
+
     /// Returns the grant file's name without its extension:
-    /// `<label>-<16 hex digits of the SHA-256 of the paths>`.
+    /// `<label>-<16 hex digits of the SHA-256 of the paths>`. Each path is
+    /// hashed with a zero byte after it. A scope with checkouts then hashes
+    /// one more zero byte and each checkout's source and prefix, each with
+    /// a zero byte after it. A scope without checkouts hashes what every
+    /// earlier phase hashed, so its file keeps its name. Its paths are
+    /// sorted and hold no repeat, so only its first path can be empty, and
+    /// its bytes never hold two zero bytes in a row after the first byte,
+    /// which the bytes of a scope with checkouts do.
     fn stem(&self) -> String {
         let mut hasher = Sha256::new();
         for path in &self.paths {
             hasher.update(path.as_os_str().as_encoded_bytes());
             hasher.update([0]);
+        }
+        if !self.checkouts.is_empty() {
+            hasher.update([0]);
+            for (source, prefix) in &self.checkouts {
+                hasher.update(source.as_os_str().as_encoded_bytes());
+                hasher.update([0]);
+                hasher.update(prefix.as_bytes());
+                hasher.update([0]);
+            }
         }
         let digest = hasher.finalize();
         let mut stem = format!("{}-", self.label);
@@ -465,8 +516,55 @@ struct GrantsRecord {
     schema: String,
     /// The scope's source directories.
     paths: Vec<PathBuf>,
+    /// The scope's checkouts, left out of the file when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checkouts: Vec<CheckoutRecord>,
     /// Each app's grant.
     apps: BTreeMap<AppName, Grant>,
+}
+
+/// One checkout of a scope in a grant file: its source directory and the
+/// prefix of its app names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckoutRecord {
+    /// The checkout's source directory.
+    source: PathBuf,
+    /// The prefix of the checkout's app names.
+    prefix: String,
+}
+
+/// Returns the checkouts of `scope` as a grant file holds them.
+fn checkout_records(scope: &GrantScope) -> Vec<CheckoutRecord> {
+    scope
+        .checkouts
+        .iter()
+        .map(|(source, prefix)| CheckoutRecord {
+            source: source.clone(),
+            prefix: prefix.clone(),
+        })
+        .collect()
+}
+
+/// Returns the failure of the grant file `path`, whose `paths` are
+/// `paths` and whose checkouts are `checkouts`, when they are not those
+/// of `scope`.
+fn check_scope(
+    path: &Path,
+    scope: &GrantScope,
+    paths: &[PathBuf],
+    checkouts: &[CheckoutRecord],
+) -> Result<(), PhaseError> {
+    if paths != scope.paths {
+        return Err(other_repositories(path));
+    }
+    if checkouts != checkout_records(scope) {
+        return Err(unreadable(
+            path,
+            "it names other checkout folders than the ones its name was made from".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// The part of a grant file that phase reads first, so a newer file is
@@ -499,9 +597,7 @@ pub(crate) fn read(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants
     };
     let record: GrantsRecord =
         serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
-    if record.paths != scope.paths {
-        return Err(other_repositories(&path));
-    }
+    check_scope(&path, scope, &record.paths, &record.checkouts)?;
     Ok(Some(Grants { apps: record.apps }))
 }
 
@@ -605,6 +701,7 @@ pub(crate) fn grant(
     let record = GrantsRecord {
         schema: format!("{SCHEMA_PREFIX}{GRANTS_VERSION}"),
         paths: scope.paths.clone(),
+        checkouts: checkout_records(scope),
         apps: grants.apps.clone(),
     };
     let mut bytes =
@@ -704,219 +801,4 @@ fn remove_locked(target: &Path, lock_path: &Path, wait: Duration) -> Result<bool
     }
     sync_directory(dir)?;
     Ok(true)
-}
-
-/// One secret that a host reads for an app: the variable that receives
-/// it, the store that holds it, such as `1password`, and the reference the
-/// store reads, such as `op://acme-staging/auth/credential`. It never holds
-/// a value.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SecretRead {
-    /// The variable that receives the secret.
-    variable: String,
-    /// The store that holds it.
-    store: String,
-    /// The reference the store reads.
-    reference: String,
-}
-
-impl SecretRead {
-    /// Returns the read of `reference` from `store` into `variable`.
-    #[must_use]
-    pub fn new(variable: &str, store: &str, reference: &str) -> Self {
-        Self {
-            variable: variable.to_owned(),
-            store: store.to_owned(),
-            reference: reference.to_owned(),
-        }
-    }
-
-    /// Returns the variable that receives the secret.
-    #[must_use]
-    pub fn variable(&self) -> &str {
-        &self.variable
-    }
-
-    /// Returns the store that holds the secret.
-    #[must_use]
-    pub fn store(&self) -> &str {
-        &self.store
-    }
-
-    /// Returns the reference that the store reads.
-    #[must_use]
-    pub fn reference(&self) -> &str {
-        &self.reference
-    }
-}
-
-/// One entry of a secret grant file: a read and when a person granted it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SecretEntry {
-    /// The variable that receives the secret.
-    variable: String,
-    /// The store that holds it.
-    store: String,
-    /// The reference the store reads.
-    reference: String,
-    /// When the person answered yes, in UTC, such as
-    /// `2026-11-27T21:00:00Z`.
-    granted_at: String,
-}
-
-impl SecretEntry {
-    /// Reports whether the entry grants `read`.
-    fn grants(&self, read: &SecretRead) -> bool {
-        self.variable == read.variable
-            && self.store == read.store
-            && self.reference == read.reference
-    }
-}
-
-/// The secrets that a person let a host read for the apps of one scope.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SecretGrants {
-    /// Each app's entries, in the order they were granted.
-    apps: BTreeMap<AppName, Vec<SecretEntry>>,
-}
-
-impl SecretGrants {
-    /// Returns each read of `requested` that no entry grants, by app. A
-    /// read is granted only to the app that its entry names, and only for
-    /// the same variable, store and reference, so a changed reference is
-    /// not granted. It writes nothing.
-    #[must_use]
-    pub fn missing(
-        &self,
-        requested: &BTreeMap<AppName, Vec<SecretRead>>,
-    ) -> BTreeMap<AppName, Vec<SecretRead>> {
-        requested
-            .iter()
-            .filter_map(|(app, reads)| {
-                let granted = self.apps.get(app).map_or(&[][..], Vec::as_slice);
-                let missing: Vec<SecretRead> = reads
-                    .iter()
-                    .filter(|read| !granted.iter().any(|entry| entry.grants(read)))
-                    .cloned()
-                    .collect();
-                (!missing.is_empty()).then(|| (app.clone(), missing))
-            })
-            .collect()
-    }
-}
-
-/// The secret grant file as JSON.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SecretGrantsRecord {
-    /// The schema, `phase/secret-grants/v1`.
-    schema: String,
-    /// The scope's source directories.
-    paths: Vec<PathBuf>,
-    /// Each app's entries.
-    apps: BTreeMap<AppName, Vec<SecretEntry>>,
-}
-
-/// Returns the path of the secret grant file of `scope` under `state_dir`.
-pub(crate) fn secrets_path(state_dir: &Path, scope: &GrantScope) -> PathBuf {
-    state_dir
-        .join(GRANTS_DIR)
-        .join(format!("{}.{SECRETS_EXTENSION}", scope.stem()))
-}
-
-/// Returns the secret grants of `scope` under `state_dir`, or `None` when
-/// it has no secret grant file.
-///
-/// # Errors
-///
-/// Returns the errors of [`read`], for the secret grant file.
-pub(crate) fn read_secrets(
-    state_dir: &Path,
-    scope: &GrantScope,
-) -> Result<Option<SecretGrants>, PhaseError> {
-    let path = secrets_path(state_dir, scope);
-    let Some(bytes) = read_versioned(&path, SECRETS_SCHEMA_PREFIX, SECRETS_VERSION)? else {
-        return Ok(None);
-    };
-    let record: SecretGrantsRecord =
-        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
-    if record.paths != scope.paths {
-        return Err(other_repositories(&path));
-    }
-    Ok(Some(SecretGrants { apps: record.apps }))
-}
-
-/// Adds each read of `asked` to the secret grants of `scope` under
-/// `state_dir`, granted at `now`, while it holds the file's lock, waiting
-/// at most `wait`, and returns the grants as written. It reads the file
-/// again under the lock, so two grants at once keep both additions, and a
-/// read that is already granted keeps its first entry.
-///
-/// # Errors
-///
-/// Returns the errors of [`read_secrets`], [`PhaseError::GrantsBusy`] when
-/// another grant holds the lock for all of `wait`, and
-/// [`PhaseError::StateUnwritable`] when the file cannot be written.
-pub(crate) fn grant_secrets(
-    state_dir: &Path,
-    scope: &GrantScope,
-    asked: &BTreeMap<AppName, Vec<SecretRead>>,
-    now: SystemTime,
-    wait: Duration,
-) -> Result<SecretGrants, PhaseError> {
-    let dir = state_dir.join(GRANTS_DIR);
-    secure_dir(&dir)?;
-    let target = secrets_path(state_dir, scope);
-    let lock_path = dir.join(format!("{}.{SECRETS_EXTENSION}.lock", scope.stem()));
-    let Some(_lock) = take_lock(&lock_path, wait, &|| false)? else {
-        return Err(PhaseError::GrantsBusy {
-            path: lock_path,
-            waited: wait,
-        });
-    };
-    let mut grants = read_secrets(state_dir, scope)?.unwrap_or_default();
-    let granted_at = utc_text(now);
-    for (app, reads) in grants.missing(asked) {
-        grants
-            .apps
-            .entry(app)
-            .or_default()
-            .extend(reads.into_iter().map(|read| SecretEntry {
-                variable: read.variable,
-                store: read.store,
-                reference: read.reference,
-                granted_at: granted_at.clone(),
-            }));
-    }
-    let record = SecretGrantsRecord {
-        schema: format!("{SECRETS_SCHEMA_PREFIX}{SECRETS_VERSION}"),
-        paths: scope.paths.clone(),
-        apps: grants.apps.clone(),
-    };
-    let mut bytes =
-        serde_json::to_vec_pretty(&record).map_err(|error| PhaseError::StateUnwritable {
-            path: target.clone(),
-            source: io::Error::other(error),
-        })?;
-    bytes.push(b'\n');
-    replace_file(&target, &bytes).map_err(Unreplaced::into_error)?;
-    Ok(grants)
-}
-
-/// Returns `time` in UTC to the second, such as `2026-11-27T21:00:00Z`. A
-/// time before 1970 reads as 1970-01-01T00:00:00Z.
-fn utc_text(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
-    let (year, month, day) = crate::calendar::civil_from_days(seconds.div_euclid(86_400));
-    let of_day = seconds.rem_euclid(86_400);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        of_day / 3600,
-        of_day % 3600 / 60,
-        of_day % 60
-    )
 }
