@@ -96,9 +96,9 @@ workspace may need to act on.
   that `docker logs` started, such as the child of a `docker` wrapper
   script that does not exec. Before, that child ran on. Ctrl-C, `SIGHUP`,
   `SIGQUIT` or `SIGTERM` during `mxv logs` stops the read, and mxv ends as
-  the signal ends it, as before. mxv takes the log off `docker logs` as fast
-  as docker prints it, so its memory now holds any output that the reader,
-  such as a pager, has not yet taken.
+  the signal ends it, as before. While the reader, such as a pager, pauses,
+  mxv holds at most 16 MiB of the log and docker waits, and the end of the
+  log still arrives when the reader resumes after docker exits.
 - The check for commits that only a detached `HEAD` holds runs `git log`
   and `git patch-id` in process groups of their own, and at the deadline it
   ends every process that either started.
