@@ -31,7 +31,7 @@
 
 #![expect(
     clippy::disallowed_methods,
-    reason = "the tests read the real clock and the files and directories that they and the code under test write"
+    reason = "no limit: a docker that hangs holds up only the test run, and the tests read the real clock and the files and directories that they and the code under test write"
 )]
 #![expect(
     clippy::disallowed_macros,
@@ -125,7 +125,7 @@ impl OwnerLock {
 fn docker(args: &[&str]) -> Option<Output> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "the test fixture lists and removes objects in a real docker daemon"
+        reason = "no limit: the test fixture lists and removes objects in a real docker daemon, and a docker that hangs holds up only the test run"
     )]
     Command::new("docker").args(args).output().ok()
 }

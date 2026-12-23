@@ -484,7 +484,7 @@ impl Supervisor<'_> {
         sandbox_environment(self.spec, &mut command);
         #[expect(
             clippy::disallowed_methods,
-            reason = "crates/phase/src/engine/keeper/supervise.rs starts the keeper's app process (PROC-1)"
+            reason = "no limit: the app runs until it exits or its keeper stops it, and crates/phase/src/engine/keeper/supervise.rs starts the keeper's app process (PROC-1)"
         )]
         let spawned = command.spawn();
         let mut child = spawned.map_err(|error| format!("{program} cannot start: {error}"))?;

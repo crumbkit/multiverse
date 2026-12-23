@@ -28,7 +28,7 @@ use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::NeedsFailure;
 use crate::preflight::ApprovalsBusy;
 use crate::proxy::ProxyFailure;
-use crate::run::TaskFailure;
+use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure, RunFailure};
 
 /// A text that forges a line, hides a character and reverses the rest.
@@ -109,6 +109,7 @@ fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         structs {
             Unreachable { origin, consumer, need, reason }
             SharedFolder { folder, first, second } ApprovalsBusy { path }
+            SharedTask { workspace: WorkspaceName, task, checkouts = vec![hostile()] }
         }
         MxvFailure {
             NotFound { name: WorkspaceName } Replaced { name: WorkspaceName, id: WorkspaceId } Creating { name: WorkspaceName }
@@ -187,7 +188,7 @@ fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         }
         TaskFailure {
             Unknown { workspace: WorkspaceName, task, names = vec![hostile()], mise_unasked = true }
-            Ambiguous { workspace: WorkspaceName, task, checkouts = vec![hostile()] } JsonRefused {}
+            JsonRefused {} ; Ambiguous { 0 }
         }
         ExecFailure {
             NotRunning { workspace: WorkspaceName, process }

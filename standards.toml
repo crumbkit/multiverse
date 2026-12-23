@@ -56,16 +56,18 @@ groups = ["testing"]
 cases = ["lane", "multiverse", "postgres-18"]
 
 # The `lane` job's clippy and tests judge KIT-2, KIT-4, KIT-5, KIT-6,
-# KIT-7, KIT-8, KIT-DUR-1, KIT-DUR-2, KIT-PROC-1 and KIT-USE-2, and the
+# KIT-7, KIT-8, KIT-9, KIT-DUR-1, KIT-DUR-2, KIT-PROC-1 and KIT-USE-2, and the
 # `multiverse` job's skill check judges KIT-SKILL-1, so CI's `results` job
 # gives each of them its job's result through scripts/compliance-results.sh.
 # The same job gives the `lane` job's result to the rules of the Rust
 # standards that rust-standards.toml binds to it: BASE-5, BASE-21, BASE-24,
 # BASE-50, DUR-1 and DUR-4. No lane checks KIT-1, KIT-3 and KIT-USE-1 in
 # full, so each has a review here: the review of the pull request that
-# adopted crumbkit 0.6.5's standard checked KIT-1 and KIT-3 against mxv's
-# code, and the review of crumbkit/multiverse#273, which took crumbkit
-# 0.6.17 and named mxv's usage-log switch MXV_USAGE_LOG, checked KIT-USE-1. A row turns
+# adopted crumbkit 0.6.5's standard checked KIT-1 against mxv's code, the
+# review of crumbkit/multiverse#273, which took crumbkit 0.6.17 and named
+# mxv's usage-log switch MXV_USAGE_LOG, checked KIT-USE-1, and the review of
+# the pull request that took crumbkit 0.7.1, whose check_recoveries refuses
+# a command of mxv in a failure's prose, checked KIT-3. A row turns
 # stale after 90 days; nothing in multiverse asks for a new review sooner,
 # so a change to one of these rules or to the code it binds needs one by
 # hand.
@@ -77,8 +79,8 @@ on = 2026-12-05
 
 [[review]]
 rule = "crumbkit/KIT-3"
-by = "the review report of the pull request that adopted crumbkit 0.6.5's standard"
-on = 2026-12-05
+by = "the review report of the pull request that took crumbkit 0.7.1"
+on = 2026-12-23
 
 [[review]]
 rule = "crumbkit/KIT-USE-1"

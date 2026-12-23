@@ -22,13 +22,14 @@ use std::process::{Command, Output};
 /// lane's clippy and tests judge every rule but KIT-SKILL-1, whose check is
 /// the `skill check` step of the `multiverse` job. KIT-1, KIT-3 and
 /// KIT-USE-1 are judged by a review in standards.toml instead.
-const JOB_RULES: [(&str, &str); 11] = [
+const JOB_RULES: [(&str, &str); 12] = [
     ("KIT-2", "lane"),
     ("KIT-4", "lane"),
     ("KIT-5", "lane"),
     ("KIT-6", "lane"),
     ("KIT-7", "lane"),
     ("KIT-8", "lane"),
+    ("KIT-9", "lane"),
     ("KIT-DUR-1", "lane"),
     ("KIT-DUR-2", "lane"),
     ("KIT-PROC-1", "lane"),
@@ -90,7 +91,7 @@ const LINE_LIMIT: usize = 1_000;
 /// `JOB_RULES`.
 const GATES: [&str; 3] = ["lane", "multiverse", "postgres-18"];
 
-/// Each profile of crumbkit 0.6.17 with the prefix of its rule ids. The
+/// Each profile of crumbkit 0.7.1 with the prefix of its rule ids. The
 /// `crumbkit` profile's ids are `KIT-<number>`, so it comes last.
 const PROFILES: [(&str, &str); 5] = [
     ("crumbkit-durable", "KIT-DUR-"),
@@ -165,7 +166,7 @@ fn profile_of(rule: &str) -> &'static str {
                 .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
         })
         .map(|(profile, _)| *profile)
-        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.6.17"))
+        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.7.1"))
 }
 
 /// Returns the ids of the rules that the index standards/crumbkit.toml
@@ -220,7 +221,7 @@ fn standards_toml_adopts_the_rust_standards_and_crumbkits_standard_with_their_in
     let map = table("crumbkit-standards.toml");
     assert_eq!(string(&map, "schema"), "crumbkit/adoption/v1");
     let version = map_standards(&map);
-    assert_eq!(string(version, "version"), "0.6.17");
+    assert_eq!(string(version, "version"), "0.7.1");
     assert_eq!(
         string(version, "commit"),
         string(&table("standards/crumbkit.toml"), "commit"),
@@ -285,7 +286,9 @@ fn crumbkit_standards_toml_adopts_the_profile_of_each_crumbkit_crate_multiverse_
 }
 
 /// Returns the name of each crumbkit crate that the workspace names
-/// directly, of any kind, with the version Cargo.lock holds for it.
+/// directly, of any kind, with the version that Cargo.lock gives the
+/// workspace's own packages. Cargo.lock may hold an older version beside it
+/// for a dependency that still requires one, as deadband does.
 fn locked_crumbkit_crates() -> Vec<(String, String)> {
     let lock = table("Cargo.lock");
     let packages = tables(&lock, "package");
@@ -303,18 +306,35 @@ fn locked_crumbkit_crates() -> Vec<(String, String)> {
     named
         .into_iter()
         .map(|name| {
-            let versions: Vec<&str> = packages
+            let held: Vec<&str> = packages
                 .iter()
                 .filter(|package| string(package, "name") == name)
                 .map(|package| string(package, "version"))
                 .collect();
+            // A package of the workspace has no `source`. Its dependency is
+            // `<name>`, or `<name> <version>` when Cargo.lock holds several
+            // versions of it.
+            let used: BTreeSet<String> = packages
+                .iter()
+                .filter(|package| !package.contains_key("source"))
+                .flat_map(|package| strings(package, "dependencies"))
+                .filter_map(|dependency| {
+                    let mut words = dependency.split(' ');
+                    (words.next() == Some(name.as_str())).then(|| {
+                        words
+                            .next()
+                            .or_else(|| held.first().copied())
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
+                })
+                .collect();
             assert_eq!(
-                versions.len(),
+                used.len(),
                 1,
-                "Cargo.lock holds one {name}: {versions:?}"
+                "the workspace's packages use one {name}: {used:?} of {held:?}"
             );
-            let version = versions.first().map(|version| (*version).to_owned());
-            (name, version.unwrap_or_default())
+            (name, used.into_iter().next().unwrap_or_default())
         })
         .collect()
 }
@@ -330,6 +350,28 @@ fn cargo_lock_holds_the_crumbkit_version_that_crumbkit_standards_toml_names() {
              {version}; move the map, its commit and standards/crumbkit.toml with the crate"
         );
     }
+}
+
+/// Checks the package `name` under crates/ against KIT-9. `conventions!`
+/// runs the same check on crates/mxv alone, and KIT-9 binds the whole
+/// program.
+fn check_process_starts_of(name: &str) {
+    crumbkit_test::check_process_starts(root().join("crates").join(name));
+}
+
+#[test]
+fn each_process_that_multiverse_starts_has_a_limit_or_says_why_it_has_none() {
+    check_process_starts_of("multiverse");
+}
+
+#[test]
+fn each_process_that_phase_starts_has_a_limit_or_says_why_it_has_none() {
+    check_process_starts_of("phase");
+}
+
+#[test]
+fn mxv_services_starts_no_process_without_a_limit_or_a_reason() {
+    check_process_starts_of("services");
 }
 
 #[test]

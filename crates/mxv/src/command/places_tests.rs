@@ -8,14 +8,16 @@ use std::path::{Path, PathBuf};
 use crumbkit::Failure as _;
 use multiverse::{Allow, BoardMount, Operation, RepoUrlError};
 
-use super::testing::{UNPRINTABLE, VALUES, advice, check_read_back, leaves_out, lines, words};
+use super::testing::{
+    UNPRINTABLE, VALUES, advice, check_read_back, leaves_out, lines, run_line, words,
+};
 use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
 use crate::failures::MxvFailure;
 use crate::failures::origin::repository_origin_recovery;
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
-use crate::run::TaskFailure;
+use crate::run::SharedTask;
 use crate::run_failures::hints::{volume_copy, volumes_renamed};
 
 #[test]
@@ -299,26 +301,31 @@ fn a_checkout_whose_origin_names_no_hosted_repository_is_one_word_of_git_remote_
 }
 
 #[test]
-fn an_ambiguous_task_is_one_word_of_mxv_run() {
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let text = advice(
-            &TaskFailure::Ambiguous {
-                workspace: "triage".to_owned(),
-                task: value.to_owned(),
-                checkouts: vec!["app".to_owned(), "api".to_owned()],
-            }
-            .recovery(),
-        );
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "mxv", value), "{text}");
-            continue;
+fn an_ambiguous_task_is_one_word_of_mxv_run_in_each_checkout() {
+    // crumbkit leaves a call with one of `UNPRINTABLE` out of the text.
+    for value in VALUES {
+        let failure = SharedTask {
+            workspace: "triage".to_owned(),
+            task: value.to_owned(),
+            checkouts: vec!["app".to_owned(), "api".to_owned()],
+        };
+        let mut steps = vec![failure.recovery()];
+        steps.extend(failure.alternatives());
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        for (step, checkout) in steps.iter().zip(["app", "api"]) {
+            check_read_back(
+                &run_line(step),
+                &[words(&[
+                    "mxv",
+                    "run",
+                    "--workspace",
+                    "triage",
+                    "--repo",
+                    checkout,
+                    value,
+                ])],
+            );
         }
-        check_read_back(
-            &text,
-            &[words(&[
-                "mxv", "run", "-w", "triage", "--repo", "app", value,
-            ])],
-        );
     }
 }
 
@@ -508,15 +515,21 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
                 "origin",
             ])],
         );
-        let ambiguous = TaskFailure::Ambiguous {
+        let ambiguous = SharedTask {
             workspace: "triage".to_owned(),
             task: value.to_owned(),
             checkouts: vec!["app".to_owned()],
         };
         check_read_back(
-            &advice(&ambiguous.recovery()),
+            &run_line(&ambiguous.recovery()),
             &[words(&[
-                "mxv", "run", "-w", "triage", "--repo", "app", value,
+                "mxv",
+                "run",
+                "--workspace",
+                "triage",
+                "--repo",
+                "app",
+                value,
             ])],
         );
         let board = format!("/b/{value}");

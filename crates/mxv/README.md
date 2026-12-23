@@ -2946,7 +2946,7 @@ is never followed. It refuses, and changes nothing, in these cases:
   commits. mxv also checks this when the checkout's directory is already
   gone, from the `HEAD` that the repository still holds for it.
 - git lists a worktree as locked for a reason other than `initializing`.
-  The refusal is `mxv::checkout::locked`, and its hint names the
+  The refusal is `mxv::checkout::locked`, and its next step names the
   `git worktree unlock` command to run when nothing else uses the checkout.
   A lock with the reason `initializing`, which a killed `git worktree add`
   leaves, is removed without asking.
@@ -2976,7 +2976,7 @@ never deletes an unmerged branch. The merge check reads the base as the
 repository last fetched it, so a branch that was merged by squashing reads as
 unmerged and is kept.
 
-Each refusal's hint names the `mxv remove` command to run after fixing the
+Each refusal's next step names the `mxv remove` command to run after fixing the
 cause, and the refusals that a flag overrides also offer that command as an
 alternative, such as `mxv remove <name> --force --yes`. Each command keeps
 the flags that the refused run gave and has `--yes`, so it runs without a

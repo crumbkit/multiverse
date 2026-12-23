@@ -80,7 +80,9 @@ toml = { workspace = true, features = ["parse"] }
 # allows. The tag is deadband's v0.4.0, which requires crumbkit 0.6.0, gives
 # `Asked` its `workspace` field, parses its configuration with toml, finds the
 # daemon's socket in the per-user temporary directory and reads ages with jiff
-# in place of the unmaintained humantime (RUSTSEC-2026-0542). The version
+# in place of the unmaintained humantime (RUSTSEC-2026-0542). mxv passes it
+# no crumbkit type, so the crumbkit 0.6 that it requires builds beside the
+# newer one that mxv names. The version
 # keeps cargo-deny's wildcard check passing. `cargo publish` would use that
 # version and look for it on crates.io, so publishing mxv fails until deadband
 # is published there and this line names only the version. Without default

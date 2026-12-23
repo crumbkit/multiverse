@@ -7,7 +7,7 @@
 # crates/mxv checks.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.6.17", commit = "d315ebc5d47eac841cf827c58ae503764b9c4d93" }
+standards = { version = "0.7.1", commit = "5c121d5a11b5c73074773f4fd4a8b9b3c924a0fa" }
 
 # crates/mxv/Cargo.toml names crumbkit, crumbkit-skills and
 # crumbkit-usage, crates/multiverse/Cargo.toml and crates/phase/Cargo.toml
@@ -73,6 +73,15 @@ rule = "KIT-8"
 owners = ["crates/mxv/src/main.rs", "crates/mxv/src/signals.rs"]
 checks = ["crates/mxv/tests/usage.rs runs the built `mxv` once with `XDG_STATE_HOME` set to a temporary folder and reads exactly one line from `<folder>/mxv/usage.jsonl`"]
 note = "multiverse releases one binary, `mxv`, whose main starts crumbkit-usage's log through mxv::start_usage_log. The runs that phase starts as `mxv phase ...` are mxv's own helpers, not commands a person runs, and write no line."
+
+[[binding]]
+rule = "KIT-9"
+owners = ["crates/multiverse/src/process.rs", "crates/multiverse/src/git.rs", "crates/multiverse/src/git/detached.rs", "crates/multiverse/src/proxy/process.rs", "crates/multiverse/src/runs/phased/task.rs", "crates/phase/src/engine/exec.rs", "crates/phase/src/engine/probe/command.rs", "crates/phase/src/engine/container/command.rs", "crates/phase/src/engine/container/command/stream.rs", "crates/phase/src/engine/keeper/spawn.rs", "crates/phase/src/engine/keeper/supervise.rs"]
+checks = [
+  "check_process_starts, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs, which reads crates/mxv/src",
+  "check_process_starts on crates/multiverse, crates/phase and crates/services, in crates/mxv/tests/standards.rs, because conventions! reads only the package that calls it",
+]
+note = "A run through crumbkit_process::run sets a deadline, or the comment above its options starts with `// no limit:`. Each start outside it, and each place that holds a child, has a reason that starts with `no limit:` or `own limit:`. crates/mxv/src starts no process."
 
 [[binding]]
 rule = "KIT-USE-1"

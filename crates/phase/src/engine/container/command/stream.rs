@@ -287,6 +287,9 @@ impl Streaming {
     fn start(command: Command) -> std::io::Result<Self> {
         let (sender, receiver) = queue();
         let stop = crumbkit_process::Cancel::new();
+        // no limit: a follow of a container's log lasts as long as the
+        // container runs or the reader reads, and `finish` stops the program
+        // when the idle time passes, the caller cancels or the reader stops.
         let options = RunOptions::new()
             .stdout(Capture::tail(0))
             .stderr(Capture::tail(0))

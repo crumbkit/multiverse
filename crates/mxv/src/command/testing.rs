@@ -2,7 +2,10 @@
 //! values that a shell would split or expand, and the check that reads each
 //! printed command line back through sh, bash, zsh and fish.
 
-use crumbkit::Recovery;
+use clap::CommandFactory as _;
+use crumbkit::{Recovery, RenderCall as _, Then};
+
+use crate::cli::Cli;
 
 /// The values that each place puts into its command lines, each of which a
 /// shell would split, expand or read as something else when unquoted.
@@ -19,6 +22,21 @@ pub(crate) fn advice(recovery: &Recovery) -> String {
         return text.clone();
     }
     panic!("{recovery:?} names no step in words")
+}
+
+/// Returns the command line that `recovery` runs, at once or after its
+/// repair, as crumbkit renders it against mxv's command tree, between
+/// backticks as a `help:` line shows it.
+pub(crate) fn run_line(recovery: &Recovery) -> String {
+    let (Recovery::Run(call)
+    | Recovery::After {
+        then: Then::Run(call),
+        ..
+    }) = recovery
+    else {
+        panic!("{recovery:?} runs no command")
+    };
+    format!("`{}`", call.render(&mut Cli::command()).unwrap())
 }
 
 /// Returns whether `text` holds no command line of `program` between

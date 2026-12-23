@@ -4,7 +4,7 @@ use std::path::Path;
 use clap::Parser as _;
 use multiverse::{Manifest, MiseListing, MiseTaskName, TaskHome, TaskName};
 
-use super::{Home, TaskFailure, TaskRef, info_line, names, resolve};
+use super::{Home, SharedTask, TaskFailure, TaskRef, info_line, names, resolve};
 use crate::cli::{Cli, RunArgs, Verb};
 use crate::failures::rendered;
 
@@ -87,7 +87,7 @@ fn a_name_in_two_checkouts_is_refused_and_names_them() {
     let error = resolve("triage", &homes, "check").unwrap_err();
     assert!(matches!(
         error,
-        TaskFailure::Ambiguous { checkouts, .. } if checkouts == ["api", "web"]
+        TaskFailure::Ambiguous(SharedTask { checkouts, .. }) if checkouts == ["api", "web"]
     ));
 }
 
@@ -124,20 +124,21 @@ fn a_mise_name_is_not_found_when_mise_refused() {
     ));
 }
 
-/// What each case of the test below gave when `TaskFailure` had a
-/// hand-written `Failure` impl, recorded from that impl.
+/// What each case of the test below gives. A name that several checkouts
+/// hold offers one run for each of them, the first checkout's first.
 const TASK_FAILURES: &str = r#"mxv::task::unknown exits 1
   recovery Run(Call { target: Command { path: ["run"], args: [Value { id: "workspace", value: "triage" }] }, slot: None, root: [] })
   field workspace = Text("triage")
   field task = Text("test")
   field names = List([Text("check"), Text("lint")])
 mxv::task::ambiguous exits 1
-  recovery Hint("choose a checkout with --repo, such as `mxv run -w triage --repo app test`")
+  recovery Run(Call { target: Command { path: ["run"], args: [Value { id: "workspace", value: "triage" }, Value { id: "repo", value: "app" }, Value { id: "words", value: "test" }] }, slot: None, root: [] })
+  alternative Run(Call { target: Command { path: ["run"], args: [Value { id: "workspace", value: "triage" }, Value { id: "repo", value: "api" }, Value { id: "words", value: "test" }] }, slot: None, root: [] })
   field workspace = Text("triage")
   field task = Text("test")
   field checkouts = List([Text("app"), Text("api")])
 mxv::task::ambiguous exits 1
-  recovery Hint("choose a checkout with --repo, such as `mxv run -w triage --repo CHECKOUT test`")
+  recovery Run(Call { target: Command { path: ["run"], args: [Value { id: "workspace", value: "triage" }, Placeholder("repo"), Value { id: "words", value: "test" }] }, slot: None, root: [] })
   field workspace = Text("triage")
   field task = Text("test")
   field checkouts = List([])
@@ -147,11 +148,13 @@ crumbkit::cli::usage exits 2
 "#;
 
 #[test]
-fn task_failures_give_the_code_exit_recovery_and_fields_recorded_from_their_hand_written_impl() {
-    let ambiguous = |checkouts: &[&str]| TaskFailure::Ambiguous {
-        workspace: "triage".to_owned(),
-        task: "test".to_owned(),
-        checkouts: checkouts.iter().map(|&folder| folder.to_owned()).collect(),
+fn each_task_failure_gives_its_code_exit_steps_and_fields() {
+    let ambiguous = |checkouts: &[&str]| {
+        TaskFailure::Ambiguous(SharedTask {
+            workspace: "triage".to_owned(),
+            task: "test".to_owned(),
+            checkouts: checkouts.iter().map(|&folder| folder.to_owned()).collect(),
+        })
     };
     let cases = [
         TaskFailure::Unknown {

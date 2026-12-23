@@ -602,12 +602,12 @@ pub(crate) fn run(
     }
     #[expect(
         clippy::disallowed_methods,
-        reason = "crates/phase/src/engine/exec.rs starts the command of Phase::exec and waits for it (PROC-1)"
+        reason = "no limit: the caller's command runs until it ends or `cancel` stops it, and crates/phase/src/engine/exec.rs starts the command of Phase::exec and waits for it (PROC-1)"
     )]
     let spawned = command.spawn();
     #[expect(
         clippy::disallowed_types,
-        reason = "crates/phase/src/engine/exec.rs holds the command of Phase::exec until it ends (PROC-1)"
+        reason = "no limit: the caller's command runs until it ends or `cancel` stops it, and crates/phase/src/engine/exec.rs holds the command of Phase::exec until then (PROC-1)"
     )]
     let mut child: std::process::Child = spawned?;
     // `command` holds the environment's values, so it goes before the wait.

@@ -1117,7 +1117,11 @@ fn the_refusal_of_a_task_that_two_checkouts_hold_escapes_their_folders() {
         "mxv::task::ambiguous",
     );
 
-    assert_three_escaped(document["recovery"]["text"].as_str().unwrap());
+    assert_eq!(document["recovery"]["kind"], "run", "{document}");
+    assert_eq!(
+        document["alternatives"][0]["call"], "mxv run --workspace hidden --repo second check",
+        "{document}"
+    );
     assert_eq!(
         document["fields"]["checkouts"][0], HOSTILE_FOLDER,
         "{document}"

@@ -83,6 +83,16 @@ pub(super) fn run_removal(name: &str, allow: Allow) -> Recovery {
     Recovery::Run(Call::typed(remove_words(name, allow, "--yes")))
 }
 
+/// Returns the recovery that makes `repair` and then runs the removal of
+/// the workspace `name` with the flags of `allow` and `--yes`. `repair`
+/// names no mxv command, because a command belongs in a typed call.
+pub(super) fn removal_after(repair: impl Into<String>, name: &str, allow: Allow) -> Recovery {
+    Recovery::after(
+        repair,
+        Then::Run(Call::typed(remove_words(name, allow, "--yes"))),
+    )
+}
+
 /// Returns `allow` with discarding changes allowed as well.
 pub(super) const fn forced(allow: Allow) -> Allow {
     Allow {

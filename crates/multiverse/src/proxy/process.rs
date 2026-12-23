@@ -155,6 +155,8 @@ pub(super) fn trust(caddy: &Path, socket: &Path) -> std::io::Result<ExitStatus> 
         .arg("trust")
         .arg("--address")
         .arg(format!("unix/{}", socket.display()));
+    // no limit: a person types the password that the system asks for, and a
+    // Ctrl-C at the terminal reaches caddy.
     let options = RunOptions::new()
         .stdin(Input::Inherit)
         .stdout(Capture::inherit())
@@ -181,7 +183,7 @@ pub(super) fn at_terminal(words: &[String]) -> std::io::Result<ExitStatus> {
     };
     #[expect(
         clippy::disallowed_methods,
-        reason = "crates/multiverse/src/proxy/process.rs runs sudo for the person at a terminal (PROC-1)"
+        reason = "no limit: a person types the password that sudo asks for at the terminal, and crates/multiverse/src/proxy/process.rs runs sudo for them (PROC-1)"
     )]
     Command::new(program).args(arguments).status()
 }
