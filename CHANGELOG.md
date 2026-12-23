@@ -7,6 +7,110 @@ workspace may need to act on.
 
 ### Added
 
+- mxv-phase exports `exit_status`, which gives the standard library's
+  `ExitStatus` for a crumbkit-process `Status`, and `LogRequest` has a
+  public `cancel` field, which stops a read of a log once it is set. Two
+  `Cancel` values are equal when they are clones of one flag.
+
+### Changed
+
+- `mxv logs` of a container runs `docker logs` in a process group of its
+  own. When mxv stops it, because the reader stopped, docker printed
+  nothing for the idle time or a signal reached mxv, it ends every process
+  that `docker logs` started, such as the child of a `docker` wrapper
+  script that does not exec. Before, that child ran on. Ctrl-C, `SIGHUP`,
+  `SIGQUIT` or `SIGTERM` during `mxv logs` stops the read, and mxv ends as
+  the signal ends it, as before. mxv takes the log off `docker logs` as fast
+  as docker prints it, so its memory now holds any output that the reader,
+  such as a pager, has not yet taken.
+- The check for commits that only a detached `HEAD` holds runs `git log`
+  and `git patch-id` in process groups of their own, and at the deadline it
+  ends every process that either started.
+- Ctrl-C at the password prompt of `caddy trust`, during `mxv proxy trust`
+  or `mxv proxy install`, reaches caddy alone. mxv then reports that
+  `caddy trust` failed. Before, mxv ended with caddy.
+
+- Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` while `mxv up` or `mxv restart`
+  waits for a process to be ready stops the processes that the command
+  started, and mxv exits with 128 plus the signal. Before, mxv ended and
+  left them running. A second signal during that stop ends mxv at once.
+- `SIGTERM` during a build of `mxv up` or `mxv restart` ends the build's
+  process group, and mxv exits with 143. Before, the build ran on after
+  mxv ended.
+- A run started with `SIGINT` ignored no longer has its builds cancelled by
+  `SIGINT`.
+- `SIGTERM` to `mxv exec` alone stops the command, and mxv ends as
+  `SIGTERM` ends it once the command has ended. Before, the command ran on.
+- When `mxv up` fails and cannot stop a unit that it started, it prints a
+  warning that names the unit, phase's reason and the `mxv down` command
+  that stops it.
+- multiverse and mxv-phase hold the secrets they pass to a process or a
+  container in secrecy types, which overwrite each value with zeros when it
+  drops. `Redacted` implements secrecy's `ExposeSecret<str>` in place of
+  its crate-private `reveal`.
+- multiverse's compliance report judges BASE-5, BASE-21, BASE-24, BASE-50,
+  DUR-1 and DUR-4 of the Rust standards by the result of the `lane` job, and
+  records an opt-out of PROC-1 with its reason. A failing `lane` on main now
+  marks these rules failing.
+- mxv-phase syncs its state directory after it creates the digest key file,
+  so a new key survives a power loss. A directory that cannot be synced
+  fails the creation.
+- dynoxide-rs is now 5.0.1, the library of Dynoxide 1.9.1, in place of
+  4.1.1 (Dynoxide 1.8.1). A workspace's `dynamodb` service answers four
+  requests differently:
+  - CreateTable with neither `BillingMode` nor `ProvisionedThroughput`
+    fails with `ValidationException` and creates no table. Before, it made
+    a provisioned table with no throughput. mxv's own provisioning sends
+    `PAY_PER_REQUEST` and is unaffected, but an app that creates its own
+    tables must set `BillingMode` or give a `ProvisionedThroughput`.
+  - Table names and index names that differ only in case are kept apart,
+    as DynamoDB keeps them. Before, CreateTable `users` beside `Users` was
+    refused. A Query must name an index in its exact case.
+  - `if_not_exists` with a `list_append` as its fallback, such as
+    `SET c = if_not_exists(c, list_append(:a, :b))`, is refused. Before, it
+    was accepted.
+  - A request with an `Origin` header whose host is not `localhost`,
+    `127.0.0.1` or `[::1]` gets `403`. AWS SDKs and the AWS CLI send no
+    `Origin` and are unaffected. A web page served from another host can no
+    longer call the service.
+- `mxv up` refuses a manifest in which two MySQL accounts would get the same
+  name because mxv shortens names longer than 32 bytes. Before, two logins
+  that should be separate shared one account and one password.
+
+## [0.15.0] - 2026-12-21
+
+### Added
+
+- `mxv proxy forward install` gives each route's name no port on a Mac,
+  such as `https://web.reading-list.mxv.localhost`. It runs the new helper
+  `mxv-forward` as root once through sudo, which installs four launchd jobs
+  that listen on 127.0.0.1 and ::1 at ports 80 and 443 and pass each
+  connection, as the person, to Caddy's sockets. `mxv proxy forward remove`
+  takes it away. `mxv proxy check` has a `forward` row on macOS. The release
+  archives hold `mxv-forward` beside `mxv`.
+
+### Changed
+
+- On macOS the proxy's default addresses are `127.0.0.1:8080` and
+  `127.0.0.1:8443`, because macOS lets only root listen below port 1024 on a
+  loopback address. URLs carry port 8443 there until the forwarder is
+  installed. Linux keeps 80 and 443.
+- `mxv proxy check` says that an address is free when Caddy runs with no
+  route, because Caddy then listens on neither address. On a Mac it no
+  longer advises stopping the program that holds port 80 or 443.
+
+## [0.14.0] - 2026-12-20
+
+### Added
+
+- A `postgres` service takes `createdb = true`, which lets its owner role
+  create databases in the workspace's cluster, so an app whose test suite
+  creates its own databases can run it. It is off by default.
+
+## [0.13.0] - 2026-12-19
+
+### Added
+
 - `mxv add --needed` adds each repository that a required need of the
   workspace's checkouts names and the workspace lacks, and follows the
   needs of each one added. `--dry-run` lists them first and adds nothing.
@@ -22,17 +126,56 @@ workspace may need to act on.
 
 ### Changed
 
+- mxv: suggested git, docker, board and mxv commands quote each value,
+  so a name with a space or a quote pastes as one word. A value that
+  holds a backtick, a line feed or another control character leaves the
+  command out of the hint. An origin that holds a backtick is refused, as
+  no hosted repository's name holds one. The message of a failed `board mount update`
+  names neither the board nor the mount, which the warning of `mxv sweep`
+  names in the command that runs it again.
+- In the multiverse library, `RepoUrlError` gains the variant `Character`,
+  which `RepoOrigin::parse` returns for an origin that holds a backtick,
+  and `mxv new --repo` and `mxv add --repo` refuse such a URL in its own
+  words.
+- mxv: the results of `mxv remove`, `mxv archive`, `mxv restore` and
+  `mxv repair`, the `warning:` lines, the `info:` lines of `mxv run` and
+  `mxv add --needed`, and the questions print a control character, a
+  format character or a line separator in a file name, branch, origin or
+  path as its escape, such as `\u{a}`, so each name stays on its own
+  line. `--json` keeps each name as it is.
 - mxv asks the questions of `mxv up`, `mxv restart`, `mxv grant`,
   `mxv preflight`, `mxv proxy install` and `mxv proxy trust` only when a
   person can answer them, meaning at a terminal with no coding agent running
   mxv, as `mxv remove` already did, so an agent in a
   terminal pane gets the refusal a script gets instead of a question it
   cannot answer.
+- `mxv exec` and `mxv run` now tell the command when a coding agent is running
+  mxv. They pass the agent's id as `AI_AGENT`, for example
+  `AI_AGENT=claude-code`. If that command runs mxv again, the inner mxv knows
+  that an agent is running it and does not ask questions that only a person
+  may answer. Before, an `mxv up` or `mxv grant` inside the command could ask
+  the agent to grant permissions. Other tools that read `AI_AGENT` may change
+  their output or stop prompting too. If the manifest sets `AI_AGENT` for the
+  command, the command gets that value instead. When mxv detects no agent, it
+  does not add `AI_AGENT`. In the library, `Exec::run` and `PreparedTask::run`
+  take an `Option<AgentMarker>`.
 - The failure code `mxv::proxy::trust_needs_terminal` is renamed
   `mxv::proxy::trust_needs_person`. `mxv proxy trust` and
   `mxv proxy install` return it whenever no person can answer the trust
   question, including when a coding agent runs them at a terminal.
   A script that matches on the old code must match on the new one.
+- A workspace clone of a repository whose origin holds sign-in details,
+  which may be a user name, a password or a token, no longer copies them
+  into the clone's `.git/config`, except an SSH user name. `mxv new` and
+  `mxv add` say when they left sign-in details out.
+- `mxv new --repo`, a need's `repo` and a deployed table's `repo` accept an
+  SSH user name with an encoded character when it decodes to letters, digits
+  or `@._+-`, such as `first.last%40example.com`. A URL's host must hold
+  only ASCII letters, digits or `._+-`, or be an IPv6 address in brackets.
+- mxv refuses a repository's own origin that is a `git://` URL with a user
+  name or a password, because git reads them as a part of the host's name.
+- When git cannot fetch from an origin, mxv's error gives the host and the
+  cause in mxv's own words. `git ls-remote <ORIGIN>` shows git's own words.
 - `mxv sweep` and the sweep before `mxv new` say that mxv could not check
   whether a branch merged, and why, when `gh` is missing, fails, times out
   or prints a list that mxv cannot read. Before, they said the branch was
@@ -53,9 +196,35 @@ workspace may need to act on.
   `Result<TaskName, BadName>`, in place of `Option`. mxv-phase adds
   `check_unit_name` and refuses a host process whose program is empty with
   `ProcessProblem::EmptyProgram`.
+- In its questions, and in the refusals that list a repository's paths
+  or branches, mxv writes each invisible formatting character as a code,
+  such as `\u{200b}` for a zero-width space. A name that holds one
+  therefore no longer looks like the same name without it. Names that
+  need such a character, such as some Persian words and joined emoji,
+  show the code too.
 
 ### Fixed
 
+- The fetch of the merged check of `mxv sweep`, and of the sweep that
+  `mxv new` runs first, uses the proxy that your own git config names for
+  origin, or else the proxy of the `https_proxy`, `http_proxy` or
+  `all_proxy` variable that git reads for origin, when the workspace
+  clone's own `.git/config` names a proxy (`remote.origin.proxy`,
+  `http.proxy` or `http.<url>.proxy`) or when mxv cannot read that
+  config, so the host that mxv's message names is the host that git
+  contacted. mxv chooses that proxy by the URL that git fetches origin
+  from, after your `url.<base>.insteadOf` rewrites. In a checkout that
+  an older mxv made as a git worktree, a proxy in your own repository's
+  `.git/config` stays in place. When mxv can read neither that config
+  nor your own, cannot tell which of your proxies git would use for
+  origin, or fails to read a proxy variable or to match origin's URL,
+  the fetch does not run and mxv says it could not read git's settings.
+  The rest of the clone's config and its hooks apply to mxv's git
+  commands in the clone, including that fetch under `mxv sweep
+  --dry-run`, as they apply to every git command there. A failed fetch
+  through a proxy names the proxy, with no user name or password, as the
+  host that git could not reach. A fetch that `no_proxy` or `NO_PROXY`
+  sends past the proxy names origin's host.
 - `mxv up` and `mxv restart` no longer print a 1Password reference that a
   workspace manifest chose when starmap rejects it. The failure names the
   manifest and starmap's problem codes, and ends "check the manifest's
@@ -63,9 +232,16 @@ workspace may need to act on.
   manifest's secret sources also names only the codes, and ends "check the
   manifest's secret sources and the starmap binds". mxv takes starmap
   0.4.6.
-- `mxv up` refuses a manifest in which two MySQL account names shorten to
-  the same name. Before, two logins that should be separate shared one
-  account and one password, and that account could reach both databases.
+- `mxv logs` prints the log of a unit in mxv's run record even when the
+  workspace's manifest, such as its `mxv.toml`, cannot be read or does
+  not parse. It warns on standard error that the manifest cannot be
+  used. Before, it failed and printed no log lines. The record holds
+  each unit that `mxv up` started until mxv stops it or cleans up after
+  it, for example when `mxv down` runs or when a failed `mxv up` stops
+  the units it had started. A unit that ends by itself stays in the
+  record until then. For a unit that is not in the record, `mxv logs`
+  still fails with the manifest's error, such as
+  `mxv::manifest::invalid`, because the manifest may declare the unit.
 
 ## [0.12.0] - 2026-12-15
 

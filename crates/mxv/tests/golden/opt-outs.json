@@ -215,6 +215,35 @@
     },
     {
       "rule": "examples/run",
+      "applies_to": "mxv proxy forward install",
+      "reason": "The command runs on a Mac only, asks a person at a terminal and runs sudo, which a test cannot answer; the unit tests of mxv's forward module provoke each failure with stand-in steps, and tests/forward.rs runs the helper.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
+      "applies_to": "mxv proxy forward remove",
+      "reason": "The command runs on a Mac only, asks a person at a terminal and runs sudo, which a test cannot answer; the unit tests of mxv's forward module provoke each failure with stand-in steps, and tests/forward.rs runs the helper.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "effects/yes",
+      "applies_to": "mxv proxy forward remove",
+      "reason": "The command runs sudo at a terminal, so a person types the password before anything changes, and it deletes only the forwarder that mxv proxy forward install wrote.",
+      "costs": [
+        "An agent without a terminal cannot run the command, or the command runs without asking anyone."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
       "applies_to": "mxv proxy check",
       "reason": "The command exits with 1 while anything is missing, and the fixture's machine has no Caddy; tests/proxy.rs checks its rows and its exit code.",
       "costs": [
@@ -279,16 +308,44 @@
     },
     {
       "rule": "help-budget/command",
+      "applies_to": "mxv new",
+      "reason": "The page says that each note prints on standard error, beside seven options and two examples.",
+      "costs": [
+        "Each read of the page can cost 70 bytes more than the default, about 18 tokens."
+      ],
+      "budget": {
+        "bytes": 1270,
+        "default": 1200,
+        "extra_bytes": 70,
+        "extra_tokens": 18
+      }
+    },
+    {
+      "rule": "help-budget/command",
       "applies_to": "mxv add",
       "reason": "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
       "costs": [
-        "Each read of the page can cost 200 bytes more than the default, about 50 tokens."
+        "Each read of the page can cost 210 bytes more than the default, about 53 tokens."
       ],
       "budget": {
-        "bytes": 1400,
+        "bytes": 1410,
         "default": 1200,
-        "extra_bytes": 200,
-        "extra_tokens": 50
+        "extra_bytes": 210,
+        "extra_tokens": 53
+      }
+    },
+    {
+      "rule": "help-budget/command",
+      "applies_to": "mxv proxy",
+      "reason": "The page lists seven commands, and forward, the seventh, takes the page past 800 bytes.",
+      "costs": [
+        "Each read of the page can cost 60 bytes more than the default, about 15 tokens."
+      ],
+      "budget": {
+        "bytes": 860,
+        "default": 800,
+        "extra_bytes": 60,
+        "extra_tokens": 15
       }
     },
     {
@@ -312,6 +369,16 @@
       "applies_to": "mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs, mxv definition",
       "declares": "Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.",
       "reason": "Workspaces are mxv's everyday resource, and people type these verbs many times a day."
+    },
+    {
+      "declaration": "children",
+      "applies_to": "mxv new",
+      "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
+    },
+    {
+      "declaration": "children",
+      "applies_to": "mxv add",
+      "declares": "The text prints lines under each row for its notes, and help describes them as: none. mxv prints each note on its own line on standard error."
     },
     {
       "declaration": "children",

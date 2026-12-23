@@ -1,4 +1,4 @@
-use super::{OrphanRow, OrphanRowKind, OrphanState};
+use super::{OrphanRow, OrphanRowKind, OrphanState, RepairResult, RepairState};
 use crate::units::Size;
 
 /// The id of the workspace that each row is about.
@@ -154,4 +154,50 @@ fn the_json_row_lists_every_path() {
     assert_eq!(json["path"], "/s/run.json");
     assert_eq!(json["paths"], serde_json::json!(["/s/run.json", "/s/logs"]));
     assert_eq!(json["volumes"], serde_json::json!(["p.a"]));
+}
+
+/// A name with a line separator, a format character, an escape sequence and
+/// a line feed, as a repository or a stray file can choose it.
+const NAME: &str = "a\u{2028}b\u{200b}c\u{1b}[2Kd\ne";
+
+/// Reports whether a line of `text` holds a character that
+/// `multiverse::printable` escapes.
+fn raw(text: &str) -> bool {
+    text.split('\n')
+        .any(|line| line != multiverse::printable(line))
+}
+
+#[test]
+fn a_repair_prints_each_name_that_it_did_not_choose_escaped() {
+    let orphans = || {
+        let mut orphan = row(OrphanRowKind::RunRecord, &[NAME, NAME], &[NAME]);
+        orphan.state = OrphanState::PartlyDeleted;
+        orphan.reasons = vec![NAME.to_owned()];
+        orphan.deleted = vec![NAME.to_owned()];
+        vec![orphan, row(OrphanRowKind::RunFiles, &[NAME], &[])]
+    };
+    for state in [
+        RepairState::Unchanged,
+        RepairState::Swept,
+        RepairState::MovedAside,
+        RepairState::Finished,
+        RepairState::Undone,
+    ] {
+        let result = RepairResult {
+            name: Some(NAME.to_owned()),
+            state,
+            older: Some(NAME.to_owned()),
+            archive: Some(NAME.to_owned()),
+            kept: vec![NAME.to_owned(), NAME.to_owned()],
+            repair: Some(NAME.to_owned()),
+            directory: Some(NAME.to_owned()),
+            pins: Vec::new(),
+            orphans: orphans(),
+            warnings: vec![NAME.to_owned()],
+        };
+
+        let text = result.to_string();
+
+        assert!(!raw(&text), "{text}");
+    }
 }

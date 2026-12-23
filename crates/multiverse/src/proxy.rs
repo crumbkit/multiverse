@@ -12,7 +12,6 @@
 //! starts from, and phase's own state in `phase`. Caddy's data, including
 //! its certificate authority, is in `<data>/proxy/caddy`.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -20,17 +19,18 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::Arc;
+use std::time::Duration;
 
 use phase::{
-    AppName, AppOutcome, AppPlan, AppliedEnvironment, Cancel, EnvironmentError, EnvironmentSource,
-    Handle, Phase, Plan, Probe, ProbeCheck, ProcessName, ProcessPlan, Resolve, Restart,
-    RestartLimits, RunnerKind, Selection, Source, UpDeadlines, WorkspaceId,
-    WorkspaceName as PhaseWorkspace,
+    AppName, AppOutcome, AppPlan, Cancel, Handle, Phase, Plan, Probe, ProbeCheck, ProcessName,
+    ProcessPlan, Resolve, Restart, RestartLimits, RunnerKind, Selection, Source, UpDeadlines,
+    WorkspaceId, WorkspaceName as PhaseWorkspace,
 };
 
 use crate::clock::{self, POLL_INTERVAL, pause};
 use crate::error::Error;
+use crate::forward::Launchd;
 use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
@@ -40,6 +40,8 @@ use crate::store::{self, LOCK_WAIT, Store};
 mod admin;
 mod caddy_config;
 mod check;
+mod environment;
+mod forwarding;
 mod hosts;
 mod process;
 mod routes;
@@ -47,6 +49,8 @@ mod routes;
 mod tests;
 
 pub use check::{Check, CheckRow, CheckState};
+use environment::NoEnvironment;
+pub use forwarding::ForwardVerb;
 pub use hosts::{Resolution, Resolver, SystemResolver, line_for, missing};
 pub use routes::{DOMAIN, Declared, Derived, ProxyProblem, Route, Shadowed, ShadowedHost, derive};
 use routes::{declared, derive_under};
@@ -104,23 +108,42 @@ pub struct Settings {
     /// The config file that sets the addresses and the Caddy program, which
     /// every message that tells a person to edit it names.
     config: PathBuf,
+    /// The forwarder's helper that this mxv ships, whose digest the
+    /// installed copy must match, or `None` when mxv does not know it.
+    forwarder: Option<PathBuf>,
 }
 
 impl Settings {
     /// Returns settings for the state directory `state` and the data
-    /// directory `data`, with HTTP on 127.0.0.1:80, HTTPS on 127.0.0.1:443
-    /// and no named Caddy program.
+    /// directory `data`, with no named Caddy program. HTTP is on
+    /// 127.0.0.1:80 and HTTPS on 127.0.0.1:443, except on macOS, which
+    /// lets only root listen below port 1024 on a loopback address, where
+    /// they are on 127.0.0.1:8080 and 127.0.0.1:8443.
     #[must_use]
     pub fn new(state: PathBuf, data: PathBuf) -> Self {
+        let (http, https) = if cfg!(target_os = "macos") {
+            (8080, 8443)
+        } else {
+            (80, 443)
+        };
         Self {
             state,
             data,
-            http: SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80)),
-            https: SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 443)),
+            http: SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, http)),
+            https: SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, https)),
             caddy: None,
             search: Vec::new(),
             config: PathBuf::from("config.toml"),
+            forwarder: None,
         }
+    }
+
+    /// Returns the settings with `path` as the forwarder's helper that this
+    /// mxv ships.
+    #[must_use]
+    pub fn with_forwarder(mut self, path: PathBuf) -> Self {
+        self.forwarder = Some(path);
+        self
     }
 
     /// Returns the settings with `path` as the config file that messages
@@ -376,6 +399,9 @@ pub struct Synced {
     /// Each record or manifest that is left out of the routes, and each
     /// workspace name that makes no host label.
     pub problems: Vec<ProxyProblem>,
+    /// Whether the forwarder serves and its installed relay differs from
+    /// the one that this mxv ships.
+    pub forwarder_stale: bool,
 }
 
 impl Synced {
@@ -484,6 +510,21 @@ pub struct Status {
     pub authority: Option<Authority>,
     /// The routes, served and shadowed, and the problems.
     pub routes: Derived,
+    /// Whether the forwarder serves, so the routes' URLs carry no port.
+    pub forwarded: bool,
+}
+
+impl Status {
+    /// Returns the address whose port the routes' URLs carry: the HTTPS
+    /// address, or port 443 while the forwarder serves.
+    #[must_use]
+    pub fn url_address(&self) -> SocketAddr {
+        if self.forwarded {
+            SocketAddr::new(self.https.ip(), 443)
+        } else {
+            self.https
+        }
+    }
 }
 
 /// The proxy: Caddy, supervised by phase, and the files around it.
@@ -495,18 +536,36 @@ pub struct Proxy {
     phase: Phase,
     /// The host whose domain the routes lie below.
     host: Host,
+    /// What launchd says about the forwarder's jobs.
+    launchd: Arc<dyn Launchd>,
 }
 
 impl Proxy {
-    /// Returns the proxy for `settings`.
+    /// Returns the proxy for `settings`, which reads the forwarder's jobs
+    /// from this machine's launchd on macOS. The library's own tests never
+    /// read the machine's launchd.
     #[must_use]
     pub fn new(settings: Settings) -> Self {
         let phase = Phase::new(settings.dir().join("phase"));
+        let launchd: Arc<dyn Launchd> = if cfg!(all(target_os = "macos", not(test))) {
+            Arc::new(crate::forward::SystemLaunchd)
+        } else {
+            Arc::new(crate::forward::NoLaunchd)
+        };
         Self {
             settings,
             phase,
             host: Host::mxv(),
+            launchd,
         }
+    }
+
+    /// Returns the proxy with `launchd` as what it reads the forwarder's
+    /// jobs from.
+    #[must_use]
+    pub fn with_launchd(mut self, launchd: Arc<dyn Launchd>) -> Self {
+        self.launchd = launchd;
+        self
     }
 
     /// Returns the proxy with `host`'s names: each route's host name lies
@@ -579,16 +638,18 @@ impl Proxy {
             self.start_locked(&derived.served)?;
             current = self.current();
         }
-        let config = caddy_config::render(&self.settings, &derived.served);
+        let mode = self.mode();
+        let config = caddy_config::render(&self.settings, &derived.served, mode.listen());
         if current.as_ref() != Some(&config) {
             self.load(&config)?;
         }
         Ok(Synced {
             served: derived.served,
-            https: Some(self.settings.https),
+            https: Some(mode.url_address(self.settings.https)),
             shadowed: derived.shadowed,
             shadowed_hosts: derived.shadowed_hosts,
             problems,
+            forwarder_stale: mode.forwarded && self.forwarder_stale(),
         })
     }
 
@@ -614,8 +675,9 @@ impl Proxy {
             self.start_locked(&derived.served)?;
             current = self.current();
         }
-        if !derived.served.is_empty() {
-            let config = caddy_config::render(&self.settings, &derived.served);
+        let mode = self.mode();
+        if !derived.served.is_empty() || mode.forwarded {
+            let config = caddy_config::render(&self.settings, &derived.served, mode.listen());
             if current.as_ref() != Some(&config) {
                 self.load(&config)?;
             }
@@ -662,6 +724,7 @@ impl Proxy {
             https: self.settings.https,
             authority,
             routes,
+            forwarded: self.mode().forwarded,
         })
     }
 
@@ -779,10 +842,9 @@ impl Proxy {
                 bytes,
             });
         }
-        for (address, key) in [
-            (self.settings.http, "proxy_http"),
-            (self.settings.https, "proxy_https"),
-        ] {
+        self.write_token()?;
+        let mode = self.mode();
+        for (address, key) in mode.addresses(&self.settings) {
             ports::can_bind(address).map_err(|error| {
                 #[expect(clippy::wildcard_enum_match_arm, reason = "std::io::ErrorKind is #[non_exhaustive], and stable Rust cannot name all of its variants")]
                 let refusal = match error.kind() {
@@ -804,7 +866,7 @@ impl Proxy {
             })?;
         }
         let (caddy, _) = self.program()?;
-        let config = caddy_config::render(&self.settings, routes);
+        let config = caddy_config::render(&self.settings, routes, mode.listen());
         let text = serde_json::to_vec_pretty(&config).map_err(|error| ProxyError::StartFailed {
             message: error.to_string(),
         })?;
@@ -927,48 +989,5 @@ impl Proxy {
             Some(Handle::Pid { pid, .. }) => Some(pid),
             _ => None,
         })
-    }
-}
-
-/// The environment of Caddy's process, which holds no variable: phase gives
-/// a host process `PATH` and `HOME`.
-struct NoEnvironment;
-
-impl EnvironmentSource for NoEnvironment {
-    fn resolve(
-        &self,
-        _app: &AppName,
-        _process: &ProcessName,
-        _deadline: Instant,
-    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
-        Ok(Box::new(NoValues))
-    }
-}
-
-/// An environment without a variable.
-struct NoValues;
-
-impl AppliedEnvironment for NoValues {
-    fn names(&self) -> BTreeSet<String> {
-        BTreeSet::new()
-    }
-
-    fn expires_at(&self) -> Option<SystemTime> {
-        None
-    }
-
-    fn digest(&self, _key: &[u8; 32]) -> [u8; 32] {
-        [0; 32]
-    }
-
-    fn apply_as(
-        &self,
-        _command: &mut std::process::Command,
-        _reference: &dyn Fn(&str) -> Option<String>,
-    ) {
-    }
-
-    fn write_value(&self, _name: &str, _out: &mut dyn io::Write) -> io::Result<()> {
-        Err(io::ErrorKind::NotFound.into())
     }
 }

@@ -178,6 +178,23 @@ impl Setup {
     /// sets when `agent` names one, and types `y` when a question appears.
     /// Returns the exit code and what the terminal showed.
     fn typed_yes(&self, args: &[&str], agent: Option<&str>) -> (i32, String) {
+        self.typed("y", args, agent)
+    }
+
+    /// Runs `mxv` with `args` as [`Setup::typed_yes`] does for a person,
+    /// types `n` at the question and returns what the terminal showed up to
+    /// the question's end. The JSON document comes after it.
+    fn question(&self, args: &[&str]) -> String {
+        let (_, shown) = self.typed("n", args, None);
+        let Some((question, _)) = shown.split_once("[y/N] ") else {
+            panic!("{args:?} asked nothing: {shown:?}");
+        };
+        question.replace("\r\n", "\n")
+    }
+
+    /// Runs `mxv` with `args` as [`Setup::typed_yes`] does, and types
+    /// `answer` at each question.
+    fn typed(&self, answer: &str, args: &[&str], agent: Option<&str>) -> (i32, String) {
         let mut words = vec![env!("CARGO_BIN_EXE_mxv").to_owned()];
         words.extend(args.iter().map(|&arg| arg.to_owned()));
         words.push("--json".to_owned());
@@ -209,7 +226,7 @@ impl Setup {
             }
             shown.extend_from_slice(&chunk[..count]);
             if String::from_utf8_lossy(&shown).ends_with("[y/N] ") {
-                writeln!(stdin, "y").unwrap();
+                writeln!(stdin, "{answer}").unwrap();
             }
         }
         drop(stdin);
@@ -611,4 +628,498 @@ fn mxv_up_run_by_a_person_at_a_terminal_asks_and_a_yes_writes_the_grant() {
     assert!(shown.contains(PERMISSIONS_QUESTION), "{shown}");
     assert_eq!(setup.grant_files().len(), 1, "{shown}");
     assert_eq!(exit, 0, "{document}");
+}
+
+/// Returns the words of `mxv <outer> -- mxv grant triage`, which runs a
+/// second mxv as the command of the first.
+fn nested_grant(outer: &[&'static str]) -> Vec<&'static str> {
+    let mut words = outer.to_vec();
+    words.extend(["--", env!("CARGO_BIN_EXE_mxv"), "grant", "triage"]);
+    words
+}
+
+/// The outer commands that run a command at mxv's terminal: `mxv exec`, and
+/// the task `nested`, whose program is `env`, so it runs the words after it.
+const OUTER: [&[&str]; 2] = [
+    &["exec", "-w", "triage", "--no-gate"],
+    &["run", "-w", "triage", "nested"],
+];
+
+/// The task that [`OUTER`] names.
+const NESTED_TASK: &str = "[tasks.nested]\nargv = [\"env\"]\ngate = false\n";
+
+/// Gives the checkout a unit that no person granted and [`NESTED_TASK`].
+fn with_nested_task(setup: &Setup) {
+    write(
+        &setup.checkout().join("mxv.toml"),
+        &format!("[processes.idle]\nargv = [\"sleep\", \"60\"]\n\n{NESTED_TASK}"),
+    );
+}
+
+#[test]
+fn an_mxv_inside_an_agents_mxv_exec_or_mxv_run_asks_no_question_and_writes_no_grant() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        with_nested_task(&setup);
+
+        let (exit, shown) = setup.typed_yes(&nested_grant(outer), AGENT);
+
+        assert!(!shown.contains("[y/N]"), "{outer:?}: {shown}");
+        assert_eq!(exit, 1, "{outer:?}: {shown}");
+        let document = document("the inner mxv grant", &shown);
+        assert_eq!(document["code"], "mxv::permissions::not_granted", "{shown}");
+        assert_eq!(
+            setup.grant_files(),
+            Vec::<PathBuf>::new(),
+            "{outer:?}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn an_mxv_inside_a_persons_mxv_exec_or_mxv_run_still_asks_and_a_yes_writes_the_grant() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        with_nested_task(&setup);
+
+        let (exit, shown) = setup.typed_yes(&nested_grant(outer), None);
+
+        assert!(shown.contains("[y/N]"), "{outer:?}: {shown}");
+        assert_eq!(exit, 0, "{outer:?}: {shown}");
+        assert_eq!(setup.grant_files().len(), 1, "{outer:?}: {shown}");
+    }
+}
+
+/// Four names that the author of a repository can give a directory, each
+/// with the form that mxv shows: ESC `[2K`, which erases the terminal's
+/// line, a zero-width space, U+202E, which reverses text, and a line feed,
+/// which would start a line of its own in a question.
+const HOSTILE: &[(&str, &str)] = &[
+    ("era\u{1b}[2Kse", "era\\u{1b}[2Kse"),
+    ("co\u{200b}py", "co\\u{200b}py"),
+    ("re\u{202e}verse", "re\\u{202e}verse"),
+    ("fe\ned", "fe\\u{a}ed"),
+];
+
+/// Declares each directory of [`HOSTILE`] disposable in the checkout's own
+/// `mxv.toml`, and makes each one, ignored by git, with a file in it.
+fn with_hostile_disposable(setup: &Setup) {
+    let declared: Vec<String> = HOSTILE
+        .iter()
+        .map(|(name, _)| {
+            let escaped: String = name
+                .chars()
+                .map(|character| format!("\\U{:08X}", u32::from(character)))
+                .collect();
+            format!("\"{escaped}/\"")
+        })
+        .collect();
+    let checkout = setup.checkout();
+    write(
+        &checkout.join("mxv.toml"),
+        &format!("disposable = [{}]\n", declared.join(", ")),
+    );
+    git(&checkout, &["add", "mxv.toml"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Manifest"]);
+    git(
+        &checkout,
+        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+    );
+    write(
+        &checkout.join(".git/info/exclude"),
+        "era*se/\nco*py/\nre*verse/\nfe*ed/\n",
+    );
+    for (name, _) in HOSTILE {
+        write(&checkout.join(name).join("output"), "built");
+    }
+}
+
+/// Fails unless `text` shows every name of [`HOSTILE`] in its escaped form,
+/// and holds no control character but its line ends and no character that
+/// reverses or hides text.
+fn assert_escaped(text: &str) {
+    for (_, shown) in HOSTILE {
+        assert!(text.contains(shown), "{shown} is missing: {text:?}");
+    }
+    assert_plain(text);
+}
+
+/// Fails when `text` holds a control character other than a line feed, a
+/// zero-width space or U+202E.
+fn assert_plain(text: &str) {
+    let raw = text.chars().find(|&character| {
+        (character.is_control() && character != '\n')
+            || matches!(character, '\u{200b}' | '\u{202e}')
+    });
+    assert_eq!(raw, None, "{text:?}");
+}
+
+#[test]
+fn the_question_of_remove_shows_each_path_it_deletes_without_a_raw_control_or_format_character() {
+    let setup = Setup::new();
+    with_hostile_disposable(&setup);
+
+    let question = setup.question(&["remove", "triage"]);
+
+    assert_escaped(&question);
+    assert_eq!(question.lines().count(), 1, "{question:?}");
+    assert!(setup.checkout().join(HOSTILE[0].0).exists());
+}
+
+#[test]
+fn the_question_of_archive_shows_each_path_it_deletes_without_a_raw_control_or_format_character() {
+    let setup = Setup::new();
+    with_hostile_disposable(&setup);
+
+    let question = setup.question(&["archive", "-w", "triage"]);
+
+    assert_escaped(&question);
+    assert_eq!(question.lines().count(), 1, "{question:?}");
+    assert!(setup.checkout().join(HOSTILE[0].0).exists());
+}
+
+#[test]
+fn the_question_of_archive_with_force_shows_what_it_loses_and_its_warnings_escaped() {
+    let setup = Setup::new();
+    with_hostile_disposable(&setup);
+    let exclude = setup.checkout().join(".git/info/exclude");
+    let rules = fs::read_to_string(&exclude).unwrap();
+    write(&exclude, &format!("{rules}no\u{200b}tes\u{1b}[2K\n"));
+
+    let question = setup.question(&["archive", "-w", "triage", "--force"]);
+
+    let (_, loses) = question.split_once(" It loses ").unwrap();
+    assert_escaped(loses);
+    assert!(loses.contains("no\\u{200b}tes\\u{1b}[2K"), "{loses:?}");
+    assert_eq!(question.lines().count(), 1, "{question:?}");
+}
+
+#[test]
+fn the_question_of_clean_shows_each_path_it_deletes_without_a_raw_control_or_format_character() {
+    let setup = Setup::new();
+    with_hostile_disposable(&setup);
+
+    let question = setup.question(&["clean", "triage", "--idle", "0s"]);
+
+    assert_escaped(&question);
+    assert_eq!(question.lines().count(), 1, "{question:?}");
+    assert!(setup.checkout().join(HOSTILE[0].0).exists());
+}
+
+#[test]
+fn the_question_of_remove_escapes_the_directory_of_a_process_that_works_in_the_checkout() {
+    let setup = Setup::new();
+    with_hostile_disposable(&setup);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test keeps a process in the checkout while mxv asks, which the snapshot harness cannot do"
+    )]
+    let mut inside = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(setup.checkout().join(HOSTILE[3].0))
+        .spawn()
+        .unwrap();
+
+    let question = setup.question(&["remove", "triage", "--force"]);
+    inside.kill().unwrap();
+    inside.wait().unwrap();
+
+    let (_, inside) = question.split_once(" It is in use: ").unwrap();
+    assert!(inside.contains("/app/fe\\u{a}ed"), "{question:?}");
+    assert_plain(&question);
+    assert_eq!(question.lines().count(), 1, "{question:?}");
+}
+
+/// A unit whose write paths hold the hostile texts that mxv.toml admits in
+/// a write path, a zero-width space and U+202E.
+const HOSTILE_WRITES: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\npermissions = { write = [\"co\\u200Bpy\", \"re\\u202Everse\"] }\n";
+
+/// Fails unless `text` shows both write paths of [`HOSTILE_WRITES`] in
+/// their escaped form, and no raw character.
+fn assert_writes_escaped(text: &str) {
+    for shown in ["co\\u{200b}py", "re\\u{202e}verse"] {
+        assert!(
+            text.contains(&format!("write to {shown} in its checkout")),
+            "{text:?}"
+        );
+    }
+    assert_plain(text);
+}
+
+#[test]
+fn the_grant_question_of_up_shows_a_write_path_without_a_raw_format_character() {
+    let setup = Setup::new();
+    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
+
+    assert_writes_escaped(&setup.question(&["up", "-w", "triage"]));
+    assert!(setup.grant_files().is_empty());
+}
+
+#[test]
+fn the_question_of_grant_all_shows_a_write_path_without_a_raw_format_character() {
+    let setup = Setup::new();
+    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
+
+    assert_writes_escaped(&setup.question(&["grant", "--all"]));
+    assert!(setup.grant_files().is_empty());
+}
+
+#[test]
+fn an_mxv_inside_mxv_exec_or_mxv_run_shows_a_person_escaped_write_paths_and_refuses_an_agent() {
+    for outer in OUTER {
+        let setup = Setup::new();
+        write(
+            &setup.checkout().join("mxv.toml"),
+            &format!("{HOSTILE_WRITES}\n{NESTED_TASK}"),
+        );
+        let nested = nested_grant(outer);
+
+        assert_writes_escaped(&setup.question(&nested));
+        let (exit, shown) = setup.typed_yes(&nested, AGENT);
+
+        assert!(!shown.contains("[y/N]"), "{outer:?}: {shown:?}");
+        assert_eq!(exit, 1, "{outer:?}: {shown:?}");
+        let document = document("the inner mxv grant", &shown);
+        assert_eq!(document["code"], "mxv::permissions::not_granted");
+        assert!(setup.grant_files().is_empty(), "{outer:?}: {shown:?}");
+    }
+}
+
+#[test]
+fn the_text_of_grant_list_shows_a_write_path_without_a_raw_format_character() {
+    let setup = Setup::new();
+    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
+
+    let listed = setup
+        .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
+        .args(["grant", "--list"])
+        .timeout(DEADLINE)
+        .output()
+        .unwrap();
+
+    assert_writes_escaped(&String::from_utf8(listed.stdout).unwrap());
+}
+
+#[test]
+fn the_json_of_grant_list_keeps_a_write_path_as_the_manifest_writes_it() {
+    let setup = Setup::new();
+    write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
+
+    let (exit, document) = setup.piped(&["grant", "--list"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let asks = document["data"]["repositories"][0]["asks"][0]
+        .as_str()
+        .unwrap();
+    assert!(asks.contains("write to co\u{200b}py in"), "{document}");
+}
+
+#[test]
+fn a_write_path_with_an_escape_sequence_is_refused_before_the_grant_question() {
+    let setup = Setup::new();
+    write(
+        &setup.checkout().join("mxv.toml"),
+        "[processes.idle]\nargv = [\"sleep\", \"60\"]\npermissions = { write = [\"era\\u001b[2Kse\"] }\n",
+    );
+
+    let listed = setup
+        .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
+        .args(["grant", "--list"])
+        .timeout(DEADLINE)
+        .output()
+        .unwrap();
+    let (exit, shown) = setup.typed_yes(&["up", "-w", "triage"], None);
+
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(
+        listed.contains("Skipped triage: ")
+            && listed.contains("holds a quote or a control character"),
+        "{listed:?}"
+    );
+    assert_plain(&listed);
+    assert_ne!(exit, 0, "{shown}");
+    assert!(!shown.contains("[y/N]"), "{shown:?}");
+    assert!(setup.grant_files().is_empty());
+}
+
+#[test]
+fn the_refusals_of_remove_and_archive_with_yes_escape_a_line_separator_in_a_path() {
+    let setup = Setup::new();
+    let checkout = setup.checkout();
+    write(
+        &checkout.join("mxv.toml"),
+        "disposable = [\"li\\u2028ne/\"]\n",
+    );
+    git(&checkout, &["add", "mxv.toml"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Manifest"]);
+    git(
+        &checkout,
+        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+    );
+    write(&checkout.join(".git/info/exclude"), "li*ne/\n");
+    write(&checkout.join("li\u{2028}ne/output"), "built");
+
+    for args in [
+        ["remove", "triage", "--yes"].as_slice(),
+        &["archive", "-w", "triage", "--yes"],
+    ] {
+        let output = setup
+            .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
+            .args(args)
+            .timeout(DEADLINE)
+            .output()
+            .unwrap();
+        let refusal = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success(), "{args:?}: {refusal}");
+        assert!(
+            refusal.contains("app: li\\u{2028}ne/"),
+            "{args:?}: {refusal:?}"
+        );
+        assert!(!refusal.contains('\u{2028}'), "{args:?}: {refusal:?}");
+    }
+}
+
+/// Fails unless `text` shows `li`, a line separator and `ne`, `co`, a
+/// zero-width space and `py`, and `re`, U+202E and `verse` in their escaped
+/// form, and holds no raw one.
+fn assert_three_escaped(text: &str) {
+    for shown in ["li\\u{2028}ne", "co\\u{200b}py", "re\\u{202e}verse"] {
+        assert!(text.contains(shown), "{shown} is missing: {text:?}");
+    }
+    assert_plain(text);
+    assert!(!text.contains('\u{2028}'), "{text:?}");
+}
+
+#[test]
+fn the_refusals_of_up_and_restart_escape_each_write_path_in_their_text_and_their_message() {
+    let setup = Setup::new();
+    write(
+        &setup.checkout().join("mxv.toml"),
+        "[processes.idle]\nargv = [\"sleep\", \"60\"]\npermissions = { write = [\"li\\u2028ne\", \"co\\u200Bpy\", \"re\\u202Everse\"] }\n",
+    );
+
+    for verb in ["up", "restart"] {
+        let args = [verb, "-w", "triage"];
+        let output = setup
+            .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
+            .args(args)
+            .timeout(DEADLINE)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{verb}");
+        assert_three_escaped(&String::from_utf8(output.stderr).unwrap());
+
+        let (_, document) = setup.piped(&args);
+        assert_eq!(document["code"], "mxv::permissions::not_granted");
+        assert_three_escaped(document["message"].as_str().unwrap());
+        assert!(
+            document["fields"]["asks"][0]
+                .as_str()
+                .unwrap()
+                .contains("li\u{2028}ne"),
+            "the field keeps the raw path: {document}"
+        );
+    }
+}
+
+/// The name of a repository's directory that holds a line separator, a
+/// zero-width space and U+202E.
+const HOSTILE_FOLDER: &str = "li\u{2028}ne co\u{200b}py re\u{202e}verse";
+
+/// Creates the workspace `hidden` of a repository whose directory is named
+/// [`HOSTILE_FOLDER`], and returns its checkout.
+fn with_hostile_folder(setup: &Setup) -> PathBuf {
+    fs::rename(setup.root().join("app"), setup.root().join(HOSTILE_FOLDER)).unwrap();
+    let repository = format!("./{HOSTILE_FOLDER}");
+    let (exit, document) = setup.piped(&["new", "hidden", "--repo", &repository]);
+    assert_eq!(exit, 0, "{document}");
+    setup.root().join("mxv/hidden").join(HOSTILE_FOLDER)
+}
+
+/// Runs `mxv` with `args` without `--json` and with it, fails unless both
+/// refuse with `code` and show [`HOSTILE_FOLDER`] escaped, and returns the
+/// document.
+fn refused_with_escapes(setup: &Setup, args: &[&str], code: &str) -> Value {
+    let run = |json: Option<&str>| {
+        // `--json` goes first, because each word after a task is the task's.
+        setup
+            .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
+            .args(json)
+            .args(args)
+            .timeout(DEADLINE)
+            .output()
+            .unwrap()
+    };
+    let output = run(None);
+    assert!(!output.status.success(), "{args:?}");
+    assert_three_escaped(&String::from_utf8(output.stderr).unwrap());
+
+    let document: Value = serde_json::from_slice(&run(Some("--json")).stdout).unwrap();
+    assert_eq!(document["code"], code, "{document}");
+    assert_three_escaped(document["message"].as_str().unwrap());
+    document
+}
+
+#[test]
+fn the_refusal_of_archive_escapes_the_folder_of_a_checkout_that_it_cannot_read() {
+    let setup = Setup::new();
+    let checkout = with_hostile_folder(&setup);
+    git(&checkout, &["switch", "--quiet", "--orphan", "empty"]);
+
+    let document = refused_with_escapes(
+        &setup,
+        &["archive", "-w", "hidden", "--yes"],
+        "mxv::archive::checkout_unusable",
+    );
+
+    assert_eq!(document["fields"]["folder"], HOSTILE_FOLDER, "{document}");
+}
+
+#[test]
+fn the_refusal_of_restore_escapes_the_folder_of_a_checkout_whose_mirror_is_gone() {
+    let setup = Setup::new();
+    with_hostile_folder(&setup);
+    let (_, shown) = setup.piped(&["show", "hidden", "--full"]);
+    let mirror = shown["data"][0]["checkouts"][0]["mirror"].as_str().unwrap();
+    let (exit, document) = setup.piped(&["archive", "-w", "hidden", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    fs::remove_dir_all(mirror).unwrap();
+
+    refused_with_escapes(
+        &setup,
+        &["restore", "hidden", "--yes"],
+        "mxv::restore::mirror_missing",
+    );
+}
+
+#[test]
+fn the_refusal_of_a_task_that_two_checkouts_hold_escapes_their_folders() {
+    let setup = Setup::new();
+    let first = with_hostile_folder(&setup);
+    let repository = format!("./{HOSTILE_FOLDER}");
+    let (exit, document) = setup.piped(&[
+        "add",
+        "-w",
+        "hidden",
+        "--repo",
+        &repository,
+        "--as",
+        "second",
+    ]);
+    assert_eq!(exit, 0, "{document}");
+    let task = "[tasks.check]\nargv = [\"true\"]\n";
+    write(&first.join("mxv.toml"), task);
+    write(&first.with_file_name("second").join("mxv.toml"), task);
+
+    let document = refused_with_escapes(
+        &setup,
+        &["run", "-w", "hidden", "check"],
+        "mxv::task::ambiguous",
+    );
+
+    assert_three_escaped(document["recovery"]["text"].as_str().unwrap());
+    assert_eq!(
+        document["fields"]["checkouts"][0], HOSTILE_FOLDER,
+        "{document}"
+    );
 }

@@ -7,9 +7,9 @@ use std::path::Path;
 use crumbkit::{Age, Children, Line, Row};
 use multiverse::health::{Broken, Problem, Repair};
 use multiverse::{
-    Allow, Backend, BranchFate, Checkout, CheckoutRemoval, Cloned, ConsumerValue, Deployed,
-    DiskUsage, DisposableSource, Fate, IgnoredEntry, Kind, MANIFEST_FILE, Manifest, ManifestSource,
-    ProcessNote, ProcessState, ProcessStatus, Removal, Workspace, WorkspaceKind, WorkspaceName,
+    Allow, Backend, BranchFate, Checkout, CheckoutRemoval, ConsumerValue, Deployed, DiskUsage,
+    DisposableSource, Fate, IgnoredEntry, Kind, Manifest, ManifestSource, ProcessNote,
+    ProcessState, ProcessStatus, Removal, Workspace, WorkspaceKind, WorkspaceName,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -20,11 +20,14 @@ use crate::run_failures::RunFailure;
 use crate::units::Size;
 
 mod archived;
+mod new;
+mod removal;
 #[cfg(test)]
 mod tests;
 
 use archived::DeletedBranchRow;
 pub(crate) use archived::{deleted_branches, left_directory};
+pub(crate) use new::NewRow;
 
 /// One workspace, as `list` prints it.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -632,135 +635,6 @@ impl ShowRow {
     }
 }
 
-/// The workspace that `new` created, or would create on a dry run, and the
-/// ignored directories that it cloned into the checkout.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct NewRow {
-    /// The workspace and the root.
-    #[serde(flatten)]
-    placed: PlacedRow,
-    /// The workspace's stable id: 32 lowercase hex digits that mxv mints
-    /// when it creates the workspace and never changes. Null for a record
-    /// that an mxv before stable ids wrote and no mxv has written since, and
-    /// in a dry run of `new`, which mints no id.
-    id: Option<String>,
-    /// Each ignored directory of the repository that `new` cloned into the
-    /// checkout, or would clone on a dry run, with the checkout's name in
-    /// front, such as `app: web/node_modules/`. A clone shares its disk
-    /// with the repository's copy until a file in either changes.
-    cloned: Vec<String>,
-    /// Why `new` cloned fewer directories than the globs name, such as a
-    /// file system that cannot clone, or null. `new` never copies the
-    /// directories in full.
-    clone_warning: Option<String>,
-    /// The file that `new` copied into the workspace manifest: the
-    /// `--manifest` file, or the template whose `[template]` table lists
-    /// the repository's origin, or null when it copied none.
-    manifest_from: Option<String>,
-    /// The sentences, joined with `; `, for each template that `new`
-    /// skipped because it cannot use it, and for each table of the copied
-    /// manifest that mxv ignores although its name is close to one of
-    /// mxv's own, or null.
-    warnings: Option<String>,
-}
-
-impl Row for NewRow {
-    const COLUMNS: &'static [&'static str] = &[
-        "name",
-        "branch",
-        "path",
-        "root",
-        "root_source",
-        "ports",
-        "cloned",
-        "clone_warning",
-        "manifest",
-        "manifest_from",
-        "warnings",
-    ];
-    const LONG_COLUMNS: &'static [&'static str] = &["id", "kind", "manifest_path", "repositories"];
-    // A person copies the name into the next command.
-    const UNCUT_COLUMNS: &'static [&'static str] = &["name"];
-}
-
-/// Reports whether `checkout` holds an `mxv.toml`: in the checkout once it
-/// exists, or else, on a dry run, in the person's repository. A checkout made
-/// from an origin has no repository of the person's, so its dry run finds
-/// none.
-fn has_manifest(checkout: &Checkout) -> bool {
-    checkout.path.join(MANIFEST_FILE).is_file()
-        || checkout
-            .working_source()
-            .is_some_and(|source| source.join(MANIFEST_FILE).is_file())
-}
-
-impl NewRow {
-    /// Returns the row of `workspace` with `root`, the root that the run
-    /// used, and the directories that `cloned` names.
-    ///
-    /// `copied` is the file that `new` copied into the workspace manifest,
-    /// if any. A dry run writes no file, so the row then names the manifest
-    /// that the workspace would read: the workspace manifest when `new`
-    /// would copy one, or else the repository's `mxv.toml` when the
-    /// repository has one.
-    pub(crate) fn new(
-        workspace: &Workspace,
-        root: &Root,
-        cloned: Cloned,
-        copied: Option<&Path>,
-    ) -> Self {
-        let mut placed = PlacedRow::new(workspace, root);
-        if workspace.has_several_checkouts() {
-            // A dry run writes no file, so the row names the files that
-            // the merged manifest would read.
-            let mut paths: Vec<std::path::PathBuf> = Vec::new();
-            if copied.is_some() {
-                paths.push(workspace.manifest_file());
-            }
-            for checkout in &workspace.checkouts {
-                if has_manifest(checkout) {
-                    paths.push(checkout.path.join(MANIFEST_FILE));
-                }
-            }
-            placed.manifest = if paths.is_empty() {
-                ManifestRow::None
-            } else {
-                ManifestRow::Merged
-            };
-            placed.manifest_path = paths.first().map(|path| path.display().to_string());
-            placed.manifest_paths = paths
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect();
-        } else if copied.is_some() {
-            placed.manifest = ManifestRow::Workspace;
-            placed.manifest_path = Some(workspace.manifest_file().display().to_string());
-            placed.manifest_paths = placed.manifest_path.iter().cloned().collect();
-        } else if placed.manifest == ManifestRow::None
-            && let Some(checkout) = workspace.manifest_checkout()
-            && has_manifest(checkout)
-        {
-            placed.manifest = ManifestRow::Repository;
-            placed.manifest_path = Some(checkout.path.join(MANIFEST_FILE).display().to_string());
-            placed.manifest_paths = placed.manifest_path.iter().cloned().collect();
-        }
-        Self {
-            placed,
-            id: stable_id(workspace),
-            cloned: cloned.paths,
-            clone_warning: cloned.warning,
-            manifest_from: copied.map(|path| path.display().to_string()),
-            warnings: None,
-        }
-    }
-
-    /// Returns the row with `warnings`.
-    pub(crate) fn with_warnings(mut self, warnings: &[String]) -> Self {
-        self.warnings = joined(warnings);
-        self
-    }
-}
-
 /// Whether a run of `mxv archive`, `mxv restore` or `mxv remove` changed
 /// anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -1035,170 +909,6 @@ impl RemovalResult {
     pub(crate) fn with_warnings(mut self, warnings: Vec<String>) -> Self {
         self.warnings.extend(warnings);
         self
-    }
-}
-
-/// Prints one sentence for the workspace, one for each checkout, and one
-/// for the record, in the future tense for a dry run.
-impl fmt::Display for RemovalResult {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.state == LifecycleState::Unchanged {
-            let what = if self.of_archive {
-                "archive"
-            } else {
-                "workspace"
-            };
-            return writeln!(
-                formatter,
-                "There is no {what} named {}, so there is nothing to do.",
-                self.name
-            );
-        }
-        let (removes, deletes, keeps, discards) = if self.planned {
-            (
-                "would remove",
-                "would delete",
-                "would keep",
-                "would discard",
-            )
-        } else {
-            ("removed", "deleted", "kept", "discarded")
-        };
-        for warning in &self.warnings {
-            writeln!(formatter, "Warning: {warning}.")?;
-        }
-        if self.of_archive {
-            return self.write_archived(formatter, deletes);
-        }
-        for path in &self.discarded {
-            writeln!(formatter, "mxv {discards} {path}.")?;
-        }
-        for path in &self.disposable {
-            if self.manifest_paths.contains(path) {
-                writeln!(
-                    formatter,
-                    "mxv {deletes} the ignored directory {path}, which only the repository's mxv.toml declares disposable."
-                )?;
-            } else {
-                writeln!(
-                    formatter,
-                    "mxv {deletes} the ignored build directory {path}."
-                )?;
-            }
-        }
-        for container in &self.containers {
-            writeln!(formatter, "mxv {removes} the docker container {container}.")?;
-        }
-        if let Some(path) = &self.manifest_deleted {
-            writeln!(formatter, "mxv {deletes} the workspace manifest {path}.")?;
-        }
-        for volume in &self.volumes {
-            writeln!(
-                formatter,
-                "mxv {deletes} the docker volume {volume} and the data in it."
-            )?;
-        }
-        if let Some(path) = &self.services {
-            writeln!(formatter, "mxv {deletes} the service data {path}.")?;
-        }
-        for checkout in &self.checkouts {
-            match checkout.checkout {
-                DirectoryFate::Removed | DirectoryFate::Kept => {
-                    writeln!(formatter, "mxv {removes} the checkout {}.", checkout.path)?;
-                }
-                DirectoryFate::Missing => writeln!(
-                    formatter,
-                    "The checkout {} was already gone.",
-                    checkout.path
-                )?,
-            }
-            if checkout.stashes > 0 {
-                writeln!(
-                    formatter,
-                    "mxv {deletes} {} from the checkout {}.",
-                    stashes(checkout.stashes),
-                    checkout.path
-                )?;
-            }
-            if checkout.stray_commits > 0 {
-                writeln!(
-                    formatter,
-                    "mxv {deletes} {} that no branch holds from the checkout {}.",
-                    commits(checkout.stray_commits),
-                    checkout.path
-                )?;
-            }
-            match checkout.branch_fate {
-                BranchState::Deleted => {
-                    writeln!(formatter, "mxv {deletes} the branch {}.", checkout.branch)?
-                }
-                BranchState::KeptUnmerged => writeln!(
-                    formatter,
-                    "mxv {keeps} the branch {}, because {}. `{}` deletes it.",
-                    checkout.branch,
-                    unmerged(checkout.unmerged_commits),
-                    self.deletion(checkout)
-                )?,
-                BranchState::KeptMoved => writeln!(
-                    formatter,
-                    "mxv {keeps} the branch {}, because it moved after mxv planned the removal, so it may hold work that mxv did not show. `git -C {} log {}` shows its commits.",
-                    checkout.branch, checkout.repository, checkout.branch
-                )?,
-                BranchState::DeletedUnmerged => writeln!(
-                    formatter,
-                    "mxv {deletes} the branch {}, although {}.",
-                    checkout.branch,
-                    unmerged(checkout.unmerged_commits)
-                )?,
-                BranchState::Missing => writeln!(
-                    formatter,
-                    "The branch {} was already gone.",
-                    checkout.branch
-                )?,
-            }
-        }
-        match self.directory {
-            DirectoryFate::Removed => {
-                writeln!(formatter, "mxv {removes} the directory {}.", self.path)?
-            }
-            DirectoryFate::Kept => writeln!(
-                formatter,
-                "mxv {keeps} the directory {}, because it holds other files.",
-                self.path
-            )?,
-            DirectoryFate::Missing => {
-                writeln!(formatter, "The directory {} was already gone.", self.path)?
-            }
-        }
-        write!(
-            formatter,
-            "mxv {deletes} the record of the workspace {}.",
-            self.name
-        )
-    }
-}
-
-impl RemovalResult {
-    /// Returns the command line that deletes the branch of `checkout`,
-    /// which the removal keeps because it holds unmerged commits. Before the
-    /// removal, it is the same removal with `--delete-unmerged`. After it,
-    /// the record is gone, so it is the git command that deletes the
-    /// branch.
-    fn deletion(&self, checkout: &CheckoutRemovalRow) -> String {
-        if self.planned {
-            remove_line(
-                &self.name,
-                Allow {
-                    discard_changes: self.force,
-                    delete_unmerged: true,
-                },
-            )
-        } else {
-            format!(
-                "git -C {} branch -D {}",
-                checkout.repository, checkout.branch
-            )
-        }
     }
 }
 

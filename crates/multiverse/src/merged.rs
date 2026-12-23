@@ -297,7 +297,8 @@ impl<B: Backend> Workspaces<B> {
 ///
 /// Returns a sentence that says why the update did not happen, such as a
 /// board program that is not installed or a command that exited with an
-/// error. The sentence holds no output of the program.
+/// error. The sentence holds no output of the program, and neither the
+/// board nor the mount, which the caller names.
 pub fn update_board_mount(mount: &BoardMount) -> Result<(), String> {
     let words: Vec<String> = [
         "board",
@@ -312,16 +313,12 @@ pub fn update_board_mount(mount: &BoardMount) -> Result<(), String> {
     .collect();
     match run_command(&words, &mount.board, HELPER_DEADLINE, false) {
         Ran::Exited { success: true, .. } => Ok(()),
-        Ran::Exited { success: false, .. } => Err(format!(
-            "`board -C {} mount update {}` exited with an error",
-            mount.board.display(),
-            mount.path
-        )),
+        Ran::Exited { success: false, .. } => {
+            Err("`board mount update` exited with an error".to_owned())
+        }
         Ran::Unstartable => Err("the board program could not be started".to_owned()),
         Ran::TimedOut => Err(format!(
-            "`board -C {} mount update {}` did not finish in {} seconds",
-            mount.board.display(),
-            mount.path,
+            "`board mount update` did not finish in {} seconds",
             HELPER_DEADLINE.as_secs()
         )),
     }

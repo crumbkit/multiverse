@@ -16,5 +16,6 @@ Examples:
   mxv add -w triage --repo web --dry-run
 
 Effects: additive, not idempotent, open-world.
+Children: none. mxv prints each note on its own line on standard error.
 Global flags: --json, --fields <FIELD>, --long, --full, --no-input. `mxv add --help` describes them.
 Next: mxv add --help explains each column.

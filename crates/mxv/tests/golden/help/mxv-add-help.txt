@@ -68,3 +68,4 @@ Columns that --long adds:
   repositories   The top-level directory of each repository that the workspace checks out.
 
 Effects: additive, not idempotent, open-world.
+Children: none. mxv prints each note on its own line on standard error.

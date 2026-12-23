@@ -58,12 +58,13 @@ mod databases;
 mod exec;
 mod grants;
 mod needs_met;
+mod rollback;
 mod task;
 #[cfg(test)]
 mod tests;
 
 pub use build::{Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Place, SecretAsk};
-pub use exec::{Exec, ExecEnd, ExecTarget};
+pub use exec::{AgentMarker, Exec, ExecEnd, ExecTarget};
 use grants::grant_scope;
 pub use grants::{GrantRepository, Granting, PermissionAsk};
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
@@ -776,7 +777,11 @@ impl Runs {
     ///
     /// When `up` fails after phase ran, `earlier` receives the notes of the
     /// apps it reached, such as the processes it restarted, which keep
-    /// running. An `up` that succeeds puts its notes on each status.
+    /// running, and a warning for each app that it started and could not
+    /// stop again. An `up` that succeeds puts its notes on each status.
+    /// When the cancel flag that `passed` carries from [`Runs::build`] is
+    /// set, phase stops what it started, and `up` returns [`Error::Phase`]
+    /// with the code `phase::up::cancelled`.
     pub fn up(
         &self,
         passed: BuildsPassed<'_>,
@@ -788,7 +793,11 @@ impl Runs {
     ) -> Result<UpOutcome, Error> {
         // The token says that the builds passed, and it borrows the lock
         // that `up` holds until it returns.
-        let BuildsPassed { lock, withheld } = passed;
+        let BuildsPassed {
+            lock,
+            withheld,
+            cancel,
+        } = passed;
         lock.check(&workspace.name)?;
         let mut withheld = withheld;
         let order = match manifest.start_order(names) {
@@ -874,13 +883,7 @@ impl Runs {
         let deadlines = UpDeadlines::new(now + BUILD_WAIT, now + ready_wait + START_MARGIN);
         let report = self
             .phase
-            .up(
-                &built.plan,
-                &selected,
-                &environment,
-                deadlines,
-                &Cancel::new(),
-            )
+            .up(&built.plan, &selected, &environment, deadlines, &cancel)
             .map_err(|error| self.phase_error(&id, error))?;
         // The plan's notes of the selected units, such as the provided
         // variables it left unset, come before phase's notes.
@@ -893,20 +896,19 @@ impl Runs {
         for (name, notes) in fell_back {
             planned.entry(name).or_default().extend(notes);
         }
-        match self.failure(workspace, manifest, &id, &report) {
-            Ok(None) => {}
-            Ok(Some(outcome)) => {
-                earlier.extend(planned.into_values().flatten());
-                earlier.extend(notes_of(&report).into_values().flatten());
-                self.roll_back_phase(&id, &report);
-                return Ok(outcome);
-            }
-            Err(error) => {
-                earlier.extend(planned.into_values().flatten());
-                earlier.extend(notes_of(&report).into_values().flatten());
-                self.roll_back_phase(&id, &report);
-                return Err(error);
-            }
+        let failed = if cancel.is_cancelled() {
+            Some(Err(Error::Phase {
+                code: "phase::up::cancelled",
+                message: "up was cancelled, so phase stopped what it had started".to_owned(),
+            }))
+        } else {
+            self.failure(workspace, manifest, &id, &report).transpose()
+        };
+        if let Some(failed) = failed {
+            earlier.extend(planned.into_values().flatten());
+            earlier.extend(notes_of(&report).into_values().flatten());
+            earlier.extend(self.roll_back_phase(&workspace.name, &id, &report));
+            return failed;
         }
         let rows = self.phase_rows(workspace, Some(manifest))?;
         let mut notes = notes_of(&report);
@@ -1003,19 +1005,6 @@ impl Runs {
         }
         let built = phase_plan::build(&self.inputs(workspace, &id, manifest));
         Ok((id, built))
-    }
-
-    /// Stops the apps that a failed `up` started from nothing, as its
-    /// `report` names them. An app that it restarted ran before it, so that
-    /// app keeps running. Each step is best effort, because the caller reports the
-    /// failure that stopped `up`.
-    fn roll_back_phase(&self, id: &WorkspaceId, report: &Report) {
-        let started = started_from_nothing(report);
-        if started.is_empty() {
-            return;
-        }
-        let deadline = clock::now() + self.stop_wait(started.len());
-        let _ = self.phase.down(id, &Selection::only(started), deadline);
     }
 
     /// Returns how long phase may take to stop `count` units.
@@ -1415,11 +1404,11 @@ impl Runs {
     }
 
     /// Passes the last `lines` lines of the log of the process or container
-    /// `process` of `workspace` to `output`, and with `follow` each later
-    /// line until `output.pass` breaks or nothing can write to the log any
-    /// more. It returns `false`, and passes nothing, when the workspace
-    /// knows no process or container `process`. A note about the log, such
-    /// as that its container is gone, goes to `output.noted`.
+    /// `process` of `workspace` to `output`, and with `follow` each later line
+    /// until `output.pass` breaks, `cancel` is set or nothing can write to the log.
+    /// It returns `false`, and passes nothing, when the workspace knows no process
+    /// or container `process`. A note about the log, such as that its container is
+    /// gone, goes to `output.noted`.
     ///
     /// # Errors
     ///
@@ -1430,8 +1419,8 @@ impl Runs {
         workspace: &Workspace,
         manifest: Option<&Manifest>,
         process: &str,
-        lines: usize,
-        follow: bool,
+        (lines, follow): (usize, bool),
+        cancel: &Cancel,
         output: &mut LogOutput<'_>,
     ) -> Result<bool, Error> {
         let known = self.status(workspace, manifest)?;
@@ -1443,11 +1432,11 @@ impl Runs {
             return Ok(true);
         };
         let mut request = LogRequest::new(app, main);
-        request.follow = follow;
-        request.lines = Some(lines);
+        (request.follow, request.lines) = (follow, Some(lines));
+        request.cancel = Some(cancel.clone());
         match self.phase.logs(id, &request, output) {
-            // A unit that has never run has no log yet.
-            Ok(()) | Err(PhaseError::UnknownTarget { .. }) => Ok(true),
+            Ok(()) | Err(PhaseError::UnknownTarget { .. }) => Ok(true), // no log yet
+            Err(_) if cancel.is_cancelled() => Ok(true),                // the read was stopped
             Err(error) => Err(self.phase_error(id, error)),
         }
     }

@@ -7,9 +7,10 @@
 #   sh scripts/compliance-results.sh lane=success multiverse=success postgres-18=success
 #
 # The shared lane's clippy and tests, in the `lane` job, judge the rules of
-# crumbkit's standard in `lane_rules`, and the `skill check` step of the
-# `multiverse` job judges the rule in `multiverse_rules`, so each rule takes
-# its job's result. KIT-1 and KIT-3 have no lane check in full, so a review
+# crumbkit's standard in `lane_rules` and the rules of the Rust standards in
+# `rust_lane_rules`, which rust-standards.toml binds to the `lane` job, and
+# the `skill check` step of the `multiverse` job judges the rule in
+# `multiverse_rules`, so each rule takes its job's result. KIT-1 and KIT-3 have no lane check in full, so a review
 # in standards.toml judges them. Each job is also the case `gates/<job>` of
 # standards.toml's suite `gates`, printed last. `success` is `pass`,
 # `failure` is `fail`, and `cancelled` and `skipped` are `not_run` with the
@@ -23,6 +24,9 @@ set -eu
 # printed.
 lane_rules="KIT-2 KIT-4 KIT-5 KIT-6 KIT-7 KIT-DUR-1 KIT-DUR-2 KIT-PROC-1"
 multiverse_rules="KIT-SKILL-1"
+# The rules of the Rust standards that the `lane` job checks, in the order
+# printed.
+rust_lane_rules="BASE-5 BASE-21 BASE-24 BASE-50 DUR-1 DUR-4"
 
 refuse() {
   echo "compliance-results: $1" >&2
@@ -84,6 +88,9 @@ for rule in $lane_rules; do
 done
 for rule in $multiverse_rules; do
   add "crumbkit/$rule" multiverse "$result_multiverse"
+done
+for rule in $rust_lane_rules; do
+  add "rust-standards/$rule" lane "$result_lane"
 done
 add gates/lane lane "$result_lane"
 add gates/multiverse multiverse "$result_multiverse"

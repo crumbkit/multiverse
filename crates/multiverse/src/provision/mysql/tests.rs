@@ -8,6 +8,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use secrecy::ExposeSecret;
+
 use super::kept::{
     Kept, MOST_NAMED, OBJECTS, Object, kept, kept_accounts, kept_line, kept_warning,
 };
@@ -205,8 +207,8 @@ fn creates_makes_each_database_and_grants_each_account_its_database_alone() {
     assert!(
         sql.contains(&format!(
             "CREATE USER IF NOT EXISTS 'app-web.app-db'@'127.0.0.1' IDENTIFIED BY '{}';\nALTER USER 'app-web.app-db'@'127.0.0.1' IDENTIFIED BY '{}' ACCOUNT UNLOCK;\nGRANT ALL ON `app-db`.* TO 'app-web.app-db'@'127.0.0.1';\n",
-            web.reveal(),
-            web.reveal()
+            web.expose_secret(),
+            web.expose_secret()
         )),
         "{sql}"
     );
@@ -274,7 +276,7 @@ fn every_mysql_call_passes_host_and_socket_and_a_missing_login_file() {
     assert!(!login.exists());
     assert!(!data.mysql_run().join("client.cnf").exists());
     assert!(
-        !calls.contains(secret.password("mxv-admin").reveal()),
+        !calls.contains(secret.password("mxv-admin").expose_secret()),
         "{calls}"
     );
     assert_eq!(
@@ -584,6 +586,24 @@ fn a_kept_line_escapes_control_characters_in_an_object_name() {
     assert!(!warning.chars().any(char::is_control), "{warning}");
     let line = kept_line(&found[0]);
     assert!(line.contains("app-db.a\\u{1b}[2Jb\\u{9}c"), "{line}");
+}
+
+#[test]
+fn a_kept_line_escapes_an_arabic_letter_mark_in_the_user_name() {
+    let kept = Kept {
+        user: "a\u{61c}b".to_owned(),
+        ..one_kept(vec![object("api-db", "trigger", "copy")], 1)
+    };
+    let warning = kept_warning(&kept);
+    assert!(
+        warning.starts_with("the MySQL account `a\\u{61c}b` is no longer used"),
+        "{warning:?}"
+    );
+    let line = kept_line(&kept);
+    assert!(
+        line.starts_with("mysql account a\\u{61c}b is no longer used"),
+        "{line:?}"
+    );
 }
 
 #[test]

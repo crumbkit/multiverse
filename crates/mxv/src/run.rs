@@ -12,16 +12,17 @@ use std::process::{ExitCode, ExitStatus};
 
 use crumbkit::{Call, Document, Failure, FieldValue, Recovery, Row, Run, Sink};
 use multiverse::{MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices};
-use multiverse::{Store, TaskStart, Workspace};
+use multiverse::{Store, TaskStart, Workspace, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::admission::Deadband;
 use crate::cli::RunArgs;
 use crate::environment::Environment;
-use crate::exec::{ExecFailure, exit_number};
+use crate::exec::{ExecFailure, agent_marker, exit_number};
 use crate::failures::MxvFailure;
 use crate::processes::{self, Context};
+use crate::question::listed;
 use crate::run_failures::{RunFailure, TASK_AMBIGUOUS, TASK_UNKNOWN};
 use crate::signals::Kind;
 
@@ -65,8 +66,18 @@ pub(crate) enum TaskFailure {
     #[failure(
         code = TASK_AMBIGUOUS,
         recovery = Recovery::hint(format!(
-            "choose a checkout with --repo, such as `mxv run -w {workspace} --repo {} {task}`",
-            checkouts.first().map_or("CHECKOUT", String::as_str)
+            "choose a checkout with --repo, such as {}",
+            crate::command::pasted(
+                crate::command::line("mxv", &[
+                    &"run", &"-w", workspace, &"--repo",
+                    &checkouts.first().map_or("CHECKOUT", String::as_str), task
+                ]),
+                &format!(
+                    "mxv run of {} with --repo {}",
+                    crate::command::named(task),
+                    crate::command::named(checkouts.first().map_or("CHECKOUT", String::as_str))
+                )
+            )
         )),
         field(
             workspace = workspace,
@@ -102,12 +113,13 @@ impl fmt::Display for TaskFailure {
             } => {
                 write!(
                     formatter,
-                    "the workspace {workspace} has no task named {task}"
+                    "the workspace {workspace} has no task named {}",
+                    printable(task)
                 )?;
                 if names.is_empty() {
                     formatter.write_str(", and it has no tasks")?;
                 } else {
-                    write!(formatter, "; its tasks are {}", names.join(", "))?;
+                    write!(formatter, "; its tasks are {}", listed(names))?;
                 }
                 if *mise_unasked {
                     formatter.write_str(
@@ -120,8 +132,9 @@ impl fmt::Display for TaskFailure {
                 task, checkouts, ..
             } => write!(
                 formatter,
-                "the task {task} is in several checkouts: {}",
-                checkouts.join(", ")
+                "the task {} is in several checkouts: {}",
+                printable(task),
+                listed(checkouts)
             ),
             Self::JsonRefused => formatter.write_str(
                 "--json is not available, because mxv run hands the terminal to the task",
@@ -445,9 +458,9 @@ fn run_task(
 
 /// Gives the workspace of `context` its ports, runs `start` on the host,
 /// through deadband when `gate` is true, and returns how it ended and
-/// whether mxv caught a signal while it ran. `kind` says whether a
-/// `SIGTERM` to mxv ends it: it does for a task of `mxv run`, and not for a
-/// command of `mxv exec`.
+/// whether a signal reached mxv while it ran. `kind` says which signals to
+/// mxv cancel it: a `SIGTERM` cancels a task of `mxv run` and a command of
+/// `mxv exec` alike.
 pub(crate) fn run_start(
     context: &mut Context,
     environment: &Environment,
@@ -487,7 +500,7 @@ pub(crate) fn run_start(
             .flat_map(|(unit, notes)| {
                 notes
                     .iter()
-                    .map(move |note| format!("info: {unit}: {}", note.message()))
+                    .map(move |note| info_line(unit, note.message()))
             })
             .collect::<Vec<_>>(),
     );
@@ -497,9 +510,16 @@ pub(crate) fn run_start(
     let mut admission = Deadband::for_task(environment, gate, kind);
     let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
     let ended = prepared
-        .run(&mut admission, terminal)
+        .run(&mut admission, terminal, agent_marker())
         .map_err(MxvFailure::from)?;
-    Ok((ended, admission.caught().is_some()))
+    Ok((ended, admission.heard()))
+}
+
+/// Returns the line of standard error that prints `note`, a note of the
+/// plan about the unit `unit`, with each control and format character of
+/// both escaped.
+fn info_line(unit: &str, note: &str) -> String {
+    format!("info: {}: {}", printable(unit), printable(note))
 }
 
 /// Runs the task that `args` names and returns its exit code, or prints

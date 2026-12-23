@@ -3,11 +3,14 @@
 
 use std::fmt;
 
-use multiverse::{Archive, StoppedBranch, StoppedRestore};
+use multiverse::{Archive, StoppedBranch, StoppedRestore, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::{DirectoryFate, LifecycleState, RemovalResult, unmerged};
+
+#[cfg(test)]
+mod tests;
 
 /// A branch that a stopped restore created for a worktree, and that the
 /// deletion of its archive deletes.
@@ -33,13 +36,15 @@ impl From<&StoppedBranch> for DeletedBranchRow {
     }
 }
 
-/// Prints the branch as the object of a sentence that deletes it.
+/// Prints the branch as the object of a sentence that deletes it, with the
+/// names that a repository controls as [`printable`] shows them.
 impl fmt::Display for DeletedBranchRow {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
             "the branch {} of {}",
-            self.branch, self.repository
+            printable(&self.branch),
+            printable(&self.repository)
         )?;
         if self.unmerged_commits != Some(0) {
             write!(formatter, ", although {}", unmerged(self.unmerged_commits))?;
@@ -108,24 +113,34 @@ impl RemovalResult {
         deletes: &str,
     ) -> fmt::Result {
         for pin in &self.pins {
-            writeln!(formatter, "mxv {deletes} the pin {pin}.")?;
+            writeln!(formatter, "mxv {deletes} the pin {}.", printable(pin))?;
         }
         for volume in &self.volumes {
             writeln!(
                 formatter,
-                "mxv {deletes} the docker volume {volume} and the data in it."
+                "mxv {deletes} the docker volume {} and the data in it.",
+                printable(volume)
             )?;
         }
         if let Some(path) = &self.services {
-            writeln!(formatter, "mxv {deletes} the service data {path}.")?;
+            writeln!(
+                formatter,
+                "mxv {deletes} the service data {}.",
+                printable(path)
+            )?;
         }
         if self.directory == DirectoryFate::Removed {
-            writeln!(formatter, "mxv {deletes} {}.", left_directory(&self.path))?;
+            let path = printable(&self.path);
+            writeln!(formatter, "mxv {deletes} {}.", left_directory(&path))?;
         }
         for branch in &self.branches_deleted {
             writeln!(formatter, "mxv {deletes} {branch}.")?;
         }
-        write!(formatter, "mxv {deletes} the archive {}.", self.name)
+        write!(
+            formatter,
+            "mxv {deletes} the archive {}.",
+            printable(&self.name)
+        )
     }
 }
 

@@ -15,12 +15,12 @@ use std::fmt;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use crumbkit::{Call, Code, Failure, Recovery, Run, Sink};
 use multiverse::phase::Cancel;
-use multiverse::{Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart};
+use multiverse::{
+    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, printable,
+};
 
 use crate::cli::ExecArgs;
 use crate::environment::Environment;
@@ -28,7 +28,7 @@ use crate::failures::MxvFailure;
 use crate::processes;
 use crate::run::{narrowed, run_start};
 use crate::run_failures::RunFailure;
-use crate::signals::Kind;
+use crate::signals::{Cancelling, Kind};
 
 #[cfg(test)]
 mod tests;
@@ -68,7 +68,10 @@ pub(crate) enum ExecFailure {
     /// The command could not start in the process's context.
     #[failure(
         code = EXEC_UNSTARTABLE,
-        hint = "check that the command's program exists on the PATH of {process}, or give its full path, and run the command again",
+        recovery = Recovery::hint(format!(
+            "check that the command's program exists on the PATH of {}, or give its full path, and run the command again",
+            printable(process)
+        )),
         field(workspace = workspace, process = process, reason = reason)
     )]
     Unstartable {
@@ -119,17 +122,21 @@ impl fmt::Display for ExecFailure {
         match self {
             Self::NotRunning { workspace, process } => write!(
                 formatter,
-                "{process} of the workspace {workspace} is not running, so mxv runs no command in its context"
+                "{} of the workspace {workspace} is not running, so mxv runs no command in its context",
+                printable(process)
             ),
             Self::Unstartable {
                 process, reason, ..
             } => write!(
                 formatter,
-                "the command could not start in the context of {process}: {reason}"
+                "the command could not start in the context of {}: {}",
+                printable(process),
+                printable(reason)
             ),
             Self::UnstartableInWorkspace { workspace, reason } => write!(
                 formatter,
-                "the command could not start in the workspace {workspace}: {reason}"
+                "the command could not start in the workspace {workspace}: {}",
+                printable(reason)
             ),
             Self::SandboxedTerminal { process, .. } => write!(
                 formatter,
@@ -251,7 +258,7 @@ pub(crate) fn exec(mut output: Run, environment: &Environment, args: &ExecArgs) 
 }
 
 /// Runs the command that `args` names, and returns the command's exit
-/// status and whether mxv caught `SIGINT`, `SIGHUP` or `SIGQUIT` while it ran.
+/// status and whether a signal reached mxv while it ran.
 fn run(environment: &Environment, args: &ExecArgs) -> Result<(ExitStatus, bool), crumbkit::Error> {
     match &args.process {
         Some(process) => run_in_process(environment, args, process),
@@ -297,8 +304,8 @@ fn run_in_workspace(
 }
 
 /// Finds the process `process` and runs the command that `args` names in
-/// its context, and returns the command's exit status and whether mxv caught
-/// `SIGINT`, `SIGHUP` or `SIGQUIT` while it ran.
+/// its context, and returns the command's exit status and whether a signal
+/// reached mxv while it ran.
 fn run_in_process(
     environment: &Environment,
     args: &ExecArgs,
@@ -356,71 +363,45 @@ fn run_in_process(
     Ok((ended(&workspace, process, end)?, caught))
 }
 
+/// Returns the mark of the coding agent that runs mxv, or `None` when
+/// crumbkit detects none. A command of `mxv exec` or `mxv run` receives it,
+/// so an mxv inside the command detects the agent too, and asks it no
+/// question that only a person may answer.
+pub(crate) fn agent_marker() -> Option<AgentMarker> {
+    crumbkit::agent::detect().map(|agent| AgentMarker::new(agent.id()))
+}
+
 /// Runs `command` in the context that `exec` holds, with mxv's standard
-/// streams, and handles Ctrl-C while it runs.
+/// streams, and opens the command's work in [`crate::signals`] while it
+/// runs.
 ///
-/// mxv tells crumbkit that a child holds the terminal, so the signal
-/// thread of [`crate::signals`] no longer ends mxv on `SIGINT`, and catches `SIGINT`,
-/// `SIGHUP` and `SIGQUIT` itself, except a signal that
-/// [`interrupts`](crate::admission::interrupts) leaves alone because it
-/// started out ignored, which stays ignored in the command. A caught signal
-/// resets to its default action in the command. An unsandboxed command shares mxv's process group, so the terminal's
-/// signals reach it directly, and mxv waits for it to end. A sandboxed
-/// command runs in a session of its own, which the terminal's signals do
-/// not reach, so mxv sets the cancel flag and phase stops the command's
-/// process group.
-///
-/// The signal thread of [`crate::signals`] still ends mxv on `SIGTERM`, and
-/// nothing passes that signal on, so the command outlives an mxv that
-/// something sent `SIGTERM` alone. Watching the command's cancel flag with
-/// a [`crate::signals::TermWatch`], as a task of `mxv run` does, would
-/// close this.
+/// An unsandboxed command shares mxv's process group, so the terminal's
+/// signals reach it directly. Ctrl-C, `SIGHUP` and `SIGQUIT` then leave
+/// mxv waiting for it, and only a `SIGTERM` to mxv sets the cancel flag. A
+/// sandboxed command runs in a session of its own, which the terminal's
+/// signals do not reach, so each of the four signals sets the cancel flag.
+/// phase then stops the command, and its process group when it has one of
+/// its own. A signal that mxv started out ignoring stays ignored in the
+/// command, and a signal that mxv takes resets to its default action in
+/// the command. After a `SIGTERM`, mxv ends as `SIGTERM` ends it once the
+/// command has ended.
 ///
 /// A container's command gets a terminal only when mxv's standard input
 /// and output are both terminals, so piped output carries no terminal
 /// line endings.
 ///
-/// Returns how the command ended and whether mxv caught one of the
-/// signals while it ran.
+/// Returns how the command ended and whether a signal reached mxv while it
+/// ran.
 fn hand_over(exec: Exec<'_>, command: Vec<String>) -> Result<(ExecEnd, bool), multiverse::Error> {
     let cancel = Cancel::new();
-    // mxv's handlers go in before crumbkit stops ending mxv on `SIGINT`,
-    // so no signal falls between the two.
-    let caught = catch_interrupts(exec.sandboxed().then(|| cancel.clone()));
-    crumbkit::events::handed_over();
-    let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
-    let end = exec.run(command, terminal, &cancel)?;
-    Ok((end, caught.load(Ordering::SeqCst)))
-}
-
-/// Catches the signals of [`interrupts`](crate::admission::interrupts) for
-/// the rest of mxv's run, and sets `cancel` on each one when it is given. Returns a flag that
-/// each caught signal sets inside its handler, so the flag is set before
-/// mxv sees the command end. When the handlers cannot be installed, no
-/// signal cancels a sandboxed command, and the flag stays clear.
-fn catch_interrupts(cancel: Option<Cancel>) -> Arc<AtomicBool> {
-    use signal_hook::iterator::Signals;
-    let caught = Arc::new(AtomicBool::new(false));
-    let watched = crate::admission::interrupts();
-    let Ok(mut signals) = Signals::new(&watched) else {
-        return caught;
+    let kind = if exec.sandboxed() {
+        Kind::SandboxedCommand
+    } else {
+        Kind::Command
     };
-    for signal in watched {
-        // A flag that cannot be registered leaves the run counted as
-        // uninterrupted in the usage log, and changes nothing else.
-        drop(signal_hook::flag::register(signal, Arc::clone(&caught)));
-    }
-    // The thread ends with mxv, which ends once the command has.
-    drop(
-        std::thread::Builder::new()
-            .name("mxv-exec-interrupts".to_owned())
-            .spawn(move || {
-                for _ in signals.forever() {
-                    if let Some(cancel) = &cancel {
-                        cancel.cancel();
-                    }
-                }
-            }),
-    );
-    caught
+    let cancelling = Cancelling::open(kind, &cancel);
+    let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
+    let end = exec.run(command, terminal, agent_marker(), &cancel);
+    let heard = cancelling.end().heard;
+    Ok((end?, heard))
 }

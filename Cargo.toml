@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/multiverse", "crates/mxv", "crates/phase", "crates/services"]
 
 [workspace.package]
-version = "0.12.0"
+version = "0.15.0"
 edition = "2024"
 # nono, which applies phase's sandbox, needs Rust 1.95, so the workspace's
 # MSRV is 1.95.
@@ -27,6 +27,13 @@ starmap = { version = "0.4.5", default-features = false }
 # resolvers it uses. It moves with starmap.
 starmap-resolve = { version = "0.4.5", default-features = false }
 
+# secrecy holds the secrets that multiverse and phase pass to a process or a
+# container (BASE-24): a `SecretString` or `SecretBox` prints a placeholder
+# as `Debug` and overwrites its value with zeros when it drops, and only
+# the files that rust-standards.toml's BASE-24 binding lists call
+# `expose_secret`. starmap already holds its secrets in it.
+secrecy = { version = "0.10.3", default-features = false }
+
 # clap parses the `mxv` command line. The workspace entry enables only
 # `std`, and mxv enables the user-facing features it needs. Cargo turns on a
 # feature for every crate in a build when any one crate asks for it, so each
@@ -39,7 +46,7 @@ clap = { version = "4.6.7", default-features = false, features = ["std"] }
 # no feature, and mxv enables the ones it uses. 0.6.10 is the first release
 # whose `agent::detect` is public, which mxv asks before it asks a person a
 # question.
-crumbkit = { version = "0.6.10", default-features = false }
+crumbkit = { version = "0.6.11", default-features = false }
 
 # serde reads and writes the workspace records of the multiverse library,
 # and mxv derives `Serialize` for the documents it prints.
@@ -54,10 +61,9 @@ serde_json = { version = "1.0.154", default-features = false, features = ["std"]
 schemars = { version = "1.2.3", default-features = false, features = ["std", "derive"] }
 
 # wait-timeout gives a deadline (BASE-34) to the children that
-# crumbkit-process does not run: the `git log` and `git patch-id` pipeline
-# of crates/multiverse/src/git/detached.rs and phase's `mxv exec` and
-# `mxv run` in crates/phase/src/engine/exec.rs. It waits for the child with a
-# timeout without polling with a sleep (BASE-11).
+# crumbkit-process does not run: phase's `mxv exec` and `mxv run` in
+# crates/phase/src/engine/exec.rs. It waits for the child with a timeout
+# without polling with a sleep (BASE-11).
 wait-timeout = "0.2.1"
 
 # crumbkit-process runs every one-shot child that multiverse and phase start
@@ -66,9 +72,11 @@ wait-timeout = "0.2.1"
 # one second after the reap, so a descendant that holds a pipe open no
 # longer holds mxv. 0.6.1 is the first release in which a run whose child
 # something else reaped never signals its process group. Its `forward`
-# feature stays off, because every run that a terminal's Ctrl-C must reach
-# uses `Scope::Child`.
-crumbkit-process = "0.6.10"
+# feature stays off, because mxv's signal module owns every signal: a run
+# that a terminal's Ctrl-C must reach uses `Scope::Child`, and a run in a
+# group of its own, such as `docker logs`, watches the cancel that the
+# signal module sets.
+crumbkit-process = "0.6.11"
 
 # etcetera finds the XDG base directories of mxv, as crumbkit does. It has
 # no features.
@@ -126,21 +134,21 @@ signal-hook = { version = "0.4.6", default-features = false, features = ["iterat
 
 # crumbkit-usage keeps the `mxv` command's local usage log and adds
 # `self usage`, `self figures list` and `self runs list` (CLI-7).
-crumbkit-usage = "0.6.10"
+crumbkit-usage = "0.6.11"
 
 # crumbkit-skills gives the `mxv` command `skills install`, `skills check`
 # and `skills print`, which install the agent skill that mxv embeds into the
 # agent skills directories and check the installed copies.
-crumbkit-skills = "0.6.10"
+crumbkit-skills = "0.6.11"
 
 # crumbkit-durable replaces a file atomically and takes a file lock with a
 # deadline, for the state stores of the multiverse library and of phase
 # (DUR-1, DUR-2). It depends on no other crumbkit crate and has no features.
-crumbkit-durable = "0.6.10"
+crumbkit-durable = "0.6.11"
 
 # crumbkit-test checks the `mxv` command against crumbkit's conventions
 # (CLI-6). Only tests use it.
-crumbkit-test = "0.6.10"
+crumbkit-test = "0.6.11"
 
 # snapbox runs the built `mxv` binary in the end-to-end tests. Only tests
 # use it.
@@ -151,15 +159,15 @@ snapbox = { version = "1.2.2", default-features = false }
 tempfile = { version = "3.27.0", default-features = false }
 
 # nono applies the operating system's sandbox to a keeper's app: Seatbelt
-# on macOS and Landlock on Linux (decision P9). It is pinned to 0.82.0
+# on macOS and Landlock on Linux (decision P9). It is pinned to 0.83.0
 # exactly, because phase relies on the order in which nono's Seatbelt
-# profile emits phase's own network rules, and on 0.82's macOS profile,
-# which lets a process exec a program only inside a path it may read, so
-# phase's grant of the program an `exec` names is what lets it start. An
-# upgrade is a change of its own that runs the macOS sandbox tests. Its
-# default feature reads the system keyring, which phase never uses, so the
-# workspace entry turns off its default features.
-nono = { version = "=0.82.0", default-features = false }
+# profile emits phase's own network rules, and on its macOS profile,
+# unchanged since 0.82, which lets a process exec a program only inside a
+# path it may read, so phase's grant of the program an `exec` names is what
+# lets it start. An upgrade is a change of its own that runs the macOS
+# sandbox tests. Its default feature reads the system keyring, which phase
+# never uses, so the workspace entry turns off its default features.
+nono = { version = "=0.83.0", default-features = false }
 
 # rustls-native-certs loads the system's trusted roots as the AWS SDK's
 # native-roots TLS does. Only a macOS sandbox test of phase uses it, to
@@ -168,13 +176,13 @@ rustls-native-certs = { version = "0.8.5", default-features = false }
 
 # dynoxide-rs is Dynoxide, a DynamoDB API on SQLite, which mxv-services
 # embeds to serve a workspace's dynamodb services in memory. The exact pin
-# is 4.1.1, the library of Dynoxide 1.8.1, so an upgrade is a change of its
+# is 5.0.1, the library of Dynoxide 1.9.1, so an upgrade is a change of its
 # own that the services tests check. Its default features add a
 # command line, an MCP server and an importer, which mxv-services never
 # uses, so the workspace entry turns them off and keeps `native-sqlite`,
 # which builds SQLite into the binary, and `http-server`, which serves the
 # DynamoDB JSON API.
-dynoxide-rs = { version = "=4.1.1", default-features = false, features = ["native-sqlite", "http-server"] }
+dynoxide-rs = { version = "=5.0.1", default-features = false, features = ["native-sqlite", "http-server"] }
 
 # tokio runs mxv-services' listeners. Dynoxide's server is an axum server,
 # which needs tokio. `rt` gives the single-threaded runtime, `net` the TCP

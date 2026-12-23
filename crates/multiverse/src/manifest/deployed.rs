@@ -304,6 +304,15 @@ fn check_table(
                 )
             };
             RepoOrigin::parse(repo.get_ref()).map_err(|refusal| {
+                if refusal == RepoUrlError::Host {
+                    return errors.invalid(
+                        &repo.span(),
+                        format!(
+                            "the `repo` key of `{}` names a host that mxv does not take; write the host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone",
+                            table_name(name)
+                        ),
+                    );
+                }
                 refuse(match refusal {
                     RepoUrlError::Query => {
                         "holds a query or a fragment, which can carry a credential, and a credential goes in a `secret` entry"
@@ -312,7 +321,11 @@ fn check_table(
                         "holds a user name or a password, and a credential goes in a `secret` entry"
                     }
                     RepoUrlError::Scheme => "names a scheme that mxv does not fetch from",
-                    RepoUrlError::Option | RepoUrlError::Malformed => "is not a repository origin",
+                    RepoUrlError::Option
+                    | RepoUrlError::Malformed
+                    | RepoUrlError::Character
+                    | RepoUrlError::Port
+                    | RepoUrlError::Host => "is not a repository origin",
                 })
             })
         })

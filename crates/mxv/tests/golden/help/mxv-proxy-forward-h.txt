@@ -1,0 +1,13 @@
+Serve the routes' names without a port on a Mac
+
+Usage: mxv proxy forward [OPTIONS] <COMMAND>
+
+Commands:
+  install  Install the forwarder, or bring it up to date; a person types the password for sudo
+  remove   Remove the forwarder; a person types the password for sudo
+
+Options:
+  -h, --help  Print help (see more with '--help')
+
+Global flags: --json, --fields <FIELD>, --long, --full, --no-input. `mxv proxy forward --help` describes them.
+Next: mxv proxy forward <COMMAND> -h

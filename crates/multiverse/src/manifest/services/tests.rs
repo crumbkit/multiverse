@@ -167,6 +167,34 @@ fn a_plain_postgres_service_parses() {
 }
 
 #[test]
+fn createdb_on_a_postgres_service_parses_and_is_off_when_missing() {
+    assert!(!parse(&postgres("")).unwrap().services["db"].createdb);
+    let manifest =
+        parse("[service.db]\nkind = \"postgres\"\ncreatedb = true\n\n[service.audit]\nkind = \"postgres\"\ncreatedb = false\n").unwrap();
+    assert!(manifest.services["db"].createdb);
+    assert!(!manifest.services["audit"].createdb);
+}
+
+#[test]
+fn createdb_on_a_redis_or_mysql_service_is_refused_with_its_line() {
+    for (service, kind) in [("cache", "redis"), ("shop", "mysql"), ("store", "dynamodb")] {
+        let (line, message) = invalid(&format!(
+            "[service.{service}]\nkind = \"{kind}\"\ncreatedb = true\n"
+        ));
+        assert_eq!(line, Some(3), "{kind}");
+        assert_eq!(
+            message,
+            format!(
+                "the service `{service}` of kind {kind} declares `createdb`, and only a postgres service declares `createdb`"
+            ),
+            "{kind}"
+        );
+    }
+    // A postgres service is admitted with the same line.
+    parse("[service.db]\nkind = \"postgres\"\ncreatedb = true\n").unwrap();
+}
+
+#[test]
 fn a_postgres_service_with_tables_is_refused_with_its_line() {
     let (line, message) =
         invalid("[service.db]\nkind = \"postgres\"\ntables.t = { hash = \"pk:S\" }\n");

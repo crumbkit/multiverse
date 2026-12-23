@@ -217,3 +217,109 @@ fn an_unreadable_mysql_data_directory_names_down_and_the_directory_to_delete() {
     assert!(hint.contains("mxv down -w shop"), "{hint}");
     assert!(hint.contains("loses the workspace's MySQL data"), "{hint}");
 }
+
+#[test]
+fn each_origin_but_the_last_is_one_word_of_its_mxv_add() {
+    use crate::command::testing::{
+        UNPRINTABLE, VALUES, advice, check_read_back, leaves_out, words,
+    };
+    for value in VALUES.into_iter().chain(UNPRINTABLE) {
+        let recovery = binds_recovery(
+            "drive",
+            &[
+                ("DISPATCHER_URL", Some(value.to_owned())),
+                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+            ],
+        );
+        let text = advice(&recovery);
+        if UNPRINTABLE.contains(&value) {
+            assert!(leaves_out(&text, "mxv", value), "{text}");
+            continue;
+        }
+        check_read_back(
+            &text,
+            &[words(&["mxv", "add", "-w", "drive", "--repo", value])],
+        );
+    }
+}
+
+#[test]
+fn an_origin_that_no_command_line_prints_is_named_in_words_and_never_run() {
+    use crate::command::testing::{UNPRINTABLE, leaves_out};
+    for value in UNPRINTABLE {
+        let origin = Some(value.to_owned());
+        let instead = "run mxv add with the origin a\\u{";
+        for binds in [
+            vec![("DISPATCHER_URL", origin.clone())],
+            vec![("LEDGER_URL", None), ("DISPATCHER_URL", origin.clone())],
+        ] {
+            let recovery = binds_recovery("drive", &binds);
+            let Recovery::Hint(text) = &recovery else {
+                panic!("{recovery:?} runs a command");
+            };
+            assert!(leaves_out(text, "mxv", value), "{text}");
+            assert!(text.contains(instead), "{text}");
+        }
+        let recovery = binds_recovery(
+            "drive",
+            &[
+                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+                ("DISPATCHER_URL", origin.clone()),
+            ],
+        );
+        let Recovery::After { repair, then } = &recovery else {
+            panic!("{recovery:?} runs no mxv add of the agent");
+        };
+        assert!(leaves_out(repair, "mxv", value), "{repair}");
+        assert!(repair.starts_with(instead), "{repair}");
+        assert_eq!(*then, Then::Run(add("github.com/acme/agent")));
+    }
+}
+
+#[test]
+fn a_punctuated_origin_is_one_word_of_mxv_add() {
+    use crate::command::testing::{advice, check_read_back, words};
+    for value in ["a;echo two", "a\\';echo two;#"] {
+        let recovery = binds_recovery(
+            "drive",
+            &[
+                ("DISPATCHER_URL", Some(value.to_owned())),
+                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+            ],
+        );
+        check_read_back(
+            &advice(&recovery),
+            &[words(&["mxv", "add", "-w", "drive", "--repo", value])],
+        );
+    }
+}
+
+/// An origin with a backtick and more words after it.
+const B: &str = "github.com/acme/a` echo two;echo '";
+
+#[test]
+fn an_origin_with_a_backtick_gets_no_mxv_add_and_prints_the_backtick_as_an_escape() {
+    for binds in [
+        vec![("DISPATCHER_URL", Some(B.to_owned()))],
+        vec![
+            ("DISPATCHER_URL", Some(B.to_owned())),
+            ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+        ],
+        vec![
+            ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
+            ("DISPATCHER_URL", Some(B.to_owned())),
+        ],
+    ] {
+        let recovery = binds_recovery("drive", &binds);
+        let text = if let Recovery::Hint(text) = &recovery {
+            text.clone()
+        } else if let Recovery::After { repair, then } = &recovery {
+            assert_eq!(*then, Then::Run(add("github.com/acme/agent")));
+            repair.clone()
+        } else {
+            panic!("{recovery:?} gives a command for the origin")
+        };
+        assert!(!text.contains("a` echo two"), "{text}");
+        assert!(text.contains("a\\u{60} echo two;echo '"), "{text}");
+    }
+}

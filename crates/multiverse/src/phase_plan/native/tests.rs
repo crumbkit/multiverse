@@ -12,6 +12,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use phase::{AppName, EnvironmentSource as _, ProbeCheck, ProcessName, StopSignal, WorkspaceId};
+use secrecy::ExposeSecret;
 
 use super::Native;
 use crate::disk::service_data::{ServiceData, ServiceSecret};
@@ -417,13 +418,13 @@ fn each_process_receives_its_own_password_and_the_provisioning_and_server_receiv
     let built = plan(native).unwrap();
     let web = resolved(&built, "web");
     assert_eq!(web["PGUSER"], "web");
-    assert_eq!(web["PGPASSWORD"], secret.password("web").reveal());
-    assert!(web["DATABASE_URL"].contains(secret.password("web").reveal()));
+    assert_eq!(web["PGPASSWORD"], secret.password("web").expose_secret());
+    assert!(web["DATABASE_URL"].contains(secret.password("web").expose_secret()));
     assert!(!web.keys().any(|name| name.starts_with("AWS_")), "{web:?}");
     let server = resolved(&built, "mxv-postgres");
     assert_eq!(
         server["MXV_POSTGRES_PASSWORD"],
-        secret.password("mxv-admin").reveal()
+        secret.password("mxv-admin").expose_secret()
     );
     let provision = resolved(&built, "mxv-provision");
     assert_eq!(
@@ -458,8 +459,8 @@ fn a_new_secret_changes_the_plan_parts_of_mxv_postgres_mxv_provision_and_each_pr
         let fingerprint = input(&after, name, "secret-fingerprint");
         assert_eq!(fingerprint, second.fingerprint(), "{name}");
         assert_ne!(fingerprint, first.fingerprint(), "{name}");
-        assert_ne!(fingerprint, second.hex().reveal(), "{name}");
-        assert_ne!(fingerprint, second.password(name).reveal(), "{name}");
+        assert_ne!(fingerprint, second.hex().expose_secret(), "{name}");
+        assert_ne!(fingerprint, second.password(name).expose_secret(), "{name}");
     }
 }
 
@@ -492,6 +493,31 @@ fn a_process_that_needs_no_postgres_service_has_no_secret_input() {
             .inputs
             .contains_key("secret-fingerprint")
     );
+}
+
+#[test]
+fn turning_createdb_on_changes_the_plan_part_of_mxv_provision() {
+    let host = Host::new();
+    host.postgres("18.6");
+    host.data().ensure_secret().unwrap();
+    let on = APP.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\ncreatedb = true\n",
+    );
+    let before = plan(host.native()).unwrap();
+    let after = plan_of(&on, host.native_of(&on)).unwrap();
+    let again = plan_of(&on, host.native_of(&on)).unwrap();
+    assert_ne!(
+        main_of(&before, "mxv-provision"),
+        main_of(&after, "mxv-provision")
+    );
+    assert_eq!(
+        main_of(&after, "mxv-provision"),
+        main_of(&again, "mxv-provision")
+    );
+    for name in ["mxv-postgres", "web"] {
+        assert_eq!(main_of(&before, name), main_of(&after, name), "{name}");
+    }
 }
 
 /// A manifest with the redis services `cache` and `sessions`, the smtp
@@ -1011,13 +1037,16 @@ fn mxv_mysql_runs_mxv_phase_mysql_waits_for_its_ready_line_and_stops_with_term()
     let server = resolved(&built, "mxv-mysql");
     assert_eq!(
         server["MXV_MYSQL_PASSWORD"],
-        secret.password("mxv-admin").reveal()
+        secret.password("mxv-admin").expose_secret()
     );
     let web = resolved(&built, "web");
     let password = secret.password("web.db");
     assert_eq!(
         web["DATABASE_URL"],
-        format!("mysql://web.db:{}@127.0.0.1:41007/db", password.reveal())
+        format!(
+            "mysql://web.db:{}@127.0.0.1:41007/db",
+            password.expose_secret()
+        )
     );
     assert_eq!(web["DATABASE_NAME"], "db");
     assert!(!web.contains_key("MXV_MYSQL_PASSWORD"), "{web:?}");

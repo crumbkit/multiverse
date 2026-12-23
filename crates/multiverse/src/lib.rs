@@ -28,6 +28,7 @@ mod clone;
 mod disk;
 mod disposable;
 mod error;
+pub mod forward;
 mod git;
 pub mod health;
 mod host;
@@ -121,8 +122,8 @@ pub use crate::provision::{
 };
 pub use crate::proxy::{
     Authority, Check as ProxyCheck, CheckRow as ProxyCheckRow, CheckState as ProxyCheckState,
-    DOMAIN as ROUTE_DOMAIN, Declared, Derived, Ensured, Proxy, ProxyError, ProxyProblem,
-    Resolution, Resolver, Route, Settings as ProxySettings, Shadowed, ShadowedHost,
+    DOMAIN as ROUTE_DOMAIN, Declared, Derived, Ensured, ForwardVerb, Proxy, ProxyError,
+    ProxyProblem, Resolution, Resolver, Route, Settings as ProxySettings, Shadowed, ShadowedHost,
     Status as ProxyStatus, SyncMode, Synced, SystemResolver, derive as derive_routes,
     line_for as hosts_line, missing as missing_hosts,
 };
@@ -135,11 +136,11 @@ pub use crate::record::{
 pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
-    Admission, Asked, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult, Exec, ExecEnd,
-    ExecTarget, ExitReason, Footprint, GrantRepository, Granting, Kind, LogOutput, MiseListing,
-    MiseTaskName, Needed, PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState,
-    ProcessStatus, RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd, TaskServices,
-    TaskStart, Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
+    Admission, AgentMarker, Asked, BuildEnd, BuildStop, BuildsPassed, DownOutcome, DownResult,
+    Exec, ExecEnd, ExecTarget, ExitReason, Footprint, GrantRepository, Granting, Kind, LogOutput,
+    MiseListing, MiseTaskName, Needed, PermissionAsk, Place, PreparedTask, ProcessNote,
+    ProcessState, ProcessStatus, RenamedVolume, Runs, STOP_GRACE, SecretAsk, StillNeeded, TaskEnd,
+    TaskServices, TaskStart, Toucher, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
 pub use crate::service::native::mysql::server::{

@@ -150,7 +150,7 @@ fn the_config_renders_to_the_fixture_json_for_fixed_records() {
         ),
         declared("triage", &["web"], &[("web", 24311)]),
     ]);
-    let rendered = caddy_config::render(&settings, &derived.served);
+    let rendered = caddy_config::render(&settings, &derived.served, caddy_config::Listen::Ports);
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("caddy-config.json")).unwrap();
     assert_eq!(rendered, fixture);
@@ -158,7 +158,8 @@ fn the_config_renders_to_the_fixture_json_for_fixed_records() {
 
 #[test]
 fn a_config_without_routes_serves_nothing() {
-    let rendered = caddy_config::render(&settings(Path::new("/x")), &[]);
+    let rendered =
+        caddy_config::render(&settings(Path::new("/x")), &[], caddy_config::Listen::Ports);
     assert!(rendered["apps"].get("http").is_none());
     assert!(
         rendered["admin"]["listen"]
@@ -328,6 +329,25 @@ fn a_caddy_whose_background_process_holds_its_output_still_gives_its_version() {
         "{version:?}"
     );
     assert!(took < std::time::Duration::from_secs(3), "took {took:?}");
+}
+
+#[test]
+fn caddy_trust_reports_the_exit_status_of_caddy() {
+    let dir = tempfile::tempdir().unwrap();
+    let caddy = dir.path().join("caddy");
+    let args = dir.path().join("args");
+    write(
+        &caddy,
+        format!("#!/bin/sh\necho \"$@\" > '{}'\nexit 3\n", args.display()),
+    );
+    std::fs::set_permissions(&caddy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = dir.path().join("admin.sock");
+    let status = process::trust(&caddy, &socket).unwrap();
+    assert_eq!(status.code(), Some(3));
+    assert_eq!(
+        std::fs::read_to_string(&args).unwrap(),
+        format!("trust --address unix/{}\n", socket.display())
+    );
 }
 
 #[test]
@@ -543,7 +563,11 @@ fn the_config_matches_extra_hosts_in_the_route_the_error_page_and_the_tls_subjec
         "web",
         &["local.app.example.com"],
     )]);
-    let rendered = caddy_config::render(&settings(Path::new("/x")), &derived.served);
+    let rendered = caddy_config::render(
+        &settings(Path::new("/x")),
+        &derived.served,
+        caddy_config::Listen::Ports,
+    );
     let hosts = serde_json::json!(["web.contacts.mxv.localhost", "local.app.example.com"]);
     let server = &rendered["apps"]["http"]["servers"]["mxv"];
     assert_eq!(server["routes"][0]["match"][0]["host"], hosts);
@@ -798,4 +822,19 @@ fn routes_under_a_second_profile_use_its_domain() {
     let mxv = Proxy::new(settings(dir.path()).with_search(vec![dir.path().join("empty")]));
     let status = mxv.status(&store).unwrap();
     assert_eq!(status.routes.served[0].host, "web.triage.mxv.localhost");
+}
+
+#[test]
+fn the_default_addresses_are_above_1023_on_a_mac_and_80_and_443_elsewhere() {
+    let settings = Settings::new(PathBuf::from("/state/mxv"), PathBuf::from("/data/mxv"));
+    let (http, https) = if cfg!(target_os = "macos") {
+        (8080, 8443)
+    } else {
+        (80, 443)
+    };
+    assert_eq!(settings.http, SocketAddr::from((Ipv4Addr::LOCALHOST, http)));
+    assert_eq!(
+        settings.https,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, https))
+    );
 }

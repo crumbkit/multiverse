@@ -35,6 +35,11 @@ use multiverse::phase::{
 };
 use mxv::{Bases, Environment};
 
+/// The `PATH` of each run and of each app: the system's own directories. On
+/// macOS `/usr/bin/git` is there the stand-in that asks `xcrun` for git, so
+/// these tests run mxv as on a Mac whose `PATH` holds no other git.
+const SYSTEM_PATH: &str = "/usr/bin:/bin";
+
 /// An environment source that gives each process no variables.
 struct Nothing;
 
@@ -81,7 +86,7 @@ fn a_sandboxed_app_starts_under_mxvs_own_layout_and_writes_its_own_state() {
     let checkout = workspace.join("api");
     std::fs::create_dir_all(&checkout).unwrap();
     let caller = CallerEnvironment::from_vars([
-        (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
+        (OsString::from("PATH"), OsString::from(SYSTEM_PATH)),
         (OsString::from("HOME"), home.clone().into_os_string()),
     ]);
     // The reader returns MXV_TEST_KEYCHAIN, so the run files keep saved
@@ -217,7 +222,7 @@ impl Sandboxed {
             .args(args)
             .current_dir(&root)
             .env_clear()
-            .env("PATH", support::PATH)
+            .env("PATH", SYSTEM_PATH)
             .envs(support::GIT_ENV.iter().copied())
             .env("HOME", &root)
             .env("XDG_CONFIG_HOME", root.join("config"))
@@ -448,7 +453,7 @@ ready = {{ log = "^ready$" }}
     reason = "the test prints on standard output why it skips, which the test runner shows"
 )]
 fn a_sandboxed_node_reports_its_version_into_the_log_that_mxv_keeps() {
-    if !support::PATH
+    if !SYSTEM_PATH
         .split(':')
         .any(|dir| std::path::Path::new(dir).join("node").is_file())
     {
@@ -547,6 +552,44 @@ fn exec_in_a_sandboxed_process_runs_the_command_under_the_processs_sandbox() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn an_agents_mxv_exec_in_a_sandboxed_process_passes_the_agent_and_a_persons_passes_none() {
+    let sandboxed = Sandboxed::new(
+        "[processes.writer]\nargv = [\"/bin/sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\npermissions = { write = [\"out\"] }\n",
+    );
+    let (exit, up) = sandboxed.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{up}");
+    let args = [
+        "exec",
+        "-w",
+        "triage",
+        "writer",
+        "--",
+        "/bin/sh",
+        "-c",
+        "echo \"[${AI_AGENT-unset}]\"",
+    ];
+
+    let agent = sandboxed
+        .command(&args)
+        .env("CLAUDECODE", "1")
+        .output()
+        .unwrap();
+    let person = sandboxed.command(&args).output().unwrap();
+
+    assert_eq!(
+        String::from_utf8_lossy(&agent.stdout),
+        "[claude-code]\n",
+        "{agent:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&person.stdout),
+        "[unset]\n",
+        "{person:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn sigint_to_mxv_stops_a_sandboxed_command_that_ignores_sigint() {
     use std::io::BufRead as _;
     let sandboxed = Sandboxed::new(
@@ -573,7 +616,7 @@ fn sigint_to_mxv_stops_a_sandboxed_command_that_ignores_sigint() {
         ])
         .current_dir(&root)
         .env_clear()
-        .env("PATH", support::PATH)
+        .env("PATH", SYSTEM_PATH)
         .envs(support::GIT_ENV.iter().copied())
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", root.join("config"))
@@ -596,7 +639,7 @@ fn sigint_to_mxv_stops_a_sandboxed_command_that_ignores_sigint() {
 
     let sent = snapbox::cmd::Command::new("kill")
         .args(["-INT", &child.id().to_string()])
-        .env("PATH", support::PATH)
+        .env("PATH", SYSTEM_PATH)
         .output()
         .unwrap();
     assert!(sent.status.success(), "{sent:?}");

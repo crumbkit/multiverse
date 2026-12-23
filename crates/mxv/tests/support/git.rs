@@ -20,6 +20,17 @@ use std::process::Command;
 /// out `/opt/homebrew/bin` and `/usr/local/bin`, where the real 1Password
 /// CLI is installed, so a test reaches `op` only through a fake that it
 /// puts first on `PATH`.
+///
+/// On macOS the directory of the Command Line Tools comes first, because it
+/// holds git itself. `/usr/bin/git` there is a stand-in that looks git up
+/// through `xcrun` on every call, and one `mxv archive` runs about 200 gits,
+/// so it took more than twice as long with the stand-in. Where the Command
+/// Line Tools are not installed, the tests run `/usr/bin/git`.
+/// tests/sandbox.rs runs mxv with `/usr/bin:/bin` alone, so mxv is tested
+/// with the stand-in too.
+#[cfg(target_os = "macos")]
+pub(crate) const PATH: &str = "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin";
+#[cfg(not(target_os = "macos"))]
 pub(crate) const PATH: &str = "/usr/bin:/bin";
 
 /// The variables that keep git from reading the person's own configuration
@@ -84,5 +95,11 @@ pub(crate) fn repository(root: &Path) -> PathBuf {
     git(root, &["clone", "--quiet", "origin.git", "app"]);
     let clone = root.join("app");
     git(&clone, &["remote", "set-url", "origin", "../origin.git"]);
+    // A worktree workspace shares this repository's config, which mxv only
+    // reads. Without this setting each commit in such a worktree starts a
+    // detached `git maintenance run` that `mxv remove` counts as a process
+    // in the workspace when the machine is busy. mxv turns the setting off
+    // itself only in the clones that it makes.
+    git(&clone, &["config", "maintenance.auto", "false"]);
     clone
 }

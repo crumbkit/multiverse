@@ -156,7 +156,9 @@ impl RepoOrigin {
     /// # Errors
     ///
     /// Returns [`RepoUrlError::Malformed`] when `text` is neither a URL nor
-    /// the short form, the refusals of [`RepoUrl::parse`] for a URL, and
+    /// the short form, [`RepoUrlError::Character`] when it holds a
+    /// backtick, which no hosted repository's name holds, the refusals of
+    /// [`RepoUrl::parse`] for a URL, and
     /// [`RepoUrlError::Query`] or [`RepoUrlError::UserInfo`] for a short
     /// form with a `?`, a `#` or an `@`.
     pub fn parse(text: &str) -> Result<Self, RepoUrlError> {
@@ -164,6 +166,9 @@ impl RepoOrigin {
         // A text that starts with `-` would reach git as an option.
         if given.starts_with('-') {
             return Err(RepoUrlError::Option);
+        }
+        if given.contains('`') {
+            return Err(RepoUrlError::Character);
         }
         let (url, short) = if given.contains("://") || scp_like(given).is_some() {
             (RepoUrl::parse(given)?, None)
@@ -269,14 +274,15 @@ impl fmt::Display for RepoOrigin {
 /// URL in it left out, such as `https://example.com/app.git` for
 /// `https://someone:token@example.com/app.git`. mxv applies it to free
 /// text that may quote a URL, such as git's standard error, which no
-/// [`RepoUrl`] holds. A URL in git's scp-like form, such as
-/// `git@github.com:acme/app`, is left as it is.
+/// [`RepoUrl`] holds. A login without a scheme that holds a password, such
+/// as `someone:token@example.com`, is left out in the same way. A URL in
+/// git's scp-like form, such as `git@github.com:acme/app`, is left as it is.
 pub(crate) fn redacted(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(index) = rest.find("://") {
         let (before, after) = rest.split_at(index + 3);
-        out.push_str(before);
+        out.push_str(&without_logins(before));
         let end = after
             .find(|character: char| {
                 character == '/'
@@ -292,8 +298,29 @@ pub(crate) fn redacted(text: &str) -> String {
         }
         rest = after.get(end..).unwrap_or_default();
     }
-    out.push_str(rest);
+    out.push_str(&without_logins(rest));
     out
+}
+
+/// Returns `text`, which holds no URL with a scheme before its last word,
+/// with `user:password@` left out of each word that starts with it. The
+/// words end at white space and at quotes. A word with a `/` before the `@`
+/// is a path, and one with an `@` before its first `:` is an scp-like URL or
+/// a user name and a host, so both stay.
+fn without_logins(text: &str) -> String {
+    text.split_inclusive(|character: char| character.is_whitespace() || "'\"".contains(character))
+        .map(|word| {
+            let Some((login, host)) = word.rsplit_once('@') else {
+                return word;
+            };
+            let user = login.split(['@', '/']).next().unwrap_or_default();
+            if user.contains(':') && !login.contains('/') {
+                host
+            } else {
+                word
+            }
+        })
+        .collect()
 }
 
 /// Returns the host of `authority` in lower case, without its user name

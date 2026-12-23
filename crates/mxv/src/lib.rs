@@ -12,6 +12,7 @@ mod archive;
 mod clean;
 mod cli;
 mod clock;
+mod command;
 mod config;
 mod definition;
 mod endpoints;
@@ -26,6 +27,7 @@ mod postgres;
 mod preflight;
 mod processes;
 mod proxy;
+mod question;
 mod reclaim;
 mod repair;
 mod rows;
@@ -112,9 +114,10 @@ pub use crate::failures::{
 pub use crate::needs::{NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT};
 #[doc(hidden)]
 pub use crate::proxy::{
-    PROXY_CADDY_MISSING, PROXY_CADDY_TOO_OLD, PROXY_CHECK_FAILED, PROXY_LOAD_FAILED,
-    PROXY_PORT_DENIED, PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG, PROXY_START_FAILED,
-    PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON,
+    PROXY_CADDY_MISSING, PROXY_CADDY_TOO_OLD, PROXY_CHECK_FAILED, PROXY_FORWARD_FAILED,
+    PROXY_FORWARD_HELPER_MISSING, PROXY_FORWARD_NEEDS_PERSON, PROXY_FORWARD_UNSUPPORTED,
+    PROXY_LOAD_FAILED, PROXY_PORT_DENIED, PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG,
+    PROXY_START_FAILED, PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON,
 };
 #[doc(hidden)]
 pub use crate::run_failures::{
@@ -131,6 +134,8 @@ pub use crate::run_failures::{
 };
 #[doc(hidden)]
 pub use crate::signals::start_usage_log;
+#[doc(hidden)]
+pub use crate::verbs::password_note;
 
 /// Every failure code of `mxv archive`, `mxv restore` and `mxv remove
 /// --archived`, which the tests pass to crumbkit-test's codes, recovery and
@@ -722,8 +727,8 @@ pub(crate) fn ask(output: &mut crumbkit::Run, question: &str) -> bool {
     ask_to(output, &mut sink, question)
 }
 
-/// Asks `question` through `sink` with crumbkit's `Run::confirm_to`, which
-/// adds ` [y/N] ` and reads one line, and reports whether the answer was
+/// Asks `question` through `sink` with crumbkit's `Run::confirm_lines_to`,
+/// which adds ` [y/N] ` and reads one line, and reports whether the answer was
 /// `y` or `yes`. Every failure of the question is no, and so is a dry run,
 /// which reads no input.
 pub(crate) fn ask_to<O, E, I>(
@@ -736,10 +741,15 @@ where
     E: std::io::Write,
     I: std::io::BufRead,
 {
-    !output.is_dry_run()
-        && output
-            .confirm_to(sink, crumbkit::Yes::default(), question)
-            .is_ok()
+    let question = question::lines(question);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ask_to asks the questions that no flag answers, and escapes each"
+    )]
+    let mut answer = |output: &mut crumbkit::Run| {
+        output.confirm_lines_to(sink, crumbkit::Yes::default(), question.clone())
+    };
+    !output.is_dry_run() && answer(output).is_ok()
 }
 
 /// Returns a reader of mxv's standard input, where a person answers the
@@ -808,9 +818,16 @@ pub(crate) fn warn(warnings: &[String]) {
     let mut stderr = std::io::stderr();
     for warning in warnings {
         // A warning that cannot be written changes nothing the command
-        // does, so its failure is ignored.
-        drop(writeln!(stderr, "warning: {warning}."));
+        // does, so its failure is ignored. A warning names files and
+        // branches that a repository chose, so it prints escaped.
+        drop(writeln!(stderr, "{}", warning_line(warning)));
     }
+}
+
+/// Returns the line of standard error that prints `warning`, with each
+/// control and format character of it escaped.
+fn warning_line(warning: &str) -> String {
+    format!("warning: {}.", multiverse::printable(warning))
 }
 
 /// Tells the person at a terminal that `mxv new` waits up to `wait` for

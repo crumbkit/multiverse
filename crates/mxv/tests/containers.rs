@@ -525,6 +525,46 @@ fn exec_runs_a_command_inside_a_running_container_and_exits_with_its_code() {
 }
 
 #[test]
+fn an_agents_mxv_exec_in_a_container_passes_the_agent_and_a_persons_passes_none() {
+    if !docker_runs("an_agents_mxv_exec_in_a_container") {
+        return;
+    }
+    let setup = Setup::new("mxvtest-exec-agent", &web());
+    let (exit, document) = setup.json(&["up", "-w", "mxvtest-exec-agent"]);
+    assert_eq!(exit, 0, "{document}");
+    let args = [
+        "exec",
+        "-w",
+        "mxvtest-exec-agent",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "echo \"[${AI_AGENT-unset}]\"",
+    ];
+
+    let agent = setup
+        .command(PATH, &args)
+        .env("CLAUDECODE", "1")
+        .output()
+        .unwrap();
+    let person = setup.command(PATH, &args).output().unwrap();
+
+    assert_eq!(
+        String::from_utf8_lossy(&agent.stdout),
+        "[claude-code]\n",
+        "{agent:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&person.stdout),
+        "[unset]\n",
+        "{person:?}"
+    );
+    let (exit, document) = setup.json(&["down", "-w", "mxvtest-exec-agent"]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+#[test]
 fn a_container_that_exits_before_it_is_ready_fails_up_with_its_exit_code() {
     if !docker_runs("a_container_that_exits_before_it_is_ready") {
         return;
@@ -1058,6 +1098,121 @@ fn logs_of_a_container_that_restarted_outside_mxv_hold_both_starts() {
         }
     }
     panic!("the log holds no line of the second start: {logs}");
+}
+
+/// Writes, in `bin`, a `docker` that runs the `docker` on `PATH` for every
+/// command. For `docker logs` it first starts `sleep` in the background
+/// and writes its process id to `pid_file`, and it does not exec, as a
+/// wrapper script that a container runtime installs may not.
+fn docker_wrapper(bin: &Path, pid_file: &Path) {
+    let found = std::process::Command::new("sh")
+        .args(["-c", "command -v docker"])
+        .env("PATH", PATH)
+        .output()
+        .unwrap();
+    assert!(found.status.success(), "no docker on {PATH}");
+    let real = String::from_utf8(found.stdout).unwrap();
+    let real = real.trim();
+    fs::create_dir_all(bin).unwrap();
+    let wrapper = bin.join("docker");
+    write(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = logs ]; then\n\
+             sleep 300 &\n\
+             echo $! > '{pid}'\n\
+             '{real}' \"$@\"\n\
+             exit $?\n\
+             fi\n\
+             exec '{real}' \"$@\"\n",
+            pid = pid_file.display(),
+        ),
+    );
+    let made = std::process::Command::new("chmod")
+        .args(["+x", &wrapper.display().to_string()])
+        .env("PATH", PATH)
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+}
+
+/// Reports whether the process `pid` is gone within ten seconds. A
+/// process whose parent ended is reaped by init, so a process id that no
+/// longer answers a test signal belongs to a process that ended.
+fn gone_soon(pid: i32) -> bool {
+    let pid = rustix::process::Pid::from_raw(pid).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if rustix::process::test_kill_process(pid).is_err() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    false
+}
+
+#[test]
+fn ctrl_c_during_mxv_logs_follow_ends_the_docker_wrapper_and_its_child() {
+    use std::io::BufRead as _;
+    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+    if !docker_runs("ctrl_c_during_mxv_logs_follow_ends_the_docker_wrapper") {
+        return;
+    }
+    let setup = Setup::new("mxvtest-follow-int", &web());
+    let (exit, document) = setup.json(&["up", "-w", "mxvtest-follow-int"]);
+    assert_eq!(exit, 0, "{document}");
+    let bin = setup.root().join("wrapper-bin");
+    let pid_file = setup.root().join("wrapper-child.pid");
+    docker_wrapper(&bin, &pid_file);
+    let root = setup.root();
+    let args = ["logs", "--follow", "-w", "mxvtest-follow-int", "web"];
+    grants::before(&root.join("state/mxv"), &args);
+    // mxv leads a process group of its own, as a terminal's foreground
+    // job does, so the SIGINT below reaches what the terminal's Ctrl-C
+    // would reach.
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mxv"));
+    command
+        .args(args)
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", format!("{}:{PATH}", bin.display()))
+        .envs(GIT_ENV.iter().copied())
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("MXV_ROOT", root.join("workspaces"))
+        .env("DOCKER_CONFIG", docker_config())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .process_group(0);
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the test holds the mxv that it interrupts"
+    )]
+    let mut mxv: std::process::Child = command.spawn().unwrap();
+    let stdout = mxv.stdout.take().unwrap();
+    let mut lines = std::io::BufReader::new(stdout).lines();
+    let printed = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .any(|line| line.contains("hello from the container"));
+    assert!(printed, "mxv logs printed no line of the container");
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let group = rustix::process::Pid::from_raw(i32::try_from(mxv.id()).unwrap()).unwrap();
+    rustix::process::kill_process_group(group, rustix::process::Signal::INT).unwrap();
+    let status = mxv.wait().unwrap();
+    drop(lines);
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+    assert!(
+        gone_soon(pid),
+        "the child that the docker wrapper started outlived mxv logs"
+    );
 }
 
 #[test]

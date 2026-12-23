@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use super::{
     CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, detached,
-    lines, origin_refs, run, run_in_holder, run_in_mirror, run_with, run_with_input, trimmed,
+    lines, origin_refs, run, run_in_holder, run_in_mirror, run_ok, run_with, run_with_input,
+    trimmed,
 };
 use crate::backend::{RefHolder, StashEntry, WipCommits, WipTrees};
 use crate::error::Error;
@@ -23,13 +24,12 @@ const DURABLE: &str = "core.fsync=reference,loose-object";
 
 /// Points `reference` in `repository` at `commit`, durably.
 pub(super) fn write_ref(repository: &Path, reference: &str, commit: &str) -> Result<(), Error> {
-    run(
+    run_ok(
         repository,
         ["-c", DURABLE, "update-ref", reference, commit],
         "update-ref",
         LOCAL_DEADLINE,
-    )?
-    .ok("update-ref", repository)
+    )
     .map(drop)
 }
 
@@ -117,7 +117,7 @@ pub(super) fn stash_entries(checkout: &Path) -> Result<Vec<StashEntry>, Error> {
     if !found.status.success() {
         return Ok(Vec::new());
     }
-    let listed = run(
+    let listed = run_ok(
         checkout,
         [
             "log",
@@ -129,8 +129,7 @@ pub(super) fn stash_entries(checkout: &Path) -> Result<Vec<StashEntry>, Error> {
         ],
         "log -g",
         LOCAL_DEADLINE,
-    )?
-    .ok("log -g", checkout)?;
+    )?;
     Ok(lines(&listed)
         .iter()
         .filter_map(|line| {
@@ -176,9 +175,7 @@ pub(super) fn orphans(
             origin_refs(host),
             "--".to_owned(),
         ]);
-        found.extend(lines(
-            &run(checkout, &args, "rev-list", LOCAL_DEADLINE)?.ok("rev-list", checkout)?,
-        ));
+        found.extend(lines(&run_ok(checkout, &args, "rev-list", LOCAL_DEADLINE)?));
     }
     let detached = detached::detached_commits(checkout, host)?;
     if !detached.is_empty() {
@@ -186,8 +183,7 @@ pub(super) fn orphans(
         args.extend(detached.iter().cloned());
         args.extend(held.iter().cloned());
         args.push("--".to_owned());
-        let unreached =
-            lines(&run(checkout, &args, "rev-list", LOCAL_DEADLINE)?.ok("rev-list", checkout)?);
+        let unreached = lines(&run_ok(checkout, &args, "rev-list", LOCAL_DEADLINE)?);
         for commit in detached {
             if unreached.contains(&commit) && !found.contains(&commit) {
                 found.push(commit);
@@ -223,13 +219,12 @@ pub(super) fn orphans(
 
 /// Returns the path of the index file of `checkout`.
 fn index_file(checkout: &Path) -> Result<PathBuf, Error> {
-    let path = run(
+    let path = run_ok(
         checkout,
         ["rev-parse", "--git-path", "index"],
         "rev-parse",
         LOCAL_DEADLINE,
-    )?
-    .ok("rev-parse", checkout)?;
+    )?;
     // git prints the path relative to the directory it ran in, unless it
     // is absolute.
     Ok(checkout.join(trimmed(&path)))
@@ -428,15 +423,12 @@ pub(super) fn write_wip(
     host: &Host,
 ) -> Result<WipCommits, Error> {
     let trees = wip_trees(checkout, index, left_out)?;
-    let head = trimmed(
-        &run(
-            checkout,
-            ["rev-parse", "--verify", "HEAD"],
-            "rev-parse",
-            LOCAL_DEADLINE,
-        )?
-        .ok("rev-parse", checkout)?,
-    );
+    let head = trimmed(&run_ok(
+        checkout,
+        ["rev-parse", "--verify", "HEAD"],
+        "rev-parse",
+        LOCAL_DEADLINE,
+    )?);
     let identity = concealed::identity(checkout, host)?;
     let staged = commit_tree(checkout, &identity, &trees.index, &[&head], message, time)?;
     let worktree = commit_tree(
@@ -456,13 +448,12 @@ pub(super) fn write_wip(
 /// Returns the tree of `commit` in the repository at `dir`.
 pub(super) fn tree_of(dir: &Path, commit: &str) -> Result<String, Error> {
     let target = format!("{commit}^{{tree}}");
-    let tree = run(
+    let tree = run_ok(
         dir,
         ["rev-parse", "--verify", "--quiet", target.as_str()],
         "rev-parse",
         LOCAL_DEADLINE,
-    )?
-    .ok("rev-parse", dir)?;
+    )?;
     Ok(trimmed(&tree))
 }
 
@@ -472,32 +463,29 @@ pub(super) fn apply_wip(checkout: &Path, wip: &WipCommits) -> Result<(), Error> 
     // of the working files, and the second puts back the index alone, so a
     // file that was only in the working files reads as unstaged or
     // untracked again.
-    run(
+    run_ok(
         checkout,
         ["read-tree", "-u", "--reset", wip.worktree.as_str()],
         "read-tree",
         CHECKOUT_DEADLINE,
-    )?
-    .ok("read-tree", checkout)?;
-    run(
+    )?;
+    run_ok(
         checkout,
         ["read-tree", wip.index.as_str()],
         "read-tree",
         LOCAL_DEADLINE,
-    )?
-    .ok("read-tree", checkout)
+    )
     .map(drop)
 }
 
 /// Adds `commit` to the stash of `checkout` as its newest entry.
 pub(super) fn store_stash(checkout: &Path, commit: &str, message: &str) -> Result<(), Error> {
-    run(
+    run_ok(
         checkout,
         ["stash", "store", "--quiet", "-m", message, commit],
         "stash store",
         LOCAL_DEADLINE,
-    )?
-    .ok("stash store", checkout)
+    )
     .map(drop)
 }
 
@@ -561,13 +549,12 @@ pub(super) fn resolve_commit(
 
 /// Deletes the remote `origin` of `checkout`.
 pub(super) fn remove_origin(checkout: &Path) -> Result<(), Error> {
-    run(
+    run_ok(
         checkout,
         ["remote", "remove", "origin"],
         "remote remove",
         LOCAL_DEADLINE,
-    )?
-    .ok("remote remove", checkout)
+    )
     .map(drop)
 }
 
@@ -578,7 +565,7 @@ pub(super) fn local_only_commits(
     host: &Host,
 ) -> Result<Vec<String>, Error> {
     let origin = origin_refs(host);
-    let listed = run(
+    let listed = run_ok(
         dir,
         [
             "rev-list",
@@ -590,8 +577,7 @@ pub(super) fn local_only_commits(
         ],
         "rev-list",
         LOCAL_DEADLINE,
-    )?
-    .ok("rev-list", dir)?;
+    )?;
     Ok(lines(&listed))
 }
 
@@ -626,7 +612,7 @@ pub(super) fn set_upstream(
     let remote_key = format!("branch.{branch}.remote");
     let merge_key = format!("branch.{branch}.merge");
     for (key, value) in [(remote_key.as_str(), remote), (merge_key.as_str(), merge)] {
-        run(checkout, ["config", key, value], "config", LOCAL_DEADLINE)?.ok("config", checkout)?;
+        run_ok(checkout, ["config", key, value], "config", LOCAL_DEADLINE)?;
     }
     Ok(())
 }
@@ -634,7 +620,7 @@ pub(super) fn set_upstream(
 /// Points the entry of `repository` for the worktree at `checkout` at that
 /// directory again.
 pub(super) fn repair_checkout(repository: &Path, checkout: &Path) -> Result<(), Error> {
-    run(
+    run_ok(
         repository,
         [
             OsStr::new("worktree"),
@@ -643,8 +629,7 @@ pub(super) fn repair_checkout(repository: &Path, checkout: &Path) -> Result<(), 
         ],
         "worktree repair",
         LOCAL_DEADLINE,
-    )?
-    .ok("worktree repair", repository)
+    )
     .map(drop)
 }
 
@@ -654,7 +639,7 @@ pub(super) fn add_detached_checkout(
     checkout: &Path,
     commit: &str,
 ) -> Result<String, Error> {
-    run(
+    run_ok(
         repository,
         [
             OsStr::new("worktree"),
@@ -666,19 +651,17 @@ pub(super) fn add_detached_checkout(
         ],
         "worktree add",
         CHECKOUT_DEADLINE,
-    )?
-    .ok("worktree add", repository)?;
+    )?;
     Ok(commit.to_owned())
 }
 
 /// Detaches the `HEAD` of `checkout` at `commit`.
 pub(super) fn detach_head(checkout: &Path, commit: &str) -> Result<String, Error> {
-    run(
+    run_ok(
         checkout,
         ["checkout", "--quiet", "--detach", commit, "--"],
         "checkout",
         CHECKOUT_DEADLINE,
-    )?
-    .ok("checkout", checkout)?;
+    )?;
     Ok(commit.to_owned())
 }

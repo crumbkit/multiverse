@@ -32,7 +32,7 @@ clippy.toml denies a direct read of the clock, a read or open of a file, a listi
 ## `mxv up`
 
 1. `processes::up` in `crates/mxv/src/processes.rs` loads the context, takes the workspace lock through `Runs::lock`, and reads the reclaim mark.
-2. `processes::build` calls `Runs::build` in `crates/multiverse/src/runs/phased/build.rs`, which runs each `build` command. `Admission` in `crates/mxv/src/admission.rs` asks deadband for a place first. A passed build yields a `BuildsPassed` token that borrows the lock.
+2. `Building::build` in `crates/mxv/src/processes/building.rs` calls `Runs::build` in `crates/multiverse/src/runs/phased/build.rs`, which runs each `build` command. `Admission` in `crates/mxv/src/admission.rs` asks deadband for a place first, and then opens the builds' cancel flag to the signal thread of `crates/mxv/src/signals.rs`, the only place in mxv that takes signals. A passed build yields a `BuildsPassed` token that borrows the lock and carries the cancel flag to `Runs::up`.
 3. `processes::start` calls `Runs::up` in `crates/multiverse/src/runs/phased.rs`. `Runs::prepared` gives the workspace its stable id and ports through `Runs::assign_ports`, and `phase_plan::build` produces a `phase::Plan`.
 4. `Runs::up` calls `Phase::up` in `crates/phase/src/phase.rs`. The plan names variables and holds no value. Values reach phase through an `EnvironmentSource`.
 5. The engine in `crates/phase/src/engine/run.rs` takes phase's lifecycle lock, writes every planned object through `Journal::plan`, and walks the apps in dependency order. `start_process` handles a host process and `start_containers` handles a container app.
@@ -73,7 +73,7 @@ A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each wo
 
 1. `run::run` in `crates/mxv/src/run.rs` finds the task, which a manifest's `[tasks.<name>]` declares or `Runs::mise_tasks` lists.
 2. Under the workspace lock, `Runs::prepare_task` in `crates/multiverse/src/runs/phased/task.rs` assigns ports and builds the plan with one more app, `mxv-task`. The lock ends before the task starts.
-3. `PreparedTask::run` asks `Admission` for a place and runs the task through `Phase::exec`, with the caller's standard streams and no timer. No run record names the task.
+3. `PreparedTask::run` asks `Admission` for a place and runs the task through `Phase::exec`, with the caller's standard streams and no timer. `exec::agent_marker` in `crates/mxv/src/exec.rs` asks crumbkit for the coding agent that runs mxv, and the task, like a command of `mxv exec`, receives its id as `AI_AGENT`. No run record names the task.
 
 ## `mxv definition`
 

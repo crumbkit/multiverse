@@ -487,12 +487,12 @@ anything, so running units keep running:
 | `mxv::build::unstartable` | A build could not start, such as a program that does not exist. A sandboxed build that exits with 78, the status of the sandbox's launcher, counts as this. |
 | `mxv::build::timed_out` | The command's builds were still running one hour after their place was granted, so phase ended the running build's process group with `TERM` and then `KILL`. |
 
-Ctrl-C, `SIGHUP` or `SIGQUIT` during a build ends the build's process group, and
-mxv exits with 128 plus the signal. `SIGHUP` or `SIGQUIT` that mxv started out ignoring, as under `nohup`, stays
-ignored. `SIGTERM` during a build ends mxv alone: the
-place is freed, the build's process group runs on, uncounted by deadband, and
-the next `up` starts a second build. Making `SIGTERM` cancel a build, as it
-cancels a task of `mxv run`, would replace this. While the builds wait and run, mxv holds the
+Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
+process to be ready ends the build's process group and stops the processes that
+this `up` started, and mxv exits with 128 plus the signal. A second signal
+during that stop ends mxv at once and leaves the rest running; `mxv down` stops
+them. A signal that mxv started out ignoring, as `SIGHUP` under `nohup`, stays
+ignored. While the builds wait and run, mxv holds the
 workspace's lock, so other mxv commands that need it fail with
 `mxv::workspace::busy`, and `mxv reclaim` keeps the workspace.
 
@@ -747,7 +747,21 @@ form. A declared task receives the
 variables of the services it `needs`, and a mise task those of every service
 the manifest declares. mxv does not start the services or the units, so run
 `mxv up` first when a task talks to them. The other variables are those that
-a host process receives from your environment.
+a host process receives from your environment, and `AI_AGENT` when a coding
+agent runs mxv, as the next paragraph says.
+
+When mxv detects that a coding agent is running `mxv run` or `mxv exec`, it
+passes the agent's id to the command as `AI_AGENT`, for example
+`AI_AGENT=claude-code`, or `AI_AGENT=unknown` when it does not recognise the
+agent. If that command runs mxv again, the inner mxv knows that an agent is
+running it and does not ask questions that only a person may answer. Other
+tools that read `AI_AGENT` may change their output or stop prompting too. mxv
+does not pass on the agent's session or the other variables that identify the
+agent. If the manifest sets `AI_AGENT` for the command, the command gets that
+value instead. When mxv detects no agent, it does not add `AI_AGENT`. mxv
+treats any command typed in a terminal that an agent opened as run by that
+agent, even when a person types it. `mxv up` does not pass `AI_AGENT` to the
+units it starts.
 
 A Ctrl-C at a terminal reaches the task directly, because the task shares
 mxv's process group. mxv sends the task nothing more, waits for it to end, and
@@ -1463,8 +1477,12 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   that it restarted because its part of the plan changed, as [Sandboxed
   processes](#sandboxed-processes) describes. The JSON holds these lines
   in each row's `notes`.
-- `mxv status` and `mxv down` read phase's run record when the manifest does
-  not parse, so a broken manifest never keeps processes running.
+- `mxv status`, `mxv down` and `mxv logs` still work when `mxv.toml`
+  cannot be read, because they use the record that mxv keeps of the
+  units it started. mxv takes a unit out of that record when it stops
+  the unit, for example when `mxv down` runs or when a failed `mxv up`
+  stops the units it had started. From then on, `mxv logs` needs a
+  working manifest for that unit until an `mxv up` starts it again.
 - `mxv logs` prints the last 50 lines of a log, or `--lines N`. With `-f`
   it prints each new line until the process has exited. A line longer than
   1 MiB comes out in parts. An unfinished last line counts as one of the
@@ -1488,7 +1506,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     the workspace's ports as `MXV_PORT_<NAME>`, with the ports of the checkout
     it runs in short and the others as `MXV_PORT_<CHECKOUT>_<NAME>`, the
     variables of every service that the manifest declares, and the variables
-    that a host process receives from your environment. A variable outside
+    that a host process receives from your environment. When a coding agent
+    runs mxv, the command also receives the agent's id as `AI_AGENT`, with a
+    UNIT or without, as [Tasks](#tasks) says. A variable outside
     that list does not reach the command, so `FOO=1 mxv exec -- cmd` does not
     set `FOO`, and `mxv exec -- env FOO=1 cmd` does. mxv starts no services
     and no units, so run `mxv up` first when the command talks to them. The
@@ -1516,8 +1536,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     its standard input, output or error is a terminal. On Ctrl-C, and when
     the terminal closes, mxv stops the command's process group. It exits
     with 78 when its sandbox cannot be applied.
-  - An mxv that something sends `SIGTERM` alone ends at once, and the
-    command, of any kind, keeps running until it ends by itself.
+  - When something sends `SIGTERM` to mxv alone, mxv stops the command,
+    of any kind, waits for it to end, and then ends as `SIGTERM` ends it,
+    which a shell reports as 143.
   - A process that is not running fails with `mxv::process::not_running`,
     whose recovery starts it with `mxv up`. A host program that cannot
     start fails with `mxv::exec::unstartable` and exit code 1. A
@@ -1603,6 +1624,7 @@ needs = ["store", "mail", "jobs", "keys"]
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
+| `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
 | `service.<name>.env` | Variables that each process that needs the service receives. A value is text with placeholders. |
 | `processes.<name>.needs` | The services that the process uses, by name. |
 
@@ -1665,7 +1687,7 @@ services, and starts them before any process that needs them.
 
 | App | What it runs |
 | --- | --- |
-| `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.8.1, which mxv embeds as dynoxide-rs 4.1.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
+| `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.9.1, which mxv embeds as dynoxide-rs 5.0.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
 | `mxv-aws` | A host process that runs the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms` and `ses` services. It needs no Docker. It always serves all four, so a kind of the four added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
 | `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key. It runs once and exits. |
 
@@ -1849,7 +1871,8 @@ Each password is the hex HMAC-SHA256 of the workspace's secret and the
 role's name, so two workspaces never share one. `mxv-provision` creates
 each database and role that is missing and sets every password through
 `psql` on each run, and never drops a role or a database. A role can
-connect only to the databases of its services. Before it creates
+connect only to the databases of its services, apart from a database an
+app created with `createdb = true`, as described below. Before it creates
 anything, each run revokes a membership that the needs no longer name,
 revokes CONNECT and TEMPORARY that a role holds directly on a database
 that the needs do not pair it with, every CONNECT and TEMPORARY that a
@@ -1869,6 +1892,24 @@ needs one again.
 The provisioning runs again only when the databases or roles change, so
 a grant that a process makes between two such runs lasts until the next
 one.
+
+An app whose test suite creates its own databases sets `createdb = true`.
+Each provisioning run gives the owner role CREATEDB when it is true and
+takes it away otherwise, and the next `up` runs the provisioning when the
+setting changes. A database the app creates belongs to the owner role,
+stays when the setting is turned off, and is deleted with the cluster.
+PostgreSQL lets every role connect to a new database, so every role of
+the workspace can connect to a database the app created until the next
+provisioning run takes that away. Every provisioning run ends each open
+session of a process role in a database the app created, so an `up`
+that provisions for any reason, such as a changed setting or an added
+service, ends a running test suite's sessions there. The owner role can also create a database
+under the name that a `postgres` service added later will use.
+Connect to the service's own database to create one, because no role may
+connect to `postgres`. Rails' `db:create`, `db:drop` and `db:purge`
+connect to the `postgres` database by default, and so fail with this
+setting. A Rails version that has the `maintenance_database` option can
+set it to the service's own database instead.
 
 A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
@@ -2061,11 +2102,17 @@ prints a warning that carries an error code, such as `mxv::proxy::port_held`,
 | `mxv proxy stop` | Stops Caddy. The next `mxv up` of a workspace with a route starts it again. |
 | `mxv proxy trust` | Installs Caddy's local certificate authority in the system trust store. |
 | `mxv proxy install` | Finds Caddy and checks its version, starts it with the routes of every workspace, or with none, and then runs the trust step of `mxv proxy trust`. It skips the question when this machine already trusts the authority, so running it again changes nothing. |
-| `mxv proxy check` | Reads what the proxy needs and prints a row for each: the Caddy program, the HTTP and HTTPS addresses, the certificate authority, a running Caddy and the extra host names. It exits with `mxv::proxy::check_failed` when a row is `missing` or `failed`. It never starts Caddy, loads a configuration, takes the proxy's lock or trusts anything. |
+| `mxv proxy check` | Reads what the proxy needs and prints a row for each: the Caddy program, the HTTP and HTTPS addresses, the certificate authority, a running Caddy, on macOS the forwarder, and the extra host names. It exits with `mxv::proxy::check_failed` when a row is `missing` or `failed`. It never starts Caddy, loads a configuration, takes the proxy's lock or trusts anything. |
+| `mxv proxy forward install` | On macOS, installs the forwarder, which gives each route's name no port, or brings it up to date. A person types the password for sudo. See "Names without a port on a Mac". |
+| `mxv proxy forward remove` | On macOS, removes the forwarder, so each URL carries the HTTPS port again. A person types the password for sudo. |
 
 Three config keys control it. `proxy_http` and `proxy_https` are the
-addresses Caddy listens on, by default `127.0.0.1:80` and `127.0.0.1:443`;
-the URL carries the HTTPS port unless it is 443. `caddy` is the absolute or
+addresses Caddy listens on. Their defaults are `127.0.0.1:80` and
+`127.0.0.1:443` on Linux, and `127.0.0.1:8080` and `127.0.0.1:8443` on
+macOS, which lets only root listen below port 1024 on a loopback address.
+The URL carries the HTTPS port unless it is 443, so on a Mac a route is at
+`https://web.reading-list.mxv.localhost:8443` until the forwarder is
+installed. `caddy` is the absolute or
 `~/` path of the Caddy program, found on `PATH` when unset. mxv needs
 Caddy 2.8 or later. A Caddy whose version has no numeric major and minor,
 such as a development build that prints `devel`, is refused with
@@ -2087,6 +2134,53 @@ code. A machine with no workspace that
 declares a route gets a Caddy that holds only its certificate authority, so a
 person can trust it before the first route exists. `mxv proxy install` never
 stops a Caddy that runs. The HTTP names work without trust.
+
+### Names without a port on a Mac
+
+`mxv proxy forward install` installs a small helper, `mxv-forward`, that
+gives each route's name no port on a Mac. It runs
+`/usr/bin/sudo mxv-forward install` at your terminal, so sudo asks for your
+password once. As root, the helper copies itself to
+`/Library/Application Support/mxv/forward/mxv-forward` and installs four
+launchd jobs, `dev.crumbkit.mxv.forward-{http,https}-{v4,v6}`, whose plists
+lie in `/Library/LaunchDaemons`. Each job listens on 127.0.0.1 or ::1 at
+port 80 or 443. When a connection arrives, launchd starts
+`mxv-forward relay` as you, and the relay passes the connection to
+`http.sock` or `https.sock` in the proxy's state directory, where Caddy
+serves the routes. The relay refuses to run as root.
+
+While all four jobs are loaded and name this state directory, mxv prints
+each route's URL without a port, such as
+`https://web.reading-list.mxv.localhost`, and gives units that URL. Caddy
+still holds 127.0.0.1 and ::1 at 8080 and 8443, or at the ports that
+`proxy_http` and `proxy_https` set, and answers a request for a route's name
+there with a redirect to the same URL without the port. When the jobs are not
+all loaded, mxv serves the routes on those ports and prints URLs with the
+port.
+
+The `forward` row of `mxv proxy check` says whether the jobs are loaded,
+switched off in Login Items, part installed or pointed at another state
+directory, and whether ports 80 and 443 on both addresses reach this Caddy.
+It says `out of date` when the installed copy's SHA-256 differs from the
+`mxv-forward` beside `mxv`; `mxv proxy start` and the lifecycle verbs then
+print a warning too. `mxv proxy forward install` replaces it.
+
+Things to know:
+
+- macOS shows a notice that a background item was added when the jobs are
+  installed. Switching the item off in System Settings, General, Login
+  Items stops the forwarder, and `mxv proxy check` says so.
+- Each mxv release whose `mxv-forward` differs asks for the password once,
+  when you run `mxv proxy forward install` again.
+- `brew uninstall mxv` leaves the forwarder installed. Run
+  `mxv proxy forward remove` first.
+- One account on a Mac can install the forwarder. An install by a second
+  account names the first and refuses.
+- Install refuses when another program holds port 80 or 443, and names it.
+  A program such as a container runtime that holds both ports must stop
+  first.
+- `mxv proxy forward remove` boots the jobs out, deletes the plists and the
+  copy, and deletes the probe token in the state directory.
 
 ### Extra host names
 
@@ -3681,7 +3775,21 @@ waiting. mxv also sets `SSH_ASKPASS_REQUIRE=force` and `SSH_ASKPASS=false`,
 so the ssh that git starts sends each question it would ask, such as a key's
 passphrase or whether to trust a new host key, to the program `false`, which
 refuses it, and ssh fails at once. The SSH command that you set in
-`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH` runs as you wrote it. An
+`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH` runs as you wrote it.
+mxv's git commands in a workspace's clone, including the fetch of the
+merged check of `mxv sweep` and `mxv sweep --dry-run`, follow the clone's
+own `.git/config` and hooks, as every git command there does, with one
+exception: when the clone's own config names a proxy (`remote.origin.proxy`,
+`http.proxy` or `http.<url>.proxy`), or mxv cannot read that config, that
+fetch uses the proxy that your own git config, such as `~/.gitconfig`,
+names for origin, or else the proxy of the `https_proxy`, `http_proxy` or
+`all_proxy` variable that git reads for origin. mxv chooses that proxy by
+the URL that git fetches origin from, after your `url.<base>.insteadOf`
+rewrites, and in a checkout that an older mxv made as a git worktree it
+leaves a proxy in your own repository's `.git/config` in place. When mxv
+can read neither the clone's config nor yours, or git fails to read a proxy
+variable or to match origin's URL, the fetch does not run, and mxv says
+that it could not read git's settings. An
 `SSH_ASKPASS` program of your own does not run for mxv's git commands, so
 load a key that has a passphrase into ssh-agent with `ssh-add` before you
 run `mxv new`. An ssh older than OpenSSH 8.4 ignores

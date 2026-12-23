@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, lines, module_dirs, run,
-    run_keeping, trimmed,
+    run_keeping, run_ok, trimmed,
 };
 use crate::backend::{
     Backend, Concealed, Hidden, LargeFile, LocalNames, Operation, Paused, SubmoduleWork,
@@ -98,13 +98,12 @@ pub(super) fn nested(checkout: &Path) -> Result<Vec<String>, Error> {
 /// describes, holds what the index holds.
 fn matches_index(checkout: &Path, entry: &IndexEntry) -> Result<bool, Error> {
     if entry.mode == SYMLINK {
-        let target = run(
+        let target = run_ok(
             checkout,
             ["cat-file", "blob", entry.object.as_str()],
             "cat-file",
             LOCAL_DEADLINE,
-        )?
-        .ok("cat-file", checkout)?;
+        )?;
         return Ok(fs::read_link(checkout.join(&entry.path))
             .is_ok_and(|found| found.as_os_str() == OsStr::new(&target)));
     }
@@ -147,13 +146,12 @@ fn hidden(checkout: &Path, entries: &[IndexEntry]) -> Result<Vec<Hidden>, Error>
 /// which holds the state of a paused operation and the submodules' git
 /// directories.
 fn git_dir(dir: &Path) -> Result<PathBuf, Error> {
-    let printed = run(
+    let printed = run_ok(
         dir,
         ["rev-parse", "--absolute-git-dir"],
         "rev-parse",
         LOCAL_DEADLINE,
-    )?
-    .ok("rev-parse", dir)?;
+    )?;
     Ok(PathBuf::from(trimmed(&printed)))
 }
 
@@ -398,7 +396,7 @@ fn orphaned(
 fn kept_by_other_references(dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
     let own = format!("--exclude={}*", host.ref_namespace());
     let origin = super::origin_refs(host);
-    let listed = run(
+    let listed = run_ok(
         dir,
         [
             "log",
@@ -424,8 +422,7 @@ fn kept_by_other_references(dir: &Path, host: &Host) -> Result<Vec<String>, Erro
         ],
         "log",
         LOCAL_DEADLINE,
-    )?
-    .ok("log", dir)?;
+    )?;
     Ok(lines(&listed))
 }
 
@@ -560,13 +557,12 @@ pub(super) fn submodule_paths(checkout: &Path) -> Result<Vec<String>, Error> {
 /// Returns the directory of each linked worktree that the repository of
 /// the clone at `checkout` lists, leaving out the clone itself.
 fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, Error> {
-    let listed = run(
+    let listed = run_ok(
         checkout,
         ["worktree", "list", "--porcelain"],
         "worktree list",
         LOCAL_DEADLINE,
-    )?
-    .ok("worktree list", checkout)?;
+    )?;
     Ok(listed
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "))
@@ -575,10 +571,29 @@ fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, Error> {
         .collect())
 }
 
+/// The configuration key that every clone made from a mirror sets to
+/// false. Git ends a commit, fetch, merge or pull by starting `git
+/// maintenance run --auto --detach`, which runs in the clone for a moment
+/// after that command returns, and the in-use check of `mxv remove` and
+/// `mxv archive` would count it. The clone reads most of its objects from
+/// the mirror, and a person can still run `git maintenance run` there.
+const MAINTENANCE_AUTO: &str = "maintenance.auto";
+
+/// The options of the `git clone` that makes a clone from a mirror, after
+/// `clone` and before the paths.
+pub(super) const CLONE_OPTIONS: [&str; 5] = [
+    "--quiet",
+    "--shared",
+    "--no-checkout",
+    "--template=",
+    "--config=maintenance.auto=false",
+];
+
 /// Reports whether a new clone writes the local configuration key `key`, or
 /// another report names what it holds, as for a remote or a branch.
 fn rebuilt_key(key: &str) -> bool {
-    key.starts_with("remote.")
+    key == MAINTENANCE_AUTO
+        || key.starts_with("remote.")
         || key.starts_with("branch.")
         || matches!(
             key,
@@ -644,14 +659,13 @@ fn exclude_rules(path: &Path) -> Result<Vec<String>, Error> {
 /// A clone made from an origin has no `source`, and a rebuilt clone copies
 /// no exclude rules into it.
 pub(super) fn local_names(checkout: &Path, source: Option<&Path>) -> Result<LocalNames, Error> {
-    let remotes = run(checkout, ["remote"], "remote", LOCAL_DEADLINE)?.ok("remote", checkout)?;
-    let config = run(
+    let remotes = run_ok(checkout, ["remote"], "remote", LOCAL_DEADLINE)?;
+    let config = run_ok(
         checkout,
         ["config", "--local", "--name-only", "--list"],
         "config",
         LOCAL_DEADLINE,
-    )?
-    .ok("config", checkout)?;
+    )?;
     let mut config: Vec<String> = lines(&config)
         .into_iter()
         .filter(|key| !rebuilt_key(key))

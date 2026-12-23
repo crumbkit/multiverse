@@ -9,6 +9,7 @@ Commands:
   trust    Ask a person to trust the proxy's certificate authority, so browsers accept its certificates
   install  Start the proxy and ask a person to trust its authority; safe to run again
   check    Say what the proxy still needs; it changes nothing
+  forward  Serve the routes' names without a port on a Mac
 
 Options:
   -h, --help  Print help (see more with '--help')

@@ -5,16 +5,16 @@ use std::ffi::OsStr;
 use std::io;
 #[cfg(test)]
 use std::io::Write as _;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
 use std::thread;
 use std::time::Duration;
 
 use crumbkit_process::{
-    Capture, Input, Outcome, OverLimit, RunError, RunOptions, Scope, Status, Zeroizing,
+    Capture, Input, Outcome, OverLimit, RunError, RunOptions, Scope, Zeroizing,
 };
 
 use crate::cancel::Cancel;
-use crate::clock::{deadline_in, now, pause};
+use crate::clock::deadline_in;
 use crate::engine::container::ContainerError as Error;
 use crate::engine::container::compose::ComposeEnv;
 use crate::engine::container::names::ContainerId;
@@ -22,6 +22,11 @@ use crate::engine::container::objects::DOCKER_ERROR_PREFIXES;
 use crate::engine::container::secrets::SecretBytes;
 use crate::engine::probe::{CommandEnd, ProbeExec, run_bounded};
 use crate::env::AppliedEnvironment;
+use crate::exit::exit_status;
+
+mod stream;
+
+pub(crate) use self::stream::{Watch, stream_with_ticks};
 
 /// The variables that a docker command receives on top of the host
 /// program's own environment. Neither implementation implements `Debug`,
@@ -239,19 +244,6 @@ fn run_cause(error: &RunError) -> String {
     match error {
         RunError::Start(cause) | RunError::Run(cause) => cause.to_string(),
         other => other.to_string(),
-    }
-}
-
-/// Returns the exit status that `status`, as crumbkit-process reaped it,
-/// stands for, so every reader of [`Finished::status`] keeps the standard
-/// library's type.
-fn exit_status(status: Status) -> ExitStatus {
-    use std::os::unix::process::ExitStatusExt as _;
-    match status {
-        Status::Signal(signal) => ExitStatus::from_raw(signal & 0x7f),
-        Status::Code(code) => ExitStatus::from_raw((code & 0xff) << 8),
-        // A status that a later crumbkit-process adds reads as a failure.
-        _ => ExitStatus::from_raw(1 << 8),
     }
 }
 
@@ -725,332 +717,31 @@ impl ProbeExec for DockerExec {
     }
 }
 
-/// One line that a streamed docker command printed: standard output's when
-/// the flag is false, standard error's when it is true.
-type StreamedLine = (bool, String);
-
-/// How many lines the readers of [`stream_with_ticks`] may hold for the
-/// calling thread. A reader whose line does not fit waits, so a slow `event`
-/// slows docker down instead of growing phase's memory. Each line holds at
-/// most [`MOST_LINE_BYTES`], so the queue holds at most 16 MiB. Each of the
-/// two readers holds one more line while it waits, and the calling thread
-/// holds the line it passes, so a stream holds about 19 MiB at most.
-const STREAMED_LINES: usize = 16;
-
-/// The most bytes of one line that [`stream_with_ticks`] passes at once. A
-/// longer line comes out in parts of at most this many bytes, as the host
-/// log follower splits one. A part never ends inside a UTF-8 character:
-/// the bytes of a character that the bound cuts start the next part.
-pub(crate) const MOST_LINE_BYTES: usize = 1024 * 1024;
-
 /// Runs `<program> <args>` as [`stream_with_ticks`] does without ticks,
-/// and passes each line to `line` with whether it came from standard
-/// error.
+/// until `cancel` is set when it is given, and passes each line to `line`
+/// with whether it came from standard error.
 #[cfg(test)]
 fn stream_program<I, S>(
     program: &OsStr,
     args: I,
     operation: &'static str,
-    idle: Option<Duration>,
+    (idle, cancel): (Option<Duration>, Option<&Cancel>),
     line: &mut dyn FnMut(bool, &str) -> std::ops::ControlFlow<()>,
 ) -> Result<Option<ExitStatus>, Error>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    stream_with_ticks(program, args, operation, idle, None, &mut |event| {
+    let watch = Watch {
+        idle,
+        tick: None,
+        cancel,
+    };
+    stream_with_ticks(program, args, operation, watch, &mut |event| {
         event.map_or(std::ops::ControlFlow::Continue(()), |(is_stderr, text)| {
             line(is_stderr, text)
         })
     })
-}
-
-/// What [`stream_with_ticks`] passes its caller: a line with whether it
-/// came from standard error, or `None` when the program printed nothing
-/// for the tick.
-pub(super) type StreamEvent<'a> = Option<(bool, &'a str)>;
-
-/// Runs `<program> <args>`, where `program` is the `docker` program, with
-/// no input, and passes each line it prints to `event` as `Some`, with whether it
-/// printed it on standard error, until it exits or `event` breaks, which
-/// kills it. It returns how the program exited, or `None` when `event`
-/// broke. A line is read as UTF-8, with each byte that is not replaced,
-/// and without its line ending. With `idle`, the program is killed when it
-/// prints nothing for that long, as docker does when its daemon hangs. A
-/// follow of a container's log passes no `idle`, because it lasts as long
-/// as the container runs or the reader reads.
-///
-/// With `tick`, it also passes `None` to `event` each time the program
-/// prints nothing for that long, so the caller can act on a quiet stream,
-/// such as by passing a line that it held back.
-///
-/// `event` runs on the calling thread only, so it is never called while a
-/// read of either stream blocks: each stream is read on a thread of its
-/// own, which hands the calling thread complete lines.
-///
-/// The program stays in the caller's process group, so a signal that the
-/// terminal sends to the foreground group, such as SIGINT from Ctrl-C,
-/// reaches it too and it ends with the caller. When `event` breaks, the
-/// idle deadline passes or `event` panics, phase kills the program by its
-/// process id, reaps it, and waits at most [`READER_WAIT`] for both
-/// readers to end. `docker logs` starts no program of its own, so killing
-/// it ends everything the stream started. A `docker` wrapper that does not
-/// exec leaves its child running with the pipes after the wrapper is
-/// killed. phase then leaves a reader that has not ended. The reader ends
-/// at the container's next line, because nothing receives it, and the
-/// child ends when it writes the line after that to the closed pipe.
-///
-/// # Errors
-///
-/// Returns [`Error::Missing`] when `program` does not exist,
-/// [`Error::Failed`] with the timed-out cause when the program was idle for
-/// `idle`, and [`Error::Failed`] when it cannot start or cannot be waited
-/// for.
-pub(super) fn stream_with_ticks<I, S>(
-    program: &OsStr,
-    args: I,
-    operation: &'static str,
-    idle: Option<Duration>,
-    tick: Option<Duration>,
-    event: &mut dyn FnMut(StreamEvent<'_>) -> std::ops::ControlFlow<()>,
-) -> Result<Option<ExitStatus>, Error>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "crates/phase/src/engine/container/command.rs is the module that runs docker (PROC-1)"
-    )]
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "crates/phase/src/engine/container/command.rs is the module that runs docker (PROC-1)"
-    )]
-    let spawned = command.spawn();
-    #[expect(
-        clippy::disallowed_types,
-        reason = "crates/phase/src/engine/container/command.rs holds the child and owns its cleanup (PROC-1)"
-    )]
-    let mut child: std::process::Child = match spawned {
-        Ok(child) => child,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => {
-            return Err(Error::Missing { source });
-        }
-        Err(source) => return Err(Error::failed(operation, None, source.to_string())),
-    };
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<StreamedLine>(STREAMED_LINES);
-    let readers: Vec<thread::JoinHandle<()>> = [
-        child
-            .stdout
-            .take()
-            .map(|out| read_lines(out, false, sender.clone())),
-        child
-            .stderr
-            .take()
-            .map(|err| read_lines(err, true, sender.clone())),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    // Only the readers hold senders now, so the receiver ends once both
-    // streams have closed.
-    drop(sender);
-    let mut streaming = Streaming {
-        child,
-        receiver: Some(receiver),
-        readers,
-        finished: false,
-    };
-    let mut broke = false;
-    let mut idled = false;
-    if let Some(receiver) = &streaming.receiver {
-        use std::sync::mpsc::RecvTimeoutError;
-        let mut last_line = now();
-        loop {
-            let wait = [
-                idle.map(|idle| idle.saturating_sub(last_line.elapsed())),
-                tick,
-            ]
-            .into_iter()
-            .flatten()
-            .min();
-            let received = match wait {
-                Some(wait) => receiver.recv_timeout(wait),
-                None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            let passed = match received {
-                Ok((is_stderr, text)) => {
-                    last_line = now();
-                    event(Some((is_stderr, &text)))
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    if idle.is_some_and(|idle| last_line.elapsed() >= idle) {
-                        idled = true;
-                        break;
-                    }
-                    event(None)
-                }
-                Err(RecvTimeoutError::Disconnected) => break,
-            };
-            if passed.is_break() {
-                broke = true;
-                break;
-            }
-        }
-    }
-    match streaming.finish(broke || idled) {
-        _ if idled => Err(Error::timed_out(
-            operation,
-            format!(
-                "docker printed nothing for {} seconds, so phase stopped it",
-                idle.unwrap_or_default().as_secs()
-            ),
-        )),
-        Ok(_) if broke => Ok(None),
-        Ok(status) => Ok(Some(status)),
-        Err(source) => Err(Error::failed(operation, None, source.to_string())),
-    }
-}
-
-/// The program that [`stream_with_ticks`] runs, with the readers of its
-/// streams, which [`Streaming::finish`] ends, or dropping it ends when the
-/// caller unwinds.
-struct Streaming {
-    /// The program, which shares the caller's process group.
-    #[expect(
-        clippy::disallowed_types,
-        reason = "crates/phase/src/engine/container/command.rs holds the child and owns its cleanup (PROC-1)"
-    )]
-    child: std::process::Child,
-    /// The lines that the readers pass, until `finish` drops it.
-    receiver: Option<std::sync::mpsc::Receiver<StreamedLine>>,
-    /// The readers of standard output and standard error.
-    readers: Vec<thread::JoinHandle<()>>,
-    /// Whether `finish` has run.
-    finished: bool,
-}
-
-impl Streaming {
-    /// Kills the program with SIGKILL when `kill`, reaps the program,
-    /// drops the receiver so that a reader that waits to send gives up, and
-    /// joins the readers that end within [`READER_WAIT`]. The program stays
-    /// unreaped until it is killed, so its process id is not reused in
-    /// between. A program whose streams both closed is reaped without a
-    /// kill, so its exit status is its own. A reader that is still blocked,
-    /// because a child of the program holds its pipe, is left to end when
-    /// that child closes the pipe.
-    fn finish(&mut self, kill: bool) -> io::Result<ExitStatus> {
-        self.finished = true;
-        if kill {
-            let _ = self.child.kill();
-        }
-        let waited = self.child.wait();
-        drop(self.receiver.take());
-        let started = now();
-        while self.readers.iter().any(|reader| !reader.is_finished())
-            && started.elapsed() < READER_WAIT
-        {
-            pause(READER_POLL);
-        }
-        for reader in self.readers.drain(..) {
-            if reader.is_finished() {
-                let _ = reader.join();
-            }
-        }
-        waited
-    }
-}
-
-/// The longest that [`Streaming::finish`] waits for the readers once the
-/// program is reaped.
-const READER_WAIT: Duration = Duration::from_secs(1);
-
-/// How often [`Streaming::finish`] checks whether the readers have ended.
-const READER_POLL: Duration = Duration::from_millis(10);
-
-impl Drop for Streaming {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.finish(true);
-        }
-    }
-}
-
-/// Reads `stream` on a thread of its own and sends each line, without its
-/// line ending, to `sender`, marked with `is_stderr`. A line longer than
-/// [`MOST_LINE_BYTES`] goes in parts. The thread ends when the stream
-/// closes or the receiver is gone.
-fn read_lines<R: io::Read + Send + 'static>(
-    stream: R,
-    is_stderr: bool,
-    sender: std::sync::mpsc::SyncSender<StreamedLine>,
-) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        use std::io::{BufRead as _, Read as _};
-        let mut reader = io::BufReader::new(stream);
-        let mut bytes = Vec::new();
-        // The start of a UTF-8 character that the bound cut from the last
-        // part, which starts the next one.
-        let mut carried = Vec::new();
-        loop {
-            bytes.clear();
-            bytes.append(&mut carried);
-            let room = MOST_LINE_BYTES - bytes.len();
-            let room = u64::try_from(room).unwrap_or(u64::MAX);
-            match (&mut reader).take(room).read_until(b'\n', &mut bytes) {
-                Ok(0) if bytes.is_empty() => return,
-                Ok(_) => {}
-                Err(_) => return,
-            }
-            if bytes.len() >= MOST_LINE_BYTES && bytes.last() != Some(&b'\n') {
-                carried = bytes.split_off(cut_character_start(&bytes));
-            }
-            if bytes.last() == Some(&b'\n') {
-                bytes.pop();
-                if bytes.last() == Some(&b'\r') {
-                    bytes.pop();
-                }
-            }
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            if sender.send((is_stderr, text)).is_err() {
-                return;
-            }
-        }
-    })
-}
-
-/// Returns where the UTF-8 character that `bytes` ends inside starts, or
-/// the length of `bytes` when it ends with a whole character or with bytes
-/// that are not UTF-8.
-fn cut_character_start(bytes: &[u8]) -> usize {
-    let from = bytes.len().saturating_sub(3);
-    let Some((lead, &byte)) = bytes
-        .iter()
-        .enumerate()
-        .skip(from)
-        .rev()
-        .find(|(_, byte)| *byte & 0b1100_0000 != 0b1000_0000)
-    else {
-        return bytes.len();
-    };
-    let width = match byte {
-        0b1100_0000..=0b1101_1111 => 2,
-        0b1110_0000..=0b1110_1111 => 3,
-        0b1111_0000..=0b1111_0111 => 4,
-        _ => 1,
-    };
-    if lead + width > bytes.len() && lead > 0 {
-        lead
-    } else {
-        bytes.len()
-    }
 }
 
 #[cfg(test)]

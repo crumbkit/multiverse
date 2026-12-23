@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 
 use rustix::fs::{Mode, OFlags};
 use rustix::io::{Errno, FdFlags};
-use rustix::process::{Pid, Signal};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions};
 use rustix::pty::OpenptFlags;
 use rustix::termios::{OptionalActions, OutputModes, Winsize};
 
@@ -70,8 +70,7 @@ const XDG: &[(&str, &str)] = &[
 /// test stops its process group.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long the test waits between two checks of whether a run whose
-/// streams have ended has exited.
+/// How long the test waits between two checks of whether a run has exited.
 const POLL: Duration = Duration::from_millis(10);
 
 /// How many times the test tries to open a pseudo-terminal before it fails.
@@ -188,7 +187,7 @@ fn run_once(repositories: &Repositories, run: &Path, words: &[&str], streams: St
         // The run leads a process group of its own, so the test can stop
         // every process that it starts, which may hold its streams open.
         .process_group(0);
-    let (out_read, out_write, err_read, err_write) = match streams {
+    let (out_read, out_write, err_read, err_write, held) = match streams {
         Streams::Pipes => {
             let (out_read, out_write) = std::io::pipe().unwrap();
             let (err_read, err_write) = std::io::pipe().unwrap();
@@ -197,12 +196,23 @@ fn run_once(repositories: &Repositories, run: &Path, words: &[&str], streams: St
                 OwnedFd::from(out_write),
                 OwnedFd::from(err_read),
                 OwnedFd::from(err_write),
+                Vec::new(),
             )
         }
         Streams::Terminals => {
             let (out_controller, out_terminal) = pseudo_terminal();
             let (err_controller, err_terminal) = pseudo_terminal();
-            (out_controller, out_terminal, err_controller, err_terminal)
+            let held = vec![
+                out_terminal.try_clone().unwrap(),
+                err_terminal.try_clone().unwrap(),
+            ];
+            (
+                out_controller,
+                out_terminal,
+                err_controller,
+                err_terminal,
+                held,
+            )
         }
     };
     command
@@ -212,15 +222,25 @@ fn run_once(repositories: &Repositories, run: &Path, words: &[&str], streams: St
         clippy::disallowed_methods,
         reason = "the test runs the built binary with its streams on pipes or pseudo-terminals"
     )]
-    let child = command.spawn().unwrap();
-    // The run's processes hold the only copies of the writing ends now, so
-    // the reads end when they close them. Dropping the command closes the
-    // copies that it kept for the spawn.
+    let mut child = command.spawn().unwrap();
+    // Dropping the command closes the copies of the writing ends that it kept
+    // for the spawn. The run's processes and `held` hold the only copies now.
     drop(command);
     let (sender, receiver) = mpsc::channel();
     reader(out_read, Stream::Out, sender.clone());
     reader(err_read, Stream::Err, sender);
     let deadline = Instant::now() + TIMEOUT;
+    while !has_exited(&child) {
+        if Instant::now() >= deadline {
+            fail(child, words, &format!("ran longer than {TIMEOUT:?}"));
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a child's exit gives no signal that the test can wait on without a second thread, so the test polls for it"
+        )]
+        thread::sleep(POLL);
+    }
+    close_once_read(held);
     let mut stdout = None;
     let mut stderr = None;
     while stdout.is_none() || stderr.is_none() {
@@ -238,11 +258,25 @@ fn run_once(repositories: &Repositories, run: &Path, words: &[&str], streams: St
             }
         }
     }
-    let status = wait(child, deadline, words);
+    let status = child.wait().unwrap();
     Ran {
         status,
         stdout: stdout.unwrap_or_default(),
         stderr: stderr.unwrap_or_default(),
+    }
+}
+
+/// Closes the test's copies of the terminal ends, each once the reader thread
+/// has taken every byte that the run wrote to it.
+///
+/// When the last copy of a terminal end closes on macOS, the kernel waits
+/// 600 ms for a read of the bytes that the terminal still holds, and then
+/// discards them. A run that exits before the test reads would lose its
+/// output that way, so the test holds a copy until `tcdrain` reports that no
+/// byte is left. Linux keeps the bytes for the read after the close.
+fn close_once_read(held: Vec<OwnedFd>) {
+    for terminal in held {
+        rustix::termios::tcdrain(&terminal).unwrap();
     }
 }
 
@@ -320,28 +354,19 @@ fn reader(stream: OwnedFd, which: Stream, sender: Sender<(Stream, Vec<u8>)>) {
     });
 }
 
-/// Waits for `child`, whose streams have ended, to exit, and stops its
-/// process group and fails the test when it is still running at
-/// `deadline`. A process exits a moment after it closes its streams, so the
-/// test asks again after each short pause.
+/// Reports whether `child` has exited, and leaves it unreaped, so its process
+/// id still names its group and [`fail`] can stop what it left running.
 #[expect(
     clippy::disallowed_types,
     reason = "the test holds the child that it ran on pseudo-terminals, which the library's process module cannot make"
 )]
-fn wait(mut child: std::process::Child, deadline: Instant, words: &[&str]) -> ExitStatus {
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status;
-        }
-        if Instant::now() >= deadline {
-            fail(child, words, &format!("ran longer than {TIMEOUT:?}"));
-        }
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a child's exit gives no signal that the test can wait on without a second thread, so the test polls try_wait"
-        )]
-        thread::sleep(POLL);
-    }
+fn has_exited(child: &std::process::Child) -> bool {
+    rustix::process::waitid(
+        WaitId::Pid(Pid::from_child(child)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    )
+    .unwrap()
+    .is_some()
 }
 
 /// Stops the process group that `child` leads, reaps `child`, and fails the

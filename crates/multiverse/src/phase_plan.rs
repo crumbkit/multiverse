@@ -55,7 +55,7 @@ use crate::manifest::{Container, Manifest, Process, ReadyCheck, Unit};
 use crate::name::WorkspaceName;
 use crate::needs::{self, CheckFailures};
 use crate::record::Workspace;
-use crate::redacted::Redacted;
+use crate::redacted::{ExposeSecret, Redacted};
 use crate::runs::ProcessNote;
 use crate::service::Service;
 
@@ -200,7 +200,7 @@ impl CallerEnvironment {
 
     /// Returns the variable `name`, which only a granted `env` source reads.
     pub(crate) fn variable(&self, name: &str) -> Option<&str> {
-        self.vars.get(name).map(Redacted::reveal)
+        self.vars.get(name).map(ExposeSecret::expose_secret)
     }
 
     /// Returns the directories of the caller's `PATH`, in order.
@@ -208,7 +208,7 @@ impl CallerEnvironment {
     pub fn path_dirs(&self) -> Vec<PathBuf> {
         self.vars
             .get("PATH")
-            .map(|path| std::env::split_paths(path.reveal()).collect())
+            .map(|path| std::env::split_paths(path.expose_secret()).collect())
             .unwrap_or_default()
     }
 
@@ -219,7 +219,7 @@ impl CallerEnvironment {
             .filter_map(|name| {
                 self.vars
                     .get(*name)
-                    .map(|value| ((*name).to_owned(), value.reveal().to_owned()))
+                    .map(|value| ((*name).to_owned(), value.expose_secret().to_owned()))
             })
             .collect()
     }
@@ -230,7 +230,7 @@ impl CallerEnvironment {
         self.vars
             .iter()
             .filter(|(name, _)| chooses_docker(name) || PHASE_SETS.contains(&name.as_str()))
-            .map(|(name, value)| (name.clone(), value.reveal().to_owned()))
+            .map(|(name, value)| (name.clone(), value.expose_secret().to_owned()))
             .collect()
     }
 
@@ -240,7 +240,7 @@ impl CallerEnvironment {
         self.vars
             .iter()
             .filter(|(name, _)| secrets::reads_one_password(name))
-            .map(|(name, value)| (name.as_str(), value.reveal()))
+            .map(|(name, value)| (name.as_str(), value.expose_secret()))
     }
 
     /// Returns the variables that a host process receives, by name.
@@ -1235,7 +1235,7 @@ impl AppliedEnvironment for Applied {
     fn apply_as(&self, command: &mut Command, reference: &dyn Fn(&str) -> Option<String>) {
         for (name, value) in &self.vars {
             if let Some(reference) = reference(name) {
-                command.env(reference, value.reveal());
+                command.env(reference, value.expose_secret());
             }
         }
     }
@@ -1246,6 +1246,6 @@ impl AppliedEnvironment for Applied {
             .iter()
             .find(|(known, _)| known == name)
             .ok_or(io::ErrorKind::NotFound)?;
-        out.write_all(value.reveal().as_bytes())
+        out.write_all(value.expose_secret().as_bytes())
     }
 }

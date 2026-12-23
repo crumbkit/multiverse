@@ -1230,6 +1230,92 @@ fn down_and_status_work_from_the_run_records_when_the_manifest_does_not_parse() 
 }
 
 #[test]
+fn logs_prints_a_running_units_log_from_the_run_record_when_the_manifest_does_not_parse() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    write(&checkout.join("mxv.toml"), "[processes.api\n");
+    let (_, status) = setup.json(&["status", "-w", "triage"]);
+    let error = status["summary"]["manifest_error"].as_str().unwrap();
+
+    let output = setup
+        .command_in(&setup.root(), &["logs", "-w", "triage", "api"])
+        .output()
+        .unwrap();
+
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "ready\n");
+    assert_eq!(
+        errors,
+        format!(
+            "warning: the manifest cannot be used, so the units come from the run records: {error}.\n"
+        )
+    );
+}
+
+#[test]
+fn logs_of_a_unit_the_run_record_does_not_hold_fails_with_the_manifest_error_when_the_manifest_does_not_parse()
+ {
+    let setup = Setup::new();
+    setup.workspace("triage", "[processes.api\n");
+    let (exit, document) = setup.json(&["logs", "-w", "triage", "api"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::manifest::invalid", "{document}");
+
+    let (exit, errors) = setup.errors(&["logs", "-w", "triage", "api"]);
+    assert_eq!(exit, 1, "{errors}");
+    assert_eq!(errors.matches("is not valid TOML").count(), 1, "{errors}");
+}
+
+#[test]
+fn logs_follow_ends_once_the_process_has_exited_when_the_manifest_does_not_parse() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.brief]\nargv = [\"sh\", \"-c\", \"sleep 1; echo done; sleep 1\"]\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    write(&checkout.join("mxv.toml"), "[processes.brief\n");
+    let (exit, lines) = setup.text(&["logs", "-w", "triage", "brief", "--follow"]);
+    assert_eq!(exit, 0, "{lines}");
+    assert_eq!(lines, "done\n");
+}
+
+/// The warning quotes the manifest's path, which can hold any character
+/// that a directory's name can.
+#[test]
+fn logs_escapes_a_control_character_in_the_manifest_error_that_it_warns_with() {
+    let setup = Setup::new();
+    let workspaces = setup.root().join("work\u{1b}[2Jspaces");
+    let made = setup
+        .command_in(&setup.root(), &["new", "triage", "--repo", "app"])
+        .env("MXV_ROOT", &workspaces)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let manifest = workspaces.join("triage/app/mxv.toml");
+    write(
+        &manifest,
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"exec sleep 60\"]\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    write(&manifest, "[processes.api\n");
+
+    let (exit, errors) = setup.errors(&["logs", "-w", "triage", "api"]);
+
+    assert_eq!(exit, 0, "{errors}");
+    assert!(errors.contains("work\\u{1b}[2Jspaces"), "{errors:?}");
+    assert!(!errors.contains('\u{1b}'), "{errors:?}");
+}
+
+#[test]
 fn a_command_that_waited_for_the_lock_reads_the_workspace_record_again() {
     let setup = Setup::new();
     setup.workspace(
@@ -1743,6 +1829,70 @@ fn exec_gives_the_command_none_of_mxvs_own_variables_outside_the_passed_through_
     assert!(!env.contains("AWS_PROFILE"), "{env}");
 }
 
+/// Runs `env` in the context of the running unit `api` of `triage`, under
+/// a coding agent when `agent` holds, and returns each `AI_AGENT` line that
+/// it printed.
+fn agent_lines(setup: &Setup, agent: bool) -> Vec<String> {
+    let command = setup.command_in(&setup.root(), &["exec", "-w", "triage", "api", "--", "env"]);
+    let command = if agent {
+        command.env("CLAUDECODE", "1")
+    } else {
+        command
+    };
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("AI_AGENT="))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn an_agents_mxv_exec_in_a_units_context_passes_the_agent_and_a_persons_passes_none() {
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", EXEC_MANIFEST);
+    fs::create_dir(checkout.join("sub")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+
+    assert_eq!(agent_lines(&setup, true), ["AI_AGENT=claude-code"]);
+    assert_eq!(agent_lines(&setup, false), Vec::<String>::new());
+}
+
+#[test]
+fn an_agent_variable_that_a_unit_declares_keeps_its_value_under_an_agents_mxv_exec() {
+    let setup = Setup::new();
+    setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"exec sleep 300\"]\nenv = { AI_AGENT = \"none\" }\n",
+    );
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+
+    assert_eq!(agent_lines(&setup, true), ["AI_AGENT=none"]);
+}
+
+#[test]
+fn a_unit_that_an_agents_mxv_up_starts_gets_no_agent_variable() {
+    let setup = Setup::new();
+    let checkout = setup.workspace(
+        "triage",
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"env > seen; echo ready; exec sleep 300\"]\nready = { log = \"^ready$\" }\n",
+    );
+    let output = setup
+        .command_in(&setup.root(), &["up", "-w", "triage"])
+        .env("CLAUDECODE", "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let seen = fs::read_to_string(checkout.join("seen")).unwrap();
+    assert!(seen.contains("HOME="), "{seen}");
+    assert!(!seen.contains("AI_AGENT"), "{seen}");
+}
+
 #[test]
 fn exec_exits_with_128_plus_the_signal_that_ended_the_command() {
     let setup = Setup::new();
@@ -2209,6 +2359,38 @@ fn sigquit_during_a_build_ends_its_group_and_exits_with_131() {
 }
 
 #[test]
+fn sigterm_during_a_build_ends_its_group_and_exits_with_143() {
+    a_signal_during_a_build_cancels_it("TERM", 143);
+}
+
+#[test]
+fn a_build_under_an_ignored_sigint_is_not_cancelled_by_sigint() {
+    let setup = Setup::new();
+    let manifest = "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"sh\", \"-c\", \"touch started; while [ ! -e go ]; do sleep 0.1; done\"]\n";
+    let checkout = setup.workspace("triage", manifest);
+    // A signal that a shell ignores stays ignored in the program it runs.
+    // The verb is inside the script, so the grant comes first.
+    setup.grant_before(&["up"]);
+    let mut up = setup.spawn_through(
+        "/bin/sh",
+        &[
+            "-c",
+            "trap '' INT; exec \"$0\" up -w triage",
+            env!("CARGO_BIN_EXE_mxv"),
+        ],
+        Path::new(MISSING_SOCKET),
+    );
+    wait_for(&checkout.join("started"));
+
+    interrupt(up.id());
+    write(&checkout.join("go"), "");
+    let ended = up.wait().unwrap();
+
+    assert_eq!(ended.code(), Some(0), "{ended:?}");
+    assert!(setup.started("api"));
+}
+
+#[test]
 fn an_interrupt_during_the_wait_for_a_place_ends_mxv_with_nothing_run_and_leaves_the_queue() {
     let setup = Setup::new();
     let manifest = "[processes.api]\nargv = [\"sleep\", \"60\"]\nbuild = [\"touch\", \"built\"]\n";
@@ -2242,18 +2424,99 @@ fn an_interrupt_during_the_wait_for_a_place_ends_mxv_with_nothing_run_and_leaves
     lease.end(Some(0));
 }
 
-#[test]
-fn an_interrupt_after_the_builds_ends_mxv_while_it_waits_for_a_process_to_be_ready() {
+/// Sends `SIGINT` to an `mxv up` while it waits for a process that `build`
+/// prepares, or none when `build` is empty, to be ready, and checks that the
+/// process ended and mxv exited with 130.
+fn an_interrupt_while_up_waits_for_readiness_stops_what_it_started(build: &str) {
     let setup = Setup::new();
-    let manifest = "[processes.api]\nargv = [\"sh\", \"-c\", \"touch running; exec sleep 60\"]\nbuild = [\"true\"]\nready = { log = \"^never$\", timeout_seconds = 60 }\n";
+    let manifest = format!(
+        "[processes.api]\nargv = [\"sh\", \"-c\", \"echo $$ > pid; touch running; exec sleep 60\"]\n{build}ready = {{ log = \"^never$\", timeout_seconds = 60 }}\n"
+    );
+    let checkout = setup.workspace("triage", &manifest);
+    let mut up = setup.spawn_up("triage");
+    wait_for(&checkout.join("running"));
+    let pid: u64 = fs::read_to_string(checkout.join("pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    interrupt(up.id());
+    let ended = up.wait().unwrap();
+
+    assert_eq!(ended.code(), Some(130), "{ended:?}");
+    assert!(
+        !process_exists(pid),
+        "the process that up started still runs"
+    );
+}
+
+#[test]
+fn an_interrupt_while_up_waits_for_readiness_stops_what_it_started_and_exits_with_130() {
+    an_interrupt_while_up_waits_for_readiness_stops_what_it_started("build = [\"true\"]\n");
+}
+
+#[test]
+fn an_interrupt_while_up_with_no_build_waits_for_readiness_stops_what_it_started() {
+    an_interrupt_while_up_waits_for_readiness_stops_what_it_started("");
+}
+
+#[test]
+fn a_second_interrupt_while_up_stops_its_processes_ends_mxv_at_once() {
+    let setup = Setup::new();
+    // The process ignores TERM, so stopping it takes phase's kill wait.
+    let manifest = "[processes.api]\nargv = [\"sh\", \"-c\", \"trap '' TERM; touch running; exec sleep 60\"]\nready = { log = \"^never$\", timeout_seconds = 60 }\n";
     let checkout = setup.workspace("triage", manifest);
     let mut up = setup.spawn_up("triage");
     wait_for(&checkout.join("running"));
 
     interrupt(up.id());
+    // The pause keeps the two signals apart, so mxv sees each of them.
+    std::thread::sleep(Duration::from_millis(500));
+    let second = Instant::now();
+    interrupt(up.id());
     let ended = up.wait().unwrap();
+    let waited = second.elapsed();
 
-    assert_eq!(ended.signal().or(ended.code()), Some(2));
+    assert_eq!(ended.signal(), Some(2), "{ended:?}");
+    assert!(
+        waited < Duration::from_secs(3),
+        "mxv ended {waited:?} after the second interrupt"
+    );
+    let (exit, document) = setup.json(&["down", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+#[test]
+fn sigterm_to_mxv_stops_an_exec_command_before_mxv_ends() {
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", EXEC_MANIFEST);
+    fs::create_dir(checkout.join("sub")).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}");
+    let script = "echo $$ > pid; trap 'touch terminated; exit 0' TERM; touch started; \
+                  while [ ! -e finish ]; do sleep 0.05; done";
+    let mut exec = setup.spawn_through(
+        env!("CARGO_BIN_EXE_mxv"),
+        &["exec", "-w", "triage", "api", "--", "sh", "-c", script],
+        Path::new(MISSING_SOCKET),
+    );
+    wait_for(&checkout.join("sub/started"));
+    let pid: u64 = fs::read_to_string(checkout.join("sub/pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    send("TERM", exec.id());
+    let ended = exec.wait().unwrap();
+
+    assert_eq!(ended.signal(), Some(15), "{ended:?}");
+    assert!(
+        checkout.join("sub/terminated").exists(),
+        "the command never received SIGTERM"
+    );
+    assert!(!process_exists(pid), "the command outlived mxv");
 }
 
 /// Sends `SIGINT` to the process `pid`, as Ctrl-C does.

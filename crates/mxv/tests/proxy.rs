@@ -514,7 +514,14 @@ fn check_without_caddy_prints_a_row_for_each_check_and_fails_with_its_code() {
     }
     assert!(text.contains("no extra host names"), "{text}");
     assert!(errors.contains("mxv::proxy::check_failed"), "{errors}");
-    assert!(errors.contains("2 of 6 proxy checks failed"), "{errors}");
+    // A Mac adds the forwarder's row, which reads the machine's launchd, so
+    // only the count of rows is fixed there.
+    if cfg!(target_os = "macos") {
+        assert!(text.contains("forward"), "{text}");
+        assert!(errors.contains(" of 7 proxy checks failed"), "{errors}");
+    } else {
+        assert!(errors.contains("2 of 6 proxy checks failed"), "{errors}");
+    }
     assert!(
         !setup.root().join("state/mxv/proxy").exists(),
         "a check created the proxy directory"

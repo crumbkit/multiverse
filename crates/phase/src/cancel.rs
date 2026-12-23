@@ -48,3 +48,13 @@ impl Cancel {
         &self.runs
     }
 }
+
+/// Two flags are equal when they are clones of one flag, so setting either
+/// sets both.
+impl PartialEq for Cancel {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.flag, &other.flag)
+    }
+}
+
+impl Eq for Cancel {}

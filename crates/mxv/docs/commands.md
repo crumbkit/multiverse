@@ -54,7 +54,7 @@ Create, archive and restore task workspaces that span several git repositories
 
 Create a workspace with its own clone of each repository, on a new branch from the freshly fetched origin.
 
-Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. Every clone is on the branch NAME. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG\_DATA\_HOME/mxv/mirrors, which mxv fetches first and never deletes. The repository itself is only read, and its .git/info/exclude is copied into the clone.
+Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. Every clone is on the branch NAME. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG\_DATA\_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
 
 A --repo that names no directory may name an origin instead: a git URL, such as https://github.com/acme/dispatcher or git@github.com:acme/dispatcher.git, or the short form github.com/acme/dispatcher, which mxv fetches from the URL that its mirror last fetched from, or else from ssh://git@github.com/acme/dispatcher. mxv fetches the origin into its mirror, starts the clone from the origin's default branch, names the folder after the last part of the origin's path, and copies no ignored directories and no .git/info/exclude, because no repository on this machine holds them.
 
@@ -110,6 +110,8 @@ mxv new triage --repo app --repo web --dry-run
 
 Effects: additive, not idempotent, open-world.
 
+Children: none. mxv prints each note on its own line on standard error.
+
 ## `mxv add`
 
 Add a clone of a repository to a workspace, on the workspace's branch.
@@ -156,6 +158,8 @@ mxv add -w triage --repo web --dry-run
 - `repositories`: The top-level directory of each repository that the workspace checks out.
 
 Effects: additive, not idempotent, open-world.
+
+Children: none. mxv prints each note on its own line on standard error.
 
 ## `mxv list`
 
@@ -578,9 +582,9 @@ Text: one line per row, `<LINE>`; --fields prints a table.
 
 Run a one-off command in a workspace or in the context of a running unit, and exit with its exit code.
 
-With no UNIT, the command runs on the host in the workspace, and it needs no running unit and no mxv.toml. It runs at the top of the checkout that --repo names; or else in the current directory when that is inside a checkout; or else at the top of a workspace's only checkout; or else in the workspace's directory. It receives what a mise task of `mxv run` receives: the workspace's ports as MXV\_PORT\_\<NAME\>, with those of the checkout it runs in short and the others as MXV\_PORT\_\<CHECKOUT\>\_\<NAME\>, the variables of every service that the manifest declares, and the variables that a host process receives from your environment. A variable outside that list does not reach the command, so write `mxv exec -- env NAME=value COMMAND` to set one. mxv starts no services and no units, so run `mxv up` first when the command talks to them. The command has no sandbox and no time limit. It takes one place from deadband, and --no-gate asks deadband nothing. Inside `deadband run`, deadband gives the command no thread limits, so let `mxv exec` take the place itself. A Ctrl-C at a terminal reaches the command itself, and mxv waits for it to end. mxv holds the workspace's lock only until the command starts, so `mxv up` and `mxv down` still work, and `mxv down` does not stop the command. `mxv remove` and `mxv archive` do not wait for the command, so end it before you run them.
+With no UNIT, the command runs on the host in the workspace, and it needs no running unit and no mxv.toml. It runs at the top of the checkout that --repo names; or else in the current directory when that is inside a checkout; or else at the top of a workspace's only checkout; or else in the workspace's directory. It receives what a mise task of `mxv run` receives: the workspace's ports as MXV\_PORT\_\<NAME\>, with those of the checkout it runs in short and the others as MXV\_PORT\_\<CHECKOUT\>\_\<NAME\>, the variables of every service that the manifest declares, and the variables that a host process receives from your environment. It also receives AI\_AGENT when mxv detects a coding agent. A variable outside that list does not reach the command, so write `mxv exec -- env NAME=value COMMAND` to set one. mxv starts no services and no units, so run `mxv up` first when the command talks to them. The command has no sandbox and no time limit. It takes one place from deadband, and --no-gate asks deadband nothing. Inside `deadband run`, deadband gives the command no thread limits, so let `mxv exec` take the place itself. A Ctrl-C at a terminal reaches the command itself, and mxv waits for it to end. mxv holds the workspace's lock only until the command starts, so `mxv up` and `mxv down` still work, and `mxv down` does not stop the command. `mxv remove` and `mxv archive` do not wait for the command, so end it before you run them.
 
-With a UNIT, a host process's command runs in the process's directory, with the variables that the process receives and under its sandbox, as `mxv up` starts the process. A container's command runs inside the container through `docker exec`, with a terminal of its own when mxv's standard input and output are both terminals. The command is the words after `--`, which no shell reads. mxv exits with the command's exit code, or with 128 plus the number of the signal that ended it. A sandboxed command exits with 78 when its sandbox cannot be applied. A sandboxed command runs in a session of its own and cannot have the terminal, so mxv refuses it while its standard input, output or error is a terminal, and on Ctrl-C mxv stops the command's process group. The command keeps running when something sends SIGTERM to mxv alone. A host command is not one of the workspace's processes, so `mxv down` does not stop it.
+With a UNIT, a host process's command runs in the process's directory, with the variables that the process receives and under its sandbox, as `mxv up` starts the process. A container's command runs inside the container through `docker exec`, with a terminal of its own when mxv's standard input and output are both terminals. The command is the words after `--`, which no shell reads. mxv exits with the command's exit code, or with 128 plus the number of the signal that ended it. A sandboxed command exits with 78 when its sandbox cannot be applied. A sandboxed command runs in a session of its own and cannot have the terminal, so mxv refuses it while its standard input, output or error is a terminal, and on Ctrl-C mxv stops the command's process group. When something sends SIGTERM to mxv alone, mxv stops the command and then ends as SIGTERM ends it. A host command is not one of the workspace's processes, so `mxv down` does not stop it.
 
 ### Arguments
 
@@ -957,6 +961,7 @@ Serve the routes that workspaces declare at stable names
 - [`mxv proxy trust`](#mxv-proxy-trust): Ask a person to trust the proxy's certificate authority, so browsers accept its certificates
 - [`mxv proxy install`](#mxv-proxy-install): Start the proxy and ask a person to trust its authority; safe to run again
 - [`mxv proxy check`](#mxv-proxy-check): Say what the proxy still needs; it changes nothing
+- [`mxv proxy forward`](#mxv-proxy-forward): Serve the routes' names without a port on a Mac
 
 ## `mxv proxy status`
 
@@ -1079,6 +1084,43 @@ mxv proxy check
 Effects: read-only, closed-world.
 
 Children: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine.
+
+## `mxv proxy forward`
+
+Serve the routes' names without a port on a Mac
+
+### Commands
+
+- [`mxv proxy forward install`](#mxv-proxy-forward-install): Install the forwarder, or bring it up to date; a person types the password for sudo
+- [`mxv proxy forward remove`](#mxv-proxy-forward-remove): Remove the forwarder; a person types the password for sudo
+
+## `mxv proxy forward install`
+
+Install the forwarder, or bring it up to date; a person types the password for sudo
+
+### Examples
+
+Serve each route's name at ports 80 and 443 on a Mac, so its URL has no port.
+
+```sh
+mxv proxy forward install
+```
+
+Effects: additive, idempotent, open-world.
+
+## `mxv proxy forward remove`
+
+Remove the forwarder; a person types the password for sudo
+
+### Examples
+
+Remove the forwarder, so each URL carries the HTTPS port again.
+
+```sh
+mxv proxy forward remove
+```
+
+Effects: destructive, idempotent, open-world.
 
 ## `mxv commands`
 

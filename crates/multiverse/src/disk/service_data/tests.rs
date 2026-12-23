@@ -7,6 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
+use secrecy::ExposeSecret;
 
 use super::{SECRET_FILE, ServiceData, ServiceSecret};
 
@@ -107,9 +108,9 @@ fn the_fingerprint_reveals_neither_the_secret_nor_a_password_and_changes_with_th
     let first = data.ensure_secret().unwrap();
     let fingerprint = first.fingerprint();
     assert_eq!(fingerprint.len(), 64);
-    assert_ne!(fingerprint, first.hex().reveal());
+    assert_ne!(fingerprint, first.hex().expose_secret());
     for role in ["mxv-admin", "mxv-task", "web", "mxv-db-db"] {
-        assert_ne!(fingerprint, first.password(role).reveal(), "{role}");
+        assert_ne!(fingerprint, first.password(role).expose_secret(), "{role}");
     }
     assert_eq!(data.secret().unwrap().unwrap().fingerprint(), fingerprint);
     fs::remove_file(data.dir().join(SECRET_FILE)).unwrap();

@@ -64,6 +64,11 @@ disallowed-methods = [
     { path = "std::io::stdout", reason = "print through crumbkit::finish in crates/mxv/src/lib.rs" },
     { path = "std::io::stderr", reason = "print through crumbkit::finish in crates/mxv/src/lib.rs" },
     { path = "std::io::stdin", reason = "read through crumbkit's Output in crates/mxv/src/lib.rs, which knows whether input is a terminal" },
+    # mxv escapes the texts of a question and gives crumbkit its lines.
+    { path = "crumbkit::Run::confirm", reason = "ask through crates/mxv/src/question.rs, which escapes the question" },
+    { path = "crumbkit::Run::confirm_to", reason = "ask through crates/mxv/src/lib.rs's ask_to, which escapes the question" },
+    { path = "crumbkit::Run::confirm_lines", reason = "ask through crates/mxv/src/question.rs, which escapes the question" },
+    { path = "crumbkit::Run::confirm_lines_to", reason = "ask through crates/mxv/src/lib.rs's ask_to, which escapes the question" },
     # PROC-1
     { path = "std::process::Command::new", reason = "start processes through the library's git and process modules" },
     { path = "std::process::Command::spawn", reason = "start processes through the library's git and process modules" },

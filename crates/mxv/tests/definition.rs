@@ -727,3 +727,28 @@ fn the_document_of_definition_matches_its_committed_schema_which_has_no_fraction
     let committed: Value = serde_json::from_str(committed).unwrap();
     assert_eq!(shown["data"][0]["schema"], committed, "{shown}");
 }
+
+#[test]
+fn a_checkout_whose_origin_has_a_refused_host_is_told_why() {
+    let setup = Setup::new();
+    let clone = setup.repository(
+        "app",
+        &[("mxv.toml", "version = 1\n")],
+        "https://gitea.b\u{fc}cher.example/acme/app",
+    );
+    let (exit, document, _) = setup.json(&["definition", "--repo", "app"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::definition::no_origin");
+    assert_eq!(
+        document["message"],
+        format!(
+            "the origin of the checkout {} is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot name its service",
+            clone.display()
+        ),
+        "{document}"
+    );
+    let (exit, stdout, stderr) = setup.text(&["definition", "--repo", "app"]);
+    assert_eq!(exit, 1, "{stdout}{stderr}");
+    assert!(!stderr.contains("names a hosted repository"), "{stderr}");
+    assert!(!stderr.contains('\u{fc}'), "{stderr}");
+}

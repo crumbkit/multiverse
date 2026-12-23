@@ -213,13 +213,17 @@ pub struct Service {
     /// The keys of a kms service, each a symmetric key with the alias
     /// `alias/<name>`.
     pub keys: BTreeSet<String>,
+    /// Whether the owner role of a postgres service may create databases
+    /// in the workspace's cluster. It is `false` for every other kind.
+    pub createdb: bool,
     /// The variables that each process that needs the service receives,
     /// whose values may name the service's endpoint and resources.
     pub env: BTreeMap<String, ServiceValue>,
 }
 
 impl Service {
-    /// Returns an empty service of `kind`, with no resources and no `env`.
+    /// Returns an empty service of `kind`, with no resources, no `env` and
+    /// no `createdb`.
     #[must_use]
     pub const fn new(kind: ServiceKind) -> Self {
         Self {
@@ -228,6 +232,7 @@ impl Service {
             buckets: BTreeSet::new(),
             queues: BTreeMap::new(),
             keys: BTreeSet::new(),
+            createdb: false,
             env: BTreeMap::new(),
         }
     }

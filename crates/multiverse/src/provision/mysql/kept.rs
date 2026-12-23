@@ -16,6 +16,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
+use secrecy::ExposeSecret;
+
 use super::{ACCOUNTS, MysqlSpec, OPTION_FILE, Run};
 use crate::clock;
 use crate::disk::service_data::ServiceSecret;
@@ -231,7 +233,7 @@ pub(crate) fn kept_accounts(spec: &MysqlSpec, secret: &ServiceSecret) -> Vec<Str
         use std::io::Write as _;
         let text = format!(
             "[client]\nuser={ADMIN}\npassword={}\n",
-            secret.password(ADMIN).reveal()
+            secret.password(ADMIN).expose_secret()
         );
         file.write_all(text.as_bytes())
             .map_err(|source| crate::Error::Unwritable {

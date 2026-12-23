@@ -46,8 +46,8 @@ fn logs_following(script: &str, follow: bool) -> (Result<(), ContainerError>, Ve
     let result = logs_with(
         docker.as_os_str(),
         &id(),
-        Some(10),
-        follow,
+        (Some(10), follow),
+        None,
         &mut |is_stderr, text| {
             lines.push((is_stderr, text.to_owned(), started.elapsed()));
             ControlFlow::Continue(())

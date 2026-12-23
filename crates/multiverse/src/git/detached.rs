@@ -1,15 +1,23 @@
 //! Finding the commits that only the reflog of a detached `HEAD` holds.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::Write as _;
+use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
-use wait_timeout::ChildExt as _;
+use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
 use super::ssh::git_command;
-use super::{Finished, GIT, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, drain, joined, lines, run};
+use super::{Finished, GIT, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, lines, run_ok};
+use crate::clock::deadline_in;
 use crate::error::Error;
 use crate::host::Host;
+use crate::process::ran_to_its_end;
 
 /// How far before the oldest detached commit [`detached_commits`] looks for
 /// a copy of it, in seconds, so a clock that was a little wrong when the
@@ -30,19 +38,18 @@ const COPY_MARGIN: i64 = 24 * 60 * 60;
 /// count either.
 pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, Error> {
     let origin = super::origin_refs(host);
-    let branches = run(
+    let branches = run_ok(
         dir,
         ["for-each-ref", "--format=%(refname)", "refs/heads"],
         "for-each-ref",
         LOCAL_DEADLINE,
-    )?
-    .ok("for-each-ref", dir)?;
+    )?;
     let branches = lines(&branches);
     let reflog = |refs: &[String]| -> Result<Vec<String>, Error> {
         let mut args: Vec<String> = ["log", "-g", "--format=%H"].map(str::to_owned).to_vec();
         args.extend(refs.iter().cloned());
         args.push("--".to_owned());
-        let logged = run(dir, &args, "log -g", LOCAL_DEADLINE)?.ok("log -g", dir)?;
+        let logged = run_ok(dir, &args, "log -g", LOCAL_DEADLINE)?;
         Ok(lines(&logged))
     };
     let on_branches = if branches.is_empty() {
@@ -74,7 +81,7 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
     );
     args.extend(on_branches);
     args.push("--".to_owned());
-    let candidates = lines(&run(dir, &args, "rev-list", LOCAL_DEADLINE)?.ok("rev-list", dir)?);
+    let candidates = lines(&run_ok(dir, &args, "rev-list", LOCAL_DEADLINE)?);
     if candidates.is_empty() {
         return Ok(candidates);
     }
@@ -83,8 +90,7 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
         .to_vec();
     args.extend(candidates.iter().cloned());
     args.push("--".to_owned());
-    let oldest = run(dir, &args, "log", LOCAL_DEADLINE)?
-        .ok("log", dir)?
+    let oldest = run_ok(dir, &args, "log", LOCAL_DEADLINE)?
         .lines()
         .filter_map(|line| line.trim().parse::<i64>().ok())
         .min()
@@ -114,74 +120,102 @@ pub(super) fn detached_commits(dir: &Path, host: &Host) -> Result<Vec<String>, E
 
 /// Returns the stable patch ID of each commit that `git log` lists with
 /// `revisions` in the git directory `dir`, by commit. A merge and a commit
-/// that changes nothing have no patch ID and are left out. `git log -p`
-/// writes straight into `git patch-id`, so no patch passes through mxv.
+/// that changes nothing have no patch ID and are left out. mxv copies the
+/// output of `git log -p` into the input of `git patch-id` through a pipe,
+/// as it reads it, and keeps none of it.
 fn patch_ids(dir: &Path, revisions: &[String]) -> Result<HashMap<String, String>, Error> {
-    let [mut log, mut patch_id] = patch_id_commands(dir, revisions);
+    patch_ids_within(dir, patch_id_commands(dir, revisions), LOCAL_DEADLINE)
+}
+
+/// Runs `commands`, the log and the patch-id command of [`patch_ids`], in
+/// `dir` until `deadline`, and returns the patch ID of each commit.
+///
+/// crumbkit-process runs each command in a process group of its own, the
+/// patch-id command on a thread of its own, and kills each group at the
+/// deadline or once its command has exited, so a git that started a child
+/// of its own leaves nothing running. The patch-id command reads the read
+/// end of a pipe, and a copy of the log's standard output writes into the
+/// write end, which closes once the log's run returns, so `git patch-id`
+/// then reads the end of its input. A log that misses the deadline gives
+/// [`Error::TimedOut`] even when `git patch-id` then ends by itself,
+/// because its input was cut short.
+pub(super) fn patch_ids_within(
+    dir: &Path,
+    commands: [Command; 2],
+    deadline: Duration,
+) -> Result<HashMap<String, String>, Error> {
+    let [log, patch_id] = commands;
     let unstartable = |source| Error::ProgramMissing {
         program: GIT,
         source,
     };
+    let timed_out = || Error::TimedOut {
+        operation: "patch-id",
+        dir: dir.to_path_buf(),
+        deadline,
+    };
+    let (reader, writer) = std::io::pipe().map_err(unstartable)?;
+    let until = deadline_in(deadline);
+    let most = usize::try_from(MOST_OUTPUT_BYTES).unwrap_or(usize::MAX);
+    let kept = || Capture::whole(most).over(OverLimit::Sink);
+    let consumer = RunOptions::new()
+        .stdin(Input::File(Arc::new(File::from(OwnedFd::from(reader)))))
+        .stdout(kept())
+        .stderr(kept())
+        .scope(Scope::Group)
+        .deadline(until);
+    let consumer = thread::Builder::new()
+        .name("mxv-patch-id".to_owned())
+        .spawn(move || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "crates/multiverse/src/git/detached.rs belongs to the module that starts processes (PROC-1)"
+            )]
+            let ran = crumbkit_process::run(patch_id, &consumer);
+            // The settings hold mxv's read end of the pipe, which closes
+            // here, so a log that still writes gets an error at once.
+            drop(consumer);
+            ran
+        })
+        .map_err(unstartable)?;
+    let producer = RunOptions::new()
+        .stdout(Capture::tail(0))
+        .stdout_copy(move |piece| {
+            // A patch-id command that has ended reads no more, and the
+            // log's piece is dropped.
+            let _ = (&writer).write_all(piece);
+        })
+        .stderr(Capture::discard())
+        .scope(Scope::Group)
+        .deadline(until);
     #[expect(
         clippy::disallowed_methods,
         reason = "crates/multiverse/src/git/detached.rs belongs to the module that starts processes (PROC-1)"
     )]
-    let spawned = log.spawn();
-    #[expect(
-        clippy::disallowed_types,
-        reason = "crates/multiverse/src/git/detached.rs holds the child and owns its deadline and cleanup (PROC-1)"
-    )]
-    let mut producer: std::process::Child = spawned.map_err(unstartable)?;
-    let patches = producer.stdout.take().map_or_else(Stdio::null, Stdio::from);
-    patch_id.stdin(patches);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "crates/multiverse/src/git/detached.rs belongs to the module that starts processes (PROC-1)"
-    )]
-    let spawned = patch_id.spawn();
-    #[expect(
-        clippy::disallowed_types,
-        reason = "crates/multiverse/src/git/detached.rs holds the child and owns its deadline and cleanup (PROC-1)"
-    )]
-    let mut consumer: std::process::Child = match spawned {
-        Ok(child) => child,
-        Err(source) => {
-            let _ = producer.kill();
-            let _ = producer.wait();
-            return Err(unstartable(source));
-        }
+    let produced = crumbkit_process::run(log, &producer);
+    // The copy holds the write end of the pipe, so `git patch-id` reads the
+    // end of its input once the settings drop.
+    drop(producer);
+    let consumed = consumer.join();
+    let produced = match produced {
+        Ok(finished) => ran_to_its_end(&finished).ok_or_else(timed_out),
+        Err(RunError::Start(source)) => return Err(unstartable(source)),
+        Err(_) => Err(timed_out()),
     };
-    let stdout = consumer
-        .stdout
-        .take()
-        .map(|stream| drain(stream, MOST_OUTPUT_BYTES));
-    let stderr = consumer
-        .stderr
-        .take()
-        .map(|stream| drain(stream, MOST_OUTPUT_BYTES));
-    let waited = consumer.wait_timeout(LOCAL_DEADLINE);
-    let status = match waited {
-        Ok(Some(status)) => status,
-        Ok(None) | Err(_) => {
-            // Both children are killed and reaped whatever the wait
-            // reported, so no zombie remains.
-            let _ = consumer.kill();
-            let _ = consumer.wait();
-            let _ = producer.kill();
-            let _ = producer.wait();
-            return Err(Error::TimedOut {
-                operation: "patch-id",
-                dir: dir.to_path_buf(),
-                deadline: LOCAL_DEADLINE,
-            });
-        }
+    let finished = match consumed {
+        Ok(Ok(finished)) => finished,
+        Ok(Err(RunError::Start(source))) => return Err(unstartable(source)),
+        Ok(Err(_)) | Err(_) => return Err(timed_out()),
     };
-    // `git patch-id` read the whole log, so the log has ended or ends now.
-    let _ = producer.wait();
+    let status = ran_to_its_end(&finished).ok_or_else(timed_out)?;
+    // The log's own exit status does not count, as `git patch-id` reports
+    // what it read, but a log cut short at the deadline does.
+    produced?;
+    let (stdout, stderr) = finished.into_output();
     let finished = Finished {
         status,
-        stdout: joined(stdout),
-        stderr: joined(stderr),
+        stdout: String::from_utf8_lossy(stdout.bytes()).into_owned(),
+        stderr: String::from_utf8_lossy(stderr.bytes()).into_owned(),
     };
     let listed = finished.ok("patch-id", dir)?;
     Ok(listed
@@ -194,9 +228,9 @@ fn patch_ids(dir: &Path, revisions: &[String]) -> Result<HashMap<String, String>
 }
 
 /// Returns the two commands of [`patch_ids`]: `git log -p` with
-/// `revisions`, and `git patch-id --stable`, whose standard input the
-/// caller connects to the log's standard output. Both come from
-/// [`git_command`], so neither can let ssh ask a question.
+/// `revisions`, and `git patch-id --stable`, whose standard input
+/// [`patch_ids_within`] connects to the log's standard output. Both come
+/// from [`git_command`], so neither can let ssh ask a question.
 pub(super) fn patch_id_commands(dir: &Path, revisions: &[String]) -> [Command; 2] {
     let mut log = git_command(dir);
     log.args([
@@ -209,14 +243,8 @@ pub(super) fn patch_id_commands(dir: &Path, revisions: &[String]) -> [Command; 2
         "--pretty=medium",
     ])
     .args(revisions)
-    .arg("--")
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
+    .arg("--");
     let mut patch_id = git_command(dir);
-    patch_id
-        .args(["patch-id", "--stable"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    patch_id.args(["patch-id", "--stable"]);
     [log, patch_id]
 }

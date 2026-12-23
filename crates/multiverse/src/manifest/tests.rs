@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use secrecy::ExposeSecret;
+
 use super::env_value::BadEnvValue;
 use crate::manifest::{
     DEFAULT_READY_TIMEOUT, EnvValue, Joined, Manifest, ManifestError, ManifestProblem, Permissions,
@@ -1075,9 +1077,9 @@ fn the_env_values_of_processes_and_containers_print_as_redacted_and_render_for_t
     let ports = BTreeMap::from([("api".to_owned(), 24001)]);
     let rendered = token.render(&ports);
     assert_eq!(format!("{rendered:?}"), "<redacted>");
-    assert_eq!(rendered.reveal(), "s3cret-24001");
+    assert_eq!(rendered.expose_secret(), "s3cret-24001");
     assert_eq!(
-        manifest.containers["db"].env["PASSWORD"].reveal(),
+        manifest.containers["db"].env["PASSWORD"].expose_secret(),
         "hunter2-secret"
     );
 }

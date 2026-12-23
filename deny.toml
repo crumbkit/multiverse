@@ -26,6 +26,13 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
+# nono 0.83.0 generates code at build time with typify, which brings in
+# borrow-or-share (MIT-0) and version-ranges (MPL-2.0). Neither is linked
+# into a multiverse binary.
+exceptions = [
+  { crate = "borrow-or-share@0.2.4", allow = ["MIT-0"] },
+  { crate = "version-ranges@0.1.3", allow = ["MPL-2.0"] },
+]
 confidence-threshold = 0.93
 # A small dependency tree uses only some of the allowed licences.
 unused-allowed-license = "allow"

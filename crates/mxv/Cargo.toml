@@ -26,6 +26,14 @@ path = "src/main.rs"
 # that rustdoc gives the library docs (LIB-2).
 doc = false
 
+# The forwarder's helper: the relay that launchd starts for each job, and
+# the install and uninstall that `mxv proxy forward` runs as root. It ships
+# beside `mxv`, which finds it in its own directory.
+[[bin]]
+name = "mxv-forward"
+path = "src/forward_main.rs"
+doc = false
+
 [dependencies]
 # The `complete` feature answers a shell's completion request and gives
 # `mxv completion install`, `mxv completion check` and `mxv completion print`.
@@ -53,10 +61,10 @@ crumbkit-skills = { workspace = true }
 etcetera = { workspace = true }
 # multiverse holds the workspace operations, their records and the git
 # backend that the verbs run.
-multiverse = { path = "../multiverse", version = "0.12.0" }
+multiverse = { path = "../multiverse", version = "0.15.0" }
 # mxv-services serves a workspace's local AWS services in memory when phase
 # starts mxv as the app `mxv-services`.
-mxv-services = { path = "../services", version = "0.12.0" }
+mxv-services = { path = "../services", version = "0.15.0" }
 # schemars and serde describe and write the JSON documents that the verbs
 # print.
 schemars = { workspace = true }

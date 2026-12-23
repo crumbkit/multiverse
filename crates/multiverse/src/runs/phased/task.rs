@@ -50,15 +50,16 @@ use std::time::Duration;
 
 use crumbkit_process::{Capture, OverLimit, RunError, RunOptions, Scope};
 use phase::{AppName, Cancel, ExecIo, ExecRequest, PhaseError, ProcessName, WorkspaceId};
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 
-use super::exec::EXEC_WAIT;
-use crate::clock;
+use super::exec::{AgentMarker, EXEC_WAIT};
+use crate::clock::{self, deadline_in};
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{self, Built, BuiltTask, TaskEntry, Unrunnable};
-use crate::process::{deadline_in, ran_to_its_end};
+use crate::process::ran_to_its_end;
 use crate::record::Workspace;
 use crate::runs::{Admission, Asked, ProcessNote, Runs, WorkspaceLock};
 use crate::service::Service;
@@ -322,14 +323,21 @@ impl PreparedTask<'_> {
     /// Waits for a place from `admission`, runs the task with the caller's
     /// standard streams and the place's variables, ends the place once, and
     /// returns how the task ended. `terminal` is what `mxv exec` passes for
-    /// a command. It sets no deadline on the task.
+    /// a command. `agent` is the coding agent that runs the caller, which the
+    /// task receives as `AI_AGENT` unless the manifest gives the task that
+    /// variable. It sets no deadline on the task.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Phase`] for a failure of phase other than a task
     /// that cannot start, and [`Error::Busy`] when another command holds
     /// phase's lock for longer than `exec` waits.
-    pub fn run(self, admission: &mut dyn Admission, terminal: bool) -> Result<TaskEnd, Error> {
+    pub fn run(
+        self,
+        admission: &mut dyn Admission,
+        terminal: bool,
+        agent: Option<AgentMarker>,
+    ) -> Result<TaskEnd, Error> {
         let cancel = Cancel::new();
         let place = admission.admit(&Asked {
             cwd: &self.directory,
@@ -338,13 +346,15 @@ impl PreparedTask<'_> {
             command: &self.argv.join(" "),
             cancel: &cancel,
         });
+        let mut variables = place.variables();
+        variables.extend(agent.and_then(AgentMarker::variable));
         let request = ExecRequest::new(
             self.app,
             self.process,
             self.argv,
             ExecIo::Inherit { terminal },
         )
-        .with_variables(place.variables());
+        .with_variables(variables);
         let ended = self.runs.phase.exec(
             &self.built.plan,
             request,
@@ -387,7 +397,7 @@ impl Runs {
             .envs(
                 self.caller
                     .passed()
-                    .map(|(name, value)| (name.as_str(), value.reveal())),
+                    .map(|(name, value)| (name.as_str(), value.expose_secret())),
             );
         listing_within(command, LIST_WAIT)
     }

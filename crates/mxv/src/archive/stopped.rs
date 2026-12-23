@@ -4,7 +4,7 @@
 use std::fmt;
 
 use crumbkit::{Code, Failure, Field, Recovery};
-use multiverse::{Archive, StoppedRestore, Unrestored, WorkspaceName};
+use multiverse::{Archive, StoppedRestore, Unrestored, WorkspaceName, printable};
 
 use super::failure::{Finisher, restore_refusal};
 use crate::failures::MxvFailure;
@@ -133,7 +133,7 @@ impl fmt::Display for FailedAfterDeletion {
         write!(
             formatter,
             "mxv deleted {}, and then failed: {}",
-            left_directory(&self.directory),
+            left_directory(&printable(&self.directory)),
             self.failure.failure()
         )
     }

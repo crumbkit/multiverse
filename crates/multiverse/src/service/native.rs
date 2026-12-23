@@ -12,6 +12,8 @@
 
 use std::collections::BTreeMap;
 
+use secrecy::ExposeSecret;
+
 use super::{HOST, Placeholder, Service, ServiceKind};
 use crate::disk::service_data::ServiceSecret;
 use crate::redacted::Redacted;
@@ -75,7 +77,7 @@ impl Login {
     fn password(&self) -> &str {
         self.password
             .as_ref()
-            .map_or("<password>", Redacted::reveal)
+            .map_or("<password>", ExposeSecret::expose_secret)
     }
 
     /// Returns the database of the mysql service `name`.
@@ -100,7 +102,7 @@ impl Login {
         let account = mysql::account(&unit, database);
         let password = self.secret.as_ref().map_or_else(
             || "<password>".to_owned(),
-            |secret| secret.password(&account).reveal().to_owned(),
+            |secret| secret.password(&account).expose_secret().to_owned(),
         );
         (account, password)
     }

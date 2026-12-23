@@ -1,0 +1,289 @@
+//! The list of every refusal that mxv builds, with a mark on each field
+//! that no repository, branch, file name or archive entry can control.
+//!
+//! [`refusals`] builds each variant with a hostile text in every field that
+//! has no mark, and the test fails when the message, a cause or a hint
+//! shows that text raw. The macro writes each variant and each field out,
+//! so a variant or a field that someone adds does not compile until the
+//! list names it. A second test reads the sources for a failure type that
+//! the list does not name.
+//!
+//! A mark names the type that checks the field's value before mxv builds
+//! the refusal, as in `name: WorkspaceName`, and [`checked`] fails for a
+//! type that accepts a hostile text. A field whose value no type checks
+//! gets no mark, and the refusal escapes it.
+
+use std::fs;
+use std::path::Path;
+
+use crumbkit::{Failure, Recovery};
+use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
+use multiverse::{HostName, RepoUrlError, UnrunnableKind, Waited};
+
+use crate::archive::failure::{ArchiveFailure, Finisher, Holder};
+use crate::definition::DefinitionFailure;
+use crate::exec::ExecFailure;
+use crate::failures::MxvFailure;
+use crate::needed::{SharedFolder, Unreachable};
+use crate::needs::NeedsFailure;
+use crate::preflight::ApprovalsBusy;
+use crate::proxy::ProxyFailure;
+use crate::run::TaskFailure;
+use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure, RunFailure};
+
+/// A text that forges a line, hides a character and reverses the rest.
+const HOSTILE: &str = "/x\nhelp: y\u{2028}z\u{200b}\u{202e}/w";
+
+/// The parts of [`HOSTILE`] that no refusal may show. A message may hold a
+/// line feed of its own, so the first part holds the character before it.
+const RAW: [&str; 4] = ["x\n", "\u{2028}", "\u{200b}", "\u{202e}"];
+
+/// The failure types that the list cannot build. `RemoveUnfinished` names
+/// the workspace, mxv's own paths and an error of the library.
+/// `FailedAfterDeletion` escapes its directory, and then shows a failure
+/// of this list.
+const ELSEWHERE: [&str; 2] = ["RemoveUnfinished", "FailedAfterDeletion"];
+
+/// Returns the text of a field that a repository can control.
+fn hostile<T: From<&'static str>>() -> T {
+    HOSTILE.into()
+}
+
+/// Returns a name that the type `Name` accepts, for a field whose value
+/// passed the check of that type. It fails when the type accepts a part of
+/// [`HOSTILE`], because such a type cannot vouch for a field.
+fn checked<Name: TryFrom<String>>() -> String {
+    for part in RAW {
+        assert!(
+            Name::try_from(format!("a{part}b")).is_err(),
+            "{} accepts {part:?}, so it marks no field",
+            std::any::type_name::<Name>()
+        );
+    }
+    let name = "own".to_owned();
+    assert!(Name::try_from(name.clone()).is_ok());
+    name
+}
+
+/// Returns the text of a field that git or the operating system writes.
+/// `by` says who writes it and what it is.
+fn made(by: &'static str) -> String {
+    by.to_owned()
+}
+
+/// Returns a value that holds no text of a repository: a number, a flag,
+/// or a value that the library alone can build, which other tests cover.
+fn none<T: Default>() -> T {
+    T::default()
+}
+
+/// Builds one failure of each struct and each variant, with [`hostile`] in
+/// each field that has no type and no value here. A variant after a `;`
+/// holds a value that only the library can build, so it is named and not
+/// built. The library or phase writes the message of `Unrunnable`.
+macro_rules! refusals {
+    (structs { $($record:ident { $($part:ident $(: $by:ty)? $(= $given:expr)?),* })* } $($type:ident {
+        $($variant:ident { $($field:tt $(: $name:ty)? $(= $value:expr)?),* })*
+        $(; $opaque:ident { $($skipped:tt),* })*
+    })*) => {{
+        $(let _: fn(&$type) = |failure| match failure {
+            $($type::$variant { $($field: _),* } => {})*
+            $($type::$opaque { $($skipped: _),* } => {})*
+        };)*
+        let built: Vec<Box<dyn Failure>> = vec![
+            $(Box::new($record { $($part: refusals!(@ $(: $by)? $($given)?)),* }),)*
+            $($(Box::new($type::$variant { $($field: refusals!(@ $(: $name)? $($value)?)),* }),)*)*
+        ];
+        (built, vec![$(stringify!($record),)* $(stringify!($type)),*])
+    }};
+    (@) => { hostile() };
+    (@ : $name:ty) => { checked::<$name>() };
+    (@ $value:expr) => { $value };
+}
+
+/// Returns each refusal of the list, and the names of the types that the
+/// list holds.
+fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
+    let url = RepoUrlError::Query;
+    refusals! {
+        structs {
+            Unreachable { origin, consumer, need, reason }
+            SharedFolder { folder, first, second } ApprovalsBusy { path }
+        }
+        MxvFailure {
+            NotFound { name: WorkspaceName } Replaced { name: WorkspaceName, id: WorkspaceId } Creating { name: WorkspaceName }
+            Exists { name: WorkspaceName } Worktrees { name: WorkspaceName } RepairChanged { name: WorkspaceName }
+            RestoreChanged { name: WorkspaceName } Changed { name: WorkspaceName, allow = none() }
+            BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
+            Dirty { name: WorkspaceName, changes = vec![hostile()], allow = none() }
+            IgnoredFiles { name: WorkspaceName, paths = vec![hostile()], warnings = vec![hostile()], allow = none() }
+            ManifestDisposable { name: WorkspaceName, paths = vec![hostile()], allow = none() }
+            RemoveInUse { name: WorkspaceName, reason, allow = none() }
+            StrayCommits { name: WorkspaceName, path, commits = 1, allow = none() }
+            Unpushed { name: WorkspaceName, path, commits = 1, fetched_ago = none(), allow = none() }
+            Stashed { name: WorkspaceName, path, stashes = 1, allow = none() }
+            Locked { name: WorkspaceName, repository, path, reason, allow = none() } DirectoryTaken { path }
+            Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
+            FolderTaken { repository, folder } BadFolder { folder, reason } OriginRefused { refusal = url }
+            CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![hostile()] }
+            ManifestNeeded { name: WorkspaceName, manifest, folder } Incomplete { name: WorkspaceName, folder, repository }
+            ExistingFolderInvalid { name: WorkspaceName, folder, reason } ResumeBlocked { name: WorkspaceName, path, reason }
+            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason } NoLimit { path }
+            ConfigUnreadable { path, source = std::io::Error::other("own") }
+            PartlyCleaned { name: WorkspaceName, path, deleted = vec![hostile()], failed = vec![hostile()], freed = 1 }
+            ; Library { 0 }
+        }
+        RunFailure {
+            NotCurrent {} ManifestMissing { checkout, workspace } UnknownProcess { workspace: WorkspaceName, process }
+            BuildFailed { workspace: WorkspaceName, process: AppName, code = Some(1), signal = none() }
+            BuildUnstartable { workspace: WorkspaceName, process: AppName, reason }
+            BuildTimedOut { workspace: WorkspaceName, process: AppName, seconds = 1 }
+            PortTaken { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, holders = vec![checked::<AppName>()] }
+            UnknownPort { workspace: WorkspaceName, port }
+            Exited { workspace: WorkspaceName, process: AppName, code = Some(1), signal = none(), log = none() }
+            NotReady { workspace: WorkspaceName, process: AppName, waited = Box::new(Waited::Log { pattern: hostile() }), seconds = 1, log = none() }
+            ForeignListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = none(), log = none() }
+            DetachedListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = 1, log = none() }
+            Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
+            Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
+            Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(hostile()), message = "the library".to_owned() }
+            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![hostile()], asks = vec![hostile()], declined = false }
+            StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
+            Volumes { workspace: WorkspaceName, volumes = vec![hostile()], allow = none() } ; Manifest { 0 }
+            ; VolumeRenamed { workspace, volumes } ; Secret { workspace, failure }
+        }
+        ArchiveFailure {
+            NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Archived }
+            SourceChanged { name: WorkspaceName, folder, differences = vec![hostile()] }
+            RestoreMirrorMissing { name: WorkspaceName, checkouts = none() } MirrorMissing { folder, mirror }
+            Unkeepable { name: WorkspaceName, items = none() } InUse { name: WorkspaceName, reason }
+            Unusable { folder, reason } Unfinished { name: WorkspaceName, finisher = Finisher::Repair }
+            PinsGone { name: WorkspaceName } WorkspaceRemoved { name: WorkspaceName }
+            RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
+            ManifestDisposable { name: WorkspaceName, paths = vec![hostile()] }
+            RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1 }
+            VolumesInUse { name: WorkspaceName, workspace: WorkspaceName } Changed { name: WorkspaceName }
+            WorkspaceChanged { name: WorkspaceName } RestoreNotFound { name: WorkspaceName }
+            RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive }
+            RestoreNameTaken { name: WorkspaceName, path, record = false }
+            BranchMoved { name: WorkspaceName, folder, branch, pinned = made("git's commit id"), tip = made("git's commit id") }
+            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id") }
+            RootFileChanged { name: WorkspaceName, path } IgnoredDamaged { name: WorkspaceName, paths = vec![hostile()] }
+            IgnoredTaken { name: WorkspaceName, paths = vec![hostile()] }
+            HostHookMissing { name: WorkspaceName, owner: HostName }
+            OriginRefused { name: WorkspaceName, folder, refusal = url }
+        }
+        GrantFailure {
+            NeedsPerson { repositories = vec![hostile()], call = GrantCall::All }
+            Declined { repositories = vec![hostile()], call = GrantCall::All }
+            Busy { granted = vec![hostile()], left = vec![hostile()], path, call = GrantCall::All }
+        }
+        RevokeFailure { Busy { revoked = vec![hostile()], left = vec![hostile()], path, workspaces = vec![checked::<WorkspaceName>()] } }
+        NeedsFailure { NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = none() } }
+        DefinitionFailure {
+            NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = Some(url) }
+            UnknownUnit { unit, declared = Some(vec![hostile()]), repo = none() }
+            Incomplete { causes = vec![hostile()], tables = 1, binds = 1 }
+        }
+        TaskFailure {
+            Unknown { workspace: WorkspaceName, task, names = vec![hostile()], mise_unasked = true }
+            Ambiguous { workspace: WorkspaceName, task, checkouts = vec![hostile()] } JsonRefused {}
+        }
+        ExecFailure {
+            NotRunning { workspace: WorkspaceName, process }
+            Unstartable { workspace: WorkspaceName, process, reason }
+            UnstartableInWorkspace { workspace: WorkspaceName, reason }
+            SandboxedTerminal { workspace: WorkspaceName, process: AppName } JsonRefused {}
+        }
+        ProxyFailure {
+            TrustNeedsPerson { 0 = &["proxy", "trust"] } CheckFailed { failing = 1, total = 2 }
+            TrustFailed { ended = made("the exit status of caddy") }
+            ForwardNeedsPerson { 0 = &["proxy", "forward", "install"] } ForwardUnsupported {}
+            ForwardHelperMissing {} ForwardFailed { ended = made("the exit status of sudo") }
+            ; Library { 0 }
+        }
+    }
+}
+
+#[test]
+fn no_refusal_shows_a_text_that_a_repository_controls_without_its_escapes() {
+    let mut raw = Vec::new();
+    for failure in refusals().0 {
+        let mut texts = failure.causes();
+        texts.push(failure.to_string());
+        let mut steps = failure.alternatives();
+        steps.push(failure.recovery());
+        texts.extend(steps.into_iter().filter_map(|step| match step {
+            Recovery::Hint(text) | Recovery::After { repair: text, .. } => Some(text),
+            Recovery::Run(_)
+            | Recovery::Terminal(_)
+            | Recovery::Program { .. }
+            | Recovery::Retry
+            | Recovery::None { .. }
+            | _ => None,
+        }));
+        texts.retain(|text| RAW.iter().any(|part| text.contains(part)));
+        raw.extend(texts);
+    }
+    assert!(raw.is_empty(), "pass each text through printable: {raw:#?}");
+}
+
+#[test]
+#[should_panic(expected = "so it marks no field")]
+fn a_type_that_accepts_a_hostile_text_marks_no_field() {
+    checked::<String>();
+}
+
+/// Reports whether `name`, as a derive or an impl spells it, is the trait
+/// `Failure`, such as `crumbkit::Failure`.
+fn is_failure(name: &str) -> bool {
+    name.trim().rsplit("::").next() == Some("Failure")
+}
+
+/// Adds each failure type that a source file below `dir` declares to
+/// `types`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the sources of this crate"
+)]
+fn declared(dir: &Path, types: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            declared(&path, types);
+        } else if !path.to_string_lossy().ends_with("tests.rs") {
+            let text = fs::read_to_string(&path).unwrap();
+            types.extend(text.split("derive(").skip(1).filter_map(|rest| {
+                let (traits, item) = rest.split_once(')')?;
+                let mut words = item.split_whitespace();
+                words.find(|word| ["enum", "struct"].contains(word))?;
+                let derived = traits.split(',').any(is_failure);
+                words.next().filter(|_| derived).map(str::to_owned)
+            }));
+            let words: Vec<&str> = text.split_whitespace().collect();
+            types.extend(words.windows(3).filter_map(|words| match words {
+                [name, "for", item] if is_failure(name) => Some((*item).to_owned()),
+                _ => None,
+            }));
+        }
+    }
+}
+
+#[test]
+fn the_list_names_every_failure_type_of_mxv() {
+    let mut types = Vec::new();
+    declared(
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+        &mut types,
+    );
+    let mut listed = refusals().1;
+    listed.extend(ELSEWHERE);
+    let found = |name: &&str| types.iter().any(|item| item == name);
+    let unread: Vec<_> = listed.iter().filter(|name| !found(name)).collect();
+    assert!(unread.is_empty(), "this test cannot find {unread:?}");
+    types.retain(|name| !listed.contains(&name.as_str()));
+    assert!(
+        types.is_empty(),
+        "add {types:?} to `refusals!`, with each variant and field"
+    );
+}

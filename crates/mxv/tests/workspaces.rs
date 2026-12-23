@@ -15,10 +15,22 @@
     reason = "these tests only hold a lock, and the helper also deletes a record while it holds one"
 )]
 mod held_lock;
+#[path = "support/secret_origins.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests use the origins that mxv reads, and the helper also has some that it refuses"
+)]
+mod secret_origins;
 #[path = "support/ssh.rs"]
 mod ssh;
 #[path = "support/git.rs"]
 mod support;
+#[path = "support/terminal.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests read what a person sees at a terminal, and the helper also reads a JSON document there"
+)]
+mod terminal;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,6 +39,7 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
+use crate::secret_origins::{secret_origins, unreadable_origins};
 use crate::ssh::{SSH_ORIGIN, fake_ssh};
 use crate::support::{GIT_ENV, PATH, git, repository};
 
@@ -82,9 +95,15 @@ impl Setup {
     /// Returns the command `mxv` with `args`, a home directory and base
     /// directories of its own, and no `MXV_ROOT`.
     fn without_mxv_root(&self, args: &[&str]) -> Command {
+        self.with_environment(Command::new(env!("CARGO_BIN_EXE_mxv")).args(args))
+    }
+
+    /// Returns `command` in the setup's directory with the environment of
+    /// every run: a home directory and base directories of its own, and no
+    /// `MXV_ROOT`.
+    fn with_environment(&self, command: Command) -> Command {
         let root = self.root();
-        Command::new(env!("CARGO_BIN_EXE_mxv"))
-            .args(args)
+        command
             .current_dir(&root)
             .env_clear()
             .env("PATH", PATH)
@@ -1919,6 +1938,29 @@ fn remove_refuses_a_clone_with_unpushed_commits_and_its_alternative_deletes_them
     assert!(!workspace.exists());
 }
 
+/// A commit in a clone that `mxv new` made starts no `git maintenance`.
+/// Git's automatic maintenance runs detached in the clone for a moment
+/// after the command that started it returns, so the in-use check of an
+/// `mxv remove` straight after the commit would count it.
+#[test]
+fn a_commit_in_a_new_clone_starts_no_detached_git_maintenance() {
+    let setup = Setup::new();
+    let workspace = created(&setup, "reading-list");
+    let trace = setup.root().join("trace2.txt");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace.join("app"))
+        .args(["commit", "--quiet", "--allow-empty", "-m", "Work"])
+        .env("PATH", PATH)
+        .envs(GIT_ENV.iter().copied())
+        .env("GIT_TRACE2", &trace)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let traced = fs::read_to_string(&trace).unwrap();
+    assert!(!traced.contains("maintenance run"), "{traced}");
+}
+
 #[test]
 fn remove_deletes_a_clone_whose_commits_are_pushed() {
     let setup = Setup::new();
@@ -2001,10 +2043,7 @@ fn new_over_ssh_that_would_prompt_fails_with_the_ssh_code_names_the_remote_and_l
     assert_eq!(document["code"], "mxv::ssh::authentication_failed");
     assert_eq!(document["fields"]["remote"], SSH_ORIGIN);
     assert_eq!(document["fields"]["host"], "example.invalid");
-    assert_eq!(
-        document["fields"]["message"],
-        "git@example.invalid: Permission denied (publickey)."
-    );
+    assert_eq!(document["fields"]["message"], "Permission denied.");
     assert!(
         document["recovery"]["text"]
             .as_str()
@@ -3047,6 +3086,94 @@ fn new_refuses_a_repo_url_that_can_carry_a_credential_before_any_mirror_and_prin
 }
 
 #[test]
+fn new_refuses_a_repo_url_with_a_character_that_no_origin_holds_in_words_that_print_none_of_it() {
+    let setup = Setup::new();
+    for url in [
+        "https://example.invalid/ledgers/a`b",
+        "ssh://git@example.invalid/ledgers/a`b.git",
+    ] {
+        let argument = format!("--repo={url}");
+        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{url}: {stderr}");
+        assert!(
+            stderr.contains(
+                "error: the --repo value is a URL that holds a character that a repository origin cannot hold"
+            ),
+            "{url}: {stderr}"
+        );
+        assert!(stderr.contains("code:  mxv::origin::refused"), "{stderr}");
+        assert!(!stderr.contains("ledgers"), "{url}: {stderr}");
+    }
+    assert!(!setup.root().join("data/mxv/mirrors").exists());
+    assert!(!setup.workspace("reading-list").exists());
+}
+
+#[test]
+fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
+    let setup = Setup::new();
+    let fault = "whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone";
+    for url in [
+        "https://gitea.b\u{fc}cher.example/acme/app",
+        "ssh://git@[fe80::1%25en0]/acme/app",
+        "git@b\u{fc}cher.example:acme/app",
+    ] {
+        let argument = format!("--repo={url}");
+        let (exit, document) = setup.json(&["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{url}: {document}");
+        assert_eq!(document["code"], "mxv::origin::refused", "{document}");
+        let json = document.to_string();
+        assert!(json.contains(fault), "{url}: {json}");
+        assert!(json.contains("xn--bcher-kva.example"), "{url}: {json}");
+        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", &argument]);
+        assert_eq!(exit, 1, "{stderr}");
+        assert!(
+            stderr.contains(&format!("error: the --repo value is a URL {fault}")),
+            "{url}: {stderr}"
+        );
+        assert!(
+            stderr.contains("help:  give the URL with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone"),
+            "{url}: {stderr}"
+        );
+        for printed in [&json, &stderr] {
+            assert!(!printed.contains('\u{fc}'), "{url}: {printed}");
+            assert!(!printed.contains("fe80"), "{url}: {printed}");
+            assert!(!printed.contains("names no host"), "{url}: {printed}");
+        }
+        git(&setup.clone, &["remote", "set-url", "origin", url]);
+        let (exit, document) = setup.json(&["new", "reading-list", "--repo", "app"]);
+        assert_eq!(exit, 1, "{url}: {document}");
+        assert_eq!(
+            document["code"], "mxv::repository::origin_refused",
+            "{document}"
+        );
+        let json = document.to_string();
+        assert!(json.contains(fault), "{url}: {json}");
+        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", "--repo", "app"]);
+        assert_eq!(exit, 1, "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "error: the origin of the repository at {} is a URL {fault}",
+                setup.clone.display()
+            )),
+            "{url}: {stderr}"
+        );
+        assert!(
+            stderr.contains(&format!(
+                "help:  set the origin with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone, with `git -C {} remote set-url origin <url>`",
+                setup.clone.display()
+            )),
+            "{url}: {stderr}"
+        );
+        for printed in [&json, &stderr] {
+            assert!(!printed.contains('\u{fc}'), "{url}: {printed}");
+            assert!(!printed.contains("fe80"), "{url}: {printed}");
+        }
+    }
+    assert!(!setup.root().join("data/mxv/mirrors").exists());
+    assert!(!setup.workspace("reading-list").exists());
+}
+
+#[test]
 fn new_takes_an_ssh_url_with_its_user_name_as_an_origin() {
     let setup = Setup::new();
     let (exit, document) = setup.json(&[
@@ -3107,4 +3234,388 @@ fn new_refuses_a_repository_whose_origin_has_a_query_before_its_mirror_is_prepar
         &["remote", "set-url", "origin", "../origin.git"],
     );
     created(&setup, "reading-list");
+}
+
+/// A made-up origin that holds a password, which no workspace clone's
+/// config and no output may hold.
+const PASSWORD_ORIGIN: &str = "https://someone:s3cret@example.invalid/acme/app";
+
+/// Makes the mirror `key` that mxv keeps below its data directory, such as
+/// `example.invalid/acme/app.git`, with a config that sends `url` to the
+/// bare repository `origin` in the setup's directory. mxv fetches the
+/// mirror from the origin's URL inside the mirror, so the fetch reaches no
+/// network, while the person's repository and the clone hold `url` as it
+/// is.
+fn reaching(setup: &Setup, key: &str, url: &str, origin: &str) {
+    let mirror = mirror_of(setup, key);
+    fs::create_dir_all(&mirror).unwrap();
+    git(&mirror, &["init", "--quiet", "--bare", "--template="]);
+    let base = format!("file://{}", setup.root().join(origin).display());
+    git(&mirror, &["config", &format!("url.{base}.insteadOf"), url]);
+}
+
+/// Makes the repository `lib` in the setup's directory, whose origin holds a
+/// password, and its mirror, which reaches no network.
+fn password_lib(setup: &Setup) {
+    let root = setup.root();
+    git(
+        &root,
+        &["clone", "--quiet", "--bare", "origin.git", "lib.git"],
+    );
+    git(&root, &["clone", "--quiet", "lib.git", "lib"]);
+    let lib = root.join("lib");
+    let url = "https://someone:s3cret@example.invalid/acme/lib";
+    git(&lib, &["remote", "set-url", "origin", url]);
+    reaching(setup, "example.invalid/acme/lib.git", url, "lib.git");
+}
+
+/// Runs `command` and returns the exit code, standard output and standard
+/// error.
+fn outputs(command: Command) -> (i32, String, String) {
+    let output = command.output().unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// Runs `mxv` with `args` at a terminal of 80 columns, and returns the exit
+/// code and the text that the terminal showed on both streams. A line that
+/// was wrapped is joined again, because the text holds no line ends.
+fn at_80_columns(setup: &Setup, args: &[&str]) -> (i32, String) {
+    let words: Vec<String> = [
+        "sh",
+        "-c",
+        "stty cols 80 && exec \"$0\" \"$@\"",
+        env!("CARGO_BIN_EXE_mxv"),
+    ]
+    .iter()
+    .chain(args)
+    .map(|word| (*word).to_owned())
+    .collect();
+    let command = setup
+        .with_environment(terminal::script(&words))
+        .env("MXV_ROOT", setup.root().join("workspaces"));
+    let (exit, stdout, stderr) = outputs(command);
+    let shown = format!("{stdout}{stderr}").replace(['\r', '\n'], "");
+    (exit, shown)
+}
+
+/// Asserts that `stderr` holds the note of the checkout `name` once, as a
+/// line of its own.
+fn assert_noted_on_one_line(stderr: &str, name: &str) {
+    let note = mxv::password_note(name);
+    assert_eq!(
+        stderr.lines().filter(|line| *line == note).count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
+fn new_and_add_show_the_whole_password_note_at_a_terminal_of_80_columns() {
+    let setup = Setup::new();
+    git(
+        &setup.clone,
+        &["remote", "set-url", "origin", PASSWORD_ORIGIN],
+    );
+    reaching(
+        &setup,
+        "example.invalid/acme/app.git",
+        PASSWORD_ORIGIN,
+        "origin.git",
+    );
+    let (exit, shown) = at_80_columns(&setup, &["new", "reading-list", "--repo", "app"]);
+    assert_eq!(exit, 0, "{shown}");
+    assert!(shown.contains('…'), "the table is not cut: {shown}");
+    assert_eq!(
+        shown.matches(&mxv::password_note("app")).count(),
+        1,
+        "{shown}"
+    );
+    password_lib(&setup);
+    let (exit, shown) = at_80_columns(&setup, &["add", "-w", "reading-list", "--repo", "lib"]);
+    assert_eq!(exit, 0, "{shown}");
+    assert_eq!(
+        shown.matches(&mxv::password_note("lib")).count(),
+        1,
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_workspace_clone_of_an_origin_with_a_password_holds_no_password_in_its_config() {
+    let setup = Setup::new();
+    git(
+        &setup.clone,
+        &["remote", "set-url", "origin", PASSWORD_ORIGIN],
+    );
+    reaching(
+        &setup,
+        "example.invalid/acme/app.git",
+        PASSWORD_ORIGIN,
+        "origin.git",
+    );
+    let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+    let (exit, stdout, stderr) = outputs(command);
+    assert_eq!(exit, 0, "{stdout}{stderr}");
+    let checkout = setup.workspace("reading-list").join("app");
+    let config = fs::read_to_string(checkout.join(".git/config")).unwrap();
+    assert!(!config.contains("s3cret"), "{config}");
+    assert_eq!(
+        git(&checkout, &["remote", "get-url", "origin"]).trim(),
+        "https://example.invalid/acme/app"
+    );
+    assert_noted_on_one_line(&stderr, "app");
+    assert!(!stdout.contains("sign-in details"), "{stdout}");
+    assert!(
+        !stdout.contains("s3cret") && !stderr.contains("s3cret"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn a_workspace_clone_of_an_origin_with_only_a_user_name_or_a_token_holds_neither_and_is_noted() {
+    for detail in ["someone", "t0ken"] {
+        let setup = Setup::new();
+        let url = format!("https://{detail}@example.invalid/acme/app");
+        git(&setup.clone, &["remote", "set-url", "origin", &url]);
+        reaching(&setup, "example.invalid/acme/app.git", &url, "origin.git");
+        let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+        let (exit, stdout, stderr) = outputs(command);
+        assert_eq!(exit, 0, "{stdout}{stderr}");
+        let checkout = setup.workspace("reading-list").join("app");
+        let config = fs::read_to_string(checkout.join(".git/config")).unwrap();
+        assert!(!config.contains(detail), "{config}");
+        assert_eq!(
+            git(&checkout, &["remote", "get-url", "origin"]).trim(),
+            "https://example.invalid/acme/app"
+        );
+        assert_noted_on_one_line(&stderr, "app");
+        assert!(
+            !stdout.contains(detail) && !stderr.contains(detail),
+            "{stdout}{stderr}"
+        );
+    }
+}
+
+#[test]
+fn the_password_note_prints_a_direction_reversing_character_in_a_checkouts_name_as_its_code() {
+    let setup = Setup::new();
+    let name = "re\u{202e}verse";
+    let repository = setup.root().join(name);
+    fs::rename(&setup.clone, &repository).unwrap();
+    git(
+        &repository,
+        &["remote", "set-url", "origin", PASSWORD_ORIGIN],
+    );
+    reaching(
+        &setup,
+        "example.invalid/acme/app.git",
+        PASSWORD_ORIGIN,
+        "origin.git",
+    );
+    let command = setup.command(&["new", "reading-list", "--repo", name]);
+    let (exit, stdout, stderr) = outputs(command);
+    assert_eq!(exit, 0, "{stdout}{stderr}");
+    assert!(setup.workspace("reading-list").join(name).is_dir());
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("note: re\\u{202e}verse's origin address contains"))
+            .count(),
+        1,
+        "{stderr:?}"
+    );
+    assert!(!stderr.contains('\u{202e}'), "{stderr:?}");
+}
+
+#[test]
+fn new_json_carries_the_password_note_and_no_password() {
+    let setup = Setup::new();
+    git(
+        &setup.clone,
+        &["remote", "set-url", "origin", PASSWORD_ORIGIN],
+    );
+    reaching(
+        &setup,
+        "example.invalid/acme/app.git",
+        PASSWORD_ORIGIN,
+        "origin.git",
+    );
+    let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+    let (exit, stdout, stderr) = outputs(command.arg("--json"));
+    assert_eq!(exit, 0, "{stdout}{stderr}");
+    let document: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        document["data"]["notes"],
+        mxv::password_note("app"),
+        "{document}"
+    );
+    assert_noted_on_one_line(&stderr, "app");
+    assert!(
+        !stdout.contains("s3cret") && !stderr.contains("s3cret"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn a_workspace_clone_of_an_ssh_origin_keeps_its_user_name_and_prints_no_password_note() {
+    let setup = Setup::new();
+    let url = "ssh://git@example.invalid/acme/app";
+    git(&setup.clone, &["remote", "set-url", "origin", url]);
+    reaching(&setup, "example.invalid/acme/app.git", url, "origin.git");
+    let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+    let (exit, stdout, stderr) = outputs(command);
+    assert_eq!(exit, 0, "{stdout}{stderr}");
+    let checkout = setup.workspace("reading-list").join("app");
+    assert_eq!(git(&checkout, &["remote", "get-url", "origin"]).trim(), url);
+    assert!(
+        !stdout.contains("sign-in details") && !stderr.contains("sign-in details"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn a_workspace_clone_of_an_origin_without_a_password_keeps_the_origin_unchanged() {
+    let setup = Setup::new();
+    let url = "https://example.invalid/acme/app";
+    git(&setup.clone, &["remote", "set-url", "origin", url]);
+    reaching(&setup, "example.invalid/acme/app.git", url, "origin.git");
+    let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+    let (exit, document) = Setup::run_json(command);
+    assert_eq!(exit, 0, "{document}");
+    let checkout = setup.workspace("reading-list").join("app");
+    assert_eq!(git(&checkout, &["remote", "get-url", "origin"]).trim(), url);
+    assert!(document["data"]["notes"].is_null(), "{document}");
+}
+
+#[test]
+fn add_leaves_the_password_of_the_added_checkouts_origin_out_of_its_clone_and_notes_it() {
+    let setup = Setup::new();
+    created(&setup, "reading-list");
+    password_lib(&setup);
+    let command = setup.command(&["add", "-w", "reading-list", "--repo", "lib"]);
+    let (exit, stdout, stderr) = outputs(command);
+    assert_eq!(exit, 0, "{stdout}{stderr}");
+    let checkout = setup.workspace("reading-list").join("lib");
+    let config = fs::read_to_string(checkout.join(".git/config")).unwrap();
+    assert!(!config.contains("s3cret"), "{config}");
+    assert_eq!(
+        git(&checkout, &["remote", "get-url", "origin"]).trim(),
+        "https://example.invalid/acme/lib"
+    );
+    assert_noted_on_one_line(&stderr, "lib");
+    assert!(!stderr.contains("app's origin"), "{stderr}");
+    assert!(!stdout.contains("sign-in details"), "{stdout}");
+    assert!(
+        !stdout.contains("s3cret") && !stderr.contains("s3cret"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[test]
+fn new_and_add_print_no_part_of_an_origins_password_when_the_fetch_fails() {
+    let setup = Setup::new();
+    created(&setup, "reading-list");
+    password_lib(&setup);
+    let lib = setup.root().join("lib");
+    let ssh = fake_ssh(&setup.root(), &setup.root().join("origin.git"));
+    let mut origins = secret_origins();
+    origins.extend(unreadable_origins());
+    for origin in origins {
+        for repository in [&setup.clone, &lib] {
+            git(repository, &["remote", "set-url", "origin", &origin.url]);
+        }
+        for args in [
+            &["new", "triage", "--repo", "app", "--no-sweep"][..],
+            &["add", "-w", "reading-list", "--repo", "lib"],
+        ] {
+            for format in [&[][..], &["--json"]] {
+                let command = setup
+                    .command(&[args, format].concat())
+                    .env("GIT_SSH_COMMAND", ssh.command("told"));
+                let (exit, stdout, stderr) = outputs(command);
+                assert_eq!(exit, 1, "{args:?}: {stdout}{stderr}");
+                origin.assert_explained(&format!("{stdout}{stderr}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_workspace_clone_keeps_an_encoded_ssh_user_name_and_loses_the_password_beside_it() {
+    let kept = "ssh://first.last%40corp.invalid@example.invalid/acme/app";
+    for (url, origin, noted) in [
+        (kept, kept, false),
+        (
+            "ssh://first.last%40corp.invalid:s3cret@example.invalid/acme/app",
+            kept,
+            true,
+        ),
+        (
+            "ssh://first.last%3As3cret@example.invalid/acme/app",
+            "ssh://example.invalid/acme/app",
+            true,
+        ),
+    ] {
+        let setup = Setup::new();
+        git(&setup.clone, &["remote", "set-url", "origin", url]);
+        reaching(&setup, "example.invalid/acme/app.git", url, "origin.git");
+        let command = setup.command(&["new", "reading-list", "--repo", "app"]);
+        let (exit, stdout, stderr) = outputs(command);
+        assert_eq!(exit, 0, "{stdout}{stderr}");
+        let checkout = setup.workspace("reading-list").join("app");
+        assert_eq!(
+            git(&checkout, &["remote", "get-url", "origin"]).trim(),
+            origin
+        );
+        assert_eq!(stderr.contains("sign-in details"), noted, "{url}: {stderr}");
+        assert!(
+            !stdout.contains("s3cret") && !stderr.contains("s3cret"),
+            "{stdout}{stderr}"
+        );
+    }
+}
+
+#[test]
+fn restore_makes_a_clone_again_whose_origin_has_an_encoded_ssh_user_name() {
+    let setup = Setup::new();
+    let url = "ssh://first.last%40corp.invalid@example.invalid/acme/app";
+    git(&setup.clone, &["remote", "set-url", "origin", url]);
+    reaching(&setup, "example.invalid/acme/app.git", url, "origin.git");
+    for args in [
+        &["new", "reading-list", "--repo", "app"][..],
+        &["archive", "-w", "reading-list", "--yes"],
+        &["restore", "reading-list", "--yes"],
+    ] {
+        let (exit, stdout, stderr) = outputs(setup.command(args));
+        assert_eq!(exit, 0, "{args:?}: {stdout}{stderr}");
+    }
+    let checkout = setup.workspace("reading-list").join("app");
+    assert_eq!(git(&checkout, &["remote", "get-url", "origin"]).trim(), url);
+}
+
+#[test]
+fn a_dry_run_of_new_and_of_add_prints_no_password_note() {
+    let setup = Setup::new();
+    created(&setup, "reading-list");
+    password_lib(&setup);
+    for args in [
+        &["new", "triage", "--repo", "lib"][..],
+        &["add", "-w", "reading-list", "--repo", "lib"],
+    ] {
+        let command = setup.command(&[args, &["--dry-run", "--json"]].concat());
+        let (exit, stdout, stderr) = outputs(command);
+        assert_eq!(exit, 0, "{args:?}: {stdout}{stderr}");
+        assert!(!stderr.contains("sign-in details"), "{args:?}: {stderr}");
+        let document: Value = serde_json::from_str(&stdout).unwrap();
+        let data = document["data"].as_object().unwrap();
+        assert_eq!(
+            data.get("notes"),
+            Some(&Value::Null),
+            "{args:?}: {document}"
+        );
+    }
 }

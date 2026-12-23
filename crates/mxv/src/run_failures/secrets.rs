@@ -4,9 +4,10 @@
 use std::fmt;
 
 use crumbkit::{Call, Field, Recovery, Then};
-use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource};
+use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, printable};
 
 use crate::failures::shown;
+use crate::question::seen;
 
 /// A unit that `up` or `restart` left out because one of its secrets could
 /// not be read, with the `sign_in` of the `[secrets.*]` table named after
@@ -40,7 +41,7 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (SecretProblem::NotGranted, _) => Recovery::Terminal(up),
         (SecretProblem::Source(kind), _) => Recovery::after(
             if let SecretSource::Host(host) = &failure.source {
-                kind.remedy(host, &failure.variable)
+                printable(&kind.remedy(host, &failure.variable))
             } else {
                 format!("make the source of {} give its value", failure.variable)
             },
@@ -58,7 +59,8 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (_, Some(table)) => Recovery::after(
             match &withheld.sign_in {
                 Some(sign_in) => format!(
-                    "sign in with `{sign_in}`, the sign_in of `[secrets.{table}]` that you approved"
+                    "sign in with `{}`, the sign_in of `[secrets.{table}]` that you approved",
+                    printable(sign_in)
                 ),
                 None => format!(
                     "sign in to {}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how",
@@ -145,16 +147,18 @@ pub(super) fn fmt_secret(
         ),
         (None, None) => format!("the Keychain item of {variable}"),
     };
+    let from = printable(&from);
     match problem {
         SecretProblem::NotGranted => write!(
             formatter,
             "no person granted the unit {unit} the secret {variable} from {from}, which {} names, so mxv did not start {unit}",
-            shown(file)
+            seen(file)
         ),
         SecretProblem::Unavailable { reason } => write!(
             formatter,
-            "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {reason}, so mxv did not start {unit}",
-            shown(file)
+            "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {}, so mxv did not start {unit}",
+            seen(file),
+            printable(reason)
         ),
         SecretProblem::Source(kind) => {
             let SecretSource::Host(host) = source else {
@@ -168,7 +172,7 @@ pub(super) fn fmt_secret(
             let named = if matches!(host, HostSource::Env { .. }) {
                 String::new()
             } else {
-                format!(", which {} names", shown(file))
+                format!(", which {} names", seen(file))
             };
             write!(
                 formatter,
@@ -179,7 +183,7 @@ pub(super) fn fmt_secret(
         SecretProblem::SetInManifest => write!(
             formatter,
             "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret, so mxv did not start {unit}; remove {variable} from the env so mxv reads it from {from}",
-            shown(file)
+            seen(file)
         ),
         _ => write!(
             formatter,

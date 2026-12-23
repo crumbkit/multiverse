@@ -17,18 +17,19 @@ workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-# wait-timeout gives the `git log` and `git patch-id` pipeline of
-# git/detached.rs its deadline.
-wait-timeout = { workspace = true }
 # crumbkit-process runs git, a secret's check command, `gh`, `board`,
-# `caddy version`, `security verify-cert` and `mise tasks ls`.
+# `caddy version`, `caddy trust`, `security verify-cert` and `mise tasks ls`.
 crumbkit-process = { workspace = true }
 # `parse` and `serde` read the manifest `mxv.toml` into typed structs with
 # the spans that name a bad key's line. `display` writes a starmap file's
 # canonical form back with the secret reference that a workspace
 # manifest's `[deployed.*]` table chose for one of its variables.
 toml = { workspace = true, features = ["std", "parse", "serde", "display"] }
-rustix = { workspace = true }
+# `net`, `event` and `stdio` give mxv-forward's relay its listener on
+# standard input, the type of that socket, a connection to Caddy's socket
+# that gives up after its deadline, and the poll that ends an idle
+# connection, without unsafe code.
+rustix = { workspace = true, features = ["net", "event", "stdio"] }
 # crumbkit-durable replaces each record and file that `store::replace_file`
 # writes, and takes every lock of `store::lock`.
 crumbkit-durable = { workspace = true }
@@ -52,10 +53,13 @@ tar = { workspace = true }
 # the workspace.
 starmap = { workspace = true }
 starmap-resolve = { workspace = true, features = ["one-password", "keychain", "agent"] }
+# secrecy holds the value of an `env` variable that mxv passes to a process
+# or a container, in `Redacted` (BASE-24).
+secrecy = { workspace = true }
 # phase holds the container engine that `up`, `down`, `status`, `logs` and
 # `remove` run a manifest's containers with, the run directory's paths, and
 # the rules of workspace and unit names. phase never depends on multiverse.
-phase = { package = "mxv-phase", path = "../phase", version = "0.12.0" }
+phase = { package = "mxv-phase", path = "../phase", version = "0.15.0" }
 # tempfile makes the private directory in `mysql.run/` that holds the
 # option file of `mxv up`'s query of the kept MySQL accounts, and removes it
 # when the query ends. The tests use it for their own directories.

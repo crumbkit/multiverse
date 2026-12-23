@@ -76,10 +76,11 @@ use mxv::{
     PROCESS_EXITED, PROCESS_FOREIGN_LISTENER, PROCESS_NOT_FOUND, PROCESS_NOT_READY,
     PROCESS_STILL_NEEDED, PROCESS_TABLE_UNREADABLE, PROCESS_UNSTARTABLE, PROCESS_UNSTOPPABLE,
     PROCESS_UNSUPPORTED_OS, PROXY_CADDY_MISSING, PROXY_CADDY_TOO_OLD, PROXY_CHECK_FAILED,
-    PROXY_CODES, PROXY_LOAD_FAILED, PROXY_PORT_DENIED, PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG,
-    PROXY_START_FAILED, PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON, RECORD_CORRUPT,
-    RECORD_MISMATCHED, RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED,
-    REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN, REPOSITORY_NO_DEFAULT_BRANCH,
+    PROXY_CODES, PROXY_FORWARD_FAILED, PROXY_FORWARD_HELPER_MISSING, PROXY_FORWARD_NEEDS_PERSON,
+    PROXY_FORWARD_UNSUPPORTED, PROXY_LOAD_FAILED, PROXY_PORT_DENIED, PROXY_PORT_HELD,
+    PROXY_SOCKET_PATH_TOO_LONG, PROXY_START_FAILED, PROXY_TRUST_FAILED, PROXY_TRUST_NEEDS_PERSON,
+    RECORD_CORRUPT, RECORD_MISMATCHED, RECORD_NEWER, RECORD_UNREADABLE, REMOVE_IN_USE,
+    REPAIR_CHANGED, REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN, REPOSITORY_NO_DEFAULT_BRANCH,
     REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND, REPOSITORY_ORIGIN_REFUSED, RESTORE_BRANCH_MOVED,
     RESTORE_CHANGED, RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING, RESTORE_IGNORED_DAMAGED,
     RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN, RESTORE_NOT_FOUND,
@@ -213,6 +214,13 @@ const ALLOW: &[Allow] = &[
         "proxy install",
         "The command needs a Caddy program and asks a person at a terminal, which a test cannot answer; tests/proxy.rs checks its refusals without Caddy and without a terminal.",
     ),
+    Allow::new(Rule::Examples, "proxy forward install", FORWARD_PERSON),
+    Allow::new(Rule::Examples, "proxy forward remove", FORWARD_PERSON),
+    Allow::new(
+        Rule::Yes,
+        "proxy forward remove",
+        "The command runs sudo at a terminal, so a person types the password before anything changes, and it deletes only the forwarder that mxv proxy forward install wrote.",
+    ),
     Allow::new(
         Rule::Examples,
         "proxy check",
@@ -285,13 +293,26 @@ const PATH_BUDGETS: PathBudgets<'_> =
         "An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.",
     )]);
 
-/// The budgets of the `-h` pages: crumbkit's defaults, and a larger one
-/// for `add`, whose page names `--needed`.
-const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[Budget::new(
-    "add",
-    1_400,
-    "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
-)]);
+/// The budgets of the `-h` pages: crumbkit's defaults, and larger ones for
+/// `new`, whose page says where its notes print, for `add`, whose page
+/// also names `--needed`, and for `proxy`, which lists seven commands.
+const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[
+    Budget::new(
+        "new",
+        1_270,
+        "The page says that each note prints on standard error, beside seven options and two examples.",
+    ),
+    Budget::new(
+        "add",
+        1_410,
+        "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
+    ),
+    Budget::new(
+        "proxy",
+        860,
+        "The page lists seven commands, and forward, the seventh, takes the page past 800 bytes.",
+    ),
+]);
 /// Returns the settings that run the built binary in a fresh copy of the
 /// repositories at `path`, with the XDG state of `tests/fixtures/xdg`.
 fn examples(path: &str) -> Examples<'_> {
@@ -490,6 +511,10 @@ const NATIVE: &str = "Only `mxv up` of a live checkout whose mxv.toml declares a
 /// Why the failures of the proxy have no line to provoke them.
 const PROXY_STATE: &str = "Each needs a Caddy program, a held address or a terminal that a fixed fixture cannot hold; tests/proxy.rs provokes them with a missing program, a held address and a refused terminal.";
 
+/// Why the forwarder's commands have no example run and no line to provoke
+/// their failures.
+const FORWARD_PERSON: &str = "The command runs on a Mac only, asks a person at a terminal and runs sudo, which a test cannot answer; the unit tests of mxv's forward module provoke each failure with stand-in steps, and tests/forward.rs runs the helper.";
+
 /// The code of a removal that deleted the workspace's record and then
 /// failed.
 const REMOVE_UNFINISHED: Code<'static> = Code::from_spelling("mxv::remove::unfinished");
@@ -509,6 +534,10 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(PROXY_TRUST_NEEDS_PERSON, PROXY_STATE),
     Unprovoked::new(PROXY_TRUST_FAILED, PROXY_STATE),
     Unprovoked::new(PROXY_CHECK_FAILED, PROXY_STATE),
+    Unprovoked::new(PROXY_FORWARD_NEEDS_PERSON, FORWARD_PERSON),
+    Unprovoked::new(PROXY_FORWARD_UNSUPPORTED, FORWARD_PERSON),
+    Unprovoked::new(PROXY_FORWARD_HELPER_MISSING, FORWARD_PERSON),
+    Unprovoked::new(PROXY_FORWARD_FAILED, FORWARD_PERSON),
     Unprovoked::new(ARCHIVE_NOT_FOUND, ARCHIVE_STATE),
     Unprovoked::new(ARCHIVE_NAME_TAKEN, ARCHIVE_STATE),
     Unprovoked::new(ARCHIVE_SOURCE_CHANGED, ARCHIVE_STATE),
@@ -1108,6 +1137,7 @@ impl Fixtures {
             .allow(ALLOW)
             .verbs(&[
                 "usage", "reset", "install", "check", "print", "status", "start", "stop", "trust",
+                "remove",
             ])
             .budgets(PAGE_BUDGETS)
             .path_budgets(PATH_BUDGETS)

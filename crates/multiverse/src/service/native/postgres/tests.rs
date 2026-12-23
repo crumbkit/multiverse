@@ -7,6 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
+use secrecy::ExposeSecret;
 use tempfile::TempDir;
 
 use super::{Cluster, ClusterError, group, identifier, literal, prepare, url};
@@ -82,10 +83,10 @@ fn a_missing_cluster_is_made_in_postgres_init_and_renamed_once_initdb_exits_0() 
         args.contains("-U mxv-admin --pwfile=/dev/stdin --auth=scram-sha-256"),
         "{args}"
     );
-    assert!(!args.contains(password().reveal()), "{args}");
+    assert!(!args.contains(password().expose_secret()), "{args}");
     assert_eq!(
         fake.call("initdb.input").unwrap(),
-        format!("{}\n", password().reveal())
+        format!("{}\n", password().expose_secret())
     );
 }
 
@@ -187,12 +188,12 @@ fn a_cluster_of_the_same_major_starts_and_gets_the_superusers_password_on_standa
     // A statement that fails writes no STATEMENT line, which would hold
     // the password, to the server's log.
     assert!(args.contains("-c log_min_error_statement=panic"), "{args}");
-    assert!(!args.contains(password().reveal()), "{args}");
+    assert!(!args.contains(password().expose_secret()), "{args}");
     assert_eq!(
         fake.call("single.input").unwrap(),
         format!(
             "ALTER ROLE \"mxv-admin\" PASSWORD '{}'\n",
-            password().reveal()
+            password().expose_secret()
         )
     );
 }

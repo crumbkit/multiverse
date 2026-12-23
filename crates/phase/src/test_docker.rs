@@ -22,6 +22,12 @@
 //! harness from before the owner lock, which may still run in another
 //! checkout. The sweep never touches an object whose run record lies
 //! outside a temp root.
+//!
+//! One sweep runs at a time on a machine, because each one holds an
+//! exclusive lock on [`SWEEP_LOCK`] from its first listing to its last
+//! check. Docker answers a second removal of one object at once, while the
+//! first is still under way, so a sweep beside another would return while
+//! the object still exists.
 
 #![expect(
     clippy::disallowed_methods,
@@ -32,11 +38,11 @@
     reason = "the sweep prints on standard output what it removed, which the test runner shows"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
 /// The name of the owner file in a temp root.
@@ -46,6 +52,37 @@ pub(crate) const OWNER_FILE: &str = ".mxv-test-owner.lock";
 /// file, counted from the root's last modification. After this, the sweep
 /// removes them.
 pub(crate) const MOST_UNOWNED_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What a sweep locks while it runs: the directory `/tmp` itself.
+///
+/// The path is the same for every checkout, every user and every `TMPDIR`
+/// of the machine, as the docker daemon is. Every user may open the
+/// directory for reading, which is all that a lock needs, so no user makes
+/// a lock file that another one cannot open, and none is left behind.
+const SWEEP_LOCK: &str = "/tmp";
+
+/// Waits until no other sweep runs, and returns the lock that keeps others
+/// waiting until it drops.
+///
+/// The operating system releases the lock when the process ends, even on
+/// `SIGKILL`, and the docker commands that a sweep starts do not inherit
+/// it. A removal that a killed sweep asked for may still be under way in
+/// the daemon, and then the next sweep fails with docker's answer when the
+/// object still exists after its own removals.
+///
+/// Only [`sweep_left_behind`] takes the lock, once, and nothing that it
+/// calls sweeps, so no sweep waits for a lock that it holds itself. Two
+/// threads of one process lock two open files, so one waits for the other
+/// as two processes do.
+fn lock_sweeps() -> File {
+    let directory = File::open(SWEEP_LOCK).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test fixture waits for the sweep of another test process"
+    )]
+    directory.lock().unwrap();
+    directory
+}
 
 /// The exclusive lock on a temp root's owner file, which says that the
 /// root's test is still running.
@@ -83,18 +120,14 @@ impl OwnerLock {
     }
 }
 
-/// Runs `docker <args>` and returns its standard output, also when docker
-/// failed for some of the objects it was given.
-fn docker(args: &[&str]) -> Option<(bool, String)> {
+/// Runs `docker <args>` and returns what it printed and how it ended, or
+/// `None` when there is no `docker` to run.
+fn docker(args: &[&str]) -> Option<Output> {
     #[expect(
         clippy::disallowed_methods,
         reason = "the test fixture lists and removes objects in a real docker daemon"
     )]
-    let output = Command::new("docker").args(args).output().ok()?;
-    Some((
-        output.status.success(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-    ))
+    Command::new("docker").args(args).output().ok()
 }
 
 /// A kind of docker object that phase labels.
@@ -119,54 +152,98 @@ impl Kind {
         }
     }
 
-    /// The arguments that list every object of the kind by id or name.
+    /// The arguments that list the id of every object of the kind. A
+    /// volume's id is its name.
     fn list(self) -> Vec<&'static str> {
         match self {
-            Self::Container => vec!["container", "ls", "--all", "--quiet"],
-            Self::Volume | Self::Network => vec![self.command(), "ls", "--quiet"],
+            Self::Container => vec!["container", "ls", "--all", "--quiet", "--no-trunc"],
+            Self::Volume => vec!["volume", "ls", "--quiet"],
+            Self::Network => vec!["network", "ls", "--quiet", "--no-trunc"],
         }
     }
 
-    /// The `docker inspect` template that prints an object's name and its
-    /// labels as JSON.
+    /// The `docker inspect` template that prints an object's id, its name
+    /// and its labels as JSON.
     const fn template(self) -> &'static str {
         match self {
-            Self::Container => "{{json .Name}}\t{{json .Config.Labels}}",
-            Self::Volume | Self::Network => "{{json .Name}}\t{{json .Labels}}",
+            Self::Container => "{{json .Id}}\t{{json .Name}}\t{{json .Config.Labels}}",
+            Self::Volume => "{{json .Name}}\t{{json .Name}}\t{{json .Labels}}",
+            Self::Network => "{{json .Id}}\t{{json .Name}}\t{{json .Labels}}",
         }
     }
 
-    /// Removes the object `name`, and returns whether docker removed it.
-    fn remove(self, name: &str) -> bool {
+    /// Asks docker to remove the object `id`, and returns what docker
+    /// answered when it did not.
+    fn remove(self, id: &str) -> Result<(), String> {
         let args: Vec<&str> = match self {
-            Self::Container => vec!["rm", "--force", "--volumes", "--", name],
-            Self::Volume | Self::Network => vec![self.command(), "rm", "--", name],
+            Self::Container => vec!["rm", "--force", "--volumes", "--", id],
+            Self::Volume | Self::Network => vec![self.command(), "rm", "--", id],
         };
-        docker(&args).is_some_and(|(removed, _)| removed)
+        succeeded(docker(&args)).map(|_| ())
+    }
+
+    /// Returns the ids of the objects of the kind that docker has now, or
+    /// what docker answered when it listed none.
+    fn ids(self) -> Result<BTreeSet<String>, String> {
+        let listed = succeeded(docker(&self.list()))?;
+        Ok(listed.split_whitespace().map(str::to_owned).collect())
     }
 }
 
-/// Returns the name and labels of each object of `kind`.
-fn labelled(kind: Kind) -> Vec<(String, BTreeMap<String, String>)> {
-    let Some((_, listed)) = docker(&kind.list()) else {
+/// Returns the standard output of a docker command that succeeded, and
+/// what docker answered on standard error for one that failed.
+fn succeeded(output: Option<Output>) -> Result<String, String> {
+    let output = output.ok_or("there is no docker to run")?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!(
+            "{}, {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+/// A docker object and its labels.
+struct Labelled {
+    /// The id by which docker finds the object.
+    id: String,
+    /// The object's name.
+    name: String,
+    /// The object's labels.
+    labels: BTreeMap<String, String>,
+}
+
+/// Returns each object of `kind` that has labels, and none when no docker
+/// daemon answers.
+fn labelled(kind: Kind) -> Vec<Labelled> {
+    let Ok(ids) = kind.ids() else {
         return Vec::new();
     };
-    let ids: Vec<&str> = listed.split_whitespace().collect();
     if ids.is_empty() {
         return Vec::new();
     }
     let mut args = vec![kind.command(), "inspect", "--format", kind.template(), "--"];
-    args.extend(ids);
-    let Some((_, printed)) = docker(&args) else {
+    args.extend(ids.iter().map(String::as_str));
+    // Docker fails for an object that went away meanwhile, and still prints
+    // the others.
+    let Some(output) = docker(&args) else {
         return Vec::new();
     };
-    printed
+    String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| {
-            let (name, labels) = line.split_once('\t')?;
-            let name: String = serde_json::from_str(name).ok()?;
-            let labels: Option<BTreeMap<String, String>> = serde_json::from_str(labels).ok()?;
-            Some((name.trim_start_matches('/').to_owned(), labels?))
+            let mut fields = line.splitn(3, '\t');
+            let id: String = serde_json::from_str(fields.next()?).ok()?;
+            let name: String = serde_json::from_str(fields.next()?).ok()?;
+            let labels: Option<BTreeMap<String, String>> =
+                serde_json::from_str(fields.next()?).ok()?;
+            Some(Labelled {
+                id,
+                name: name.trim_start_matches('/').to_owned(),
+                labels: labels?,
+            })
         })
         .collect()
 }
@@ -257,30 +334,68 @@ pub(crate) fn has_ended(root: &Path, now: SystemTime) -> bool {
 }
 
 /// Removes each container, volume and network whose run-record label lies
-/// in a temp root whose test run has ended, and returns their names. A
-/// temp root lies below the temp directory, below one of `extra`, or below
-/// a `target/tmp`. The sweep prints one line for each object it removes,
-/// which the test's captured output holds.
-pub(crate) fn sweep_left_behind(extra: &[&Path]) -> Vec<String> {
+/// in a temp root whose test run has ended. A temp root lies below the temp
+/// directory, below one of `extra`, or below a `target/tmp`. The sweep
+/// prints one line for each object it removes, which the test's captured
+/// output holds.
+///
+/// When the sweep returns, docker no longer has any of the objects that it
+/// found. An object counts as gone only when docker no longer lists it, so
+/// a removal that failed because the object was already gone is fine. The
+/// sweep panics with docker's answers when an object still exists or when
+/// docker does not say. Without a docker daemon it finds and does nothing.
+pub(crate) fn sweep_left_behind(extra: &[&Path]) {
+    let _alone = lock_sweeps();
     let bases = temp_bases(extra);
     let now = SystemTime::now();
     let mut ended: BTreeMap<PathBuf, bool> = BTreeMap::new();
-    let mut swept = Vec::new();
+    let mut problems = Vec::new();
     for kind in Kind::ALL {
-        for (name, labels) in labelled(kind) {
-            let Some(root) = run_record(&labels).and_then(|path| temp_root_of(path, &bases)) else {
+        let mut asked = Vec::new();
+        for object in labelled(kind) {
+            let Some(root) = run_record(&object.labels).and_then(|path| temp_root_of(path, &bases))
+            else {
                 continue;
             };
             let over = *ended
                 .entry(root.clone())
                 .or_insert_with(|| has_ended(&root, now));
-            if over && kind.remove(&name) {
-                println!("swept {name}: its test run at {} ended", root.display());
-                swept.push(name);
+            if over {
+                let answer = kind.remove(&object.id);
+                asked.push((object, root, answer));
+            }
+        }
+        if asked.is_empty() {
+            continue;
+        }
+        let command = kind.command();
+        let left = match kind.ids() {
+            Ok(left) => left,
+            Err(answer) => {
+                problems.push(format!("docker did not list its {command}s: {answer}"));
+                continue;
+            }
+        };
+        for (Labelled { id, name, .. }, root, answer) in asked {
+            match answer {
+                Ok(()) if !left.contains(&id) => {
+                    println!("swept {name}: its test run at {} ended", root.display());
+                }
+                Err(_) if !left.contains(&id) => {}
+                Ok(()) => problems.push(format!(
+                    "the {command} {name} still exists, and docker said that it removed it"
+                )),
+                Err(answer) => {
+                    problems.push(format!("the {command} {name} still exists: {answer}"));
+                }
             }
         }
     }
-    swept
+    assert!(
+        problems.is_empty(),
+        "the sweep of ended test runs left objects behind:\n{}",
+        problems.join("\n")
+    );
 }
 
 /// Removes each container, volume and network that carries the label
@@ -291,11 +406,12 @@ pub(crate) fn remove_labelled(label: &str) {
     for kind in Kind::ALL {
         let mut args = kind.list();
         args.extend(["--filter", &filter]);
-        let Some((_, listed)) = docker(&args) else {
+        let Some(listed) = docker(&args) else {
             continue;
         };
-        for object in listed.split_whitespace() {
-            kind.remove(object);
+        for object in String::from_utf8_lossy(&listed.stdout).split_whitespace() {
+            // A drop cannot fail the test. The next sweep finds what is left.
+            let _ = kind.remove(object);
         }
     }
 }

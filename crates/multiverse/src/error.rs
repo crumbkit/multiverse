@@ -79,7 +79,7 @@ pub enum Error {
         dir: PathBuf,
         /// The command's exit code, or `None` when a signal ended it.
         code: Option<i32>,
-        /// The last line of the command's standard error.
+        /// The last line of git's standard error, or mxv's sentence after a contact with an origin.
         message: String,
     },
     /// A version-control command did not end before its deadline, so the
@@ -352,8 +352,10 @@ pub enum Error {
         origin: Box<RepoUrl>,
         /// The mirror's directory.
         mirror: PathBuf,
-        /// The line of git's standard error that says what failed.
+        /// mxv's sentence about why the fetch failed, which holds no text of git or ssh.
         message: String,
+        /// Whether mxv removed a refused address from the mirror's record, so a rerun fetches.
+        record_removed: bool,
     },
     /// ssh refused to connect to the host of an SSH origin, at once and
     /// without asking a question. mxv makes ssh refuse where it would have
@@ -370,7 +372,7 @@ pub enum Error {
         port: Option<u16>,
         /// Why ssh refused.
         refusal: SshRefusal,
-        /// The line of ssh's standard error that says why.
+        /// The fixed line that mxv prints for the refusal, never ssh's own text.
         message: String,
     },
     /// A template of workspace manifests cannot be used, such as one that
@@ -481,16 +483,6 @@ pub enum Error {
     },
 }
 
-/// Returns `message` after `: `, or nothing when it is empty, for the end
-/// of a failure's text.
-fn detail(message: &str) -> String {
-    if message.is_empty() {
-        String::new()
-    } else {
-        format!(": {message}")
-    }
-}
-
 impl Error {
     /// Writes the text of a failure to lock or fetch a mirror.
     fn fmt_fetch(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -508,11 +500,12 @@ impl Error {
                 origin,
                 mirror,
                 message,
+                ..
             } => write!(
                 formatter,
                 "mxv could not fetch {origin} into the mirror {}{}",
                 mirror.display(),
-                detail(message)
+                origin::detail(message)
             ),
             Self::SshRefused {
                 remote,
@@ -536,7 +529,7 @@ impl Error {
                 write!(
                     formatter,
                     "ssh refused to fetch {remote}, because {host} {why}{}",
-                    detail(message)
+                    origin::detail(message)
                 )
             }
             Self::RepositoryNotFound { .. }

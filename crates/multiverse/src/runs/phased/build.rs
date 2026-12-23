@@ -139,6 +139,20 @@ pub struct BuildsPassed<'lock> {
     /// required secret of each has no grant. Neither they nor the units
     /// that depend on them were built, and `up` starts none of them.
     pub(super) withheld: Vec<SecretFailure>,
+    /// The cancel flag that the builds watched, which `up` passes to phase,
+    /// so a person who interrupts `up` while it starts the units stops what
+    /// it started.
+    pub(super) cancel: Cancel,
+}
+
+impl BuildsPassed<'_> {
+    /// Returns the cancel flag that the builds watched and that
+    /// [`Runs::up`] passes to phase, which a host sets when the person
+    /// interrupts `up` while it starts the units.
+    #[must_use]
+    pub const fn cancel(&self) -> &Cancel {
+        &self.cancel
+    }
 }
 
 /// How [`Runs::build`] ended.
@@ -403,11 +417,14 @@ impl Builds<'_> {
 
     /// Returns why the builds must stop now, or `None`.
     fn stopped(&self) -> Option<BuildStop> {
+        // The timer marks itself fired before it sets the flag, so reading
+        // the flag first never takes the timer's cancel for a person's.
+        let cancelled = self.cancel.is_cancelled();
         if self.timer.fired() {
             Some(BuildStop::TimedOut {
                 waited: self.started.elapsed(),
             })
-        } else if self.cancel.is_cancelled() {
+        } else if cancelled {
             Some(BuildStop::Interrupted)
         } else {
             None
@@ -448,7 +465,8 @@ impl Runs {
     /// The builds' deadline starts after the place is granted. A build that
     /// outlives it, or that the person interrupts, ends with its process
     /// group. Whichever way the builds end, nothing has stopped or started
-    /// when this returns.
+    /// when this returns. Builds that pass carry their cancel flag to
+    /// [`Runs::up`], which [`BuildsPassed::cancel`] returns.
     ///
     /// # Errors
     ///
@@ -467,6 +485,7 @@ impl Runs {
         admission: &mut dyn Admission,
     ) -> Result<BuildEnd<'lock>, Error> {
         lock.check(&workspace.name)?;
+        let cancel = &Cancel::new();
         let order = match manifest.start_order(names) {
             Ok(order) => order,
             Err(unknown) => return Ok(BuildEnd::UnknownProcess(unknown)),
@@ -500,7 +519,11 @@ impl Runs {
             })
             .collect();
         let Some(first) = steps.first() else {
-            return Ok(BuildEnd::Passed(BuildsPassed { lock, withheld }));
+            return Ok(BuildEnd::Passed(BuildsPassed {
+                lock,
+                withheld,
+                cancel: cancel.clone(),
+            }));
         };
         let (id, built) = self.prepared(store, workspace, manifest)?;
         let built = match built {
@@ -514,13 +537,12 @@ impl Runs {
             .and_then(|process| phase_plan::placed(&inputs, first.process, process).ok())
             .map(|(root, cwd)| cwd.map_or_else(|| root.clone(), |cwd| root.join(cwd)))
             .unwrap_or_else(|| inputs.checkout.to_path_buf());
-        let cancel = Cancel::new();
         let place = admission.admit(&Asked {
             cwd: &directory,
             label: workspace.name.as_str(),
             workspace: &workspace.name,
             command: &job_text(&steps),
-            cancel: &cancel,
+            cancel,
         });
         let variables = place.variables();
         let timer = Timer::start(self.build_wait, cancel.clone());
@@ -530,7 +552,7 @@ impl Runs {
             built: &built,
             variables: &variables,
             admission,
-            cancel: &cancel,
+            cancel,
             timer: &timer,
             started: clock::now(),
         };
@@ -559,7 +581,11 @@ impl Runs {
                 why,
             });
         }
-        Ok(BuildEnd::Passed(BuildsPassed { lock, withheld }))
+        Ok(BuildEnd::Passed(BuildsPassed {
+            lock,
+            withheld,
+            cancel: cancel.clone(),
+        }))
     }
 }
 

@@ -145,6 +145,87 @@ fn each_ssh_refusal_has_its_own_code_and_names_the_remote_and_the_host() {
 }
 
 #[test]
+fn a_command_in_an_ssh_recovery_holds_a_login_only_when_a_shell_reads_it_as_written() {
+    for (login, words) in [
+        (
+            "first.last@corp.invalid@example.invalid",
+            "ssh first.last@corp.invalid@example.invalid`",
+        ),
+        ("git@[::1]", "ssh git@::1`"),
+        ("a;id@example.invalid", "ssh example.invalid`"),
+        ("$(id)@example.invalid", "ssh example.invalid`"),
+    ] {
+        let failure = MxvFailure::from(multiverse::Error::SshRefused {
+            remote: Box::new(multiverse::RepoUrl::parse("ssh://git@example.invalid/a").unwrap()),
+            login: login.to_owned(),
+            port: None,
+            refusal: SshRefusal::HostKeyUnverified,
+            message: String::new(),
+        });
+        assert!(
+            hint(&failure).contains(words),
+            "{login}: {}",
+            hint(&failure)
+        );
+    }
+}
+
+#[test]
+fn a_command_in_a_fetch_recovery_holds_an_origin_only_when_a_shell_reads_it_as_written() {
+    for (origin, word) in [
+        (
+            "https://example.invalid/acme/app",
+            "https://example.invalid/acme/app",
+        ),
+        ("ssh://a;id@example.invalid/acme/app", "<ORIGIN>"),
+        ("https://example.invalid/acme/$(id)", "<ORIGIN>"),
+        ("git@git.sr.ht:~someone/app", "'git@git.sr.ht:~someone/app'"),
+    ] {
+        let origin = Box::new(multiverse::RepoUrl::parse(origin).unwrap());
+        let fetch = MxvFailure::from(multiverse::Error::MirrorFetchFailed {
+            origin: origin.clone(),
+            mirror: "/srv/mirror.git".into(),
+            message: String::new(),
+            record_removed: false,
+        });
+        assert!(
+            hint(&fetch).contains(&format!("`git ls-remote {word}`")),
+            "{}",
+            hint(&fetch)
+        );
+        assert_eq!(
+            hint(&fetch).contains("replacing <ORIGIN> with the origin that the error names"),
+            word == "<ORIGIN>",
+            "{}",
+            hint(&fetch)
+        );
+        let branch = MxvFailure::from(multiverse::Error::OriginNoBranch {
+            origin,
+            mirror: "/srv/mirror.git".into(),
+        });
+        assert!(
+            hint(&branch).contains(&format!("`git ls-remote --symref {word} HEAD`")),
+            "{}",
+            hint(&branch)
+        );
+    }
+}
+
+#[test]
+fn a_removed_mirror_record_asks_only_for_the_command_again() {
+    let failure = MxvFailure::from(multiverse::Error::MirrorFetchFailed {
+        origin: Box::new(multiverse::RepoUrl::parse("https://example.invalid/acme/app").unwrap()),
+        mirror: "/srv/mirror.git".into(),
+        message: String::new(),
+        record_removed: true,
+    });
+    assert_eq!(
+        hint(&failure),
+        "run the command again to fetch the mirror from its origin"
+    );
+}
+
+#[test]
 fn the_recovery_of_a_changed_host_key_never_tells_the_person_to_accept_it() {
     let changed = hint(&ssh_refused(SshRefusal::HostKeyChanged, None));
     assert!(!changed.contains("yes"), "{changed}");

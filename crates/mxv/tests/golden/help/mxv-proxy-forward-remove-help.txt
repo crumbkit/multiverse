@@ -1,0 +1,19 @@
+Remove the forwarder; a person types the password for sudo
+
+Usage: mxv proxy forward remove [OPTIONS]
+
+Options:
+      --json
+          Print the result as a JSON document. The default prints text.
+
+      --no-input
+          Fail instead of asking a question
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  mxv proxy forward remove
+          Remove the forwarder, so each URL carries the HTTPS port again
+
+Effects: destructive, idempotent, open-world.

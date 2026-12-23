@@ -152,6 +152,17 @@ fn credentials_in_a_url_are_left_out_wherever_it_is_shown() {
 }
 
 #[test]
+fn a_login_without_a_scheme_is_left_out_when_it_holds_a_password() {
+    assert_eq!(
+        redacted("fatal: no 'someone:token@example.com' or a:b@c@example.com: https://x:y@h/a"),
+        "fatal: no 'example.com' or example.com: https://h/a"
+    );
+    for kept in ["git@example.com:team/a@b", "/srv/a:b@c/app", "git@h: no"] {
+        assert_eq!(redacted(kept), kept);
+    }
+}
+
+#[test]
 fn the_host_of_an_ssh_url_and_of_an_scp_like_url_is_the_name_after_the_user() {
     assert_eq!(
         super::host_of("deploy:secret@Git.Example.com:22", Some("22")),
@@ -249,6 +260,23 @@ fn a_value_that_is_neither_a_url_nor_a_short_form_names_no_origin() {
         assert_eq!(
             RepoOrigin::parse(text),
             Err(RepoUrlError::Malformed),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_origin_that_holds_a_backtick_is_refused_in_every_form() {
+    for text in [
+        "github.com/acme/a`b",
+        "https://github.com/acme/a`b",
+        "ssh://git@github.com/acme/a`b.git",
+        "git@github.com:acme/a`b.git",
+        "file:///srv/repos/a`b.git",
+    ] {
+        assert_eq!(
+            RepoOrigin::parse(text),
+            Err(RepoUrlError::Character),
             "{text}"
         );
     }
