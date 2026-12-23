@@ -9,6 +9,7 @@ use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal, printable};
 
 pub(crate) mod origin;
 mod recovery;
+mod removal;
 #[cfg(test)]
 mod tests;
 mod texts;
@@ -21,6 +22,10 @@ use recovery::{
     library_recovery, locked_recovery, remove_in_use_recovery, stashed_recovery, stray_recovery,
     unpushed_recovery,
 };
+pub(crate) use removal::{
+    clean_disposable, clean_disposable_dry_run, remove_line, remove_volumes_line,
+};
+use removal::{forced, removal_words, remove_words, run_removal, unmerged};
 use texts::{bad_config, unpushed_text};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
@@ -730,61 +735,6 @@ fn settings() -> String {
     format!("{} and {last}", rest.join(", "))
 }
 
-/// Returns the words after `mxv` of a removal of the workspace `name` with
-/// the flags that `allow` stands for, followed by `last`, such as
-/// `["remove", "notes", "--force", "--yes"]`.
-fn remove_words(name: &str, allow: Allow, last: &str) -> Vec<String> {
-    let mut words = vec!["remove".to_owned(), name.to_owned()];
-    if allow.discard_changes {
-        words.push("--force".to_owned());
-    }
-    if allow.delete_unmerged {
-        words.push("--delete-unmerged".to_owned());
-    }
-    words.push(last.to_owned());
-    words
-}
-
-/// Returns the command line of a removal of the workspace `name` that
-/// allows what `allow` allows and runs without asking, such as
-/// `mxv remove notes --force --yes`, for the text of a hint. A caller
-/// without a terminal cannot answer the question, so the line has `--yes`.
-pub(crate) fn remove_line(name: &str, allow: Allow) -> String {
-    format!("mxv {}", remove_words(name, allow, "--yes").join(" "))
-}
-
-/// Returns the command line of a removal of the workspace `name` that
-/// allows what `allow` allows, deletes the workspace's docker volumes and
-/// runs without asking, such as `mxv remove notes --force
-/// --delete-volumes --yes`, for the text of a hint.
-pub(crate) fn remove_volumes_line(name: &str, allow: Allow) -> String {
-    let mut words = remove_words(name, allow, "--delete-volumes");
-    words.push("--yes".to_owned());
-    format!("mxv {}", words.join(" "))
-}
-
-/// Returns the recovery that runs the removal of the workspace `name` with
-/// the flags of `allow` and `--yes`.
-fn run_removal(name: &str, allow: Allow) -> Recovery {
-    Recovery::Run(Call::typed(remove_words(name, allow, "--yes")))
-}
-
-/// Returns `allow` with discarding changes allowed as well.
-const fn forced(allow: Allow) -> Allow {
-    Allow {
-        discard_changes: true,
-        ..allow
-    }
-}
-
-/// Returns `allow` with deleting unmerged commits allowed as well.
-const fn unmerged(allow: Allow) -> Allow {
-    Allow {
-        delete_unmerged: true,
-        ..allow
-    }
-}
-
 impl Failure for MxvFailure {
     fn code(&self) -> Code<'_> {
         match self {
@@ -904,9 +854,7 @@ impl Failure for MxvFailure {
                 "move the ignored files you want to keep out of the checkout and run `{}` again; `--force` deletes them with the workspace",
                 remove_line(name, *allow)
             )),
-            Self::ManifestDisposable { name, .. } => Recovery::hint(format!(
-                "check that the paths hold nothing you want to keep, then answer the prompt of `mxv remove {name}` at a terminal, or pass `--force`, which deletes them with the workspace"
-            )),
+            Self::ManifestDisposable { name, .. } => clean_disposable_dry_run(name),
             Self::Changed { name, allow } => {
                 Recovery::Run(Call::typed(remove_words(name, *allow, "--dry-run")))
             }
@@ -1030,11 +978,14 @@ impl Failure for MxvFailure {
 
     fn alternatives(&self) -> Vec<Recovery> {
         match self {
-            Self::Dirty { name, allow, .. }
-            | Self::IgnoredFiles { name, allow, .. }
-            | Self::ManifestDisposable { name, allow, .. } => {
+            Self::Dirty { name, allow, .. } | Self::IgnoredFiles { name, allow, .. } => {
                 vec![run_removal(name, forced(*allow))]
             }
+            Self::ManifestDisposable { name, allow, .. } => vec![
+                clean_disposable(name),
+                Recovery::Terminal(Call::typed(removal_words(name, *allow))),
+                run_removal(name, forced(*allow)),
+            ],
             Self::StrayCommits { name, allow, .. } | Self::Unpushed { name, allow, .. } => {
                 vec![run_removal(name, unmerged(*allow))]
             }

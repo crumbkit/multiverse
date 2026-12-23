@@ -47,6 +47,17 @@ workspace may need to act on.
 
 ### Changed
 
+- When the only thing that stops `mxv remove NAME --yes` or `mxv archive
+  -w NAME --yes` is a path that only a repository's own `mxv.toml`
+  declares disposable, the refusal still lists those paths, and its first
+  step is now `mxv clean NAME --disposable --idle 0s --dry-run`, which
+  shows what the clean would free and deletes nothing. Its next step is
+  `mxv clean NAME --disposable --idle 0s --yes`, which deletes the
+  workspace's disposable set, those paths with it, and no file outside
+  that set. The prompt and `--force` steps follow as
+  alternatives. The code and message of each refusal do not change, and
+  `--json` carries the steps as `run`, `after` and `terminal` steps in
+  place of a `hint`.
 - A grant of a workspace with several checkouts now names each
   checkout's folder beside its repository, so a workspace of the same
   repositories under other folders has its own grant and asks at `mxv

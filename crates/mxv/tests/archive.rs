@@ -1762,6 +1762,193 @@ fn yes_alone_refuses_a_path_that_only_the_repository_manifest_makes_disposable()
     assert!(setup.checkout().join("cache-dir/data").is_file());
 }
 
+/// Commits an `mxv.toml` in the checkout of `setup` that alone declares
+/// `web/test-results/` disposable, ignores that directory, and writes a
+/// report into it, as a test run would.
+fn declare_test_results(setup: &Setup) {
+    let checkout = setup.checkout();
+    write(&checkout.join(".git/info/exclude"), "web/test-results/\n");
+    write(
+        &checkout.join("mxv.toml"),
+        "disposable = [\"web/test-results/\"]\n",
+    );
+    git(&checkout, &["add", "mxv.toml"]);
+    git(
+        &checkout,
+        &["commit", "--quiet", "-m", "Declare test results"],
+    );
+    write(&checkout.join("web/test-results/report.html"), "<p>ok</p>");
+}
+
+/// Returns the words after `mxv` of the command line `call`, which a step
+/// names.
+fn words(call: &Value) -> Vec<String> {
+    let call = call.as_str().unwrap_or_else(|| panic!("{call} is no call"));
+    let mut words = call.split(' ').map(str::to_owned);
+    assert_eq!(words.next().as_deref(), Some("mxv"), "{call}");
+    words.collect()
+}
+
+/// Runs `mxv` with the words of `call` at the root of `setup`, and returns
+/// the exit code and the document that it printed.
+fn run_call(setup: &Setup, call: &Value) -> (i32, Value) {
+    let words = words(call);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    setup.run(&words)
+}
+
+/// Refuses `mxv archive -w triage --yes` for the declared test results,
+/// checks that the refusal keeps its code and offers the steps in order,
+/// runs the read-only first step, then the step that deletes the declared
+/// paths, and checks what each deleted.
+fn clean_as_the_refusal_names(setup: &Setup) {
+    let checkout = setup.checkout();
+    let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::archive::manifest_disposable",
+        "{document}"
+    );
+    assert_eq!(
+        document["fields"]["paths"][0], "app: web/test-results/",
+        "{document}"
+    );
+    let mut steps = vec![document["recovery"].clone()];
+    steps.extend(document["alternatives"].as_array().unwrap().iter().cloned());
+    assert_eq!(
+        steps,
+        vec![
+            serde_json::json!({
+                "kind": "run",
+                "call": "mxv clean triage --disposable --idle 0s --dry-run",
+            }),
+            serde_json::json!({
+                "kind": "after",
+                "repair": "check that the paths that this error lists hold nothing you want to keep",
+                "then": {
+                    "kind": "run",
+                    "call": "mxv clean triage --disposable --idle 0s --yes",
+                },
+            }),
+            serde_json::json!({"kind": "terminal", "call": "mxv archive --workspace triage"}),
+            serde_json::json!({
+                "kind": "run",
+                "call": "mxv archive --workspace triage --force --yes",
+            }),
+        ],
+        "{document}"
+    );
+    let dry_run = words(&document["recovery"]["call"]);
+    let output = setup
+        .command(&setup.root())
+        .args(&dry_run)
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{printed}");
+    // The dry run as the refusal prints it shows the workspace's row, and
+    // the row's paths are long fields that the text leaves out; the
+    // refusal's own message is what lists the paths.
+    assert!(printed.contains("triage"), "{printed}");
+    assert!(!printed.contains("test-results"), "{printed}");
+    assert!(checkout.join("web/test-results/report.html").exists());
+    let (exit, cleaned) = run_call(setup, &document["alternatives"][0]["then"]["call"]);
+    assert_eq!(exit, 0, "{cleaned}");
+    assert!(!checkout.join("web/test-results").exists(), "{cleaned}");
+}
+
+#[test]
+fn an_archive_refused_for_a_manifest_only_path_names_a_clean_that_keeps_an_uncommitted_file() {
+    let setup = Setup::new();
+    declare_test_results(&setup);
+    write(&setup.checkout().join("notes.txt"), "keep me\n");
+    clean_as_the_refusal_names(&setup);
+    assert_eq!(
+        fs::read_to_string(setup.checkout().join("notes.txt")).unwrap(),
+        "keep me\n"
+    );
+    setup.archive();
+    let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        fs::read_to_string(setup.checkout().join("notes.txt")).unwrap(),
+        "keep me\n",
+        "the archive kept the file as uncommitted work"
+    );
+}
+
+#[test]
+fn an_archive_refused_for_many_long_manifest_only_paths_lists_every_one_in_text_and_json() {
+    let setup = Setup::new();
+    let checkout = setup.checkout();
+    let names: Vec<String> = (0..40)
+        .map(|index| {
+            format!(
+                "{}{index:02}",
+                "nightly-end-to-end-browser-suite-reports-".repeat(4)
+            )
+        })
+        .collect();
+    let globs: Vec<String> = names
+        .iter()
+        .map(|name| format!("\"web/{name}/\""))
+        .collect();
+    let excluded: String = names.iter().map(|name| format!("web/{name}/\n")).collect();
+    write(&checkout.join(".git/info/exclude"), &excluded);
+    write(
+        &checkout.join("mxv.toml"),
+        &format!("disposable = [{}]\n", globs.join(", ")),
+    );
+    git(&checkout, &["add", "mxv.toml"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Declare reports"]);
+    for name in &names {
+        write(&checkout.join("web").join(name).join("report.html"), "ok");
+    }
+    let output = setup
+        .command(&setup.root())
+        .args(["archive", "-w", "triage", "--yes"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::archive::manifest_disposable",
+        "{document}"
+    );
+    let message = document["message"].as_str().unwrap();
+    let mut listed: Vec<String> = document["fields"]["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_str().unwrap().to_owned())
+        .collect();
+    listed.sort();
+    let mut expected: Vec<String> = names
+        .iter()
+        .map(|name| format!("app: web/{name}/"))
+        .collect();
+    expected.sort();
+    assert_eq!(listed, expected, "{document}");
+    for path in &expected {
+        assert!(text.contains(path.as_str()), "{path} is not in\n{text}");
+        assert!(
+            message.contains(path.as_str()),
+            "{path} is not in {message}"
+        );
+    }
+}
+
+#[test]
+fn an_archive_with_yes_succeeds_after_the_clean_that_its_refusal_names() {
+    let setup = Setup::new();
+    declare_test_results(&setup);
+    clean_as_the_refusal_names(&setup);
+    setup.archive();
+    assert!(!setup.checkout().exists());
+}
+
 #[test]
 fn force_lists_a_path_that_only_the_repository_manifest_makes_disposable_as_lost() {
     let setup = Setup::new();
