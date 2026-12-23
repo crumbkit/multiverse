@@ -110,8 +110,14 @@ impl Setup {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        grants::before(&self.root().join("state/mxv"), args);
+        self.ungranted(args)
+    }
+
+    /// Returns the command that runs `mxv` with `args` and grants nothing
+    /// first, as a run without a terminal whose person granted nothing.
+    fn ungranted(&self, args: &[&str]) -> Command {
         let root = self.root();
-        grants::before(&root.join("state/mxv"), args);
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
             .current_dir(&root)
@@ -130,7 +136,19 @@ impl Setup {
     /// Runs `mxv` with `args` and `--json`, and returns the exit code and
     /// the JSON document.
     fn json(&self, args: &[&str]) -> (i32, Value) {
-        let output = self.command(args).arg("--json").output().unwrap();
+        Self::json_of(self.command(args), args)
+    }
+
+    /// Runs `mxv` with `args` and `--json`, as [`Setup::ungranted`] does,
+    /// and returns the exit code and the JSON document.
+    fn ungranted_json(&self, args: &[&str]) -> (i32, Value) {
+        Self::json_of(self.ungranted(args), args)
+    }
+
+    /// Runs `command`, which runs `mxv` with `args`, with `--json`, and
+    /// returns the exit code and the JSON document.
+    fn json_of(command: Command, args: &[&str]) -> (i32, Value) {
+        let output = command.arg("--json").output().unwrap();
         let document = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
             panic!(
                 "{args:?} printed no JSON ({error}): {}{}",
@@ -2759,4 +2777,214 @@ fn a_renamed_database_gives_the_former_groups_default_privileges_to_the_new_grou
         "0"
     );
     assert_eq!(api_rows(&setup, &postgres, name).as_deref(), Ok("7"));
+}
+
+/// Returns the row of the unit `name` in the rows of `document`.
+fn unit_row<'a>(document: &'a Value, name: &str) -> &'a Value {
+    document["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("no row of {name} in {document}"))
+}
+
+/// Returns the names of the rows of `document`, in order.
+fn row_names(document: &Value) -> Vec<&str> {
+    document["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect()
+}
+
+/// Runs `up -w <name> <unit>` and checks that it started the workspace's
+/// postgres server and its provisioning and no process of the manifest.
+fn assert_up_starts_the_services_alone(setup: &Setup, name: &str, unit: &str) {
+    let (exit, document) = setup.json(&["up", "-w", name, unit]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row_names(&document), ["mxv-postgres", "mxv-provision"]);
+    let (exit, status) = setup.json(&["status", "-w", name]);
+    assert_eq!(exit, 0, "{status}");
+    assert_eq!(
+        unit_row(&status, "mxv-postgres")["state"],
+        "running",
+        "{status}"
+    );
+    assert_eq!(
+        unit_row(&status, "mxv-provision")["state"],
+        "exited",
+        "{status}"
+    );
+    assert_eq!(unit_row(&status, "mxv-provision")["code"], 0, "{status}");
+    assert_ne!(unit_row(&status, "web")["state"], "running", "{status}");
+    assert!(!setup.checkout(name).join("env.txt").exists());
+}
+
+#[test]
+fn up_of_the_unit_mxv_postgres_starts_the_server_and_the_provisioning_and_no_process() {
+    let Some(postgres) = postgres_directory("up_of_the_unit_mxv_postgres") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-unit";
+    setup.workspace(name, &manifest());
+    assert_up_starts_the_services_alone(&setup, name, "mxv-postgres");
+}
+
+#[test]
+fn up_of_a_services_own_name_starts_the_server_and_the_provisioning_and_no_process() {
+    let Some(postgres) = postgres_directory("up_of_a_services_own_name") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-key";
+    setup.workspace(name, &manifest());
+    assert_up_starts_the_services_alone(&setup, name, "db");
+}
+
+#[test]
+fn up_of_the_services_alone_needs_no_grant_while_up_of_the_process_still_does() {
+    let Some(postgres) = postgres_directory("up_of_the_services_alone_needs_no_grant") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-nogrant";
+    setup.workspace(name, &manifest());
+    let (exit, document) = setup.ungranted_json(&["up", "-w", name, "mxv-postgres"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row_names(&document), ["mxv-postgres", "mxv-provision"]);
+    let (exit, document) = setup.ungranted_json(&["up", "-w", name, "web"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(
+        document["code"], "mxv::permissions::not_granted",
+        "{document}"
+    );
+}
+
+/// A need of the process `web` for another repository's port, which the
+/// workspace has no checkout of.
+const DISPATCHER_NEED: &str =
+    "[needs.dispatcher-http]\nrepo = \"github.com/acme/dispatcher\"\nfrom = \"http\"\n";
+
+/// The starmap file of `web`, which binds a required variable to the need
+/// [`DISPATCHER_NEED`].
+const DISPATCHER_SPEC: &str = r#"[variables.DISPATCHER_URL]
+purpose = "The dispatcher's URL."
+type = "string"
+unset = "required"
+show = "shown"
+source = "provided"
+bind = { provided = "multiverse/url", need = "dispatcher-http" }
+"#;
+
+#[test]
+fn up_of_the_services_alone_needs_no_checkout_of_the_repository_that_a_process_needs() {
+    let Some(postgres) = postgres_directory("up_of_the_services_alone_needs_no_checkout") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-nocheckout";
+    setup.workspace(name, &format!("{}\n{DISPATCHER_NEED}", manifest()));
+    fs::write(setup.checkout(name).join("starmap.toml"), DISPATCHER_SPEC).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name, "mxv-provision"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row_names(&document), ["mxv-postgres", "mxv-provision"]);
+    let (exit, document) = setup.json(&["up", "-w", name, "web"]);
+    assert_ne!(exit, 0, "{document}");
+    assert!(
+        document.to_string().contains("dispatcher-http"),
+        "{document}"
+    );
+}
+
+#[test]
+fn up_of_the_services_alone_leaves_a_running_process_running() {
+    let Some(postgres) = postgres_directory("up_of_the_services_alone_leaves") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-keep";
+    setup.workspace(name, &manifest());
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (_, before) = setup.json(&["status", "-w", name]);
+    assert_eq!(unit_row(&before, "web")["state"], "running", "{before}");
+    let pid = unit_row(&before, "web")["pid"].as_u64().unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name, "mxv-postgres"]);
+    assert_eq!(exit, 0, "{document}");
+    let (_, after) = setup.json(&["status", "-w", name]);
+    assert_eq!(unit_row(&after, "web")["state"], "running", "{after}");
+    assert_eq!(unit_row(&after, "web")["pid"], pid, "{after}");
+}
+
+#[test]
+fn up_of_a_service_unit_that_the_manifest_does_not_run_is_refused_as_not_found() {
+    let Some(postgres) = postgres_directory("up_of_a_service_unit_that_the_manifest") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-noredis";
+    setup.workspace(name, &manifest());
+    let (exit, document) = setup.json(&["up", "-w", name, "mxv-redis"]);
+    assert_ne!(exit, 0, "{document}");
+    assert_eq!(document["code"], "mxv::process::not_found", "{document}");
+}
+
+/// The starmap file of `web`, which reads a secret that no person has
+/// granted.
+const SECRET_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the process signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://example-vault/client/credential" }
+"#;
+
+#[test]
+fn up_of_a_process_with_a_service_unit_asks_what_up_of_the_process_alone_asks() {
+    let Some(postgres) = postgres_directory("up_of_a_process_with_a_service_unit_asks") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-mixed";
+    setup.workspace(name, &manifest());
+    fs::write(setup.checkout(name).join("starmap.toml"), SECRET_SPEC).unwrap();
+    let state = setup.root().join("state/mxv");
+    let store = multiverse::Store::new(state.join("workspaces"));
+    let runs = multiverse::Runs::new(&state).with_mirrors(setup.root().join("data/mxv/mirrors"));
+    let workspace = store
+        .list()
+        .unwrap()
+        .workspaces
+        .into_iter()
+        .find(|workspace| workspace.name.as_str() == name)
+        .unwrap();
+    let manifest = workspace.manifest().unwrap().unwrap();
+    let id = {
+        let lock = runs.lock(&workspace.name).unwrap();
+        runs.stable_id(&lock, &store, &workspace.name).unwrap()
+    };
+    let alone = ["web".to_owned()];
+    let mixed = ["web".to_owned(), "mxv-postgres".to_owned()];
+    let granting = |names: &[String]| {
+        format!(
+            "{:?}",
+            runs.granting(&id, &workspace, &manifest, names).unwrap()
+        )
+    };
+    assert!(
+        granting(&alone).starts_with("Asks("),
+        "{}",
+        granting(&alone)
+    );
+    assert_eq!(granting(&mixed), granting(&alone));
+    let secrets = runs.secret_granting(&id, &workspace, &manifest, &alone);
+    assert!(secrets.is_some());
+    assert_eq!(
+        runs.secret_granting(&id, &workspace, &manifest, &mixed),
+        secrets
+    );
 }

@@ -341,12 +341,12 @@ Effects: read-only, closed-world.
 
 Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
 
-Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant.
+Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a \[service.\<name\>\] key starts every backend of the manifest and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
 
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `<UNIT>`: The units, which default to every unit. Takes more than one value.
+- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. Takes more than one value.
 
 ### Examples
 
@@ -388,7 +388,7 @@ A named unit that a running unit outside the stopped set depends on keeps runnin
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `<UNIT>`: The units, which default to every unit. Takes more than one value.
+- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. Takes more than one value.
 
 ### Examples
 
@@ -430,7 +430,7 @@ Before anything builds, stops or starts, mxv checks the selected host units' per
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `<UNIT>`: The units, which default to every unit. Takes more than one value.
+- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. Takes more than one value.
 
 ### Examples
 

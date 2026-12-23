@@ -32,7 +32,7 @@ use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::phase_plan::{self, Built, Inputs, MAIN};
 use crate::record::Workspace;
-use crate::service::{Backend, PROVISION_APP};
+use crate::service::PROVISION_APP;
 use crate::store::{self, Store};
 
 /// How long `up` gives phase to build each selected checkout, and how long
@@ -755,7 +755,10 @@ impl Runs {
     /// one when `names` is empty, with their dependencies first, through
     /// phase. It allocates a host port for each named port that
     /// `workspace` does not hold yet, and saves the workspace's stable id
-    /// and ports in `store`.
+    /// and ports in `store`. `names` select as [`Manifest::selection`]
+    /// says, so a service's name starts the services. When they select the
+    /// services and no unit, phase runs a plan of mxv's own apps alone,
+    /// which plans no process, and leaves every running process as it is.
     ///
     /// phase starts each unit after the units it depends on are ready, and
     /// leaves one that already runs alone. A host process with a readiness
@@ -800,11 +803,13 @@ impl Runs {
         } = passed;
         lock.check(&workspace.name)?;
         let mut withheld = withheld;
-        let order = match manifest.start_order(names) {
-            Ok(order) => order,
+        let selected = match manifest.selection(names) {
+            Ok(selected) => selected,
             Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown)),
         };
-        let (id, built) = self.prepared(store, workspace, manifest)?;
+        let order = &selected.units;
+        let alone = selected.services_alone();
+        let (id, built) = self.prepared(store, workspace, manifest, alone)?;
         let built = match built {
             Ok(built) => built,
             Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
@@ -820,8 +825,8 @@ impl Runs {
             values: secrets,
             notes: fell_back,
             unread,
-        } = self.read_secrets(workspace, &id, manifest, &order, &left_alone, &mut withheld);
-        let blocked = build::blocked(manifest, &order, &withheld);
+        } = self.read_secrets(workspace, &id, manifest, order, &left_alone, &mut withheld);
+        let blocked = build::blocked(manifest, order, &withheld);
         let left_out = |name: &String| {
             blocked.contains_key(name) || withheld.iter().any(|failure| &failure.unit == name)
         };
@@ -830,13 +835,13 @@ impl Runs {
             .filter(|name| !left_out(name))
             .cloned()
             .collect();
-        // A command line that names no unit starts mxv's own apps too, as
-        // `Selection::All` would.
+        // A command line that names no unit, or names a service, starts
+        // mxv's own apps too, as `Selection::All` would.
         let mut chosen = starting.clone();
-        if names.is_empty() {
+        if selected.services {
             chosen.extend(manifest.service_apps());
         }
-        let selected = if withheld.is_empty() {
+        let selected = if names.is_empty() && withheld.is_empty() {
             selection(names)
         } else {
             selection(&chosen)
@@ -847,7 +852,7 @@ impl Runs {
         if chosen.is_empty() && !withheld.is_empty() {
             let rows = self.phase_rows(workspace, Some(manifest))?;
             return Ok(UpOutcome::Withheld {
-                statuses: Self::blocked_statuses(workspace, manifest, &order, &blocked, &rows),
+                statuses: Self::blocked_statuses(workspace, manifest, order, &blocked, &rows),
                 withheld,
             });
         }
@@ -934,7 +939,7 @@ impl Runs {
             return Ok(UpOutcome::Up(statuses));
         }
         statuses.extend(Self::blocked_statuses(
-            workspace, manifest, &order, &blocked, &rows,
+            workspace, manifest, order, &blocked, &rows,
         ));
         Ok(UpOutcome::Withheld { statuses, withheld })
     }
@@ -972,39 +977,6 @@ impl Runs {
                 Some(status)
             })
             .collect()
-    }
-
-    /// Gives `workspace` a stable id and a host port for each named port,
-    /// saves them in `store`, and returns the id and the plan of
-    /// `manifest`, which fails when phase cannot run the manifest.
-    fn prepared(
-        &self,
-        store: &Store,
-        workspace: &mut Workspace,
-        manifest: &Manifest,
-    ) -> Result<(WorkspaceId, Result<Built, phase_plan::Unrunnable>), Error> {
-        let id = saved_workspace_id(store, &workspace.name)?;
-        workspace.id = Some(id.clone());
-        let held = self
-            .phase_rows(workspace, None)?
-            .values()
-            .any(|row| row.state.may_run());
-        self.assign_ports(store, workspace, manifest, &BTreeSet::new(), held)?;
-        // The secret exists before the plan reads it, so the provisioning
-        // and every process derive their passwords from one secret.
-        if manifest.backends().iter().any(Backend::has_secret)
-            && let Some(data) = self.service_data(&id)
-        {
-            data.ensure_secret()?;
-        }
-        // Redis needs its working directory before it starts.
-        if manifest.backends().contains(&Backend::Redis)
-            && let Some(data) = self.service_data(&id)
-        {
-            data.ensure_redis()?;
-        }
-        let built = phase_plan::build(&self.inputs(workspace, &id, manifest));
-        Ok((id, built))
     }
 
     /// Returns how long phase may take to stop `count` units.

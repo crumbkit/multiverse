@@ -7,6 +7,14 @@ workspace may need to act on.
 
 ### Added
 
+- `mxv up` takes the service units that `mxv status` lists, such as
+  `mxv-postgres` and `mxv-provision`, and the key of a `[service.<name>]`
+  table. Any such name starts every backend of the manifest and then
+  `mxv-provision`, and no process or container, so it asks no permission
+  or secret question and needs no checkout of a repository that a process
+  needs. Before, `mxv up` refused these names with
+  `mxv::process::not_found`. A process or container of the same name still
+  wins.
 - mxv-phase exports `exit_status`, which gives the standard library's
   `ExitStatus` for a crumbkit-process `Status`, and `LogRequest` has a
   public `cancel` field, which stops a read of a log once it is set. Two

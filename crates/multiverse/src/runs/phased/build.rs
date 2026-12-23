@@ -68,6 +68,7 @@ use crate::phase_plan::secrets::{
 use crate::phase_plan::{self, Built, Unrunnable};
 use crate::record::Workspace;
 use crate::runs::{ProcessNote, Runs, WorkspaceLock};
+use crate::service::Backend;
 use crate::store::Store;
 
 #[cfg(test)]
@@ -449,6 +450,46 @@ impl Builds<'_> {
 }
 
 impl Runs {
+    /// Gives `workspace` a stable id and a host port for each named port,
+    /// saves them in `store`, and returns the id and the plan of
+    /// `manifest`, or of its services alone when `alone` is set, which
+    /// fails when phase cannot run it.
+    pub(super) fn prepared(
+        &self,
+        store: &Store,
+        workspace: &mut Workspace,
+        manifest: &Manifest,
+        alone: bool,
+    ) -> Result<(WorkspaceId, Result<Built, phase_plan::Unrunnable>), Error> {
+        let id = super::saved_workspace_id(store, &workspace.name)?;
+        workspace.id = Some(id.clone());
+        let held = self
+            .phase_rows(workspace, None)?
+            .values()
+            .any(|row| row.state.may_run());
+        self.assign_ports(store, workspace, manifest, &BTreeSet::new(), held)?;
+        // The secret exists before the plan reads it, so the provisioning
+        // and every process derive their passwords from one secret.
+        if manifest.backends().iter().any(Backend::has_secret)
+            && let Some(data) = self.service_data(&id)
+        {
+            data.ensure_secret()?;
+        }
+        // Redis needs its working directory before it starts.
+        if manifest.backends().contains(&Backend::Redis)
+            && let Some(data) = self.service_data(&id)
+        {
+            data.ensure_redis()?;
+        }
+        let inputs = self.inputs(workspace, &id, manifest);
+        let built = if alone {
+            phase_plan::build_services(&inputs)
+        } else {
+            phase_plan::build(&inputs)
+        };
+        Ok((id, built))
+    }
+
     /// Runs the `build` command of each process that `names` selects, or
     /// of every process when `names` is empty, with the selected units'
     /// dependencies first, one after another. `names` selects as
@@ -486,8 +527,8 @@ impl Runs {
     ) -> Result<BuildEnd<'lock>, Error> {
         lock.check(&workspace.name)?;
         let cancel = &Cancel::new();
-        let order = match manifest.start_order(names) {
-            Ok(order) => order,
+        let order = match manifest.selection(names) {
+            Ok(selected) => selected.units,
             Err(unknown) => return Ok(BuildEnd::UnknownProcess(unknown)),
         };
         // The check comes before every build, stop and start, so a unit
@@ -525,7 +566,7 @@ impl Runs {
                 cancel: cancel.clone(),
             }));
         };
-        let (id, built) = self.prepared(store, workspace, manifest)?;
+        let (id, built) = self.prepared(store, workspace, manifest, false)?;
         let built = match built {
             Ok(built) => built,
             Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),
@@ -696,7 +737,7 @@ impl Runs {
         manifest: &Manifest,
         names: &[String],
     ) -> Option<SecretAsk> {
-        let order = manifest.start_order(names).ok()?;
+        let order = manifest.selection(names).ok()?.units;
         let units = self.unit_secrets(workspace, id, manifest, &order);
         if units.iter().all(|unit| unit.reads().is_empty()) {
             return None;

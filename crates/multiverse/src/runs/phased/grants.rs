@@ -240,8 +240,8 @@ impl Runs {
         manifest: &Manifest,
         names: &[String],
     ) -> Result<Granting, Error> {
-        let order = match manifest.start_order(names) {
-            Ok(order) => order,
+        let order = match manifest.selection(names) {
+            Ok(selected) => selected.units,
             Err(unknown) => return Ok(Granting::UnknownProcess(unknown)),
         };
         Ok(match self.ask_of(workspace, id, manifest, &order)? {
