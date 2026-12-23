@@ -3,7 +3,8 @@ Work with each run in mxv's usage log
 Usage: mxv self runs [OPTIONS] <COMMAND>
 
 Commands:
-  list  List each run in mxv's usage log, grouped by session
+  list    List each run in mxv's usage log, grouped by session
+  export  Print the records of mxv's usage log after a run, oldest first
 
 Options:
   -h, --help  Print help (see more with '--help')

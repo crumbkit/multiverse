@@ -1,5 +1,5 @@
 //! The failures of `mxv archive`, `mxv restore` and `mxv remove --archived`,
-//! each with a stable code and a next step (CLI-3).
+//! each with a stable code and a next step (KIT-3).
 
 use std::fmt;
 

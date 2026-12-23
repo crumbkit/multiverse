@@ -1,6 +1,6 @@
 //! The failures of the process verbs `up`, `down`, `restart`, `status` and
 //! `logs`, and of `remove` while processes run, each with a stable code and
-//! a next step (CLI-3).
+//! a next step (KIT-3).
 
 use std::fmt;
 use std::path::{Path, PathBuf};

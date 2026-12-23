@@ -28,6 +28,7 @@ const ALSO_READ: &[&str] = &[
     "MXV_OUTPUT_BUDGET",
     // crumbkit-usage, from `crumbkit_usage::start`.
     "MXV_PROGRAM",
+    "MXV_USAGE_LOG",
     "TRACEPARENT",
     "TRACESTATE",
     // crumbkit's `complete` and `mxv completion`.

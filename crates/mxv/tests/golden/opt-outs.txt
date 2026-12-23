@@ -1,4 +1,4 @@
-mxv has 32 opt-outs from the conventions and sets 4 budgets.
+mxv has 33 opt-outs from the conventions and sets 4 budgets.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -64,6 +64,11 @@ examples/run: mxv self figures list
 
 examples/run: mxv self runs list
   Reason: The runs come from the usage log of the machine that runs the test, and tests/usage.rs checks the runs of a usage log that it writes.
+  Cost: The examples are not run, so help can show an example that fails.
+  Cost: The command's output weight counts 0 bytes, so its path weight is too low.
+
+examples/run: mxv self runs export
+  Reason: The lines come from the usage log of the machine that runs the test, and tests/usage.rs checks the lines of a usage log that it writes.
   Cost: The examples are not run, so help can show an example that fails.
   Cost: The command's output weight counts 0 bytes, so its path weight is too low.
 
@@ -165,7 +170,7 @@ path-budget/command: mxv skills print
   Reason: An agent loads the whole mxv skill once, and its lines on reaching a workspace's services, which the owner approved word for word, take it past 8,000 bytes.
   Cost: An agent that finds and runs the command can read 600 bytes more than the default, about 150 tokens.
 
-mxv has 16 declarations.
+mxv has 17 declarations.
 
 root-verbs: mxv new, mxv add, mxv list, mxv show, mxv cd, mxv preflight, mxv up, mxv down, mxv restart, mxv status, mxv logs, mxv exec, mxv run, mxv grant, mxv revoke, mxv archive, mxv restore, mxv repair, mxv remove, mxv clean, mxv sweep, mxv reclaim, mxv pin, mxv unpin, mxv needs, mxv definition
   Declares: Each command sits directly under the root as a verb, and root help lists it under the heading of the root goal that names it.
@@ -215,3 +220,6 @@ children: mxv proxy stop
 
 children: mxv proxy check
   Declares: The text prints lines under each row for its notes, and help describes them as: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine.
+
+text-line: mxv self runs export
+  Declares: The text prints each row as the line <RUN>  <COMMAND>  <EXIT>  [after a gap] in place of a table row.

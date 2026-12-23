@@ -7,20 +7,20 @@
 # crates/mxv checks.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.6.11", commit = "1624a841996c80cc9567a33f3fc30dd612c902dc" }
+standards = { version = "0.6.17", commit = "d315ebc5d47eac841cf827c58ae503764b9c4d93" }
 
-# crates/mxv/Cargo.toml names crumbkit and crumbkit-skills,
-# crates/multiverse/Cargo.toml and crates/phase/Cargo.toml name
-# crumbkit-durable and crumbkit-process, and crates/mxv/Cargo.toml names
-# crumbkit-test as a dev-dependency, which the crumbkit profile covers.
-# crumbkit-usage has no profile (KIT-7).
-profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills"]
+# crates/mxv/Cargo.toml names crumbkit, crumbkit-skills and
+# crumbkit-usage, crates/multiverse/Cargo.toml and crates/phase/Cargo.toml
+# name crumbkit-durable and crumbkit-process, and crates/mxv/Cargo.toml
+# names crumbkit-test as a dev-dependency, which the crumbkit profile
+# covers (KIT-7).
+profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills", "crumbkit-usage"]
 
 # One binding for each rule of the adopted profiles, so `trew report` lists
 # each rule with where multiverse meets it. CI's `lane` job judges every
-# rule but KIT-1, KIT-3 and KIT-SKILL-1, and its `multiverse` job judges
-# KIT-SKILL-1, through scripts/compliance-results.sh. A review in
-# standards.toml judges KIT-1 and KIT-3. mxv's convention suite skips no
+# rule but KIT-1, KIT-3, KIT-SKILL-1 and KIT-USE-1, and its `multiverse`
+# job judges KIT-SKILL-1, through scripts/compliance-results.sh. A review
+# in standards.toml judges KIT-1, KIT-3 and KIT-USE-1. mxv's convention suite skips no
 # crumbkit-test check; its opt-outs are Allow entries with reasons.
 
 [[binding]]
@@ -66,7 +66,31 @@ note = "One Suite holds every check's inputs, and each opt-out is an Allow or an
 rule = "KIT-7"
 owners = ["crumbkit-standards.toml", "crates/multiverse/Cargo.toml", "crates/mxv/Cargo.toml", "crates/phase/Cargo.toml"]
 checks = ["crates/mxv/tests/standards.rs compares `profiles` with the crumbkit crates with a profile that `cargo metadata --format-version 1 --no-deps` lists as normal or build dependencies, and requires a binding for each rule of the adopted profiles"]
-note = "profiles names crumbkit, crumbkit-durable, crumbkit-process and crumbkit-skills, the crumbkit crates with a profile that multiverse's packages name."
+note = "profiles names crumbkit, crumbkit-durable, crumbkit-process, crumbkit-skills and crumbkit-usage, the crumbkit crates with a profile that multiverse's packages name."
+
+[[binding]]
+rule = "KIT-8"
+owners = ["crates/mxv/src/main.rs", "crates/mxv/src/signals.rs"]
+checks = ["crates/mxv/tests/usage.rs runs the built `mxv` once with `XDG_STATE_HOME` set to a temporary folder and reads exactly one line from `<folder>/mxv/usage.jsonl`"]
+note = "multiverse releases one binary, `mxv`, whose main starts crumbkit-usage's log through mxv::start_usage_log. The runs that phase starts as `mxv phase ...` are mxv's own helpers, not commands a person runs, and write no line."
+
+[[binding]]
+rule = "KIT-USE-1"
+owners = ["crates/mxv/src/main.rs", "crates/mxv/src/signals.rs"]
+checks = [
+  "review of main.rs and signals.rs",
+  "crates/mxv/tests/usage.rs finds a line for a run whose command line mxv refuses",
+]
+note = "main.rs starts the log through mxv::start_usage_log before it reads the environment or parses. mxv takes SIGINT, SIGTERM, SIGHUP and SIGQUIT on a thread of its own, so start_usage_log calls crumbkit_usage::start_under and writes the line itself when a signal ends mxv."
+
+[[binding]]
+rule = "KIT-USE-2"
+owners = ["crates/mxv/src/cli.rs", "crates/mxv/src/cli/usage.rs", "crates/mxv/src/lib.rs"]
+checks = [
+  "check_mounts, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs",
+  "crates/mxv/tests/usage.rs runs `mxv self usage`, `mxv self figures list`, `mxv self runs list` and `mxv self runs export`, each with `--json --no-input`, and each exits with 0",
+]
+note = "mxv mounts crumbkit-usage's four commands under `self`, and `self usage` takes its help leaf from crumbkit_usage::self_usage_leaf!, which names mxv's log file and MXV_USAGE_LOG."
 
 [[binding]]
 rule = "KIT-DUR-1"

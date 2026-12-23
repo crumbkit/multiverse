@@ -139,6 +139,16 @@
       "budget": null
     },
     {
+      "rule": "examples/run",
+      "applies_to": "mxv self runs export",
+      "reason": "The lines come from the usage log of the machine that runs the test, and tests/usage.rs checks the lines of a usage log that it writes.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
       "rule": "effects/yes",
       "applies_to": "mxv down",
       "reason": "The command stops only units that mxv up started for the named workspace, and it deletes no file that the person wrote, so it asks no question first.",
@@ -444,6 +454,11 @@
       "declaration": "children",
       "applies_to": "mxv proxy check",
       "declares": "The text prints lines under each row for its notes, and help describes them as: one indented line under a row, such as the line to add to /etc/hosts for an extra host name that does not resolve to this machine."
+    },
+    {
+      "declaration": "text-line",
+      "applies_to": "mxv self runs export",
+      "declares": "The text prints each row as the line <RUN>  <COMMAND>  <EXIT>  [after a gap] in place of a table row."
     }
   ]
 }

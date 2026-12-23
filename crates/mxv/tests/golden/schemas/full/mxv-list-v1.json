@@ -1,0 +1,372 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mxv/list/v1",
+  "description": "One page of the workspaces, in name order, and the number of workspaces.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "description": "The id of this document.",
+      "const": "mxv/list/v1"
+    },
+    "dry_run": {
+      "description": "Present, and true, when the run was a dry run that changed nothing.",
+      "const": true
+    },
+    "data": {
+      "description": "The rows of the page, up to the limit.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WorkspaceRow"
+      }
+    },
+    "total": {
+      "description": "The number of rows that matched, of which data holds one page. It is absent when the tool did not count the rows.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "truncated": {
+      "description": "True when the document leaves out rows that matched, because of the limit or the output budget, and false when data holds every row.",
+      "type": "boolean"
+    },
+    "next": {
+      "description": "The next steps, in the order the text prints them. It is absent when there are none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "description": "The sentence or phrase that the text prints for the step.",
+            "type": "string"
+          },
+          "commands": {
+            "description": "The commands that carry out the step, in order.",
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "call": {
+                      "description": "A command line of this tool.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "call"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "description": "A command line of another program.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "run"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "text",
+          "commands"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "cut": {
+      "description": "Present when the output budget cut the result short, so data holds only its first rows.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The over-budget code.",
+          "type": "string"
+        },
+        "budget": {
+          "description": "The most bytes that the run printed on standard output.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "code",
+        "budget"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "data",
+    "truncated"
+  ],
+  "$defs": {
+    "WorkspaceRow": {
+      "description": "One workspace, as `list` prints it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The workspace's name, which is also the name of its directory and of\nits checkouts' branch.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch that the workspace's checkouts were created on.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The workspace's directory, which `mxv cd` prints.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The workspace's stable id: 32 lowercase hex digits that mxv mints\nwhen it creates the workspace and never changes. Null for a record\nthat an mxv before stable ids wrote and no mxv has written since, for\na record that mxv cannot read, and for an archive that holds no id.\nReading a record never mints its id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repositories": {
+          "description": "The top-level directory of each repository that the workspace checks\nout.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "How the workspace's checkouts are made: `clone` for a clone with a\n`.git` of its own, or `worktree` for a git worktree of the\nrepository, which mxv made before clones. Null in a row whose record\nmxv cannot read.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KindRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest": {
+          "description": "Which manifest the workspace's commands read: `workspace` for the\nworkspace manifest above the checkout, `repository` for the\ncheckout's own `mxv.toml`, `merged` for the files of a workspace\nwith several checkouts, or `none` for a bare workspace. Null in a\nrow whose record mxv cannot read.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManifestRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest_path": {
+          "description": "The path of the manifest that the workspace's commands read, or\nnull when they read none. For a merged manifest, it is the\nworkspace manifest when it exists, or else the first checkout's\n`mxv.toml`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "manifest_paths": {
+          "description": "Every file that the workspace's commands read: the one manifest of\na workspace with one checkout, or the workspace manifest and each\ncheckout's `mxv.toml` that exist in a workspace with several.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checkouts": {
+          "description": "The workspace's checkouts, one for each repository.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckoutRow"
+          }
+        },
+        "problem": {
+          "description": "What is wrong with the workspace or its archive, or empty when\nnothing is: a record that mxv cannot read, such as one that is not\nJSON or that a newer mxv wrote, an archive that stopped before it\ndeleted any checkout, which `mxv repair` abandons, an archive that\nstopped before it finished, one that stopped and whose pins are\ngone, an older archive beside a newer workspace of the same name,\nwhich only the archive listing shows, a restore that stopped before\nit deleted the archive, a restore that stopped before it finished\nthe workspace, a workspace whose checkout directories are all gone,\na workspace that mxv new did not finish, or a size that mxv cannot\nmeasure. A row of a record that mxv cannot read names the record in\n`name`, a workspace record without `.json` and an archive record by\nits directory, and leaves the other fields empty.",
+          "type": "string"
+        },
+        "repair": {
+          "description": "The command that repairs the problem, such as\n`mxv archive -w old-api` or `mxv repair old-api`, what the person\ndoes by hand when no command can, or empty when no repair is known.",
+          "type": "string"
+        },
+        "ports": {
+          "description": "The host port that the workspace holds for each named port of its\nmanifest, which the first `mxv up` allocates.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "size": {
+          "description": "The bytes that the workspace's directory takes on disk, with each\nfile that has several hard links counted once and no symbolic link\nfollowed, or null when `--sizes` was not given.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "archived": {
+          "description": "How long ago the workspace was archived, or null in a row of a\nworkspace that is not archived.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "local_only": {
+          "description": "The number of commits of an archived workspace that exist only on\nthis machine, or null in a row of a workspace that is not archived.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "ignored": {
+          "description": "The number of ignored files and links, such as `.env`, that the\narchive keeps in its private tar, or null in a row of a workspace\nthat is not archived.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "ignored_bytes": {
+          "description": "The bytes that the ignored files and links in the archive's private\ntar take, or null in a row of a workspace that is not archived.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "disposable": {
+          "description": "The bytes that the workspace's disposable directories take on disk,\nsuch as `target/` and `node_modules/`, which `mxv clean` deletes, or\nnull when `--sizes` was not given.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "branch",
+        "path",
+        "id",
+        "repositories",
+        "kind",
+        "manifest",
+        "manifest_path",
+        "manifest_paths",
+        "checkouts",
+        "problem",
+        "repair",
+        "ports",
+        "size",
+        "archived",
+        "local_only",
+        "ignored",
+        "ignored_bytes",
+        "disposable"
+      ]
+    },
+    "KindRow": {
+      "description": "How a workspace's checkouts are made.",
+      "oneOf": [
+        {
+          "description": "A git worktree of the repository, which shares its `.git`.",
+          "type": "string",
+          "const": "worktree"
+        },
+        {
+          "description": "A clone of a mirror of the repository's origin, with a `.git` of\nits own.",
+          "type": "string",
+          "const": "clone"
+        }
+      ]
+    },
+    "ManifestRow": {
+      "description": "Which manifest a workspace's commands read.",
+      "oneOf": [
+        {
+          "description": "The workspace manifest, `<workspace>/mxv.toml`, above the checkout.",
+          "type": "string",
+          "const": "workspace"
+        },
+        {
+          "description": "The checkout's own `mxv.toml`.",
+          "type": "string",
+          "const": "repository"
+        },
+        {
+          "description": "The workspace manifest and each checkout's own `mxv.toml`, merged,\nin a workspace with several checkouts.",
+          "type": "string",
+          "const": "merged"
+        },
+        {
+          "description": "Neither file, so the workspace is bare.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "CheckoutRow": {
+      "description": "One checkout of a workspace.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The repository's name, which names the checkout's directory.",
+          "type": "string"
+        },
+        "backend": {
+          "description": "The version-control system that made the checkout, which is `git`.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The repository's top-level directory.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The checkout's directory.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch that the checkout was created on.",
+          "type": "string"
+        },
+        "base": {
+          "description": "The remote branch that the branch started from, such as\n`refs/remotes/origin/main`.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit that the branch started at, or null in a dry run, which\ndoes not fetch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mirror": {
+          "description": "The bare mirror whose objects a clone borrows, or null for a\nworktree.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "backend",
+        "source",
+        "path",
+        "branch",
+        "base",
+        "commit",
+        "mirror"
+      ]
+    }
+  }
+}

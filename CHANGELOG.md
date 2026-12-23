@@ -7,6 +7,10 @@ workspace may need to act on.
 
 ### Added
 
+- `mxv self runs export` prints the records of mxv's usage log, oldest
+  first, so mxv now mounts all four commands that read the log: `self
+  usage`, `self runs list`, `self runs export` and `self figures list`.
+  The help of `mxv self usage` names the log's file and `MXV_USAGE_LOG`.
 - `mxv up` takes the service units that `mxv status` lists, such as
   `mxv-postgres` and `mxv-provision`, and the key of a `[service.<name>]`
   table. Any such name starts every backend of the manifest and then
@@ -22,6 +26,15 @@ workspace may need to act on.
 
 ### Changed
 
+- Before you upgrade, if you set `CRUMBKIT_USAGE_LOG=off` to keep mxv's
+  usage log off, set `MXV_USAGE_LOG=off` as well. mxv now reads only
+  `MXV_USAGE_LOG`, with the same values as before: `off`, or any value
+  other than `1`, `on`, `true` or `yes`, turns the log off. With only
+  `CRUMBKIT_USAGE_LOG=off` set, the upgraded mxv writes its log again.
+- mxv takes crumbkit 0.6.17 and adopts its standard's usage-log rules,
+  KIT-8, KIT-USE-1 and KIT-USE-2, and multiverse follows the Rust
+  standards at the commit that withdraws CLI-2 to CLI-7, whose rules
+  crumbkit's standard now holds.
 - mxv checks an origin that reads as a path. When a component of the path
   has the form `user:password@host`, such as
   `//someone:password@example.com/acme/app` or `//:token@example.com/acme/app`,

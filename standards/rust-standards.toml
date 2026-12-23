@@ -6,7 +6,7 @@
 schema = "trew/index/v3"
 standard = "rust-standards"
 source = "crumbkit/rust-standards"
-commit = "c48abc89c8d209c3ee70daebd296081bc5d24fe3"
+commit = "d7213853f146f375c77d75fd4e7116414db745e3"
 groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 
 [groups]
@@ -86,6 +86,7 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "PROC-2" = { group = "effects", profile = "child-process" }
 "PROC-3" = { group = "security", profile = "child-process" }
 "CLI-1" = { group = "effects", profile = "cli" }
+"CLI-16" = { group = "dependencies", profile = "cli" }
 "CLI-2" = { group = "interface", profile = "cli" }
 "CLI-3" = { group = "errors", profile = "cli" }
 "CLI-4" = { group = "interface", profile = "cli" }

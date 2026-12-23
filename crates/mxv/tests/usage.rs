@@ -1,6 +1,7 @@
-//! End-to-end tests of the `mxv` command's usage log (CLI-7). Each test
-//! runs the built binary with a state directory of its own and reads the
-//! lines the runs appended to `mxv/usage.jsonl` there.
+//! End-to-end tests of the `mxv` command's usage log (KIT-8, KIT-USE-1 and
+//! KIT-USE-2 of crumbkit's standard). Each test runs the built binary with a
+//! state directory of its own and reads the lines the runs appended to
+//! `mxv/usage.jsonl` there.
 
 #![cfg(test)]
 #![expect(
@@ -16,9 +17,223 @@
 mod support;
 
 use std::fs;
+use std::path::Path;
+use std::process::Output;
+use std::time::Duration;
 
 use serde_json::Value;
 use snapbox::cmd::Command;
+
+/// Returns the command that runs `mxv` with `args` in `dir`, with a cleared
+/// environment whose state directory is `state`, so the run keeps its usage
+/// log there and nowhere else. The home directory and the workspace root
+/// are in `dir` too, and standard input is empty, so no run reads or
+/// changes the person's own workspaces or waits for an answer.
+fn logged(dir: &Path, state: &Path, args: &[&str]) -> Command {
+    Command::new(env!("CARGO_BIN_EXE_mxv"))
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .envs(support::GIT_ENV.iter().copied())
+        .env("HOME", dir)
+        .env("MXV_ROOT", dir.join("root"))
+        .env("XDG_STATE_HOME", state)
+        .stdin("")
+        .timeout(Duration::from_secs(120))
+}
+
+/// Runs `mxv` with `args` in `dir`, keeping its usage log under `state`.
+fn run_logged(dir: &Path, state: &Path, args: &[&str]) -> Output {
+    logged(dir, state, args).output().unwrap()
+}
+
+/// Returns each line of the usage log under `state`, parsed.
+fn log_lines(state: &Path) -> Vec<Value> {
+    let text = fs::read_to_string(state.join("mxv").join("usage.jsonl")).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn one_run_leaves_exactly_one_line_in_mxvs_usage_log() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let output = run_logged(scratch.path(), &state, &["commands", "list"]);
+    assert!(output.status.success(), "{output:?}");
+    let lines = log_lines(&state);
+    let [line] = lines.as_slice() else {
+        panic!("one run writes one line: {lines:?}");
+    };
+    assert_eq!(line["command"], "commands list", "{line:#}");
+    assert_eq!(line["exit"], 0, "{line:#}");
+}
+
+#[test]
+fn values_planted_in_names_paths_units_and_run_words_never_reach_the_log() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let planted = scratch.path().join("PLANTED-folder");
+    fs::create_dir(&planted).unwrap();
+    let runs: [(&Path, &[&str]); 11] = [
+        (
+            scratch.path(),
+            &["new", "PLANTED-workspace", "--repo", "/PLANTED/path"],
+        ),
+        (scratch.path(), &["show", "PLANTED-workspace"]),
+        (
+            scratch.path(),
+            &["cd", "PLANTED-workspace", "PLANTED-checkout"],
+        ),
+        (
+            scratch.path(),
+            &["up", "-w", "PLANTED-workspace", "PLANTED-unit"],
+        ),
+        (
+            scratch.path(),
+            &["logs", "-w", "PLANTED-workspace", "PLANTED-unit"],
+        ),
+        (
+            scratch.path(),
+            &[
+                "run",
+                "-w",
+                "PLANTED-workspace",
+                "PLANTED-task",
+                "--",
+                "PLANTED-word",
+            ],
+        ),
+        (
+            scratch.path(),
+            &[
+                "exec",
+                "-w",
+                "PLANTED-workspace",
+                "--",
+                "PLANTED-command",
+                "PLANTED-argument",
+            ],
+        ),
+        (scratch.path(), &["schemas", "show", "PLANTED/schema"]),
+        (scratch.path(), &["list", "--limit", "PLANTED"]),
+        (scratch.path(), &["PLANTED-verb"]),
+        (&planted, &["status"]),
+    ];
+    for (dir, args) in runs {
+        run_logged(dir, &state, args);
+    }
+    let text = fs::read_to_string(state.join("mxv").join("usage.jsonl")).unwrap();
+    assert_eq!(
+        text.lines().count(),
+        runs.len(),
+        "each run writes one line: {text}"
+    );
+    assert!(
+        !text.contains("PLANTED"),
+        "the log holds a value a run was given: {text}"
+    );
+}
+
+#[test]
+fn each_self_command_that_reads_the_log_exits_with_0() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let output = run_logged(scratch.path(), &state, &["commands", "list"]);
+    assert!(output.status.success(), "{output:?}");
+    for command in [
+        &["self", "usage"][..],
+        &["self", "figures", "list"],
+        &["self", "runs", "list"],
+        &["self", "runs", "export"],
+    ] {
+        let mut args = command.to_vec();
+        args.extend(["--json", "--no-input"]);
+        let output = run_logged(scratch.path(), &state, &args);
+        assert!(
+            output.status.success(),
+            "mxv {}: {output:?}",
+            args.join(" ")
+        );
+    }
+}
+
+#[test]
+fn self_runs_export_prints_each_line_of_the_log() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    run_logged(scratch.path(), &state, &["commands", "list"]);
+    run_logged(scratch.path(), &state, &["archive"]);
+    let output = run_logged(
+        scratch.path(),
+        &state,
+        &["self", "runs", "export", "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let commands: Vec<String> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter_map(|line| {
+            line["data"]["record"]["command"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(commands, ["commands list", "archive"]);
+}
+
+#[test]
+fn mxv_usage_log_off_creates_no_directory() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let output = logged(scratch.path(), &state, &["commands", "list"])
+        .env("MXV_USAGE_LOG", "off")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        !state.exists(),
+        "MXV_USAGE_LOG=off leaves the state directory alone"
+    );
+}
+
+#[test]
+fn crumbkit_usage_log_off_no_longer_turns_mxvs_log_off() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let output = logged(scratch.path(), &state, &["commands", "list"])
+        .env("CRUMBKIT_USAGE_LOG", "off")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(log_lines(&state).len(), 1, "mxv reads only MXV_USAGE_LOG");
+}
+
+#[test]
+fn self_usage_help_names_the_log_file_and_mxvs_own_variable() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let output = run_logged(scratch.path(), &state, &["self", "usage", "--help"]);
+    assert!(output.status.success(), "{output:?}");
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("mxv/usage.jsonl"), "{help}");
+    assert!(help.contains("MXV_USAGE_LOG=off"), "{help}");
+    assert!(!help.contains("crumbkit"), "{help}");
+}
+
+#[test]
+fn a_run_whose_command_line_mxv_refuses_still_leaves_its_line() {
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let output = run_logged(scratch.path(), &state, &["no-such-command"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let lines = log_lines(&state);
+    let [line] = lines.as_slice() else {
+        panic!("the log starts before parsing: {lines:?}");
+    };
+    assert_eq!(line["exit"], 2, "{line:#}");
+}
 
 #[test]
 fn each_run_appends_one_line_that_names_its_command_and_exit_code() {

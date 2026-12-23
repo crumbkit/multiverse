@@ -33,6 +33,10 @@ Examples:
   mxv self usage
           Report the findings of the last 7 days
 
+Notes:
+  The usage log is usage.jsonl in mxv's folder of the state directory, such as ~/.local/state/mxv/usage.jsonl
+  MXV_USAGE_LOG=off turns mxv's usage log off, and so does any value other than 1, on, true or yes
+
 Columns:
   finding     What the pattern is.
   runs        The runs that show the pattern.

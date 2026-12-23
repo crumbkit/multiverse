@@ -11,6 +11,10 @@ Options:
 Examples:
   mxv self usage
 
+Notes:
+  The usage log is usage.jsonl in mxv's folder of the state directory, such as ~/.local/state/mxv/usage.jsonl
+  MXV_USAGE_LOG=off turns mxv's usage log off, and so does any value other than 1, on, true or yes
+
 Effects: read-only, closed-world.
 Global flags: --json, --fields <FIELD>, --full, --no-input. `mxv self usage --help` describes them.
 Next: mxv self usage --help explains each column.

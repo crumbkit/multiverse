@@ -1,0 +1,951 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mxv/show/v1",
+  "description": "The workspaces with the given names and their sizes on disk, and a failure for each name that no workspace has.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "description": "The id of this document.",
+      "const": "mxv/show/v1"
+    },
+    "dry_run": {
+      "description": "Present, and true, when the run was a dry run that changed nothing.",
+      "const": true
+    },
+    "data": {
+      "description": "The rows for the ids that worked, in the order the caller gave the ids.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ShowRow"
+      }
+    },
+    "failures": {
+      "description": "The failures of the ids that did not work. It is empty when every id worked.",
+      "type": "array",
+      "items": {
+        "description": "A failure of some of the ids: the fields of the failure document without schema.",
+        "type": "object",
+        "properties": {
+          "sentence": {
+            "description": "A fixed sentence that a person reviewed, safe to show to anyone. It is present only when the failure has one.",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key that the caller gave for the answer that failed, when the failure is one answer of a batch.",
+            "type": "string"
+          },
+          "index": {
+            "description": "The position of key among the keys that the caller gave, counted from 0, so two failures of the same key differ. It is present only with key.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "code": {
+            "description": "The failure's stable code, such as shelf::books::not_found. It is one or more printable ASCII characters without spaces, from ! to ~.",
+            "type": "string",
+            "pattern": "^[!-~]+$"
+          },
+          "message": {
+            "description": "What went wrong.",
+            "type": "string"
+          },
+          "cause": {
+            "description": "The errors that led to the failure, joined with \": \". It is present only when the failure has a cause.",
+            "type": "string"
+          },
+          "causes": {
+            "description": "The reasons the failure lists side by side, in order, one sentence each. It is present only when the failure lists at least one.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "description": "The values at fault, in the order the failure gives them, each under a name of one or more lowercase ASCII letters, digits and underscores. A value is a string, an integer, a boolean, null, or an array or object of such values, and an object holds each key once. It is present only when the failure names at least one.",
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[a-z0-9_]+$"
+            },
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ],
+              "$anchor": "field_value",
+              "items": {
+                "$ref": "#field_value"
+              },
+              "additionalProperties": {
+                "$ref": "#field_value"
+              }
+            }
+          },
+          "labels": {
+            "description": "The places in a source, such as a file, that the failure points at, in the order the failure gives them. It is present only when the failure has at least one label.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "offset": {
+                  "description": "The byte offset of the start of the span from the start of the source.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "length": {
+                  "description": "The length of the span in bytes.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "name": {
+                  "description": "The name of the source, such as a file name. It is present only when the span could be read and the source has a name.",
+                  "type": "string"
+                },
+                "line": {
+                  "description": "The 1-based line that holds the start of the span. It is present only when the span could be read.",
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "column": {
+                  "description": "The 1-based column of the start of the span, counted in characters of its line. It is present only when the span could be read.",
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "excerpt": {
+                  "description": "The lines of the source that the span covers, with one line before and one after where the source has them. It is present only when the span could be read.",
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "description": "The 1-based number of the first line of the excerpt.",
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "text": {
+                      "description": "The lines, joined by the line breaks of the source, without a line break at the end.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "line",
+                    "text"
+                  ]
+                },
+                "text": {
+                  "description": "What the label says about the span. It is present only when the label has text.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "related": {
+            "description": "The diagnostics that the failure's diagnostic relates to it, in the order it gives them. It is present only when there is at least one.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "description": "What the related diagnostic says.",
+                  "type": "string"
+                },
+                "code": {
+                  "description": "The related diagnostic's own code, which is free text. It is present only when the diagnostic has one.",
+                  "type": "string"
+                },
+                "severity": {
+                  "description": "How severe the related diagnostic is. A diagnostic that gives no severity is an error.",
+                  "enum": [
+                    "error",
+                    "warning",
+                    "advice"
+                  ]
+                },
+                "cause": {
+                  "description": "The errors below the related diagnostic, joined with \": \". It is present only when there is one.",
+                  "type": "string"
+                },
+                "labels": {
+                  "description": "The places in a source, such as a file, that the failure points at, in the order the failure gives them. It is present only when the failure has at least one label.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "offset": {
+                        "description": "The byte offset of the start of the span from the start of the source.",
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "length": {
+                        "description": "The length of the span in bytes.",
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "name": {
+                        "description": "The name of the source, such as a file name. It is present only when the span could be read and the source has a name.",
+                        "type": "string"
+                      },
+                      "line": {
+                        "description": "The 1-based line that holds the start of the span. It is present only when the span could be read.",
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "column": {
+                        "description": "The 1-based column of the start of the span, counted in characters of its line. It is present only when the span could be read.",
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "excerpt": {
+                        "description": "The lines of the source that the span covers, with one line before and one after where the source has them. It is present only when the span could be read.",
+                        "type": "object",
+                        "properties": {
+                          "line": {
+                            "description": "The 1-based number of the first line of the excerpt.",
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "text": {
+                            "description": "The lines, joined by the line breaks of the source, without a line break at the end.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "line",
+                          "text"
+                        ]
+                      },
+                      "text": {
+                        "description": "What the label says about the span. It is present only when the label has text.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "offset",
+                      "length"
+                    ]
+                  }
+                },
+                "help": {
+                  "description": "The related diagnostic's advice. It is present only when it gives some.",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "A page that explains the related diagnostic. It is present only when it has one.",
+                  "type": "string"
+                },
+                "related": {
+                  "description": "The diagnostics related to this one, in the same shape, to at most eight levels below the failure.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#related"
+                  }
+                }
+              },
+              "$anchor": "related",
+              "required": [
+                "message",
+                "severity"
+              ]
+            }
+          },
+          "recovery": {
+            "description": "What the caller can do next, tagged by kind.",
+            "oneOf": [
+              {
+                "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "run"
+                  },
+                  "call": {
+                    "type": "string"
+                  },
+                  "all": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "call"
+                ]
+              },
+              {
+                "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "terminal"
+                  },
+                  "call": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "call"
+                ]
+              },
+              {
+                "description": "Run this command of another program. `run` is the quoted command line that the text output prints.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "program"
+                  },
+                  "program": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "run": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "program",
+                  "args",
+                  "run"
+                ]
+              },
+              {
+                "description": "Run the same command again later.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "retry"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Make this repair, then take the step `then`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "after"
+                  },
+                  "repair": {
+                    "type": "string"
+                  },
+                  "then": {
+                    "description": "The step that follows the repair.",
+                    "oneOf": [
+                      {
+                        "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "run"
+                          },
+                          "call": {
+                            "type": "string"
+                          },
+                          "all": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "call"
+                        ]
+                      },
+                      {
+                        "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "terminal"
+                          },
+                          "call": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "call"
+                        ]
+                      },
+                      {
+                        "description": "Run the same command again later.",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "retry"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "repair",
+                  "then"
+                ]
+              },
+              {
+                "description": "Follow this advice.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "hint"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text"
+                ]
+              },
+              {
+                "description": "There is no next step, for this reason.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "none"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
+                ]
+              }
+            ]
+          },
+          "alternatives": {
+            "description": "Other repairs the caller can try, in order of preference, each in the shape of recovery. It is present only when the failure offers at least one.",
+            "type": "array",
+            "items": {
+              "description": "A repair the caller can try instead, tagged by kind.",
+              "oneOf": [
+                {
+                  "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "run"
+                    },
+                    "call": {
+                      "type": "string"
+                    },
+                    "all": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "call"
+                  ]
+                },
+                {
+                  "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "terminal"
+                    },
+                    "call": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "call"
+                  ]
+                },
+                {
+                  "description": "Run this command of another program. `run` is the quoted command line that the text output prints.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "program"
+                    },
+                    "program": {
+                      "type": "string"
+                    },
+                    "args": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "run": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "program",
+                    "args",
+                    "run"
+                  ]
+                },
+                {
+                  "description": "Run the same command again later.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "retry"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "description": "Make this repair, then take the step `then`.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "after"
+                    },
+                    "repair": {
+                      "type": "string"
+                    },
+                    "then": {
+                      "description": "The step that follows the repair.",
+                      "oneOf": [
+                        {
+                          "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "run"
+                            },
+                            "call": {
+                              "type": "string"
+                            },
+                            "all": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "call"
+                          ]
+                        },
+                        {
+                          "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "terminal"
+                            },
+                            "call": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "call"
+                          ]
+                        },
+                        {
+                          "description": "Run the same command again later.",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "retry"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "repair",
+                    "then"
+                  ]
+                },
+                {
+                  "description": "Follow this advice.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "hint"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "text"
+                  ]
+                },
+                {
+                  "description": "There is no next step, for this reason.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          },
+          "url": {
+            "description": "A page that explains the failure. It is present only when the failure has one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "recovery"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "data",
+    "failures"
+  ],
+  "$defs": {
+    "ShowRow": {
+      "description": "One workspace, the workspace root that the run used and its sizes, as\n`show` prints it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The workspace's name, which is also the name of its directory and of\nits checkouts' branch.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch that the workspace's checkouts were created on.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The workspace's directory, which `mxv cd` prints. It comes from the\nworkspace's record, so it stays where the workspace was created when\nthe root changes later.",
+          "type": "string"
+        },
+        "root": {
+          "description": "The workspace root that the run used, in which `new` creates a\nworkspace's directory.",
+          "type": "string"
+        },
+        "root_source": {
+          "description": "Where the root came from: `env` for `MXV_ROOT`, `config` for the\nconfig file's `root`, or `default` for\n`$XDG_DATA_HOME/mxv/workspaces`.",
+          "$ref": "#/$defs/RootSource"
+        },
+        "repositories": {
+          "description": "The top-level directory of each repository that the workspace checks\nout.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "How the workspace's checkouts are made: `clone` for a clone with a\n`.git` of its own, or `worktree` for a git worktree of the\nrepository, which mxv made before clones.",
+          "$ref": "#/$defs/KindRow"
+        },
+        "manifest": {
+          "description": "Which manifest the workspace's commands read: `workspace` for the\nworkspace manifest above the checkout, `repository` for the\ncheckout's own `mxv.toml`, `merged` for the files of a workspace\nwith several checkouts, or `none` for a bare workspace.",
+          "$ref": "#/$defs/ManifestRow"
+        },
+        "manifest_path": {
+          "description": "The path of the manifest that the workspace's commands read, or\nnull when they read none. For a merged manifest, it is the\nworkspace manifest when it exists, or else the first checkout's\n`mxv.toml`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "manifest_paths": {
+          "description": "Every file that the workspace's commands read: the one manifest of\na workspace with one checkout, or the workspace manifest and each\ncheckout's `mxv.toml` that exist in a workspace with several.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checkouts": {
+          "description": "The workspace's checkouts, one for each repository.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckoutRow"
+          }
+        },
+        "ports": {
+          "description": "The host port that the workspace holds for each named port of its\nmanifest, which the first `mxv up` allocates.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "id": {
+          "description": "The workspace's stable id: 32 lowercase hex digits that mxv mints\nwhen it creates the workspace and never changes. Null for a record\nthat an mxv before stable ids wrote and no mxv has written since.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "The bytes that the workspace's directory takes on disk, with each\nfile that has several hard links counted once and no symbolic link\nfollowed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "disposable": {
+          "description": "The bytes that the workspace's disposable directories take on disk,\nsuch as `target/` and `node_modules/`, which `mxv clean` deletes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "disposable_paths": {
+          "description": "Each disposable path with its checkout and the bytes it takes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DisposablePathRow"
+          }
+        },
+        "kept_paths": {
+          "description": "Each path that the disposable set matches and that mxv keeps, with\nthe reason, such as a directory that holds a `.git` entry.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "description": "Why a checkout's disposable set holds fewer globs than its\n`mxv.toml` declares, such as an invalid manifest, or why its paths\nwait for a confirmation, and each table of the manifest that mxv\nignores although its name is close to one of mxv's own, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "services": {
+          "description": "Each service of the workspace's manifest, by name, with the\nvariables that a process that needs it receives, such as\n`AWS_ENDPOINT_URL_DYNAMODB` for a local AWS service, libpq's\n`PGHOST` and `PGPASSWORD` for a postgres service, and the service's\nown `env`. A value holds `<port>` until the first `mxv up` gives the\nservice's backend a host port. A local AWS service's access keys are\nthe literal `test`. A postgres service's values show `<role>` in\nplace of the role of the process and `<password>` in place of its\npassword, which `mxv phase provision` sets on the role at each\n`mxv up`, after `mxv phase postgres` starts the server. A redis\nservice's `{url}` ends in its database index. An smtp service also\nlists `{url}`, where a process sends mail, and `{inbox_url}`, where\na person browses the workspace's inbox and a test reads its API.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "name",
+        "branch",
+        "path",
+        "root",
+        "root_source",
+        "repositories",
+        "kind",
+        "manifest",
+        "manifest_path",
+        "manifest_paths",
+        "checkouts",
+        "ports",
+        "id",
+        "size",
+        "disposable",
+        "disposable_paths",
+        "kept_paths",
+        "warnings",
+        "services"
+      ]
+    },
+    "RootSource": {
+      "description": "Where the workspace root came from.",
+      "oneOf": [
+        {
+          "description": "The `MXV_ROOT` environment variable named it.",
+          "type": "string",
+          "const": "env"
+        },
+        {
+          "description": "The config file's `root` named it.",
+          "type": "string",
+          "const": "config"
+        },
+        {
+          "description": "Neither named one, so it is `$XDG_DATA_HOME/mxv/workspaces`.",
+          "type": "string",
+          "const": "default"
+        }
+      ]
+    },
+    "KindRow": {
+      "description": "How a workspace's checkouts are made.",
+      "oneOf": [
+        {
+          "description": "A git worktree of the repository, which shares its `.git`.",
+          "type": "string",
+          "const": "worktree"
+        },
+        {
+          "description": "A clone of a mirror of the repository's origin, with a `.git` of\nits own.",
+          "type": "string",
+          "const": "clone"
+        }
+      ]
+    },
+    "ManifestRow": {
+      "description": "Which manifest a workspace's commands read.",
+      "oneOf": [
+        {
+          "description": "The workspace manifest, `<workspace>/mxv.toml`, above the checkout.",
+          "type": "string",
+          "const": "workspace"
+        },
+        {
+          "description": "The checkout's own `mxv.toml`.",
+          "type": "string",
+          "const": "repository"
+        },
+        {
+          "description": "The workspace manifest and each checkout's own `mxv.toml`, merged,\nin a workspace with several checkouts.",
+          "type": "string",
+          "const": "merged"
+        },
+        {
+          "description": "Neither file, so the workspace is bare.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "CheckoutRow": {
+      "description": "One checkout of a workspace.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The repository's name, which names the checkout's directory.",
+          "type": "string"
+        },
+        "backend": {
+          "description": "The version-control system that made the checkout, which is `git`.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The repository's top-level directory.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The checkout's directory.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch that the checkout was created on.",
+          "type": "string"
+        },
+        "base": {
+          "description": "The remote branch that the branch started from, such as\n`refs/remotes/origin/main`.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit that the branch started at, or null in a dry run, which\ndoes not fetch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mirror": {
+          "description": "The bare mirror whose objects a clone borrows, or null for a\nworktree.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "backend",
+        "source",
+        "path",
+        "branch",
+        "base",
+        "commit",
+        "mirror"
+      ]
+    },
+    "DisposablePathRow": {
+      "description": "A disposable path of a checkout and the bytes it takes, as `show\n--full` prints it.",
+      "type": "object",
+      "properties": {
+        "checkout": {
+          "description": "The checkout's name, such as `app`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The path relative to the checkout, such as `target/`.",
+          "type": "string"
+        },
+        "bytes": {
+          "description": "The bytes that the path takes on disk.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source": {
+          "description": "What made the path disposable: `built_in` for a name such as\n`target`, `config` for a glob of the config file, or `manifest` for\na glob of the repository's own `mxv.toml` and nothing else.",
+          "$ref": "#/$defs/SourceRow"
+        }
+      },
+      "required": [
+        "checkout",
+        "path",
+        "bytes",
+        "source"
+      ]
+    },
+    "SourceRow": {
+      "description": "What made a path disposable.",
+      "oneOf": [
+        {
+          "description": "One of mxv's built-in directory names, such as `target`.",
+          "type": "string",
+          "const": "built_in"
+        },
+        {
+          "description": "A glob of the person's config file.",
+          "type": "string",
+          "const": "config"
+        },
+        {
+          "description": "A glob of the workspace manifest, which the person wrote for the\nworkspace.",
+          "type": "string",
+          "const": "workspace"
+        },
+        {
+          "description": "A glob of the repository's own `mxv.toml`, and nothing else.",
+          "type": "string",
+          "const": "manifest"
+        }
+      ]
+    }
+  }
+}
