@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "multiverse"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "crumbkit-durable",
  "crumbkit-process",
@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "mxv"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "clap",
  "crumbkit",
@@ -1607,7 +1607,7 @@ dependencies = [
 
 [[package]]
 name = "mxv-phase"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "crumbkit-durable",
  "crumbkit-process",
@@ -1628,7 +1628,7 @@ dependencies = [
 
 [[package]]
 name = "mxv-services"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "dynoxide-rs",
  "tokio",
