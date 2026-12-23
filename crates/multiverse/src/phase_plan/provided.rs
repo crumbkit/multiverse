@@ -71,6 +71,9 @@ use crate::runs::ProcessNote;
 
 #[cfg(test)]
 mod tests;
+mod unreachable;
+
+pub(super) use unreachable::unreachable;
 
 /// The kind of a bind whose value is a host port.
 pub(crate) const PORT_KIND: &str = "multiverse/port";
@@ -1524,33 +1527,6 @@ pub(super) fn values(
         skipped,
         met,
     })
-}
-
-/// Returns one warning for each host of a deployed provider that `met`,
-/// the provided variables of the sandboxed process `name`, binds: the
-/// sandbox lets the process reach no host off the machine until phase's
-/// allowlist proxy exists, so its calls to the host fail, and `up` starts
-/// it anyway.
-pub(super) fn unreachable(name: &str, met: &[ProvidedVariable]) -> Vec<ProcessNote> {
-    let hosts: BTreeSet<String> = met
-        .iter()
-        .filter_map(|provided| match &provided.met {
-            Met::Deployed { url, .. } => url
-                .parse::<crate::manifest::deployed::DeployedUrl>()
-                .ok()
-                .map(|url| url.host().to_owned()),
-            Met::Port { .. } | Met::Unset => None,
-        })
-        .collect();
-    hosts
-        .into_iter()
-        .map(|host| ProcessNote::DeployedUnreachable {
-            message: format!(
-                "started `{name}`, which is sandboxed and binds the deployed host {host}, and the sandbox lets it reach no host off the machine until phase's allowlist proxy exists, so its calls to {host} fail"
-            ),
-            host,
-        })
-        .collect()
 }
 
 /// Reports whether `spec` requires the variable `name` in local mode.

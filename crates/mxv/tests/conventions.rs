@@ -66,7 +66,7 @@ use mxv::{
     DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT, DOCKER_NOT_FOUND,
     DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT, FILE_UNWRITABLE,
     GIT_FAILED, GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_INVALID,
-    MANIFEST_NAME_CLASH, MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NOT_FOUND,
+    MANIFEST_NAME_CLASH, MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND,
     MANIFEST_PROVIDED_UNKNOWN, MANIFEST_RESERVED, MANIFEST_STARMAP_FILE, MANIFEST_STARMAP_INVALID,
     MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE,
     MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, MYSQL_DATA_UNREADABLE,
@@ -694,6 +694,10 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(
         PLAN_CHECK,
         "Only `mxv up` of a live checkout whose dependency plan fails a check provokes it, and no plan that mxv builds today fails one; the library's tests of the checks provoke them with plans built to break each.",
+    ),
+    Unprovoked::new(
+        MANIFEST_NO_CHECKOUT,
+        "Only a checkout whose mxv.toml names `<checkout>/<unit>` of a checkout that the workspace lacks provokes it, and the fixture's workspace has no such file; tests/provided.rs provokes it.",
     ),
     Unprovoked::new(
         MANIFEST_NAME_CLASH,

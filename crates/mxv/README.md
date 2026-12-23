@@ -417,12 +417,13 @@ The schema has these keys, and any other key fails with
 | `processes.<name>.ports` | Variables that receive a host port, each naming a port of `ports`. |
 | `processes.<name>.listen` | The port that the process listens on, which must be one of the ports it receives through `ports` or an `env` placeholder. A port has at most one listener. |
 | `processes.<name>.ready` | `port` or `log`, and `timeout_seconds`, from 1 to 3600 with a default of 60. `port` defaults to the listen port, and it must be the listen port or a port the process receives; the process is ready when a TCP connection to 127.0.0.1 or `::1` on that port succeeds. `log` is a regular expression; the process is ready when it writes a log line that matches, after this `up` started it. An empty `log` pattern fails with `mxv::manifest::invalid` and the line of the key. A table may not set both. |
-| `processes.<name>.depends_on` | Units that start, and are ready, before this one. A cycle fails. |
+| `processes.<name>.depends_on` | Units that start, and are ready, before this one. A cycle fails. In a workspace with several checkouts it may name a unit of another checkout as `<checkout>/<unit>`, as [Manifests of several checkouts](#manifests-of-several-checkouts) describes. |
+| `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
 | `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. Containers and tasks do not take the key. |
 | `processes.<name>.permissions` | Runs the process under phase's sandbox, with the grants of `write`, `listen` and `connect`. An empty table runs it sandboxed with no grants, and a process without the table runs unsandboxed. [Sandboxed processes](#sandboxed-processes) describes it. |
 | `processes.<name>.permissions.write` | Paths that the process may write: `$STATE`, the process's own state directory, or a path relative to the repository root without `..`, such as `target`. An absolute path, a path with `..`, the root itself, a path inside `.git` in any case, and any other `$` name fail with `mxv::manifest::invalid` and the path's line. |
 | `processes.<name>.permissions.listen` | Ports that the process may listen on. Each is its `listen` port or a port it receives, and a process with a `listen` port must name it here. A port that another process listens on or a container publishes fails with `mxv::manifest::invalid` and its line. |
-| `processes.<name>.permissions.connect` | Units that the process may connect to. Each must be a unit that the process depends on through `depends_on`. |
+| `processes.<name>.permissions.connect` | Units that the process may connect to. Each must be a unit that the process depends on through `depends_on`, and a unit of another checkout is written as `<checkout>/<unit>` in both. |
 | `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. |
 | `clone_on_new` | Globs of more ignored directories that `mxv new` clones from this repository, such as `["web/.venv/"]`, under the same rule. |
 
@@ -812,7 +813,7 @@ depends_on = ["dynamodb", "localstack"]
 | `containers.<name>.volumes` | Named volumes: each key names a volume, and each value is the absolute path it mounts at inside the container. mxv mounts no directory of the host. |
 | `containers.<name>.owner` | The owner that `mxv up` gives the root directory of each of the container's volumes: a numeric `uid` or `uid:gid`, such as `"999:999"`, or `"keep"` to leave each volume as it is. It is optional. Without it, mxv gives the volumes to the user that the container runs as, and leaves them alone when that user is root. Use it for an image that names a `USER` and has no `id` program, or with `"keep"` on a machine that cannot pull the helper image. A name, the id 4294967295 and an `owner` on a container with no `volumes` are invalid. A changed `owner` replaces the container on the next `up`. |
 | `containers.<name>.ready` | `port` and `timeout_seconds`, as for a process. `port` must be a port that the container publishes, and it defaults to that port when the container publishes exactly one. A container's readiness check waits only for a port, so `log` is invalid here, and a container's `env` values hold no port placeholders. |
-| `containers.<name>.depends_on` | Units that start, and are ready, before this one. |
+| `containers.<name>.depends_on` | Units that start, and are ready, before this one. A unit of another checkout is written as `<checkout>/<unit>`. |
 
 A container takes no `permissions`, because Docker runs it and phase's
 sandbox holds only host processes. `permissions` under `[containers.*]`
@@ -2633,6 +2634,28 @@ reports `merged`, with every file it read in `manifest_paths`.
 - The `listen` ports and `connect` units of a checkout's `permissions`
   follow the new names too, and its write paths stay relative to its own
   checkout.
+- A checkout's `depends_on` and `permissions.connect` may name a unit of
+  another checkout of the workspace as `<checkout>/<unit>`, where the
+  checkout is its folder, such as `depends_on = ["auth/api"]`. The process
+  starts after that unit is ready, and `connect` lets a sandboxed process
+  reach it. A folder that the workspace manifest marks as deployed adds
+  neither. The merged manifest holds the unit's prefixed name, such as
+  `auth-api`. A name with a `/` that is not two valid names fails with
+  `mxv::manifest::invalid` and its line, and so does a unit that the other
+  checkout does not declare, and a cycle of `depends_on` across checkouts.
+  A folder that the workspace has no checkout of, and that the workspace
+  manifest does not mark deployed, fails `up` with
+  `mxv::manifest::no_checkout` before anything starts, and its recovery is
+  the `mxv add` that adds the repository under that folder. A workspace
+  with one checkout refuses every such name the same way. The folder
+  comes from the file, so a checkout added under another folder with
+  `--as` does not meet the name, and a checkout that `--as` gives that
+  folder receives the order and the grant.
+- A provided bind to a unit of another checkout gives a process no start
+  order and no grant. A sandboxed process whose starmap file binds a unit
+  of another checkout that its `connect` omits starts with a note that says
+  its calls there fail, and names the `depends_on` and
+  `permissions.connect` entry that fixes it.
 - A postgres service takes the prefix, so the service `db` of the
   checkout `api` has the database `api-db`, and each `needs` entry of that
   file that names it becomes `api-db`; two apps that each declare

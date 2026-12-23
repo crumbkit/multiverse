@@ -322,6 +322,10 @@ pub enum Waited {
         /// The pattern.
         pattern: String,
     },
+    /// The exit of a oneshot, which is ready when it exits with status 0
+    /// and has the fixed readiness timeout of a process without a `ready`
+    /// table.
+    Exit,
 }
 
 /// The outcome of [`Runs::down`].

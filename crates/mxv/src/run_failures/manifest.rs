@@ -1,6 +1,6 @@
 //! The recovery and fields of a manifest that cannot be used.
 
-use crumbkit::{Field, Recovery};
+use crumbkit::{Call, Field, Recovery};
 use multiverse::{ManifestError, ManifestProblem};
 
 use crate::failures::shown;
@@ -83,6 +83,17 @@ pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
             multiverse::quoted(service),
             seen(&error.path)
         )),
+        // The repository is the one the owner of the file meant, which
+        // mxv cannot know, so the call leaves it for the caller to fill.
+        // A folder that the message would not quote stays a placeholder.
+        ManifestProblem::NoCheckout { checkout, .. } => {
+            let add = Call::new(&["add"]).arg("repo");
+            Recovery::Run(if multiverse::is_quotable(checkout) {
+                add.value("folder", checkout)
+            } else {
+                add.arg("folder")
+            })
+        }
         _ if error.line.is_some() => Recovery::hint(format!(
             "fix the line of {} that the message names",
             seen(&error.path)
@@ -152,6 +163,16 @@ pub(super) fn manifest_fields(error: &ManifestError) -> Vec<Field<'_>> {
                     .map(|checkout| Field::new("checkout", checkout)),
             );
             fields.extend(multiverse::is_quotable(service).then(|| Field::new("service", service)));
+        }
+        ManifestProblem::NoCheckout {
+            unit,
+            checkout,
+            name,
+        } => {
+            // A name that the message would not quote is left out too.
+            for (key, value) in [("unit", unit), ("checkout", checkout), ("name", name)] {
+                fields.extend(multiverse::is_quotable(value).then(|| Field::new(key, value)));
+            }
         }
         _ => {}
     }
