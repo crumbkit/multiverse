@@ -1574,7 +1574,7 @@ fn a_deployed_secret_entry_for_a_variable_the_starmap_file_does_not_declare_a_se
 fn a_sandboxed_unit_that_binds_a_deployed_provider_starts_with_a_warning_naming_its_host() {
     let text = deployed_ledger("").replace(
         "env = { RUST_LOG = \"info\" }",
-        "env = { RUST_LOG = \"info\" }\npermissions = { write = [\"$STATE\"], listen = [\"shelf-http\"] }",
+        "env = { RUST_LOG = \"info\" }\ndepends_on = [\"catalogue-api\"]\npermissions = { write = [\"$STATE\"], listen = [\"shelf-http\"], connect = [\"catalogue-api\"] }",
     );
     let built = needs_plan_of(&text).unwrap();
     let notes = &built.notes["shelf-web"];
@@ -1617,4 +1617,62 @@ fn the_digest_of_a_manifest_environment_is_hmac_sha256_of_each_framed_name_and_v
     let mut changed = vars.clone();
     changed[1].1 = crate::redacted::Redacted::new(["pass", "word", "-", "three"].concat());
     assert_ne!(super::keyed_digest(&key, &changed), expected);
+}
+
+#[test]
+fn a_sandboxed_unit_that_binds_a_unit_of_another_checkout_its_connect_omits_starts_with_a_warning()
+{
+    let text = NEEDS_MERGED.replace(
+        "env = { RUST_LOG = \"info\" }",
+        "env = { RUST_LOG = \"info\" }\npermissions = { listen = [\"shelf-http\"] }",
+    );
+    let built = needs_plan_of(&text).unwrap();
+    // The other note is the one for LEDGER_URL, whose checkout the
+    // workspace lacks.
+    let notes: Vec<_> = built.notes["shelf-web"]
+        .iter()
+        .filter(|note| matches!(note, crate::runs::ProcessNote::Unconnected { .. }))
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let crate::runs::ProcessNote::Unconnected { unit, message } = notes[0] else {
+        panic!("not an unconnected warning: {notes:?}");
+    };
+    assert_eq!(unit, "catalogue/api");
+    assert_eq!(
+        message,
+        "started `shelf-web`, which is sandboxed and binds `catalogue/api`, which its `connect` omits, so its calls there fail; add `\"catalogue/api\"` to its `depends_on` and `permissions.connect`"
+    );
+    assert!(notes[0].is_warning());
+}
+
+#[test]
+fn a_sandboxed_unit_whose_connect_names_the_unit_it_binds_and_an_unsandboxed_one_get_no_warning() {
+    let connected = NEEDS_MERGED.replace(
+        "env = { RUST_LOG = \"info\" }",
+        "env = { RUST_LOG = \"info\" }\ndepends_on = [\"catalogue-api\"]\npermissions = { listen = [\"shelf-http\"], connect = [\"catalogue-api\"] }",
+    );
+    for text in [connected.as_str(), NEEDS_MERGED] {
+        let built = needs_plan_of(text).unwrap();
+        assert!(
+            !built.notes["shelf-web"]
+                .iter()
+                .any(|note| matches!(note, crate::runs::ProcessNote::Unconnected { .. })),
+            "{:?}",
+            built.notes
+        );
+    }
+}
+
+#[test]
+fn a_oneshot_process_runs_as_phases_oneshot_that_runs_again_on_each_up_that_needs_it() {
+    let manifest = manifest(
+        "[processes.seed]\nargv = [\"./seed\"]\noneshot = true\n\n[processes.api]\nargv = [\"./api\"]\ndepends_on = [\"seed\"]\n",
+    );
+    let built = plan_of(&manifest, &CallerEnvironment::default());
+    let seed = built.plan.app(&app("seed")).unwrap();
+    assert_eq!(seed.processes[0].kind, phase::ProcessKind::oneshot(false));
+    assert_eq!(seed.processes[0].ready, None);
+    let api = built.plan.app(&app("api")).unwrap();
+    assert_eq!(api.processes[0].kind, phase::ProcessKind::LongRunning);
+    assert_eq!(api.depends, [app("seed")]);
 }

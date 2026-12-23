@@ -96,3 +96,30 @@ pub(super) fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Rec
         _ => Recovery::hint("fix what the message names in the manifest"),
     }
 }
+
+/// Returns the causes of a plan that phase cannot run, by its `kind`: the
+/// sentence of each bind that names no port, or of each failed check, when
+/// there are several, and none otherwise, because the message already
+/// says the one.
+pub(super) fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
+    match kind {
+        UnrunnableKind::ProvidedUnknown(binds) if binds.len() > 1 => {
+            binds.iter().map(|bind| bind.message.clone()).collect()
+        }
+        UnrunnableKind::Check(failures) if failures.len() > 1 => failures
+            .iter()
+            .map(multiverse::needs::CheckFailure::sentence)
+            .collect(),
+        UnrunnableKind::Check(_)
+        | UnrunnableKind::ProvidedUnknown(_)
+        | UnrunnableKind::ProvidedUnassigned(_)
+        | UnrunnableKind::StarmapInvalid { .. }
+        | UnrunnableKind::HostBinary { .. }
+        | UnrunnableKind::ClusterVersion
+        | UnrunnableKind::ClusterUnreadable
+        | UnrunnableKind::MysqlSocketPath
+        | UnrunnableKind::MysqlDataUnreadable
+        | UnrunnableKind::Plan => Vec::new(),
+        _ => Vec::new(),
+    }
+}

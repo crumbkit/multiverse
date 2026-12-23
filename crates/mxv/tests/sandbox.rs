@@ -793,3 +793,83 @@ fn a_sandboxed_process_can_neither_read_nor_write_the_grant_file() {
     let leak = std::fs::read_to_string(sandboxed.checkout().join("out/leak")).unwrap();
     assert!(!leak.contains("phase/grants/v1"), "{leak}");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_process_reaches_another_checkouts_unit_that_its_connect_names_and_is_warned_of_one_it_leaves_out()
+ {
+    let sandboxed = Sandboxed::new("");
+    let (exit, added) = sandboxed.json(&["add", "-w", "triage", "--repo", "app", "--as", "auth"]);
+    assert_eq!(exit, 0, "{added}");
+    let auth = sandboxed.root().join("workspaces/triage/auth");
+    let listener = |port: &str| {
+        format!(
+            "[processes.{port}]\nargv = [\"/bin/sh\", \"-c\", \"exec nc -lk 127.0.0.1 \\\"$PORT\\\"\"]\nports = {{ PORT = \"{port}\" }}\nlisten = \"{port}\"\nready = {{ port = \"{port}\" }}\n"
+        )
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test writes the manifest that a person would write in a checkout"
+    )]
+    std::fs::write(
+        auth.join("mxv.toml"),
+        format!(
+            "ports = [\"api\", \"other\"]\n\n{}\n{}",
+            listener("api"),
+            listener("other")
+        ),
+    )
+    .unwrap();
+    let port = |name: &str, unit: &str| {
+        format!(
+            "[variables.{name}]\npurpose = \"A port of the auth checkout.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"shown\"\nsource = \"provided\"\nbind = {{ provided = \"multiverse/port\", app = \"auth/{unit}\" }}\n\n"
+        )
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test writes the starmap file that a person would write in a checkout"
+    )]
+    std::fs::write(
+        sandboxed.checkout().join("starmap.toml"),
+        port("API_PORT", "api") + &port("OTHER_PORT", "other"),
+    )
+    .unwrap();
+    sandboxed.write_manifest(
+        "[processes.client]\nargv = [\"/bin/sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\ndepends_on = [\"auth/api\", \"auth/other\"]\npermissions = { connect = [\"auth/api\"] }\n",
+    );
+    let (exit, up) = sandboxed.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{up}");
+    assert_eq!(
+        Sandboxed::row(&up, "app-client")["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|note| note["message"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "started `app-client`, which is sandboxed and binds `auth/other`, which its `connect` omits, so its calls there fail; add `\"auth/other\"` to its `depends_on` and `permissions.connect`"
+        ],
+        "{up}"
+    );
+
+    let output = sandboxed
+        .command(&[
+            "exec",
+            "-w",
+            "triage",
+            "app-client",
+            "--",
+            "/bin/sh",
+            "-c",
+            "check() { if nc -z -w 2 127.0.0.1 \"$2\" >/dev/null 2>&1; then echo \"$1=reached\"; else echo \"$1=denied\"; fi; }; \
+             check api \"$API_PORT\"; check other \"$OTHER_PORT\"",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "api=reached\nother=denied\n"
+    );
+}

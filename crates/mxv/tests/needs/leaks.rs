@@ -347,10 +347,23 @@ fn no_value_that_fails_its_check_reaches_needs_up_status_or_show() {
             ),
             Case::new(
                 "depends_on",
-                &process("depends_on = [\"op://V/FAKESECRET107\"]\n"),
+                &process("depends_on = [\"op:FAKESECRET107\"]\n"),
                 "which the manifest does not declare",
                 "FAKESECRET107",
             ),
+            Case::new(
+                "depends_on with a slash",
+                &process("depends_on = [\"op://V/FAKESECRET109\"]\n"),
+                "which is not `<checkout>/<unit>` with two valid names",
+                "FAKESECRET109",
+            ),
+            Case::new(
+                "depends_on of another checkout",
+                &process("depends_on = [\"FakeSecret110/api\"]\n"),
+                "and the workspace has no checkout",
+                "FakeSecret110",
+            )
+            .reached_by_up(),
             Case::new(
                 "listen",
                 &process("listen = \"op://V/FAKESECRET105\"\n"),

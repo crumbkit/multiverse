@@ -22,7 +22,7 @@ use hints::{change_binds, joined};
 use manifest::{manifest_fields, manifest_recovery};
 use ready::fmt_not_ready;
 use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
-use unrunnable::{unrunnable_code, unrunnable_recovery};
+use unrunnable::{unrunnable_causes, unrunnable_code, unrunnable_recovery};
 
 mod binds;
 mod grants;
@@ -82,6 +82,9 @@ pub const MANIFEST_RESERVED: Code = Code::from_spelling("mxv::manifest::reserved
 pub const MANIFEST_INVALID: Code = Code::from_spelling("mxv::manifest::invalid");
 /// The code of a manifest that exists and cannot be read.
 pub const MANIFEST_UNREADABLE: Code = Code::from_spelling("mxv::manifest::unreadable");
+/// The code of a unit that names `<checkout>/<unit>` of a checkout that
+/// the workspace lacks and its workspace manifest does not mark deployed.
+pub const MANIFEST_NO_CHECKOUT: Code = Code::from_spelling("mxv::manifest::no_checkout");
 /// The code of two manifests of a workspace with several checkouts that
 /// declare the same merged name.
 pub const MANIFEST_NAME_CLASH: Code = Code::from_spelling("mxv::manifest::name_clash");
@@ -159,6 +162,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     MANIFEST_INVALID,
     MANIFEST_UNREADABLE,
     MANIFEST_NAME_CLASH,
+    MANIFEST_NO_CHECKOUT,
     MANIFEST_STARMAP_FILE,
     MANIFEST_PROVIDED_UNKNOWN,
     MANIFEST_STARMAP_INVALID,
@@ -486,6 +490,7 @@ impl Failure for RunFailure {
                     MANIFEST_NAME_CLASH
                 }
                 ManifestProblem::StarmapFile { .. } => MANIFEST_STARMAP_FILE,
+                ManifestProblem::NoCheckout { .. } => MANIFEST_NO_CHECKOUT,
                 // The library marks the problem non-exhaustive, so a
                 // problem that a later version adds reads as invalid until
                 // mxv gives it a code of its own.
@@ -904,33 +909,6 @@ fn unrunnable_fields<'a>(
             Field::new("unit", unit),
             Field::new("message", message),
         ]
-    }
-}
-
-/// Returns the causes of a plan that phase cannot run, by its `kind`: the
-/// sentence of each bind that names no port, or of each failed check, when
-/// there are several, and none otherwise, because the message already
-/// says the one.
-fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
-    match kind {
-        UnrunnableKind::ProvidedUnknown(binds) if binds.len() > 1 => {
-            binds.iter().map(|bind| bind.message.clone()).collect()
-        }
-        UnrunnableKind::Check(failures) if failures.len() > 1 => failures
-            .iter()
-            .map(multiverse::needs::CheckFailure::sentence)
-            .collect(),
-        UnrunnableKind::Check(_)
-        | UnrunnableKind::ProvidedUnknown(_)
-        | UnrunnableKind::ProvidedUnassigned(_)
-        | UnrunnableKind::StarmapInvalid { .. }
-        | UnrunnableKind::HostBinary { .. }
-        | UnrunnableKind::ClusterVersion
-        | UnrunnableKind::ClusterUnreadable
-        | UnrunnableKind::MysqlSocketPath
-        | UnrunnableKind::MysqlDataUnreadable
-        | UnrunnableKind::Plan => Vec::new(),
-        _ => Vec::new(),
     }
 }
 

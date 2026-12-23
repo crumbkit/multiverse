@@ -1150,3 +1150,92 @@ fn a_linked_workspace_manifests_deployed_tables_are_dropped_with_a_warning() {
 
 /// Makes the file at its second path a link of the file at its first.
 type Link = fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>;
+
+/// The catalogue's manifest where `api` adds `api` to the workspace's
+/// `order` file before it is ready.
+const ORDERED_CATALOGUE: &str = "ports = [\"http\"]\n\n[processes.api]\nargv = [\"sh\", \"-c\", \"echo api >> ../order; echo ready; exec sleep 60\"]\nports = { PORT = \"http\" }\nlisten = \"http\"\nready = { log = \"^ready$\" }\n";
+
+/// The shelf's manifest where the oneshot `seed` runs after the
+/// catalogue's `api` and `web` runs after `seed`, and each adds its name to
+/// the workspace's `order` file.
+const SEEDED_SHELF: &str = "[processes.seed]\nargv = [\"sh\", \"-c\", \"echo seed >> ../order\"]\noneshot = true\ndepends_on = [\"catalogue/api\"]\n\n[processes.web]\nargv = [\"sh\", \"-c\", \"echo web >> ../order; echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\ndepends_on = [\"seed\"]\n";
+
+#[test]
+fn a_oneshot_seed_runs_after_another_checkouts_unit_and_before_its_dependent_and_a_second_up_leaves_it_alone()
+ {
+    let setup = Setup::new();
+    let workspace = setup.workspace("");
+    write_text(&workspace.join("catalogue/mxv.toml"), ORDERED_CATALOGUE);
+    write_text(&workspace.join("shelf/mxv.toml"), SEEDED_SHELF);
+
+    let (exit, first) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{first}");
+    assert_eq!(
+        fs::read_to_string(workspace.join("order")).unwrap(),
+        "api\nseed\nweb\n"
+    );
+
+    let (exit, second) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{second}");
+    assert_eq!(
+        fs::read_to_string(workspace.join("order")).unwrap(),
+        "api\nseed\nweb\n"
+    );
+}
+
+#[test]
+fn a_failing_oneshot_fails_up_and_its_dependent_does_not_start() {
+    let setup = Setup::new();
+    let workspace = setup.workspace("");
+    write_text(&workspace.join("catalogue/mxv.toml"), ORDERED_CATALOGUE);
+    write_text(
+        &workspace.join("shelf/mxv.toml"),
+        &SEEDED_SHELF.replace("echo seed >> ../order", "echo seed >> ../order; exit 3"),
+    );
+
+    let (exit, failure) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{failure}");
+    assert_eq!(
+        fs::read_to_string(workspace.join("order")).unwrap(),
+        "api\nseed\n",
+        "{failure}"
+    );
+}
+
+#[test]
+fn up_refuses_a_unit_that_depends_on_a_checkout_the_workspace_lacks_and_names_mxv_add() {
+    let setup = Setup::new();
+    let workspace = setup.workspace("");
+    write_text(
+        &workspace.join("shelf/mxv.toml"),
+        "[processes.web]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\ndepends_on = [\"ledger/api\"]\n",
+    );
+
+    let (exit, failure) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{failure}");
+    assert_eq!(failure["code"], "mxv::manifest::no_checkout", "{failure}");
+    assert_eq!(failure["fields"]["checkout"], "ledger", "{failure}");
+    assert_eq!(failure["fields"]["line"], 4, "{failure}");
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .ends_with("mxv.toml:4: `web` depends on `ledger/api`, and the workspace has no checkout `ledger` and marks it deployed in no `[deployed.*]` table"),
+        "{failure}"
+    );
+    assert_eq!(failure["recovery"]["kind"], "run", "{failure}");
+    assert!(
+        failure["recovery"]
+            .to_string()
+            .contains("mxv add --repo <PATH|ORIGIN> --as ledger"),
+        "{failure}"
+    );
+    let (exit, status) = setup.json(&["status", "-w", "triage"]);
+    assert_eq!(exit, 0, "{status}");
+    assert!(
+        !status.to_string().contains("\"running\""),
+        "no unit starts: {status}"
+    );
+}

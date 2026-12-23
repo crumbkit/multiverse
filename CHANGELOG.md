@@ -7,6 +7,25 @@ workspace may need to act on.
 
 ### Added
 
+- A checkout's `depends_on` and `permissions.connect` may name a unit of
+  another checkout of the workspace as `<checkout>/<unit>`, where the
+  checkout is its folder, such as `depends_on = ["auth/api"]`. The process
+  starts after that unit is ready, and `connect` lets a sandboxed process
+  reach it. A folder that the workspace manifest marks as deployed adds
+  neither. A folder that the workspace has no checkout of fails `mxv up`
+  with the new code `mxv::manifest::no_checkout`, whose recovery is the
+  `mxv add` of that folder. Before, a checkout's file could name only its
+  own units there.
+- `oneshot = true` makes the process run to completion: `mxv up` starts
+  it once its `depends_on` are ready, it counts as ready when it exits
+  with status 0, and the units that depend on it start after that. `mxv
+  up` runs it again when its plan changes or a unit it depends on has
+  started since, so write it so a second run changes nothing. A seed job
+  that needs another checkout's service is the case it is for.
+- `mxv up` puts a note beside a sandboxed process whose starmap file binds
+  a unit of another checkout that its `connect` omits, because the
+  sandbox refuses its calls to that unit.
+
 - `mxv up` takes the service units that `mxv status` lists, such as
   `mxv-postgres` and `mxv-provision`, and the key of a `[service.<name>]`
   table. Any such name starts every backend of the manifest and then

@@ -187,6 +187,10 @@ impl Manifest {
                     listen: process.listen.as_deref().map(rename),
                     ready: ready(&process.ready),
                     depends_on: names(&process.depends_on),
+                    // The units of other checkouts keep their checkout's
+                    // folder, which the merged manifest resolves.
+                    other_units: process.other_units.clone(),
+                    oneshot: process.oneshot,
                     permissions: process.permissions.as_ref().map(|permissions| Permissions {
                         write: permissions.write.clone(),
                         listen: permissions.listen.iter().map(|port| rename(port)).collect(),

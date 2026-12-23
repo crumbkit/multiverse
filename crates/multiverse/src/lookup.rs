@@ -55,6 +55,7 @@ use crate::service::native::postgres::most_service_bytes;
 use crate::service::{Service, ServiceKind};
 
 mod mysql;
+mod other_units;
 #[cfg(test)]
 mod tests;
 
@@ -581,6 +582,16 @@ impl Workspace {
             }
             manifest => manifest,
         };
+        let manifest = manifest
+            .map(|mut manifest| {
+                let others = other_units::Others {
+                    folders: &[],
+                    units: &BTreeSet::new(),
+                    deployed: manifest.deployed.keys().cloned().collect(),
+                };
+                other_units::resolve(&mut manifest, path, None, &others).map(|()| manifest)
+            })
+            .transpose()?;
         self.check_deployed(manifest)
     }
 
@@ -902,6 +913,18 @@ impl Workspace {
                 }),
             (None, None) => None,
         };
+        let mut shared = shared;
+        let others = other_units::Others {
+            folders: &joined.checkouts,
+            units: &joined.units.iter().cloned().collect(),
+            deployed: shared
+                .iter()
+                .flat_map(|(_, shared)| shared.deployed.keys().cloned())
+                .collect(),
+        };
+        if let Some((path, manifest)) = &mut shared {
+            other_units::resolve(manifest, path, None, &others)?;
+        }
         let mut declared = Declared {
             unit_prefix: self.names.unit_prefix.clone().into_owned(),
             ..Declared::default()
@@ -919,7 +942,9 @@ impl Workspace {
             into.clone_on_new.clone_from(&manifest.clone_on_new);
             absorb(into, manifest, &self.path);
         }
-        for (path, checkout, renamed) in checkouts {
+        for (path, checkout, mut renamed) in checkouts {
+            let own = checkout_prefix(&checkout.name);
+            other_units::resolve(&mut renamed, &path, Some(&own), &others)?;
             declared.add(&renamed, &path)?;
             let into = merged.get_or_insert_with(|| emptied(&renamed));
             own_services.push((
@@ -941,6 +966,7 @@ impl Workspace {
                 line: None,
                 problem: ManifestProblem::Invalid { message },
             })?;
+            other_units::check_cycle(merged, &self.manifest_file())?;
         }
         let merged = merged
             .map(|merged| mysql::named(merged, &self.manifest_file()))

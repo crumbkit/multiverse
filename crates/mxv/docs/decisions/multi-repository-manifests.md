@@ -67,10 +67,24 @@ longer than 56 bytes, which with `mxv-db-` would pass PostgreSQL's limit
 of 63, fails with `mxv::manifest::invalid`, and the hint says to give the
 checkout a shorter folder with `--as`.
 
-A checkout's manifest can refer only to its own names. The workspace
-manifest's names carry no prefix, and its units can refer to any merged
-name, such as `depends_on = ["api-server"]` or
-`API_URL = "http://127.0.0.1:{port.api-http}"`.
+A checkout's manifest refers to its own names, with one exception: its
+`depends_on` and `permissions.connect` may name a unit of another
+checkout of the workspace as `<checkout>/<unit>`, where the checkout is
+its folder, such as `depends_on = ["auth/api"]`, the spelling that a
+provided bind already uses. The merged manifest turns it into the
+prefixed name, `auth-api`, which gives phase the start order and the
+sandbox's loopback grant. A folder that the workspace manifest marks as
+deployed adds neither, and any other folder that the workspace has no
+checkout of fails with `mxv::manifest::no_checkout`. The file names a
+folder, so a checkout added under another folder with `--as` does not
+meet it. A cloned repository's file can grant its sandboxed process a
+connection to another checkout's unit this way; the same file could
+already drop `permissions` and run unsandboxed, so the grant adds no power
+that the repository lacked. The workspace manifest's names carry no
+prefix, and its units can refer to any merged name, such as
+`depends_on = ["api-server"]` or
+`API_URL = "http://127.0.0.1:{port.api-http}"`, or to a checkout's unit as
+`<checkout>/<unit>`.
 
 ### Clashes and limits
 

@@ -93,8 +93,8 @@ pub use crate::manifest::{
     AWS_PROFILE, AwsField, BadCommand, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
     FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
     MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
-    ManifestProblem, Permissions, Process, Published, Ready, ReadyCheck, Secret, Selected,
-    SharedDatabase, StarmapFound, Task, TaskName, Unit, ignored_tables,
+    ManifestProblem, OtherUnit, Permissions, Process, Published, Ready, ReadyCheck, Secret,
+    Selected, SharedDatabase, StarmapFound, Task, TaskName, Unit, ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{

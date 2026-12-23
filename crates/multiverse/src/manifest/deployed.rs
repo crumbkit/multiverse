@@ -409,7 +409,7 @@ const MOST_FOLDER_BYTES: usize = 100;
 /// character, such as a ':' or an '@', can be a secret reference or a URL
 /// with a password written where a folder belongs, so it is refused before
 /// a message, a warning or `mxv status` could print it.
-fn is_folder(name: &str) -> bool {
+pub(super) fn is_folder(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MOST_FOLDER_BYTES
         && name != "."
