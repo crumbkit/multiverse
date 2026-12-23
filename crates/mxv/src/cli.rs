@@ -947,7 +947,7 @@ pub(crate) struct ProcessesArgs {
     #[arg(short, long, value_name = "WORKSPACE")]
     pub(crate) workspace: Option<String>,
 
-    /// The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a [service.<name>] key, and either starts every service of the manifest alone
+    /// The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a [service.<name>] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a [service.<name>] key, and `mxv restart` refuses both
     #[arg(value_name = "UNIT")]
     pub(crate) processes: Vec<String>,
 }

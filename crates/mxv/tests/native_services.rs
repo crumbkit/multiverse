@@ -21,6 +21,12 @@
 mod grants;
 #[path = "support/git.rs"]
 mod support;
+#[path = "support/terminal.rs"]
+#[expect(
+    dead_code,
+    reason = "the tests type at the terminal themselves, so they use only script_args"
+)]
+mod terminal;
 #[path = "support/ports.rs"]
 mod test_ports;
 
@@ -28,12 +34,14 @@ use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
 use crate::support::{GIT_ENV, PATH, repository};
+use crate::terminal::script_args;
 use crate::test_ports::PortBlock;
 
 /// Returns the directory of the test runner's PATH that holds `postgres`,
@@ -117,20 +125,87 @@ impl Setup {
     /// Returns the command that runs `mxv` with `args` and grants nothing
     /// first, as a run without a terminal whose person granted nothing.
     fn ungranted(&self, args: &[&str]) -> Command {
-        let root = self.root();
         Command::new(env!("CARGO_BIN_EXE_mxv"))
             .args(args)
-            .current_dir(&root)
+            .current_dir(self.root())
             .env_clear()
-            .env("PATH", &self.path)
-            .envs(GIT_ENV.iter().copied())
-            .env("HOME", &root)
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_STATE_HOME", root.join("state"))
-            .env("XDG_DATA_HOME", root.join("data"))
-            .env("MXV_ROOT", root.join("workspaces"))
-            .env("PGPASSWORD", "from-the-caller")
-            .env("AWS_PROFILE", "production")
+            .envs(self.variables())
+    }
+
+    /// Returns the variables of each run of `mxv`.
+    fn variables(&self) -> Vec<(String, String)> {
+        let root = self.root();
+        let at = |name: &str| root.join(name).display().to_string();
+        let mut variables = vec![
+            ("PATH".to_owned(), self.path.clone()),
+            ("HOME".to_owned(), root.display().to_string()),
+            ("XDG_CONFIG_HOME".to_owned(), at("config")),
+            ("XDG_STATE_HOME".to_owned(), at("state")),
+            ("XDG_DATA_HOME".to_owned(), at("data")),
+            ("MXV_ROOT".to_owned(), at("workspaces")),
+            ("PGPASSWORD".to_owned(), "from-the-caller".to_owned()),
+            ("AWS_PROFILE".to_owned(), "production".to_owned()),
+        ];
+        for (name, value) in GIT_ENV {
+            variables.push(((*name).to_owned(), (*value).to_owned()));
+        }
+        variables
+    }
+
+    /// Runs `mxv` with `args` and `--json` at a pseudo-terminal that the
+    /// `script` program opens, as a person at a terminal runs it, with
+    /// `extra` beside the run's own variables. It grants nothing first and
+    /// types `y` at each question. Returns the exit code and what the
+    /// terminal showed.
+    fn typed_yes(&self, args: &[&str], extra: &[(&str, &str)]) -> (i32, String) {
+        let mut words = vec![env!("CARGO_BIN_EXE_mxv").to_owned()];
+        words.extend(args.iter().map(|&arg| arg.to_owned()));
+        words.push("--json".to_owned());
+        let mut variables = self.variables();
+        variables.extend(
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        let mut child = std::process::Command::new("script")
+            .args(script_args(&words))
+            .env_clear()
+            .envs(variables)
+            .current_dir(self.root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut shown = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let count = stdout.read(&mut chunk).unwrap();
+            if count == 0 {
+                break;
+            }
+            shown.extend_from_slice(&chunk[..count]);
+            if String::from_utf8_lossy(&shown).ends_with("[y/N] ") {
+                writeln!(stdin, "y").unwrap();
+            }
+        }
+        drop(stdin);
+        let status = child.wait().unwrap();
+        (
+            status.code().unwrap(),
+            String::from_utf8_lossy(&shown).into_owned(),
+        )
+    }
+
+    /// Returns the questions that `shown`, what [`Setup::typed_yes`]
+    /// returned, holds, with the answers typed at them: the text up to the
+    /// last question's end, with this setup's directory as `<root>`.
+    fn asked(&self, shown: &str) -> String {
+        let end = shown.rfind("[y/N] ").map_or(0, |at| at + "[y/N] ".len());
+        shown[..end]
+            .replace("\r\n", "\n")
+            .replace(&self.root().display().to_string(), "<root>")
     }
 
     /// Runs `mxv` with `args` and `--json`, and returns the exit code and
@@ -2987,4 +3062,88 @@ fn up_of_a_process_with_a_service_unit_asks_what_up_of_the_process_alone_asks() 
         runs.secret_granting(&id, &workspace, &manifest, &mixed),
         secrets
     );
+}
+
+/// The variable of the caller's environment that the secret `WEB_TOKEN`
+/// of [`TOKEN_TABLE`] reads.
+const TOKEN_VARIABLE: &str = "SHELL_WEB_TOKEN";
+
+/// The fake value of [`TOKEN_VARIABLE`].
+const TOKEN: &str = "web-token-fake-0042";
+
+/// The table that gives the secret `WEB_TOKEN` the value of
+/// [`TOKEN_VARIABLE`] in mxv's environment, which a person grants.
+const TOKEN_TABLE: &str = "[secrets.WEB_TOKEN]\nsource = \"env\"\nvariable = \"SHELL_WEB_TOKEN\"\n";
+
+/// The starmap file of `web`, which reads the secret `WEB_TOKEN`.
+const TOKEN_SPEC: &str = r#"[variables.WEB_TOKEN]
+purpose = "The token that the process signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+"#;
+
+/// The text of the permission question.
+const PERMISSIONS_QUESTION: &str = "asks for these permissions";
+
+/// The text of the secret question, and its line for `web`.
+const SECRETS_QUESTION: [&str; 2] = ["asks mxv to read these secrets", "web reads WEB_TOKEN"];
+
+/// Creates the workspace `name` whose `web` reads the secret `WEB_TOKEN`.
+fn with_token(setup: &Setup, name: &str) {
+    setup.workspace(name, &format!("{}\n{TOKEN_TABLE}", manifest()));
+    fs::write(setup.checkout(name).join("starmap.toml"), TOKEN_SPEC).unwrap();
+}
+
+/// Checks that `shown` holds the permission question and the secret
+/// question of `web`.
+fn assert_asks_both_questions(shown: &str) {
+    assert!(shown.contains(PERMISSIONS_QUESTION), "{shown}");
+    for text in SECRETS_QUESTION {
+        assert!(shown.contains(text), "{shown}");
+    }
+}
+
+#[test]
+fn a_full_up_after_up_of_the_services_alone_still_asks_every_question_of_the_process() {
+    let Some(postgres) = postgres_directory("a_full_up_after_up_of_the_services_alone") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-later";
+    with_token(&setup, name);
+    let (exit, document) = setup.ungranted_json(&["up", "-w", name, "mxv-postgres"]);
+    assert_eq!(exit, 0, "{document}");
+
+    let (exit, shown) = setup.typed_yes(&["up", "-w", name], &[(TOKEN_VARIABLE, TOKEN)]);
+
+    assert_eq!(exit, 0, "{shown}");
+    assert_asks_both_questions(&shown);
+    assert_eq!(value(&setup.saved(name), "WEB_TOKEN"), TOKEN);
+}
+
+#[test]
+fn up_of_a_process_with_a_service_unit_at_a_terminal_asks_what_up_of_the_process_alone_asks() {
+    let Some(postgres) = postgres_directory("up_of_a_process_with_a_service_unit_at_a_terminal")
+    else {
+        return;
+    };
+    let name = "mxvtest-pg-asked";
+    let asked = |units: &[&str]| {
+        let setup = Setup::new(&postgres);
+        with_token(&setup, name);
+        let mut args = vec!["up", "-w", name];
+        args.extend(units);
+        let (exit, shown) = setup.typed_yes(&args, &[(TOKEN_VARIABLE, TOKEN)]);
+        assert_eq!(exit, 0, "{units:?}: {shown}");
+        assert_eq!(value(&setup.saved(name), "WEB_TOKEN"), TOKEN, "{units:?}");
+        setup.asked(&shown)
+    };
+
+    let alone = asked(&["web"]);
+    let mixed = asked(&["web", "mxv-postgres"]);
+
+    assert_asks_both_questions(&alone);
+    assert_eq!(mixed, alone);
 }

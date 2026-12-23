@@ -1790,8 +1790,10 @@ repository that a process needs. A process that already runs keeps
 running. A process or container wins over a service of the same name, so
 `mxv up db` starts the process `db` when the manifest declares one. A name
 of a backend that the manifest does not run, such as `mxv-redis` without a
-`redis` service, fails with `mxv::process::not_found`. `mxv down` and
-`mxv restart` do not take these names; `mxv down` with no name stops the
+`redis` service, fails with `mxv::process::not_found`. `mxv down` takes a
+service unit, such as `mxv down mxv-postgres`, and refuses a
+`[service.<name>]` key, such as `db`, with `mxv::process::not_found`.
+`mxv restart` refuses both kinds of name. `mxv down` with no name stops the
 services with every unit.
 
 #### Services and the sandbox

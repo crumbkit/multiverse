@@ -346,7 +346,7 @@ Before anything builds, stops or starts, mxv compares the permissions of the sel
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. Takes more than one value.
+- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a \[service.\<name\>\] key, and `mxv restart` refuses both. Takes more than one value.
 
 ### Examples
 
@@ -388,7 +388,7 @@ A named unit that a running unit outside the stopped set depends on keeps runnin
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. Takes more than one value.
+- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a \[service.\<name\>\] key, and `mxv restart` refuses both. Takes more than one value.
 
 ### Examples
 
@@ -430,7 +430,7 @@ Before anything builds, stops or starts, mxv checks the selected host units' per
 ### Arguments
 
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
-- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. Takes more than one value.
+- `<UNIT>`: The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a \[service.\<name\>\] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a \[service.\<name\>\] key, and `mxv restart` refuses both. Takes more than one value.
 
 ### Examples
 
