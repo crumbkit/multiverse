@@ -250,8 +250,10 @@ fn a_folder_that_differs_only_in_case_is_refused_on_a_case_sensitive_file_system
         "[processes.web]\nargv = [\"true\"]\ndepends_on = [\"Auth/api\"]\n",
     );
 
+    // A folder with a capital is not a plain name, so the message does not
+    // quote it.
     assert_eq!(
         invalid(&workspace),
-        "`web` depends on `Auth/api`, and the checkout `Auth` declares no unit `api`"
+        "`web` depends on (not quoted), and the checkout (not quoted) declares no unit `api`"
     );
 }
