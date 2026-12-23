@@ -247,6 +247,44 @@ fn the_workspace_manifest_joins_the_checkouts_with_its_names_as_written_and_path
 }
 
 #[test]
+fn a_merged_manifest_names_the_file_that_declares_each_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = several(dir.path(), &["api", "web"]);
+    write(
+        workspace.path.join("api/mxv.toml"),
+        "[processes.server]\nargv = [\"cargo\", \"run\"]\n",
+    );
+    write(
+        workspace.manifest_file(),
+        "[processes.proxy]\nargv = [\"caddy\"]\ncwd = \"api\"\n",
+    );
+
+    let manifest = workspace.manifest().unwrap().unwrap();
+
+    assert_eq!(
+        manifest.declared_by,
+        BTreeMap::from([
+            ("api-server".to_owned(), Holder::Checkout("api".to_owned())),
+            ("proxy".to_owned(), Holder::Workspace),
+        ])
+    );
+}
+
+#[test]
+fn a_manifest_read_from_one_file_names_no_file_for_its_processes() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace(dir.path());
+    write(
+        workspace.path.join("app/mxv.toml"),
+        "[processes.server]\nargv = [\"cargo\", \"run\"]\n",
+    );
+
+    let manifest = workspace.manifest().unwrap().unwrap();
+
+    assert!(manifest.declared_by.is_empty());
+}
+
+#[test]
 fn two_equal_merged_names_fail_with_a_name_clash_that_names_both_files() {
     let dir = tempfile::tempdir().unwrap();
     // The checkout `a-b` with the port `c`, and the checkout `a` with the

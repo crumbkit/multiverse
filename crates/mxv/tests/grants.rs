@@ -451,7 +451,7 @@ fn revoke_removes_the_grant_written_before_folders_were_recorded() {
     let growth =
         multiverse::phase::Grants::default().growth(&std::collections::BTreeMap::from([(
             "auth-api".parse().unwrap(),
-            multiverse::phase::Grant::Unsandboxed,
+            multiverse::phase::GrantRequest::from(multiverse::phase::Grant::Unsandboxed),
         )]));
     multiverse::phase::Phase::new(setup.state().join("phase"))
         .grant(&before, &growth)

@@ -2074,8 +2074,14 @@ hex is 16 digits of the sha256 of the sorted source paths of the
 workspace's checkouts, which the file also records. A workspace of several
 checkouts also names each checkout's source and folder prefix, which go
 into the hash and the file too, because its units' names come from its
-checkouts' folders. A workspace with no checkout uses its own name and
-stable id. Every workspace of the same repositories in the same folders on
+checkouts' folders. In such a workspace each unit's entry also names the
+checkout of its app in `from`: `{"checkout": "<source>"}`, the source
+directory of the checkout whose `mxv.toml` declares the unit, or
+`"workspace"` for a unit of the workspace manifest. An entry covers a unit
+only from the checkout it names, and an entry without `from` covers no
+unit, so mxv asks. Each entry of the secret grant names its checkout the
+same way. The entries of a grant of one checkout name no checkout. A
+workspace with no checkout uses its own name and stable id. Every workspace of the same repositories in the same folders on
 the machine shares the file. Nothing deletes it: `mxv
 remove` and `mxv archive` leave it, and moving it away makes the next `up`
 ask about every unit again. A grant only grows. `Phase::grant` takes the

@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{
-    Asked, Grant, GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead, grant,
-    grant_secrets, holds, path, read, read_secrets, revoke, secrets_path,
+    Asked, Grant, GrantPlace, GrantRequest, GrantScope, Grants, Growth, Revoked, SecretGrants,
+    SecretRead, SecretRequest, grant, grant_secrets, holds, path, read, read_secrets, revoke,
+    secrets_path,
 };
 use crate::error::PhaseError;
 use crate::name::AppName;
@@ -26,17 +27,34 @@ fn sandboxed(write: &[&str], connect: &[&str]) -> Grant {
     })
 }
 
-fn request(entries: &[(&str, Grant)]) -> BTreeMap<AppName, Grant> {
+fn request(entries: &[(&str, Grant)]) -> BTreeMap<AppName, GrantRequest> {
     entries
         .iter()
-        .map(|(name, grant)| (app(name), grant.clone()))
+        .map(|(name, grant)| (app(name), GrantRequest::from(grant.clone())))
+        .collect()
+}
+
+/// Returns a request of the apps `entries`, each declared by `from`.
+fn request_from(from: &GrantPlace, entries: &[(&str, Grant)]) -> BTreeMap<AppName, GrantRequest> {
+    entries
+        .iter()
+        .map(|(name, grant)| {
+            (
+                app(name),
+                GrantRequest::new(grant.clone(), Some(from.clone())),
+            )
+        })
         .collect()
 }
 
 fn granted(entries: &[(&str, Grant)]) -> Grants {
-    Grants {
-        apps: request(entries),
+    let mut grants = Grants::default();
+    for (name, grant) in entries {
+        grants
+            .apps
+            .insert(app(name), super::Entry::new(None, grant.clone()));
     }
+    grants
 }
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -252,6 +270,7 @@ fn the_lines_name_each_unit_in_plain_words_and_hold_no_hash() {
             (app("web"), Asked::More(web)),
             (app("worker"), Asked::New(Grant::Unsandboxed)),
         ]),
+        places: BTreeMap::new(),
     };
 
     assert_eq!(
@@ -274,12 +293,31 @@ fn secret(variable: &str, reference: &str) -> SecretRead {
     SecretRead::new(variable, "1password", reference)
 }
 
-fn reads(entries: &[(&str, SecretRead)]) -> BTreeMap<AppName, Vec<SecretRead>> {
+fn reads(entries: &[(&str, SecretRead)]) -> BTreeMap<AppName, SecretRequest> {
     let mut reads: BTreeMap<AppName, Vec<SecretRead>> = BTreeMap::new();
     for (name, read) in entries {
         reads.entry(app(name)).or_default().push(read.clone());
     }
     reads
+        .into_iter()
+        .map(|(app, reads)| (app, SecretRequest::from(reads)))
+        .collect()
+}
+
+/// Returns the reads `entries`, each of an app that `from` declares.
+fn reads_from(
+    from: &GrantPlace,
+    entries: &[(&str, SecretRead)],
+) -> BTreeMap<AppName, SecretRequest> {
+    reads(entries)
+        .into_iter()
+        .map(|(app, request)| {
+            (
+                app,
+                SecretRequest::new(request.reads().to_vec(), Some(from.clone())),
+            )
+        })
+        .collect()
 }
 
 /// 2026-11-27T21:00:00Z, as seconds since the Unix epoch.
@@ -652,6 +690,15 @@ fn a_scope_with_checkout_folders_names_another_file_than_one_without() {
 
     assert_ne!(auth_web.stem(), without.stem());
     assert_ne!(auth_web.stem(), web_auth.stem());
+    let state = std::path::Path::new("/state");
+    assert_ne!(
+        secrets_path(state, &auth_web),
+        secrets_path(state, &without)
+    );
+    assert_ne!(
+        secrets_path(state, &auth_web),
+        secrets_path(state, &web_auth)
+    );
     assert_eq!(auth_web.stem(), reordered.stem());
     assert_eq!(auth_web, reordered);
     assert_ne!(auth_web, web_auth);
@@ -673,7 +720,8 @@ fn a_scope_with_checkout_folders_names_another_file_than_one_without() {
 fn a_scope_without_checkout_folders_keeps_its_file_name() {
     let state = tempfile::tempdir().unwrap();
     let scope = GrantScope::new("my repo", [PathBuf::from("/a"), PathBuf::from("/b")]);
-    let growth = Grants::default().growth(&request(&[("api", Grant::Unsandboxed)]));
+    let from = GrantPlace::Checkout(PathBuf::from("/a"));
+    let growth = Grants::default().growth(&request_from(&from, &[("api", Grant::Unsandboxed)]));
 
     grant(state.path(), &scope, &growth, WAIT).unwrap();
 
@@ -742,4 +790,298 @@ fn a_grant_file_of_another_folder_layout_is_refused() {
         permissions.to_string().contains("other checkout folders"),
         "{permissions}"
     );
+}
+
+fn x() -> GrantPlace {
+    GrantPlace::Checkout(PathBuf::from("/src/x"))
+}
+
+fn y() -> GrantPlace {
+    GrantPlace::Checkout(PathBuf::from("/src/y"))
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the grant files that phase wrote"
+)]
+fn a_grant_entry_names_the_checkout_of_its_app() {
+    let state = tempfile::tempdir().unwrap();
+    let scope = layout("auth", "web");
+    let mut requested = request_from(&x(), &[("auth-api", Grant::Unsandboxed)]);
+    requested.extend(request_from(
+        &GrantPlace::Workspace,
+        &[("proxy", Grant::Unsandboxed)],
+    ));
+    let growth = Grants::default().growth(&requested);
+    grant(state.path(), &scope, &growth, WAIT).unwrap();
+    let asked = reads_from(&y(), &[("web-api", secret("TOKEN", "op://acme/api/token"))]);
+    grant_secrets(
+        state.path(),
+        &scope,
+        &asked,
+        std::time::UNIX_EPOCH + GRANTED_AT,
+        WAIT,
+    )
+    .unwrap();
+
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path(state.path(), &scope)).unwrap())
+            .unwrap();
+    let secrets: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(secrets_path(state.path(), &scope)).unwrap())
+            .unwrap();
+    assert_eq!(
+        written["apps"],
+        serde_json::json!({
+            "auth-api": { "unsandboxed": true, "from": { "checkout": "/src/x" } },
+            "proxy": { "unsandboxed": true, "from": "workspace" },
+        })
+    );
+    assert_eq!(
+        secrets["apps"]["web-api"][0]["from"],
+        serde_json::json!({ "checkout": "/src/y" })
+    );
+    let grants = read(state.path(), &scope).unwrap().unwrap();
+    assert!(grants.growth(&requested).is_empty());
+    let secret_grants = read_secrets(state.path(), &scope).unwrap().unwrap();
+    assert!(secret_grants.missing(&asked).is_empty());
+}
+
+#[test]
+fn a_grant_entry_covers_a_request_only_from_the_checkout_it_names() {
+    let state = tempfile::tempdir().unwrap();
+    let scope = layout("auth", "web");
+    let growth = Grants::default().growth(&request_from(
+        &x(),
+        &[("auth-api", sandboxed(&["target"], &[]))],
+    ));
+    grant(state.path(), &scope, &growth, WAIT).unwrap();
+    let grants = read(state.path(), &scope).unwrap().unwrap();
+
+    let from_y = grants.growth(&request_from(&y(), &[("auth-api", sandboxed(&[], &[]))]));
+    let from_workspace = grants.growth(&request_from(
+        &GrantPlace::Workspace,
+        &[("auth-api", sandboxed(&[], &[]))],
+    ));
+    let from_x = grants.growth(&request_from(&x(), &[("auth-api", sandboxed(&[], &[]))]));
+
+    let asked: Vec<(&AppName, &Asked)> = from_y.apps().collect();
+    assert_eq!(
+        asked,
+        [(&app("auth-api"), &Asked::New(sandboxed(&[], &[])))]
+    );
+    assert_eq!(from_workspace.apps().count(), 1);
+    assert!(from_x.is_empty());
+}
+
+#[test]
+fn a_grant_entry_names_the_checkout_of_the_latest_yes() {
+    let state = tempfile::tempdir().unwrap();
+    let scope = layout("auth", "web");
+    let first = Grants::default().growth(&request_from(
+        &x(),
+        &[("auth-api", sandboxed(&["target"], &[]))],
+    ));
+    grant(state.path(), &scope, &first, WAIT).unwrap();
+    let grants = read(state.path(), &scope).unwrap().unwrap();
+    let second = grants.growth(&request_from(
+        &y(),
+        &[("auth-api", sandboxed(&["out"], &[]))],
+    ));
+
+    grant(state.path(), &scope, &second, WAIT).unwrap();
+
+    let grants = read(state.path(), &scope).unwrap().unwrap();
+    assert_eq!(
+        grants.get(&app("auth-api")),
+        Some(&sandboxed(&["out"], &[]))
+    );
+    assert!(
+        grants
+            .growth(&request_from(
+                &y(),
+                &[("auth-api", sandboxed(&["out"], &[]))]
+            ))
+            .is_empty()
+    );
+    assert_eq!(
+        grants
+            .growth(&request_from(
+                &x(),
+                &[("auth-api", sandboxed(&["target"], &[]))]
+            ))
+            .apps()
+            .count(),
+        1
+    );
+}
+
+/// Plants at the grant files of `scope` under `state` a permission entry
+/// and a secret entry of the app `auth-api`, each with `from` set to
+/// `from`, or with no `from` when it is `None`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test plants grant files by hand"
+)]
+fn planted(state: &std::path::Path, scope: &GrantScope, from: Option<serde_json::Value>) {
+    let checkouts = serde_json::json!([
+        { "source": "/src/x", "prefix": "auth" },
+        { "source": "/src/y", "prefix": "web" },
+    ]);
+    let mut entry = serde_json::json!({ "unsandboxed": true });
+    let mut secret = serde_json::json!({
+        "variable": "TOKEN",
+        "store": "1password",
+        "reference": "op://acme/api/token",
+        "granted_at": "2026-11-27T21:00:00Z",
+    });
+    if let Some(from) = from {
+        entry["from"] = from.clone();
+        secret["from"] = from;
+    }
+    let file = path(state, scope);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::json!({
+            "schema": "phase/grants/v1",
+            "paths": ["/src/x", "/src/y"],
+            "checkouts": checkouts,
+            "apps": { "auth-api": entry },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        secrets_path(state, scope),
+        serde_json::json!({
+            "schema": "phase/secret-grants/v1",
+            "paths": ["/src/x", "/src/y"],
+            "checkouts": checkouts,
+            "apps": { "auth-api": [secret] },
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_grant_entry_without_a_checkout_covers_nothing_in_a_scope_with_checkouts() {
+    let state = tempfile::tempdir().unwrap();
+    let scope = layout("auth", "web");
+    planted(state.path(), &scope, None);
+
+    let grants = read(state.path(), &scope).unwrap().unwrap();
+    let secret_grants = read_secrets(state.path(), &scope).unwrap().unwrap();
+
+    for from in [x(), y(), GrantPlace::Workspace] {
+        assert_eq!(
+            grants
+                .growth(&request_from(&from, &[("auth-api", Grant::Unsandboxed)]))
+                .apps()
+                .count(),
+            1,
+            "{from:?}"
+        );
+        let asked = reads_from(
+            &from,
+            &[("auth-api", secret("TOKEN", "op://acme/api/token"))],
+        );
+        assert_eq!(secret_grants.missing(&asked), asked, "{from:?}");
+    }
+    assert_eq!(
+        grants
+            .growth(&request(&[("auth-api", Grant::Unsandboxed)]))
+            .apps()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_secret_entry_covers_a_read_only_from_the_checkout_it_names() {
+    let state = tempfile::tempdir().unwrap();
+    let scope = layout("auth", "web");
+    let read = secret("TOKEN", "op://acme/api/token");
+    grant_secrets(
+        state.path(),
+        &scope,
+        &reads_from(&x(), &[("auth-api", read.clone())]),
+        std::time::UNIX_EPOCH + GRANTED_AT,
+        WAIT,
+    )
+    .unwrap();
+    let grants = read_secrets(state.path(), &scope).unwrap().unwrap();
+    let from_y = reads_from(&y(), &[("auth-api", read.clone())]);
+
+    assert!(
+        grants
+            .missing(&reads_from(&x(), &[("auth-api", read.clone())]))
+            .is_empty()
+    );
+    assert_eq!(grants.missing(&from_y), from_y);
+    grant_secrets(
+        state.path(),
+        &scope,
+        &from_y,
+        std::time::UNIX_EPOCH + GRANTED_AT,
+        WAIT,
+    )
+    .unwrap();
+    let grants = read_secrets(state.path(), &scope).unwrap().unwrap();
+    assert!(grants.missing(&from_y).is_empty());
+    assert!(
+        grants
+            .missing(&reads_from(&x(), &[("auth-api", read)]))
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_grant_entry_that_names_a_checkout_outside_its_scope_is_refused() {
+    let state = tempfile::tempdir().unwrap();
+    let scope = layout("auth", "web");
+    planted(
+        state.path(),
+        &scope,
+        Some(serde_json::json!({ "checkout": "/src/z" })),
+    );
+
+    let permissions = read(state.path(), &scope).unwrap_err();
+    let secrets = read_secrets(state.path(), &scope).unwrap_err();
+
+    assert_eq!(permissions.code(), "phase::grants::unreadable");
+    assert_eq!(secrets.code(), "phase::grants::unreadable");
+    assert!(
+        permissions
+            .to_string()
+            .contains("not one of the grant's checkouts"),
+        "{permissions}"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test plants a grant file by hand"
+)]
+fn a_grant_entry_that_names_a_checkout_in_a_scope_without_checkouts_is_refused() {
+    let state = tempfile::tempdir().unwrap();
+    let file = path(state.path(), &scope());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::json!({
+            "schema": "phase/grants/v1",
+            "paths": ["/src/multiverse"],
+            "apps": { "api": { "unsandboxed": true, "from": "workspace" } },
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let error = read(state.path(), &scope()).unwrap_err();
+
+    assert_eq!(error.code(), "phase::grants::unreadable");
 }

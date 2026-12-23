@@ -229,6 +229,11 @@ pub struct Manifest {
     /// file that declares none adds no entry. The tables name units by
     /// their names in their own file.
     pub needs: BTreeMap<Holder, Declared>,
+    /// The file that declares each process of a workspace's merged
+    /// manifest, by the process's merged name: the workspace manifest, or
+    /// the `mxv.toml` of the checkout in a folder. A manifest read from one
+    /// file holds none.
+    pub declared_by: BTreeMap<String, Holder>,
     /// The `[deployed.<folder>]` tables of the workspace manifest, by
     /// folder. A workspace's checkout's own file holds none, because mxv
     /// drops its tables with a warning: only the workspace manifest marks
@@ -1729,8 +1734,9 @@ impl Manifest {
             needs: needs_of(text, path, &names, &mut warnings),
             warnings,
             deployed,
-            former_databases: FormerDatabases::default(),
-            mysql_prefix: None,
+            // A manifest of one file has no former databases, no mysql
+            // prefix and no declaring files.
+            ..Self::default()
         };
         check_cycle(&errors, &raw, &manifest)?;
         check_runnable(&errors, &raw, &manifest, joined)?;

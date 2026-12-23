@@ -58,7 +58,8 @@ pub use crate::env::{
 pub use crate::error::{NotRunnable, Operation, PhaseError, VolumeOwnerProblem};
 pub use crate::exit::exit_status;
 pub use crate::grants::{
-    Asked, Grant, GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead,
+    Asked, Grant, GrantPlace, GrantRequest, GrantScope, Grants, Growth, Revoked, SecretGrants,
+    SecretRead, SecretRequest,
 };
 pub use crate::logs::{LineSink, LogLine, LogNote, LogRequest, LogStream, MOST_TAIL_BYTES, tail};
 pub use crate::name::{

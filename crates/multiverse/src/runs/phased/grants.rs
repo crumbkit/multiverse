@@ -4,13 +4,14 @@
 
 use std::path::{Path, PathBuf};
 
-use phase::{GrantScope, Growth, Revoked, WorkspaceId};
+use phase::{GrantPlace, GrantRequest, GrantScope, Growth, Revoked, WorkspaceId};
 
 use super::id_of_record;
 use crate::error::Error;
 use crate::lookup::checkout_prefix;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
+use crate::needs::Holder;
 use crate::phase_plan::{self, Unrunnable};
 use crate::record::Workspace;
 use crate::runs::{Runs, WorkspaceLock};
@@ -200,6 +201,32 @@ fn checkouts_scope(workspace: &Workspace) -> Option<(GrantScope, String)> {
     ))
 }
 
+/// Returns the checkout of the unit `unit` of `workspace`'s merged
+/// `manifest`, which a grant entry names: the source directory of the
+/// checkout whose `mxv.toml` declares it, or the workspace manifest. It is
+/// `None` when the manifest names no file for the unit, such as a manifest
+/// read from one file, or when no checkout of the workspace is in the
+/// folder that it names.
+pub(super) fn place_of(
+    workspace: &Workspace,
+    manifest: &Manifest,
+    unit: &str,
+) -> Option<GrantPlace> {
+    match manifest.declared_by.get(unit)? {
+        Holder::Workspace => Some(GrantPlace::Workspace),
+        Holder::Checkout(folder) => workspace
+            .checkouts
+            .iter()
+            .find(|checkout| {
+                checkout.path.file_name().map_or_else(
+                    || checkout.name == *folder,
+                    |name| name.to_string_lossy() == folder.as_str(),
+                )
+            })
+            .map(|checkout| GrantPlace::Checkout(checkout.source.clone())),
+    }
+}
+
 impl Runs {
     /// Returns what the host units `units` of `workspace`'s `manifest`, by
     /// name, ask for beyond the grant of the workspace's repository, whose
@@ -220,6 +247,13 @@ impl Runs {
         if requested.is_empty() {
             return Ok(Ok(None));
         }
+        let requested = requested
+            .into_iter()
+            .map(|(app, grant)| {
+                let from = place_of(workspace, manifest, app.as_str());
+                (app, GrantRequest::new(grant, from))
+            })
+            .collect();
         let (scope, repository) = grant_scope(workspace, id);
         let growth = self
             .phase

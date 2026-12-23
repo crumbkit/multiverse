@@ -257,6 +257,11 @@ impl Manifest {
             deployed: self.deployed.clone(),
             former_databases: self.former_databases.clone(),
             mysql_prefix: None,
+            declared_by: self
+                .declared_by
+                .iter()
+                .map(|(name, holder)| (rename(name), holder.clone()))
+                .collect(),
         }
     }
 }
