@@ -215,7 +215,7 @@ mxv::archive::rename_unfinished exits 1
   field other = Text("triage-20261114")
 mxv::archive::manifest_disposable exits 1
   recovery Run(Call { target: Typed(["clean", "triage", "--disposable", "--idle", "0s", "--dry-run"]), slot: None, root: [] })
-  alternative After { repair: "check that the paths that the dry run lists hold nothing you want to keep", then: Run(Call { target: Typed(["clean", "triage", "--disposable", "--idle", "0s", "--yes"]), slot: None, root: [] }) }
+  alternative After { repair: "check that the paths that this error lists hold nothing you want to keep", then: Run(Call { target: Typed(["clean", "triage", "--disposable", "--idle", "0s", "--yes"]), slot: None, root: [] }) }
   alternative Terminal(Call { target: Typed(["archive", "--workspace", "triage"]), slot: None, root: [] })
   alternative Run(Call { target: Typed(["archive", "--workspace", "triage", "--force", "--yes"]), slot: None, root: [] })
   field name = Text("triage")

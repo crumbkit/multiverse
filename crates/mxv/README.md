@@ -2903,10 +2903,12 @@ is never followed. It refuses, and changes nothing, in these cases:
   disposable, such as `data/`, is deleted only when the person confirms it
   at the prompt, which names it, or passes `--force`. With `--yes` alone,
   the removal refuses with `mxv::workspace::ignored_files` and changes
-  nothing. Its first step is `mxv clean NAME --disposable --idle 0s
-  --dry-run`, which lists those paths, and its next step is `mxv clean NAME
-  --disposable --idle 0s --yes`, which deletes them and no other file. `mxv
-  archive -w NAME --yes` refuses such paths in the same way, with
+  nothing. The refusal's message and its `paths` field list those paths.
+  Its first step is `mxv clean NAME --disposable --idle 0s --dry-run`,
+  which shows what the clean would free and deletes nothing, and its next
+  step is `mxv clean NAME --disposable --idle 0s --yes`, which deletes the
+  workspace's disposable set, those paths with it, and no file outside
+  that set. `mxv archive -w NAME --yes` refuses such paths in the same way, with
   `mxv::archive::manifest_disposable`, and offers the same steps. The
   result lists such paths in `manifest_paths`. When a checkout's `mxv.toml` is invalid,
   mxv uses the built-in set and the config file's globs for it, and the

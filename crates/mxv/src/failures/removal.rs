@@ -29,8 +29,8 @@ pub(super) fn removal_words(name: &str, allow: Allow) -> Vec<String> {
 
 /// Returns the words after `mxv` of `mxv clean NAME --disposable --idle
 /// 0s` for the workspace `name`, followed by `last`, which deletes the
-/// workspace's disposable paths, those that only a repository's own
-/// `mxv.toml` declares too, and no other file.
+/// workspace's whole disposable set, the paths that only a repository's
+/// own `mxv.toml` declares included, and no file outside that set.
 fn clean_disposable_words(name: &str, last: &str) -> Vec<String> {
     ["clean", name, "--disposable", "--idle", "0s", last]
         .into_iter()
@@ -41,18 +41,20 @@ fn clean_disposable_words(name: &str, last: &str) -> Vec<String> {
 /// Returns the first step of a removal or an archive of the workspace
 /// `name` that only paths that a repository's own `mxv.toml` declares
 /// disposable stop: the dry run of the clean that would delete them, which
-/// lists them and changes nothing.
+/// shows what the clean would free and changes nothing. The refusal's own
+/// message lists the paths.
 pub(crate) fn clean_disposable_dry_run(name: &str) -> Recovery {
     Recovery::Run(Call::typed(clean_disposable_words(name, "--dry-run")))
 }
 
 /// Returns the step after [`clean_disposable_dry_run`]: once the reader
-/// has checked the paths that the dry run lists, the clean that deletes
-/// them and no other file. Its repair names no mxv command, because a
-/// command belongs in a typed call.
+/// has checked the paths that the refusal lists, the clean that deletes the
+/// workspace's disposable set, those paths with it, and no file outside
+/// that set. Its repair names no mxv command, because a command belongs in
+/// a typed call.
 pub(crate) fn clean_disposable(name: &str) -> Recovery {
     Recovery::after(
-        "check that the paths that the dry run lists hold nothing you want to keep",
+        "check that the paths that this error lists hold nothing you want to keep",
         Then::Run(Call::typed(clean_disposable_words(name, "--yes"))),
     )
 }

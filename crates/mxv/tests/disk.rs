@@ -617,8 +617,8 @@ fn remove_with_yes_refuses_a_path_that_only_the_manifest_declares_disposable() {
 
 /// The repair of the step that deletes the paths that only a manifest
 /// declares disposable.
-const CHECK_THE_DRY_RUN: &str =
-    "check that the paths that the dry run lists hold nothing you want to keep";
+const CHECK_THE_LISTED_PATHS: &str =
+    "check that the paths that this error lists hold nothing you want to keep";
 
 /// Commits and pushes an `mxv.toml` in `checkout` that alone declares
 /// `web/test-results/` disposable, ignores that directory, and writes a
@@ -681,7 +681,7 @@ fn refused_removal(setup: &Setup, checkout: &Path) -> Value {
             }),
             serde_json::json!({
                 "kind": "after",
-                "repair": CHECK_THE_DRY_RUN,
+                "repair": CHECK_THE_LISTED_PATHS,
                 "then": {
                     "kind": "run",
                     "call": "mxv clean reading-list --disposable --idle 0s --yes",
@@ -693,15 +693,91 @@ fn refused_removal(setup: &Setup, checkout: &Path) -> Value {
         "{document}"
     );
     let dry_run = words(&document["recovery"]["call"]);
-    let dry_run: Vec<&str> = dry_run.iter().map(String::as_str).collect();
-    let (exit, listed) = setup.json(&dry_run);
-    assert_eq!(exit, 0, "{listed}");
-    assert_eq!(
-        listed["data"][0]["manifest_paths"][0], "app: web/test-results/",
-        "{listed}"
-    );
+    let output = setup
+        .command(&dry_run.iter().map(String::as_str).collect::<Vec<_>>())
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{printed}");
+    // The dry run as the refusal prints it shows the workspace's row, and
+    // the row's paths are long fields that the text leaves out; the
+    // refusal's own message is what lists the paths.
+    assert!(printed.contains("reading-list"), "{printed}");
+    assert!(!printed.contains("test-results"), "{printed}");
     assert!(checkout.join("web/test-results/report.html").exists());
     document
+}
+
+/// Returns 40 directory names of over 150 characters each, as a generated
+/// report folder might be named.
+fn long_names() -> Vec<String> {
+    (0..40)
+        .map(|index| {
+            format!(
+                "{}{index:02}",
+                "nightly-end-to-end-browser-suite-reports-".repeat(4)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_removal_refused_for_many_long_manifest_only_paths_lists_every_one_in_text_and_json() {
+    let setup = Setup::new();
+    let checkout = setup.created("reading-list");
+    let names = long_names();
+    let globs: Vec<String> = names
+        .iter()
+        .map(|name| format!("\"web/{name}/\""))
+        .collect();
+    write_text(
+        &checkout.join("mxv.toml"),
+        &format!("disposable = [{}]\n", globs.join(", ")),
+    );
+    git(&checkout, &["add", "mxv.toml"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Declare reports"]);
+    git(&checkout, &["push", "--quiet", "origin", "HEAD"]);
+    let excluded: String = names.iter().map(|name| format!("web/{name}/\n")).collect();
+    write_text(
+        &checkout.join(".git/info/exclude"),
+        &format!(".env\ntarget/\nnode_modules/\n{excluded}"),
+    );
+    for name in &names {
+        write_text(&checkout.join("web").join(name).join("report.html"), "ok");
+    }
+    let output = setup
+        .command(&["remove", "reading-list", "--yes"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::workspace::ignored_files",
+        "{document}"
+    );
+    let message = document["message"].as_str().unwrap();
+    let mut listed: Vec<String> = document["fields"]["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_str().unwrap().to_owned())
+        .collect();
+    listed.sort();
+    let mut expected: Vec<String> = names
+        .iter()
+        .map(|name| format!("app: web/{name}/"))
+        .collect();
+    expected.sort();
+    assert_eq!(listed, expected, "{document}");
+    for path in &expected {
+        assert!(text.contains(path.as_str()), "{path} is not in\n{text}");
+        assert!(
+            message.contains(path.as_str()),
+            "{path} is not in {message}"
+        );
+    }
 }
 
 /// Runs the step of `refusal` that deletes the declared paths, and checks
