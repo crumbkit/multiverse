@@ -129,6 +129,7 @@ use crate::store;
 mod command;
 pub(crate) mod deployed;
 mod env_value;
+mod held;
 mod ignored;
 mod not_parsed;
 mod other_units;
@@ -1734,36 +1735,11 @@ impl Manifest {
             needs: needs_of(text, path, &names, &mut warnings),
             warnings,
             deployed,
-            // A manifest of one file has no former databases, no mysql
-            // prefix and no declaring files.
             ..Self::default()
         };
         check_cycle(&errors, &raw, &manifest)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
         Ok(manifest)
-    }
-
-    /// Returns the manifest with the needs and provides and the secret
-    /// sources of its own file, which a manifest read from one file holds
-    /// under [`Holder::Workspace`], held by `holder` in their place. A
-    /// checkout's own file marks no provider deployed, because the choice
-    /// belongs to the workspace, so its `[deployed.*]` tables are dropped
-    /// with a warning.
-    #[must_use]
-    pub(crate) fn held_by(mut self, holder: Holder) -> Self {
-        if let Some(declared) = self.needs.remove(&Holder::Workspace) {
-            self.needs.insert(holder.clone(), declared);
-        }
-        if let Some(sources) = self.secret_sources.remove(&Holder::Workspace) {
-            self.secret_sources.insert(holder.clone(), sources);
-        }
-        if matches!(holder, Holder::Checkout(_))
-            && let Some(warning) = deployed::dropped_warning(&self)
-        {
-            self.warnings.push(warning);
-            self.deployed.clear();
-        }
-        self
     }
 
     /// Returns the process or container `name`, or `None`.

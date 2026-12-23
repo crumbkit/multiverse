@@ -271,7 +271,7 @@ fn a_merged_manifest_names_the_file_that_declares_each_process() {
 }
 
 #[test]
-fn a_manifest_read_from_one_file_names_no_file_for_its_processes() {
+fn the_manifest_of_a_workspace_with_one_checkout_names_its_checkout_for_its_processes() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = workspace(dir.path());
     write(
@@ -281,7 +281,10 @@ fn a_manifest_read_from_one_file_names_no_file_for_its_processes() {
 
     let manifest = workspace.manifest().unwrap().unwrap();
 
-    assert!(manifest.declared_by.is_empty());
+    assert_eq!(
+        manifest.declared_by,
+        BTreeMap::from([("server".to_owned(), Holder::Checkout("app".to_owned()))])
+    );
 }
 
 #[test]

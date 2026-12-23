@@ -377,9 +377,8 @@ fn declare<'a>(
 
 /// Moves the units, ports and warnings of `from` into `into`, with each
 /// process's `cwd`, its `starmap` file and each write path of its
-/// permissions other than `$STATE` made absolute below `root`, and each
-/// process declared by `holder`, the file that `from` was read from.
-fn absorb(into: &mut Manifest, from: Manifest, root: &Path, holder: &Holder) {
+/// permissions other than `$STATE` made absolute below `root`.
+fn absorb(into: &mut Manifest, from: Manifest, root: &Path) {
     for (name, mut process) in from.processes {
         process.cwd = if process.cwd == Path::new(".") {
             root.to_path_buf()
@@ -400,9 +399,9 @@ fn absorb(into: &mut Manifest, from: Manifest, root: &Path, holder: &Holder) {
                 })
                 .collect();
         }
-        into.declared_by.insert(name.clone(), holder.clone());
         into.processes.insert(name, process);
     }
+    into.declared_by.extend(from.declared_by);
     into.containers.extend(from.containers);
     into.ports.extend(from.ports);
     into.routes.extend(from.routes);
@@ -941,7 +940,7 @@ impl Workspace {
             // workspace's directory.
             into.disposable.clone_from(&manifest.disposable);
             into.clone_on_new.clone_from(&manifest.clone_on_new);
-            absorb(into, manifest, &self.path, &Holder::Workspace);
+            absorb(into, manifest.held_by(Holder::Workspace), &self.path);
         }
         for (path, checkout, mut renamed) in checkouts {
             let own = checkout_prefix(&checkout.name);
@@ -953,13 +952,7 @@ impl Workspace {
                 checkout_prefix(&checkout.name),
                 renamed.services.clone(),
             ));
-            let holder = holder_of(checkout);
-            absorb(
-                into,
-                renamed.held_by(holder.clone()),
-                &checkout.path,
-                &holder,
-            );
+            absorb(into, renamed.held_by(holder_of(checkout)), &checkout.path);
         }
         if let Some(merged) = &mut merged {
             merged.former_databases = FormerDatabases::of(
@@ -998,7 +991,6 @@ fn emptied(manifest: &Manifest) -> Manifest {
     empty.needs.clear();
     empty.deployed.clear();
     empty.former_databases = FormerDatabases::default();
-    empty.declared_by.clear();
     empty.disposable.clear();
     empty.clone_on_new.clear();
     empty
