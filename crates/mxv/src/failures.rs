@@ -734,6 +734,15 @@ fn settings() -> String {
 /// the flags that `allow` stands for, followed by `last`, such as
 /// `["remove", "notes", "--force", "--yes"]`.
 fn remove_words(name: &str, allow: Allow, last: &str) -> Vec<String> {
+    let mut words = removal_words(name, allow);
+    words.push(last.to_owned());
+    words
+}
+
+/// Returns the words after `mxv` of a removal of the workspace `name` with
+/// the flags that `allow` stands for, such as `["remove", "notes",
+/// "--force"]`.
+fn removal_words(name: &str, allow: Allow) -> Vec<String> {
     let mut words = vec!["remove".to_owned(), name.to_owned()];
     if allow.discard_changes {
         words.push("--force".to_owned());
@@ -741,8 +750,37 @@ fn remove_words(name: &str, allow: Allow, last: &str) -> Vec<String> {
     if allow.delete_unmerged {
         words.push("--delete-unmerged".to_owned());
     }
-    words.push(last.to_owned());
     words
+}
+
+/// Returns the words after `mxv` of `mxv clean NAME --disposable --idle
+/// 0s` for the workspace `name`, followed by `last`, which deletes the
+/// workspace's disposable paths, those that only a repository's own
+/// `mxv.toml` declares too, and no other file.
+fn clean_disposable_words(name: &str, last: &str) -> Vec<String> {
+    ["clean", name, "--disposable", "--idle", "0s", last]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Returns the first step of a removal or an archive of the workspace
+/// `name` that only paths that a repository's own `mxv.toml` declares
+/// disposable stop: the dry run of the clean that would delete them, which
+/// lists them and changes nothing.
+pub(crate) fn clean_disposable_dry_run(name: &str) -> Recovery {
+    Recovery::Run(Call::typed(clean_disposable_words(name, "--dry-run")))
+}
+
+/// Returns the step after [`clean_disposable_dry_run`]: once the reader
+/// has checked the paths that the dry run lists, the clean that deletes
+/// them and no other file. Its repair names no mxv command, because a
+/// command belongs in a typed call.
+pub(crate) fn clean_disposable(name: &str) -> Recovery {
+    Recovery::after(
+        "check that the paths that the dry run lists hold nothing you want to keep",
+        Then::Run(Call::typed(clean_disposable_words(name, "--yes"))),
+    )
 }
 
 /// Returns the command line of a removal of the workspace `name` that
@@ -904,9 +942,7 @@ impl Failure for MxvFailure {
                 "move the ignored files you want to keep out of the checkout and run `{}` again; `--force` deletes them with the workspace",
                 remove_line(name, *allow)
             )),
-            Self::ManifestDisposable { name, .. } => Recovery::hint(format!(
-                "check that the paths hold nothing you want to keep, then answer the prompt of `mxv remove {name}` at a terminal, or pass `--force`, which deletes them with the workspace"
-            )),
+            Self::ManifestDisposable { name, .. } => clean_disposable_dry_run(name),
             Self::Changed { name, allow } => {
                 Recovery::Run(Call::typed(remove_words(name, *allow, "--dry-run")))
             }
@@ -1030,11 +1066,14 @@ impl Failure for MxvFailure {
 
     fn alternatives(&self) -> Vec<Recovery> {
         match self {
-            Self::Dirty { name, allow, .. }
-            | Self::IgnoredFiles { name, allow, .. }
-            | Self::ManifestDisposable { name, allow, .. } => {
+            Self::Dirty { name, allow, .. } | Self::IgnoredFiles { name, allow, .. } => {
                 vec![run_removal(name, forced(*allow))]
             }
+            Self::ManifestDisposable { name, allow, .. } => vec![
+                clean_disposable(name),
+                Recovery::Terminal(Call::typed(removal_words(name, *allow))),
+                run_removal(name, forced(*allow)),
+            ],
             Self::StrayCommits { name, allow, .. } | Self::Unpushed { name, allow, .. } => {
                 vec![run_removal(name, unmerged(*allow))]
             }

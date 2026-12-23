@@ -10,6 +10,7 @@ use multiverse::{
 };
 
 use crate::command;
+use crate::failures::{clean_disposable, clean_disposable_dry_run};
 use crate::question::seen;
 
 pub(crate) mod remedy;
@@ -276,7 +277,10 @@ pub(crate) enum ArchiveFailure {
     /// disposable.
     #[failure(
         code = ARCHIVE_MANIFEST_DISPOSABLE,
-        hint = "run `mxv archive -w {name}` without --yes and answer the prompt, or pass --force",
+        recovery = clean_disposable_dry_run(name),
+        alternative = clean_disposable(name),
+        alternative = Recovery::Terminal(Call::typed(archive_words(name, &[]))),
+        alternative = Recovery::Run(Call::typed(archive_words(name, &["--force", "--yes"]))),
         field(name = name, paths = FieldValue::list(paths.iter()))
     )]
     ManifestDisposable {
@@ -648,6 +652,17 @@ fn archived_origin_refused(folder: &str, refusal: RepoUrlError) -> Recovery {
         "make the workspace again with `mxv new`, or change the origin in the archive's record for the clone {} to {to}",
         printable(folder)
     ))
+}
+
+/// Returns the words after `mxv` of an archive of the workspace `name`
+/// followed by `flags`, such as `["archive", "--workspace", "notes",
+/// "--force", "--yes"]`.
+fn archive_words(name: &str, flags: &[&str]) -> Vec<String> {
+    ["archive", "--workspace", name]
+        .into_iter()
+        .chain(flags.iter().copied())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Returns the recovery of the name `name`, which an archive that got as

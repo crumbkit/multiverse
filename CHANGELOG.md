@@ -47,6 +47,15 @@ workspace may need to act on.
 
 ### Changed
 
+- When the only thing that stops `mxv remove NAME --yes` or `mxv archive
+  -w NAME --yes` is a path that only a repository's own `mxv.toml`
+  declares disposable, the refusal's first step is `mxv clean NAME
+  --disposable --idle 0s --dry-run`, which lists those paths, and its next
+  step is `mxv clean NAME --disposable --idle 0s --yes`, which deletes them
+  and no other file. The prompt and `--force` steps follow as
+  alternatives. The code and message of each refusal do not change, and
+  `--json` carries the steps as `run`, `after` and `terminal` steps in
+  place of a `hint`.
 - Before you upgrade, if you set `CRUMBKIT_USAGE_LOG=off` to keep mxv's
   usage log off, set `MXV_USAGE_LOG=off` as well. mxv now reads only
   `MXV_USAGE_LOG`, with the same values as before: `off`, or any
