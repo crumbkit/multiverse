@@ -199,6 +199,38 @@ fn up_refuses_two_units_of_two_mysql_services_with_one_account() {
 }
 
 #[test]
+fn up_names_the_two_mysql_accounts_and_the_fix_in_the_owner_signed_words() {
+    let setup = Setup::new();
+    setup.with_workspace_manifest(&manifest(
+        &[
+            ("checkout-payments-worker-49976", &["db0"]),
+            ("checkout-payments-worker-86949", &["db1"]),
+        ],
+        &["db0", "db1"],
+    ));
+    let (exit, document) = setup.json(&["up", "-w", WORKSPACE]);
+    assert_eq!(exit, 1, "{document}");
+    let manifest = setup
+        .root()
+        .join("workspaces")
+        .join(WORKSPACE)
+        .join("mxv.toml");
+    assert_eq!(
+        document["message"],
+        format!(
+            "{}: the MySQL accounts `checkout-payments-worker-49976.db0` and `checkout-payments-worker-86949.db1` would both be named `checkout-payments-worke-41e58df7`, because mxv shortens an account name longer than 32 bytes, MySQL's limit",
+            manifest.display()
+        ),
+        "{document}"
+    );
+    assert_eq!(
+        document["recovery"]["text"],
+        "rename one of these units or mysql services in the mxv.toml that declares it",
+        "{document}"
+    );
+}
+
+#[test]
 fn up_refuses_one_unit_with_one_account_for_two_mysql_services() {
     let services = [
         "checkout-payments-store-82879",

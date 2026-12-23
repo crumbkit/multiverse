@@ -108,7 +108,7 @@ impl fmt::Display for DatabaseProblem {
                 account,
             } => write!(
                 formatter,
-                "the MySQL account names `{}` and `{}` both become `{}` when mxv shortens them to MySQL's limit of {MOST_ACCOUNT_BYTES} bytes",
+                "the MySQL accounts `{}` and `{}` would both be named `{}`, because mxv shortens an account name longer than {MOST_ACCOUNT_BYTES} bytes, MySQL's limit",
                 printable(name),
                 printable(other),
                 printable(account)
