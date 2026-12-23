@@ -628,3 +628,118 @@ fn growth_that_runs_nothing_outside_the_sandbox_counts_no_unsandboxed_unit() {
 
     assert_eq!(growth.unsandboxed(), 0);
 }
+
+/// Returns the scope of the repositories `/src/x` and `/src/y` in a
+/// workspace whose checkouts of them have the prefixes `x_prefix` and
+/// `y_prefix`.
+fn layout(x_prefix: &str, y_prefix: &str) -> GrantScope {
+    GrantScope::new("x-y", [PathBuf::from("/src/x"), PathBuf::from("/src/y")]).with_checkouts([
+        (PathBuf::from("/src/y"), y_prefix.to_owned()),
+        (PathBuf::from("/src/x"), x_prefix.to_owned()),
+    ])
+}
+
+#[test]
+fn a_scope_with_checkout_folders_names_another_file_than_one_without() {
+    let without = GrantScope::new("x-y", [PathBuf::from("/src/x"), PathBuf::from("/src/y")]);
+    let auth_web = layout("auth", "web");
+    let web_auth = layout("web", "auth");
+    let reordered = GrantScope::new("x-y", [PathBuf::from("/src/y"), PathBuf::from("/src/x")])
+        .with_checkouts([
+            (PathBuf::from("/src/x"), "auth".to_owned()),
+            (PathBuf::from("/src/y"), "web".to_owned()),
+        ]);
+
+    assert_ne!(auth_web.stem(), without.stem());
+    assert_ne!(auth_web.stem(), web_auth.stem());
+    assert_eq!(auth_web.stem(), reordered.stem());
+    assert_eq!(auth_web, reordered);
+    assert_ne!(auth_web, web_auth);
+    assert_eq!(
+        auth_web.checkouts(),
+        [
+            (PathBuf::from("/src/x"), "auth".to_owned()),
+            (PathBuf::from("/src/y"), "web".to_owned()),
+        ]
+    );
+    assert!(auth_web.stem().starts_with("x-y-"));
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the grant file that phase wrote"
+)]
+fn a_scope_without_checkout_folders_keeps_its_file_name() {
+    let state = tempfile::tempdir().unwrap();
+    let scope = GrantScope::new("my repo", [PathBuf::from("/a"), PathBuf::from("/b")]);
+    let growth = Grants::default().growth(&request(&[("api", Grant::Unsandboxed)]));
+
+    grant(state.path(), &scope, &growth, WAIT).unwrap();
+
+    // The file name that every phase before checkout folders wrote.
+    assert_eq!(scope.stem(), "my-repo-bf40d84a6186afb3");
+    assert_eq!(scope.clone().with_checkouts([]).stem(), scope.stem());
+    let file = state.path().join("grants/my-repo-bf40d84a6186afb3.json");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "schema": "phase/grants/v1",
+            "paths": ["/a", "/b"],
+            "apps": { "api": { "unsandboxed": true } },
+        })
+    );
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the grant file that phase wrote and moves it to another name"
+)]
+fn a_grant_file_of_another_folder_layout_is_refused() {
+    let state = tempfile::tempdir().unwrap();
+    let granted_layout = layout("auth", "web");
+    let other_layout = layout("web", "auth");
+    granted_both(state.path(), &granted_layout);
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(path(state.path(), &granted_layout)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        written["checkouts"],
+        serde_json::json!([
+            { "source": "/src/x", "prefix": "auth" },
+            { "source": "/src/y", "prefix": "web" },
+        ])
+    );
+    assert!(read(state.path(), &granted_layout).unwrap().is_some());
+    assert!(
+        read_secrets(state.path(), &granted_layout)
+            .unwrap()
+            .is_some()
+    );
+    // A person or a process moves the files to the names of the other
+    // layout.
+    std::fs::rename(
+        path(state.path(), &granted_layout),
+        path(state.path(), &other_layout),
+    )
+    .unwrap();
+    std::fs::rename(
+        secrets_path(state.path(), &granted_layout),
+        secrets_path(state.path(), &other_layout),
+    )
+    .unwrap();
+
+    let permissions = read(state.path(), &other_layout).unwrap_err();
+    let secrets = read_secrets(state.path(), &other_layout).unwrap_err();
+
+    assert_eq!(permissions.code(), "phase::grants::unreadable");
+    assert_eq!(secrets.code(), "phase::grants::unreadable");
+    assert!(
+        permissions.to_string().contains("other checkout folders"),
+        "{permissions}"
+    );
+}

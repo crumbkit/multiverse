@@ -1,0 +1,234 @@
+//! The secret grant file of a scope: which secrets a person let the host
+//! read for each app, beside the permission grant of the same scope.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    CheckoutRecord, GRANTS_DIR, GrantScope, SECRETS_EXTENSION, SECRETS_SCHEMA_PREFIX,
+    SECRETS_VERSION, check_scope, checkout_records, read_versioned, unreadable,
+};
+use crate::error::PhaseError;
+use crate::name::AppName;
+use crate::record::store::{Unreplaced, replace_file, secure_dir, take_lock};
+
+/// One secret that a host reads for an app: the variable that receives
+/// it, the store that holds it, such as `1password`, and the reference the
+/// store reads, such as `op://acme-staging/auth/credential`. It never holds
+/// a value.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SecretRead {
+    /// The variable that receives the secret.
+    variable: String,
+    /// The store that holds it.
+    store: String,
+    /// The reference the store reads.
+    reference: String,
+}
+
+impl SecretRead {
+    /// Returns the read of `reference` from `store` into `variable`.
+    #[must_use]
+    pub fn new(variable: &str, store: &str, reference: &str) -> Self {
+        Self {
+            variable: variable.to_owned(),
+            store: store.to_owned(),
+            reference: reference.to_owned(),
+        }
+    }
+
+    /// Returns the variable that receives the secret.
+    #[must_use]
+    pub fn variable(&self) -> &str {
+        &self.variable
+    }
+
+    /// Returns the store that holds the secret.
+    #[must_use]
+    pub fn store(&self) -> &str {
+        &self.store
+    }
+
+    /// Returns the reference that the store reads.
+    #[must_use]
+    pub fn reference(&self) -> &str {
+        &self.reference
+    }
+}
+
+/// One entry of a secret grant file: a read and when a person granted it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretEntry {
+    /// The variable that receives the secret.
+    variable: String,
+    /// The store that holds it.
+    store: String,
+    /// The reference the store reads.
+    reference: String,
+    /// When the person answered yes, in UTC, such as
+    /// `2026-11-27T21:00:00Z`.
+    granted_at: String,
+}
+
+impl SecretEntry {
+    /// Reports whether the entry grants `read`.
+    fn grants(&self, read: &SecretRead) -> bool {
+        self.variable == read.variable
+            && self.store == read.store
+            && self.reference == read.reference
+    }
+}
+
+/// The secrets that a person let a host read for the apps of one scope.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SecretGrants {
+    /// Each app's entries, in the order they were granted.
+    apps: BTreeMap<AppName, Vec<SecretEntry>>,
+}
+
+impl SecretGrants {
+    /// Returns each read of `requested` that no entry grants, by app. A
+    /// read is granted only to the app that its entry names, and only for
+    /// the same variable, store and reference, so a changed reference is
+    /// not granted. It writes nothing.
+    #[must_use]
+    pub fn missing(
+        &self,
+        requested: &BTreeMap<AppName, Vec<SecretRead>>,
+    ) -> BTreeMap<AppName, Vec<SecretRead>> {
+        requested
+            .iter()
+            .filter_map(|(app, reads)| {
+                let granted = self.apps.get(app).map_or(&[][..], Vec::as_slice);
+                let missing: Vec<SecretRead> = reads
+                    .iter()
+                    .filter(|read| !granted.iter().any(|entry| entry.grants(read)))
+                    .cloned()
+                    .collect();
+                (!missing.is_empty()).then(|| (app.clone(), missing))
+            })
+            .collect()
+    }
+}
+
+/// The secret grant file as JSON.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretGrantsRecord {
+    /// The schema, `phase/secret-grants/v1`.
+    schema: String,
+    /// The scope's source directories.
+    paths: Vec<PathBuf>,
+    /// The scope's checkouts, left out of the file when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checkouts: Vec<CheckoutRecord>,
+    /// Each app's entries.
+    apps: BTreeMap<AppName, Vec<SecretEntry>>,
+}
+
+/// Returns the path of the secret grant file of `scope` under `state_dir`.
+pub(crate) fn secrets_path(state_dir: &Path, scope: &GrantScope) -> PathBuf {
+    state_dir
+        .join(GRANTS_DIR)
+        .join(format!("{}.{SECRETS_EXTENSION}", scope.stem()))
+}
+
+/// Returns the secret grants of `scope` under `state_dir`, or `None` when
+/// it has no secret grant file.
+///
+/// # Errors
+///
+/// Returns the errors of [`read`], for the secret grant file.
+pub(crate) fn read_secrets(
+    state_dir: &Path,
+    scope: &GrantScope,
+) -> Result<Option<SecretGrants>, PhaseError> {
+    let path = secrets_path(state_dir, scope);
+    let Some(bytes) = read_versioned(&path, SECRETS_SCHEMA_PREFIX, SECRETS_VERSION)? else {
+        return Ok(None);
+    };
+    let record: SecretGrantsRecord =
+        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
+    check_scope(&path, scope, &record.paths, &record.checkouts)?;
+    Ok(Some(SecretGrants { apps: record.apps }))
+}
+
+/// Adds each read of `asked` to the secret grants of `scope` under
+/// `state_dir`, granted at `now`, while it holds the file's lock, waiting
+/// at most `wait`, and returns the grants as written. It reads the file
+/// again under the lock, so two grants at once keep both additions, and a
+/// read that is already granted keeps its first entry.
+///
+/// # Errors
+///
+/// Returns the errors of [`read_secrets`], [`PhaseError::GrantsBusy`] when
+/// another grant holds the lock for all of `wait`, and
+/// [`PhaseError::StateUnwritable`] when the file cannot be written.
+pub(crate) fn grant_secrets(
+    state_dir: &Path,
+    scope: &GrantScope,
+    asked: &BTreeMap<AppName, Vec<SecretRead>>,
+    now: SystemTime,
+    wait: Duration,
+) -> Result<SecretGrants, PhaseError> {
+    let dir = state_dir.join(GRANTS_DIR);
+    secure_dir(&dir)?;
+    let target = secrets_path(state_dir, scope);
+    let lock_path = dir.join(format!("{}.{SECRETS_EXTENSION}.lock", scope.stem()));
+    let Some(_lock) = take_lock(&lock_path, wait, &|| false)? else {
+        return Err(PhaseError::GrantsBusy {
+            path: lock_path,
+            waited: wait,
+        });
+    };
+    let mut grants = read_secrets(state_dir, scope)?.unwrap_or_default();
+    let granted_at = utc_text(now);
+    for (app, reads) in grants.missing(asked) {
+        grants
+            .apps
+            .entry(app)
+            .or_default()
+            .extend(reads.into_iter().map(|read| SecretEntry {
+                variable: read.variable,
+                store: read.store,
+                reference: read.reference,
+                granted_at: granted_at.clone(),
+            }));
+    }
+    let record = SecretGrantsRecord {
+        schema: format!("{SECRETS_SCHEMA_PREFIX}{SECRETS_VERSION}"),
+        paths: scope.paths.clone(),
+        checkouts: checkout_records(scope),
+        apps: grants.apps.clone(),
+    };
+    let mut bytes =
+        serde_json::to_vec_pretty(&record).map_err(|error| PhaseError::StateUnwritable {
+            path: target.clone(),
+            source: io::Error::other(error),
+        })?;
+    bytes.push(b'\n');
+    replace_file(&target, &bytes).map_err(Unreplaced::into_error)?;
+    Ok(grants)
+}
+
+/// Returns `time` in UTC to the second, such as `2026-11-27T21:00:00Z`. A
+/// time before 1970 reads as 1970-01-01T00:00:00Z.
+fn utc_text(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
+    let (year, month, day) = crate::calendar::civil_from_days(seconds.div_euclid(86_400));
+    let of_day = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
+}

@@ -8,6 +8,7 @@ use phase::{GrantScope, Growth, Revoked, WorkspaceId};
 
 use super::id_of_record;
 use crate::error::Error;
+use crate::lookup::checkout_prefix;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{self, Unrunnable};
@@ -71,6 +72,11 @@ impl PermissionAsk {
 pub struct GrantRepository {
     /// The repositories whose grant the units share.
     scope: GrantScope,
+    /// The scope of the same repositories without their checkouts' folders,
+    /// under which an mxv before checkout folders wrote the grant of a
+    /// workspace of several checkouts, or `None` when the scope names no
+    /// checkout. Only a revoke reads it.
+    before_folders: Option<GrantScope>,
     /// The repository's name as a person knows it, such as its folder.
     repository: String,
 }
@@ -86,7 +92,26 @@ impl GrantRepository {
             Some(id) => grant_scope(workspace, id),
             None => checkouts_scope(workspace)?,
         };
-        Some(Self { scope, repository })
+        let before_folders = (!scope.checkouts().is_empty())
+            .then(|| GrantScope::new(scope.label(), scope.paths().iter().cloned()));
+        Some(Self {
+            scope,
+            before_folders,
+            repository,
+        })
+    }
+
+    /// Returns the scopes whose grants a revoke removes: the scope, then
+    /// the scope without its checkouts' folders when it names any.
+    fn scopes(&self) -> impl Iterator<Item = &GrantScope> {
+        std::iter::once(&self.scope).chain(&self.before_folders)
+    }
+
+    /// Reports whether `other` names the same grant, so a revoke of the
+    /// two removes one.
+    #[must_use]
+    pub fn same_grant(&self, other: &Self) -> bool {
+        self.scope == other.scope
     }
 
     /// Returns the repository's name, as [`PermissionAsk::repository`]
@@ -120,8 +145,10 @@ pub enum Granting {
 
 /// Returns the grant scope of `workspace`, whose stable id is `id`: the
 /// sorted source directories of its checkouts, labelled with their folder
-/// names, or its own stable id when it has no checkout. Every workspace of
-/// the same repositories shares the scope, and so its grant.
+/// names, or its own stable id when it has no checkout. A workspace of
+/// several checkouts also names each checkout's source and folder prefix.
+/// Every workspace of the same repositories in the same folders shares the
+/// scope, and so its grant.
 pub(super) fn grant_scope(workspace: &Workspace, id: &WorkspaceId) -> (GrantScope, String) {
     checkouts_scope(workspace).unwrap_or_else(|| {
         let name = workspace.name.as_str().to_owned();
@@ -151,11 +178,24 @@ fn checkouts_scope(workspace: &Workspace) -> Option<(GrantScope, String)> {
             )
         })
         .collect();
+    // A unit's merged name comes from its checkout's folder, so the scope
+    // names the folder.
+    let checkouts = workspace
+        .has_several_checkouts()
+        .then(|| {
+            workspace
+                .checkouts
+                .iter()
+                .map(|checkout| (checkout.source.clone(), checkout_prefix(&checkout.name)))
+        })
+        .into_iter()
+        .flatten();
     Some((
         GrantScope::new(
             &names.join("-"),
             sources.iter().map(|source| source.to_path_buf()),
-        ),
+        )
+        .with_checkouts(checkouts),
         names.join("+"),
     ))
 }
@@ -268,16 +308,19 @@ impl Runs {
     }
 
     /// Reports whether `repository` holds a permission grant or a secret
-    /// grant. It takes no lock and writes nothing.
+    /// grant, counting one that an mxv before checkout folders wrote for
+    /// the same repositories. It takes no lock and writes nothing.
     #[must_use]
     pub fn holds(&self, repository: &GrantRepository) -> bool {
-        self.phase.holds(&repository.scope)
+        repository.scopes().any(|scope| self.phase.holds(scope))
     }
 
     /// Removes the permission grant and the secret grant of `repository`,
     /// which mxv calls only when a person asked for it, and reports which
-    /// of the two existed. Units that run keep running, and the next `up`
-    /// or `restart` asks again.
+    /// of the two existed. For a workspace of several checkouts it also
+    /// removes the grants that an mxv before checkout folders wrote for the
+    /// same repositories, which no `up` reads any more. Units that run keep
+    /// running, and the next `up` or `restart` asks again.
     ///
     /// # Errors
     ///
@@ -285,8 +328,15 @@ impl Runs {
     /// file's lock, and [`Error::Unwritable`] when a file cannot be
     /// removed.
     pub fn revoke(&self, repository: &GrantRepository) -> Result<Revoked, Error> {
-        self.phase
-            .revoke(&repository.scope)
-            .map_err(|error| Error::of_phase(error, PathBuf::new()))
+        let mut revoked = Revoked::default();
+        for scope in repository.scopes() {
+            let removed = self
+                .phase
+                .revoke(scope)
+                .map_err(|error| Error::of_phase(error, PathBuf::new()))?;
+            revoked.permissions |= removed.permissions;
+            revoked.secrets |= removed.secrets;
+        }
+        Ok(revoked)
     }
 }

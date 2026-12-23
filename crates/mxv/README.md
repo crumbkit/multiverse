@@ -884,7 +884,10 @@ process's part of the plan.
 
 A change that widens a process's permissions needs a person's yes first.
 mxv keeps, for each repository, what a person has granted to each host
-process, in `$XDG_STATE_HOME/mxv/phase/grants/`. Before `mxv up` or
+process, in `$XDG_STATE_HOME/mxv/phase/grants/`. The grant of a workspace
+with several checkouts names each checkout's folder beside its repository,
+so a workspace of the same repositories under other folders has its own
+grant. Before `mxv up` or
 `mxv restart` builds, stops or starts anything, it compares the selected
 host processes and their dependencies with that grant. A process that is
 new, that adds a `write`, `listen` or `connect` entry, or that loses its
