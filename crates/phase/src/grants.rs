@@ -8,7 +8,11 @@
 //! holds the same paths and checkouts and, for each app, either that the
 //! app may run outside the sandbox or the sets of paths it may write, ports
 //! it may listen on, apps and hosts it may connect to, and names of its
-//! secrets. It never holds a secret's value.
+//! secrets. It never holds a secret's value. In a scope with checkouts,
+//! each app's entry also names in `from` the checkout of its app: the
+//! source directory of the checkout whose file declares the app, or the
+//! workspace's own manifest. Such an entry covers a request only from the
+//! same checkout, and an entry without `from` covers no request.
 //!
 //! A grant only grows. [`Phase::grant`](crate::Phase::grant) takes an
 //! exclusive `flock` on the file's `.lock` beside it, reads the file again,
@@ -20,8 +24,9 @@
 //! beside the grant file of the same scope. It holds, for each app, each
 //! secret that a person let the host read for it: the variable, the store,
 //! such as `1password`, the reference, such as
-//! `op://acme-staging/auth/credential`, and the time of the yes. It never
-//! holds a value. A changed reference is a new entry, so the old reference
+//! `op://acme-staging/auth/credential`, the time of the yes and, in a scope
+//! with checkouts, the checkout of its app in `from`. It never holds a
+//! value. A changed reference is a new entry, so the old reference
 //! stays granted and the new one is asked about. It is written as the grant
 //! file is, under its own `.lock` and with a rename.
 //!
@@ -36,7 +41,8 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 
 use crate::error::PhaseError;
@@ -48,7 +54,7 @@ mod secrets;
 #[cfg(test)]
 mod tests;
 
-pub use secrets::{SecretGrants, SecretRead};
+pub use secrets::{SecretGrants, SecretRead, SecretRequest};
 pub(crate) use secrets::{grant_secrets, read_secrets, secrets_path};
 
 /// The directory under phase's state directory that holds the grants.
@@ -190,6 +196,63 @@ impl GrantScope {
     }
 }
 
+/// The checkout of an app in a scope with checkouts: the source directory
+/// of the checkout whose file declares the app, or the workspace's own
+/// manifest. A grant file writes it as `{"checkout": "<source>"}` or as
+/// `"workspace"`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum GrantPlace {
+    /// The checkout whose source directory is this path.
+    Checkout(PathBuf),
+    /// The workspace's own manifest.
+    Workspace,
+}
+
+/// Reports whether an entry whose checkout is `granted` covers a request
+/// whose checkout is `requested`. In a scope with checkouts, which
+/// `placed` says, it covers the request only when both name the same
+/// checkout. In a scope without checkouts the checkouts are not compared.
+fn same_place(placed: bool, granted: Option<&GrantPlace>, requested: Option<&GrantPlace>) -> bool {
+    !placed || granted.is_some_and(|granted| Some(granted) == requested)
+}
+
+/// Returns the failure of the grant file `path` of `scope` when its entry
+/// names the checkout `from` and `scope` has no such checkout. A scope
+/// without checkouts holds no entry that names one.
+fn check_place(
+    path: &Path,
+    scope: &GrantScope,
+    from: Option<&GrantPlace>,
+) -> Result<(), PhaseError> {
+    let Some(from) = from else {
+        return Ok(());
+    };
+    if scope.checkouts.is_empty() {
+        return Err(unreadable(
+            path,
+            "an entry names the checkout of its app, which a grant without checkouts never holds"
+                .to_owned(),
+        ));
+    }
+    match from {
+        GrantPlace::Workspace => Ok(()),
+        GrantPlace::Checkout(source)
+            if scope
+                .checkouts
+                .iter()
+                .any(|(checkout, _)| checkout == source) =>
+        {
+            Ok(())
+        }
+        GrantPlace::Checkout(_) => Err(unreadable(
+            path,
+            "an entry names a checkout that is not one of the grant's checkouts".to_owned(),
+        )),
+    }
+}
+
 /// What one app may do: run outside the sandbox, or what its permissions
 /// allow inside it. A request has the same form, so phase compares the two.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,38 +366,142 @@ impl From<Grant> for GrantFile {
     }
 }
 
+/// What one app asks a grant for, and the checkout of the app, which a
+/// scope with checkouts compares with the checkout that its entry names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantRequest {
+    /// What the app asks for.
+    grant: Grant,
+    /// The checkout of the app, or `None` when the host knows none.
+    from: Option<GrantPlace>,
+}
+
+impl GrantRequest {
+    /// Returns the request of an app that asks for `grant` and whose
+    /// checkout is `from`.
+    #[must_use]
+    pub const fn new(grant: Grant, from: Option<GrantPlace>) -> Self {
+        Self { grant, from }
+    }
+}
+
+impl From<Grant> for GrantRequest {
+    /// Returns the request of `grant` from no checkout, as an app of a
+    /// scope without checkouts asks.
+    fn from(grant: Grant) -> Self {
+        Self::new(grant, None)
+    }
+}
+
+/// One app's entry of a grant file: what it may do and, in a scope with
+/// checkouts, the checkout of its app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    /// The checkout of the app, or `None` in a scope without checkouts.
+    from: Option<GrantPlace>,
+    /// What the app may do.
+    grant: Grant,
+}
+
+impl Entry {
+    /// Returns the entry of `grant` for the app whose checkout is `from`.
+    const fn new(from: Option<GrantPlace>, grant: Grant) -> Self {
+        Self { from, grant }
+    }
+}
+
+impl Serialize for Entry {
+    /// Writes the grant's fields and, when the entry names a checkout,
+    /// `from`.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error as _;
+        let serde_json::Value::Object(mut fields) =
+            serde_json::to_value(&self.grant).map_err(S::Error::custom)?
+        else {
+            return Err(S::Error::custom("a grant is a JSON object"));
+        };
+        if let Some(from) = &self.from {
+            fields.insert(
+                "from".to_owned(),
+                serde_json::to_value(from).map_err(S::Error::custom)?,
+            );
+        }
+        fields.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Entry {
+    /// Reads `from`, when the entry has it, and the grant from the other
+    /// fields.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut fields = serde_json::Map::deserialize(deserializer)?;
+        let from = fields
+            .remove("from")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(D::Error::custom)?;
+        let grant =
+            serde_json::from_value(serde_json::Value::Object(fields)).map_err(D::Error::custom)?;
+        Ok(Self { from, grant })
+    }
+}
+
 /// What a person granted the apps of one scope, by app.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
-    /// Each app's grant.
-    apps: BTreeMap<AppName, Grant>,
+    /// Whether the scope has checkouts, so each entry covers a request only
+    /// from the checkout it names.
+    placed: bool,
+    /// Each app's entry.
+    apps: BTreeMap<AppName, Entry>,
 }
 
 impl Grants {
+    /// Returns the empty grants of `scope`.
+    fn empty(scope: &GrantScope) -> Self {
+        Self {
+            placed: !scope.checkouts.is_empty(),
+            apps: BTreeMap::new(),
+        }
+    }
+
     /// Returns the grant of `app`, or `None` when the scope has none.
     #[must_use]
     pub fn get(&self, app: &AppName) -> Option<&Grant> {
-        self.apps.get(app)
+        self.apps.get(app).map(|entry| &entry.grant)
+    }
+
+    /// Returns the entry of `app` when it covers a request from `from`.
+    fn entry_from(&self, app: &AppName, from: Option<&GrantPlace>) -> Option<&Entry> {
+        self.apps
+            .get(app)
+            .filter(|entry| same_place(self.placed, entry.from.as_ref(), from))
     }
 
     /// Returns what `requested` asks for beyond these grants, by app. An app
     /// asks for more when its request holds an entry that its grant lacks,
     /// when it would run outside the sandbox and its grant is sandboxed, or
-    /// when it has no grant. A request that stays the same or shrinks asks
+    /// when it has no grant. In a scope with checkouts an entry covers a
+    /// request only from the checkout that it names, so a request from
+    /// another checkout, or an entry that names none, asks for all of the
+    /// request as a new unit. A request that stays the same or shrinks asks
     /// for nothing. It writes nothing.
     #[must_use]
-    pub fn growth(&self, requested: &BTreeMap<AppName, Grant>) -> Growth {
-        let apps = requested
-            .iter()
-            .filter_map(|(app, request)| {
-                let asked = match self.apps.get(app) {
-                    None => Some(Asked::New(request.clone())),
-                    Some(granted) => granted.beyond(request),
-                };
-                asked.map(|asked| (app.clone(), asked))
-            })
-            .collect();
-        Growth { apps }
+    pub fn growth(&self, requested: &BTreeMap<AppName, GrantRequest>) -> Growth {
+        let mut growth = Growth::default();
+        for (app, request) in requested {
+            let asked = match self.entry_from(app, request.from.as_ref()) {
+                None => Some(Asked::New(request.grant.clone())),
+                Some(entry) => entry.grant.beyond(&request.grant),
+            };
+            if let Some(asked) = asked {
+                growth.apps.insert(app.clone(), asked);
+                if let Some(from) = &request.from {
+                    growth.places.insert(app.clone(), from.clone());
+                }
+            }
+        }
+        growth
     }
 }
 
@@ -432,6 +599,8 @@ impl Asked {
 pub struct Growth {
     /// What each app asks for.
     apps: BTreeMap<AppName, Asked>,
+    /// The checkout of each app of `apps` whose request named one.
+    places: BTreeMap<AppName, GrantPlace>,
 }
 
 impl Growth {
@@ -449,11 +618,21 @@ impl Growth {
     /// Adds what `other` asks for, such as the growth of another workspace
     /// of the same repositories, so each app asks for what either asked
     /// for. An app that either would run outside the sandbox asks for that.
+    /// An app that this growth and `other` ask for from different
+    /// checkouts keeps this growth's ask, so a grant of the merged growth
+    /// leaves the other checkout's app to ask again.
     pub fn merge(&mut self, other: &Self) {
         for (app, asked) in &other.apps {
+            let from = other.places.get(app);
             let merged = match self.apps.remove(app) {
-                None => asked.clone(),
-                Some(mine) => mine.union(asked),
+                None => {
+                    if let Some(from) = from {
+                        self.places.insert(app.clone(), from.clone());
+                    }
+                    asked.clone()
+                }
+                Some(mine) if self.places.get(app) == from => mine.union(asked),
+                Some(mine) => mine,
             };
             self.apps.insert(app.clone(), merged);
         }
@@ -519,8 +698,8 @@ struct GrantsRecord {
     /// The scope's checkouts, left out of the file when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     checkouts: Vec<CheckoutRecord>,
-    /// Each app's grant.
-    apps: BTreeMap<AppName, Grant>,
+    /// Each app's entry.
+    apps: BTreeMap<AppName, Entry>,
 }
 
 /// One checkout of a scope in a grant file: its source directory and the
@@ -598,7 +777,13 @@ pub(crate) fn read(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants
     let record: GrantsRecord =
         serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
     check_scope(&path, scope, &record.paths, &record.checkouts)?;
-    Ok(Some(Grants { apps: record.apps }))
+    for entry in record.apps.values() {
+        check_place(&path, scope, entry.from.as_ref())?;
+    }
+    Ok(Some(Grants {
+        placed: !scope.checkouts.is_empty(),
+        apps: record.apps,
+    }))
 }
 
 /// Returns the failure of the grant file `path`, which cannot be read for
@@ -690,13 +875,18 @@ pub(crate) fn grant(
             waited: wait,
         });
     };
-    let mut grants = read(state_dir, scope)?.unwrap_or_default();
+    let mut grants = read(state_dir, scope)?.unwrap_or_else(|| Grants::empty(scope));
     for (app, asked) in &growth.apps {
-        let current = grants
+        // An entry of another checkout is replaced, and a scope without
+        // checkouts names none.
+        let from = growth.places.get(app).filter(|_| grants.placed).cloned();
+        let current = grants.entry_from(app, from.as_ref()).map_or_else(
+            || Grant::Sandboxed(Permissions::default()),
+            |entry| entry.grant.clone(),
+        );
+        grants
             .apps
-            .remove(app)
-            .unwrap_or_else(|| Grant::Sandboxed(Permissions::default()));
-        grants.apps.insert(app.clone(), current.with(asked));
+            .insert(app.clone(), Entry::new(from, current.with(asked)));
     }
     let record = GrantsRecord {
         schema: format!("{SCHEMA_PREFIX}{GRANTS_VERSION}"),

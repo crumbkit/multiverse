@@ -9,8 +9,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CheckoutRecord, GRANTS_DIR, GrantScope, SECRETS_EXTENSION, SECRETS_SCHEMA_PREFIX,
-    SECRETS_VERSION, check_scope, checkout_records, read_versioned, unreadable,
+    CheckoutRecord, GRANTS_DIR, GrantPlace, GrantScope, SECRETS_EXTENSION, SECRETS_SCHEMA_PREFIX,
+    SECRETS_VERSION, check_place, check_scope, checkout_records, read_versioned, same_place,
+    unreadable,
 };
 use crate::error::PhaseError;
 use crate::name::AppName;
@@ -60,7 +61,40 @@ impl SecretRead {
     }
 }
 
-/// One entry of a secret grant file: a read and when a person granted it.
+/// The secrets that one app reads, and the checkout of the app, which a
+/// scope with checkouts compares with the checkout that each entry names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SecretRequest {
+    /// The reads.
+    reads: Vec<SecretRead>,
+    /// The checkout of the app, or `None` when the host knows none.
+    from: Option<GrantPlace>,
+}
+
+impl SecretRequest {
+    /// Returns the request of `reads` by the app whose checkout is `from`.
+    #[must_use]
+    pub const fn new(reads: Vec<SecretRead>, from: Option<GrantPlace>) -> Self {
+        Self { reads, from }
+    }
+
+    /// Returns the reads.
+    #[must_use]
+    pub fn reads(&self) -> &[SecretRead] {
+        &self.reads
+    }
+}
+
+impl From<Vec<SecretRead>> for SecretRequest {
+    /// Returns the request of `reads` from no checkout, as an app of a
+    /// scope without checkouts asks.
+    fn from(reads: Vec<SecretRead>) -> Self {
+        Self::new(reads, None)
+    }
+}
+
+/// One entry of a secret grant file: a read, when a person granted it and,
+/// in a scope with checkouts, the checkout of its app.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecretEntry {
@@ -73,6 +107,10 @@ struct SecretEntry {
     /// When the person answered yes, in UTC, such as
     /// `2026-11-27T21:00:00Z`.
     granted_at: String,
+    /// The checkout of the app, left out of the file in a scope without
+    /// checkouts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<GrantPlace>,
 }
 
 impl SecretEntry {
@@ -87,30 +125,51 @@ impl SecretEntry {
 /// The secrets that a person let a host read for the apps of one scope.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SecretGrants {
+    /// Whether the scope has checkouts, so each entry covers a read only
+    /// from the checkout it names.
+    placed: bool,
     /// Each app's entries, in the order they were granted.
     apps: BTreeMap<AppName, Vec<SecretEntry>>,
 }
 
 impl SecretGrants {
-    /// Returns each read of `requested` that no entry grants, by app. A
-    /// read is granted only to the app that its entry names, and only for
-    /// the same variable, store and reference, so a changed reference is
-    /// not granted. It writes nothing.
+    /// Returns each read of `requested` that no entry grants, by app, with
+    /// the checkout that its request names. A read is granted only to the
+    /// app that its entry names, and only for the same variable, store and
+    /// reference, so a changed reference is not granted. In a scope with
+    /// checkouts a read is granted only from the checkout that its entry
+    /// names, and an entry that names none grants no read. It writes
+    /// nothing.
     #[must_use]
     pub fn missing(
         &self,
-        requested: &BTreeMap<AppName, Vec<SecretRead>>,
-    ) -> BTreeMap<AppName, Vec<SecretRead>> {
+        requested: &BTreeMap<AppName, SecretRequest>,
+    ) -> BTreeMap<AppName, SecretRequest> {
         requested
             .iter()
-            .filter_map(|(app, reads)| {
+            .filter_map(|(app, request)| {
                 let granted = self.apps.get(app).map_or(&[][..], Vec::as_slice);
-                let missing: Vec<SecretRead> = reads
+                let missing: Vec<SecretRead> = request
+                    .reads
                     .iter()
-                    .filter(|read| !granted.iter().any(|entry| entry.grants(read)))
+                    .filter(|read| {
+                        !granted.iter().any(|entry| {
+                            entry.grants(read)
+                                && same_place(
+                                    self.placed,
+                                    entry.from.as_ref(),
+                                    request.from.as_ref(),
+                                )
+                        })
+                    })
                     .cloned()
                     .collect();
-                (!missing.is_empty()).then(|| (app.clone(), missing))
+                (!missing.is_empty()).then(|| {
+                    (
+                        app.clone(),
+                        SecretRequest::new(missing, request.from.clone()),
+                    )
+                })
             })
             .collect()
     }
@@ -155,7 +214,13 @@ pub(crate) fn read_secrets(
     let record: SecretGrantsRecord =
         serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
     check_scope(&path, scope, &record.paths, &record.checkouts)?;
-    Ok(Some(SecretGrants { apps: record.apps }))
+    for entry in record.apps.values().flatten() {
+        check_place(&path, scope, entry.from.as_ref())?;
+    }
+    Ok(Some(SecretGrants {
+        placed: !scope.checkouts().is_empty(),
+        apps: record.apps,
+    }))
 }
 
 /// Adds each read of `asked` to the secret grants of `scope` under
@@ -172,7 +237,7 @@ pub(crate) fn read_secrets(
 pub(crate) fn grant_secrets(
     state_dir: &Path,
     scope: &GrantScope,
-    asked: &BTreeMap<AppName, Vec<SecretRead>>,
+    asked: &BTreeMap<AppName, SecretRequest>,
     now: SystemTime,
     wait: Duration,
 ) -> Result<SecretGrants, PhaseError> {
@@ -186,18 +251,25 @@ pub(crate) fn grant_secrets(
             waited: wait,
         });
     };
-    let mut grants = read_secrets(state_dir, scope)?.unwrap_or_default();
+    let placed = !scope.checkouts().is_empty();
+    let mut grants = read_secrets(state_dir, scope)?.unwrap_or_else(|| SecretGrants {
+        placed,
+        apps: BTreeMap::new(),
+    });
     let granted_at = utc_text(now);
-    for (app, reads) in grants.missing(asked) {
+    for (app, request) in grants.missing(asked) {
+        // A scope without checkouts names none.
+        let from = request.from.filter(|_| placed);
         grants
             .apps
             .entry(app)
             .or_default()
-            .extend(reads.into_iter().map(|read| SecretEntry {
+            .extend(request.reads.into_iter().map(|read| SecretEntry {
                 variable: read.variable,
                 store: read.store,
                 reference: read.reference,
                 granted_at: granted_at.clone(),
+                from: from.clone(),
             }));
     }
     let record = SecretGrantsRecord {

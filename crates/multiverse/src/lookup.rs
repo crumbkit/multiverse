@@ -401,6 +401,7 @@ fn absorb(into: &mut Manifest, from: Manifest, root: &Path) {
         }
         into.processes.insert(name, process);
     }
+    into.declared_by.extend(from.declared_by);
     into.containers.extend(from.containers);
     into.ports.extend(from.ports);
     into.routes.extend(from.routes);
@@ -939,7 +940,7 @@ impl Workspace {
             // workspace's directory.
             into.disposable.clone_from(&manifest.disposable);
             into.clone_on_new.clone_from(&manifest.clone_on_new);
-            absorb(into, manifest, &self.path);
+            absorb(into, manifest.held_by(Holder::Workspace), &self.path);
         }
         for (path, checkout, mut renamed) in checkouts {
             let own = checkout_prefix(&checkout.name);

@@ -129,6 +129,7 @@ use crate::store;
 mod command;
 pub(crate) mod deployed;
 mod env_value;
+mod held;
 mod ignored;
 mod not_parsed;
 mod other_units;
@@ -229,6 +230,11 @@ pub struct Manifest {
     /// file that declares none adds no entry. The tables name units by
     /// their names in their own file.
     pub needs: BTreeMap<Holder, Declared>,
+    /// The file that declares each process of a workspace's merged
+    /// manifest, by the process's merged name: the workspace manifest, or
+    /// the `mxv.toml` of the checkout in a folder. A manifest read from one
+    /// file holds none.
+    pub declared_by: BTreeMap<String, Holder>,
     /// The `[deployed.<folder>]` tables of the workspace manifest, by
     /// folder. A workspace's checkout's own file holds none, because mxv
     /// drops its tables with a warning: only the workspace manifest marks
@@ -1729,35 +1735,11 @@ impl Manifest {
             needs: needs_of(text, path, &names, &mut warnings),
             warnings,
             deployed,
-            former_databases: FormerDatabases::default(),
-            mysql_prefix: None,
+            ..Self::default()
         };
         check_cycle(&errors, &raw, &manifest)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
         Ok(manifest)
-    }
-
-    /// Returns the manifest with the needs and provides and the secret
-    /// sources of its own file, which a manifest read from one file holds
-    /// under [`Holder::Workspace`], held by `holder` in their place. A
-    /// checkout's own file marks no provider deployed, because the choice
-    /// belongs to the workspace, so its `[deployed.*]` tables are dropped
-    /// with a warning.
-    #[must_use]
-    pub(crate) fn held_by(mut self, holder: Holder) -> Self {
-        if let Some(declared) = self.needs.remove(&Holder::Workspace) {
-            self.needs.insert(holder.clone(), declared);
-        }
-        if let Some(sources) = self.secret_sources.remove(&Holder::Workspace) {
-            self.secret_sources.insert(holder.clone(), sources);
-        }
-        if matches!(holder, Holder::Checkout(_))
-            && let Some(warning) = deployed::dropped_warning(&self)
-        {
-            self.warnings.push(warning);
-            self.deployed.clear();
-        }
-        self
     }
 
     /// Returns the process or container `name`, or `None`.

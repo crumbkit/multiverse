@@ -23,8 +23,8 @@ fn growth() -> Growth {
     let mut api = Permissions::default();
     api.write.insert("target".to_owned());
     Grants::default().growth(&BTreeMap::from([
-        ("api".parse().unwrap(), Grant::Sandboxed(api)),
-        ("worker".parse().unwrap(), Grant::Unsandboxed),
+        ("api".parse().unwrap(), Grant::Sandboxed(api).into()),
+        ("worker".parse().unwrap(), Grant::Unsandboxed.into()),
     ]))
 }
 

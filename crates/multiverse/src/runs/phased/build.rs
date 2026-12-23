@@ -52,11 +52,12 @@ use std::time::{Duration, Instant};
 
 use phase::keeper::SANDBOX_REFUSED;
 use phase::{
-    AppName, Cancel, ExecIo, ExecRequest, GrantScope, PhaseError, SecretRead, VariableName,
-    WorkspaceId,
+    AppName, Cancel, ExecIo, ExecRequest, GrantScope, PhaseError, SecretRead, SecretRequest,
+    VariableName, WorkspaceId,
 };
 
 use super::exec::EXEC_WAIT;
+use super::grants::place_of;
 use super::{app, grant_scope, main_process};
 use crate::clock;
 use crate::error::Error;
@@ -639,8 +640,8 @@ pub struct SecretAsk {
     scope: GrantScope,
     /// The repository's name as a person knows it, such as its folder.
     repository: String,
-    /// The reads that a yes grants, by app.
-    reads: BTreeMap<AppName, Vec<SecretRead>>,
+    /// The reads that a yes grants, by app, with the checkout of each app.
+    reads: BTreeMap<AppName, SecretRequest>,
     /// Each secret, for the question, in the units' start order.
     secrets: Vec<AskedSecret>,
 }
@@ -751,9 +752,10 @@ impl Runs {
             let Some(app) = app(unit.unit()) else {
                 continue;
             };
-            let requested = BTreeMap::from([(app.clone(), unit.reads())]);
+            let from = place_of(workspace, manifest, unit.unit());
+            let requested = BTreeMap::from([(app.clone(), SecretRequest::new(unit.reads(), from))]);
             if let Some(missing) = granted.missing(&requested).remove(&app) {
-                secrets.extend(unit.asked(&missing));
+                secrets.extend(unit.asked(missing.reads()));
                 reads.insert(app, missing);
             }
         }
@@ -825,9 +827,10 @@ impl Runs {
         };
         withheld.extend(units.iter().filter_map(|unit| {
             let app = app(unit.unit())?;
-            let requested = BTreeMap::from([(app.clone(), unit.reads())]);
+            let from = place_of(workspace, manifest, unit.unit());
+            let requested = BTreeMap::from([(app.clone(), SecretRequest::new(unit.reads(), from))]);
             let missing = granted.missing(&requested).remove(&app)?;
-            unit.not_granted(&missing, manifest)
+            unit.not_granted(missing.reads(), manifest)
         }));
         withheld
     }
@@ -887,7 +890,9 @@ impl Runs {
             let reads = unit.reads();
             let allowed: Vec<SecretRead> = match &granted {
                 Ok(granted) => {
-                    let requested = BTreeMap::from([(app.clone(), reads.clone())]);
+                    let from = place_of(workspace, manifest, unit.unit());
+                    let requested =
+                        BTreeMap::from([(app.clone(), SecretRequest::new(reads.clone(), from))]);
                     let missing = granted
                         .as_ref()
                         .map_or_else(|| requested.clone(), |granted| granted.missing(&requested))
@@ -895,7 +900,7 @@ impl Runs {
                         .unwrap_or_default();
                     reads
                         .into_iter()
-                        .filter(|read| !missing.contains(read))
+                        .filter(|read| !missing.reads().contains(read))
                         .collect()
                 }
                 Err(error) => {

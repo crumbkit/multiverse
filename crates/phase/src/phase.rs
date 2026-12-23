@@ -13,7 +13,7 @@ use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Engine, Settings};
 use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
-use crate::grants::{GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRead};
+use crate::grants::{GrantScope, Grants, Growth, Revoked, SecretGrants, SecretRequest};
 use crate::logs::{LineSink, LogRequest};
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::Plan;
@@ -461,7 +461,7 @@ impl Phase {
     pub fn grant_secrets(
         &self,
         scope: &GrantScope,
-        asked: &BTreeMap<AppName, Vec<SecretRead>>,
+        asked: &BTreeMap<AppName, SecretRequest>,
         now: SystemTime,
     ) -> Result<SecretGrants, PhaseError> {
         crate::grants::grant_secrets(&self.state_dir, scope, asked, now, self.lock_wait)
