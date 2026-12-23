@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Stdio;
 use std::process::{Command, ExitStatus};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{ExecIo, ExecRequest, Session, run};
+use super::{ExecIo, ExecOutcome, ExecRequest, Session, Stop, run};
 use crate::cancel::Cancel;
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
 use crate::error::PhaseError;
@@ -151,33 +152,60 @@ fn exec_run_with(
     scratch: &Path,
     variables: Vec<(VariableName, String)>,
 ) -> Ran {
-    let out = scratch.join("exec.out");
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test gives the command a file of its own for its output"
-    )]
-    let file = File::create(&out).unwrap();
-    let request = ExecRequest::new(
-        "api".parse().unwrap(),
-        "server".parse().unwrap(),
-        run,
-        ExecIo::Streams {
-            stdin: None,
-            stdout: Some(file.try_clone().unwrap().into()),
-            stderr: Some(file.into()),
-        },
-    )
-    .with_variables(variables);
-    let result = phase.exec(
-        plan,
-        request,
-        source,
-        Instant::now() + Duration::from_secs(10),
-        &Cancel::new(),
-    );
+    let _ = scratch;
+    let (io, output) = copied();
+    let request = ExecRequest::new("api".parse().unwrap(), "server".parse().unwrap(), run, io)
+        .with_variables(variables);
+    let result = phase
+        .exec(
+            plan,
+            request,
+            source,
+            Instant::now() + Duration::from_secs(10),
+            &Cancel::new(),
+        )
+        .map(|finished| finished.exit_status());
     Ran {
         result,
-        output: std::fs::read_to_string(&out).unwrap_or_default(),
+        output: output.text(),
+    }
+}
+
+/// What a command's copied output held, as phase gave it.
+#[derive(Clone, Default)]
+struct Output(Arc<Mutex<Vec<u8>>>);
+
+impl Output {
+    /// Returns the output as text.
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+
+    /// Adds the bytes of one call that phase made.
+    fn add(&self, bytes: &[u8]) {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+    }
+}
+
+/// Returns streams whose output phase copies to the returned [`Output`].
+fn copied() -> (ExecIo, Output) {
+    let output = Output::default();
+    let sink = output.clone();
+    (ExecIo::copied(move |bytes| sink.add(bytes)), output)
+}
+
+/// Returns streams whose output phase copies and drops.
+fn dropped() -> ExecIo {
+    ExecIo::copied(|_| {})
+}
+
+/// Returns the stop of a run with `cancel`, a kill wait of `kill_wait` and
+/// no deadline.
+const fn stop(cancel: &Cancel, kill_wait: Duration) -> Stop<'_> {
+    Stop {
+        cancel,
+        kill_wait,
+        deadline: None,
     }
 }
 
@@ -401,13 +429,15 @@ fn a_cancel_during_the_wait_for_the_lifecycle_lock_starts_nothing() {
     });
     let begun = Instant::now();
 
-    let ended = phase.exec(
-        &plan,
-        touches(&marker),
-        &greeting(),
-        begun + Duration::from_secs(30),
-        &cancel,
-    );
+    let ended = phase
+        .exec(
+            &plan,
+            touches(&marker),
+            &greeting(),
+            begun + Duration::from_secs(30),
+            &cancel,
+        )
+        .map(|finished| finished.exit_status());
     let waited = begun.elapsed();
 
     canceller.join().unwrap();
@@ -434,13 +464,15 @@ fn exec_runs_its_command_once_the_lifecycle_lock_is_free() {
         drop(held);
     });
 
-    let ended = phase.exec(
-        &plan,
-        touches(&marker),
-        &greeting(),
-        Instant::now() + Duration::from_secs(30),
-        &Cancel::new(),
-    );
+    let ended = phase
+        .exec(
+            &plan,
+            touches(&marker),
+            &greeting(),
+            Instant::now() + Duration::from_secs(30),
+            &Cancel::new(),
+        )
+        .map(|finished| finished.exit_status());
 
     holder.join().unwrap();
     assert_eq!(ended.unwrap().code(), Some(0));
@@ -464,10 +496,10 @@ fn a_command_cancelled_before_it_starts_never_runs() {
         command,
         Session::Caller,
         ExecIo::Inherit { terminal: false },
-        &cancel,
-        Duration::from_secs(2),
+        &stop(&cancel, Duration::from_secs(2)),
     )
-    .unwrap();
+    .unwrap()
+    .exit_status();
 
     assert_eq!(status.signal(), Some(15));
     assert!(!marker.exists());
@@ -487,20 +519,14 @@ fn a_cancelled_command_is_stopped_with_term() {
         crate::clock::pause(Duration::from_millis(200));
         setter.cancel();
     });
-    let io = ExecIo::Streams {
-        stdin: None,
-        stdout: None,
-        stderr: None,
-    };
-
     let status = run(
         command,
         Session::Caller,
-        io,
-        &cancel,
-        Duration::from_secs(2),
+        dropped(),
+        &stop(&cancel, Duration::from_secs(2)),
     )
-    .unwrap();
+    .unwrap()
+    .exit_status();
 
     canceller.join().unwrap();
     assert_eq!(status.signal(), Some(15));
@@ -1018,15 +1044,16 @@ fn run_built_exec_of_a_link(retargeted: bool) -> (ExitStatus, String) {
     if retargeted {
         retarget(&link, &evil);
     }
-    let out = base.join("exec.out");
-    let file = File::create(&out).unwrap();
-    let io = ExecIo::Streams {
-        stdin: None,
-        stdout: Some(file.try_clone().unwrap().into()),
-        stderr: Some(file.into()),
-    };
-    let status = run(command, session, io, &Cancel::new(), Duration::from_secs(2)).unwrap();
-    (status, std::fs::read_to_string(&out).unwrap())
+    let (io, output) = copied();
+    let status = run(
+        command,
+        session,
+        io,
+        &stop(&Cancel::new(), Duration::from_secs(2)),
+    )
+    .unwrap()
+    .exit_status();
+    (status, output.text())
 }
 
 #[cfg(target_os = "macos")]
@@ -1225,18 +1252,11 @@ fn a_cancel_kills_a_group_member_that_ignores_term_after_the_leader_exits() {
         }
         setter.cancel();
     });
-    let io = ExecIo::Streams {
-        stdin: None,
-        stdout: None,
-        stderr: None,
-    };
-
     run(
         command,
         Session::Caller,
-        io,
-        &cancel,
-        Duration::from_millis(300),
+        dropped(),
+        &stop(&cancel, Duration::from_millis(300)),
     )
     .unwrap();
 
@@ -1257,58 +1277,208 @@ fn a_cancel_kills_a_group_member_that_ignores_term_after_the_leader_exits() {
     }
 }
 
-#[test]
-fn a_cancel_ends_the_whole_process_group_of_a_command_with_streams() {
-    let scratch = tempfile::tempdir().unwrap();
-    let pid_file = scratch.path().join("child.pid");
+/// Waits until `output` holds a whole line, and returns the process id
+/// that its first line names.
+fn first_pid(output: &Output) -> rustix::process::Pid {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let text = output.text();
+        if let Some((line, _)) = text.split_once('\n') {
+            return rustix::process::Pid::from_raw(line.trim().parse().unwrap()).unwrap();
+        }
+        assert!(Instant::now() < deadline, "the command printed no pid");
+        crate::clock::pause(Duration::from_millis(20));
+    }
+}
+
+/// Asserts that the process `pid` ends within five seconds.
+fn assert_ends(pid: rustix::process::Pid, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rustix::process::test_kill_process(pid).is_ok() {
+        assert!(Instant::now() < deadline, "{what}");
+        crate::clock::pause(Duration::from_millis(20));
+    }
+}
+
+/// Returns the command `sh -c script`.
+fn shell(script: &str) -> Command {
     #[expect(
         clippy::disallowed_methods,
         reason = "the test builds a command for the exec runner"
     )]
     let mut command = Command::new("/bin/sh");
-    command.args([
-        "-c",
-        &format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()),
-    ]);
+    command.args(["-c", script]);
+    command
+}
+
+#[test]
+fn a_cancelled_command_with_copied_output_leaves_no_process_of_its_group() {
+    let (io, output) = copied();
     let cancel = Cancel::new();
     let setter = cancel.clone();
-    let watched = pid_file.clone();
+    let watched = output.clone();
     let canceller = std::thread::spawn(move || {
-        while std::fs::read_to_string(&watched).map_or(true, |text| !text.ends_with('\n')) {
-            crate::clock::pause(Duration::from_millis(20));
-        }
+        let pid = first_pid(&watched);
         setter.cancel();
+        pid
     });
-    let io = ExecIo::Streams {
-        stdin: None,
-        stdout: None,
-        stderr: None,
-    };
 
-    run(
-        command,
+    let finished = run(
+        shell("sleep 30 & echo $!; wait"),
         Session::Caller,
         io,
-        &cancel,
-        Duration::from_secs(2),
+        &stop(&cancel, Duration::from_secs(2)),
     )
     .unwrap();
 
-    canceller.join().unwrap();
-    let child: i32 = std::fs::read_to_string(&pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let child = rustix::process::Pid::from_raw(child).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while rustix::process::test_kill_process(child).is_ok() {
-        assert!(
-            Instant::now() < deadline,
-            "the command's child survived the cancel"
-        );
-        crate::clock::pause(Duration::from_millis(20));
+    let child = canceller.join().unwrap();
+    assert_eq!(finished.outcome(), ExecOutcome::Cancelled);
+    assert_ends(child, "the command's child survived the cancel");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_cancelled_sandboxed_command_leaves_no_process_of_its_session() {
+    use crate::sandbox::{Platform, platform};
+
+    if !matches!(platform(), Platform::Available(_)) {
+        return;
     }
+    let (phase, plan, _root) = workspace(true);
+    let (io, output) = copied();
+    let request = ExecRequest::new(
+        "api".parse().unwrap(),
+        "server".parse().unwrap(),
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "/bin/sleep 30 & echo $!; wait".into(),
+        ],
+        io,
+    );
+    let cancel = Cancel::new();
+    let setter = cancel.clone();
+    let watched = output.clone();
+    let canceller = std::thread::spawn(move || {
+        let pid = first_pid(&watched);
+        setter.cancel();
+        pid
+    });
+
+    let finished = phase
+        .exec(
+            &plan,
+            request,
+            &greeting(),
+            Instant::now() + Duration::from_secs(10),
+            &cancel,
+        )
+        .unwrap();
+
+    let child = canceller.join().unwrap();
+    assert_eq!(
+        finished.outcome(),
+        ExecOutcome::Cancelled,
+        "{}",
+        output.text()
+    );
+    assert_ends(child, "the sandboxed command's child survived the cancel");
+}
+
+#[test]
+fn a_command_without_a_terminal_that_exits_leaves_no_background_process_and_reports_it() {
+    let (io, output) = copied();
+
+    let finished = run(
+        shell("sleep 30 & echo $!"),
+        Session::Caller,
+        io,
+        &stop(&Cancel::new(), Duration::from_secs(2)),
+    )
+    .unwrap();
+
+    assert_eq!(finished.outcome(), ExecOutcome::Ended);
+    assert_eq!(finished.status(), crumbkit_process::Status::Code(0));
+    assert!(finished.survivors(), "the run did not report the survivor");
+    assert_ends(
+        first_pid(&output),
+        "the background process outlived the command",
+    );
+}
+
+#[test]
+fn a_command_past_its_deadline_ends_timed_out_with_its_group() {
+    let (io, output) = copied();
+    let cancel = Cancel::new();
+
+    let finished = run(
+        shell("sleep 30 & echo $!; wait"),
+        Session::Caller,
+        io,
+        &Stop {
+            cancel: &cancel,
+            kill_wait: Duration::from_secs(2),
+            deadline: Some(Instant::now() + Duration::from_millis(500)),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(finished.outcome(), ExecOutcome::TimedOut);
+    assert_eq!(finished.status(), crumbkit_process::Status::Signal(15));
+    assert!(!finished.survivors());
+    assert_ends(
+        first_pid(&output),
+        "the command's child outlived the deadline",
+    );
+}
+
+#[test]
+fn copied_output_keeps_each_line_whole_across_both_streams() {
+    let (io, output) = copied();
+    let script = "i=0; while [ $i -lt 20 ]; do \
+         printf 'out-%s-' $i; sleep 0.01; printf 'err-%s-' $i >&2; sleep 0.01; \
+         printf 'end\n'; sleep 0.01; printf 'end\n' >&2; i=$((i + 1)); done; \
+         printf 'last-out'; printf 'last-err' >&2";
+
+    let finished = run(
+        shell(script),
+        Session::Caller,
+        io,
+        &stop(&Cancel::new(), Duration::from_secs(2)),
+    )
+    .unwrap();
+
+    assert_eq!(finished.outcome(), ExecOutcome::Ended);
+    let text = output.text();
+    let lines: Vec<&str> = text.lines().collect();
+    for i in 0..20 {
+        assert!(lines.contains(&format!("out-{i}-end").as_str()), "{text}");
+        assert!(lines.contains(&format!("err-{i}-end").as_str()), "{text}");
+    }
+    assert!(lines.contains(&"last-out"), "{text}");
+    assert!(lines.contains(&"last-err"), "{text}");
+    assert_eq!(lines.len(), 42, "{text}");
+}
+
+#[test]
+fn a_cancel_before_the_start_starts_nothing_and_reports_term() {
+    let scratch = tempfile::tempdir().unwrap();
+    let marker = scratch.path().join("ran");
+    let cancel = Cancel::new();
+    cancel.cancel();
+
+    let finished = run(
+        shell(&format!("touch '{}'", marker.display())),
+        Session::Caller,
+        dropped(),
+        &stop(&cancel, Duration::from_secs(2)),
+    )
+    .unwrap();
+
+    assert_eq!(finished.outcome(), ExecOutcome::Cancelled);
+    assert_eq!(finished.status(), crumbkit_process::Status::Signal(15));
+    assert!(!finished.survivors());
+    assert!(!marker.exists());
 }
 
 #[test]
@@ -1523,13 +1693,15 @@ fn exec_probe(
         ],
         ExecIo::Inherit { terminal: false },
     );
-    phase.exec(
-        plan,
-        request,
-        &source,
-        Instant::now() + Duration::from_secs(10),
-        &Cancel::new(),
-    )
+    phase
+        .exec(
+            plan,
+            request,
+            &source,
+            Instant::now() + Duration::from_secs(10),
+            &Cancel::new(),
+        )
+        .map(|finished| finished.exit_status())
 }
 
 #[cfg(target_os = "macos")]
@@ -1740,49 +1912,6 @@ fn exec_refuses_a_sandboxed_command_when_a_standard_stream_of_the_caller_is_a_te
     );
     assert!(!printed.contains("probe "), "{printed}");
     assert!(!echoed.contains('R'), "{echoed:?}");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn exec_refuses_a_sandboxed_command_when_a_stream_it_is_given_is_a_terminal() {
-    use crate::sandbox::{Platform, platform};
-
-    if !matches!(platform(), Platform::Available(_)) {
-        return;
-    }
-    for terminal_at in 0..3 {
-        let Pty { slave, reader, .. } = Pty::open();
-        let stream = |at: usize| (at == terminal_at).then(|| slave.try_clone().unwrap());
-        let (stdin, stdout, stderr) = (stream(0), stream(1), stream(2));
-        let (phase, plan, root) = workspace(true);
-        let marker = root.path().join("ran");
-        let request = ExecRequest::new(
-            "api".parse().unwrap(),
-            "server".parse().unwrap(),
-            vec!["/usr/bin/touch".into(), marker.display().to_string()],
-            ExecIo::Streams {
-                stdin,
-                stdout,
-                stderr,
-            },
-        );
-
-        let refused = phase.exec(
-            &plan,
-            request,
-            &greeting(),
-            Instant::now() + Duration::from_secs(10),
-            &Cancel::new(),
-        );
-
-        assert!(
-            matches!(refused, Err(PhaseError::ExecNeedsTerminal { .. })),
-            "stream {terminal_at}: {refused:?}"
-        );
-        assert!(!marker.exists(), "stream {terminal_at}");
-        drop(slave);
-        drop(reader.join().unwrap());
-    }
 }
 
 #[cfg(target_os = "macos")]

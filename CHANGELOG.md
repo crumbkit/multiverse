@@ -5,6 +5,31 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- A background process that a command of `mxv exec` or a task of `mxv
+  run` starts no longer outlives the command when mxv's standard input,
+  output and error are not terminals, such as under a script, a pipe or
+  an agent. Such a command now runs in a process group of its own, and
+  mxv stops what is left of that group when the command exits, when a
+  `SIGTERM` reaches mxv, and on a cancel. A process that must keep running
+  belongs in `mxv.toml` as a process. A command with a terminal still
+  shares mxv's process group, so the terminal's Ctrl-C reaches it, and its
+  background processes still outlive it.
+- A build of `mxv up` or `mxv restart` that leaves a process in its
+  process group, such as a compiler's daemon, now has that process
+  stopped when the build exits, and mxv writes `mxv stopped processes that
+  the build of <process> left running.` to the build's output. A daemon
+  that starts its own session is not stopped.
+- mxv-phase's `Phase::exec` returns an `ExecFinished`, which gives how the
+  command ended (`ExecOutcome`: ended, timed out or cancelled), its
+  crumbkit-process `Status`, exported as `ChildStatus`, and whether
+  processes of its group outlived it. `ExecIo::Streams` is replaced by
+  `ExecIo::Copied`, which reads no input and sends both output streams to
+  one function as whole lines. `ExecRequest::with_deadline` stops the
+  command at a deadline. multiverse's `ExecEnd::Exited` and
+  `TaskEnd::Exited` hold a `ChildStatus`.
+
 ### Changed
 
 - Eight refusals give their next step as a command in place of a sentence,
@@ -24,6 +49,14 @@ workspace may need to act on.
     Each keeps the words that the caller gave after the task's name.
     Before, it named only the first.
 - mxv builds on crumbkit 0.7.1.
+- A build's standard output and standard error now reach mxv through two
+  pipes, so a line of each stays whole, and a line of standard output and
+  a line of standard error can appear in another order than the build
+  wrote them.
+- phase runs the commands of `mxv exec`, `mxv run` and each build through
+  crumbkit-process, and no longer depends on `wait-timeout`. mxv's exit
+  number after a command is unchanged: its exit code, or 128 plus the
+  number of the signal that ended it.
 
 ## [0.16.0] - 2026-12-23
 

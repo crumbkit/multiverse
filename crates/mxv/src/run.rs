@@ -8,9 +8,10 @@
 
 use std::fmt;
 use std::path::PathBuf;
-use std::process::{ExitCode, ExitStatus};
+use std::process::ExitCode;
 
 use crumbkit::{Call, Code, Document, Failure, Field, FieldValue, Recovery, Row, Run, Sink};
+use multiverse::phase::ChildStatus;
 use multiverse::{MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices};
 use multiverse::{Store, TaskStart, Workspace, printable};
 use schemars::JsonSchema;
@@ -480,7 +481,7 @@ fn run_task(
     environment: &Environment,
     args: &RunArgs,
     name: &str,
-) -> Result<(ExitStatus, bool), crumbkit::Error> {
+) -> Result<(ChildStatus, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
     processes::refuse_unfinished(&context.workspace)?;
     let workspace = context.workspace.name.to_string();

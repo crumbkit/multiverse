@@ -8,9 +8,10 @@
 //! sandbox through the same launcher that the process's keeper uses, with
 //! the environment that the keeper gives a sandboxed app. A container
 //! process's command is a `docker exec` into the process's running
-//! container. The second part, [`run`], runs a built command with the
-//! caller's streams, or with streams the caller gives, until it ends or
-//! the caller cancels, and returns its exit status.
+//! container. The second part, [`run`], runs a built command through
+//! `crumbkit_process::run` with the caller's streams, or with its output
+//! copied to a function that the caller gives, until it ends, the caller
+//! cancels or its deadline passes, and returns how it ended.
 //!
 //! `run` knows nothing of apps, and the builders know nothing of terminals,
 //! so a later caller without a terminal, such as an init step that `up`
@@ -30,17 +31,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
-use std::io;
-use std::os::fd::OwnedFd;
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
-use std::process::{Command, ExitStatus, Stdio};
+use std::fmt;
+use std::process::{Command, ExitStatus};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal};
-use wait_timeout::ChildExt as _;
+use crumbkit_process::{
+    Capture, ChildFinished, Escalation, Input, Outcome, RunError, RunOptions, Scope, Signal, Status,
+};
 
 use crate::cancel::Cancel;
-use crate::clock::{POLL_INTERVAL, now, pause};
+use crate::clock::now;
 use crate::engine::container::exec::{ContainerExec, exec_command};
 use crate::engine::keeper::{KeeperCommand, check_inherited, check_resolved};
 use crate::engine::run::{SandboxScope, Settings, app_ports, process_dir, process_sandbox};
@@ -75,6 +76,10 @@ pub struct ExecRequest {
     /// its declared value. A value here is passed on `docker exec`'s command
     /// line for a container process, so it must hold no secret.
     pub variables: Vec<(VariableName, String)>,
+    /// The time at which phase stops the command, with its process group
+    /// or session, and reports it as [`ExecOutcome::TimedOut`], or `None`
+    /// for a command that may run as long as it likes.
+    pub deadline: Option<Instant>,
 }
 
 impl ExecRequest {
@@ -88,6 +93,7 @@ impl ExecRequest {
             run,
             io,
             variables: Vec::new(),
+            deadline: None,
         }
     }
 
@@ -98,31 +104,51 @@ impl ExecRequest {
         self.variables = variables;
         self
     }
+
+    /// Returns the request with `deadline` as the time at which phase stops
+    /// the command, as [`ExecRequest::deadline`] describes.
+    #[must_use]
+    pub const fn with_deadline(mut self, deadline: Instant) -> Self {
+        self.deadline = Some(deadline);
+        self
+    }
 }
 
+/// The function that receives the copied output of an `exec`'s command,
+/// as [`ExecIo::Copied`] describes.
+pub type ExecOutput = Box<dyn Fn(&[u8]) + Send + Sync>;
+
 /// The standard streams of an `exec`'s command.
-#[derive(Debug)]
 #[non_exhaustive]
 pub enum ExecIo {
     /// The command shares the caller's standard input, output and error.
     ///
     /// An unsandboxed host command, and the `docker exec` of a container
-    /// command, run in the caller's process group. When the caller runs in
-    /// the foreground of a terminal, they do too, so the terminal sends
-    /// Ctrl-C and Ctrl-Z to the caller and the command alike. A container's
+    /// command, run in the caller's process group when any of the caller's
+    /// standard streams is a terminal, or when `terminal` holds. When the
+    /// caller runs in the foreground of that terminal, the command does
+    /// too, so the terminal sends Ctrl-C and Ctrl-Z to the caller and the
+    /// command alike, and the command may read the terminal. A container's
     /// `docker exec` passes them on. The caller should then catch `SIGINT`
     /// rather than ignore it, because a command inherits an ignored
     /// signal, and should not set the cancel flag from that handler,
-    /// because the command has received the Ctrl-C itself. A cancel stops
-    /// only the command's own process, so processes that it started may
-    /// survive it.
+    /// because the command has received the Ctrl-C itself. A cancel or the
+    /// deadline then stops only the command's own process, so processes
+    /// that it started may survive it.
+    ///
+    /// When none of the caller's standard streams is a terminal, such as a
+    /// command whose caller runs from a script or a pipe, the command runs
+    /// in a process group of its own. A cancel or the deadline then ends
+    /// the whole group, and so does the command's own exit: a process that
+    /// it left running in its group is stopped when it exits, and
+    /// [`ExecFinished::survivors`] reports that one was.
     ///
     /// A sandboxed host command runs in a session of its own, which its
     /// launcher starts before it applies the sandbox, so the command has no
     /// controlling terminal and cannot push input into the caller's shell.
     /// The terminal's Ctrl-C then reaches only the caller, so the caller
     /// should set the cancel flag on `SIGINT`, and `exec` ends the
-    /// command's whole process group. [`Phase::exec_sandboxed`] tells the
+    /// command's whole session group. [`Phase::exec_sandboxed`] tells the
     /// caller which case applies. `exec` refuses a sandboxed host command
     /// with [`PhaseError::ExecNeedsTerminal`] when `terminal` holds, or
     /// when any of the caller's standard input, output and error is a
@@ -139,28 +165,109 @@ pub enum ExecIo {
         /// command then runs with a terminal of its own, through `docker
         /// exec --tty`, and a sandboxed host command is refused. The host
         /// program knows this. phase reads no standard stream, and checks
-        /// only whether each is a terminal before a sandboxed command.
+        /// only whether each is a terminal.
         terminal: bool,
     },
-    /// The command reads and writes these streams, such as a file or a
-    /// pipe, and `None` is the null device. It runs in a process group of
-    /// its own, which no terminal signals. A cancel ends the whole group. A
-    /// sandboxed host command's group leads a session of its own.
+    /// The command reads the null device, and phase sends both of its
+    /// output streams to `output`, from a pipe each, so no terminal reaches
+    /// the command. It runs in a process group of its own, which no
+    /// terminal signals, or a sandboxed host command in a session of its
+    /// own. A cancel, the deadline and the command's own exit end the whole
+    /// group.
     ///
-    /// `exec` refuses a sandboxed host command with
-    /// [`PhaseError::ExecNeedsTerminal`] when any of these is a terminal.
-    /// Its own session takes away the controlling terminal but leaves the
-    /// open descriptor, through which the command could read what the user
-    /// types. The streams are descriptors because a [`Stdio`] cannot be
-    /// asked whether it is a terminal.
-    Streams {
-        /// The command's standard input.
-        stdin: Option<OwnedFd>,
-        /// The command's standard output.
-        stdout: Option<OwnedFd>,
-        /// The command's standard error.
-        stderr: Option<OwnedFd>,
+    /// phase gives `output` whole lines, one or more at a time, so a line
+    /// of standard output never splits a line of standard error. A line
+    /// that grows past 64 KiB without its end is given in parts. Each
+    /// stream's last line without an end is given with an end added, once
+    /// the command has ended. A line of standard output and a line of standard error can
+    /// reach `output` in another order than the command wrote them, because
+    /// each stream has a pipe of its own. phase calls `output` from one
+    /// thread at a time.
+    Copied {
+        /// The function that receives the command's output.
+        output: ExecOutput,
     },
+}
+
+impl ExecIo {
+    /// Returns streams that send the command's output to `output`, as
+    /// [`ExecIo::Copied`] describes.
+    #[must_use]
+    pub fn copied(output: impl Fn(&[u8]) + Send + Sync + 'static) -> Self {
+        Self::Copied {
+            output: Box::new(output),
+        }
+    }
+}
+
+impl fmt::Debug for ExecIo {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Inherit { terminal } => formatter
+                .debug_struct("Inherit")
+                .field("terminal", terminal)
+                .finish(),
+            Self::Copied { .. } => formatter.debug_struct("Copied").finish_non_exhaustive(),
+        }
+    }
+}
+
+/// How a command that [`Phase::exec`](crate::Phase::exec) ran ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExecOutcome {
+    /// The command ended by itself.
+    Ended,
+    /// The request's deadline passed, and phase stopped the command.
+    TimedOut,
+    /// The cancel flag was set, and phase stopped the command, or started
+    /// none.
+    Cancelled,
+}
+
+/// What [`Phase::exec`](crate::Phase::exec) reports of a command that it
+/// ran: how it ended, its status, and whether processes outlived it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExecFinished {
+    /// How the command ended.
+    outcome: ExecOutcome,
+    /// The command's own status.
+    status: Status,
+    /// Whether processes of its group still ran when it ended by itself.
+    survivors: bool,
+}
+
+impl ExecFinished {
+    /// Returns how the command ended.
+    #[must_use]
+    pub const fn outcome(&self) -> ExecOutcome {
+        self.outcome
+    }
+
+    /// Returns the command's own status: its exit code, or the signal that
+    /// ended it. A command that a cancel kept from starting has the status
+    /// of a command that `TERM` ended, so a caller handles a cancel before
+    /// the start as it handles one just after it.
+    #[must_use]
+    pub const fn status(&self) -> Status {
+        self.status
+    }
+
+    /// Returns the command's status as the standard library's type, as
+    /// [`exit_status`](crate::exit_status) gives it.
+    #[must_use]
+    pub fn exit_status(&self) -> ExitStatus {
+        crate::exit::exit_status(self.status)
+    }
+
+    /// Returns true when the command ended by itself while other processes
+    /// of its process group or session still ran, which phase then
+    /// stopped. A command in the caller's process group, and one that phase
+    /// stopped, give false.
+    #[must_use]
+    pub const fn survivors(&self) -> bool {
+        self.survivors
+    }
 }
 
 /// Where the command that [`run`] starts stands towards the caller's
@@ -168,8 +275,8 @@ pub enum ExecIo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Session {
     /// The command runs where its streams put it: in the caller's process
-    /// group with [`ExecIo::Inherit`], and in a group of its own with
-    /// [`ExecIo::Streams`].
+    /// group with [`ExecIo::Inherit`] when a terminal is among them, and in
+    /// a group of its own otherwise.
     Caller,
     /// The command starts a session of its own, as the sandbox's launcher
     /// does, so it leads its own process group and has no controlling
@@ -190,9 +297,10 @@ pub(crate) struct ExecSettings<'a> {
 }
 
 /// Runs `request` in its process's context, as the module docs say, and
-/// returns the command's exit status. When `cancel` is set before the
-/// command starts, `exec` stops waiting for the lifecycle lock, starts
-/// nothing, and returns the status of a command that `TERM` ended.
+/// returns how the command ended. When `cancel` is set before the command
+/// starts, `exec` stops waiting for the lifecycle lock, starts nothing,
+/// and returns a cancelled end with the status of a command that `TERM`
+/// ended.
 ///
 /// # Errors
 ///
@@ -200,7 +308,8 @@ pub(crate) struct ExecSettings<'a> {
 /// process, [`PhaseError::Busy`] when an operation holds the lifecycle lock
 /// until `deadline`, the errors of [`host_command`] and of
 /// [`exec_command`], and [`PhaseError::ExecUnstartable`] when the command
-/// cannot start or phase cannot wait for it.
+/// cannot start, phase cannot wait for it or read its output, or the
+/// output function panics.
 pub(crate) fn exec(
     exec: &ExecSettings<'_>,
     plan: &Plan,
@@ -208,7 +317,7 @@ pub(crate) fn exec(
     env: &dyn EnvironmentSource,
     deadline: Instant,
     cancel: &Cancel,
-) -> Result<ExitStatus, PhaseError> {
+) -> Result<ExecFinished, PhaseError> {
     let (app, process) = target(plan, &request.app, &request.process)?;
     if request.run.is_empty() {
         return Err(unstartable(app, process, "the command is empty".to_owned()));
@@ -231,7 +340,12 @@ pub(crate) fn exec(
         Err(PhaseError::Busy { .. }) if cancel.is_cancelled() => return Ok(never_started()),
         Err(error) => return Err(error),
     }
-    let failed = |error: io::Error| unstartable(app, process, error.to_string());
+    let failed = |error: RunError| unstartable(app, process, run_failure(&error));
+    let stop = Stop {
+        cancel,
+        kill_wait: exec.settings.kill_wait,
+        deadline: request.deadline,
+    };
     match app.runner {
         RunnerKind::Host => {
             let (mut command, session) = host_command(
@@ -244,14 +358,7 @@ pub(crate) fn exec(
                 deadline,
             )?;
             add_variables(&mut command, &request.variables);
-            run(
-                command,
-                session,
-                request.io,
-                cancel,
-                exec.settings.kill_wait,
-            )
-            .map_err(failed)
+            run(command, session, request.io, &stop).map_err(failed)
         }
         RunnerKind::Container => {
             // The plan names every variable that mxv's own side declares. A
@@ -274,33 +381,45 @@ pub(crate) fn exec(
                 docker_environment: exec.docker_environment,
                 labels: exec.labels,
             })?;
-            let status = run(
-                prepared.command,
-                Session::Caller,
-                request.io,
-                cancel,
-                exec.settings.kill_wait,
-            )
-            .map_err(failed)?;
+            let finished =
+                run(prepared.command, Session::Caller, request.io, &stop).map_err(failed)?;
             // docker exits 125 when it fails itself, and 126 or 127 when it
             // cannot run the command, which it also does when the
             // container stopped or went since the inspection.
-            if matches!(status.code(), Some(125..=127)) && !prepared.container.runs()? {
+            if matches!(finished.status, Status::Code(125..=127)) && !prepared.container.runs()? {
                 return Err(PhaseError::NotRunning {
                     app: app.name.clone(),
                     process: process.name.clone(),
                 });
             }
-            Ok(status)
+            Ok(finished)
         }
     }
 }
 
-/// Returns the status of a command that a cancel kept from starting. It is
-/// the status of a command that `TERM` ended, so a caller handles a cancel
-/// before the start as it handles one just after it.
-fn never_started() -> ExitStatus {
-    ExitStatus::from_raw(Signal::TERM.as_raw())
+/// The number of `SIGTERM`, the status of a command that a cancel kept from
+/// starting.
+const SIGTERM: i32 = 15;
+
+/// Returns the end of a command that a cancel kept from starting. Its
+/// status is that of a command that `TERM` ended, so a caller handles a
+/// cancel before the start as it handles one just after it.
+const fn never_started() -> ExecFinished {
+    ExecFinished {
+        outcome: ExecOutcome::Cancelled,
+        status: Status::Signal(SIGTERM),
+        survivors: false,
+    }
+}
+
+/// Returns why a run of a command failed, in words that hold no value of
+/// its environment.
+fn run_failure(error: &RunError) -> String {
+    match error {
+        RunError::Start(source) => source.to_string(),
+        RunError::Run(source) => format!("{error}: {source}"),
+        _ => error.to_string(),
+    }
 }
 
 /// Sets each of `variables` on `command`, except one that `command`'s
@@ -322,17 +441,11 @@ fn add_variables(command: &mut Command, variables: &[(VariableName, String)]) {
 
 /// Reports whether a command with the streams `io` would hold a terminal.
 fn reaches_terminal(io: &ExecIo) -> bool {
-    use std::io::IsTerminal;
     match io {
         ExecIo::Inherit { terminal } => *terminal || caller_has_terminal(),
-        ExecIo::Streams {
-            stdin,
-            stdout,
-            stderr,
-        } => [stdin, stdout, stderr]
-            .into_iter()
-            .flatten()
-            .any(IsTerminal::is_terminal),
+        // Copied output goes through pipes and the input is the null
+        // device, so no terminal reaches the command.
+        ExecIo::Copied { .. } => false,
     }
 }
 
@@ -548,124 +661,207 @@ fn sandbox(
     })
 }
 
-/// Starts `command` with `io` as its streams, waits for it to end, and
-/// returns its exit status: its code, or the signal that ended it.
+/// When [`run`] stops a command: the cancel flag, how long it waits after
+/// `TERM` before `KILL`, and the deadline.
+pub(crate) struct Stop<'a> {
+    /// The flag that stops the command.
+    pub(crate) cancel: &'a Cancel,
+    /// How long the command has to exit after `TERM` before `KILL`.
+    pub(crate) kill_wait: Duration,
+    /// The time at which the command is stopped, or `None`.
+    pub(crate) deadline: Option<Instant>,
+}
+
+/// Returns the processes that [`run`] holds and signals for a command
+/// whose session is `session` and whose streams are `io`.
 ///
-/// A command whose `session` is [`Session::Own`] leads its own process
-/// group once it has started its session. Otherwise the command runs in the
-/// caller's process group with [`ExecIo::Inherit`], and in a group of its
-/// own with [`ExecIo::Streams`]. When `cancel` is set, `run` sends `TERM`
-/// to the command's group when it has one of its own, and to the command,
-/// waits up to `kill_wait`, then sends `KILL` the same way, and returns the
-/// status that the signal gave. When the command exits and other members of
-/// its group remain, `run` waits for them until `kill_wait` has passed since
-/// the `TERM`, sends `KILL` to the group, and only then returns. A command
-/// in the caller's group receives the signals alone, so processes that it
-/// started may survive it. When `cancel` is already set, `run` does not
-/// start the command, and returns the status of a command that `TERM` ended.
+/// A command that starts its own session, as the sandbox's launcher does,
+/// gets [`Scope::Session`], because a process that leads a group cannot
+/// start a session. A command that inherits a terminal gets
+/// [`Scope::Child`]: in a group of its own it would be in the terminal's
+/// background, and its first read of the terminal would stop it with
+/// `SIGTTIN`. Every other command gets [`Scope::Group`].
+fn scope(session: Session, io: &ExecIo) -> Scope {
+    match (session, io) {
+        (Session::Own, _) => Scope::Session,
+        (Session::Caller, ExecIo::Inherit { terminal }) if *terminal || caller_has_terminal() => {
+            Scope::Child
+        }
+        (Session::Caller, ExecIo::Inherit { .. } | ExecIo::Copied { .. }) => Scope::Group,
+    }
+}
+
+/// Runs `command` through `crumbkit_process::run` with `io` as its streams
+/// in the scope that [`scope`] gives, and returns how it ended.
+///
+/// When the cancel flag of `stop` is set, or its deadline passes, the run
+/// sends `TERM` to the processes of its scope, waits up to the kill wait
+/// for the command to exit, and then sends `KILL`. Once the command has
+/// exited, by itself or not, the run kills what is left of its group or
+/// session group and waits for it, for at most one second
+/// (`crumbkit_process::REAP_GRACE`). A command in the caller's process
+/// group receives the signals alone, so processes that it started may
+/// survive it. When the cancel flag is already set, `run` starts nothing,
+/// and returns [`never_started`]'s end.
+///
+/// With [`ExecIo::Copied`], `run` gives the output function each stream's
+/// whole lines as they arrive, and each stream's last line without an end,
+/// with an end added, once the command has ended.
 ///
 /// # Errors
 ///
 /// Returns the error of starting the command, such as a program that does
-/// not exist, or of waiting for it.
+/// not exist, of waiting for it or reading its output, and of an output
+/// function that panicked. The command has been stopped and reaped then.
 pub(crate) fn run(
-    mut command: Command,
+    command: Command,
     session: Session,
     io: ExecIo,
-    cancel: &Cancel,
-    kill_wait: Duration,
-) -> io::Result<ExitStatus> {
-    let own_group = match io {
-        ExecIo::Inherit { .. } => session == Session::Own,
-        ExecIo::Streams {
-            stdin,
-            stdout,
-            stderr,
-        } => {
-            let stream = |given: Option<OwnedFd>| given.map_or_else(Stdio::null, Stdio::from);
-            command
-                .stdin(stream(stdin))
-                .stdout(stream(stdout))
-                .stderr(stream(stderr));
-            // A process that leads its group cannot start a session, so a
-            // command that starts its own stays out of a group here.
-            if session == Session::Caller {
-                command.process_group(0);
-            }
-            true
+    stop: &Stop<'_>,
+) -> Result<ExecFinished, RunError> {
+    // no limit: a caller that gives no deadline runs its command until it
+    // ends or `cancel` stops it; a caller that gives one sets it below.
+    let mut options = RunOptions::new()
+        .cancel(stop.cancel.runs())
+        .escalation(Escalation::default().step(Signal::Terminate, stop.kill_wait))
+        .scope(scope(session, &io))
+        .report_survivors();
+    if let Some(deadline) = stop.deadline {
+        options = options.deadline(deadline);
+    }
+    let joiner = match io {
+        ExecIo::Inherit { .. } => {
+            options = options
+                .stdin(Input::Inherit)
+                .stdout(Capture::inherit())
+                .stderr(Capture::inherit());
+            None
+        }
+        ExecIo::Copied { output } => {
+            let joiner = Arc::new(Joiner::new(output));
+            let (out, err) = (Arc::clone(&joiner), Arc::clone(&joiner));
+            options = options
+                .stdin(Input::Null)
+                .stdout(Capture::discard())
+                .stderr(Capture::discard())
+                .stdout_copy(move |chunk| out.add(Stream::Out, chunk))
+                .stderr_copy(move |chunk| err.add(Stream::Err, chunk));
+            Some(joiner)
         }
     };
-    // A cancel after this look finds the command running, and the wait
-    // below stops it.
-    if cancel.is_cancelled() {
-        return Ok(never_started());
-    }
     #[expect(
         clippy::disallowed_methods,
         reason = "no limit: the caller's command runs until it ends or `cancel` stops it, and crates/phase/src/engine/exec.rs starts the command of Phase::exec and waits for it (PROC-1)"
     )]
-    let spawned = command.spawn();
-    #[expect(
-        clippy::disallowed_types,
-        reason = "no limit: the caller's command runs until it ends or `cancel` stops it, and crates/phase/src/engine/exec.rs holds the command of Phase::exec until then (PROC-1)"
-    )]
-    let mut child: std::process::Child = spawned?;
-    // `command` holds the environment's values, so it goes before the wait.
-    drop(command);
-    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
-    let signal = |signal: Signal| {
-        if let Some(pid) = pid {
-            // The command may have ended meanwhile, which the next wait
-            // reports. A command that starts its own session may not have
-            // started it yet, so the command itself receives the signal
-            // too.
-            if own_group {
-                let _ = rustix::process::kill_process_group(pid, signal);
-            }
-            let _ = rustix::process::kill_process(pid, signal);
-        }
+    let ran = crumbkit_process::run(command, &options);
+    // Every thread of the run has ended, so no chunk arrives after this.
+    if let Some(joiner) = joiner {
+        joiner.finish();
+    }
+    Ok(finished(&ran?))
+}
+
+/// Returns phase's report of a run that `crumbkit_process::run` followed to
+/// its end.
+fn finished(ran: &ChildFinished) -> ExecFinished {
+    let outcome = match ran.outcome() {
+        Outcome::Ended(_) => ExecOutcome::Ended,
+        Outcome::TimedOut => ExecOutcome::TimedOut,
+        // The run keeps no output, so no stream passes a limit, and a stop
+        // comes only from the cancel flag.
+        Outcome::Stopped(_) | _ => ExecOutcome::Cancelled,
     };
-    let mut killed_at: Option<Instant> = None;
-    loop {
-        if let Some(status) = child.wait_timeout(POLL_INTERVAL)? {
-            if own_group
-                && cancel.is_cancelled()
-                && let Some(group) = pid
-            {
-                end_group(group, killed_at, kill_wait);
-            }
-            return Ok(status);
-        }
-        match killed_at {
-            None if cancel.is_cancelled() => {
-                signal(Signal::TERM);
-                killed_at = Some(now() + kill_wait);
-            }
-            Some(at) if now() >= at => {
-                signal(Signal::KILL);
-                killed_at = Some(now() + kill_wait);
-            }
-            _ => {}
-        }
+    ExecFinished {
+        outcome,
+        // A run starts no child only when its cancel was already set.
+        status: ran.status().unwrap_or(Status::Signal(SIGTERM)),
+        survivors: ran.survivors(),
     }
 }
 
-/// Ends what remains of the process group `group` after its leader exited
-/// on a cancel: it sends `TERM` unless `killed_at` says that `run` already
-/// did, waits until that time for the group to empty, and otherwise sends
-/// `KILL`. A group that has emptied can have its number reused, but only
-/// within one poll of it emptying, and `run` looks again before each signal.
-fn end_group(group: Pid, killed_at: Option<Instant>, kill_wait: Duration) {
-    let kill_at = killed_at.unwrap_or_else(|| {
-        // A group that has already gone reports that to the wait below.
-        let _ = rustix::process::kill_process_group(group, Signal::TERM);
-        now() + kill_wait
-    });
-    while rustix::process::test_kill_process_group(group).is_ok() {
-        if now() >= kill_at {
-            let _ = rustix::process::kill_process_group(group, Signal::KILL);
-            return;
+/// The most bytes of one stream that [`Joiner`] holds while it waits for
+/// the end of a line. A longer line is given in parts.
+const MOST_PENDING: usize = 64 * 1024;
+
+/// One output stream of a command.
+#[derive(Clone, Copy, Debug)]
+enum Stream {
+    /// Standard output.
+    Out,
+    /// Standard error.
+    Err,
+}
+
+/// Joins the chunks of a command's two output streams into whole lines,
+/// and gives them to one output function, one call at a time.
+struct Joiner {
+    /// The output function, which the lock lets one thread call at a time.
+    output: Mutex<ExecOutput>,
+    /// The bytes of standard output after its last line end.
+    out: Mutex<Vec<u8>>,
+    /// The bytes of standard error after its last line end.
+    err: Mutex<Vec<u8>>,
+}
+
+impl Joiner {
+    /// Returns a joiner that gives its lines to `output`.
+    fn new(output: ExecOutput) -> Self {
+        Self {
+            output: Mutex::new(output),
+            out: Mutex::new(Vec::new()),
+            err: Mutex::new(Vec::new()),
         }
-        pause(POLL_INTERVAL);
+    }
+
+    /// Adds `chunk` of `stream`, and gives the output function every line
+    /// of the stream that has ended, or the whole pending text once it
+    /// passes [`MOST_PENDING`].
+    fn add(&self, stream: Stream, chunk: &[u8]) {
+        let mut pending = self.pending(stream);
+        pending.extend_from_slice(chunk);
+        let whole = if pending.len() > MOST_PENDING {
+            pending.len()
+        } else {
+            match pending.iter().rposition(|byte| *byte == b'\n') {
+                Some(last) => last + 1,
+                None => return,
+            }
+        };
+        let lines: Vec<u8> = pending.drain(..whole).collect();
+        drop(pending);
+        self.give(&lines);
+    }
+
+    /// Gives the output function what each stream holds after its last
+    /// line end, with a line end added, standard output first, so the last
+    /// lines of the two streams do not run together.
+    fn finish(&self) {
+        for stream in [Stream::Out, Stream::Err] {
+            let mut rest = std::mem::take(&mut *self.pending(stream));
+            if !rest.is_empty() {
+                rest.push(b'\n');
+                self.give(&rest);
+            }
+        }
+    }
+
+    /// Returns the pending bytes of `stream`.
+    fn pending(&self, stream: Stream) -> std::sync::MutexGuard<'_, Vec<u8>> {
+        let pending = match stream {
+            Stream::Out => &self.out,
+            Stream::Err => &self.err,
+        };
+        // BASE-50: each holder appends or takes bytes in one step, so a
+        // panic of the output function, which runs after the lock is
+        // released, leaves no half-changed buffer.
+        pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Calls the output function with `bytes`, while no other thread does.
+    fn give(&self, bytes: &[u8]) {
+        // BASE-50: the lock guards no data, only the order of the calls, so
+        // a call that panicked leaves nothing to repair.
+        let output = self.output.lock().unwrap_or_else(PoisonError::into_inner);
+        output(bytes);
     }
 }

@@ -29,31 +29,30 @@
 //! - A build that survives a `SIGKILL` of mxv runs on, uncounted, because
 //!   macOS has no parent-death signal. A small supervising process that holds
 //!   the place and outlives mxv would replace this.
-//! - A process that outlives its build and keeps the build's output open,
-//!   such as a compiler's daemon, delays the command by at most
-//!   [`OUTPUT_GRACE`]. Its output is still copied until mxv exits. After
-//!   that the pipe has no reader, so its next write fails, and by default
-//!   the process dies of `SIGPIPE`. Without the limit, such a process would
-//!   hold `up` until it exited. Giving each build a log file of its own,
+//! - A build runs in a process group of its own, and phase stops what is
+//!   left of that group when the build exits, so a compiler's daemon that
+//!   stays in the group ends with the build, and mxv writes a line that
+//!   says so to the build's output. A process that starts a session of its
+//!   own leaves the group and runs on. When it keeps the build's output
+//!   open, phase reads that output for at most one second
+//!   (`crumbkit_process::DRAIN_GRACE`) after the build exits. After that
+//!   the pipe has no reader, so the process's next write fails, and by
+//!   default it dies of `SIGPIPE`. Giving each build a log file of its own,
 //!   which needs no copying, would replace this.
 //! - A sandboxed build that itself exits with the launcher's status 78 is
 //!   reported as unable to start. A status that only the launcher can give
 //!   would replace this.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, PipeReader, Read as _, Write};
-use std::os::unix::process::ExitStatusExt as _;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use phase::keeper::SANDBOX_REFUSED;
 use phase::{
-    AppName, Cancel, ExecIo, ExecRequest, GrantScope, PhaseError, SecretRead, SecretRequest,
-    VariableName, WorkspaceId,
+    AppName, Cancel, ChildStatus, ExecFinished, ExecIo, ExecOutcome, ExecRequest, GrantScope,
+    PhaseError, SecretRead, SecretRequest, VariableName, WorkspaceId,
 };
 
 use super::exec::EXEC_WAIT;
@@ -74,12 +73,6 @@ use crate::store::Store;
 
 #[cfg(test)]
 mod tests;
-
-/// How long a build's output may take to reach its end once the build has
-/// exited. It passes only when a process that the build left behind holds
-/// the output open, or when the admission's stream has stopped accepting
-/// writes.
-const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 /// What [`Admission::admit`] asks for: one place for all of a command's
 /// builds.
@@ -195,7 +188,7 @@ pub enum BuildStop {
         reason: String,
     },
     /// The builds outlived [`Runs::build`]'s deadline, so phase ended this
-    /// one's process group.
+    /// one's process group, or this one did not start.
     TimedOut {
         /// How long the builds ran.
         waited: Duration,
@@ -211,113 +204,6 @@ impl BuildStop {
         match self {
             Self::Failed { code, .. } => *code,
             Self::Unstartable { .. } | Self::TimedOut { .. } | Self::Interrupted => None,
-        }
-    }
-}
-
-/// The timer that sets a command's [`Cancel`] when its builds' deadline
-/// passes. Dropping it ends its thread.
-struct Timer {
-    /// Whether the deadline passed.
-    fired: Arc<AtomicBool>,
-    /// Dropping it wakes the thread, which then ends without cancelling.
-    stop: Option<mpsc::Sender<()>>,
-    /// The thread that waits for the deadline.
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Timer {
-    /// Starts the timer that sets `cancel` after `wait`.
-    ///
-    /// When the thread cannot be spawned, the builds run without a
-    /// deadline. A spawn fails only when the machine is out of threads, so
-    /// no retry replaces it.
-    fn start(wait: Duration, cancel: Cancel) -> Self {
-        let fired = Arc::new(AtomicBool::new(false));
-        let (stop, stopped) = mpsc::channel::<()>();
-        let flag = Arc::clone(&fired);
-        let thread = std::thread::Builder::new()
-            .name("mxv-build-deadline".to_owned())
-            .spawn(move || {
-                if stopped.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
-                    flag.store(true, Ordering::SeqCst);
-                    cancel.cancel();
-                }
-            })
-            .ok();
-        Self {
-            fired,
-            stop: Some(stop),
-            thread,
-        }
-    }
-
-    /// Reports whether the deadline passed.
-    fn fired(&self) -> bool {
-        self.fired.load(Ordering::SeqCst)
-    }
-}
-
-impl Drop for Timer {
-    fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-/// The thread that copies a build's output to the admission's stream.
-struct Copier {
-    /// Closes when the thread ends.
-    ended: mpsc::Receiver<()>,
-}
-
-impl Copier {
-    /// Starts the thread that copies `reader` to `writer` until the pipe's
-    /// write end has closed.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error of spawning the thread.
-    fn start(reader: PipeReader, writer: Box<dyn Write + Send>) -> io::Result<Self> {
-        let (done, ended) = mpsc::channel::<()>();
-        std::thread::Builder::new()
-            .name("mxv-build-output".to_owned())
-            .spawn(move || {
-                copy(reader, writer);
-                drop(done);
-            })?;
-        Ok(Self { ended })
-    }
-
-    /// Waits for the output of a build that has exited to reach its end,
-    /// for at most [`OUTPUT_GRACE`].
-    ///
-    /// A process that the build left behind can hold the write end open for
-    /// as long as it lives, so the end may never come. This then returns
-    /// without the copier, which goes on copying until mxv exits. The
-    /// build's cancel and deadline do not depend on this, because phase
-    /// watches them on the caller's thread while the copier runs on its own.
-    fn finish(self) {
-        let _ = self.ended.recv_timeout(OUTPUT_GRACE);
-    }
-}
-
-/// Copies `reader` to `writer` until the write end has closed. A write that
-/// fails is ignored, and the copy goes on reading, so a closed standard
-/// error does not end the build.
-fn copy(mut reader: PipeReader, mut writer: Box<dyn Write + Send>) {
-    let mut buffer = [0_u8; 8192];
-    loop {
-        let read = match reader.read(&mut buffer) {
-            Ok(0) => return,
-            Ok(read) => read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return,
-        };
-        if let Some(bytes) = buffer.get(..read) {
-            drop(writer.write_all(bytes));
         }
     }
 }
@@ -344,9 +230,10 @@ struct Builds<'a> {
     admission: &'a dyn Admission,
     /// The flag that stops the build that runs.
     cancel: &'a Cancel,
-    /// The deadline of the builds.
-    timer: &'a Timer,
-    /// When the deadline started.
+    /// The time at which phase stops the build that runs, and after which
+    /// no build starts.
+    deadline: Instant,
+    /// When the builds' time started.
     started: Instant,
 }
 
@@ -371,21 +258,20 @@ impl Builds<'_> {
                 reason: "the process's name is not one that phase can run".to_owned(),
             }));
         };
-        let (streams, copier) = match self.streams() {
-            Ok(piped) => piped,
-            Err(error) => {
-                return Ok(Some(BuildStop::Unstartable {
-                    reason: format!("mxv cannot give the build its output streams: {error}"),
-                }));
-            }
-        };
+        let output = Arc::new(Mutex::new(self.admission.output()));
         let sandboxed = self
             .runs
             .phase
             .exec_sandboxed(&self.built.plan, &app, &process)
             .unwrap_or(false);
-        let request = ExecRequest::new(app, process, step.command.words().to_vec(), streams)
-            .with_variables(self.variables.to_vec());
+        let request = ExecRequest::new(
+            app,
+            process,
+            step.command.words().to_vec(),
+            copied_to(&output),
+        )
+        .with_variables(self.variables.to_vec())
+        .with_deadline(self.deadline);
         let ended = self.runs.phase.exec(
             &self.built.plan,
             request,
@@ -393,23 +279,20 @@ impl Builds<'_> {
             clock::now() + EXEC_WAIT,
             self.cancel,
         );
-        copier.finish();
         match ended {
-            Ok(status) if status.success() => Ok(self.stopped()),
-            Ok(status) => Ok(Some(self.stopped().unwrap_or_else(|| {
-                if sandboxed && status.code() == Some(i32::from(SANDBOX_REFUSED)) {
-                    BuildStop::Unstartable {
-                        reason: format!(
-                            "the sandbox's launcher exited with {SANDBOX_REFUSED}, so it could not apply the sandbox or start the program, and the build's output says why"
-                        ),
-                    }
-                } else {
-                    BuildStop::Failed {
-                        code: status.code(),
-                        signal: status.signal(),
-                    }
+            Ok(finished) => {
+                if finished.survivors() {
+                    write_to(
+                        &output,
+                        format!(
+                            "mxv stopped processes that the build of {} left running.\n",
+                            step.process
+                        )
+                        .as_bytes(),
+                    );
                 }
-            }))),
+                Ok(self.ended(&finished, sandboxed))
+            }
             Err(PhaseError::ExecUnstartable { reason, .. }) => {
                 Ok(Some(BuildStop::Unstartable { reason }))
             }
@@ -417,37 +300,71 @@ impl Builds<'_> {
         }
     }
 
-    /// Returns why the builds must stop now, or `None`.
+    /// Returns why the build that ended as `finished` did not pass, or
+    /// `None` when it passed. `sandboxed` says whether it ran under the
+    /// sandbox, whose launcher exits with [`SANDBOX_REFUSED`] when it cannot
+    /// start the build.
+    fn ended(&self, finished: &ExecFinished, sandboxed: bool) -> Option<BuildStop> {
+        match (finished.outcome(), finished.status()) {
+            (ExecOutcome::TimedOut, _) => Some(BuildStop::TimedOut {
+                waited: self.started.elapsed(),
+            }),
+            (ExecOutcome::Cancelled, _) => Some(BuildStop::Interrupted),
+            (_, ChildStatus::Code(0)) => self.stopped(),
+            (_, ChildStatus::Code(code)) if sandboxed && code == i32::from(SANDBOX_REFUSED) => {
+                Some(BuildStop::Unstartable {
+                    reason: format!(
+                        "the sandbox's launcher exited with {SANDBOX_REFUSED}, so it could not apply the sandbox or start the program, and the build's output says why"
+                    ),
+                })
+            }
+            (_, ChildStatus::Code(code)) => Some(BuildStop::Failed {
+                code: Some(code),
+                signal: None,
+            }),
+            (_, ChildStatus::Signal(signal)) => Some(BuildStop::Failed {
+                code: None,
+                signal: Some(signal),
+            }),
+            (_, _) => Some(BuildStop::Failed {
+                code: None,
+                signal: None,
+            }),
+        }
+    }
+
+    /// Returns why the builds must stop now, or `None`: the deadline has
+    /// passed, or the person interrupted them.
     fn stopped(&self) -> Option<BuildStop> {
-        // The timer marks itself fired before it sets the flag, so reading
-        // the flag first never takes the timer's cancel for a person's.
-        let cancelled = self.cancel.is_cancelled();
-        if self.timer.fired() {
+        if clock::now() >= self.deadline {
             Some(BuildStop::TimedOut {
                 waited: self.started.elapsed(),
             })
-        } else if cancelled {
+        } else if self.cancel.is_cancelled() {
             Some(BuildStop::Interrupted)
         } else {
             None
         }
     }
+}
 
-    /// Returns the streams of a build, with the copier of its output: empty
-    /// standard input, and both output streams on one pipe, so their lines
-    /// stay in order. They are [`ExecIo::Streams`], so the build runs in a
-    /// process group of its own and a cancel ends the whole group.
-    fn streams(&self) -> io::Result<(ExecIo, Copier)> {
-        let (reader, stdout) = io::pipe()?;
-        let stderr = stdout.try_clone()?;
-        let copier = Copier::start(reader, self.admission.output())?;
-        let streams = ExecIo::Streams {
-            stdin: None,
-            stdout: Some(stdout.into()),
-            stderr: Some(stderr.into()),
-        };
-        Ok((streams, copier))
-    }
+/// Returns the streams of a build: empty standard input, and both output
+/// streams copied as whole lines to `output`. They are
+/// [`ExecIo::Copied`], so the build runs in a process group of its own,
+/// which phase ends on a cancel, at the deadline and when the build exits.
+fn copied_to(output: &Arc<Mutex<Box<dyn Write + Send>>>) -> ExecIo {
+    let output = Arc::clone(output);
+    ExecIo::copied(move |bytes| write_to(&output, bytes))
+}
+
+/// Writes `bytes` to `output`. A write that fails is ignored, so a closed
+/// standard error does not end the build.
+fn write_to(output: &Mutex<Box<dyn Write + Send>>, bytes: &[u8]) {
+    // BASE-50: a holder only writes bytes to the stream, so a panic while it
+    // held the lock leaves nothing half changed.
+    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
+    drop(output.write_all(bytes));
+    drop(output.flush());
 }
 
 impl Runs {
@@ -587,7 +504,6 @@ impl Runs {
             cancel,
         });
         let variables = place.variables();
-        let timer = Timer::start(self.build_wait, cancel.clone());
         let builds = Builds {
             runs: self,
             id: &id,
@@ -595,7 +511,7 @@ impl Runs {
             variables: &variables,
             admission,
             cancel,
-            timer: &timer,
+            deadline: clock::deadline_in(self.build_wait),
             started: clock::now(),
         };
         for step in &steps {

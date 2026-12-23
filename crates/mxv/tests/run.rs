@@ -809,6 +809,75 @@ fn sigterm_to_mxv_exec_with_no_unit_ends_the_command_then_mxv_and_writes_an_inte
 }
 
 #[test]
+fn sigterm_to_mxv_ends_the_task_and_every_process_it_started() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let setup = Setup::new();
+    let script = format!("sleep 60 & echo $! > child; {}", waits_for_finish(""));
+    let checkout = setup.workspace("triage", Some(&task("check", &script)));
+    let mut started = Started::new(&setup, checkout.clone(), &["run", "-w", "triage", "check"]);
+    let child = read(&checkout.join("child"));
+
+    started.signal("-TERM");
+    let status = started.ended();
+
+    assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
+    assert!(!started.script_runs(), "the task outlived mxv");
+    // A process that just died can stay a zombie until launchd reaps it,
+    // and `kill -0` still finds a zombie.
+    let gone = Instant::now() + Duration::from_secs(5);
+    while process_runs(&child) && Instant::now() < gone {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let outlived = process_runs(&child);
+    if outlived {
+        kill_process(&child);
+    }
+    assert!(!outlived, "the task's background process outlived mxv");
+}
+
+/// Sends `SIGKILL` to the process `pid`, so a failed test leaves nothing
+/// running.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test runs kill to end a process that a failed test left"
+)]
+fn kill_process(pid: &str) {
+    drop(
+        std::process::Command::new("kill")
+            .args(["-KILL", pid])
+            .status(),
+    );
+}
+
+/// Reports whether the process `pid` runs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test runs kill -0 to see whether a process still runs"
+)]
+fn process_runs(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[test]
+fn mxv_exec_ends_with_the_commands_code_or_128_plus_its_signal() {
+    let setup = Setup::new();
+    setup.workspace("triage", None);
+
+    let (code, _, code_err) = setup.run(&["exec", "-w", "triage", "--", "sh", "-c", "exit 7"]);
+    let (signal, _, signal_err) =
+        setup.run(&["exec", "-w", "triage", "--", "sh", "-c", "kill -TERM $$"]);
+
+    assert_eq!(code, 7, "{code_err}");
+    assert_eq!(signal, 128 + SIGTERM, "{signal_err}");
+}
+
+#[test]
 fn a_run_that_finishes_writes_one_usage_line_without_interrupted() {
     let setup = Setup::new();
     setup.workspace("triage", Some(&task("check", "exit 0")));

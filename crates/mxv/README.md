@@ -474,10 +474,13 @@ process declares keeps its declared value. A sandboxed process's build has only
 that process's grants, so it needs `write = ["target"]` to write `target`, and
 it cannot download crates. A build reads no input. It writes to a pipe that
 mxv copies to standard error, so `--json` still prints one document on standard
-output, and a build never holds the terminal. A process that outlives its build
-and keeps that pipe open delays the command by at most two seconds. Its output
-is still copied until mxv exits. After that a write to the pipe fails, and by
-default the process dies of `SIGPIPE`.
+output, and a build never holds the terminal. A build runs in a process group
+of its own, and mxv stops a process that the build left in that group when the
+build exits, and writes `mxv stopped processes that the build of <process> left
+running.` to the build's output. A process that starts its own session runs on.
+When it keeps the build's pipe open, mxv reads the pipe for at most one second
+after the build exits. After that a write to the pipe fails, and by default the
+process dies of `SIGPIPE`.
 
 A build that fails stops the command before it has stopped, started or replaced
 anything, so running units keep running:
@@ -771,8 +774,10 @@ sent to mxv alone do not stop the task, and mxv waits for it. When something
 sends `SIGTERM` to mxv alone, mxv sends the task `SIGTERM`, sends it `SIGKILL`
 when it still runs 5 seconds later, ends its deadband place once the task has
 ended, and then ends as `SIGTERM` ends it, which a shell reports as 143. A
-process that the task started can outlive it, because mxv signals the task
-alone. When something sends `SIGKILL` to mxv, the place is freed and the task
+process that a task with a terminal started can outlive it, because mxv signals
+that task alone. A task whose standard input, output and error are not
+terminals runs in a process group of its own, and mxv stops that whole group
+when the task ends or `SIGTERM` reaches mxv. When something sends `SIGKILL` to mxv, the place is freed and the task
 runs on, no longer counted by deadband. mxv does not hold the workspace's lock while a task runs, so `mxv up` and
 `mxv down` still work.
 

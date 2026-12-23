@@ -1332,22 +1332,49 @@ sessions, so a sandboxed command cannot open the user's terminal by its
 `/dev/ttys*` path and read what the user types, as [The sandbox as
 built](#the-sandbox-as-built) says.
 
-A command with `ExecIo::Streams` is refused with
-`phase::exec::sandboxed_terminal` when it is sandboxed and any stream it is
-given is a terminal. Its own session takes away the controlling terminal
-but leaves the open descriptor, through which it could read what the user
-types.
+phase runs every command of `exec` through `crumbkit_process::run`. The
+run stops the command when the cancel flag is set or the request's
+deadline passes: it sends `TERM` to the processes of the command's scope,
+waits the kill wait, and sends `KILL`. Once the command has exited, by
+itself or not, the run kills what is left of its process group and waits
+up to one second for the group to empty. phase keeps only the session,
+sandbox and stream setup, and the rule that picks the scope:
+
+| Command | Scope | What a stop and the command's exit reach |
+| --- | --- | --- |
+| Sandboxed host command | `Scope::Session` | the launcher, and after its `setsid` the group of the session it leads |
+| Copied output | `Scope::Group` | the group that the command leads |
+| Inherited streams, none a terminal | `Scope::Group` | the group that the command leads |
+| Inherited streams with a terminal | `Scope::Child` | the command alone |
+
+A command that inherits a terminal stays in the host program's process
+group, because in a group of its own it would be in the terminal's
+background and its first read of the terminal would stop it with
+`SIGTTIN`. `Phase::exec` reports how the command ended (`ExecOutcome`:
+ended, timed out or cancelled), crumbkit-process's `Status`, and whether
+processes of its group or session still ran when it ended by itself,
+which the run then stopped.
+
+A command with `ExecIo::Copied` reads the null device, and phase sends
+both output streams to one function from a pipe each. phase joins each
+stream's chunks into whole lines, so a line of standard output never
+splits a line of standard error, though lines of the two streams can
+arrive in another order than they were written. Copied output is always a
+pipe, so a sandboxed command never holds a terminal descriptor through it.
 
 A command with `ExecIo::Inherit` shares the host program's standard
-streams. An unsandboxed command, and the `docker exec` of a container
-command, also share the host program's process group, so when the host
-program runs in the foreground of a terminal, the terminal sends Ctrl-C to
-the command directly. The host program then catches `SIGINT` rather than
-ignore it, because a command inherits an ignored signal, and leaves the
-cancel flag alone. A cancel reaches only that command's own process, so
-processes it started may survive it. A sandboxed command does not receive
-the terminal's Ctrl-C, so the host program sets the cancel flag on
-`SIGINT`, and phase ends the command's whole process group.
+streams. An unsandboxed command with a terminal, and the `docker exec` of
+such a container command, also share the host program's process group, so
+when the host program runs in the foreground of a terminal, the terminal
+sends Ctrl-C to the command directly. The host program then catches
+`SIGINT` rather than ignore it, because a command inherits an ignored
+signal, and leaves the cancel flag alone. A cancel reaches only that
+command's own process, so processes it started may survive it. A command
+without a terminal runs in a group of its own, so a cancel, the deadline
+and its exit end the processes that it started in the background. A
+sandboxed command does not receive the terminal's Ctrl-C, so the host
+program sets the cancel flag on `SIGINT`, and phase ends the command's
+whole session group.
 `Phase::exec_sandboxed` tells the host program which case applies. phase
 refuses a sandboxed command with `phase::exec::sandboxed_terminal` when
 the host program says its standard input is a terminal, or when any of
@@ -1356,11 +1383,13 @@ phase checks itself rather than trust the flag. A command that inherited
 the terminal could read what the user types, and one that runs without it
 would not get the terminal it expects.
 
-A command with `ExecIo::Streams` reads and writes the streams the host
-program gives and runs in a process group of its own. When the caller
-sets the cancel flag, phase sends the command's group `TERM`, and `KILL`
-after the kill wait. A command that the cancel kills may leave the
-terminal in raw mode.
+A command that the cancel kills may leave the terminal in raw mode.
+
+These are the known limits of the scopes. A descendant that starts its own
+session leaves the group and survives. A terminal command's descendants
+survive a `SIGTERM` to the host program, though the terminal's Ctrl-C
+reaches them. A `SIGKILL` of the host program leaves the command running,
+because macOS has no parent-death signal.
 
 `docker exec` exits 125 when it fails itself, 126 when the command cannot
 be run, and 127 when the command is not found. After one of those, phase
@@ -1390,7 +1419,7 @@ command outlives a `down` of its app.
 The engine builds the command in the process's context separately from
 running it, and running it knows nothing of apps or terminals. A later
 init step that `up` runs once a process's dependencies are ready can build
-the same command and run it with `ExecIo::Streams` and its output in the
+the same command and run it with `ExecIo::Copied` and its output in the
 process's log.
 
 These follow-ups remain:
@@ -2152,7 +2181,7 @@ impl Phase {
     pub fn status(&self, workspace: &WorkspaceId, plan: Option<&Plan>) -> Result<Status, PhaseError>;
     pub fn logs(&self, workspace: &Path, request: &LogRequest, sink: &mut dyn LineSink) -> Result<(), PhaseError>;
     pub fn sweep(&self, workspace: &Path, dry_run: bool) -> Result<Swept, PhaseError>;
-    pub fn exec(&self, plan: &Plan, request: ExecRequest, env: &dyn EnvironmentSource, deadline: Instant, cancel: &Cancel) -> Result<ExitStatus, PhaseError>;
+    pub fn exec(&self, plan: &Plan, request: ExecRequest, env: &dyn EnvironmentSource, deadline: Instant, cancel: &Cancel) -> Result<ExecFinished, PhaseError>;
 }
 ```
 
