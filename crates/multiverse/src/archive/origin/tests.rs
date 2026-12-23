@@ -40,3 +40,18 @@ fn an_origin_made_from_a_url_records_the_url() {
     let url = RepoUrl::parse("https://github.com/acme/app").unwrap();
     assert_eq!(ArchivedOrigin::from(url.clone()).url(), Ok(&url));
 }
+
+#[test]
+fn an_archived_origin_whose_path_reads_as_a_user_a_password_and_a_host_is_refused() {
+    for text in [
+        "//someone:pl4nt@m1d:n3xt%zz t41l@example.invalid/acme/app",
+        "https//someone:pl4nt@m1d:n3xt%zz t41l@example.invalid/acme/app",
+    ] {
+        let origin = read(text);
+        assert_eq!(origin.url(), Err(RepoUrlError::UserInfo), "{text}");
+        let printed = format!("{origin:?}");
+        for part in ["pl4nt", "m1d", "n3xt", "t41l"] {
+            assert!(!printed.contains(part), "{printed}");
+        }
+    }
+}

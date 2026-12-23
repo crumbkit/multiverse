@@ -621,3 +621,71 @@ fn an_encoded_user_name_with_another_character_is_refused_and_left_out_of_an_ori
         assert!(remote.dropped_password());
     }
 }
+
+/// A password with an `@`, a `:`, a `%` and a space, whose parts stand in no
+/// other text of these tests.
+const PASSWORD: &str = "pl4nt@m1d:n3xt%zz t41l";
+
+/// The parts of [`PASSWORD`], none of which a refusal may hold.
+const PARTS: [&str; 4] = ["pl4nt", "m1d", "n3xt", "t41l"];
+
+/// Returns origins written without their scheme, or with its `:` left out,
+/// whose sign-in details hold [`PASSWORD`].
+fn origins_without_a_scheme() -> [String; 2] {
+    [
+        format!("//someone:{PASSWORD}@example.invalid/acme/app"),
+        format!("https//someone:{PASSWORD}@example.invalid/acme/app"),
+    ]
+}
+
+#[test]
+fn a_path_whose_component_reads_as_a_user_a_password_and_a_host_is_refused_everywhere() {
+    for text in origins_without_a_scheme() {
+        refused_everywhere(&text, RepoUrlError::UserInfo);
+        let refusal = RepoUrl::from_remote(&text).unwrap_err();
+        let printed = format!("{refusal} {refusal:?}");
+        for part in PARTS {
+            assert!(!printed.contains(part), "{text}: {printed}");
+        }
+    }
+}
+
+#[test]
+fn a_path_with_an_at_sign_or_a_colon_that_reads_as_no_sign_in_stays_a_path() {
+    for text in [
+        "/srv/a@b/app",
+        "/srv/someone@example.invalid/app",
+        "../origin.git",
+        "repos/app",
+        "/srv/a@b:c/app",
+        "/mnt/c:/repos/app",
+        "./c:/repos/app",
+        "/srv/a:b/app",
+        "/srv/:b@c/app",
+        "/srv/a:b@/app",
+    ] {
+        assert_eq!(
+            parsed(text),
+            RepoUrl::Local {
+                scheme: None,
+                path: text.into(),
+            },
+            "{text}"
+        );
+        assert_eq!(RepoUrl::from_remote(text).unwrap().for_git(), text);
+    }
+}
+
+#[test]
+fn the_scp_like_form_and_a_windows_like_name_keep_reading_as_before() {
+    for text in [
+        "git@github.com:acme/app.git",
+        r"C:\repos\app",
+        "C:/repos/app",
+    ] {
+        assert!(
+            matches!(parsed(text), RepoUrl::Remote { scheme: None, .. }),
+            "{text}"
+        );
+    }
+}

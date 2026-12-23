@@ -39,7 +39,7 @@ use serde_json::Value;
 use snapbox::cmd::Command;
 use tempfile::TempDir;
 
-use crate::secret_origins::{secret_origins, unreadable_origins};
+use crate::secret_origins::{origins_without_a_scheme, secret_origins, unreadable_origins};
 use crate::ssh::{SSH_ORIGIN, fake_ssh};
 use crate::support::{GIT_ENV, PATH, git, repository};
 
@@ -3541,6 +3541,37 @@ fn new_and_add_print_no_part_of_an_origins_password_when_the_fetch_fails() {
                 origin.assert_explained(&format!("{stdout}{stderr}"));
             }
         }
+    }
+}
+
+#[test]
+fn new_and_add_refuse_an_origin_without_a_scheme_that_holds_sign_in_details() {
+    for origin in origins_without_a_scheme() {
+        let setup = Setup::new();
+        created(&setup, "reading-list");
+        password_lib(&setup);
+        let lib = setup.root().join("lib");
+        for repository in [&setup.clone, &lib] {
+            git(repository, &["remote", "set-url", "origin", &origin.url]);
+        }
+        for args in [
+            &["new", "triage", "--repo", "app", "--no-sweep"][..],
+            &["add", "-w", "reading-list", "--repo", "lib"],
+            &["new", "inbox", "--repo", &origin.url, "--no-sweep"],
+            &["add", "-w", "reading-list", "--repo", &origin.url],
+        ] {
+            for format in [&[][..], &["--json"]] {
+                let (exit, stdout, stderr) = outputs(setup.command(&[args, format].concat()));
+                assert_eq!(exit, 1, "{args:?}: {stdout}{stderr}");
+                assert!(
+                    stdout.contains("user name or a password")
+                        || stderr.contains("user name or a password"),
+                    "{args:?}: {stdout}{stderr}"
+                );
+                origin.assert_hidden(&format!("{stdout}{stderr}"));
+            }
+        }
+        origin.assert_no_name_below(&setup.root());
     }
 }
 

@@ -62,3 +62,37 @@ fn a_value_that_is_not_utf8_is_refused_when_it_holds_a_password_and_is_a_path_ot
         );
     }
 }
+
+#[test]
+fn a_value_whose_component_reads_as_a_user_a_password_and_a_host_is_refused() {
+    let password = "pl4nt@m1d:n3xt%zz t41l";
+    for text in [
+        format!("//someone:{password}@example.invalid/acme/app"),
+        format!("https//someone:{password}@example.invalid/acme/app"),
+    ] {
+        assert_eq!(
+            RepoSource::from_argument(text.as_str()),
+            Err(RepoUrlError::UserInfo),
+            "{text}"
+        );
+        let mut bytes = text.into_bytes();
+        bytes.push(0xff);
+        let path = PathBuf::from(OsStr::from_bytes(&bytes));
+        assert_eq!(
+            RepoSource::from_argument(path),
+            Err(RepoUrlError::UserInfo),
+            "{bytes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_path_with_an_at_sign_or_a_colon_that_reads_as_no_sign_in_stays_a_path() {
+    for text in ["/no/such/a@b/app", "no-such/a:b/app", "no-such/a@b:c/app"] {
+        assert_eq!(
+            RepoSource::from_argument(text),
+            Ok(RepoSource::Path(PathBuf::from(text))),
+            "{text}"
+        );
+    }
+}

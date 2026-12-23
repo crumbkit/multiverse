@@ -22,6 +22,11 @@ workspace may need to act on.
 
 ### Changed
 
+- mxv checks an origin that reads as a path. When a component of the path
+  has the form `user:password@host`, such as
+  `//someone:password@example.com/acme/app`, `mxv new`, `mxv add`, a need,
+  a deployed table and `mxv restore` refuse it as a URL that holds a user
+  name or a password. A path such as `/srv/a@b/app` reads as a path.
 - `mxv logs` of a container runs `docker logs` in a process group of its
   own. When mxv stops it, because the reader stopped, docker printed
   nothing for the idle time or a signal reached mxv, it ends every process

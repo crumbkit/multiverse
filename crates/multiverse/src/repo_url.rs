@@ -5,9 +5,10 @@
 //! by [`RepoUrl::parse`], which refuses a URL that can carry a credential.
 //! The origin of the person's own repository is read from git by
 //! [`RepoUrl::from_remote`], which removes a password, because git already
-//! keeps that URL in the repository's config. No [`RepoUrl`] holds a
-//! password, a query or a fragment, so printing one never shows a
-//! credential.
+//! keeps that URL in the repository's config. Both refuse a path that has
+//! a component of the form `user:password@host`, such as a URL written
+//! without its scheme. No [`RepoUrl`] holds a password, a query or a
+//! fragment, so printing one never shows a credential.
 //!
 //! This module depends on the standard library only.
 
@@ -83,7 +84,8 @@ pub enum RepoUrlError {
     /// The URL holds user information that can be a credential: a user name
     /// or a password in an http, https or git URL, a password in an SSH URL
     /// or the scp-like form, or an `@` in its path, as another URL's
-    /// credential written into the path gives. An encoded SSH user name that
+    /// credential written into the path gives. A path with a component of
+    /// the form `user:password@host` counts. An encoded SSH user name that
     /// decodes to a character other than letters, digits and `@._+-`, and
     /// user information that makes git read another host, count too.
     UserInfo,
@@ -139,8 +141,9 @@ impl RepoUrl {
     ///
     /// Returns [`RepoUrlError::UserInfo`] for a user name or password in an
     /// http, https or git URL, a password in an SSH URL or the scp-like
-    /// form, user information that git reads as a part of the host, or an
-    /// `@` in the path; [`RepoUrlError::Query`] for a query or a
+    /// form, user information that git reads as a part of the host, an
+    /// `@` in the path, or a path with a component of the form
+    /// `user:password@host`; [`RepoUrlError::Query`] for a query or a
     /// fragment; [`RepoUrlError::Scheme`] for any other scheme;
     /// [`RepoUrlError::Option`] for a text or host that starts with `-`;
     /// [`RepoUrlError::Malformed`] for a URL with no host or path;
@@ -160,7 +163,8 @@ impl RepoUrl {
     /// # Errors
     ///
     /// Returns the errors of [`RepoUrl::parse`] other than for user
-    /// information, which an `@` in the path still gives, as do user
+    /// information, which an `@` in the path of a URL and a path with a
+    /// component of the form `user:password@host` still give, as do user
     /// information that makes git read another host and any user
     /// information of a `git://` URL, which git reads as a part of the
     /// host.
@@ -315,9 +319,30 @@ fn read(text: &str, credential: Credential) -> Result<RepoUrl, RepoUrlError> {
             RepoUrlError::Malformed
         });
     }
+    if holds_sign_in(text) {
+        return Err(RepoUrlError::UserInfo);
+    }
     Ok(RepoUrl::Local {
         scheme: None,
         path: PathBuf::from(text),
+    })
+}
+
+/// Reports whether a component of the path `text`, between two `/`, has
+/// the form `user:password@host`: a user before its first `:`, and a host
+/// after the last `@` that follows that `:`. A URL written without its
+/// scheme, such as `//someone:password@example.com/acme/app`, has one. A
+/// URL encodes a `/` in a password, so the password and the host are in
+/// one component. A component with an `@` and no `:` before it, such as
+/// `a@b`, has none.
+pub(crate) fn holds_sign_in(text: &str) -> bool {
+    text.split('/').any(|component| {
+        component.split_once(':').is_some_and(|(user, rest)| {
+            !user.is_empty()
+                && rest
+                    .rsplit_once('@')
+                    .is_some_and(|(_, host)| !host.is_empty())
+        })
     })
 }
 
