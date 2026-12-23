@@ -329,19 +329,17 @@ fn read(text: &str, credential: Credential) -> Result<RepoUrl, RepoUrlError> {
 }
 
 /// Reports whether a component of the path `text`, between two `/`, has
-/// the form `user:password@host`: a user before its first `:`, and a host
-/// after the last `@` that follows that `:`. A URL written without its
-/// scheme, such as `//someone:password@example.com/acme/app`, has one. A
-/// URL encodes a `/` in a password, so the password and the host are in
-/// one component. A component with an `@` and no `:` before it, such as
-/// `a@b`, has none.
+/// the form `user:password@host`: a `:`, and a host after the last `@`
+/// that follows it. The user name may be empty, as in `:token@host`. A URL
+/// written without its scheme, such as
+/// `//someone:password@example.com/acme/app`, has one. A URL encodes a `/`
+/// in a password, so the password and the host are in one component. A
+/// component with an `@` and no `:` before it, such as `a@b`, has none.
 pub(crate) fn holds_sign_in(text: &str) -> bool {
     text.split('/').any(|component| {
-        component.split_once(':').is_some_and(|(user, rest)| {
-            !user.is_empty()
-                && rest
-                    .rsplit_once('@')
-                    .is_some_and(|(_, host)| !host.is_empty())
+        component.split_once(':').is_some_and(|(_, rest)| {
+            rest.rsplit_once('@')
+                .is_some_and(|(_, host)| !host.is_empty())
         })
     })
 }

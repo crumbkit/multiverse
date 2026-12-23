@@ -630,11 +630,14 @@ const PASSWORD: &str = "pl4nt@m1d:n3xt%zz t41l";
 const PARTS: [&str; 4] = ["pl4nt", "m1d", "n3xt", "t41l"];
 
 /// Returns origins written without their scheme, or with its `:` left out,
-/// whose sign-in details hold [`PASSWORD`].
-fn origins_without_a_scheme() -> [String; 2] {
+/// whose sign-in details hold [`PASSWORD`], with a user name and without
+/// one.
+fn origins_without_a_scheme() -> [String; 4] {
     [
         format!("//someone:{PASSWORD}@example.invalid/acme/app"),
         format!("https//someone:{PASSWORD}@example.invalid/acme/app"),
+        format!("//:{PASSWORD}@example.invalid/acme/app"),
+        format!("https//:{PASSWORD}@example.invalid/acme/app"),
     ]
 }
 
@@ -651,6 +654,11 @@ fn a_path_whose_component_reads_as_a_user_a_password_and_a_host_is_refused_every
 }
 
 #[test]
+fn a_path_whose_component_has_a_password_and_a_host_without_a_user_name_is_refused() {
+    refused_everywhere("/srv/:b@c/app", RepoUrlError::UserInfo);
+}
+
+#[test]
 fn a_path_with_an_at_sign_or_a_colon_that_reads_as_no_sign_in_stays_a_path() {
     for text in [
         "/srv/a@b/app",
@@ -661,7 +669,6 @@ fn a_path_with_an_at_sign_or_a_colon_that_reads_as_no_sign_in_stays_a_path() {
         "/mnt/c:/repos/app",
         "./c:/repos/app",
         "/srv/a:b/app",
-        "/srv/:b@c/app",
         "/srv/a:b@/app",
     ] {
         assert_eq!(

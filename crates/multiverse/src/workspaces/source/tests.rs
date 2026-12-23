@@ -69,6 +69,8 @@ fn a_value_whose_component_reads_as_a_user_a_password_and_a_host_is_refused() {
     for text in [
         format!("//someone:{password}@example.invalid/acme/app"),
         format!("https//someone:{password}@example.invalid/acme/app"),
+        format!("//:{password}@example.invalid/acme/app"),
+        format!("https//:{password}@example.invalid/acme/app"),
     ] {
         assert_eq!(
             RepoSource::from_argument(text.as_str()),

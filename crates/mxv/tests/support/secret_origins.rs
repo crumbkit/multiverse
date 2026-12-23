@@ -124,10 +124,10 @@ impl SecretOrigin {
 }
 
 /// Returns origins written without their scheme, or with its `:` left out,
-/// whose sign-in details hold the password. mxv refuses each before any
-/// fetch.
+/// whose sign-in details hold the password, with a user name and without
+/// one. mxv refuses each before any fetch.
 pub(crate) fn origins_without_a_scheme() -> Vec<SecretOrigin> {
-    ["//someone:", "https//someone:"]
+    ["//someone:", "https//someone:", "//:", "https//:"]
         .map(|start| SecretOrigin {
             url: format!("{start}{PASSWORD}@example.invalid/acme/app"),
             host: "the origin",
