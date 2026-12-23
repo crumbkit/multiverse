@@ -1312,6 +1312,7 @@ Work with each run in mxv's usage log
 ### Commands
 
 - [`mxv self runs list`](#mxv-self-runs-list): List each run in mxv's usage log, grouped by session
+- [`mxv self runs export`](#mxv-self-runs-export): Print the records of mxv's usage log after a run, oldest first
 
 ## `mxv self runs list`
 
@@ -1358,6 +1359,34 @@ mxv self runs list
 - `context`: The label of the place where the run took place, or null when the tool reported none.
 
 Effects: read-only, closed-world.
+
+## `mxv self runs export`
+
+Print the records of mxv's usage log after a run, oldest first
+
+### Arguments
+
+- `--after <RUN>`: Print only the records after the run with this span id, the `run` of the last record an earlier export printed
+- `--log <FILE>`: Read this usage log instead of the tool's own
+
+### Examples
+
+Print every line of the usage log as JSON.
+
+```sh
+mxv self runs export --json
+```
+
+### Columns
+
+- `gap`: Whether records may be missing before this one, because the run that `--after` named is no longer in the log, so the export printed every record the log holds. Only the first line of an export can be true.
+- `record`: The record with every field and value that the usage log stores, including the run's span id under `run`, which `--after` takes, and the keyed hashes of the run's session and command line.
+
+Effects: read-only, closed-world.
+
+Output: one row per line as each arrives, and --json prints one JSON document per line.
+
+Text: one line per row, `<RUN>  <COMMAND>  <EXIT>  [after a gap]`; --fields prints a table.
 
 ## `mxv skills`
 

@@ -1,5 +1,5 @@
 //! The failures of the workspace verbs, each with a stable code and a next
-//! step (CLI-3).
+//! step (KIT-3).
 
 use std::fmt;
 use std::path::{Path, PathBuf};

@@ -20,17 +20,19 @@ use std::process::{Command, Output};
 /// The rules of crumbkit's standard that a CI job judges, each with the job
 /// whose result it takes, in the order the script prints them. The shared
 /// lane's clippy and tests judge every rule but KIT-SKILL-1, whose check is
-/// the `skill check` step of the `multiverse` job. KIT-1 and KIT-3 are
-/// judged by a review in standards.toml instead.
-const JOB_RULES: [(&str, &str); 9] = [
+/// the `skill check` step of the `multiverse` job. KIT-1, KIT-3 and
+/// KIT-USE-1 are judged by a review in standards.toml instead.
+const JOB_RULES: [(&str, &str); 11] = [
     ("KIT-2", "lane"),
     ("KIT-4", "lane"),
     ("KIT-5", "lane"),
     ("KIT-6", "lane"),
     ("KIT-7", "lane"),
+    ("KIT-8", "lane"),
     ("KIT-DUR-1", "lane"),
     ("KIT-DUR-2", "lane"),
     ("KIT-PROC-1", "lane"),
+    ("KIT-USE-2", "lane"),
     ("KIT-SKILL-1", "multiverse"),
 ];
 
@@ -88,12 +90,13 @@ const LINE_LIMIT: usize = 1_000;
 /// `JOB_RULES`.
 const GATES: [&str; 3] = ["lane", "multiverse", "postgres-18"];
 
-/// Each profile of crumbkit 0.6.11 with the prefix of its rule ids. The
+/// Each profile of crumbkit 0.6.17 with the prefix of its rule ids. The
 /// `crumbkit` profile's ids are `KIT-<number>`, so it comes last.
-const PROFILES: [(&str, &str); 4] = [
+const PROFILES: [(&str, &str); 5] = [
     ("crumbkit-durable", "KIT-DUR-"),
     ("crumbkit-process", "KIT-PROC-"),
     ("crumbkit-skills", "KIT-SKILL-"),
+    ("crumbkit-usage", "KIT-USE-"),
     ("crumbkit", "KIT-"),
 ];
 
@@ -162,7 +165,7 @@ fn profile_of(rule: &str) -> &'static str {
                 .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
         })
         .map(|(profile, _)| *profile)
-        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.6.11"))
+        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.6.17"))
 }
 
 /// Returns the ids of the rules that the index standards/crumbkit.toml
@@ -217,7 +220,7 @@ fn standards_toml_adopts_the_rust_standards_and_crumbkits_standard_with_their_in
     let map = table("crumbkit-standards.toml");
     assert_eq!(string(&map, "schema"), "crumbkit/adoption/v1");
     let version = map_standards(&map);
-    assert_eq!(string(version, "version"), "0.6.11");
+    assert_eq!(string(version, "version"), "0.6.17");
     assert_eq!(
         string(version, "commit"),
         string(&table("standards/crumbkit.toml"), "commit"),
@@ -244,8 +247,7 @@ fn crumbkit_standards_toml_binds_each_rule_of_each_adopted_profile_once() {
 /// Returns each crumbkit crate with a profile that a package of the
 /// workspace names as a normal or build dependency: the crates whose
 /// profiles KIT-7 asks multiverse to adopt. A dev-dependency such as
-/// crumbkit-test, and a crate with no profile such as crumbkit-usage, need
-/// none.
+/// crumbkit-test needs none.
 fn profiled_dependencies() -> BTreeSet<String> {
     let output = Command::new(env!("CARGO"))
         .args([
@@ -403,6 +405,23 @@ fn the_multiverse_job_runs_the_skill_check_that_kit_skill_1_names() {
         job(&ci, "multiverse")
             .contains("run: cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills"),
         "KIT-SKILL-1: the `multiverse` job of ci.yml runs `cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills`"
+    );
+}
+
+#[test]
+fn the_skill_check_installs_the_cargo_crumbkit_that_crumbkit_standards_toml_adopts() {
+    let ci = text(".github/workflows/ci.yml");
+    let map = table("crumbkit-standards.toml");
+    let version = string(map_standards(&map), "version");
+    let install = format!("run: cargo install cargo-crumbkit --version {version} --locked");
+    assert!(
+        job(&ci, "multiverse").contains(&install),
+        "the `multiverse` job of ci.yml installs cargo-crumbkit {version}, the release \
+         crumbkit-standards.toml adopts: `{install}`"
+    );
+    assert!(
+        text("rust-standards.toml").contains(&format!("installs cargo-crumbkit {version}, ")),
+        "the `lanes` decision of rust-standards.toml names cargo-crumbkit {version}"
     );
 }
 

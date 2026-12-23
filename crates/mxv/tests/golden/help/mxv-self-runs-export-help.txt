@@ -1,0 +1,37 @@
+Print the records of mxv's usage log after a run, oldest first
+
+Usage: mxv self runs export [OPTIONS]
+
+Options:
+      --after <RUN>
+          Print only the records after the run with this span id, the `run` of the last record an earlier export printed
+
+      --log <FILE>
+          Read this usage log instead of the tool's own
+
+      --json
+          Print the result as a JSON document. The default prints text.
+
+      --fields <FIELD>
+          Print only these comma-separated fields, in this order. The default prints the compact columns.
+
+      --full
+          With --json, print every field of every row. The default prints only the fields of the columns.
+
+      --no-input
+          Fail instead of asking a question
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  mxv self runs export --json
+          Print every line of the usage log as JSON
+
+Columns:
+  gap     Whether records may be missing before this one, because the run that `--after` named is no longer in the log, so the export printed every record the log holds. Only the first line of an export can be true.
+  record  The record with every field and value that the usage log stores, including the run's span id under `run`, which `--after` takes, and the keyed hashes of the run's session and command line.
+
+Effects: read-only, closed-world.
+Output: one row per line as each arrives, and --json prints one JSON document per line.
+Text: one line per row, <RUN>  <COMMAND>  <EXIT>  [after a gap]; --fields prints a table.

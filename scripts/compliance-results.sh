@@ -10,8 +10,9 @@
 # crumbkit's standard in `lane_rules` and the rules of the Rust standards in
 # `rust_lane_rules`, which rust-standards.toml binds to the `lane` job, and
 # the `skill check` step of the `multiverse` job judges the rule in
-# `multiverse_rules`, so each rule takes its job's result. KIT-1 and KIT-3 have no lane check in full, so a review
-# in standards.toml judges them. Each job is also the case `gates/<job>` of
+# `multiverse_rules`, so each rule takes its job's result. KIT-1, KIT-3 and
+# KIT-USE-1 have no lane check in full, so a review in standards.toml judges
+# them. Each job is also the case `gates/<job>` of
 # standards.toml's suite `gates`, printed last. `success` is `pass`,
 # `failure` is `fail`, and `cancelled` and `skipped` are `not_run` with the
 # code `multiverse::lanes::<result>`. The script refuses an unknown job, an
@@ -22,7 +23,7 @@ set -eu
 
 # The rules of crumbkit's standard that each job checks, in the order
 # printed.
-lane_rules="KIT-2 KIT-4 KIT-5 KIT-6 KIT-7 KIT-DUR-1 KIT-DUR-2 KIT-PROC-1"
+lane_rules="KIT-2 KIT-4 KIT-5 KIT-6 KIT-7 KIT-8 KIT-DUR-1 KIT-DUR-2 KIT-PROC-1 KIT-USE-2"
 multiverse_rules="KIT-SKILL-1"
 # The rules of the Rust standards that the `lane` job checks, in the order
 # printed.

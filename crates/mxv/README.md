@@ -3794,6 +3794,29 @@ HFS+ or a workspace root on another volume, `new` clones nothing, copies
 nothing, and prints why in `clone_warning`. On Linux, `new` always prints
 that warning for now. The workspace is created either way.
 
+## Usage log
+
+Each run of `mxv` appends one line to `usage.jsonl` in mxv's folder of the
+state directory: `$XDG_STATE_HOME/mxv/usage.jsonl` when `XDG_STATE_HOME` is
+set, and `~/.local/state/mxv/usage.jsonl` otherwise. A line holds the
+command, the names of the flags it was given, the exit and failure codes,
+how long the run took, how many bytes it printed, the program that ran mxv,
+such as a coding agent, mxv's version, trace ids, and keyed hashes of the
+session and of the whole argument list. It never holds an argument's value,
+such as a workspace's name, a unit's name, a path or the words of a
+command that `mxv run` or `mxv exec` runs, and it never holds a URL or an
+error message. The folder and its
+files are readable only by your account, and nothing uploads them. Past
+10 MB, the next run keeps the newest 5 MB.
+
+`mxv self usage`, `mxv self runs list`, `mxv self runs export` and `mxv
+self figures list` read the log back.
+
+`MXV_USAGE_LOG=off` turns the log off, and so does any non-empty value
+other than `1`, `on`, `true` or `yes`, in any letter case. An empty value
+leaves the log on. With the log off, mxv writes no line and creates no
+folder.
+
 ## Environment
 
 mxv depends on these variables, and `VARIABLES` in `src/environment.rs`

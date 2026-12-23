@@ -1,0 +1,610 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mxv/status/v1",
+  "description": "Each unit of the workspace's manifest in start order, then each other unit that its run record holds, with its state, and the manifest's error when it does not parse.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "description": "The id of this document.",
+      "const": "mxv/status/v1"
+    },
+    "dry_run": {
+      "description": "Present, and true, when the run was a dry run that changed nothing.",
+      "const": true
+    },
+    "data": {
+      "description": "The rows of the page, up to the limit.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StatusRow"
+      }
+    },
+    "total": {
+      "description": "The number of rows that matched, of which data holds one page. It is absent when the tool did not count the rows.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "truncated": {
+      "description": "True when the document leaves out rows that matched, because of the limit or the output budget, and false when data holds every row.",
+      "type": "boolean"
+    },
+    "summary": {
+      "$ref": "#/$defs/StatusSummary"
+    },
+    "next": {
+      "description": "The next steps, in the order the text prints them. It is absent when there are none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "description": "The sentence or phrase that the text prints for the step.",
+            "type": "string"
+          },
+          "commands": {
+            "description": "The commands that carry out the step, in order.",
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "call": {
+                      "description": "A command line of this tool.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "call"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "description": "A command line of another program.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "run"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "text",
+          "commands"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "cut": {
+      "description": "Present when the output budget cut the result short, so data holds only its first rows.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The over-budget code.",
+          "type": "string"
+        },
+        "budget": {
+          "description": "The most bytes that the run printed on standard output.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "code",
+        "budget"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "data",
+    "truncated",
+    "summary"
+  ],
+  "$defs": {
+    "StatusRow": {
+      "description": "One unit of a workspace, as `mxv status` prints it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The unit's name in the manifest.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`process` or `container`.",
+          "$ref": "#/$defs/KindName"
+        },
+        "state": {
+          "description": "`running`, `exited` when it ended on its own or something other\nthan `mxv down` stopped it, `created` for a container that docker\ncreated and did not start, `stopped`, `starting` while it is not\nready yet, `stopping`, `restarting` while docker restarts a\ncontainer, or `unknown` when mxv cannot tell.",
+          "$ref": "#/$defs/StateName"
+        },
+        "ready": {
+          "description": "Whether the unit has been ready since it last started: true\nonce its readiness check passed, or once a unit without one\noutlasted its start grace, and false while it runs and has not,\nsuch as after its keeper or docker restarted it. It is null when it\ndoes not run.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pid": {
+          "description": "The process id, which is also its process group's id, while a\nprocess runs, and null for a container.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "code": {
+          "description": "The exit code of an exited unit, or null when a signal ended it\nor it has not exited. A container's code is the one docker reports,\nsuch as 137 for a container that SIGKILL ended.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "signal": {
+          "description": "The number of the signal that ended an exited unit, such as 15\nfor SIGTERM, or null.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "reason": {
+          "description": "Why mxv cannot tell the state of an `unknown` unit, or why it\ndoes not know the exit code of an exited unit, or null when it\nknows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ports": {
+          "description": "The ports that a process receives, as `VARIABLE=port`, or that a\ncontainer publishes, as `port-name=port`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "log": {
+          "description": "The unit's log file, which `mxv logs` prints, or null for a\ncontainer, whose output docker keeps and `mxv logs` also prints.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sandbox": {
+          "description": "Whether phase runs a host process under its sandbox, as phase\ndescribes it: `seatbelt (partial: <what it leaves open>)` on macOS,\nor `unsandboxed (<reason>)`, such as `unsandboxed (its app declares\nno permissions)` for a process whose manifest has no `permissions`\ntable. It is null for a container and for a process that phase\ndoes not run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "What `up` and `restart` found about the unit beside its state:\na warning when the unit's running container still has its\nearlier secret files, because `up` could not rewrite them, an info\nline when `up` rewrote them, an info line when `up` restarted a\nrunning host process because its part of the plan changed, a\nwarning for each secret variable that could not be read and that\nthe unit started without, and a warning on a unit that did not\nstart because a unit it depends on lacks a secret. Every other\ncommand prints none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NoteRow"
+          }
+        },
+        "checkout": {
+          "description": "The folder of the checkout whose mxv.toml declares the unit, or null for a unit of the workspace manifest or of mxv's own services",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "endpoints": {
+          "description": "Each named port of the unit with its host address, such as `127.0.0.1:54012`, its URL when the unit listens on it, and the proxy's URL when it is a route. An smtp service adds its `inbox` page and an ses service its `outbox`. Each is null until the first `mxv up`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Endpoint"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "state",
+        "ready",
+        "pid",
+        "code",
+        "signal",
+        "reason",
+        "ports",
+        "log",
+        "sandbox",
+        "notes",
+        "checkout",
+        "endpoints"
+      ]
+    },
+    "KindName": {
+      "description": "Whether a row is a process or a container.",
+      "oneOf": [
+        {
+          "description": "A process that mxv starts on the host.",
+          "type": "string",
+          "const": "process"
+        },
+        {
+          "description": "A container that mxv runs with docker.",
+          "type": "string",
+          "const": "container"
+        }
+      ]
+    },
+    "StateName": {
+      "description": "The state of a unit, as a row prints it.",
+      "oneOf": [
+        {
+          "description": "The unit runs.",
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "description": "The unit ended.",
+          "type": "string",
+          "const": "exited"
+        },
+        {
+          "description": "docker created the container and did not start it.",
+          "type": "string",
+          "const": "created"
+        },
+        {
+          "description": "The unit is not started.",
+          "type": "string",
+          "const": "stopped"
+        },
+        {
+          "description": "The unit started and is not ready yet.",
+          "type": "string",
+          "const": "starting"
+        },
+        {
+          "description": "The unit is stopping.",
+          "type": "string",
+          "const": "stopping"
+        },
+        {
+          "description": "docker is restarting the container.",
+          "type": "string",
+          "const": "restarting"
+        },
+        {
+          "description": "mxv cannot tell the unit's state.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "NoteRow": {
+      "description": "Something that `up` or `restart` found about a unit, as its row\nprints it.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "description": "`warning` when something did not happen as asked, or `info`.",
+          "$ref": "#/$defs/NoteLevel"
+        },
+        "message": {
+          "description": "phase's sentence, which names the unit and holds no value.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "message"
+      ]
+    },
+    "NoteLevel": {
+      "description": "How much a note matters.",
+      "oneOf": [
+        {
+          "description": "Something did not happen as asked, such as a rewrite of secret\nfiles that failed.",
+          "type": "string",
+          "const": "warning"
+        },
+        {
+          "description": "Something happened that the person may want to know, such as a\nrewrite of secret files.",
+          "type": "string",
+          "const": "info"
+        }
+      ]
+    },
+    "Endpoint": {
+      "description": "One named port of a unit.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The port's name in the merged manifest, or `inbox` or `outbox` for\na service's page.",
+          "type": "string"
+        },
+        "address": {
+          "description": "The host address, such as `127.0.0.1:54012`, or null until the\nfirst `mxv up` gave the workspace its ports.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The URL that the unit serves on the port, or null when it does not\nlisten on it or the URL would hold a password.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "route": {
+          "description": "The proxy's URL of the port, when it is a route, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "url",
+        "route"
+      ]
+    },
+    "StatusSummary": {
+      "description": "What `mxv status` says above its rows: which manifest the workspace\nreads, whether it could be read, and its warnings.",
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "description": "Which manifest the workspace's commands read: `workspace` for the\nworkspace manifest above the checkout, `repository` for the\ncheckout's own `mxv.toml`, `merged` for the files of a workspace\nwith several checkouts, or `none` for a bare workspace.",
+          "$ref": "#/$defs/ManifestRow"
+        },
+        "manifest_path": {
+          "description": "The path of the manifest that the workspace's commands read, or\nnull when they read none. For a merged manifest, it is the\nworkspace manifest when it exists, or else the first checkout's\n`mxv.toml`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "manifest_paths": {
+          "description": "Every file that the workspace's commands read.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "manifest_error": {
+          "description": "The manifest's error when it cannot be read or does not parse, in\nwhich case the rows come from the run records alone, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "manifest_error_code": {
+          "description": "The code of `manifest_error`, such as `mxv::manifest::unreadable`\nfor a symbolic link that leads nowhere, which `mxv up` fails with,\nor null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warnings": {
+          "description": "One sentence for each table of the manifest that mxv ignores\nalthough its name is close to one of mxv's own, such as\n`[proceses.web]`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checkouts": {
+          "description": "Each checkout of the workspace, with the branch and commit it has\nchecked out and how many of its entries are uncommitted or\nuntracked.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckoutStateRow"
+          }
+        },
+        "pinned": {
+          "description": "Whether `mxv pin` keeps `mxv reclaim` from stopping the workspace.",
+          "type": "boolean"
+        },
+        "reclaimed": {
+          "description": "What `mxv reclaim` stopped, which `mxv up` starts again, or null\nwhen reclaim has not stopped the workspace since the last `up` or\n`down`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReclaimedRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deployed": {
+          "description": "Each provider that the workspace manifest's `[deployed.<folder>]`\ntables mark as deployed, which the workspace reaches at a URL in\nplace of a checkout.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeployedRow"
+          }
+        }
+      },
+      "required": [
+        "manifest",
+        "manifest_path",
+        "manifest_paths",
+        "manifest_error",
+        "manifest_error_code",
+        "warnings",
+        "checkouts",
+        "pinned",
+        "reclaimed",
+        "deployed"
+      ]
+    },
+    "ManifestRow": {
+      "description": "Which manifest a workspace's commands read.",
+      "oneOf": [
+        {
+          "description": "The workspace manifest, `<workspace>/mxv.toml`, above the checkout.",
+          "type": "string",
+          "const": "workspace"
+        },
+        {
+          "description": "The checkout's own `mxv.toml`.",
+          "type": "string",
+          "const": "repository"
+        },
+        {
+          "description": "The workspace manifest and each checkout's own `mxv.toml`, merged,\nin a workspace with several checkouts.",
+          "type": "string",
+          "const": "merged"
+        },
+        {
+          "description": "Neither file, so the workspace is bare.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "CheckoutStateRow": {
+      "description": "One checkout of a workspace, as `mxv status` reports it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The checkout's folder, which `mxv cd <NAME> <CHECKOUT>` takes.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The checkout's directory.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch that the checkout has checked out, or null for a\ndetached `HEAD` or a checkout that git cannot read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "description": "The commit that the checkout's `HEAD` names, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changes": {
+          "description": "How many entries of the checkout are uncommitted changes or\nuntracked paths, as `git status --porcelain` counts them, or null\nwhen git cannot read the checkout.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "problem": {
+          "description": "Why git cannot read the checkout, such as a directory that is\ngone, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "branch",
+        "commit",
+        "changes",
+        "problem"
+      ]
+    },
+    "ReclaimedRow": {
+      "description": "What `mxv reclaim` stopped in a workspace, as `mxv status` reports it.",
+      "type": "object",
+      "properties": {
+        "processes": {
+          "description": "The units that ran when reclaim stopped them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "processes"
+      ]
+    },
+    "DeployedRow": {
+      "description": "A provider that the workspace manifest marks as deployed, as\n`mxv status` reports it. It names each secret by its reference and\nholds no value.",
+      "type": "object",
+      "properties": {
+        "folder": {
+          "description": "The checkout folder that binds name, such as `auth`.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The origin of the provider's repository that a need's `repo` is\nmatched against, or null when a need matches by the folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The URL that every bind to the folder receives, or null when only\nconsumers' entries give URLs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "consumers": {
+          "description": "Each consumer variable that an entry gives its own URL or secret\nreference.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeployedConsumerRow"
+          }
+        }
+      },
+      "required": [
+        "folder",
+        "repo",
+        "url",
+        "consumers"
+      ]
+    },
+    "DeployedConsumerRow": {
+      "description": "One consumer variable of a deployed provider.",
+      "type": "object",
+      "properties": {
+        "consumer": {
+          "description": "The consumer, as `<checkout>/<unit>` or a unit of the workspace\nmanifest.",
+          "type": "string"
+        },
+        "variable": {
+          "description": "The variable.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The URL that the variable receives, or null for a secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret": {
+          "description": "The 1Password reference that the secret is read from, or null for\na URL. It is the reference's text, never the value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "consumer",
+        "variable",
+        "url",
+        "secret"
+      ]
+    }
+  }
+}

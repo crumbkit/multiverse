@@ -1,6 +1,6 @@
 //! The convention tests of the `mxv` command, which hold its command tree,
 //! tool record, help pages, examples and failures to crumbkit's conventions with
-//! crumbkit-test (CLI-6).
+//! crumbkit-test (KIT-6).
 //!
 //! They live in an integration test so that the example check can run the
 //! built binary, whose path cargo sets only for integration tests.
@@ -185,6 +185,11 @@ const ALLOW: &[Allow] = &[
         Rule::Examples,
         "self runs list",
         "The runs come from the usage log of the machine that runs the test, and tests/usage.rs checks the runs of a usage log that it writes.",
+    ),
+    Allow::new(
+        Rule::Examples,
+        "self runs export",
+        "The lines come from the usage log of the machine that runs the test, and tests/usage.rs checks the lines of a usage log that it writes.",
     ),
     Allow::new(Rule::Yes, "down", NO_QUESTION),
     Allow::new(Rule::Yes, "restart", NO_QUESTION),
@@ -1141,7 +1146,7 @@ impl Fixtures {
             .allow(ALLOW)
             .verbs(&[
                 "usage", "reset", "install", "check", "print", "status", "start", "stop", "trust",
-                "remove",
+                "remove", "export",
             ])
             .budgets(PAGE_BUDGETS)
             .path_budgets(PATH_BUDGETS)

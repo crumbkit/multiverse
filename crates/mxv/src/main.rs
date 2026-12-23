@@ -52,8 +52,10 @@ fn main() -> ExitCode {
         return mxv::services(&args);
     }
     // The guard writes this run's line to the usage log when `main`
-    // returns, after the output is flushed (CLI-7). mxv's own signal
-    // thread takes SIGINT and SIGTERM, so a SIGTERM can end a task of
+    // returns, after the output is flushed. It starts before parsing, so a
+    // refused command line also leaves a line (KIT-8, KIT-USE-1), and
+    // MXV_USAGE_LOG=off turns it off. mxv's own signal thread takes
+    // SIGINT, SIGTERM, SIGHUP and SIGQUIT, so a SIGTERM can end a task of
     // `mxv run` before mxv ends.
     let _log = mxv::start_usage_log();
     // BASE-6: main is the one place that reads the environment, and it

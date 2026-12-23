@@ -42,7 +42,7 @@ jobs:
   lane:
     permissions:
       contents: read # actions/checkout reads the repository.
-    uses: crumbkit/rust-standards/.github/workflows/rust-lane.yml@5ba71ff31c5f5d8e69b34d04bb65bd0177f7ebeb
+    uses: crumbkit/rust-standards/.github/workflows/rust-lane.yml@d7213853f146f375c77d75fd4e7116414db745e3
     with:
       # multiverse adopts the library profile, so the lane adds the `rustdoc`
       # and `features` steps (LIB-2, LIB-5).
@@ -199,9 +199,10 @@ jobs:
       # Every command line in the embedded skills must parse against mxv's
       # command tree (crumbkit's KIT-SKILL-1). The shared lane is a reusable
       # workflow, so the step runs here. install-action offers no
-      # cargo-crumbkit binary, so cargo builds the pinned release.
+      # cargo-crumbkit binary, so cargo builds the release that
+      # crumbkit-standards.toml adopts, 0.6.17, which moves with the map.
       - name: install cargo-crumbkit
-        run: cargo install cargo-crumbkit --version 0.6.5 --locked
+        run: cargo install cargo-crumbkit --version 0.6.17 --locked
       - name: skill check
         run: cargo crumbkit tool-skill check --bin mxv --skill crates/mxv/skills
 

@@ -11,9 +11,7 @@ use crumbkit::completion::{
 use crumbkit::help::{Effects, Example, Goal, Group, Help, Leaf};
 use crumbkit::schemas::{SCHEMAS_LIST, SCHEMAS_SHOW, SchemasList, SchemasShow};
 use crumbkit::{DryRun, NoInput, Page, Tool, ViewFlags, Yes};
-use crumbkit_usage::{
-    SELF_FIGURES_LIST, SELF_RUNS_LIST, SELF_USAGE, SelfFigures, SelfRuns, SelfUsage,
-};
+use crumbkit_usage::{SELF_FIGURES_LIST, SELF_RUNS_EXPORT, SELF_RUNS_LIST};
 
 use crate::archive::{ARCHIVE, ArchiveArgs, RESTORE, RestoreArgs};
 use crate::clean::CLEAN;
@@ -32,6 +30,10 @@ use crate::run::RUN;
 use crate::sweep::SWEEP;
 use crate::units::parse_age;
 use crate::verbs::{ADD, CD, LIST, NEW, REMOVE, SHOW};
+
+mod usage;
+
+pub(crate) use self::usage::{FiguresCommand, RunsCommand, SelfCommand};
 
 /// Create, archive and restore task workspaces that span several git
 /// repositories.
@@ -342,10 +344,8 @@ const HELP: Help = Help::new()
             )])
             .effects(Effects::read_only())
             .document(SCHEMAS_SHOW),
-        Leaf::new(&["self", "usage"])
-            .examples(&[Example::new(&[], "Report the findings of the last 7 days")])
-            .effects(Effects::read_only())
-            .document(SELF_USAGE),
+        crumbkit_usage::self_usage_leaf!(&["self", "usage"], "mxv", "MXV_USAGE_LOG")
+            .examples(&[Example::new(&[], "Report the findings of the last 7 days")]),
         Leaf::new(&["self", "figures", "list"])
             .examples(&[Example::new(
                 &[],
@@ -360,6 +360,13 @@ const HELP: Help = Help::new()
             )])
             .effects(Effects::read_only())
             .document(SELF_RUNS_LIST),
+        Leaf::new(&["self", "runs", "export"])
+            .examples(&[Example::new(
+                &["--json"],
+                "Print every line of the usage log as JSON",
+            )])
+            .effects(Effects::read_only())
+            .stream(SELF_RUNS_EXPORT),
         SkillsCommand::install_leaf(&["skills", "install"]),
         SkillsCommand::check_leaf(&["skills", "check"]),
         SkillsCommand::print_leaf(&["skills", "print"]),
@@ -591,32 +598,6 @@ pub(crate) enum SchemasCommand {
     Show(SchemasShow),
 }
 
-/// The commands that review mxv itself.
-#[derive(Debug, Subcommand)]
-pub(crate) enum SelfCommand {
-    /// Report the patterns in mxv's usage log where callers waste effort.
-    Usage(SelfUsage),
-    /// Work with the figures of each command in mxv's usage log.
-    Figures {
-        /// What to do with the figures.
-        #[command(subcommand)]
-        command: FiguresCommand,
-    },
-    /// Work with each run in mxv's usage log.
-    Runs {
-        /// What to do with the runs.
-        #[command(subcommand)]
-        command: RunsCommand,
-    },
-}
-
-/// The commands for the figures in mxv's usage log.
-#[derive(Debug, Subcommand)]
-pub(crate) enum FiguresCommand {
-    /// List the figures of each command in mxv's usage log.
-    List(SelfFigures),
-}
-
 crumbkit_skills::skills_command!(
     /// The commands for mxv's agent skills.
     pub(crate) SkillsCommand,
@@ -632,13 +613,6 @@ pub(crate) enum CompletionCommand {
     Check(CompletionCheck),
     /// Print mxv's completion registration script for a shell.
     Print(CompletionPrint),
-}
-
-/// The commands for the runs in mxv's usage log.
-#[derive(Debug, Subcommand)]
-pub(crate) enum RunsCommand {
-    /// List each run in mxv's usage log, grouped by session.
-    List(SelfRuns),
 }
 
 /// The arguments of `mxv new`.

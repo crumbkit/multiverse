@@ -166,6 +166,14 @@ unset = "optional"
 show = "shown"
 source = "setting"
 
+[variables.MXV_USAGE_LOG]
+purpose = "Whether mxv keeps its usage log, `$XDG_STATE_HOME/mxv/usage.jsonl`. `off`, or any non-empty value other than `1`, `on`, `true` or `yes`, in any letter case, turns the log off, and the run then writes no line and creates no file or directory. An empty value leaves the log on."
+effect = "mxv keeps its usage log."
+type = "string"
+unset = "optional"
+show = "shown"
+source = "setting"
+
 [variables.TRACEPARENT]
 purpose = "The W3C trace context of the caller, which crumbkit-usage joins in the usage log."
 effect = "The run starts a new trace."
