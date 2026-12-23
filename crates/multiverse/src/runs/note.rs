@@ -67,6 +67,16 @@ pub enum ProcessNote {
         /// mxv's sentence, which names the unit and the host.
         message: String,
     },
+    /// `up` or `restart` started a sandboxed process whose starmap file
+    /// binds a unit of another checkout that its `permissions.connect`
+    /// omits, and the sandbox lets it connect only to the units that
+    /// `connect` names, so its calls to that unit fail.
+    Unconnected {
+        /// The unit, as the bind names it, such as `auth/api`.
+        unit: String,
+        /// mxv's sentence, which names the process and the unit.
+        message: String,
+    },
     /// `up` or `restart` did not start the unit, because a unit it
     /// depends on did not start for want of a secret.
     NotStarted {
@@ -89,8 +99,8 @@ pub enum ProcessNote {
 
 impl ProcessNote {
     /// Returns the note's sentence, which phase writes for each note but
-    /// [`ProcessNote::ProvidedSkipped`] and
-    /// [`ProcessNote::DeployedUnreachable`], whose sentences mxv writes.
+    /// [`ProcessNote::ProvidedSkipped`], [`ProcessNote::DeployedUnreachable`]
+    /// and [`ProcessNote::Unconnected`], whose sentences mxv writes.
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
@@ -101,6 +111,7 @@ impl ProcessNote {
             | Self::ProvidedSkipped { message, .. }
             | Self::SecretDefaulted { message, .. }
             | Self::DeployedUnreachable { message, .. }
+            | Self::Unconnected { message, .. }
             | Self::NotStarted { message, .. }
             | Self::NotStopped { message, .. } => message,
         }
@@ -116,6 +127,7 @@ impl ProcessNote {
                 | Self::VolumeOwnerUnchecked { .. }
                 | Self::SecretDefaulted { .. }
                 | Self::DeployedUnreachable { .. }
+                | Self::Unconnected { .. }
                 | Self::NotStarted { .. }
                 | Self::NotStopped { .. }
         )

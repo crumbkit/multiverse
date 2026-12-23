@@ -1105,10 +1105,9 @@ impl Runs {
                         port: port.clone(),
                         number: number(port),
                     },
-                    None => Waited::Port {
-                        port: String::new(),
-                        number: 0,
-                    },
+                    // Only a oneshot waits without a `ready` table: phase
+                    // waits for it to exit.
+                    None => Waited::Exit,
                 };
                 UpOutcome::NotReady {
                     process: unit.to_owned(),

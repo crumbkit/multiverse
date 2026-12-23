@@ -131,6 +131,7 @@ pub(crate) mod deployed;
 mod env_value;
 mod ignored;
 mod not_parsed;
+mod other_units;
 mod renamed;
 mod secret_source;
 mod selection;
@@ -141,6 +142,7 @@ mod task_name;
 use command::CommandKey;
 pub use command::{BadCommand, Command};
 pub use env_value::EnvValue;
+pub use other_units::OtherUnit;
 pub use secret_source::{AWS_PROFILE, AwsField, ENV, GITHUB_LOGIN, HostSource, Secret};
 use secret_source::{RawSecret, check_secrets};
 pub use selection::Selected;
@@ -368,6 +370,9 @@ pub struct Container {
     /// The processes and containers that start, and are ready, before this
     /// one.
     pub depends_on: Vec<String>,
+    /// The units of other checkouts that `depends_on` names, until the
+    /// workspace's merged manifest adds them to `depends_on`.
+    pub other_units: Vec<OtherUnit>,
     /// The extra host names that the proxy serves as more hosts of the
     /// route whose port the container publishes.
     pub hosts: Vec<String>,
@@ -411,6 +416,12 @@ pub struct Process {
     pub ready: Option<Ready>,
     /// The processes that start, and are ready, before this one.
     pub depends_on: Vec<String>,
+    /// The units of other checkouts that `depends_on` names, until the
+    /// workspace's merged manifest adds them to `depends_on`.
+    pub other_units: Vec<OtherUnit>,
+    /// Whether the process runs to completion: it is ready when it exits
+    /// with status 0.
+    pub oneshot: bool,
     /// What the process may do under phase's sandbox, or `None` when it
     /// runs unsandboxed. An empty [`Permissions`] runs it sandboxed with no
     /// grants beyond phase's own.
@@ -600,6 +611,16 @@ pub enum ManifestProblem {
         /// What mxv found at the file's path.
         found: StarmapFound,
     },
+    /// A unit names `<checkout>/<name>`, and the workspace has no checkout
+    /// of that folder and does not mark it deployed.
+    NoCheckout {
+        /// The unit, as its manifest writes it.
+        unit: String,
+        /// The checkout's folder.
+        checkout: String,
+        /// The unit of that checkout.
+        name: String,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -667,6 +688,11 @@ impl fmt::Display for ManifestError {
                 service,
                 problem,
             ),
+            ManifestProblem::NoCheckout {
+                unit,
+                checkout,
+                name,
+            } => other_units::fmt_no_checkout(formatter, &place, unit, checkout, name),
             ManifestProblem::StarmapFile { unit, file, found } => {
                 let what = match found {
                     StarmapFound::Missing => "does not exist",
@@ -800,6 +826,8 @@ struct RawProcess {
     hosts: Vec<Spanned<String>>,
     /// The starmap file that declares the variables the process reads.
     starmap: Option<Spanned<String>>,
+    /// Whether the process runs to completion.
+    oneshot: Option<Spanned<bool>>,
 }
 
 /// The permissions of a process as TOML holds them. A key that is not one
@@ -1868,7 +1896,7 @@ impl Manifest {
 
     /// Returns a process that depends on itself, directly or through other
     /// processes, or `None`.
-    fn cycle(&self) -> Option<String> {
+    pub(crate) fn cycle(&self) -> Option<String> {
         self.names()
             .into_iter()
             .find(|name| self.reaches(name, name, &mut BTreeSet::new()))
@@ -2251,6 +2279,7 @@ fn check_process(
             format!("{process_q} is not a process name, which holds 1 to 64 letters, digits, '-' and '_'", process_q = quoted(process)),
         ));
     }
+    let oneshot = other_units::check_oneshot(errors, process, raw)?;
     let holder = format!("the process {}", quoted(process));
     let argv = Command::new(raw.argv.get_ref().clone())
         .map_err(|bad| errors.invalid(&raw.argv.span(), bad.sentence(&holder, CommandKey::Argv)))?;
@@ -2347,7 +2376,10 @@ fn check_process(
         |port| port_variables.values().any(|received| received == port) || templated.contains(port),
         &declared,
     )?;
-    let depends_on = check_dependencies(errors, process, &raw.depends_on, names)?;
+    let other_units::Dependencies {
+        own: depends_on,
+        other: mut other_units,
+    } = other_units::check_dependencies(errors, process, &raw.depends_on, names)?;
     let permissions = match &raw.permissions {
         Some(permissions) => Some(check_permissions(
             errors,
@@ -2362,12 +2394,15 @@ fn check_process(
                 },
                 names,
                 depends_on: &depends_on,
+                other_units: &other_units,
                 checkouts,
             },
         )?),
         None => None,
     };
+    other_units::mark_connected(&mut other_units, raw);
     Ok(Process {
+        oneshot,
         argv,
         cwd,
         env,
@@ -2375,6 +2410,7 @@ fn check_process(
         listen,
         ready,
         depends_on,
+        other_units,
         permissions,
         needs: Vec::new(),
         build,
@@ -2513,6 +2549,8 @@ struct Granted<'a> {
     names: &'a BTreeSet<&'a str>,
     /// The units that the process depends on.
     depends_on: &'a [String],
+    /// The units of other checkouts that the process depends on.
+    other_units: &'a [OtherUnit],
     /// The folders of the workspace's checkouts, for a workspace manifest
     /// of several checkouts, or empty.
     checkouts: &'a [String],
@@ -2585,26 +2623,9 @@ fn check_permissions(
         ));
     }
     for unit in &raw.get_ref().connect {
-        let name = unit.get_ref();
-        if !granted.names.contains(name.as_str()) {
-            return Err(errors.invalid(
-                &unit.span(),
-                format!(
-                    "the permissions of {process_q} let it connect to {name_q}, which the manifest does not declare as a unit; a sandboxed process cannot reach an external host until phase's allowlist proxy is built",
-                process_q = quoted(process), name_q = quoted(name)
-                ),
-            ));
-        }
-        if !granted.depends_on.contains(name) {
-            return Err(errors.invalid(
-                &unit.span(),
-                format!(
-                    "the permissions of {process_q} let it connect to {name_q}, which it does not depend on; add {name_q} to its `depends_on`, because a sandboxed process may connect only to units it depends on",
-                process_q = quoted(process), name_q = quoted(name)
-                ),
-            ));
-        }
-        permissions.connect.insert(name.clone());
+        permissions
+            .connect
+            .extend(other_units::check_connect(errors, process, unit, granted)?);
     }
     Ok(permissions)
 }
@@ -2869,31 +2890,6 @@ fn ready_timeout(
     }
 }
 
-/// Checks that each of the `dependencies` of `unit` names a process or
-/// container of `names`, and returns them.
-fn check_dependencies(
-    errors: &Errors<'_>,
-    unit: &str,
-    dependencies: &[Spanned<String>],
-    names: &BTreeSet<&str>,
-) -> Result<Vec<String>, ManifestError> {
-    let mut depends_on = Vec::new();
-    for dependency in dependencies {
-        if !names.contains(dependency.get_ref().as_str()) {
-            return Err(errors.invalid(
-                &dependency.span(),
-                format!(
-                    "{unit_q} depends on {}, which the manifest does not declare",
-                    quoted(dependency.get_ref()),
-                    unit_q = quoted(unit)
-                ),
-            ));
-        }
-        depends_on.push(dependency.get_ref().clone());
-    }
-    Ok(depends_on)
-}
-
 /// Reports whether `image` is pinned: it carries a digest, or a tag other
 /// than `latest`. A tag follows the last `:` after the last `/`, because a
 /// registry's host may carry a port, as in `localhost:5000/busybox`.
@@ -3121,7 +3117,7 @@ fn check_container(
             ),
         ));
     }
-    let depends_on = check_dependencies(errors, container, &raw.depends_on, names)?;
+    let dependencies = other_units::check_dependencies(errors, container, &raw.depends_on, names)?;
     Ok(Container {
         image: image.clone(),
         command: raw.command.clone(),
@@ -3130,7 +3126,8 @@ fn check_container(
         volumes,
         owner,
         ready,
-        depends_on,
+        depends_on: dependencies.own,
+        other_units: dependencies.other,
         hosts: Vec::new(),
     })
 }

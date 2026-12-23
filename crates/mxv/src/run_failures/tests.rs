@@ -1,6 +1,9 @@
-use crumbkit::{Call, Recovery, Then};
+use std::path::Path;
 
-use super::{binds_recovery, change_binds, joined};
+use crumbkit::{Call, Failure, Recovery, Then};
+use multiverse::Waited;
+
+use super::{RunFailure, binds_recovery, change_binds, joined};
 
 #[test]
 fn joined_lists_one_two_and_three_names_as_a_person_writes_them() {
@@ -322,4 +325,30 @@ fn an_origin_with_a_backtick_gets_no_mxv_add_and_prints_the_backtick_as_an_escap
         assert!(!text.contains("a` echo two"), "{text}");
         assert!(text.contains("a\\u{60} echo two;echo '"), "{text}");
     }
+}
+
+#[test]
+fn a_oneshot_past_its_limit_is_named_with_the_limit_and_its_log_and_no_port() {
+    let failure = RunFailure::NotReady {
+        workspace: "drive".to_owned(),
+        process: "app-seed".to_owned(),
+        waited: Box::new(Waited::Exit),
+        seconds: 60,
+        log: Some(Path::new("/state/logs/drive/app-seed.main.log").into()),
+    };
+
+    assert_eq!(failure.code().as_str(), "mxv::process::not_ready");
+    assert_eq!(
+        failure.to_string(),
+        "the oneshot app-seed did not exit within 60 seconds, the fixed limit of a oneshot, so mxv stopped it; its log is /state/logs/drive/app-seed.main.log"
+    );
+    let fields: Vec<&str> = failure.fields().iter().map(|field| field.name()).collect();
+    assert_eq!(fields, ["workspace", "process", "timeout_seconds", "log"]);
+    let Recovery::Hint(hint) = failure.recovery() else {
+        panic!("{failure:?} offers no advice");
+    };
+    assert!(
+        hint.contains("`mxv logs -w drive app-seed` prints the log"),
+        "{hint}"
+    );
 }
