@@ -21,6 +21,7 @@ workspace may need to act on.
     every repository.
   - `mxv::task::ambiguous` gives one `mxv run` for each checkout that holds
     the task, the first as the recovery and the others as alternatives.
+    Each keeps the words that the caller gave after the task's name.
     Before, it named only the first.
 - mxv builds on crumbkit 0.7.1.
 

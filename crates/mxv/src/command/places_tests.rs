@@ -301,12 +301,13 @@ fn a_checkout_whose_origin_names_no_hosted_repository_is_one_word_of_git_remote_
 }
 
 #[test]
-fn an_ambiguous_task_is_one_word_of_mxv_run_in_each_checkout() {
+fn an_ambiguous_task_keeps_its_name_and_its_words_in_each_checkouts_run() {
     // crumbkit leaves a call with one of `UNPRINTABLE` out of the text.
     for value in VALUES {
         let failure = SharedTask {
             workspace: "triage".to_owned(),
             task: value.to_owned(),
+            words: vec!["--dry-run".to_owned(), value.to_owned()],
             checkouts: vec!["app".to_owned(), "api".to_owned()],
         };
         let mut steps = vec![failure.recovery()];
@@ -322,6 +323,8 @@ fn an_ambiguous_task_is_one_word_of_mxv_run_in_each_checkout() {
                     "triage",
                     "--repo",
                     checkout,
+                    value,
+                    "--dry-run",
                     value,
                 ])],
             );
@@ -518,6 +521,7 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
         let ambiguous = SharedTask {
             workspace: "triage".to_owned(),
             task: value.to_owned(),
+            words: Vec::new(),
             checkouts: vec!["app".to_owned()],
         };
         check_read_back(

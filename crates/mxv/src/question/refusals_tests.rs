@@ -109,7 +109,7 @@ fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         structs {
             Unreachable { origin, consumer, need, reason }
             SharedFolder { folder, first, second } ApprovalsBusy { path }
-            SharedTask { workspace: WorkspaceName, task, checkouts = vec![hostile()] }
+            SharedTask { workspace: WorkspaceName, task, words = vec![hostile()], checkouts = vec![hostile()] }
         }
         MxvFailure {
             NotFound { name: WorkspaceName } Replaced { name: WorkspaceName, id: WorkspaceId } Creating { name: WorkspaceName }

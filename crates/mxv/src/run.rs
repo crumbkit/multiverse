@@ -119,6 +119,9 @@ pub(crate) struct SharedTask {
     pub(crate) workspace: String,
     /// The name that the command line gave.
     pub(crate) task: String,
+    /// The words after the name, which belong to the task, so a step that
+    /// left them out would run it otherwise than the caller asked.
+    pub(crate) words: Vec<String>,
     /// The folders of the checkouts that hold it.
     pub(crate) checkouts: Vec<String>,
 }
@@ -132,7 +135,13 @@ impl SharedTask {
             Some(checkout) => run.value("repo", checkout),
             None => run.arg("repo"),
         };
-        Recovery::Run(run.value("words", &self.task))
+        Recovery::Run(
+            self.words
+                .iter()
+                .fold(run.value("words", &self.task), |run, word| {
+                    run.value("words", word)
+                }),
+        )
     }
 }
 
@@ -351,13 +360,19 @@ struct Found<'a> {
     note: Option<String>,
 }
 
-/// Returns the task of `homes` that `name` refers to.
+/// Returns the task of `homes` that `name` refers to. A refusal's steps keep
+/// `words`, the words that the caller gave after the name.
 ///
 /// In one place a declared task wins a clash with a mise task, with a note.
 /// The workspace manifest of a workspace with several checkouts holds tasks
 /// for the whole workspace, so one of its tasks wins over a checkout's,
 /// with a note. A name that several checkouts hold is refused.
-fn resolve<'a>(workspace: &str, homes: &'a [Home], name: &str) -> Result<Found<'a>, TaskFailure> {
+fn resolve<'a>(
+    workspace: &str,
+    homes: &'a [Home],
+    name: &str,
+    words: &[String],
+) -> Result<Found<'a>, TaskFailure> {
     let hits: Vec<(&Home, TaskRef<'a>, bool)> = homes
         .iter()
         .filter_map(|home| home.find(name).map(|(found, both)| (home, found, both)))
@@ -380,6 +395,7 @@ fn resolve<'a>(workspace: &str, homes: &'a [Home], name: &str) -> Result<Found<'
             return Err(TaskFailure::Ambiguous(SharedTask {
                 workspace: workspace.to_owned(),
                 task: name.to_owned(),
+                words: words.to_vec(),
                 checkouts: several
                     .iter()
                     .filter_map(|(home, ..)| home.tasks.checkout.clone())
@@ -469,7 +485,7 @@ fn run_task(
     processes::refuse_unfinished(&context.workspace)?;
     let workspace = context.workspace.name.to_string();
     let homes = homes(&context, args.repo.as_ref())?;
-    let found = resolve(&workspace, &homes, name)?;
+    let found = resolve(&workspace, &homes, name, args.task_words())?;
     if output.is_json() {
         return Err(TaskFailure::JsonRefused.into());
     }
