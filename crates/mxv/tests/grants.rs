@@ -34,6 +34,22 @@ use crate::support::{GIT_ENV, PATH, repository};
 /// How long a run may take before the test fails.
 const DEADLINE: Duration = Duration::from_secs(60);
 
+/// The reference of the secret that [`SECRET_SPEC`] binds.
+const REFERENCE: &str = "op://acme-staging/api-web/credential";
+
+/// The fake value that the fake `op` gives for [`REFERENCE`].
+const FAKE_VALUE: &str = "fake-api-web-secret-0042";
+
+/// A starmap file with one required secret from 1Password.
+const SECRET_SPEC: &str = r#"[variables.API_SECRET]
+purpose = "The secret that the unit signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/api-web/credential" }
+"#;
+
 /// A unit that runs outside the sandbox until it is stopped.
 const IDLE: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\n";
 
@@ -138,6 +154,57 @@ impl Setup {
         .unwrap();
     }
 
+    /// Writes into the checkout `folder` of the workspace `name` an
+    /// `mxv.toml` that declares the units `units`, each running outside the
+    /// sandbox, and the unit `secret`, which reads [`SECRET_SPEC`].
+    fn declare_secret(&self, name: &str, folder: &str, units: &[&str], secret: &str) {
+        self.declare(name, folder, units);
+        let checkout = self.root().join("mxv").join(name).join(folder);
+        let mut manifest = fs::read_to_string(checkout.join("mxv.toml")).unwrap();
+        manifest.push_str(&format!(
+            "[processes.{secret}]\nargv = [\"sleep\", \"60\"]\nstarmap = \"secret.toml\"\n"
+        ));
+        fs::write(checkout.join("mxv.toml"), manifest).unwrap();
+        fs::write(checkout.join("secret.toml"), SECRET_SPEC).unwrap();
+    }
+
+    /// Writes the fake `op` into [`Setup::bin`]. `op inject` replaces the
+    /// placeholder of [`REFERENCE`] in its standard input with
+    /// [`FAKE_VALUE`], and `op read` prints it.
+    fn fake_op(&self) {
+        let op = self.bin().join("op");
+        fs::create_dir_all(self.bin()).unwrap();
+        fs::write(
+            &op,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  inject) sed -e 's#{{{{ {REFERENCE} }}}}#{FAKE_VALUE}#g' ;;\n  read) printf '%s' '{FAKE_VALUE}' ;;\n  *) exit 2 ;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&op, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    /// Grants every secret reference that the workspace `name` reads, as a
+    /// person's yes would.
+    fn grant_secrets(&self, name: &str) {
+        let state = self.state();
+        let store = multiverse::Store::new(state.join("workspaces"));
+        let runs = multiverse::Runs::new(&state);
+        let name = multiverse::WorkspaceName::try_from(name.to_owned()).unwrap();
+        let workspace = store.read(&name).unwrap().unwrap();
+        let id = workspace.id.clone().unwrap();
+        let manifest = workspace.manifest().unwrap().unwrap();
+        let ask = runs
+            .secret_granting(&id, &workspace, &manifest, &[])
+            .expect("a unit reads a reference that no person granted");
+        runs.grant_secrets(&ask).unwrap();
+    }
+
+    /// The directory of the fake `op`, first on `PATH`.
+    fn bin(&self) -> PathBuf {
+        self.root().join("bin")
+    }
+
     fn root(&self) -> PathBuf {
         self.dir.path().canonicalize().unwrap()
     }
@@ -186,7 +253,7 @@ impl Setup {
             .current_dir(&root)
             .env_clear()
             .env("HOME", at("home"))
-            .env("PATH", PATH)
+            .env("PATH", format!("{}:{PATH}", self.bin().display()))
             .env("MXV_ROOT", at("mxv"))
             .env("XDG_CONFIG_HOME", at("config"))
             .env("XDG_STATE_HOME", at("state"))
@@ -431,6 +498,37 @@ fn a_grant_entry_names_its_checkout() {
         document["code"], "mxv::permissions::not_granted",
         "{document}"
     );
+    assert_eq!(down, 0, "{stopped}");
+}
+
+#[test]
+fn a_secret_grant_entry_names_its_checkout() {
+    let setup = Setup::empty();
+    setup.two_repositories();
+    setup.fake_op();
+    setup.swapped("first", "auth", "auth-api");
+    setup.declare_secret("first", "auth", &["keep"], "api-web");
+    setup.declare("first", "auth-api", &["other"]);
+    grants::grant_all(&setup.state());
+    setup.grant_secrets("first");
+    setup.declare("first", "auth", &["keep"]);
+    setup.declare_secret("first", "auth-api", &["other"], "web");
+    grants::grant_all(&setup.state());
+
+    let (exit, document) = setup.json(&["up", "-w", "first"]);
+    // A failing run started the units, which the test stops.
+    let (down, stopped) = setup.json(&["down", "-w", "first"]);
+
+    assert_eq!(exit, 1, "{document}");
+    let failures = document["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{document}");
+    assert_eq!(
+        failures[0]["code"], "mxv::secret::not_granted",
+        "{document}"
+    );
+    assert_eq!(failures[0]["fields"]["unit"], "auth-api-web", "{document}");
+    assert_eq!(failures[0]["fields"]["reference"], REFERENCE, "{document}");
+    assert!(!document.to_string().contains(FAKE_VALUE), "{document}");
     assert_eq!(down, 0, "{stopped}");
 }
 

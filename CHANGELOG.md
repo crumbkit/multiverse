@@ -68,12 +68,11 @@ workspace may need to act on.
   entry of its secret grant, now names the checkout of its app in `from`:
   `{"checkout": "<source>"}`, the source directory of the checkout whose
   `mxv.toml` declares the unit, or `"workspace"` for a unit of the
-  workspace manifest. An entry covers a unit only from the checkout it
-  names, and an entry without `from` covers no unit, so `mxv up` asks. A
-  grant of one checkout names no checkout in its entries, as before. In
-  mxv-phase, `Grants::growth` takes a `GrantRequest` for each app, and
-  `SecretGrants::missing` and `Phase::grant_secrets` take a
-  `SecretRequest`, each of which names the app's `GrantPlace` or none.
+  workspace manifest. A grant of one checkout names no checkout in its
+  entries, as before. In mxv-phase, `Grants::growth` takes a
+  `GrantRequest` for each app, and `SecretGrants::missing` and
+  `Phase::grant_secrets` take a `SecretRequest`, each of which names the
+  app's `GrantPlace` or none.
 - Before you upgrade, if you set `CRUMBKIT_USAGE_LOG=off` to keep mxv's
   usage log off, set `MXV_USAGE_LOG=off` as well. mxv now reads only
   `MXV_USAGE_LOG`, with the same values as before: `off`, or any
