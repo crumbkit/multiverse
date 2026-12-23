@@ -430,7 +430,7 @@ pub(crate) enum Verb {
     Definition(DefinitionArgs),
     /// Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
     ///
-    /// Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not_granted and builds, stops and starts nothing. No flag or variable approves a grant.
+    /// Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not_granted and builds, stops and starts nothing. No flag or variable approves a grant. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a [service.<name>] key starts every backend of the manifest and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
     Up(ProcessesArgs),
     /// Stop a workspace's units with SIGTERM, then SIGKILL after 10 seconds.
     ///
@@ -947,7 +947,7 @@ pub(crate) struct ProcessesArgs {
     #[arg(short, long, value_name = "WORKSPACE")]
     pub(crate) workspace: Option<String>,
 
-    /// The units, which default to every unit
+    /// The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a [service.<name>] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a [service.<name>] key, and `mxv restart` refuses both
     #[arg(value_name = "UNIT")]
     pub(crate) processes: Vec<String>,
 }

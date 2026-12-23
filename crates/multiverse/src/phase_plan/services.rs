@@ -67,6 +67,31 @@ pub(super) fn service_apps(inputs: &Inputs<'_>) -> Result<Vec<Planned>, Unrunnab
     Ok(apps)
 }
 
+/// Returns the plan of the apps of the manifest's services alone, and the
+/// values of their variables, which an `up` that selects the services and
+/// no process or container runs. It plans no process or container, so no
+/// process's needs are checked and no other checkout is read.
+///
+/// # Errors
+///
+/// Returns the errors of [`service_apps`], and [`Unrunnable`] when the
+/// apps break one of phase's plan rules.
+pub(crate) fn build_services(inputs: &Inputs<'_>) -> Result<super::Built, Unrunnable> {
+    let mut apps = Vec::new();
+    let mut values = std::collections::BTreeMap::new();
+    for (plan, vars) in service_apps(inputs)? {
+        values.insert(plan.name.clone(), vars);
+        apps.push(plan);
+    }
+    super::finish(
+        inputs,
+        apps,
+        values,
+        std::collections::BTreeMap::new(),
+        crate::needs::Plan::default(),
+    )
+}
+
 /// Returns the apps that `process` depends on for the services it needs:
 /// each of their backends, then [`PROVISION_APP`].
 ///

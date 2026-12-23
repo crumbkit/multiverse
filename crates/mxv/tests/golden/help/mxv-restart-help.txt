@@ -6,7 +6,7 @@ Usage: mxv restart [OPTIONS] [UNIT]...
 
 Arguments:
   [UNIT]...
-          The units, which default to every unit
+          The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a [service.<name>] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a [service.<name>] key, and `mxv restart` refuses both
 
 Options:
   -w, --workspace <WORKSPACE>

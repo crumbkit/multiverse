@@ -1417,7 +1417,8 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
 `mxv exec [-w WORKSPACE] [--repo CHECKOUT] [--no-gate] [UNIT] -- COMMAND [ARGS]...`.
 
 - `mxv up` starts the named units, or every unit, with their
-  dependencies first. It skips a unit that already runs. phase starts
+  dependencies first. A name may also name the services, as
+  [The backends](#the-backends) says. It skips a unit that already runs. phase starts
   each host process under a keeper, a small `mxv` process that runs the
   process in a process group of its own, with standard input empty and
   standard output and standard error appended to its log, and stops what
@@ -1777,6 +1778,23 @@ the backends and provisions the resources.
 The prefix `mxv-` belongs to mxv. A port or unit whose name
 starts with `mxv-` fails with `mxv::manifest::invalid` and its line, and a
 checkout whose prefixed names would start with `mxv-` needs `--as`.
+
+`mxv up -w <workspace> <name>` starts the services alone when `<name>` is
+one of mxv's own apps that `mxv status` lists, such as `mxv-postgres` or
+`mxv-provision`, or the key of a `[service.<name>]` table. Any such name
+starts every backend of the manifest and then `mxv-provision`, because
+`mxv-provision` creates the resources of every service, and `up` lists
+each unit it started. It plans, builds and starts no process or container,
+so it asks no permission or secret question and needs no checkout of a
+repository that a process needs. A process that already runs keeps
+running. A process or container wins over a service of the same name, so
+`mxv up db` starts the process `db` when the manifest declares one. A name
+of a backend that the manifest does not run, such as `mxv-redis` without a
+`redis` service, fails with `mxv::process::not_found`. `mxv down` takes a
+service unit, such as `mxv down mxv-postgres`, and refuses a
+`[service.<name>]` key, such as `db`, with `mxv::process::not_found`.
+`mxv restart` refuses both kinds of name. `mxv down` with no name stops the
+services with every unit.
 
 #### Services and the sandbox
 

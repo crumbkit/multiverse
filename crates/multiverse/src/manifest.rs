@@ -123,7 +123,7 @@ use crate::host::ManifestNames;
 use crate::name::{WorkspaceName, is_quotable, is_unit_name, quoted, quoted_path};
 use crate::needs::{Declared, Holder};
 use crate::redacted::Redacted;
-use crate::service::{Backend, PROVISION_APP, RESERVED_PREFIX, Service};
+use crate::service::{Backend, RESERVED_PREFIX, Service};
 use crate::store;
 
 mod command;
@@ -133,6 +133,7 @@ mod ignored;
 mod not_parsed;
 mod renamed;
 mod secret_source;
+mod selection;
 mod services;
 mod starmap_found;
 mod task_name;
@@ -142,6 +143,7 @@ pub use command::{BadCommand, Command};
 pub use env_value::EnvValue;
 pub use secret_source::{AWS_PROFILE, AwsField, ENV, GITHUB_LOGIN, HostSource, Secret};
 use secret_source::{RawSecret, check_secrets};
+pub use selection::Selected;
 pub use task_name::TaskName;
 #[cfg(test)]
 mod tests;
@@ -1800,22 +1802,6 @@ impl Manifest {
                     .map(str::to_owned),
             )
             .collect()
-    }
-
-    /// Returns the names of the apps that mxv adds for the manifest's
-    /// services, in the order they start: each backend, then
-    /// [`PROVISION_APP`]. A manifest without services adds none.
-    #[must_use]
-    pub fn service_apps(&self) -> Vec<String> {
-        let mut apps: Vec<String> = self
-            .backends()
-            .into_iter()
-            .map(|backend| backend.app().to_owned())
-            .collect();
-        if !apps.is_empty() {
-            apps.push(PROVISION_APP.to_owned());
-        }
-        apps
     }
 
     /// Returns the services that `process` needs, by name, in the order it

@@ -34,6 +34,9 @@
 //! environment whose name starts with `AWS_` is in [`PASSED_THROUGH`], so
 //! such a process receives only the AWS variables that mxv sets.
 //!
+//! [`build_services`] plans the apps of the services alone, for an `up`
+//! that selects the services and no unit.
+//!
 //! [`build_with_task`] adds one more host app, [`TASK_APP`], which only
 //! `mxv run` asks for, so the plan of `mxv up` never holds a task.
 
@@ -60,6 +63,7 @@ use crate::runs::ProcessNote;
 use crate::service::Service;
 
 mod digest;
+mod finish;
 mod native;
 mod origins;
 pub(crate) mod provided;
@@ -72,10 +76,11 @@ mod tests;
 mod urls;
 
 use digest::keyed_digest;
+use finish::finish;
 pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
-pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT};
+pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT, build_services};
 use services::{service_apps, service_connects, service_depends, service_inputs};
 pub(crate) use urls::ProxyUrls;
 
@@ -680,32 +685,7 @@ fn assemble(
         values.insert(plan.name.clone(), vars);
         apps.push(plan);
     }
-    let mut plan =
-        Plan::new(inputs.workspace.clone(), inputs.id.clone(), apps).map_err(|error| {
-            Unrunnable {
-                kind: UnrunnableKind::Plan,
-                unit: None,
-                message: format!("phase cannot run the manifest: {error}"),
-            }
-        })?;
-    // A sandboxed app may use only its own checkout of the workspace, and
-    // never the workspace manifest or `AGENTS.md`, which lie in the
-    // workspace's own directory.
-    if let Some((dir, manifest_file)) = inputs.workspace_dir {
-        plan = plan.with_workspace_dir(
-            dir.to_path_buf(),
-            vec![
-                dir.join(manifest_file),
-                dir.join(crate::record::AGENTS_FILE),
-            ],
-        );
-    }
-    Ok(Built {
-        plan,
-        environment: ManifestEnvironment { values },
-        notes,
-        needs: Box::new(dependencies),
-    })
+    finish(inputs, apps, values, notes, dependencies)
 }
 
 /// Returns what each host process of `units`, unit names of

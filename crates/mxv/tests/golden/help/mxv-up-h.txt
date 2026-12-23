@@ -3,7 +3,7 @@ Build a workspace's units through deadband, then start them from its mxv.toml, i
 Usage: mxv up [OPTIONS] [UNIT]...
 
 Arguments:
-  [UNIT]...  The units, which default to every unit
+  [UNIT]...  The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a [service.<name>] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a [service.<name>] key, and `mxv restart` refuses both
 
 Options:
   -w, --workspace <WORKSPACE>  The workspace, which defaults to the one that holds the current directory
