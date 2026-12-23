@@ -40,9 +40,7 @@ use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::manifest::Manifest;
 use crate::process::{self, Ran};
 use crate::service::native::mysql::server::{self, ADMIN};
-use crate::service::native::mysql::{
-    self, account, grant_pattern, identifier, literal, task_account,
-};
+use crate::service::native::mysql::{self, grant_pattern, identifier, literal};
 use crate::service::native::postgres::SECRET_VARIABLE;
 use crate::service::{HOST, ServiceKind};
 use crate::store;
@@ -114,10 +112,8 @@ pub struct MysqlSpec {
 impl MysqlSpec {
     /// Returns the spec of the mysql services of `manifest`, with the
     /// client `client` and the service data `data`, or `None` when the
-    /// manifest has no mysql service. Each need logs in as
-    /// [`account`]`(unit, database)`, where the unit takes the manifest's
-    /// [`Manifest::mysql_prefix`], and every task as
-    /// [`task_account`]`(database)`.
+    /// manifest has no mysql service. The accounts are those of
+    /// [`mysql::needs`].
     pub(crate) fn of(
         manifest: &Manifest,
         client: &Path,
@@ -134,20 +130,12 @@ impl MysqlSpec {
         if databases.is_empty() {
             return None;
         }
-        let mut accounts = BTreeMap::new();
-        for (name, process) in &manifest.processes {
-            let unit = database(name);
-            for (service, _) in manifest
-                .needed(process)
-                .filter(|(_, service)| service.kind == ServiceKind::Mysql)
-            {
-                let database = database(service);
-                accounts.insert(account(&unit, &database), database);
-            }
-        }
-        for database in &databases {
-            accounts.insert(task_account(database), database.clone());
-        }
+        // The lookup refused a manifest in which two names get one
+        // account, so no entry replaces another's database.
+        let accounts = mysql::needs(manifest)
+            .into_iter()
+            .map(|need| (need.account, need.database))
+            .collect();
         let data = data
             .cloned()
             .unwrap_or_else(|| ServiceData::at(PathBuf::from("/services")));

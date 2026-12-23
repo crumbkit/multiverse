@@ -1959,6 +1959,11 @@ database. A name that breaks one of these rules fails `up` with
 long has the hint to give the checkout a shorter folder with `--as`, and
 any other has the hint to rename the service.
 
+`mxv up` also fails with `mxv::manifest::invalid` when two MySQL accounts
+would get the same name after mxv shortens a name longer than 32 bytes. By
+chance this happens about once in 4 billion for two long names that share
+their first 23 bytes. Rename one of the units or mysql services to fix it.
+
 `up` finds `mysqld` as it finds PostgreSQL, and `mysql` must sit beside it.
 With none, `up` fails with `mxv::service::binary_missing`, whose hint names
 `brew install mysql`; below 9.7 it fails with

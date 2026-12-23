@@ -73,6 +73,9 @@ workspace may need to act on.
     `127.0.0.1` or `[::1]` gets `403`. AWS SDKs and the AWS CLI send no
     `Origin` and are unaffected. A web page served from another host can no
     longer call the service.
+- `mxv up` refuses a manifest in which two MySQL accounts would get the same
+  name because mxv shortens names longer than 32 bytes. Before, two logins
+  that should be separate shared one account and one password.
 
 ## [0.15.0] - 2026-12-21
 

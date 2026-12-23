@@ -68,6 +68,16 @@ pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
         } if matches!(**problem, multiverse::MysqlDatabaseProblem::TooLong { .. }) => {
             Recovery::hint(SHORTER_FOLDER)
         }
+        ManifestProblem::MysqlDatabase { problem, .. }
+            if matches!(
+                **problem,
+                multiverse::MysqlDatabaseProblem::AccountClash { .. }
+            ) =>
+        {
+            Recovery::hint(
+                "rename one of these units or mysql services in the mxv.toml that declares it",
+            )
+        }
         ManifestProblem::MysqlDatabase { service, .. } => Recovery::hint(format!(
             "rename the mysql service {} in {}",
             multiverse::quoted(service),

@@ -4,15 +4,22 @@
 //!
 //! Every mysql service of a workspace is one database of one server. Each
 //! need logs in as its own account, [`account`]`(unit, database)`, and
-//! every task as [`task_account`]`(database)`. MySQL holds an account name
-//! of at most [`MOST_ACCOUNT_BYTES`] bytes, so a longer name keeps its
-//! first bytes and ends with 8 hex digits of its SHA-256, which keeps two
-//! long names with one start apart.
+//! every task as the account of the unit [`TASK_UNIT`]. MySQL holds an
+//! account name of at most [`MOST_ACCOUNT_BYTES`] bytes, so a longer name
+//! keeps its first bytes and ends with 8 hex digits of its SHA-256, which
+//! keeps two long names with one start apart. [`needs`] lists every account
+//! of a manifest, and [`account_clash`] finds two names that get one
+//! account all the same.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
 use sha2::{Digest as _, Sha256};
+
+use crate::manifest::Manifest;
+use crate::printable::printable;
+use crate::service::ServiceKind;
 
 pub(crate) mod server;
 #[cfg(test)]
@@ -65,6 +72,17 @@ pub enum DatabaseProblem {
         /// The earlier name it clashes with.
         other: String,
     },
+    /// Two different account names, each `<unit>.<database>`, get one
+    /// account, because mxv shortens a name of more than 32 bytes, MySQL's
+    /// limit. A task's name has the unit `mxv-task`.
+    AccountClash {
+        /// The earlier name, before it is shortened.
+        name: String,
+        /// The later name, before it is shortened.
+        other: String,
+        /// The account of both.
+        account: String,
+    },
 }
 
 impl fmt::Display for DatabaseProblem {
@@ -84,13 +102,26 @@ impl fmt::Display for DatabaseProblem {
                 formatter,
                 "the database name `{name}`, which differs only in case from `{other}`, and MySQL on macOS keeps the two as one database"
             ),
+            Self::AccountClash {
+                name,
+                other,
+                account,
+            } => write!(
+                formatter,
+                "the MySQL accounts `{}` and `{}` would both be named `{}`, because mxv shortens an account name longer than {MOST_ACCOUNT_BYTES} bytes, MySQL's limit",
+                printable(name),
+                printable(other),
+                printable(account)
+            ),
         }
     }
 }
 
 /// Writes the message of a mysql service `service` whose database MySQL
 /// cannot hold: the file of the checkout `checkout` with the checkout's
-/// folder, or the manifest `path` itself, then what is wrong.
+/// folder, or the manifest `path` itself, then what is wrong. An
+/// [`DatabaseProblem::AccountClash`] can concern two services, so its
+/// message names the two accounts in place of `service`.
 pub(crate) fn write_problem(
     formatter: &mut fmt::Formatter<'_>,
     path: &Path,
@@ -106,7 +137,14 @@ pub(crate) fn write_problem(
         )?,
         None => write!(formatter, "{}", path.display())?,
     }
-    write!(formatter, ": the mysql service `{service}` has {problem}")
+    match problem {
+        DatabaseProblem::AccountClash { .. } => write!(formatter, ": {problem}"),
+        DatabaseProblem::TooLong { .. }
+        | DatabaseProblem::System { .. }
+        | DatabaseProblem::CaseClash { .. } => {
+            write!(formatter, ": the mysql service `{service}` has {problem}")
+        }
+    }
 }
 
 /// Returns [`SYSTEM_SCHEMAS`] as a sentence writes them, such as `mysql,
@@ -168,13 +206,86 @@ pub(crate) fn database(prefix: Option<&str>, name: &str) -> String {
     prefix.map_or_else(|| name.to_owned(), |prefix| format!("{prefix}-{name}"))
 }
 
+/// One account of a manifest's mysql services: a process's for a database
+/// that it needs, or the tasks' for a database.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Need {
+    /// The mysql service, as the manifest names it.
+    pub(crate) service: String,
+    /// The service's database.
+    pub(crate) database: String,
+    /// The account's name before it is shortened, `<unit>.<database>`.
+    pub(crate) name: String,
+    /// The account.
+    pub(crate) account: String,
+}
+
+impl Need {
+    /// Returns the need of the unit `unit` for the database `database` of
+    /// the mysql service `service`.
+    fn of(unit: &str, service: &str, database: String) -> Self {
+        Self {
+            service: service.to_owned(),
+            name: account_name(unit, &database),
+            account: account(unit, &database),
+            database,
+        }
+    }
+}
+
+/// Returns every account of the mysql services of `manifest`: one for each
+/// need of each process, where the unit and the database take the
+/// manifest's [`Manifest::mysql_prefix`], and then the tasks' account of
+/// each database.
+pub(crate) fn needs(manifest: &Manifest) -> Vec<Need> {
+    let prefixed = |name: &str| database(manifest.mysql_prefix.as_deref(), name);
+    let processes = manifest.processes.iter().flat_map(|(unit, process)| {
+        manifest
+            .needed(process)
+            .filter(|(_, service)| service.kind == ServiceKind::Mysql)
+            .map(move |(service, _)| Need::of(&prefixed(unit), service, prefixed(service)))
+    });
+    let tasks = manifest
+        .services
+        .iter()
+        .filter(|(_, service)| service.kind == ServiceKind::Mysql)
+        .map(|(service, _)| Need::of(TASK_UNIT, service, prefixed(service)));
+    processes.chain(tasks).collect()
+}
+
+/// Returns the first of `needs` whose account an earlier one with another
+/// name has too, with the [`DatabaseProblem::AccountClash`] of the two, or
+/// `None` when every name has an account of its own. Two needs with one
+/// name, as a unit called `mxv-task` and the tasks have, are no clash of
+/// shortened names, so this check passes them.
+pub(crate) fn account_clash(needs: &[Need]) -> Option<(&Need, DatabaseProblem)> {
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    needs.iter().find_map(|need| {
+        let earlier = *seen.entry(&need.account).or_insert(&need.name);
+        (earlier != need.name).then(|| {
+            let problem = DatabaseProblem::AccountClash {
+                name: earlier.to_owned(),
+                other: need.name.clone(),
+                account: need.account.clone(),
+            };
+            (need, problem)
+        })
+    })
+}
+
+/// Returns the name of the account of the unit `unit` for the database
+/// `database` before it is shortened, `<unit>.<database>`.
+fn account_name(unit: &str, database: &str) -> String {
+    format!("{unit}.{database}")
+}
+
 /// Returns the account that the unit `unit` logs in to the database
 /// `database` as, `<unit>.<database>`. A name over [`MOST_ACCOUNT_BYTES`]
 /// bytes keeps its first 23 bytes, adds `-` and ends with 8 hex digits of
 /// the whole name's SHA-256, so it is always 32 bytes and one need always
 /// gets the same account.
 pub(crate) fn account(unit: &str, database: &str) -> String {
-    let whole = format!("{unit}.{database}");
+    let whole = account_name(unit, database);
     if whole.len() <= MOST_ACCOUNT_BYTES {
         return whole;
     }
@@ -189,12 +300,6 @@ pub(crate) fn account(unit: &str, database: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     format!("{}-{hex}", whole.get(..kept).unwrap_or_default())
-}
-
-/// Returns the account that every task logs in to the database `database`
-/// as.
-pub(crate) fn task_account(database: &str) -> String {
-    account(TASK_UNIT, database)
 }
 
 /// Returns the pattern that grants the database `database` and no other.
