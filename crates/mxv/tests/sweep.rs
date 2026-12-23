@@ -10,6 +10,10 @@
 )]
 
 #[path = "support/secret_origins.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests use the origins that mxv fetches, and the helper also has some that it refuses"
+)]
 mod secret_origins;
 #[path = "support/ssh.rs"]
 #[expect(

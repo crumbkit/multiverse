@@ -122,3 +122,45 @@ impl SecretOrigin {
         }
     }
 }
+
+/// Returns origins written without their scheme, or with its `:` left out,
+/// whose sign-in details hold the password, with a user name and without
+/// one. mxv refuses each before any fetch.
+pub(crate) fn origins_without_a_scheme() -> Vec<SecretOrigin> {
+    ["//someone:", "https//someone:", "//:", "https//:"]
+        .map(|start| SecretOrigin {
+            url: format!("{start}{PASSWORD}@example.invalid/acme/app"),
+            host: "the origin",
+            cause: "",
+        })
+        .into()
+}
+
+impl SecretOrigin {
+    /// Asserts that no file or directory name below `dir` holds a part of
+    /// the password.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test lists every name that a run left below its own temporary directory, which no store module holds"
+    )]
+    pub(crate) fn assert_no_name_below(&self, dir: &std::path::Path) {
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                for part in PARTS {
+                    assert!(
+                        !name.contains(part),
+                        "{}: {part} names {}",
+                        self.url,
+                        entry.path().display()
+                    );
+                }
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(entry.path());
+                }
+            }
+        }
+    }
+}
