@@ -45,9 +45,7 @@ struct Setup {
 
 impl Setup {
     fn new() -> Self {
-        let setup = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        let setup = Self::empty();
         repository(&setup.root());
         for name in ["triage", "triage-2"] {
             let (exit, document) = setup.json(&["new", name, "--repo", "app", "--no-sweep"]);
@@ -59,6 +57,66 @@ impl Setup {
             .unwrap();
         }
         setup
+    }
+
+    /// Returns a temporary directory with no repository and no workspace.
+    fn empty() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    /// Makes the repositories `repos/x/app` and `repos/y/app`, each a
+    /// clone of a bare origin of its own with one commit on `main`.
+    fn two_repositories(&self) {
+        for name in ["x", "y"] {
+            let root = self.root().join("repos").join(name);
+            fs::create_dir_all(&root).unwrap();
+            repository(&root);
+        }
+    }
+
+    /// Returns the path of the repository `name`, `x` or `y`, that
+    /// [`Setup::two_repositories`] made.
+    fn repo(&self, name: &str) -> String {
+        self.root()
+            .join("repos")
+            .join(name)
+            .join("app")
+            .display()
+            .to_string()
+    }
+
+    /// Makes the workspace `name` of the repository `x` in the folder
+    /// `x_folder` and `y` in `y_folder`, and writes into each checkout an
+    /// `mxv.toml` whose unit `api` runs outside the sandbox.
+    fn swapped(&self, name: &str, x_folder: &str, y_folder: &str) {
+        let (x, y) = (self.repo("x"), self.repo("y"));
+        let (exit, document) = self.json(&[
+            "new",
+            name,
+            "--repo",
+            &x,
+            "--as",
+            x_folder,
+            "--repo",
+            &y,
+            "--as",
+            y_folder,
+            "--no-sweep",
+        ]);
+        assert_eq!(exit, 0, "{document}");
+        for folder in [x_folder, y_folder] {
+            fs::write(
+                self.root()
+                    .join("mxv")
+                    .join(name)
+                    .join(folder)
+                    .join("mxv.toml"),
+                "[processes.api]\nargv = [\"sleep\", \"60\"]\n",
+            )
+            .unwrap();
+        }
     }
 
     fn root(&self) -> PathBuf {
@@ -300,4 +358,96 @@ fn a_revoked_repository_keeps_its_running_units_and_the_next_up_asks_again() {
     assert_eq!(again, 1, "{refused}");
     assert_eq!(refused["code"], "mxv::permissions::not_granted");
     assert_eq!(down, 0, "{stopped}");
+}
+
+#[test]
+fn up_in_a_workspace_of_the_same_repositories_in_other_folders_asks_again() {
+    let setup = Setup::empty();
+    setup.two_repositories();
+    setup.swapped("first", "auth", "web");
+    grants::grant_all(&setup.state());
+    setup.swapped("second", "web", "auth");
+
+    let (exit, document) = setup.json(&["up", "-w", "second"]);
+    // A failing run started the units, which the test stops.
+    let (down, stopped) = setup.json(&["down", "-w", "second"]);
+
+    assert_eq!(
+        exit, 1,
+        "the second workspace started under the first's grant: {document}"
+    );
+    assert_eq!(
+        document["code"], "mxv::permissions::not_granted",
+        "{document}"
+    );
+    assert_eq!(down, 0, "{stopped}");
+    let (listed, list) = setup.json(&["grant", "--list"]);
+    assert_eq!(listed, 0, "{list}");
+    let repositories = list["data"]["repositories"].as_array().unwrap();
+    assert_eq!(repositories.len(), 1, "{list}");
+    assert_eq!(
+        repositories[0]["workspaces"],
+        serde_json::json!(["second"]),
+        "{list}"
+    );
+}
+
+#[test]
+fn revoke_removes_the_grant_written_before_folders_were_recorded() {
+    let setup = Setup::empty();
+    setup.two_repositories();
+    setup.swapped("first", "auth", "web");
+    // A grant that an mxv before checkout folders wrote: its scope names
+    // the repositories' sources alone.
+    let before = multiverse::phase::GrantScope::new(
+        "app-app",
+        [
+            PathBuf::from(setup.repo("x")),
+            PathBuf::from(setup.repo("y")),
+        ],
+    );
+    let growth =
+        multiverse::phase::Grants::default().growth(&std::collections::BTreeMap::from([(
+            "auth-api".parse().unwrap(),
+            multiverse::phase::Grant::Unsandboxed,
+        )]));
+    multiverse::phase::Phase::new(setup.state().join("phase"))
+        .grant(&before, &growth)
+        .unwrap();
+    assert_eq!(setup.grant_files().len(), 1);
+
+    let (exit, document) = setup.json(&["revoke", "first", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    let revoked = &document["data"]["repositories"][0];
+    assert_eq!(revoked["permissions"], true, "{document}");
+    assert!(
+        setup.grant_files().is_empty(),
+        "{:?}",
+        shown(&setup.grant_files())
+    );
+}
+
+#[test]
+fn revoke_of_two_workspaces_of_the_same_repositories_in_other_folders_removes_both_grants() {
+    let setup = Setup::empty();
+    setup.two_repositories();
+    setup.swapped("first", "auth", "web");
+    setup.swapped("second", "web", "auth");
+    grants::grant_all(&setup.state());
+    assert_eq!(
+        setup.grant_files().len(),
+        2,
+        "{:?}",
+        shown(&setup.grant_files())
+    );
+
+    let (exit, document) = setup.json(&["revoke", "first", "second", "--yes"]);
+
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        setup.grant_files().is_empty(),
+        "{document} {:?}",
+        shown(&setup.grant_files())
+    );
 }

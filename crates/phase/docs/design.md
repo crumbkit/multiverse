@@ -2071,9 +2071,12 @@ The grant lives in `<phase state>/grants/<label>-<hex>.json`, with the
 schema `phase/grants/v1` and a `.lock` file beside it. The label is the
 repository's folder name reduced to letters, digits and hyphens, and the
 hex is 16 digits of the sha256 of the sorted source paths of the
-workspace's checkouts, which the file also records. A workspace with no
-checkout uses its own name and stable id. Every workspace of the same
-repositories on the machine shares the file. Nothing deletes it: `mxv
+workspace's checkouts, which the file also records. A workspace of several
+checkouts also names each checkout's source and folder prefix, which go
+into the hash and the file too, because its units' names come from its
+checkouts' folders. A workspace with no checkout uses its own name and
+stable id. Every workspace of the same repositories in the same folders on
+the machine shares the file. Nothing deletes it: `mxv
 remove` and `mxv archive` leave it, and moving it away makes the next `up`
 ask about every unit again. A grant only grows. `Phase::grant` takes the
 union with the file under its lock and writes it through a rename, so two

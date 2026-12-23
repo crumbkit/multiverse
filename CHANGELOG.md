@@ -58,6 +58,12 @@ workspace may need to act on.
   alternatives. The code and message of each refusal do not change, and
   `--json` carries the steps as `run`, `after` and `terminal` steps in
   place of a `hint`.
+- A grant of a workspace with several checkouts now names each
+  checkout's folder beside its repository, so a workspace of the same
+  repositories under other folders has its own grant and asks at `mxv
+  up`. Workspaces with several checkouts ask once more after this
+  upgrade, and `mxv revoke` also removes the grant they had before. A
+  grant of one checkout is unchanged.
 - Before you upgrade, if you set `CRUMBKIT_USAGE_LOG=off` to keep mxv's
   usage log off, set `MXV_USAGE_LOG=off` as well. mxv now reads only
   `MXV_USAGE_LOG`, with the same values as before: `off`, or any
