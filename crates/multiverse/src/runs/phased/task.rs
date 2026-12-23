@@ -373,7 +373,7 @@ impl PreparedTask<'_> {
                 let status = finished.status();
                 place.end(match status {
                     ChildStatus::Code(code) => Some(code),
-                    _ => None,
+                    ChildStatus::Signal(_) | _ => None,
                 });
                 Ok(TaskEnd::Exited(status))
             }
