@@ -75,7 +75,9 @@ wait-timeout = "0.2.1"
 # feature stays off, because mxv's signal module owns every signal: a run
 # that a terminal's Ctrl-C must reach uses `Scope::Child`, and a run in a
 # group of its own, such as `docker logs`, watches the cancel that the
-# signal module sets.
+# signal module sets. 0.6.17 is the first release whose readers, at the
+# drain deadline, take what each pipe still holds, which phase's bounded
+# queue for `docker logs` relies on.
 crumbkit-process = "0.6.17"
 
 # etcetera finds the XDG base directories of mxv, as crumbkit does. It has
