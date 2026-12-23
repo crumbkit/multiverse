@@ -3789,8 +3789,10 @@ files are readable only by your account, and nothing uploads them. Past
 `mxv self usage`, `mxv self runs list`, `mxv self runs export` and `mxv
 self figures list` read the log back.
 
-`MXV_USAGE_LOG=off` turns the log off, and so does any value other than
-`1`, `on`, `true` or `yes`. mxv then writes no line and creates no folder.
+`MXV_USAGE_LOG=off` turns the log off, and so does any non-empty value
+other than `1`, `on`, `true` or `yes`, in any letter case. An empty value
+leaves the log on. With the log off, mxv writes no line and creates no
+folder.
 
 ## Environment
 

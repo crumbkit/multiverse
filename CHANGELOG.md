@@ -28,8 +28,9 @@ workspace may need to act on.
 
 - Before you upgrade, if you set `CRUMBKIT_USAGE_LOG=off` to keep mxv's
   usage log off, set `MXV_USAGE_LOG=off` as well. mxv now reads only
-  `MXV_USAGE_LOG`, with the same values as before: `off`, or any value
-  other than `1`, `on`, `true` or `yes`, turns the log off. With only
+  `MXV_USAGE_LOG`, with the same values as before: `off`, or any
+  non-empty value other than `1`, `on`, `true` or `yes`, in any letter
+  case, turns the log off, and an empty value leaves it on. With only
   `CRUMBKIT_USAGE_LOG=off` set, the upgraded mxv writes its log again.
 - mxv takes crumbkit 0.6.17 and adopts its standard's usage-log rules,
   KIT-8, KIT-USE-1 and KIT-USE-2, and multiverse follows the Rust

@@ -69,59 +69,133 @@ fn one_run_leaves_exactly_one_line_in_mxvs_usage_log() {
     assert_eq!(line["exit"], 0, "{line:#}");
 }
 
+/// The variables that each run of the planted test is given, each holding
+/// `PLANTED`. Two fields of a line copy an environment value on purpose,
+/// and these plants are values those fields refuse: `program` holds
+/// MXV_PROGRAM only when it is a valid program name (1 to 32 lower-case
+/// letters, digits, `-` and `_`), so the upper-case `PLANTED` is refused,
+/// and `trace` and `parent` hold the trace id and parent span id of a valid
+/// TRACEPARENT, so the malformed one here is refused.
+const PLANTED_VARIABLES: [(&str, &str); 4] = [
+    ("PLANTED_UNRELATED", "PLANTED"),
+    ("TRACESTATE", "vendor=PLANTED"),
+    ("MXV_PROGRAM", "PLANTED"),
+    ("TRACEPARENT", "00-PLANTED-PLANTED-01"),
+];
+
+/// The command lines that no walk of mxv's command tree yields: the words
+/// after `mxv run` and `mxv exec`, an unknown subcommand under `self` and
+/// `proxy`, an unknown verb and an unknown flag name.
+const PLANTED_EXTRA: [&[&str]; 7] = [
+    &[
+        "run",
+        "-w",
+        "PLANTED-workspace",
+        "PLANTED-task",
+        "PLANTED-word",
+        "--PLANTED-flag",
+    ],
+    &[
+        "exec",
+        "-w",
+        "PLANTED-workspace",
+        "--",
+        "PLANTED-command",
+        "PLANTED-argument",
+    ],
+    &["self", "PLANTED-subcommand"],
+    &["proxy", "PLANTED-subcommand"],
+    &["PLANTED-verb"],
+    &["list", "--PLANTED-flag"],
+    &["list", "--PLANTED-flag=PLANTED"],
+];
+
+/// Appends to `runs` the planted command lines of `command`, whose path
+/// below `mxv` is `path`: for a leaf, one run with each positional word
+/// planted, and one more for each flag that takes a value, as
+/// `--flag=PLANTED` beside the planted words. A positional that comes after
+/// `--`, such as the command of `mxv exec`, follows a `--`.
+fn planted_runs_of(command: &clap::Command, path: &[String], runs: &mut Vec<Vec<String>>) {
+    let subcommands: Vec<&clap::Command> = command
+        .get_subcommands()
+        .filter(|subcommand| subcommand.get_name() != "help")
+        .collect();
+    if !subcommands.is_empty() {
+        for subcommand in subcommands {
+            let mut below = path.to_vec();
+            below.push(subcommand.get_name().to_owned());
+            planted_runs_of(subcommand, &below, runs);
+        }
+        return;
+    }
+    let mut words: Vec<String> = Vec::new();
+    let mut after: Vec<String> = Vec::new();
+    for arg in command.get_positionals() {
+        let word = format!("PLANTED-{}", arg.get_id());
+        if arg.is_last_set() {
+            after.push(word);
+        } else {
+            words.push(word);
+        }
+    }
+    let line = |flag: Option<String>| {
+        let mut line = path.to_vec();
+        line.extend(flag);
+        line.extend(words.iter().cloned());
+        if !after.is_empty() {
+            line.push("--".to_owned());
+            line.extend(after.iter().cloned());
+        }
+        line
+    };
+    runs.push(line(None));
+    for arg in command.get_arguments() {
+        if arg.is_positional() || !arg.get_action().takes_values() {
+            continue;
+        }
+        if let Some(long) = arg.get_long() {
+            runs.push(line(Some(format!("--{long}=PLANTED"))));
+        }
+    }
+}
+
+/// Returns every planted command line: those of each leaf of mxv's command
+/// tree, so a new command or flag is planted without a change here, and
+/// [`PLANTED_EXTRA`].
+fn planted_runs() -> Vec<Vec<String>> {
+    let mut root = <mxv::Cli as clap::CommandFactory>::command();
+    root.build();
+    let mut runs = Vec::new();
+    planted_runs_of(&root, &[], &mut runs);
+    runs.extend(
+        PLANTED_EXTRA
+            .iter()
+            .map(|line| line.iter().map(|word| (*word).to_owned()).collect()),
+    );
+    runs
+}
+
 #[test]
-fn values_planted_in_names_paths_units_and_run_words_never_reach_the_log() {
+fn values_planted_in_every_argument_and_the_environment_never_reach_the_log() {
     let scratch = tempfile::tempdir().unwrap();
     let state = scratch.path().join("state");
     let planted = scratch.path().join("PLANTED-folder");
     fs::create_dir(&planted).unwrap();
-    let runs: [(&Path, &[&str]); 11] = [
-        (
-            scratch.path(),
-            &["new", "PLANTED-workspace", "--repo", "/PLANTED/path"],
-        ),
-        (scratch.path(), &["show", "PLANTED-workspace"]),
-        (
-            scratch.path(),
-            &["cd", "PLANTED-workspace", "PLANTED-checkout"],
-        ),
-        (
-            scratch.path(),
-            &["up", "-w", "PLANTED-workspace", "PLANTED-unit"],
-        ),
-        (
-            scratch.path(),
-            &["logs", "-w", "PLANTED-workspace", "PLANTED-unit"],
-        ),
-        (
-            scratch.path(),
-            &[
-                "run",
-                "-w",
-                "PLANTED-workspace",
-                "PLANTED-task",
-                "--",
-                "PLANTED-word",
-            ],
-        ),
-        (
-            scratch.path(),
-            &[
-                "exec",
-                "-w",
-                "PLANTED-workspace",
-                "--",
-                "PLANTED-command",
-                "PLANTED-argument",
-            ],
-        ),
-        (scratch.path(), &["schemas", "show", "PLANTED/schema"]),
-        (scratch.path(), &["list", "--limit", "PLANTED"]),
-        (scratch.path(), &["PLANTED-verb"]),
-        (&planted, &["status"]),
-    ];
-    for (dir, args) in runs {
-        run_logged(dir, &state, args);
+    let runs = planted_runs();
+    assert!(
+        runs.iter()
+            .any(|line| line.first().is_some_and(|word| word == "self")
+                && line.iter().any(|word| word == "--log=PLANTED")),
+        "the walk plants the flags of each leaf: {runs:?}"
+    );
+    for line in &runs {
+        let args: Vec<&str> = line.iter().map(String::as_str).collect();
+        // Each run starts in the planted folder, so the current directory
+        // is a plant too.
+        logged(&planted, &state, &args)
+            .envs(PLANTED_VARIABLES)
+            .output()
+            .unwrap();
     }
     let text = fs::read_to_string(state.join("mxv").join("usage.jsonl")).unwrap();
     assert_eq!(

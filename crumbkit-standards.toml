@@ -81,7 +81,7 @@ checks = [
   "review of main.rs and signals.rs",
   "crates/mxv/tests/usage.rs finds a line for a run whose command line mxv refuses",
 ]
-note = "main.rs starts the log through mxv::start_usage_log before it reads the environment or parses. mxv takes SIGINT, SIGTERM, SIGHUP and SIGQUIT on a thread of its own, so start_usage_log calls crumbkit_usage::start_under and writes the line itself when a signal ends mxv."
+note = "main.rs starts the log through mxv::start_usage_log before it parses. mxv takes SIGINT, SIGTERM, SIGHUP and SIGQUIT on a thread of its own, so start_usage_log calls crumbkit_usage::start_under and writes the line itself when a signal ends mxv."
 
 [[binding]]
 rule = "KIT-USE-2"
