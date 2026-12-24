@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -20,56 +21,86 @@ use crate::service::{
 mod tests;
 
 /// One service as TOML holds it.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawService {
-    /// The kind.
+    /// The kind. An aws kind is a local stand-in for that AWS service.
+    #[schemars(with = "String", extend("enum" = ServiceKind::ALL.map(ServiceKind::as_str)))]
     kind: Spanned<String>,
-    /// The tables of a dynamodb service.
+    /// The tables of a dynamodb service, by name: 3 to 255 letters, digits,
+    /// '_', '-' and '.'. Only for dynamodb.
+    #[schemars(with = "Option<BTreeMap<String, RawTable>>")]
     tables: Option<Spanned<BTreeMap<Spanned<String>, RawTable>>>,
-    /// The buckets of an s3 service.
+    /// The buckets of an s3 service: 3 to 63 lowercase letters, digits, '-'
+    /// and '.', starting and ending with a letter or digit, without '..'.
+    /// Only for s3.
+    #[schemars(with = "Option<Vec<String>>")]
     buckets: Option<Spanned<Vec<Spanned<String>>>>,
-    /// The queues of an sqs service.
+    /// The queues of an sqs service, by name: 1 to 80 letters, digits, '-'
+    /// and '_'. An empty table declares a queue. Only for sqs.
+    #[schemars(with = "Option<BTreeMap<String, RawQueue>>")]
     queues: Option<Spanned<BTreeMap<Spanned<String>, RawQueue>>>,
-    /// The keys of a kms service.
+    /// The keys of a kms service: 1 to 250 letters, digits, '/', '_' and
+    /// '-', not starting with "aws/". Only for kms.
+    #[schemars(with = "Option<Vec<String>>")]
     keys: Option<Spanned<Vec<Spanned<String>>>>,
-    /// Whether the owner role of a postgres service may create databases.
+    /// Whether the service's role may create databases. The default is
+    /// false. Only for postgres.
+    #[schemars(with = "Option<bool>")]
     createdb: Option<Spanned<bool>>,
-    /// The variables that each process that needs the service receives.
+    /// Variables that each process or task that needs the service receives.
+    /// A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs,
+    /// kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres
+    /// and mysql `{database}`; for smtp `{inbox_url}`; and for a declared
+    /// resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`,
+    /// `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written
+    /// twice. No variable starts with AWS_ or PG, or is PATH or HOME.
     #[serde(default)]
+    #[schemars(with = "BTreeMap<String, String>")]
     env: BTreeMap<Spanned<String>, Spanned<String>>,
 }
 
 /// One table as TOML holds it.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawTable {
-    /// The partition key, `<name>:<type>`.
+    /// The partition key, as `<attribute>:<type>`, with the type S, N or B,
+    /// such as "pk:S".
+    #[schemars(with = "String")]
     hash: Spanned<String>,
-    /// The sort key, `<name>:<type>`.
+    /// The sort key, in the form of `hash`.
+    #[schemars(with = "Option<String>")]
     range: Option<Spanned<String>>,
-    /// The expiry attribute.
+    /// The attribute that holds the time at which an item expires, 1 to 255
+    /// bytes.
+    #[schemars(with = "Option<String>")]
     ttl: Option<Spanned<String>>,
-    /// The global secondary indexes.
+    /// The global secondary indexes, by name, under the name rule of
+    /// `tables`.
     #[serde(default)]
+    #[schemars(with = "BTreeMap<String, RawIndex>")]
     indexes: BTreeMap<Spanned<String>, RawIndex>,
 }
 
 /// One index as TOML holds it.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawIndex {
-    /// The partition key, `<name>:<type>`.
+    /// The partition key, in the form of the table's `hash`. One attribute
+    /// has one type.
+    #[schemars(with = "String")]
     hash: Spanned<String>,
-    /// The sort key, `<name>:<type>`.
+    /// The sort key, in the same form.
+    #[schemars(with = "Option<String>")]
     range: Option<Spanned<String>>,
 }
 
 /// One queue as TOML holds it.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawQueue {
-    /// The visibility timeout in seconds.
+    /// How long a received message stays hidden. The default is 30.
+    #[schemars(with = "Option<u64>", range(min = 0, max = MOST_VISIBILITY_SECONDS))]
     visibility_timeout_seconds: Option<Spanned<u64>>,
 }
 

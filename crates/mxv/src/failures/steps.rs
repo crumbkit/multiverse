@@ -17,6 +17,7 @@ use super::origin::origin_recovery;
 use super::recovery::{library_steps, locked, move_away, stashed, stray, unpushed};
 use super::removal::{RemoveFlags, manifest_disposable};
 use crate::command::git_in;
+use crate::formats;
 use crate::question::seen;
 
 /// What the caller of a failed command can do next.
@@ -54,10 +55,27 @@ pub(crate) fn retry_after(repair: impl Into<String>) -> Recovery {
 
 /// Returns the keys that the config file may set, as a repair names them.
 fn settings() -> String {
-    let (last, rest) = crate::config::SETTINGS
-        .split_last()
-        .map_or(("", &[][..]), |(last, rest)| (*last, rest));
-    format!("{} and {last}", rest.join(", "))
+    let mut names = crate::config::settings();
+    let last = names.pop().unwrap_or_default();
+    format!("{} and {last}", names.join(", "))
+}
+
+/// Returns the steps of a config file at `path` that mxv refuses at `line`.
+/// For a key that is no setting, the last step prints the file's schema.
+fn bad_config(path: &Path, line: Option<usize>, unknown_key: bool) -> Steps {
+    let fix = Steps::from(retry_after(match line {
+        Some(line) => format!(
+            "fix line {line} of {}, which may set only {}",
+            seen(path),
+            settings()
+        ),
+        None => format!("fix {}, which may set only {}", seen(path), settings()),
+    }));
+    if unknown_key {
+        fix.or(Recovery::Run(formats::show_config()))
+    } else {
+        fix
+    }
 }
 
 /// Returns the next steps of `failure`.
@@ -176,15 +194,12 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
                 "unset MXV_ROOT to use the config file or the default root",
             ))
         }
-        MxvFailure::BadConfig { path, line, .. } => retry_after(match line {
-            Some(line) => format!(
-                "fix line {line} of {}, which may set only {}",
-                seen(path),
-                settings()
-            ),
-            None => format!("fix {}, which may set only {}", seen(path), settings()),
-        })
-        .into(),
+        MxvFailure::BadConfig {
+            path,
+            line,
+            unknown_key,
+            ..
+        } => bad_config(path, *line, *unknown_key),
         MxvFailure::ConfigUnreadable { path, .. } => {
             Steps::from(retry_after(format!("make {} a readable file", seen(path))))
                 .or(retry_after(format!(

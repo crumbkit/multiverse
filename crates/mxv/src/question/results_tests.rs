@@ -195,6 +195,7 @@ const WRITTEN: &[Prose] = &[
     prose("failures.rs", "an earlier `mxv add`", FAILS),
     prose("failures.rs", "mxv new did not finish", FAILS),
     prose("failures.rs", "mxv needs an absolute path", FAILS),
+    prose("formats.rs", "how mxv cleans, archives, reclaims", TELLS),
     prose("grants.rs", "mxv grant", GRANTS),
     prose("grants.rs", "mxv up", GRANTS),
     prose("lib.rs", "runs mxv list", TELLS),

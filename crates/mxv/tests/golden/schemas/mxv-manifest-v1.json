@@ -1,0 +1,566 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mxv/manifest/v1",
+  "description": "The manifest mxv.toml at a repository's root, which declares the application's ports, routes, processes, containers, services, tasks, secrets, needs and what it provides.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "The version of this format, which is 1.",
+      "type": "integer",
+      "maximum": 1,
+      "minimum": 1
+    },
+    "ports": {
+      "description": "The names of the app's ports, such as \"api\". mxv gives each name a free host port in each workspace. A name is 1 to 64 letters, digits, '-' and '_', starts with a letter or digit and not with \"mxv-\", and stands once.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "routes": {
+      "description": "The names in `ports` that the proxy serves over HTTP at `<port>.<workspace>.mxv.localhost`. Two names may not differ only in case or in '-' for '_'.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "processes": {
+      "description": "The programs that `mxv up` runs on the host, by name. A name is 1 to 64 lowercase letters, digits, '-' and '_', starts with a letter or digit and not with \"mxv-\", and no container has it.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "argv": {
+            "description": "The program and its arguments, one string each. No shell reads them, so \"$PORT\" is not replaced.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "build": {
+            "description": "The command that `mxv up` and `mxv restart` run first to build the process, in the form of `argv`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "cwd": {
+            "description": "The directory that it starts in, relative to the repository and inside it. The default is the repository's root.",
+            "type": "string"
+          },
+          "env": {
+            "description": "Variables that it receives. `{port.<name>}` in a value is the host port of a name in `ports`, and a literal brace is written twice, `{{` or `}}`. It may not set PATH, HOME or a variable that starts with LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "ports": {
+            "description": "Variables that each receive a host port, such as `PORT = \"api\"`: the key is the variable, and the value is a name in the top-level `ports`. `env` may not set the same variable.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "listen": {
+            "description": "The name in the top-level `ports` that it listens on. It must also receive that port, through its `ports` or an `env` value. One unit at most listens on a port.",
+            "type": "string"
+          },
+          "ready": {
+            "description": "When the process counts as ready. The default is when its `listen` port accepts a connection, or, without `listen`, once it has run for half a second.",
+            "type": "object",
+            "properties": {
+              "port": {
+                "description": "The name in the top-level `ports` that must accept a connection, one that the unit listens on, receives or publishes. The default is the one that it listens on or publishes. Not with `log`.",
+                "type": "string"
+              },
+              "log": {
+                "description": "A regular expression that a line of its log must match. Not empty, and not with `port`.",
+                "type": "string"
+              },
+              "timeout_seconds": {
+                "description": "How long to wait. The default is 60.",
+                "type": "integer",
+                "maximum": 3600,
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "depends_on": {
+            "description": "The processes and containers that must be ready before it starts. In a workspace of several checkouts, `<checkout>/<name>` names one of another checkout. No cycle.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "needs": {
+            "description": "The names in `service` that it uses, each once. `mxv up` starts them first and gives it their variables. Two of them may not set one variable to different values, such as DATABASE_URL.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "permissions": {
+            "description": "Runs the process in a sandbox that allows only this. Without the table it runs with no sandbox. A person must grant it before the process starts.",
+            "type": "object",
+            "properties": {
+              "write": {
+                "description": "The paths that it may write: \"$STATE\", its own state directory, or a path inside the repository and relative to it, such as \"target\". Not the repository itself and not .git.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "listen": {
+                "description": "The names in the top-level `ports` that it may listen on, each one that it receives and no other unit listens on or publishes. It must hold the process's own `listen`.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "connect": {
+                "description": "The processes and containers that it may connect to, each also in its `depends_on`. It also reaches the services in its `needs`, which do not stand here, and no other host.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "hosts": {
+            "description": "More host names for its route, such as \"local.app.example.com\": lower case DNS names, not localhost, not an IP address and not below mxv.localhost. Its `listen` port must be in `routes`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "starmap": {
+            "description": "The starmap file that declares the variables that it reads, relative to the repository whatever `cwd` is. The file must exist. The default is starmap.toml in `cwd`, when there is one.",
+            "type": "string"
+          },
+          "oneshot": {
+            "description": "Whether it runs to its end, such as a migration. It is ready when it exits with status 0, and it takes no `listen`, `hosts` or `ready`. The default is false.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "argv"
+        ]
+      }
+    },
+    "containers": {
+      "description": "The containers that `mxv up` runs with docker, by name, under the name rule of `processes`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "description": "The image, with a digest or a tag other than `latest`, such as \"redis:7.4\".",
+            "type": "string"
+          },
+          "command": {
+            "description": "The arguments that replace the image's command, one string each.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "description": "Variables that it receives, as they are written: a value takes no `{port.<name>}`.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "ports": {
+            "description": "The ports that it publishes, such as `6379 = \"cache\"`: the key is the port inside the container, from 1 to 65535, and the value is a name in the top-level `ports`.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "volumes": {
+            "description": "The named volumes that keep its data, such as `data = \"/data\"`: the key is a name of 1 to 64 letters, digits, '-' and '_', and the value is an absolute path in the container without ':' or ','.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "owner": {
+            "description": "The owner of its volumes: a numeric uid or uid:gid, such as \"999:999\", or \"keep\" to leave them as they are. It needs a volume. The default is the user that the container runs as.",
+            "type": "string"
+          },
+          "ready": {
+            "description": "When the container counts as ready. It takes `port` and no `log`. The default is when the one port that it publishes accepts a connection, or, with none or several, once it has run for a short time.",
+            "type": "object",
+            "properties": {
+              "port": {
+                "description": "The name in the top-level `ports` that must accept a connection, one that the unit listens on, receives or publishes. The default is the one that it listens on or publishes. Not with `log`.",
+                "type": "string"
+              },
+              "log": {
+                "description": "A regular expression that a line of its log must match. Not empty, and not with `port`.",
+                "type": "string"
+              },
+              "timeout_seconds": {
+                "description": "How long to wait. The default is 60.",
+                "type": "integer",
+                "maximum": 3600,
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "depends_on": {
+            "description": "As for a process.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "permissions": {
+            "description": "Only a process takes permissions. mxv refuses them here.",
+            "not": {}
+          },
+          "hosts": {
+            "description": "As for a process. Exactly one port that it publishes must be in `routes`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "image"
+        ]
+      }
+    },
+    "disposable": {
+      "description": "Globs of directories that a build makes again, such as \"web/test-results/\", which mxv may delete when git ignores them. Each is relative to the repository, ends with '/', and has no '..' and no wildcard in its last name.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "clone_on_new": {
+      "description": "Globs of ignored directories that `mxv new` clones from the repository, beside the ones of config.toml, under the rule of `disposable`. None is named `target`.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "service": {
+      "description": "The local services that mxv runs for processes and tasks, by name. A process or task gets one by naming it in its `needs`. A name is 1 to 64 letters, digits, '-' and '_', and starts with a letter or digit. A postgres service has at most 56, and is not named postgres, template0 or template1.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "The kind. An aws kind is a local stand-in for that AWS service.",
+            "type": "string",
+            "enum": [
+              "dynamodb",
+              "s3",
+              "sqs",
+              "kms",
+              "ses",
+              "postgres",
+              "redis",
+              "smtp",
+              "mysql"
+            ]
+          },
+          "tables": {
+            "description": "The tables of a dynamodb service, by name: 3 to 255 letters, digits, '_', '-' and '.'. Only for dynamodb.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "hash": {
+                  "description": "The partition key, as `<attribute>:<type>`, with the type S, N or B, such as \"pk:S\".",
+                  "type": "string"
+                },
+                "range": {
+                  "description": "The sort key, in the form of `hash`.",
+                  "type": "string"
+                },
+                "ttl": {
+                  "description": "The attribute that holds the time at which an item expires, 1 to 255 bytes.",
+                  "type": "string"
+                },
+                "indexes": {
+                  "description": "The global secondary indexes, by name, under the name rule of `tables`.",
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "hash": {
+                        "description": "The partition key, in the form of the table's `hash`. One attribute has one type.",
+                        "type": "string"
+                      },
+                      "range": {
+                        "description": "The sort key, in the same form.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "hash"
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "hash"
+              ]
+            }
+          },
+          "buckets": {
+            "description": "The buckets of an s3 service: 3 to 63 lowercase letters, digits, '-' and '.', starting and ending with a letter or digit, without '..'. Only for s3.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "queues": {
+            "description": "The queues of an sqs service, by name: 1 to 80 letters, digits, '-' and '_'. An empty table declares a queue. Only for sqs.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "visibility_timeout_seconds": {
+                  "description": "How long a received message stays hidden. The default is 30.",
+                  "type": "integer",
+                  "maximum": 43200,
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "keys": {
+            "description": "The keys of a kms service: 1 to 250 letters, digits, '/', '_' and '-', not starting with \"aws/\". Only for kms.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdb": {
+            "description": "Whether the service's role may create databases. The default is false. Only for postgres.",
+            "type": "boolean"
+          },
+          "env": {
+            "description": "Variables that each process or task that needs the service receives. A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs, kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres and mysql `{database}`; for smtp `{inbox_url}`; and for a declared resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`, `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written twice. No variable starts with AWS_ or PG, or is PATH or HOME.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ]
+      }
+    },
+    "tasks": {
+      "description": "The commands that `mxv run <name>` runs, such as a test suite, by name, under the name rule of `service`. `mxv up` runs none.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "dir": {
+            "description": "The directory that it runs in, relative to the repository and inside it. The default is the repository's root.",
+            "type": "string"
+          },
+          "argv": {
+            "description": "The program and its arguments, one string each. No shell reads them.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "needs": {
+            "description": "The names in `service` whose variables it receives. mxv does not start them for a task; `mxv up` does.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gate": {
+            "description": "Whether it waits for a place from deadband, the machine's job limiter. The default is true.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "argv"
+        ]
+      }
+    },
+    "secrets": {
+      "description": "The credentials that the work needs, by name, under the name rule of `service`. A table holds no secret value. It has `check` and `sign_in`, or it has `source` and is named after the variable that receives the secret. A process receives it only when its starmap.toml declares that variable with `source = \"secret\"`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "description": "The command that uses the credential and succeeds when it works, one string for each word. Not empty, and only with `sign_in`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sign_in": {
+            "description": "The command line that a person runs to sign in. Only with `check`.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where mxv reads the secret: \"github-login\", \"aws-profile\" or \"env\". Not with `check` or `sign_in`.",
+            "type": "string"
+          },
+          "host": {
+            "description": "The GitHub host of a github-login source. The default is github.com.",
+            "type": "string"
+          },
+          "profile": {
+            "description": "The AWS profile, which an aws-profile source needs: 1 to 64 letters, digits, '.', '-' and '_'.",
+            "type": "string"
+          },
+          "field": {
+            "description": "What an aws-profile source gives: \"AccessKeyId\", \"SecretAccessKey\" or \"SessionToken\". It may be absent when the table is named AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.",
+            "type": "string"
+          },
+          "variable": {
+            "description": "The variable of mxv's own environment that an env source reads. The default is the table's name. Not PATH or HOME, and none that starts with OP_ or MXV_.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "actions": {
+      "description": "Reserved. mxv refuses it.",
+      "not": {}
+    },
+    "needs": {
+      "description": "What the app uses from other repositories, by name. A local database or queue is a `service`. A name is 1 to 64 lowercase letters, digits, '-' and '_'. The process's starmap.toml names the need and the variable that receives it.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "description": "The origin of the repository that provides it, such as \"github.com/acme/dispatcher\", without a user name, password or query. A need has this or `contract`, not both.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "The contract that it needs in place of a named repository: 1 to 64 letters, digits, '.', '-' and '_'.",
+            "type": "string"
+          },
+          "from": {
+            "description": "The port, route, process, container or `provides` name of the provider that it uses, under the name rule of `needs`.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "from"
+        ]
+      }
+    },
+    "provides": {
+      "description": "The sockets that the app serves to other repositories, by name, under the name rule of `needs`. Ports and routes need no entry.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "The kind, which is \"socket\".",
+            "type": "string"
+          },
+          "unit": {
+            "description": "The name of the process or container of this file that serves it.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The socket's path, relative to the repository and inside it: 1 to 104 letters, digits, '.', '-', '_' and '/'.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "unit",
+          "path"
+        ]
+      }
+    },
+    "deployed": {
+      "description": "Providers that the workspace reaches at a URL and has no checkout of, by checkout folder. Only a workspace's own manifest may set it; mxv ignores it in a repository's file.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "description": "The origin of the provider's repository, such as \"github.com/acme/auth\". Without it, a need matches when its repository has the folder's name.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The http or https URL of the provider, without a user name, password, query or fragment.",
+            "type": "string"
+          },
+          "consumers": {
+            "description": "Values for the variables of one process, by `<checkout>/<process>` and then by variable.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "description": "The variable's own URL, under the rule of the table's `url`. An entry has this or `secret`, not both.",
+                    "type": "string"
+                  },
+                  "secret": {
+                    "description": "The 1Password reference that the variable is read from.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": {
+    "description": "A table of another tool, which mxv ignores.",
+    "type": [
+      "object",
+      "array"
+    ],
+    "items": {
+      "type": "object"
+    },
+    "minItems": 1
+  },
+  "propertyNames": {
+    "not": {
+      "enum": [
+        "permissions",
+        "wants",
+        "offers"
+      ]
+    }
+  }
+}

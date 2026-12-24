@@ -28,6 +28,7 @@ mod clone;
 mod disk;
 mod disposable;
 mod error;
+mod file_schema;
 pub mod forward;
 mod git;
 pub mod health;
@@ -81,6 +82,7 @@ pub use crate::disposable::{
     BadGlob, CLONE_NEVER, DEFAULT_CLONE_ON_NEW, DisposableSet, DisposableSource, PathGlob,
 };
 pub use crate::error::{Error, SshRefusal};
+pub use crate::file_schema::file_schema;
 pub use crate::git::{CHECKOUT_DEADLINE, FETCH_DEADLINE, Git, LOCAL_DEADLINE, MOST_OUTPUT_BYTES};
 pub use crate::host::{BadHost, Host, HostName, MOST_HOST_NAME_BYTES, MOST_MANIFEST_FILE_BYTES};
 pub use crate::lifecycle::{
@@ -94,8 +96,8 @@ pub use crate::manifest::{
     AWS_PROFILE, AwsField, BadCommand, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
     FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
     MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
-    ManifestProblem, OtherUnit, Permissions, Process, Published, Ready, ReadyCheck, Secret,
-    Selected, SharedDatabase, StarmapFound, Task, TaskName, Unit, ignored_tables,
+    ManifestFile, ManifestProblem, OtherUnit, Permissions, Process, Published, Ready, ReadyCheck,
+    Secret, Selected, SharedDatabase, StarmapFound, Task, TaskName, Unit, ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{

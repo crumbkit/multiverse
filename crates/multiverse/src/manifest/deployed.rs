@@ -40,6 +40,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -219,25 +220,33 @@ impl FromStr for DeployedUrl {
 }
 
 /// One `[deployed.<folder>]` table as TOML holds it.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawDeployed {
-    /// The origin of the provider's repository.
+    /// The origin of the provider's repository, such as
+    /// "github.com/acme/auth". Without it, a need matches when its
+    /// repository has the folder's name.
+    #[schemars(with = "Option<String>")]
     repo: Option<Spanned<String>>,
-    /// The URL of every bind to the folder.
+    /// The http or https URL of the provider, without a user name,
+    /// password, query or fragment.
+    #[schemars(with = "Option<String>")]
     url: Option<Spanned<String>>,
-    /// Each consumer's variables.
+    /// Values for the variables of one process, by `<checkout>/<process>`
+    /// and then by variable.
     #[serde(default)]
+    #[schemars(with = "BTreeMap<String, BTreeMap<String, RawValue>>")]
     consumers: BTreeMap<Spanned<String>, BTreeMap<Spanned<String>, Spanned<RawValue>>>,
 }
 
 /// One consumer variable's entry as TOML holds it.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawValue {
-    /// Its own URL.
+    /// The variable's own URL, under the rule of the table's `url`. An
+    /// entry has this or `secret`, not both.
     url: Option<String>,
-    /// Its secret reference.
+    /// The 1Password reference that the variable is read from.
     secret: Option<String>,
 }
 

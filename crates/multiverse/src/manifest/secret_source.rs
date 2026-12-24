@@ -30,6 +30,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -300,22 +301,36 @@ impl HostSource {
 
 /// One secret as TOML holds it: a check and a sign-in, or a source with
 /// the keys of that source.
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawSecret {
-    /// The command that uses the credential.
+    /// The command that uses the credential and succeeds when it works, one
+    /// string for each word. Not empty, and only with `sign_in`.
+    #[schemars(with = "Option<Vec<String>>")]
     check: Option<Spanned<Vec<String>>>,
-    /// The command line that signs in.
+    /// The command line that a person runs to sign in. Only with `check`.
+    #[schemars(with = "Option<String>")]
     sign_in: Option<Spanned<String>>,
-    /// The source that supplies the variable.
+    /// Where mxv reads the secret: "github-login", "aws-profile" or "env".
+    /// Not with `check` or `sign_in`.
+    #[schemars(with = "Option<String>")]
     source: Option<Spanned<String>>,
-    /// The GitHub host of a `github-login` source.
+    /// The GitHub host of a github-login source. The default is github.com.
+    #[schemars(with = "Option<String>")]
     host: Option<Spanned<String>>,
-    /// The profile of an `aws-profile` source.
+    /// The AWS profile, which an aws-profile source needs: 1 to 64 letters,
+    /// digits, '.', '-' and '_'.
+    #[schemars(with = "Option<String>")]
     profile: Option<Spanned<String>>,
-    /// The credential field of an `aws-profile` source.
+    /// What an aws-profile source gives: "AccessKeyId", "SecretAccessKey"
+    /// or "SessionToken". It may be absent when the table is named
+    /// AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
+    #[schemars(with = "Option<String>")]
     field: Option<Spanned<String>>,
-    /// The variable of an `env` source.
+    /// The variable of mxv's own environment that an env source reads. The
+    /// default is the table's name. Not PATH or HOME, and none that starts
+    /// with OP_ or MXV_.
+    #[schemars(with = "Option<String>")]
     variable: Option<Spanned<String>>,
 }
 

@@ -33,6 +33,9 @@
 //! - `caddy` is the absolute path, or a path that starts with `~/`, of the
 //!   `caddy` program. Without it mxv uses the first `caddy` on `PATH`.
 //!
+//! `mxv schemas show mxv/config/v1` prints the file's JSON Schema, which
+//! the `format` module holds.
+//!
 //! mxv parses the file strictly: any other key, a value of another type, a
 //! relative path, a glob that is absolute or holds `..`, a `clone_on_new`
 //! glob that names `target`, or text that is not TOML fails with
@@ -54,8 +57,11 @@ use toml::de::{DeTable, DeValue};
 use crate::failures::MxvFailure;
 use crate::units::{parse_age, parse_size};
 
+mod format;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use self::format::ConfigFile;
 
 /// The settings that the config file holds.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -171,14 +177,15 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
 ///
 /// # Errors
 ///
-/// Returns [`MxvFailure::BadConfig`] for text that is not TOML, a key other
-/// than `root` and `ports_range`, a `root` that is not a string, a `root`
+/// Returns [`MxvFailure::BadConfig`] for text that is not TOML, a key that
+/// [`SETTINGS`] lacks, a `root` that is not a string, a `root`
 /// that is not an absolute path once `~` is expanded, and a `ports_range`
 /// that is not two ports in order from 1024 to 32767.
 pub(crate) fn parse(path: &Path, text: &str, home: &Path) -> Result<Config, MxvFailure> {
     let bad = |at: Option<usize>, reason: String| MxvFailure::BadConfig {
         path: path.to_path_buf(),
         line: at.map(|offset| line(text, offset)),
+        unknown_key: false,
         reason,
     };
     let table = DeTable::parse(text).map_err(|error| {
@@ -187,10 +194,26 @@ pub(crate) fn parse(path: &Path, text: &str, home: &Path) -> Result<Config, MxvF
             in_quotes(error.message()),
         )
     })?;
+    let unknown = |name: &str, at: usize| MxvFailure::BadConfig {
+        path: path.to_path_buf(),
+        line: Some(line(text, at)),
+        unknown_key: true,
+        reason: format!(
+            "the key {name} is not a setting; the settings are {}",
+            settings().join(", "),
+            name = in_quotes(&name)
+        ),
+    };
     let mut config = Config::default();
     for (key, value) in table.get_ref() {
         let at = Some(key.span().start);
         let name: &str = key.get_ref().as_ref();
+        // The list decides what is a setting, so no key has an arm below and
+        // is missing from the list, or from the schema that a test holds to
+        // it.
+        if !SETTINGS.contains(&name) {
+            return Err(unknown(name, key.span().start));
+        }
         match name {
             "root" => {
                 config.root = Some(root(value.get_ref(), home).map_err(|reason| bad(at, reason))?);
@@ -249,36 +272,32 @@ pub(crate) fn parse(path: &Path, text: &str, home: &Path) -> Result<Config, MxvF
                 config.caddy =
                     Some(caddy(value.get_ref(), home).map_err(|reason| bad(at, reason))?);
             }
-            _ => {
-                return Err(bad(
-                    at,
-                    format!(
-                        "the key {name} is not a setting; the settings are {}",
-                        SETTINGS.join(", "),
-                        name = in_quotes(&name)
-                    ),
-                ));
-            }
+            _ => return Err(unknown(name, key.span().start)),
         }
     }
     Ok(config)
 }
 
-/// The keys that the config file may set, as a failure names them.
-pub(crate) const SETTINGS: &[&str] = &[
-    "`root`",
-    "`ports_range`",
-    "`disposable`",
-    "`clone_on_new`",
-    "`clean_idle`",
-    "`max_disposable`",
-    "`archive_idle`",
-    "`stop_idle`",
-    "`archive_max_file`",
-    "`proxy_http`",
-    "`proxy_https`",
-    "`caddy`",
+/// The keys that the config file may set.
+const SETTINGS: &[&str] = &[
+    "root",
+    "ports_range",
+    "disposable",
+    "clone_on_new",
+    "clean_idle",
+    "max_disposable",
+    "archive_idle",
+    "stop_idle",
+    "archive_max_file",
+    "proxy_http",
+    "proxy_https",
+    "caddy",
 ];
+
+/// Returns each key that the config file may set, as a failure names it.
+pub(crate) fn settings() -> Vec<String> {
+    SETTINGS.iter().map(|name| format!("`{name}`")).collect()
+}
 
 /// Returns the globs of the array `value` of the key `key`, each read with
 /// `parse`, or the failure that `bad` builds at the line of the value or

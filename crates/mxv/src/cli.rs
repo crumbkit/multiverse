@@ -54,8 +54,7 @@ pub struct Cli {
     pub(crate) no_input: NoInput,
 }
 
-/// The `mxv` command's tool record: its root verbs, goal headings and leaves. The workspace
-/// verbs sit directly under the root, and every other command keeps crumbkit's resource-verb form.
+/// The `mxv` command's tool record. Only the workspace verbs sit directly under the root.
 pub const TOOL: Tool = Tool::new().help(HELP);
 
 /// The help record of the `mxv` command.
@@ -93,6 +92,7 @@ const HELP: Help = Help::new()
         ],
     )
     .compact()])
+    .file_formats(crate::formats::FILE_FORMATS)
     .leaves(&[
         Leaf::new(&["new"])
             .examples(&[

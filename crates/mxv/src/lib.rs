@@ -21,6 +21,7 @@ mod endpoints;
 mod environment;
 mod exec;
 mod failures;
+mod formats;
 mod grants;
 mod mysql;
 mod needed;

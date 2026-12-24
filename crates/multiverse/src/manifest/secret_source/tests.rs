@@ -5,7 +5,9 @@ use crate::manifest::{Manifest, ManifestError, ManifestProblem};
 use crate::needs::Holder;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
-    Manifest::parse(text, Path::new("/repo/mxv.toml"))
+    let result = Manifest::parse(text, Path::new("/repo/mxv.toml"));
+    crate::manifest::raw::tests::agrees(text, &result);
+    result
 }
 
 /// Returns the source that the manifest `text` gives the variable `name`.

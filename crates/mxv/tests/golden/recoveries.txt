@@ -68,6 +68,8 @@ mxv show reading-list
 mxv new triage --repo app --dry-run
   fails with mxv::config::invalid
   after a repair, retry
+  run mxv schemas show mxv/config/v1
+    exits 0
 
 mxv new triage --repo app --dry-run
   fails with mxv::config::unreadable

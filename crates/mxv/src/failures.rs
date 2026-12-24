@@ -527,15 +527,15 @@ pub(crate) enum MxvFailure {
         /// The value of `MXV_ROOT`.
         value: PathBuf,
     },
-    /// The config file cannot be parsed, or sets something mxv does not
-    /// accept.
+    /// The config file does not parse, or sets what mxv does not accept.
     BadConfig {
         /// The config file.
         path: PathBuf,
         /// The line at fault, counted from 1, when the parser names one.
         line: Option<usize>,
-        /// What is wrong.
+        /// What is wrong, and whether it is a key that is no setting.
         reason: String,
+        unknown_key: bool,
     },
     /// The config file is there but cannot be read.
     ConfigUnreadable {
@@ -1443,7 +1443,7 @@ impl fmt::Display for MxvFailure {
                 "MXV_ROOT is the relative path {}, and mxv needs an absolute path",
                 seen(value)
             ),
-            Self::BadConfig { path, line, reason } => bad_config(formatter, path, *line, reason),
+            Self::BadConfig { path, line, reason, .. } => bad_config(formatter, path, *line, reason),
             Self::ConfigUnreadable { path, source } => write!(
                 formatter,
                 "mxv cannot read the config file {}: {source}",

@@ -149,7 +149,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![unusual()] }
             ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", UNUSUAL])) } Incomplete { name: WorkspaceName, folder, repository, resume = none() }
             ExistingFolderInvalid { name: WorkspaceName, folder, reason = told() } ResumeBlocked { name: WorkspaceName, path, reason = told() }
-            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason = told() } NoLimit { path, idle = none(), disposable = none() }
+            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), unknown_key = true, reason = told() } NoLimit { path, idle = none(), disposable = none() }
             ConfigUnreadable { path, source = std::io::Error::other("own") }
             PartlyCleaned { name: WorkspaceName, path, deleted = vec![unusual()], failed = vec![unusual()], freed = 1 }
             ; Library { 0 }

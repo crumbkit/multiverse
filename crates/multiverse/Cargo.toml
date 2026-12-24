@@ -17,6 +17,9 @@ workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# schemars derives the JSON Schema of `mxv.toml` from the types that the
+# parser reads, so a key cannot stand in one and not in the other.
+schemars = { workspace = true }
 # crumbkit-process runs git, a secret's check command, `gh`, `board`,
 # `caddy version`, `caddy trust`, `security verify-cert` and `mise tasks ls`.
 crumbkit-process = { workspace = true }
@@ -71,3 +74,7 @@ tempfile = { workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { workspace = true }
 reflink-copy = { workspace = true }
+
+[dev-dependencies]
+# jsonschema checks each manifest of the parser's tests against the schema.
+jsonschema = { workspace = true }

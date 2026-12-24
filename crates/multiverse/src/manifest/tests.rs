@@ -13,7 +13,9 @@ use crate::name::{is_quotable, quoted};
 use crate::needs::Holder;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
-    Manifest::parse(text, Path::new("/repo/mxv.toml"))
+    let result = Manifest::parse(text, Path::new("/repo/mxv.toml"));
+    crate::manifest::raw::tests::agrees(text, &result);
+    result
 }
 
 fn problem(text: &str) -> (Option<usize>, ManifestProblem) {
