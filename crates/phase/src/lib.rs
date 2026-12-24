@@ -49,9 +49,7 @@ mod test_docker_tests;
 pub use crate::cancel::Cancel;
 pub use crate::engine::container;
 pub use crate::engine::container::{BadLabelPrefix, LabelPrefix};
-pub use crate::engine::exec::{
-    ExecFinished, ExecIo, ExecOutcome, ExecOutput, ExecRequest, exec_runs_in_own_group,
-};
+pub use crate::engine::exec::{ExecIo, ExecRequest};
 pub use crate::engine::host;
 pub use crate::engine::keeper;
 pub use crate::env::{
@@ -102,4 +100,3 @@ pub use crate::status::{
     ExitReason, LastExit, ProcessState, SourceSummary, Status, StatusRow, StatusSchema,
     UnknownReason, WorkspaceState,
 };
-pub use crumbkit_process::Status as ChildStatus;

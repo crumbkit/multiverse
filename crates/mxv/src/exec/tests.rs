@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 
 use clap::Parser as _;
 use crumbkit::{Failure as _, Recovery};
-use multiverse::phase::ChildStatus;
 use multiverse::{ExecEnd, TaskHome};
 
 use super::{
@@ -63,21 +64,21 @@ fn exec_refuses_a_command_that_is_not_after_a_double_dash() {
 
 #[test]
 fn mxv_exits_with_the_commands_exit_code() {
-    assert_eq!(exit_number(ChildStatus::Code(0)), 0);
-    assert_eq!(exit_number(ChildStatus::Code(3)), 3);
-    assert_eq!(exit_number(ChildStatus::Code(255)), 255);
+    assert_eq!(exit_number(ExitStatus::from_raw(0)), 0);
+    assert_eq!(exit_number(ExitStatus::from_raw(3 << 8)), 3);
+    assert_eq!(exit_number(ExitStatus::from_raw(255 << 8)), 255);
 }
 
 #[test]
 fn mxv_exits_with_128_plus_the_signal_that_ended_the_command() {
-    assert_eq!(exit_number(ChildStatus::Signal(2)), 130);
-    assert_eq!(exit_number(ChildStatus::Signal(9)), 137);
-    assert_eq!(exit_number(ChildStatus::Signal(15)), 143);
+    assert_eq!(exit_number(ExitStatus::from_raw(2)), 130);
+    assert_eq!(exit_number(ExitStatus::from_raw(9)), 137);
+    assert_eq!(exit_number(ExitStatus::from_raw(15)), 143);
 }
 
 #[test]
 fn a_command_that_ran_ends_with_its_status() {
-    let status = ChildStatus::Code(7);
+    let status = ExitStatus::from_raw(7 << 8);
 
     let end = ended("triage", "web", ExecEnd::Exited(status)).unwrap();
 

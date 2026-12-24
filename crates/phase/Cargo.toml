@@ -48,9 +48,12 @@ regex = { workspace = true }
 # are not secrets, HMAC-SHA-256, to notice a changed value without keeping it.
 sha2 = { workspace = true }
 hmac = { workspace = true }
+# `mxv exec` and `mxv run` (engine/exec.rs) wait for the command that holds
+# the person's terminal with a timeout, without polling with a sleep
+# (BASE-11).
+wait-timeout = { workspace = true }
 # crumbkit-process runs phase's one-shot `docker` commands, its secret
-# writes, its command probes, and the commands of `mxv exec`, `mxv run` and
-# each build (engine/exec.rs), each with a deadline (BASE-34) and phase's
+# writes and its command probes, each with a deadline (BASE-34) and phase's
 # cancel.
 crumbkit-process = { workspace = true }
 # secrecy holds the bytes of a secret's value that phase writes into a

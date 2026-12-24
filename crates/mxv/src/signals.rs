@@ -18,12 +18,8 @@
 //! that [`cancels`] says cancels that kind records its number and then sets
 //! the work's [`Cancel`], and phase stops what the work started. A second
 //! such signal ends mxv at once and leaves the rest running. Any other
-//! signal is noted and leaves mxv waiting for the work, because the work
-//! shares mxv's process group, so a signal that the terminal or a
-//! supervisor sends to that group reaches the work's processes as well.
-//! Work in a process group or a session of its own is cancelled by each
-//! of the four signals, because no signal to mxv's group reaches it.
-//! [`Cancelling::end`]
+//! signal is noted and leaves mxv waiting for the work, because the
+//! terminal sends it to the work's processes as well. [`Cancelling::end`]
 //! returns the recorded signal. When a `SIGTERM` cancelled work other than
 //! a build, or any signal cancelled a follow of a log, it writes the usage
 //! line and ends mxv as that signal ends it.
@@ -48,20 +44,12 @@ pub(crate) enum Kind {
     /// The builds of `mxv up` and `mxv restart` and the start of their
     /// units, which every signal of [`TAKEN`] cancels.
     Build,
-    /// A task of `mxv run` with a terminal, as a standard stream or as
-    /// mxv's controlling terminal. It shares mxv's process group, so the
-    /// terminal signals it directly, and only a `SIGTERM` to mxv cancels
-    /// it.
+    /// A task of `mxv run`. It shares mxv's process group, so the terminal
+    /// signals it directly, and only a `SIGTERM` to mxv cancels it.
     Task,
-    /// An unsandboxed command of `mxv exec` with a terminal, which shares
-    /// mxv's process group, and which only a `SIGTERM` to mxv cancels, as
-    /// for a task.
+    /// A command of `mxv exec` that shares mxv's process group, which only
+    /// a `SIGTERM` to mxv cancels, as for a task.
     Command,
-    /// A task of `mxv run`, or an unsandboxed command of `mxv exec`,
-    /// without a terminal and with no controlling terminal, which phase
-    /// runs in a process group of its own. No signal to mxv's process group
-    /// reaches it, so every signal of [`TAKEN`] cancels it.
-    Grouped,
     /// A command of `mxv exec` that runs under a sandbox in a session of
     /// its own, which the terminal's signals do not reach, so every signal
     /// of [`TAKEN`] cancels it.
@@ -76,27 +64,10 @@ pub(crate) enum Kind {
 /// cancels that work.
 pub(crate) const fn cancels(kind: Kind, signal: i32) -> bool {
     match kind {
-        Kind::Build | Kind::Grouped | Kind::SandboxedCommand | Kind::Follow => {
+        Kind::Build | Kind::SandboxedCommand | Kind::Follow => {
             signal == SIGINT || signal == SIGHUP || signal == SIGQUIT || signal == SIGTERM
         }
         Kind::Task | Kind::Command => signal == SIGTERM,
-    }
-}
-
-impl Kind {
-    /// Returns the kind of this work when `own_group` says that phase runs
-    /// it in a process group of its own: [`Kind::Grouped`] for a task or a
-    /// command, and the kind itself otherwise.
-    pub(crate) const fn in_own_group(self, own_group: bool) -> Self {
-        match self {
-            Self::Task | Self::Command if own_group => Self::Grouped,
-            other @ (Self::Build
-            | Self::Task
-            | Self::Command
-            | Self::Grouped
-            | Self::SandboxedCommand
-            | Self::Follow) => other,
-        }
     }
 }
 
@@ -343,7 +314,7 @@ impl Cancelling {
         let ends = match closed.kind {
             Kind::Build => None,
             Kind::Follow => closed.cancelled_by,
-            Kind::Task | Kind::Command | Kind::Grouped | Kind::SandboxedCommand => {
+            Kind::Task | Kind::Command | Kind::SandboxedCommand => {
                 closed.cancelled_by.filter(|signal| *signal == SIGTERM)
             }
         };
