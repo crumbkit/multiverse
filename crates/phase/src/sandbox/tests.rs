@@ -515,7 +515,7 @@ fn a_spec_refuses_an_app_that_runs_from_a_release() {
         "v1.0.0".parse().unwrap(),
         crate::source::ReleaseSpec::new(
             "crumbkit/example-api".parse().unwrap(),
-            "api-{target}.tar.gz".to_owned(),
+            "api-{target}.tar.gz".parse().unwrap(),
             PathBuf::from("api"),
             crate::source::Verification::Sha256,
         ),

@@ -1401,7 +1401,7 @@ fn an_app_from_a_release_is_reported_as_not_runnable_and_its_dependents_do_not_s
         name("v1.0.0"),
         crate::source::ReleaseSpec::new(
             name("crumbkit/example-db"),
-            "db-{target}.tar.gz".to_owned(),
+            name("db-{target}.tar.gz"),
             PathBuf::from("db"),
             crate::source::Verification::Sha256,
         ),

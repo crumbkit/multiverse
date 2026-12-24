@@ -97,7 +97,7 @@ pub use crate::report::{AppOutcome, AppReport, Note, Report, StartProblem};
 pub use crate::sandbox::{LANDLOCK_UNSANDBOXED, SEATBELT_PARTIAL, Sandboxing};
 pub use crate::select::{BadTarget, Selection, Target};
 pub use crate::source::{
-    BadSourceText, BuildSpec, GithubRepository, ImageReference, MOST_IMAGE_BYTES,
+    AssetName, BadSourceText, BuildSpec, GithubRepository, ImageReference, MOST_IMAGE_BYTES,
     MOST_REPOSITORY_BYTES, MOST_VERSION_BYTES, ReleaseSpec, Source, Verification, Version,
 };
 pub use crate::status::{

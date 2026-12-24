@@ -29,13 +29,6 @@ impl fmt::Display for SourceProblem {
                     in_quotes(&path.display())
                 )
             }
-            Self::BadAssetName(asset) => {
-                write!(
-                    formatter,
-                    "the asset name {asset} does not name a file",
-                    asset = in_quotes(&asset)
-                )
-            }
         }
     }
 }

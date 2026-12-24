@@ -1,6 +1,6 @@
 use super::{
-    BadSourceText, GithubRepository, ImageReference, MOST_IMAGE_BYTES, MOST_REPOSITORY_BYTES,
-    MOST_VERSION_BYTES, Version,
+    AssetName, BadSourceText, GithubRepository, ImageReference, MOST_IMAGE_BYTES,
+    MOST_REPOSITORY_BYTES, MOST_VERSION_BYTES, Version,
 };
 
 #[test]
@@ -163,4 +163,18 @@ fn a_source_text_may_be_as_long_as_its_limit_and_no_longer() {
         format!("{image}1").parse::<ImageReference>(),
         Err(BadSourceText::TooLong)
     );
+}
+
+#[test]
+fn an_asset_name_refuses_empty_text_dots_and_a_slash() {
+    for text in ["", ".", "..", "/", "dist/api.tar.gz"] {
+        assert_eq!(
+            text.parse::<AssetName>(),
+            Err(BadSourceText::BadFileName),
+            "{text:?}"
+        );
+    }
+    for text in ["example-api-{target}.tar.gz", "...", "an asset é"] {
+        assert_eq!(text.parse::<AssetName>().unwrap().as_str(), text);
+    }
 }

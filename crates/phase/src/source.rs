@@ -87,10 +87,8 @@ impl Source {
 pub struct ReleaseSpec {
     /// The repository that publishes the release.
     pub repository: GithubRepository,
-    /// The asset's file name, in which `{target}` stands for the Rust
-    /// target triple of this machine, such as `example-api-{target}.tar.gz`.
-    /// It holds no `/`.
-    pub asset: String,
+    /// The asset's file name.
+    pub asset: AssetName,
     /// The path of the program inside the asset. It is relative and holds no
     /// `..`.
     pub binary: PathBuf,
@@ -104,7 +102,7 @@ impl ReleaseSpec {
     #[must_use]
     pub const fn new(
         repository: GithubRepository,
-        asset: String,
+        asset: AssetName,
         binary: PathBuf,
         verify: Verification,
     ) -> Self {
@@ -152,7 +150,8 @@ impl BuildSpec {
     }
 }
 
-/// The reason that a text is not a valid version, repository or image.
+/// The reason that a text is not a valid version, repository, asset name or
+/// image.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BadSourceText {
@@ -168,6 +167,8 @@ pub enum BadSourceText {
     /// A repository is not exactly `owner/name` with both parts non-empty
     /// and neither part `.` or `..`.
     NotOwnerAndName,
+    /// An asset name is empty, `.` or `..`, or holds a `/`.
+    BadFileName,
     /// An image has neither a digest of the form `@sha256:` and 64
     /// lowercase hexadecimal digits nor a tag, or its tag is `latest`, so
     /// the image it names can change without the plan changing.
@@ -185,6 +186,7 @@ impl fmt::Display for BadSourceText {
                 write!(formatter, "the text holds the character {character:?}")
             }
             Self::NotOwnerAndName => formatter.write_str("the repository is not `owner/name`"),
+            Self::BadFileName => formatter.write_str("the asset name does not name a file"),
             Self::Unpinned => {
                 formatter.write_str("the image has no digest and no tag, or its tag is `latest`")
             }
@@ -298,10 +300,33 @@ impl TryFrom<String> for GithubRepository {
 
 text_type!(GithubRepository);
 
-/// Reports whether `part` can be the owner or the name of a repository.
+/// Reports whether `part` is one component of a path that names something:
+/// not empty, `.` or `..`, and without a `/`.
 fn is_part(part: &str) -> bool {
     !part.is_empty() && part != "." && part != ".." && !part.contains('/')
 }
+
+/// The file name of a release's asset, in which `{target}` stands for the
+/// Rust target triple of this machine, such as
+/// `example-api-{target}.tar.gz`. It is not empty, `.` or `..`, and holds
+/// no `/`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AssetName(String);
+
+impl TryFrom<String> for AssetName {
+    type Error = BadSourceText;
+
+    fn try_from(text: String) -> Result<Self, BadSourceText> {
+        if is_part(&text) {
+            Ok(Self(text))
+        } else {
+            Err(BadSourceText::BadFileName)
+        }
+    }
+}
+
+text_type!(AssetName);
 
 /// Reports whether `digest` is `sha256:` followed by 64 lowercase
 /// hexadecimal digits.
