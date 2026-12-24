@@ -59,6 +59,7 @@ mod exec;
 mod grants;
 mod needs_met;
 mod rollback;
+mod selection;
 mod task;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,7 @@ pub use build::{Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Place, Secr
 pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 use grants::grant_scope;
 pub use grants::{GrantRepository, Granting, PermissionAsk};
+use selection::{apps, selection};
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
 
 /// Returns the checkout that holds `workspace`'s manifest. A workspace
@@ -87,20 +89,6 @@ fn app(name: &str) -> Option<AppName> {
 /// Returns the process name of each unit's one process.
 fn main_process() -> Option<ProcessName> {
     ProcessName::try_from(MAIN.to_owned()).ok()
-}
-
-/// Returns the selection of the units `names`, or of every unit when `names` is empty.
-fn selection(names: &[String]) -> Selection {
-    if names.is_empty() {
-        return Selection::All;
-    }
-    Selection::only(
-        names
-            .iter()
-            .filter_map(|name| app(name))
-            .map(|app| Target { app, process: None })
-            .collect(),
-    )
 }
 
 /// Returns the process id of a status row's handle, or `None` for a
@@ -835,12 +823,15 @@ impl Runs {
             .collect();
         // A command line that names no unit, or names a service, starts
         // mxv's own apps too, as `Selection::All` would.
-        let mut chosen: Vec<String> = starting.iter().map(ToString::to_string).collect();
+        let mut chosen = starting.clone();
         if selected.services {
-            chosen.extend(manifest.service_apps());
+            match phase_plan::service_app_names(manifest) {
+                Ok(apps) => chosen.extend(apps),
+                Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
+            }
         }
         let selected = if names.is_empty() && withheld.is_empty() {
-            selection(names)
+            Selection::All
         } else {
             selection(&chosen)
         };
@@ -1204,11 +1195,10 @@ impl Runs {
         } else {
             BTreeMap::new()
         };
-        let stopping: Vec<String> = names
-            .iter()
-            .filter(|name| !kept.contains_key(*name))
-            .cloned()
-            .collect();
+        let stopping = match apps(names.iter().filter(|name| !kept.contains_key(*name))) {
+            Ok(stopping) => stopping,
+            Err(unknown) => return Ok(DownOutcome::UnknownProcess(unknown)),
+        };
         let mut results: BTreeMap<String, DownResult> = kept
             .into_iter()
             .map(|(name, still)| (name, DownResult::StillNeeded(still)))

@@ -89,6 +89,7 @@ pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 use permissions::app_permissions;
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
+pub(crate) use services::service_app_names;
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT, build_services};
 use services::{service_apps, service_connects, service_depends, service_inputs};
 pub(crate) use urls::ProxyUrls;
