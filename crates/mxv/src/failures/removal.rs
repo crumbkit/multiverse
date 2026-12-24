@@ -4,19 +4,109 @@
 use crumbkit::{Call, Recovery, Then};
 use multiverse::Allow;
 
-/// Returns the words after `mxv` of a removal of the workspace `name` with
-/// the flags that `allow` stands for, followed by `last`, such as
-/// `["remove", "notes", "--force", "--yes"]`.
-pub(super) fn remove_words(name: &str, allow: Allow, last: &str) -> Vec<String> {
-    let mut words = removal_words(name, allow);
-    words.push(last.to_owned());
-    words
+use super::steps::{Steps, retry_after};
+use crate::cli::RemoveArgs;
+use crate::question::listed;
+
+/// What the caller gave to `mxv remove` of a workspace. `--yes` is no part
+/// of it, because no step repeats it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RemoveFlags {
+    /// `--force` and `--delete-unmerged`.
+    pub(crate) allow: Allow,
+    /// `--delete-volumes`.
+    pub(crate) delete_volumes: bool,
+    /// `--dry-run`.
+    pub(crate) dry_run: bool,
+}
+
+impl RemoveFlags {
+    /// Returns the flags of `args`, in a run that is a dry run when
+    /// `dry_run`.
+    pub(crate) const fn new(args: &RemoveArgs, dry_run: bool) -> Self {
+        Self {
+            allow: Allow {
+                discard_changes: args.force,
+                delete_unmerged: args.delete_unmerged,
+            },
+            delete_volumes: args.delete_volumes,
+            dry_run,
+        }
+    }
+
+    /// Returns these flags with `--force`.
+    pub(super) const fn forced(mut self) -> Self {
+        self.allow.discard_changes = true;
+        self
+    }
+
+    /// Returns these flags with `--delete-unmerged`.
+    pub(super) const fn unmerged(mut self) -> Self {
+        self.allow.delete_unmerged = true;
+        self
+    }
+
+    /// Returns these flags with `--delete-volumes`.
+    pub(crate) const fn with_volumes(mut self) -> Self {
+        self.delete_volumes = true;
+        self
+    }
+
+    /// Reports whether a flag allows the removal to lose work or data that
+    /// it otherwise refuses to delete.
+    pub(crate) const fn loses(self) -> bool {
+        self.allow.discard_changes || self.allow.delete_unmerged || self.delete_volumes
+    }
+
+    /// Returns the words after `mxv` of the removal of the workspace `name`
+    /// with these flags, such as `["remove", "notes", "--force"]`.
+    pub(crate) fn words(self, name: &str) -> Vec<String> {
+        let mut words = removal_words(name, self.allow);
+        if self.delete_volumes {
+            words.push("--delete-volumes".to_owned());
+        }
+        if self.dry_run {
+            words.push("--dry-run".to_owned());
+        }
+        words
+    }
+
+    /// Returns what the removal with these flags deletes.
+    pub(crate) fn goes(self) -> String {
+        let mut goes = Vec::new();
+        if self.allow.discard_changes {
+            goes.push("each uncommitted change, stash and ignored file of the workspace");
+        }
+        if self.allow.delete_unmerged {
+            goes.push("each commit that only the workspace holds");
+        }
+        if self.delete_volumes {
+            goes.push("its docker volumes with the data in them");
+        }
+        goes.push("the workspace with its checkouts, its workspace manifest, its service data and the secrets that mxv keeps for it in the login Keychain");
+        goes.join(", and ")
+    }
+
+    /// Returns the step that removes the workspace `name` with these flags,
+    /// after `check`. A person takes it in a terminal, because it can lose
+    /// work. After a dry run it is a dry run too, which loses nothing.
+    pub(crate) fn person(self, name: &str, check: &str) -> Recovery {
+        let call = Call::typed(self.words(name));
+        Recovery::after(
+            format!("{check}, because the command deletes {}", self.goes()),
+            if self.dry_run {
+                Then::Run(call)
+            } else {
+                Then::Terminal(call)
+            },
+        )
+    }
 }
 
 /// Returns the words after `mxv` of a removal of the workspace `name` with
 /// the flags that `allow` stands for, such as `["remove", "notes",
 /// "--force"]`.
-pub(super) fn removal_words(name: &str, allow: Allow) -> Vec<String> {
+fn removal_words(name: &str, allow: Allow) -> Vec<String> {
     let mut words = vec!["remove".to_owned(), name.to_owned()];
     if allow.discard_changes {
         words.push("--force".to_owned());
@@ -28,84 +118,59 @@ pub(super) fn removal_words(name: &str, allow: Allow) -> Vec<String> {
 }
 
 /// Returns the words after `mxv` of `mxv clean NAME --disposable --idle
-/// 0s` for the workspace `name`, followed by `last`, which deletes the
-/// workspace's whole disposable set, the paths that only a repository's
-/// own `mxv.toml` declares included, and no file outside that set.
-pub(crate) fn clean_words(name: &str, last: &[&str]) -> Vec<String> {
+/// 0s` for the workspace `name`, which deletes the workspace's whole
+/// disposable set, the paths that only a repository's own `mxv.toml`
+/// declares included, and no file outside that set.
+pub(crate) fn clean_words(name: &str) -> Vec<String> {
     ["clean", name, "--disposable", "--idle", "0s"]
-        .iter()
-        .chain(last)
-        .map(|word| (*word).to_owned())
-        .collect()
+        .map(str::to_owned)
+        .to_vec()
 }
 
-/// Returns the first step of a removal of the workspace
-/// `name` that only paths that a repository's own `mxv.toml` declares
-/// disposable stop: the dry run of the clean that would delete them, which
-/// shows what the clean would free and changes nothing. The refusal's own
-/// message lists the paths.
-pub(super) fn clean_disposable_dry_run(name: &str) -> Recovery {
-    Recovery::Run(Call::typed(clean_words(name, &["--dry-run"])))
+/// Returns the steps of a removal with `--yes` of the workspace `name` that
+/// only `paths`, which a repository's own `mxv.toml` declares disposable,
+/// stop. The first works whatever uses the workspace. `mxv clean` skips a
+/// workspace in which a process works, the caller's shell included, so its
+/// step says so.
+pub(super) fn manifest_disposable(name: &str, paths: &[String], flags: RemoveFlags) -> Steps {
+    let paths = listed(paths);
+    Steps::from(retry_after(
+        "move the paths that this error lists out of the workspace, to a directory that you keep",
+    ))
+    .or(Recovery::after(
+        format!(
+            "check that you need nothing in {paths}, and leave the workspace's directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the removal still follows it"
+        ),
+        Then::Terminal(Call::typed(clean_words(name))),
+    ))
+    .or(flags.person(
+        name,
+        &format!("check that you need nothing in {paths}, which goes too"),
+    ))
 }
 
-/// Returns the step after [`clean_disposable_dry_run`]: once the reader
-/// has checked the paths that the refusal lists, the clean that deletes the
-/// workspace's disposable set, those paths with it, and no file outside
-/// that set. Its repair names no mxv command, because a command belongs in
-/// a typed call.
-pub(super) fn clean_disposable(name: &str) -> Recovery {
-    Recovery::after(
-        "check that the paths that this error lists hold nothing you want to keep",
-        Then::Run(Call::typed(clean_words(name, &["--yes"]))),
-    )
+/// Returns the steps of a removal of the workspace `name` that its docker
+/// volumes stop: the dry run that names what goes, and then the removal for a
+/// person who has copied the data out.
+pub(crate) fn volumes_kept(name: &str, flags: RemoveFlags) -> Steps {
+    let flags = flags.with_volumes();
+    let look = RemoveFlags {
+        dry_run: true,
+        ..flags
+    };
+    let steps = Steps::from(Recovery::Run(Call::typed(look.words(name))));
+    if flags.dry_run {
+        return steps;
+    }
+    steps.or(flags.person(
+        name,
+        "copy any data that you need out of the volumes that this error lists",
+    ))
 }
 
 /// Returns the command line of a removal of the workspace `name` that
 /// allows what `allow` allows and runs without asking, such as
-/// `mxv remove notes --force --yes`, for the text of a hint. A caller
-/// without a terminal cannot answer the question, so the line has `--yes`.
+/// `mxv remove notes --force --yes`, for the text of a result.
 pub(crate) fn remove_line(name: &str, allow: Allow) -> String {
-    format!("mxv {}", remove_words(name, allow, "--yes").join(" "))
-}
-
-/// Returns the command line of a removal of the workspace `name` that
-/// allows what `allow` allows, deletes the workspace's docker volumes and
-/// runs without asking, such as `mxv remove notes --force
-/// --delete-volumes --yes`, for the text of a hint.
-pub(crate) fn remove_volumes_line(name: &str, allow: Allow) -> String {
-    let mut words = remove_words(name, allow, "--delete-volumes");
-    words.push("--yes".to_owned());
-    format!("mxv {}", words.join(" "))
-}
-
-/// Returns the recovery that runs the removal of the workspace `name` with
-/// the flags of `allow` and `--yes`.
-pub(super) fn run_removal(name: &str, allow: Allow) -> Recovery {
-    Recovery::Run(Call::typed(remove_words(name, allow, "--yes")))
-}
-
-/// Returns the recovery that makes `repair` and then runs the removal of
-/// the workspace `name` with the flags of `allow` and `--yes`. `repair`
-/// names no mxv command, because a command belongs in a typed call.
-pub(super) fn removal_after(repair: impl Into<String>, name: &str, allow: Allow) -> Recovery {
-    Recovery::after(
-        repair,
-        Then::Run(Call::typed(remove_words(name, allow, "--yes"))),
-    )
-}
-
-/// Returns `allow` with discarding changes allowed as well.
-pub(super) const fn forced(allow: Allow) -> Allow {
-    Allow {
-        discard_changes: true,
-        ..allow
-    }
-}
-
-/// Returns `allow` with deleting unmerged commits allowed as well.
-pub(super) const fn unmerged(allow: Allow) -> Allow {
-    Allow {
-        delete_unmerged: true,
-        ..allow
-    }
+    format!("mxv {} --yes", removal_words(name, allow).join(" "))
 }

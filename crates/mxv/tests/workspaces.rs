@@ -1201,17 +1201,13 @@ fn remove_refuses_a_workspace_that_a_process_outside_phase_works_in_and_names_it
         serde_json::json!({
             "kind": "after",
             "repair": "stop that process or move it out of the workspace",
-            "then": {"kind": "run", "call": "mxv remove reading-list --yes"},
+            "then": {"kind": "retry"},
         }),
         "{document}"
     );
     assert_eq!(
-        document["alternatives"],
-        serde_json::json!([{
-            "kind": "after",
-            "repair": "check that the workspace holds no uncommitted change, stash or ignored file that you want to keep, because the command deletes them",
-            "then": {"kind": "run", "call": "mxv remove reading-list --force --yes"},
-        }]),
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list --force"}),
         "{document}"
     );
 }
@@ -1770,112 +1766,6 @@ fn quoted<'a>(text: &'a str, start: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no `{start}...` in {text}"))
 }
 
-/// Returns the command line that the failure `document` runs after its
-/// repair.
-fn repaired_call(document: &Value) -> &str {
-    assert_eq!(document["recovery"]["kind"], "after", "{document}");
-    assert_eq!(document["recovery"]["then"]["kind"], "run", "{document}");
-    document["recovery"]["then"]["call"].as_str().unwrap()
-}
-
-/// Runs the first alternative of the failure `document`, as written and
-/// without a terminal, and fails the test unless it exits with code 0.
-fn run_alternative(setup: &Setup, document: &Value) {
-    let call = document["alternatives"][0]["call"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no alternative call in {document}"));
-    let (exit, result) = setup.json(&words(call));
-    assert_eq!(exit, 0, "{call}: {result}");
-}
-
-#[test]
-fn the_steps_that_a_dirty_workspace_suggests_run_as_written_without_a_terminal() {
-    let setup = Setup::new();
-    let workspace = created(&setup, "reading-list");
-    write(&workspace.join("app").join("notes.md"));
-    let (exit, document) = setup.json(&["remove", "reading-list"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::workspace::dirty");
-    assert_eq!(repaired_call(&document), "mxv remove reading-list --yes");
-    assert_eq!(
-        document["alternatives"][0]["call"],
-        "mxv remove reading-list --force --yes"
-    );
-    run_alternative(&setup, &document);
-    assert!(!workspace.exists());
-}
-
-#[test]
-fn the_steps_that_an_ignored_file_suggests_run_as_written_without_a_terminal() {
-    let setup = Setup::new();
-    write_text(&setup.clone.join(".git/info/exclude"), ".env\n");
-    let workspace = created(&setup, "reading-list");
-    write(&workspace.join("app").join(".env"));
-    let (exit, document) = setup.json(&["remove", "reading-list"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::workspace::ignored_files");
-    assert_eq!(repaired_call(&document), "mxv remove reading-list --yes");
-    assert_eq!(
-        document["alternatives"][0]["call"],
-        "mxv remove reading-list --force --yes"
-    );
-    run_alternative(&setup, &document);
-    assert!(!workspace.exists());
-}
-
-#[test]
-fn the_steps_that_unreachable_commits_suggest_keep_the_flags_given_and_run_as_written() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    let checkout = workspace.join("app");
-    git(&checkout, &["switch", "--quiet", "--detach"]);
-    git(
-        &checkout,
-        &["commit", "--quiet", "--allow-empty", "-m", "Lost"],
-    );
-    write(&checkout.join("notes.md"));
-    let (exit, document) = setup.json(&["remove", "reading-list", "--force"]);
-    assert_eq!(exit, 1, "{document}");
-    assert_eq!(document["code"], "mxv::checkout::unreachable_commits");
-    assert_eq!(
-        repaired_call(&document),
-        "mxv remove reading-list --force --yes"
-    );
-    assert_eq!(
-        document["alternatives"][0]["call"],
-        "mxv remove reading-list --force --delete-unmerged --yes"
-    );
-    run_alternative(&setup, &document);
-    assert!(!workspace.exists());
-}
-
-#[test]
-fn the_step_that_a_locked_checkout_suggests_after_unlocking_has_yes() {
-    let setup = Setup::new();
-    let workspace = worktrees(&setup, "reading-list");
-    let checkout = workspace.join("app");
-    git(
-        &setup.clone,
-        &[
-            "worktree",
-            "lock",
-            "--reason",
-            "in use",
-            checkout.to_str().unwrap(),
-        ],
-    );
-    let (exit, document) = setup.json(&["remove", "reading-list"]);
-    assert_eq!(exit, 1, "{document}");
-    git(
-        &setup.clone,
-        &["worktree", "unlock", checkout.to_str().unwrap()],
-    );
-    let line = repaired_call(&document);
-    assert_eq!(line, "mxv remove reading-list --yes");
-    let (exit, result) = setup.json(&words(line));
-    assert_eq!(exit, 0, "{result}");
-}
-
 #[test]
 fn a_dry_run_names_the_removal_that_deletes_an_unmerged_branch_and_it_runs_as_written() {
     let setup = Setup::new();
@@ -1962,7 +1852,7 @@ fn removing_a_clone_keeps_its_mirror_and_leaves_the_repository_as_it_was() {
 }
 
 #[test]
-fn remove_refuses_a_clone_with_unpushed_commits_and_its_alternative_deletes_them() {
+fn remove_refuses_a_clone_with_unpushed_commits_and_leaves_their_deletion_to_a_person() {
     let setup = Setup::new();
     let workspace = created(&setup, "reading-list");
     git(
@@ -1975,11 +1865,10 @@ fn remove_refuses_a_clone_with_unpushed_commits_and_its_alternative_deletes_them
     assert_eq!(document["fields"]["commits"], 1);
     assert!(workspace.exists());
     assert_eq!(
-        document["alternatives"][0]["call"],
-        "mxv remove reading-list --delete-unmerged --yes"
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list --delete-unmerged"}),
+        "{document}"
     );
-    run_alternative(&setup, &document);
-    assert!(!workspace.exists());
 }
 
 /// A commit in a clone that `mxv new` made starts no `git maintenance`.
@@ -2021,7 +1910,7 @@ fn remove_deletes_a_clone_whose_commits_are_pushed() {
 }
 
 #[test]
-fn remove_refuses_a_clone_with_a_stash_and_its_alternative_discards_it() {
+fn remove_refuses_a_clone_with_a_stash_and_leaves_its_deletion_to_a_person() {
     let setup = Setup::new();
     let workspace = created(&setup, "reading-list");
     let checkout = workspace.join("app");
@@ -2035,8 +1924,9 @@ fn remove_refuses_a_clone_with_a_stash_and_its_alternative_discards_it() {
     assert_eq!(document["code"], "mxv::checkout::stashes");
     assert_eq!(document["fields"]["stashes"], 1);
     assert_eq!(
-        document["alternatives"][0]["call"],
-        "mxv remove reading-list --force --yes"
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list --force"}),
+        "{document}"
     );
     let (exit, text) = setup.text(&["remove", "reading-list", "--force", "--dry-run"]);
     assert_eq!(exit, 0, "{text}");
@@ -2044,8 +1934,6 @@ fn remove_refuses_a_clone_with_a_stash_and_its_alternative_discards_it() {
         text.contains("mxv would delete 1 stash entry from the checkout"),
         "{text}"
     );
-    run_alternative(&setup, &document);
-    assert!(!workspace.exists());
 }
 
 #[test]

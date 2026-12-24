@@ -2882,9 +2882,10 @@ is never followed. It refuses, and changes nothing, in these cases:
 - The workspace has named docker volumes. A volume may hold the only copy of a
   database, and docker cannot tell cheaply whether a volume holds data, so
   mxv treats every volume as holding data. The refusal is
-  `mxv::workspace::volumes`, which lists the volumes, and its hint repeats
-  the refused command's flags with `--delete-volumes`, which deletes them
-  after the workspace is removed. `--force` does not delete volumes. mxv
+  `mxv::workspace::volumes`, which lists the volumes. Its next steps repeat
+  the refused command's flags with `--delete-volumes`, first as a dry run and
+  then for a person who has copied the data out, because the removal deletes
+  the volumes. `--force` does not delete volumes. mxv
   also removes the workspace's stopped containers. A dry run lists the
   containers that the removal removes and, with `--delete-volumes`, the
   volumes that it deletes. When the workspace has run containers and
@@ -2956,6 +2957,9 @@ is never followed. It refuses, and changes nothing, in these cases:
 - git lists a worktree as locked for a reason other than `initializing`.
   The refusal is `mxv::checkout::locked`, and its next step names the
   `git worktree unlock` command to run when nothing else uses the checkout.
+  While the checkout's directory is away, such as on a disk that is not
+  mounted, the step says to put it back first, because the lock keeps git's
+  entry of it.
   A lock with the reason `initializing`, which a killed `git worktree add`
   leaves, is removed without asking.
 
@@ -2984,11 +2988,13 @@ never deletes an unmerged branch. The merge check reads the base as the
 repository last fetched it, so a branch that was merged by squashing reads as
 unmerged and is kept.
 
-Each refusal's next step names the `mxv remove` command to run after fixing the
-cause, and the refusals that a flag overrides also offer that command as an
-alternative, such as `mxv remove <name> --force --yes`. Each command keeps
-the flags that the refused run gave and has `--yes`, so it runs without a
-terminal. After a removal that kept an unmerged branch, the record is gone,
+Each refusal's first step says how to keep what stopped the removal, and then
+runs the same command again. When a flag of that command can lose work or
+data, or the workspace has service data, the step is the command's dry run,
+and a person at a terminal runs the command itself. The refusals that a flag
+overrides then offer the removal with that flag, such as `mxv remove <name>
+--force`, also for a person. Such a step has no `--yes` and says everything
+that the removal deletes. After a removal that kept an unmerged branch, the record is gone,
 so the result names the `git branch -D` command that deletes the branch; a
 dry run names the `mxv remove` command with `--delete-unmerged` instead.
 
@@ -3006,8 +3012,8 @@ the workspace may change while mxv waits for the answer. When a new check
 refuses the removal, mxv reports that refusal and removes nothing. When the
 removal would lose more than mxv showed, such as a new untracked file under
 `--force` or a new commit on a detached `HEAD` under `--delete-unmerged`, it
-refuses with `mxv::workspace::changed`, whose recovery is the dry run that
-shows the new plan. It also refuses with `mxv::workspace::changed`, before it
+refuses with `mxv::workspace::changed`, whose next step is the dry run that
+shows the new plan, and the removal again for a person. It also refuses with `mxv::workspace::changed`, before it
 stops or deletes anything, when the workspace's record is another one than
 the question was about, such as a workspace that another command removed and
 made again under the name, and when docker holds a volume that the question
@@ -3681,7 +3687,7 @@ workspaces are still cleaned, and `clean` exits with 1. When a path cannot
 be deleted in full, such as a directory without write permission, `clean`
 goes on with the path's other entries and with the workspace's other paths.
 The workspace then fails with `mxv::file::unwritable`, whose `path` names
-the first entry that could not be deleted, and whose hint names the
+the first entry that could not be deleted, and whose next step names the
 directory that needs write permission, `deleted` lists the paths that
 were deleted, and `freed` gives the bytes freed.
 

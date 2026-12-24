@@ -141,48 +141,42 @@ mxv cd reading-list missing
 
 mxv add -w reading-list --repo app --dry-run
   fails with mxv::workspace::worktree_kind
-  run mxv new <NAME> --repo <PATH|ORIGIN> as mxv new triage --repo '<PATH|ORIGIN>'
+  run mxv new <NAME> --repo <PATH|ORIGIN> --no-sweep as mxv new triage --repo '<PATH|ORIGIN>' --no-sweep
     fails with mxv::repository::not_found
     hint
 
 mxv remove changed --dry-run
   fails with mxv::workspace::dirty
-  after a repair, run mxv remove changed --yes
-    fails with mxv::workspace::dirty, as before the repair
-  run mxv remove changed --force --yes
+  after a repair, retry
+  after a repair, run mxv remove changed --force --dry-run
     exits 0
 
 mxv remove secret --dry-run
   fails with mxv::workspace::ignored_files
-  after a repair, run mxv remove secret --yes
-    fails with mxv::workspace::ignored_files, as before the repair
-  run mxv remove secret --force --yes
+  after a repair, retry
+  after a repair, run mxv remove secret --force --dry-run
     exits 0
 
 mxv remove detached --dry-run
   fails with mxv::checkout::unreachable_commits
-  after a repair, run mxv remove detached --yes
-    fails with mxv::checkout::unreachable_commits, as before the repair
-  run mxv remove detached --delete-unmerged --yes
+  after a repair, retry
+  after a repair, run mxv remove detached --delete-unmerged --dry-run
     exits 0
 
 mxv remove locked --dry-run
   fails with mxv::checkout::locked
-  after a repair, run mxv remove locked --yes
-    fails with mxv::checkout::locked, as before the repair
+  after a repair, retry
 
 mxv remove unpushed --dry-run
   fails with mxv::checkout::unpushed_commits
-  after a repair, run mxv remove unpushed --yes
-    fails with mxv::checkout::unpushed_commits, as before the repair
-  run mxv remove unpushed --delete-unmerged --yes
+  after a repair, retry
+  after a repair, run mxv remove unpushed --delete-unmerged --dry-run
     exits 0
 
 mxv remove stashed --dry-run
   fails with mxv::checkout::stashes
-  after a repair, run mxv remove stashed --yes
-    fails with mxv::checkout::stashes, as before the repair
-  run mxv remove stashed --force --yes
+  after a repair, retry
+  after a repair, run mxv remove stashed --force --dry-run
     exits 0
 
 mxv run --json -w both check

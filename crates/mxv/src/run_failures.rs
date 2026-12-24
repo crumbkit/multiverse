@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
 use multiverse::{
-    Allow, MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem,
-    UnrunnableKind, Waited, printable,
+    MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem, UnrunnableKind,
+    Waited, printable,
 };
 
-use crate::failures::{remove_volumes_line, shown};
+use crate::failures::{RemoveFlags, shown, volumes_kept};
 use crate::question::{listed, seen};
 use binds::{check_failure, refused_bind, unit_port};
 use grants::fmt_not_granted;
@@ -408,9 +408,8 @@ pub(crate) enum RunFailure {
         workspace: String,
         /// The volumes.
         volumes: Vec<String>,
-        /// What the refused removal's flags allowed, which the recovery
-        /// keeps.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
 }
 
@@ -523,6 +522,12 @@ impl Failure for RunFailure {
     }
 
     fn alternatives(&self) -> Vec<Recovery> {
+        if let Self::Volumes {
+            workspace, flags, ..
+        } = self
+        {
+            return volumes_kept(workspace, *flags).alternatives;
+        }
         grants::alternatives(self)
     }
 
@@ -559,11 +564,8 @@ impl Failure for RunFailure {
                 "find out why the `build` of {process} takes so long, or run it by hand under `deadband run`, and then run the command again"
             )),
             Self::Volumes {
-                workspace, allow, ..
-            } => Recovery::hint(format!(
-                "copy out any data you need from the volumes, then run `{}`, which deletes them",
-                remove_volumes_line(workspace, *allow)
-            )),
+                workspace, flags, ..
+            } => volumes_kept(workspace, *flags).recovery,
             Self::ManifestMissing {
                 checkout,
                 workspace,

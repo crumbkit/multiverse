@@ -1,7 +1,7 @@
 //! The list of every refusal that mxv builds, with a mark on each field
 //! that no repository, branch, file name or archive entry can control.
 //!
-//! [`refusals`] builds each variant with a hostile text in every field that
+//! [`refusals`] builds each variant with an unusual text in every field that
 //! has no mark, and the test fails when the message, a cause or a hint
 //! shows that text raw. The macro writes each variant and each field out,
 //! so a variant or a field that someone adds does not compile until the
@@ -10,7 +10,7 @@
 //!
 //! A mark names the type that checks the field's value before mxv builds
 //! the refusal, as in `name: WorkspaceName`, and [`checked`] fails for a
-//! type that accepts a hostile text. A field whose value no type checks
+//! type that accepts an unusual text. A field whose value no type checks
 //! gets no mark, and the refusal escapes it.
 
 use std::fs;
@@ -33,10 +33,10 @@ use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure, RunFailure};
 
-/// A text that forges a line, hides a character and reverses the rest.
-pub(super) const HOSTILE: &str = "/x\nhelp: y\u{2028}z\u{200b}\u{202e}/w";
+/// A text with a line feed, a line separator and two format characters.
+pub(super) const UNUSUAL: &str = "/x\ny\u{2028}z\u{200b}\u{202e}/w";
 
-/// The parts of [`HOSTILE`] that no refusal may show. A message may hold a
+/// The parts of [`UNUSUAL`] that no refusal may show. A message may hold a
 /// line feed of its own, so the first part holds the character before it.
 const RAW: [&str; 4] = ["x\n", "\u{2028}", "\u{200b}", "\u{202e}"];
 
@@ -44,17 +44,18 @@ const RAW: [&str; 4] = ["x\n", "\u{2028}", "\u{200b}", "\u{202e}"];
 /// the workspace, mxv's own paths and an error of the library, and
 /// steps_tests.rs reads its steps.
 /// `FailedAfterDeletion` escapes its directory, and then shows a failure
-/// of this list.
-const ELSEWHERE: [&str; 2] = ["RemoveUnfinished", "FailedAfterDeletion"];
+/// of this list. `Told` shows a failure of this list, and the walk of
+/// safe_tests.rs reads the steps that it gives each one.
+const ELSEWHERE: [&str; 3] = ["RemoveUnfinished", "FailedAfterDeletion", "Told"];
 
 /// Returns the text of a field that a repository can control.
-fn hostile<T: From<&'static str>>() -> T {
-    HOSTILE.into()
+fn unusual<T: From<&'static str>>() -> T {
+    UNUSUAL.into()
 }
 
 /// Returns a name that the type `Name` accepts, for a field whose value
 /// passed the check of that type. It fails when the type accepts a part of
-/// [`HOSTILE`], because such a type cannot vouch for a field.
+/// [`UNUSUAL`], because such a type cannot vouch for a field.
 fn checked<Name: TryFrom<String>>() -> String {
     for part in RAW {
         assert!(
@@ -80,7 +81,7 @@ fn none<T: Default>() -> T {
     T::default()
 }
 
-/// Builds one failure of each struct and each variant, with [`hostile`] in
+/// Builds one failure of each struct and each variant, with [`unusual`] in
 /// each field that has no type and no value here. A variant after a `;`
 /// holds a value that only the library can build, so it is named and not
 /// built. The library or phase writes the message of `Unrunnable`.
@@ -99,7 +100,7 @@ macro_rules! refusals {
         ];
         (built, vec![$(stringify!($record),)* $(stringify!($type)),*])
     }};
-    (@) => { hostile() };
+    (@) => { unusual() };
     (@ : $name:ty) => { checked::<$name>() };
     (@ $value:expr) => { $value };
 }
@@ -112,29 +113,29 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         structs {
             Unreachable { origin, consumer, need, reason, given = given(&["--needed"]) }
             SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path }
-            SharedTask { workspace: WorkspaceName, task, words = vec![hostile()], checkouts = vec![hostile()] }
+            SharedTask { workspace: WorkspaceName, task, words = vec![unusual()], checkouts = vec![unusual()] }
         }
         MxvFailure {
             NotFound { name: WorkspaceName } Replaced { name: WorkspaceName, id: WorkspaceId } Creating { name: WorkspaceName }
             Exists { name: WorkspaceName } Worktrees { name: WorkspaceName } RepairChanged { name: WorkspaceName }
-            RestoreChanged { name: WorkspaceName } Changed { name: WorkspaceName, allow = none() }
+            RestoreChanged { name: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
-            Dirty { name: WorkspaceName, changes = vec![hostile()], allow = none() }
-            IgnoredFiles { name: WorkspaceName, paths = vec![hostile()], warnings = vec![hostile()], allow = none() }
-            ManifestDisposable { name: WorkspaceName, paths = vec![hostile()], allow = none() }
-            RemoveInUse { name: WorkspaceName, reason, allow = none() }
-            StrayCommits { name: WorkspaceName, path, commits = 1, allow = none() }
-            Unpushed { name: WorkspaceName, path, commits = 1, fetched_ago = none(), allow = none() }
-            Stashed { name: WorkspaceName, path, stashes = 1, allow = none() }
-            Locked { name: WorkspaceName, repository, path, reason, allow = none() } DirectoryTaken { path }
+            Dirty { name: WorkspaceName, changes = vec![unusual()], flags = none() }
+            IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![unusual()], flags = none() }
+            ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
+            RemoveInUse { name: WorkspaceName, reason, flags = none() }
+            StrayCommits { name: WorkspaceName, path, gone = false, commits = 1, flags = none() }
+            Unpushed { name: WorkspaceName, path, commits = 1, fetched_ago = none(), flags = none() }
+            Stashed { name: WorkspaceName, path, stashes = 1, flags = none() }
+            Locked { name: WorkspaceName, repository, path, gone = false, reason } DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
             FolderTaken { repository, folder } BadFolder { folder, reason } OriginRefused { refusal = url }
-            CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![hostile()] }
-            ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", HOSTILE])) } Incomplete { name: WorkspaceName, folder, repository, resume = none() }
+            CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![unusual()] }
+            ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", UNUSUAL])) } Incomplete { name: WorkspaceName, folder, repository, resume = none() }
             ExistingFolderInvalid { name: WorkspaceName, folder, reason } ResumeBlocked { name: WorkspaceName, path, reason }
             NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason } NoLimit { path, idle = none(), disposable = none() }
             ConfigUnreadable { path, source = std::io::Error::other("own") }
-            PartlyCleaned { name: WorkspaceName, path, deleted = vec![hostile()], failed = vec![hostile()], freed = 1 }
+            PartlyCleaned { name: WorkspaceName, path, deleted = vec![unusual()], failed = vec![unusual()], freed = 1 }
             ; Library { 0 }
         }
         RunFailure {
@@ -145,52 +146,52 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             PortTaken { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, holders = vec![checked::<AppName>()] }
             UnknownPort { workspace: WorkspaceName, port }
             Exited { workspace: WorkspaceName, process: AppName, code = Some(1), signal = none(), log = none() }
-            NotReady { workspace: WorkspaceName, process: AppName, waited = Box::new(Waited::Log { pattern: hostile() }), seconds = 1, log = none() }
+            NotReady { workspace: WorkspaceName, process: AppName, waited = Box::new(Waited::Log { pattern: unusual() }), seconds = 1, log = none() }
             ForeignListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = none(), log = none() }
             DetachedListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = 1, log = none() }
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
-            Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(hostile()), message = "the library".to_owned() }
-            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![hostile()], asks = vec![hostile()], declined = false }
+            Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned() }
+            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], asks = vec![unusual()], declined = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
-            Volumes { workspace: WorkspaceName, volumes = vec![hostile()], allow = none() } ; Manifest { 0 }
+            Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { 0 }
             ; VolumeRenamed { workspace, volumes } ; Secret { workspace, failure }
         }
         ArchiveFailure {
-            NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(hostile()) }
-            SourceChanged { name: WorkspaceName, folder, differences = vec![hostile()], given = none() }
-            RestoreMirrorMissing { name: WorkspaceName, checkouts = none(), given = none() } MirrorMissing { folder, mirror, repo = Some(hostile()), name: WorkspaceName, given = none() }
-            Unkeepable { name: WorkspaceName, items = none(), manifest = vec![hostile()], given = none() } InUse { name: WorkspaceName, reason, given = none() }
-            Unusable { folder, reason, name: WorkspaceName, repairs = none(), given = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair, lost = vec![hostile()] }
-            PinsGone { name: WorkspaceName, lost = vec![hostile()], given = none() } WorkspaceRemoved { name: WorkspaceName }
+            NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(unusual()) }
+            SourceChanged { name: WorkspaceName, folder, differences = vec![unusual()], given = none() }
+            RestoreMirrorMissing { name: WorkspaceName, checkouts = none(), given = none() } MirrorMissing { folder, mirror, repo = Some(unusual()), name: WorkspaceName, given = none() }
+            Unkeepable { name: WorkspaceName, items = none(), manifest = vec![unusual()], given = none() } InUse { name: WorkspaceName, reason, given = none() }
+            Unusable { folder, reason, name: WorkspaceName, repairs = none(), given = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair, lost = vec![unusual()] }
+            PinsGone { name: WorkspaceName, lost = vec![unusual()], given = none() } WorkspaceRemoved { name: WorkspaceName }
             RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
-            ManifestDisposable { name: WorkspaceName, paths = vec![hostile()], given = none() }
+            ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], given = none() }
             RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, given = none() }
             VolumesInUse { name: WorkspaceName, workspace: WorkspaceName, given = none() } Changed { name: WorkspaceName, given = none() }
             WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
             RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }
-            RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(hostile()), given = none() }
+            RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(unusual()), given = none() }
             BranchMoved { name: WorkspaceName, folder, branch, pinned = made("git's commit id"), tip = made("git's commit id"), repository, given = none() }
-            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(hostile()), given = none() }
-            RootFileChanged { name: WorkspaceName, path, copy, given = none() } IgnoredDamaged { name: WorkspaceName, paths = vec![hostile()], tar, given = none() }
-            IgnoredTaken { name: WorkspaceName, paths = vec![hostile()], given = none() }
-            HostHookMissing { name: WorkspaceName, owner: HostName }
+            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(unusual()), given = none() }
+            RootFileChanged { name: WorkspaceName, path, copy, given = none() } IgnoredDamaged { name: WorkspaceName, paths = vec![unusual()], tar, given = none() }
+            IgnoredTaken { name: WorkspaceName, paths = vec![unusual()], given = none() }
+            HostHookMissing { name: WorkspaceName, owner: HostName } RepositoryGone { name: WorkspaceName, path, given = none() }
             OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
         }
         GrantFailure {
-            NeedsPerson { repositories = vec![hostile()], call = GrantCall::All }
-            Declined { repositories = vec![hostile()], call = GrantCall::All }
-            Busy { granted = vec![hostile()], left = vec![hostile()], path, call = GrantCall::All }
+            NeedsPerson { repositories = vec![unusual()], call = GrantCall::All }
+            Declined { repositories = vec![unusual()], call = GrantCall::All }
+            Busy { granted = vec![unusual()], left = vec![unusual()], path, call = GrantCall::All }
         }
-        RevokeFailure { Busy { revoked = vec![hostile()], left = vec![hostile()], path, workspaces = vec![checked::<WorkspaceName>()] } }
+        RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } }
         NeedsFailure { NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = none() } }
         DefinitionFailure {
             NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = Some(url) }
-            UnknownUnit { unit, declared = Some(vec![hostile()]), repo = none() }
-            Incomplete { causes = vec![hostile()], tables = 1, binds = 1 }
+            UnknownUnit { unit, declared = Some(vec![unusual()]), repo = none() }
+            Incomplete { causes = vec![unusual()], tables = 1, binds = 1 }
         }
         TaskFailure {
-            Unknown { workspace: WorkspaceName, task, names = vec![hostile()], mise_unasked = true }
+            Unknown { workspace: WorkspaceName, task, names = vec![unusual()], mise_unasked = true }
             JsonRefused {} ; Ambiguous { 0 }
         }
         ExecFailure {
@@ -245,7 +246,7 @@ fn no_refusal_shows_a_text_that_a_repository_controls_without_its_escapes() {
 
 #[test]
 #[should_panic(expected = "so it marks no field")]
-fn a_type_that_accepts_a_hostile_text_marks_no_field() {
+fn a_type_that_accepts_an_unusual_text_marks_no_field() {
     checked::<String>();
 }
 

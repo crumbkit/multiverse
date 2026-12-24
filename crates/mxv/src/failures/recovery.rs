@@ -4,10 +4,10 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use crumbkit::{Call, Program, Recovery, Then};
-use multiverse::{Allow, Error, OtherFiles, SshRefusal, printable};
+use multiverse::{Error, OtherFiles, SshRefusal, printable};
 
 use super::origin::repository_origin_recovery;
-use super::removal::removal_after;
+use super::removal::RemoveFlags;
 use super::steps::{Steps, retry_after};
 use crate::command::{git_in, named};
 use crate::question::seen;
@@ -15,61 +15,61 @@ use crate::question::seen;
 /// git, whose commands a step names.
 pub(crate) const GIT: Program = Program::new("git");
 
-/// Returns the recovery of a removal of `name` that the lock of git's
-/// worktree at `path` of `repository` stops.
-pub(super) fn locked_recovery(
-    name: &str,
-    repository: &Path,
-    path: &Path,
-    allow: Allow,
-) -> Recovery {
+/// Returns the repair of a removal that the lock of git's worktree at `path`
+/// of `repository` stops. While the directory is `gone`, the lock keeps git
+/// from dropping its entry, which can be all that names a commit.
+pub(super) fn locked(repository: &Path, path: &Path, gone: bool) -> String {
+    if gone {
+        return format!(
+            "put the checkout's directory {} back, such as by mounting its disk, because the lock keeps git's entry of it until then",
+            seen(path)
+        );
+    }
     let unlock = git_in(
         repository,
         &[&"worktree", &"unlock", &path],
         "",
         "worktree unlock",
     );
-    removal_after(
-        format!("when nothing else uses the checkout, unlock it with {unlock}"),
-        name,
-        allow,
+    format!(
+        "when nothing else uses the checkout, whose directory is there, unlock it with {unlock}"
     )
 }
 
-/// Returns the recovery of a removal of `name` that commits on no branch
-/// of the checkout at `path` stop.
-pub(super) fn stray_recovery(name: &str, path: &Path, allow: Allow) -> Recovery {
+/// Returns the repair of a removal that commits on no branch of the checkout
+/// at `path` stop. Without the directory, no branch can be made in it.
+pub(super) fn stray(path: &Path, gone: bool) -> String {
+    let path_seen = seen(path);
+    if gone {
+        return format!(
+            "put the checkout's directory {path_seen} back, because git then names the commits that no branch holds"
+        );
+    }
     let switch = git_in(path, &[&"switch", &"-c"], "<BRANCH>", "switch -c");
-    removal_after(
-        format!("keep the commits on a branch with {switch}"),
-        name,
-        allow,
-    )
+    format!("keep the commits on a branch with {switch}")
 }
 
-/// Returns the recovery of a removal of `name` that commits which origin
-/// does not hold stop in the clone at `path`.
-pub(super) fn unpushed_recovery(name: &str, path: &Path, allow: Allow) -> Recovery {
+/// Returns the repair of a removal that commits which origin does not hold
+/// stop in the clone at `path`.
+pub(super) fn unpushed(path: &Path) -> String {
     let push = git_in(path, &[&"push", &"origin", &"HEAD"], "", "push origin HEAD");
-    removal_after(
-        format!(
-            "push the branches with {push}; a tag is cleared only by a later workspace of the repository, and a note never"
-        ),
-        name,
-        allow,
+    format!(
+        "push each branch that holds such a commit, the one that is checked out with {push}, after you give the commits of a detached HEAD a branch; a tag is cleared only by a later workspace of the repository, and a note never"
     )
 }
 
-/// Returns the recovery of a removal of `name` that stash entries of the
-/// clone at `path` stop.
-pub(super) fn stashed_recovery(name: &str, path: &Path, allow: Allow) -> Recovery {
+/// Returns the repair of a removal that stash entries of the clone at `path`
+/// stop.
+pub(super) fn stashed(path: &Path) -> String {
     let pop = git_in(path, &[&"stash", &"pop"], "", "stash pop");
-    let drop = git_in(path, &[&"stash", &"drop"], "", "stash drop");
-    removal_after(
-        format!("apply or drop the stash entries with {pop} or {drop}"),
-        name,
-        allow,
+    format!(
+        "apply each stash entry with {pop}, and commit or move out what it brings back; drop no entry without asking a person"
     )
+}
+
+/// Returns the repair that moves `path` away, which loses nothing.
+pub(super) fn move_away(path: &Path) -> String {
+    format!("move {} to another directory", seen(path))
 }
 
 /// Returns the repair when `found`, which a stopped restore did not make,
@@ -77,11 +77,11 @@ pub(super) fn stashed_recovery(name: &str, path: &Path, allow: Allow) -> Recover
 fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
     let path = seen(path);
     retry_after(match found {
-        OtherFiles::Link => format!(
-            "move or delete the symbolic link {path}, which the stopped restore did not make"
-        ),
+        OtherFiles::Link => {
+            format!("move the symbolic link {path} away, which the stopped restore did not make")
+        }
         OtherFiles::Entries(paths) => format!(
-            "move or delete the entries {} of {path}, which the stopped restore did not make",
+            "move the entries {} of {path} away, which the stopped restore did not make",
             crate::question::listed(paths)
         ),
     })
@@ -135,11 +135,11 @@ fn no_default_branch(repository: &Path) -> Steps {
 }
 
 /// Returns the next steps after the record at `path` cannot be used:
-/// `repair`, or its deletion, which loses the record and so comes last.
+/// `repair`, or moving it away, which keeps the file and so loses nothing.
 fn record_steps(repair: String, path: &Path) -> Steps {
     Steps::from(retry_after(repair)).or(retry_after(format!(
-        "delete {}, which makes mxv forget that workspace",
-        seen(path)
+        "{}, which makes mxv forget that workspace",
+        move_away(path)
     )))
 }
 
@@ -152,8 +152,19 @@ fn archive_unfinished(name: &str, readable: bool) -> Steps {
     } else {
         Call::new(&["list"]).flag("archived")
     };
-    Steps::from(Recovery::Run(first)).or(Recovery::Terminal(
-        Call::new(&["remove"]).value("name", name),
+    Steps::from(Recovery::Run(first))
+        .or(RemoveFlags::default().person(name, "check that you need nothing in the workspace"))
+}
+
+/// Returns the next steps of a repair of `name` when each dated name that it
+/// can give the older archive is taken, up to `last`. Only a removal frees
+/// one, so a person decides which.
+fn names_taken(name: &str, last: &str) -> Steps {
+    Steps::from(Recovery::Run(Call::new(&["list"]).flag("archived"))).or(Recovery::after(
+        format!(
+            "remove a workspace or an archive that holds a dated name of {name}, such as {last}, once you need nothing in it, because the command finishes the older archive under that name"
+        ),
+        Then::Terminal(Call::new(&["repair"]).value("name", name)),
     ))
 }
 
@@ -176,10 +187,10 @@ fn template_steps(first: String, second: Option<String>) -> Steps {
 fn docker_steps(error: &Error) -> Steps {
     if let Error::DockerNoAddressPool { .. } = error {
         return Steps::from(retry_after(
-            "remove the networks that nothing uses, which `docker network ls` lists, with `docker network prune`",
+            "add address pools under `default-address-pools` in the docker daemon's settings",
         ))
         .or(retry_after(
-            "add address pools under `default-address-pools` in the docker daemon's settings",
+            "only a person decides to remove the networks that nothing uses, which `docker network ls` lists, with `docker network prune`",
         ));
     }
     retry_after(if let Error::DockerFailed { operation, .. } = error {
@@ -188,7 +199,7 @@ fn docker_steps(error: &Error) -> Steps {
         )
     } else if let Error::DockerForeign { kind, name } = error {
         format!(
-            "find out who made the docker {kind} {}, and rename or remove it with docker if nobody needs it",
+            "find out who made the docker {kind} {}, which mxv did not make; only a person decides to remove it",
             printable(name)
         )
     } else if let Error::DockerComposeMissing { .. } = error {
@@ -196,7 +207,7 @@ fn docker_steps(error: &Error) -> Steps {
     } else if let Error::DockerUnavailable { .. } = error {
         "start the docker daemon, such as by opening Docker Desktop".to_owned()
     } else {
-        "install docker and put it on PATH, because a workspace that has run containers needs docker until it is removed".to_owned()
+        "install docker and put it on PATH, because a workspace that has run containers needs docker".to_owned()
     })
     .into()
 }
@@ -276,7 +287,7 @@ pub(super) fn library_steps(error: &Error) -> Steps {
         } => Recovery::Retry,
         Error::MirrorFetchFailed { origin, .. } => return mirror_fetch_failed(&origin.to_string()),
         Error::KeychainRefused { service, .. } => retry_after(format!(
-            "unlock the login keychain, or delete the items of the service {service} in Keychain Access"
+            "let a person unlock the login keychain, whose items of the service {service} hold the workspace's secrets, or delete those items in Keychain Access"
         )),
         Error::SshRefused {
             login,
@@ -306,12 +317,7 @@ pub(super) fn library_steps(error: &Error) -> Steps {
             "read {}, copy it to a file of your own outside every git repository and outside the workspaces' root, such as a template in the config directory's `mxv/templates`, and pass that file to `--manifest`",
             seen(path)
         )),
-        Error::DatedNamesTaken { name, last } => Recovery::after(
-            format!(
-                "rename or remove a workspace or archive that holds a dated name of {name}, such as {last}"
-            ),
-            Then::Run(Call::new(&["repair"]).value("name", name.as_str())),
-        ),
+        Error::DatedNamesTaken { name, last } => return names_taken(name.as_str(), last),
         Error::StoppedRestoreHoldsOtherFiles { path, found, .. } => other_files(path, found),
         Error::DockerMissing { .. }
         | Error::DockerNoAddressPool { .. }
@@ -326,7 +332,7 @@ pub(super) fn library_steps(error: &Error) -> Steps {
                 .or(Recovery::Run(Call::new(&["status"]).arg("workspace")));
         }
         Error::OtherHost { owner, .. } => Recovery::hint(format!(
-            "the program whose host profile is {owner} made it; change or remove it with that program"
+            "the program whose host profile is {owner} made it, and that program changes it"
         )),
         Error::ArchiveUnfinished { name, readable } => {
             return archive_unfinished(name.as_str(), *readable);
@@ -392,13 +398,13 @@ fn ssh_recovery(host: &str, login: &str, port: Option<u16>, refusal: SshRefusal)
     };
     retry_after(match refusal {
         SshRefusal::AuthenticationFailed => format!(
-            "load your key into ssh-agent with `ssh-add`, and check that `ssh-add -l` lists a key that {host} accepts"
+            "let a person load the key into ssh-agent with `ssh-add`; `ssh-add -l` then lists a key that {host} accepts"
         ),
         SshRefusal::HostKeyUnverified => format!(
-            "run `{ssh}` in a terminal once{stands}, compare the fingerprint it shows with the one that {host} publishes, and answer yes if they match"
+            "let a person run `{ssh}` in a terminal once{stands}, compare the fingerprint it shows with the one that {host} publishes, and answer yes if they match"
         ),
         SshRefusal::HostKeyChanged => format!(
-            "the key of {host} differs from the one in your known hosts file; find out why before you trust it, then remove the old key with `ssh-keygen -R {known}`, and connect once by hand with `{ssh}`{stands}"
+            "the key of {host} differs from the one in your known hosts file; find out why before you trust it; only a person decides to remove the old key with `ssh-keygen -R {known}` and to connect once by hand with `{ssh}`{stands}"
         ),
     })
 }

@@ -17,6 +17,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::archive::{self, ArchiveArgs};
+use crate::caller::Caller;
 use crate::cli::{NewArgs, SweepArgs};
 use crate::clock;
 use crate::environment::Environment;
@@ -224,10 +225,15 @@ pub(crate) fn new(output: Run, environment: &Environment, args: &NewArgs) -> Exi
 }
 
 /// Runs `mxv sweep` and prints its result.
-pub(crate) fn run(output: Run, environment: &Environment, args: &SweepArgs) -> ExitCode {
+pub(crate) fn run(
+    output: Run,
+    environment: &Environment,
+    args: &SweepArgs,
+    caller: &Caller,
+) -> ExitCode {
     proxy::serving(
         output,
-        |output, served| sweep(output, environment, args, served),
+        |output, served| caller.told(sweep(output, environment, args, served)),
         |output, result| crumbkit::finish(output, SWEEP, result),
     )
 }

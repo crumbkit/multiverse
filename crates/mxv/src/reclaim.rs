@@ -32,6 +32,7 @@ use multiverse::{Footprint, Git, Runs, Workspace, Workspaces};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::caller::Caller;
 use crate::clean::{self, Archiving, CleanState, Holder, Limit, Selection};
 use crate::clock;
 use crate::environment::Environment;
@@ -648,11 +649,12 @@ pub(crate) fn reclaim(
     output: &mut Run,
     environment: &Environment,
     args: &ReclaimArgs,
+    caller: &Caller,
     served: &mut Served,
 ) -> Result<Batch<ReclaimRow, crumbkit::Error>, crumbkit::Error> {
     match args.need {
         Need::Memory(need) => memory(output, environment, args, need),
-        Need::Disk(need) => disk(output, environment, args, need, served),
+        Need::Disk(need) => disk(output, environment, args, need, caller, served),
     }
 }
 
@@ -799,6 +801,7 @@ fn disk(
     environment: &Environment,
     args: &ReclaimArgs,
     need: u64,
+    caller: &Caller,
     served: &mut Served,
 ) -> Result<Batch<ReclaimRow, crumbkit::Error>, crumbkit::Error> {
     let cleaned = clean::run(
@@ -819,7 +822,7 @@ fn disk(
     let mut batch = Batch::new(&["reclaim"], "names", &cleaned.keys);
     let mut count = 0;
     for result in cleaned.results {
-        let row = result.map(|row| {
+        let row = caller.told(result).map(|row| {
             let state = match row.state {
                 CleanState::Cleaned => ReclaimState::Cleaned,
                 CleanState::WouldClean => ReclaimState::WouldClean,

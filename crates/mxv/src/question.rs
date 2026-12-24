@@ -17,6 +17,8 @@ use multiverse::printable;
 #[cfg(test)]
 mod refusals_tests;
 #[cfg(test)]
+mod safe_tests;
+#[cfg(test)]
 mod steps_tests;
 #[cfg(test)]
 mod tests;

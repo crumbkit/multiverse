@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crumbkit::Failure as _;
-use multiverse::{Allow, BoardMount, Operation, RepoUrlError};
+use multiverse::{BoardMount, Operation, RepoUrlError};
 
 use super::testing::{
     UNPRINTABLE, VALUES, advice, check_read_back, given, leaves_out, lines, program_line, run_line,
@@ -14,9 +14,9 @@ use super::testing::{
 };
 use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
-use crate::failures::MxvFailure;
 use crate::failures::add::{Given, Resume};
 use crate::failures::origin::repository_origin_recovery;
+use crate::failures::{MxvFailure, RemoveFlags};
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::SharedTask;
@@ -285,7 +285,7 @@ fn a_path_that_is_not_utf8_leaves_the_placeholder_of_its_argument() {
 /// Returns the refusals of a removal of a checkout at `path` of the
 /// repository `repository`, with the git commands that each prints.
 fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<String>>)> {
-    let (name, allow) = ("triage".to_owned(), Allow::default());
+    let (name, flags) = ("triage".to_owned(), RemoveFlags::default());
     let at = PathBuf::from(path);
     vec![
         (
@@ -293,8 +293,8 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
                 name: name.clone(),
                 repository: PathBuf::from(repository),
                 path: at.clone(),
+                gone: false,
                 reason: String::new(),
-                allow,
             },
             vec![words(&[
                 "git", "-C", repository, "worktree", "unlock", path,
@@ -304,8 +304,9 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
             MxvFailure::StrayCommits {
                 name: name.clone(),
                 path: at.clone(),
+                gone: false,
                 commits: 1,
-                allow,
+                flags,
             },
             vec![words(&["git", "-C", path, "switch", "-c"])],
         ),
@@ -315,7 +316,7 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
                 path: at.clone(),
                 commits: 1,
                 fetched_ago: None,
-                allow,
+                flags,
             },
             vec![words(&["git", "-C", path, "push", "origin", "HEAD"])],
         ),
@@ -324,12 +325,9 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
                 name,
                 path: at,
                 stashes: 1,
-                allow,
+                flags,
             },
-            vec![
-                words(&["git", "-C", path, "stash", "pop"]),
-                words(&["git", "-C", path, "stash", "drop"]),
-            ],
+            vec![words(&["git", "-C", path, "stash", "pop"])],
         ),
     ]
 }

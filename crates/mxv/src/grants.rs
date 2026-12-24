@@ -27,6 +27,7 @@ use multiverse::{
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::caller::Caller;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, shown};
 use crate::processes::refuse_unfinished;
@@ -432,8 +433,9 @@ pub(crate) fn finish_grant(
     mut output: Run,
     environment: &Environment,
     args: &GrantArgs,
+    caller: &Caller,
 ) -> ExitCode {
-    let result = grant(&mut output, environment, args);
+    let result = caller.told(grant(&mut output, environment, args));
     crumbkit::finish(output, GRANT, result)
 }
 

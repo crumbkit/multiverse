@@ -1152,7 +1152,7 @@ fn restored_already(
             let lifecycle = Lifecycle::new(workspaces, records, &runs);
             stale_pins = match workspaces
                 .plan_restore(records, name, restore_options(args))
-                .map_err(MxvFailure::from)?
+                .map_err(|error| refused.restore_error(error))?
             {
                 RestorePlanned::Unchanged { stale: Some(again) } if again.id == confirmed.id => {
                     // The record is read again under the lock, so a stale
@@ -1169,6 +1169,7 @@ fn restored_already(
                         ArchiveDeleted::Changed | ArchiveDeleted::VolumesInUse(_) => {
                             return Err(MxvFailure::RestoreChanged {
                                 name: name.to_string(),
+                                given: refused.given(),
                             }
                             .into());
                         }
@@ -1182,6 +1183,7 @@ fn restored_already(
                 RestorePlanned::Unchanged { .. } | RestorePlanned::Ready(_) => {
                     return Err(MxvFailure::RestoreChanged {
                         name: name.to_string(),
+                        given: refused.given(),
                     }
                     .into());
                 }
@@ -1271,7 +1273,7 @@ pub(crate) fn restore(
         .with_port_range(environment.port_range()?);
     let plan = match workspaces
         .plan_restore(&records, &name, restore_options(args))
-        .map_err(MxvFailure::from)?
+        .map_err(|error| refused.restore_error(error))?
     {
         RestorePlanned::Ready(plan) => *plan,
         RestorePlanned::Unchanged { stale } => {
@@ -1326,7 +1328,7 @@ pub(crate) fn restore(
     let missing_mirrors = plan.missing_mirrors.clone();
     let restored = match Lifecycle::new(&workspaces, &records, &runs)
         .restore(&plan)
-        .map_err(MxvFailure::from)?
+        .map_err(|error| refused.restore_error(error))?
     {
         Restoration::Done(restored) => *restored,
         // Another run restored the workspace after the question, so the
@@ -1346,6 +1348,7 @@ pub(crate) fn restore(
         Restoration::Changed => {
             return Err(MxvFailure::RestoreChanged {
                 name: name.to_string(),
+                given: refused.given(),
             }
             .into());
         }

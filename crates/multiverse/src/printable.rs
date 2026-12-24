@@ -5,9 +5,7 @@ use std::cmp::Ordering;
 
 /// Returns `text` with each control character, each format character and
 /// each line or paragraph separator written as its Unicode escape, such as
-/// `\u{1b}`, so a folder name, an error or an object's name cannot hide or
-/// rewrite the lines that mxv prints, and a name that holds an invisible
-/// format character prints differently from the same name without it.
+/// `\u{1b}`.
 #[must_use]
 pub fn printable(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());

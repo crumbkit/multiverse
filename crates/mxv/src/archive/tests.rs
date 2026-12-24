@@ -6,8 +6,6 @@ use super::failure::{Finisher, Given, Holder, Occupant, PinHolder, Repair, repai
 use super::{ArchiveFailure, ancestors, finish_question, volumes_clause};
 use crate::failures::rendered;
 
-mod safe;
-
 fn entry(pid: u32, parent: u32) -> TableEntry {
     TableEntry::new(pid, parent, pid, Some(PathBuf::from("/tmp")), None)
 }
@@ -44,7 +42,7 @@ fn owned(text: &str) -> String {
 /// Returns a case of each failure of `mxv archive`, with one case for each
 /// holder or finisher that changes the recovery. `MirrorLoss` and `Unkept`
 /// have no constructor outside the library, so their lists are empty.
-fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
+pub(crate) fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
     let name = || owned("triage");
     let removal = given.for_verb("remove");
     let given = given.for_verb("archive");
@@ -174,7 +172,7 @@ fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
 /// Returns a case of each failure of `mxv restore` and `mxv remove
 /// --archived`, with one case for each finisher and kind of holder that
 /// changes the recovery.
-fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
+pub(crate) fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
     let name = || owned("triage");
     let given = given.for_verb("restore");
     let mut cases = vec![
@@ -246,6 +244,11 @@ fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
         ArchiveFailure::IgnoredTaken {
             name: name(),
             paths: vec![owned("app/.env")],
+            given,
+        },
+        ArchiveFailure::RepositoryGone {
+            name: name(),
+            path: "/code/app".into(),
             given,
         },
         ArchiveFailure::OriginRefused {
@@ -462,6 +465,9 @@ mxv::restore::ignored_taken exits 1
   recovery After { repair: "look at what writes these paths into a new checkout, such as a git hook, and stop it", then: Retry }
   field name = Text("triage")
   field paths = List([Text("app/.env")])
+mxv::repository::not_found exits 1
+  recovery After { repair: "put the repository /code/app back, because the archived checkout is a worktree of it", then: Retry }
+  field path = Text("/code/app")
 mxv::archive::origin_refused exits 1
   recovery After { repair: "change the origin of the clone app in the archive's record /archives/triage/archive.json to a URL without the query and fragment", then: Retry }
   alternative After { repair: "choose a name for a new workspace, which has only what origin holds, and leave the archive as it is", then: Run(Call { target: Command { path: ["new"], args: [Placeholder("name"), Placeholder("repo"), Flag("no_sweep")] }, slot: None, root: [] }) }

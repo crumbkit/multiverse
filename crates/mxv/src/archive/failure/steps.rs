@@ -20,7 +20,7 @@ use crate::failures::steps::{Steps, resume_step, retry_after};
 use crate::question::{listed, seen};
 
 /// What the removal of an archive deletes.
-const ARCHIVE_GOES: &str = "the archive with the commits, the uncommitted work and the files that only it holds, and the service data of its workspace when that workspace is gone";
+pub(crate) const ARCHIVE_GOES: &str = "the archive with the commits, the uncommitted work and the files that only it holds, and the service data of its workspace when that workspace is gone";
 
 /// Returns the next steps of `failure`.
 pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
@@ -143,6 +143,7 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
         | ArchiveFailure::IgnoredDamaged { .. }
         | ArchiveFailure::IgnoredTaken { .. }
         | ArchiveFailure::HostHookMissing { .. }
+        | ArchiveFailure::RepositoryGone { .. }
         | ArchiveFailure::OriginRefused { .. } => restore_steps(failure),
     }
 }
@@ -224,21 +225,7 @@ fn restore_steps(failure: &ArchiveFailure) -> Steps {
             given,
             ..
         } => {
-            let repair = match holder {
-                PinHolder::Repository(repository) => format!(
-                    "bring the commit back from a repository that still holds it with {}",
-                    git_in(
-                        repository,
-                        &[&"fetch"],
-                        &format!("<REPOSITORY> {}", quote(commit)),
-                        "fetch"
-                    )
-                ),
-                PinHolder::Mirror(mirror) => format!(
-                    "put the mirror {} back as it was, with every reference that it held",
-                    seen(mirror)
-                ),
-            };
+            let repair = commit_back(holder, commit);
             again(repair, *given, &restore(name)).or(delete_archive(name))
         }
         ArchiveFailure::RootFileChanged {
@@ -273,6 +260,9 @@ fn restore_steps(failure: &ArchiveFailure) -> Steps {
             record,
             given,
         } => origin_refused(name, folder, *refusal, record, *given),
+        ArchiveFailure::RepositoryGone { name, path, given } => {
+            again(repository_back(path), *given, &restore(name))
+        }
         ArchiveFailure::HostHookMissing { name, owner } => Recovery::hint(format!(
             "restore {name} with the program whose host profile is {owner}, which checks its files"
         ))
@@ -344,9 +334,17 @@ fn after_a_look(first: impl Into<String>, goes: &str, given: Given, words: &[&st
     ))
 }
 
+/// Returns the steps of a restore of `name` with the flags `given` whose
+/// archive changed after the question. The caller has not seen the archive
+/// that is there now, so a person runs the restore that deletes it.
+pub(crate) fn restore_changed(name: &str, given: Given) -> Steps {
+    let look = "look at the archive that has the name now";
+    after_a_look(look, &goes(given, &restore(name)), given, &restore(name))
+}
+
 /// Returns what the archive or the restore `words` deletes or leaves out with
 /// the flags `given`.
-fn goes(given: Given, words: &[&str]) -> String {
+pub(crate) fn goes(given: Given, words: &[&str]) -> String {
     let mut goes = Vec::new();
     if words.first() == Some(&"restore") {
         if given.force {
@@ -550,7 +548,7 @@ fn manifest_disposable(name: &str, paths: &[String], given: Given) -> Steps {
         format!(
             "check that you need nothing in {paths}, stop the workspace's units and leave its directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the archive still follows it"
         ),
-        Then::Terminal(Call::typed(clean_words(name, &[]))),
+        Then::Terminal(Call::typed(clean_words(name))),
     ))
     .or(Recovery::after(
         format!("check that you need nothing in {paths}, because the archive deletes it{volumes}"),
@@ -566,6 +564,31 @@ fn manifest_disposable(name: &str, paths: &[String], given: Given) -> Steps {
         }
         .lossy(&archive(name)),
     ))
+}
+
+/// Returns the repair that brings `commit`, which `holder` held, back.
+fn commit_back(holder: &PinHolder, commit: &str) -> String {
+    match holder {
+        PinHolder::Repository(repository) => format!(
+            "bring the commit back from a repository that still holds it with {}",
+            git_in(
+                repository,
+                &[&"fetch"],
+                &format!("<REPOSITORY> {}", quote(commit)),
+                "fetch"
+            )
+        ),
+        PinHolder::Mirror(mirror) => format!(
+            "put the mirror {} back as it was, with every reference that it held",
+            seen(mirror)
+        ),
+    }
+}
+
+/// Returns the repair that puts the repository `path` back.
+fn repository_back(path: &Path) -> String {
+    let path = seen(path);
+    format!("put the repository {path} back, because the archived checkout is a worktree of it")
 }
 
 /// Returns the repair that puts the file `file` of an archive back.

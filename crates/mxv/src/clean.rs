@@ -32,6 +32,7 @@ use multiverse::{
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::caller::Caller;
 use crate::cli::CleanArgs;
 use crate::clock;
 use crate::environment::Environment;
@@ -692,6 +693,7 @@ pub(crate) fn clean(
     output: &mut Run,
     environment: &Environment,
     args: &CleanArgs,
+    caller: &Caller,
     served: &mut Served,
 ) -> Result<Batch<CleanRow, crumbkit::Error>, crumbkit::Error> {
     let (limit, archive) = if args.over_limit {
@@ -723,7 +725,7 @@ pub(crate) fn clean(
     )?;
     let mut batch = Batch::new(&["clean"], "names", &cleaned.keys);
     for result in cleaned.results {
-        batch.push(result);
+        batch.push(caller.told(result));
     }
     Ok(batch.note(cleaned.summary))
 }

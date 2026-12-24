@@ -150,8 +150,18 @@ impl Given {
         }
     }
 
+    /// Returns `words` with these flags after them, without `--yes`.
+    pub(crate) fn words(self, words: &[&str]) -> Vec<String> {
+        Self { yes: false, ..self }.typed(words)
+    }
+
     /// Returns `mxv` with `words` and these flags.
     pub(super) fn call(self, words: &[&str]) -> Call {
+        Call::typed(self.typed(words))
+    }
+
+    /// Returns `words` with these flags after them.
+    fn typed(self, words: &[&str]) -> Vec<String> {
         let flags = [
             (self.force, "--force"),
             (self.from_origin, "--from-origin"),
@@ -161,7 +171,7 @@ impl Given {
         ];
         let flags = flags.iter().filter(|(given, _)| *given);
         let words = words.iter().chain(flags.map(|(_, flag)| flag));
-        Call::typed(words.map(|word| (*word).to_owned()).collect())
+        words.map(|word| (*word).to_owned()).collect()
     }
 }
 
@@ -305,6 +315,20 @@ impl<'a> Asked<'a> {
             }
             _ => ArchiveFailure::NotFound { name },
         }
+    }
+
+    /// Returns the failure of a restore that `error` ends. The archive names
+    /// the repository of a worktree, so the caller cannot give another.
+    pub(crate) fn restore_error(&self, error: multiverse::Error) -> crumbkit::Error {
+        if let multiverse::Error::RepositoryNotFound { path } = error {
+            return ArchiveFailure::RepositoryGone {
+                name: self.name.to_string(),
+                path,
+                given: self.given,
+            }
+            .into();
+        }
+        MxvFailure::from(error).into()
     }
 
     /// Returns the failure of a restore that ends with `refusal`.

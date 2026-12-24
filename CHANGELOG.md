@@ -14,8 +14,7 @@ workspace may need to act on.
   - `mxv::workspace::dirty`, `mxv::workspace::ignored_files`,
     `mxv::checkout::unreachable_commits`, `mxv::checkout::locked`,
     `mxv::checkout::unpushed_commits` and `mxv::checkout::stashes` give an
-    `after` step: what to repair first, then `mxv remove NAME --yes` with
-    the flags that the refused run gave.
+    `after` step: what to repair first, then the refused command.
   - `mxv::workspace::worktree_kind` gives `mxv new <NAME> --repo
     <PATH|ORIGIN>`, and its message says to create the new workspace with
     every repository.
@@ -55,11 +54,8 @@ workspace may need to act on.
     or `after` with what to repair first. `mxv::workspace::state_changed`,
     `mxv::grants::busy`, `mxv::mirror::locked` and, outside `mxv
     preflight`, `mxv::workspace::busy` give `retry`.
-  - `mxv::remove::in_use` says that its removal with `--force` deletes
-    uncommitted changes, stashes and ignored files.
-  - A failure with several repairs gives one step for each. The first loses
-    nothing, and one that deletes data comes last, as in
-    `mxv::record::corrupt`.
+  - A failure with several repairs gives one step for each, and the first
+    loses nothing.
   - `mxv::git::timed_out` gives `mxv list` in place of a forced removal of a
     workspace that it could not name. `mxv::phase::failed` gives `mxv status
     --workspace <WORKSPACE>`, which also runs outside the workspace.
@@ -120,6 +116,40 @@ workspace may need to act on.
     or, beside a finished archive, `mxv restore NAME --dry-run`. Beside a
     stopped archive whose pins are gone it is `mxv repair NAME`, where
     `mxv archive` failed.
+- A removal, a clean or a repair that can lose work is a step for a person,
+  as it is for an archive.
+  - The refusals of `mxv remove` gave `mxv remove NAME` with `--force --yes`,
+    `--delete-unmerged --yes` or `--delete-volumes --yes` as a command to
+    run. Each is now a `terminal` step without `--yes`, after a step that
+    keeps the work, and says everything that the removal deletes.
+  - A failure of `mxv remove`, `archive`, `restore`, `repair`, `clean`,
+    `reclaim --need disk` or `sweep` whose step repeats the command gives
+    its dry run, and then the command for a person, when the command can
+    lose work or data. That holds for a failure such as `mxv::workspace::busy`
+    too, and for a removal of a workspace that has service data.
+  - A step that said to delete a file, a record, a branch or a directory says
+    to move it away or to give it another name, as in
+    `mxv::record::corrupt`, `mxv::branch::exists`, `mxv::file::unwritable`
+    and `mxv::checkout::resume_blocked`.
+  - `mxv::checkout::stashes` no longer names `git stash drop`, and
+    `mxv::workspace::dirty` no longer says to delete the changes.
+  - `mxv::checkout::locked` and `mxv::checkout::unreachable_commits` say to
+    put the checkout's directory back when it is not there. They named a git
+    command that fails without the directory, or that lets git forget the
+    checkout.
+  - The `mxv::workspace::ignored_files` of paths that only a repository's
+    `mxv.toml` declares disposable first says to move them out. It gave an
+    `mxv clean` that skips a workspace in use, the caller's own shell
+    included.
+  - `mxv::repository::not_found` after `mxv restore` says to put the
+    repository back. It named `--repo`, which `mxv restore` does not have.
+  - `mxv::repair::changed`, `mxv::restore::changed` and
+    `mxv::repair::names_taken` give a command that only reads, and then the
+    repair or the restore for a person.
+  - `mxv::keychain::refused` leaves the removal to the person who unlocks
+    the login keychain.
+  - The `mxv new` of a step has `--no-sweep`, so it archives no merged
+    workspace.
 - multiverse: `ArchiveRefusal::Unusable` holds its reason as an
   `UnusableReason`, which prints the text that the field held as a `String`.
   This breaks a caller that reads the field as a `String`. `Unkeepable` has

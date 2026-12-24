@@ -20,6 +20,7 @@ pub(crate) use asked::tests::texts as repair_texts;
 mod document;
 pub(crate) mod remedy;
 mod steps;
+pub(crate) use steps::{ARCHIVE_GOES, goes, restore_changed};
 
 pub(crate) use asked::{Asked, Given};
 
@@ -443,6 +444,15 @@ pub(crate) enum ArchiveFailure {
         /// `unknown`.
         owner: String,
     },
+    /// The repository of an archived worktree is not where it was.
+    RepositoryGone {
+        /// The archive's name.
+        name: String,
+        /// The repository.
+        path: PathBuf,
+        /// What the caller gave.
+        given: Given,
+    },
     /// The archive records an origin of a clone that mxv does not fetch
     /// from, which only an archive written by an older mxv can hold.
     OriginRefused {
@@ -557,6 +567,39 @@ fn fmt_name_taken(formatter: &mut fmt::Formatter<'_>, name: &str, holder: &Holde
     )
 }
 
+/// Writes the message of [`ArchiveFailure::RestoreNameTaken`] for the name
+/// `name`, whose directory `path` holds what `occupant` says.
+fn fmt_restore_name_taken(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    path: &str,
+    occupant: &Occupant,
+) -> fmt::Result {
+    if *occupant == Occupant::Directory {
+        let path = printable(path);
+        write!(formatter, "the directory {path} already exists")
+    } else {
+        write!(formatter, "a workspace already holds the name {name}")
+    }
+}
+
+/// Writes the message of [`ArchiveFailure::OriginRefused`] for the archive
+/// `name`.
+fn fmt_origin_refused(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    refusal: RepoUrlError,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the archive of {name} records an origin {refusal}{}, so restore made nothing",
+        match refusal {
+            RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from",
+            RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "",
+        }
+    )
+}
+
 impl fmt::Display for ArchiveFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -584,10 +627,11 @@ impl fmt::Display for ArchiveFailure {
                 manifest,
                 ..
             } => fmt_unkeepable(formatter, name, items, manifest),
-            Self::InUse { name, reason, .. } => {
-                let reason = printable(reason);
-                write!(formatter, "the workspace {name} is in use: {reason}")
-            }
+            Self::InUse { name, reason, .. } => write!(
+                formatter,
+                "the workspace {name} is in use: {}",
+                printable(reason)
+            ),
             Self::Unusable { folder, reason, .. } => {
                 write!(
                     formatter,
@@ -652,14 +696,7 @@ impl fmt::Display for ArchiveFailure {
                 path,
                 occupant,
                 ..
-            } => {
-                if *occupant != Occupant::Directory {
-                    write!(formatter, "a workspace already holds the name {name}")
-                } else {
-                    let path = printable(path);
-                    write!(formatter, "the directory {path} already exists")
-                }
-            }
+            } => fmt_restore_name_taken(formatter, name, path, occupant),
             Self::BranchMoved {
                 folder,
                 branch,
@@ -692,15 +729,16 @@ impl fmt::Display for ArchiveFailure {
                 "the rebuilt workspace already holds {}",
                 crate::question::listed(paths)
             ),
-            Self::OriginRefused { name, refusal, .. } => write!(
-                formatter,
-                "the archive of {name} records an origin {refusal}{}, so restore made nothing",
-                match refusal {
-                    RepoUrlError::UserInfo | RepoUrlError::Query =>
-                        ", which mxv does not fetch from",
-                    RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "",
-                }
-            ),
+            Self::OriginRefused { name, refusal, .. } => {
+                fmt_origin_refused(formatter, name, *refusal)
+            }
+            Self::RepositoryGone { path, .. } => {
+                let path = seen(path);
+                write!(
+                    formatter,
+                    "{path} is not a git repository with a working tree"
+                )
+            }
             Self::HostHookMissing { name, owner } => write!(
                 formatter,
                 "the archive of {name} holds files that the host {owner} kept, and mxv has no hook to check them, so it restored nothing"

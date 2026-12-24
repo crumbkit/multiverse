@@ -17,7 +17,7 @@ use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
 use multiverse::{Error, HostName, OtherFiles, RepoUrl, RepoUrlError, SshRefusal};
 
-use super::refusals_tests::{HOSTILE, refusals};
+use super::refusals_tests::{UNUSUAL, refusals};
 use crate::archive::tests::cases as archive_cases;
 use crate::cli::Cli;
 use crate::failures::unfinished::tests::cases as unfinished_cases;
@@ -140,9 +140,9 @@ const HINTS: &[Hint] = &[
 /// The list of [`refusals`] builds one kind of `Unrunnable` and leaves out
 /// the variants that only the library can build, so a change that types
 /// their steps adds them there first.
-const UNTYPED: &[(&str, &[&str])] = &[
+pub(super) const UNTYPED: &[(&str, &[&str])] = &[
     (
-        "up, run, exec and a removal that keeps volumes",
+        "up, run and exec",
         &[
             "mxv::build::failed",
             "mxv::build::timed_out",
@@ -156,7 +156,6 @@ const UNTYPED: &[(&str, &[&str])] = &[
             "mxv::process::foreign_listener",
             "mxv::process::not_ready",
             "mxv::process::unstoppable",
-            "mxv::workspace::volumes",
         ],
     ),
     (
@@ -189,9 +188,9 @@ const RETRIED: &[&str] = &[
     "mxv::workspace::state_changed",
 ];
 
-/// Returns [`HOSTILE`] as the value of a field.
+/// Returns [`UNUSUAL`] as the value of a field.
 fn text<T: From<&'static str>>() -> T {
-    HOSTILE.into()
+    UNUSUAL.into()
 }
 
 /// Returns an error of the operating system.
@@ -200,7 +199,7 @@ fn denied() -> io::Error {
 }
 
 /// Returns each technical failure of the library as mxv prints it, with
-/// [`HOSTILE`] in its text fields.
+/// [`UNUSUAL`] in its text fields.
 pub(super) fn library() -> Vec<Box<dyn Failure>> {
     errors()
         .into_iter()
@@ -435,7 +434,7 @@ fn machine() -> Vec<Error> {
 }
 
 /// Returns the code of `failure` as mxv prints it.
-fn code_of(failure: &dyn Failure) -> String {
+pub(super) fn code_of(failure: &dyn Failure) -> String {
     let code = failure.code();
     format!("{}::{}::{}", code.component(), code.area(), code.reason())
 }
@@ -450,7 +449,7 @@ fn steps_of(failure: &dyn Failure) -> Vec<Recovery> {
 /// Returns the words of `line`, which crumbkit's `quote` wrote: a part
 /// between single quotes stands as it is, and `\` stands before a quote or
 /// a backslash outside them.
-fn split(line: &str) -> Vec<String> {
+pub(super) fn split(line: &str) -> Vec<String> {
     let mut words = vec![String::new()];
     let mut quoted = false;
     let mut characters = line.chars();
@@ -542,7 +541,7 @@ impl Found {
 /// Returns each failure whose steps the tests below read: one of each
 /// variant, and one for each case that changes the steps of a failure of an
 /// archive, a restore or a removal that did not finish.
-fn every() -> impl Iterator<Item = Box<dyn Failure>> {
+pub(super) fn every() -> impl Iterator<Item = Box<dyn Failure>> {
     let boxed = |failure| Box::new(failure) as Box<dyn Failure>;
     refusals()
         .0

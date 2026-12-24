@@ -21,6 +21,7 @@ use multiverse::{
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::caller::Caller;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::rows::ProcessRow;
@@ -1039,7 +1040,12 @@ impl From<Error> for ProxyFailure {
 }
 
 /// Runs the `mxv proxy` verb `command` and returns the exit code.
-pub(crate) fn run(mut output: Run, environment: &Environment, command: ProxyCommand) -> ExitCode {
+pub(crate) fn run(
+    mut output: Run,
+    environment: &Environment,
+    command: ProxyCommand,
+    caller: &Caller,
+) -> ExitCode {
     match command {
         ProxyCommand::Status => crumbkit::finish(output, STATUS, status(environment)),
         ProxyCommand::Start => crumbkit::finish(output, START, start(environment)),
@@ -1048,25 +1054,29 @@ pub(crate) fn run(mut output: Run, environment: &Environment, command: ProxyComm
         // `install` asks for confirmation through `&mut output`, as `trust`
         // does.
         ProxyCommand::Install => {
-            let result = install(&mut output, environment);
+            let result = caller.told(install(&mut output, environment));
             crumbkit::finish(output, INSTALL, result)
         }
         // `trust` asks for confirmation through `&mut output`, so it runs
         // before `finish`.
         ProxyCommand::Trust => {
-            let result = trust(&mut output, environment);
+            let result = caller.told(trust(&mut output, environment));
             crumbkit::finish(output, TRUST, result)
         }
         ProxyCommand::Forward {
             command: ForwardCommand::Install,
         } => {
-            let result = forward::forward(&output, environment, ForwardVerb::Install);
+            let result = caller.told(forward::forward(&output, environment, ForwardVerb::Install));
             crumbkit::finish(output, FORWARD_INSTALL, result)
         }
         ProxyCommand::Forward {
             command: ForwardCommand::Remove,
         } => {
-            let result = forward::forward(&output, environment, ForwardVerb::Uninstall);
+            let result = caller.told(forward::forward(
+                &output,
+                environment,
+                ForwardVerb::Uninstall,
+            ));
             crumbkit::finish(output, FORWARD_REMOVE, result)
         }
     }

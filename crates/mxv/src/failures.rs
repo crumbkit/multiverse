@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
-use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal, printable};
+use multiverse::{BadName, Error, RepoUrlError, SshRefusal, printable};
 
 pub(crate) mod add;
 pub(crate) mod origin;
@@ -19,7 +19,7 @@ pub(crate) mod unfinished;
 
 use crate::question::seen;
 pub(crate) use recovery::GIT;
-pub(crate) use removal::{clean_words, remove_line, remove_volumes_line};
+pub(crate) use removal::{RemoveFlags, clean_words, remove_line, volumes_kept};
 use steps::steps;
 use texts::{bad_config, unpushed_text};
 
@@ -310,8 +310,8 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Each change, with its checkout's name in front.
         changes: Vec<String>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A checkout holds ignored files outside the disposable set.
     IgnoredFiles {
@@ -322,8 +322,8 @@ pub(crate) enum MxvFailure {
         /// Why a checkout's disposable set holds fewer globs than its
         /// `mxv.toml` declares, such as an invalid manifest.
         warnings: Vec<String>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// The removal would delete paths that only the repository's own
     /// `mxv.toml` declares disposable, and `--yes` without `--force` gave
@@ -333,16 +333,14 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Each such path, with its checkout's name in front.
         paths: Vec<String>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// The workspace changed while mxv waited for the confirmation, so the
     /// removal would lose more than mxv showed, and mxv removed nothing.
     Changed {
         /// The workspace's name.
         name: String,
-        /// What the removal's flags allowed.
-        allow: Allow,
     },
     /// A process outside phase works in the workspace, so `remove` refuses
     /// without `--force`.
@@ -351,8 +349,8 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Which process, in a clause.
         reason: String,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// The records of the name changed between the question of `mxv
     /// repair` and the repair, so it would do something other than what
@@ -369,6 +367,8 @@ pub(crate) enum MxvFailure {
     RestoreChanged {
         /// The name.
         name: String,
+        /// What the caller gave.
+        given: crate::archive::failure::Given,
     },
     /// A checkout's `HEAD` holds commits that no branch holds.
     StrayCommits {
@@ -376,10 +376,13 @@ pub(crate) enum MxvFailure {
         name: String,
         /// The checkout's directory.
         path: PathBuf,
+        /// Whether the directory is not there, so that only git's entry of
+        /// the worktree names the commits.
+        gone: bool,
         /// The number of commits that removing the checkout would lose.
         commits: u32,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A clone holds commits that no remote branch of its `origin` holds.
     Unpushed {
@@ -394,8 +397,8 @@ pub(crate) enum MxvFailure {
         /// then, and against the clone's own remote branches. `None` when
         /// the mirror has never fetched.
         fetched_ago: Option<crumbkit::Age>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A clone holds stash entries.
     Stashed {
@@ -405,8 +408,8 @@ pub(crate) enum MxvFailure {
         path: PathBuf,
         /// The number of stash entries.
         stashes: u32,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A checkout is locked for a reason other than `initializing`.
     Locked {
@@ -416,10 +419,11 @@ pub(crate) enum MxvFailure {
         repository: PathBuf,
         /// The checkout's directory.
         path: PathBuf,
+        /// Whether the directory is not there, such as on a disk that is
+        /// not mounted. The lock then keeps git from dropping its entry.
+        gone: bool,
         /// The lock's reason.
         reason: String,
-        /// What the removal's flags allowed.
-        allow: Allow,
     },
     /// The workspace's directory already exists.
     DirectoryTaken {
@@ -843,9 +847,9 @@ impl Failure for MxvFailure {
             | Self::Creating { name }
             | Self::Exists { name }
             | Self::BadName { name, .. }
-            | Self::Changed { name, .. }
+            | Self::Changed { name }
             | Self::RepairChanged { name }
-            | Self::RestoreChanged { name } => {
+            | Self::RestoreChanged { name, .. } => {
                 vec![Field::new("name", name)]
             }
             Self::Replaced { name, id } => vec![Field::new("name", name), Field::new("id", id)],
@@ -1347,7 +1351,7 @@ impl fmt::Display for MxvFailure {
                 "the removal of the workspace {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
                 crate::question::listed(paths)
             ),
-            Self::Changed { name, .. } => write!(
+            Self::Changed { name } => write!(
                 formatter,
                 "the workspace {name} changed while mxv waited for the confirmation, so the removal would lose more than mxv showed, and mxv removed nothing"
             ),
@@ -1358,7 +1362,7 @@ impl fmt::Display for MxvFailure {
                 formatter,
                 "the records of {name} changed after mxv asked, so mxv repaired nothing"
             ),
-            Self::RestoreChanged { name } => write!(
+            Self::RestoreChanged { name, .. } => write!(
                 formatter,
                 "the records of {name} changed after mxv asked, so mxv changed nothing"
             ),

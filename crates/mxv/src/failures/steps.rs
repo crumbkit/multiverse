@@ -9,18 +9,14 @@
 use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
-use multiverse::{Allow, printable};
+use multiverse::printable;
 
 use super::MxvFailure;
 use super::add::Resume;
 use super::origin::origin_recovery;
-use super::recovery::{
-    library_steps, locked_recovery, stashed_recovery, stray_recovery, unpushed_recovery,
-};
-use super::removal::{
-    clean_disposable, clean_disposable_dry_run, forced, removal_after, removal_words, remove_words,
-    run_removal, unmerged,
-};
+use super::recovery::{library_steps, locked, move_away, stashed, stray, unpushed};
+use super::removal::{RemoveFlags, manifest_disposable};
+use crate::command::git_in;
 use crate::question::seen;
 
 /// What the caller of a failed command can do next.
@@ -79,67 +75,64 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             "use 1 to 64 letters, digits, '-', '_' and '.', starting with a letter or a digit",
         )
         .into(),
-        MxvFailure::Dirty { name, allow, .. } => {
-            let repair = "commit, stash or delete the changes";
-            or_removal(removal_after(repair, name, *allow), name, forced(*allow))
-        }
-        MxvFailure::IgnoredFiles { name, allow, .. } => {
-            let repair = "move the ignored files you want to keep out of the checkout";
-            or_removal(removal_after(repair, name, *allow), name, forced(*allow))
-        }
-        MxvFailure::ManifestDisposable { name, allow, .. } => {
-            Steps::from(clean_disposable_dry_run(name))
-                .or(clean_disposable(name))
-                .or(Recovery::Terminal(Call::typed(removal_words(name, *allow))))
-                .or(run_removal(name, forced(*allow)))
-        }
-        MxvFailure::Changed { name, allow } => {
-            Recovery::Run(Call::typed(remove_words(name, *allow, "--dry-run"))).into()
-        }
-        MxvFailure::RemoveInUse { name, allow, .. } => {
-            let repair = "stop that process or move it out of the workspace";
-            // mxv refuses before it looks at the checkouts, so the refusal
-            // lists nothing of what the forced removal deletes.
-            let check = "check that the workspace holds no uncommitted change, stash or ignored file that you want to keep, because the command deletes them";
-            Steps::from(removal_after(repair, name, *allow))
-                .or(removal_after(check, name, forced(*allow)))
-        }
-        MxvFailure::StrayCommits {
-            name, path, allow, ..
-        } => or_removal(stray_recovery(name, path, *allow), name, unmerged(*allow)),
-        MxvFailure::Unpushed {
-            name, path, allow, ..
-        } => or_removal(unpushed_recovery(name, path, *allow), name, unmerged(*allow)),
-        MxvFailure::Stashed {
-            name, path, allow, ..
-        } => or_removal(stashed_recovery(name, path, *allow), name, forced(*allow)),
-        MxvFailure::Locked {
+        MxvFailure::Dirty { name, flags, .. } => or_removal(
+            "commit each change, or move it out of the workspace, and discard nothing without asking a person; move a checkout that has no .git or that git cannot read out of the workspace whole",
             name,
+            flags.forced(),
+        ),
+        MxvFailure::IgnoredFiles { name, flags, .. } => or_removal(
+            "move each ignored file that this error lists out of the workspace, to a directory that you keep",
+            name,
+            flags.forced(),
+        ),
+        MxvFailure::ManifestDisposable { name, paths, flags } => {
+            manifest_disposable(name, paths, *flags)
+        }
+        MxvFailure::Changed { .. } => retry_after("look at the workspace as it now stands").into(),
+        MxvFailure::RemoveInUse { name, flags, .. } => or_removal(
+            "stop that process or move it out of the workspace",
+            name,
+            flags.forced(),
+        ),
+        MxvFailure::StrayCommits {
+            name,
+            path,
+            gone,
+            flags,
+            ..
+        } => or_removal(&stray(path, *gone), name, flags.unmerged()),
+        MxvFailure::Unpushed {
+            name, path, flags, ..
+        } => or_removal(&unpushed(path), name, flags.unmerged()),
+        MxvFailure::Stashed {
+            name, path, flags, ..
+        } => or_removal(&stashed(path), name, flags.forced()),
+        MxvFailure::Locked {
             repository,
             path,
-            allow,
+            gone,
             ..
-        } => locked_recovery(name, repository, path, *allow).into(),
+        } => retry_after(locked(repository, path, *gone)).into(),
         MxvFailure::Unowned { path, .. } => retry_after(format!(
             "move {} out of the way, because git does not list it as a checkout",
             seen(path)
         ))
         .into(),
-        MxvFailure::RepairChanged { name } => {
-            Recovery::Run(Call::new(&["repair"]).value("name", name)).into()
+        MxvFailure::RepairChanged { name } => repair_changed(name),
+        MxvFailure::RestoreChanged { name, given } => {
+            crate::archive::failure::restore_changed(name, *given)
         }
-        MxvFailure::RestoreChanged { name } => Recovery::Run(Call::typed(vec![
-            "restore".to_owned(),
-            name.clone(),
-            "--dry-run".to_owned(),
-        ]))
-        .into(),
         MxvFailure::DirectoryTaken { path } => another_name()
             .or(retry_after(format!("move {} out of the way", seen(path)))),
         MxvFailure::BranchExists { repository, branch } => another_name().or(retry_after(format!(
-            "delete the branch {} in {}",
+            "give the branch {} another name with {}, which keeps its commits",
             printable(branch),
-            seen(repository)
+            git_in(
+                repository,
+                &[&"branch", &"-m", &branch.as_str()],
+                "<BRANCH>",
+                "branch -m"
+            )
         ))),
         MxvFailure::FolderTaken { repository, folder } => Recovery::hint(format!(
             "give the checkout of {} another folder with `--as <FOLDER>` right after its `--repo`, because the folder {} is taken",
@@ -152,7 +145,7 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         )
         .into(),
         MxvFailure::Worktrees { .. } => {
-            Recovery::Run(Call::new(&["new"]).arg("name").arg("repo")).into()
+            Recovery::Run(Call::new(&["new"]).arg("name").arg("repo").flag("no_sweep")).into()
         }
         MxvFailure::ManifestNeeded {
             manifest,
@@ -168,10 +161,11 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             ..
         } => resume_step(name, folder, resume).into(),
         MxvFailure::ExistingFolderInvalid { .. } => {
-            Recovery::Run(Call::new(&["new"]).arg("name").arg("repo").arg("as")).into()
+            let new = Call::new(&["new"]).arg("name").arg("repo").arg("as");
+            Recovery::Run(new.flag("no_sweep")).into()
         }
         MxvFailure::ResumeBlocked { path, .. } => retry_after(format!(
-            "look in {}, keep what you need somewhere else and delete the directory",
+            "move {} out of the workspace, to a directory that you keep",
             seen(path)
         ))
         .into(),
@@ -195,7 +189,10 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         .into(),
         MxvFailure::ConfigUnreadable { path, .. } => {
             Steps::from(retry_after(format!("make {} a readable file", seen(path))))
-                .or(retry_after(format!("remove {}", seen(path))))
+                .or(retry_after(format!(
+                    "{}, so that mxv uses its defaults",
+                    move_away(path)
+                )))
         }
         MxvFailure::NoLimit {
             path,
@@ -212,7 +209,7 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             "give the directory {} write permission",
             seen(path.parent().unwrap_or(path))
         )))
-        .or(retry_after(format!("delete {} yourself", seen(path)))),
+        .or(retry_after(move_away(path))),
         MxvFailure::Library(error) => library_steps(error),
     }
 }
@@ -238,10 +235,31 @@ fn clean_all_dry_run(idle: Option<std::time::Duration>, disposable: bool) -> Cal
     Call::typed(words)
 }
 
-/// Returns `first` and then the removal of the workspace `name` with the
-/// flags of `allow`, which loses the work that `first` keeps.
-fn or_removal(first: Recovery, name: &str, allow: Allow) -> Steps {
-    Steps::from(first).or(run_removal(name, allow))
+/// Returns the steps of a refused removal of the workspace `name`: the same
+/// command after `repair`, which loses nothing, and then the removal with
+/// `flags`, which a person takes, because it loses what stopped the first.
+fn or_removal(repair: &str, name: &str, flags: RemoveFlags) -> Steps {
+    Steps::from(retry_after(repair)).or(flags.person(
+        name,
+        "check that you need nothing that this error names and nothing else that goes",
+    ))
+}
+
+/// Returns the steps of a repair of the records of `name` that changed after
+/// the question: its dry run, and then the repair for a person, who has not
+/// seen what it does now.
+fn repair_changed(name: &str) -> Steps {
+    let repair = |last: &[&str]| {
+        let words = ["repair", name].into_iter().chain(last.iter().copied());
+        Call::typed(words.map(str::to_owned).collect())
+    };
+    Steps::from(Recovery::Run(repair(&["--dry-run"]))).or(Recovery::after(
+        format!(
+            "then check that you can do without what goes, because the command can delete {}",
+            crate::caller::REPAIR_GOES
+        ),
+        Then::Terminal(repair(&[])),
+    ))
 }
 
 /// Returns the step that resumes the unfinished checkout in the folder
