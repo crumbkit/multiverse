@@ -1965,6 +1965,27 @@ fn a_mirror_that_is_gone_with_no_origin_to_ask_refuses_for_the_missing_commit() 
 }
 
 #[test]
+fn a_restore_plan_holds_the_options_it_was_planned_with() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    setup.archive();
+    for options in [
+        RestoreOptions::default(),
+        RestoreOptions::new(true, false),
+        RestoreOptions::new(false, true),
+    ] {
+        let planned = setup
+            .workspaces
+            .plan_restore(&setup.archives, &name(), options)
+            .unwrap();
+        let RestorePlanned::Ready(plan) = planned else {
+            panic!("{planned:?}");
+        };
+        assert_eq!(plan.options, options);
+    }
+}
+
+#[test]
 fn restore_without_from_origin_does_not_fetch_a_mirror_that_is_there() {
     let setup = setup(Kind::Clone);
     setup.create();

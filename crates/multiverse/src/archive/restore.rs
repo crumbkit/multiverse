@@ -66,12 +66,8 @@ pub struct RestorePlan {
     /// the caller asked to fetch, clones the mirror again from the recorded
     /// origin.
     pub missing_mirrors: Vec<String>,
-    /// Whether the restore goes ahead without an ignored entry that is
-    /// missing from the tar or differs from its digest, and lists it as
-    /// lost.
-    pub force: bool,
-    /// Whether the restore fetches each missing mirror from its origin.
-    pub from_origin: bool,
+    /// What the restore may do beyond rebuilding from local state.
+    pub options: RestoreOptions,
     /// What the restore first deletes of an earlier restore that stopped.
     pub stopped: StoppedRestore,
 }
@@ -237,7 +233,6 @@ impl<B: Backend> Workspaces<B> {
         options: RestoreOptions,
     ) -> Result<RestorePlanned, Error> {
         self.same_host(archives)?;
-        let RestoreOptions { force, from_origin } = options;
         let refused = |refusal| Ok(RestorePlanned::Refused(refusal));
         let workspace = self.store.read(name)?;
         let Some(archive) = archives.read(name)? else {
@@ -294,7 +289,7 @@ impl<B: Backend> Workspaces<B> {
                     return refused(missing_commit(checkout));
                 }
                 if lost {
-                    if from_origin {
+                    if options.from_origin {
                         missing_mirrors.push(checkout.folder.clone());
                     } else {
                         gone.push(MirrorLoss {
@@ -343,8 +338,7 @@ impl<B: Backend> Workspaces<B> {
             stopped,
             archive,
             missing_mirrors,
-            force,
-            from_origin,
+            options,
         })))
     }
 
@@ -381,8 +375,7 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<RestoreOutcome, Error> {
         self.same_host(archives)?;
         let name = confirmed.archive.name.clone();
-        let options = RestoreOptions::new(confirmed.force, confirmed.from_origin);
-        let plan = match self.plan_restore(archives, &name, options)? {
+        let plan = match self.plan_restore(archives, &name, confirmed.options)? {
             RestorePlanned::Ready(plan) => *plan,
             RestorePlanned::Refused(refusal) => return Ok(RestoreOutcome::Refused(refusal)),
             // Another command restored the workspace after the plan.
@@ -402,7 +395,7 @@ impl<B: Backend> Workspaces<B> {
         let mut warnings = Vec::new();
         let mut lost_pins = Vec::new();
         let mut fresh = Vec::new();
-        if plan.from_origin {
+        if plan.options.from_origin {
             for (checkout, kept) in archive.checkouts.iter_mut().zip(&original.checkouts) {
                 let Some(mirror) = kept.mirror.as_deref() else {
                     continue;
@@ -430,7 +423,7 @@ impl<B: Backend> Workspaces<B> {
         let built = self.rebuild(
             archives,
             &archive,
-            plan.force,
+            plan.options.force,
             &mut workspace,
             &mut made,
             &mut put_back,

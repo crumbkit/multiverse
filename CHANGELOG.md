@@ -79,6 +79,8 @@ workspace may need to act on.
   text that names no file is refused as `BadSourceText::BadFileName` when
   the `AssetName` is built or a plan is read from JSON, where `Plan::new`
   refused it before.
+- The multiverse library's `RestorePlan` holds its `RestoreOptions` as
+  `options`, in place of the fields `force` and `from_origin`.
 
 ### Fixed
 
