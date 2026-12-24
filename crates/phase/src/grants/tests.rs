@@ -277,15 +277,42 @@ fn the_lines_name_each_unit_in_plain_words_and_hold_no_hash() {
         growth.lines(),
         [
             "  api, a new unit:",
-            "    write to target in its checkout",
+            "    write to \"target\" in its checkout",
             "    listen on the port api",
             "    connect to store",
             "    receive the secret STRIPE_KEY",
             "  web, more than it was granted:",
-            "    write to /tmp/cache",
+            "    write to \"/tmp/cache\"",
             "  worker, a new unit:",
             "    run outside the sandbox, with everything your account can reach",
         ]
+    );
+}
+
+#[test]
+fn a_path_with_a_quotation_mark_a_backtick_and_a_backslash_stands_escaped() {
+    let path = "out\"of`print\\stock";
+    let asks = Asked::New(Grant::Sandboxed(Permissions {
+        write: BTreeSet::from([path.to_owned(), format!("/{path}")]),
+        ..Permissions::default()
+    }));
+    let growth = Growth {
+        apps: BTreeMap::from([(app("api"), asks)]),
+        places: BTreeMap::new(),
+    };
+    let shown = r#"out\"of\u{60}print\\stock"#;
+    assert_eq!(
+        growth.lines()[1..],
+        [
+            format!("    write to \"/{shown}\""),
+            format!("    write to \"{shown}\" in its checkout"),
+        ]
+    );
+    assert_eq!(
+        growth.sentences(),
+        [format!(
+            "api, a new unit, asks to write to \"/{shown}\" and write to \"{shown}\" in its checkout"
+        )]
     );
 }
 

@@ -340,7 +340,7 @@ what a repair would do before it does it.
 
 | `problem` | `repair` | What the repair does |
 | --- | --- | --- |
-| The error of a record that mxv cannot read, which names the file | `move PATH aside by hand; mxv never deletes a record it cannot read` | Nothing in mxv. Move the file aside by hand, or read the record with the newer mxv that wrote it. |
+| The error of a record that mxv cannot read, which names the file | `move "PATH" aside by hand; mxv never deletes a record it cannot read` | Nothing in mxv. Move the file aside by hand, or read the record with the newer mxv that wrote it. |
 | mxv new did not finish it | `mxv remove NAME` | Deletes what `mxv new` made and the record. |
 | every checkout directory is gone | `mxv remove NAME` | Deletes the record and what is left of the workspace. |
 | the archive stopped before it finished | `mxv archive -w NAME` | Carries the archive on from where it stopped, and finishes it. |
@@ -894,7 +894,10 @@ new, that adds a `write`, `listen` or `connect` entry, or that loses its
 `permissions` table asks for more. When a person runs the command at a
 terminal, mxv lists what each host process asks for and asks
 `Grant them? [y/N]`,
-and a yes widens the grant for every workspace of the repository. After `mxv reclaim`, `mxv up` without
+and a yes widens the grant for every workspace of the repository, which the
+question says. When a unit would run outside the sandbox, the question repeats
+the units in short before `Grant them?`, those outside the sandbox first, and
+then their number. After `mxv reclaim`, `mxv up` without
 names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
 repository fails with `mxv::grants::busy` and starts nothing. Without a
@@ -1108,10 +1111,11 @@ the failure lists one bind its message names the unit and the port; when it
 lists several, its message says how many, and the text output prints one
 `cause:` line for each bind. When some binds name needs whose
 repositories the workspace has no checkout of, the recovery runs
-`mxv add -w <workspace> --repo <origin>` once for each origin, the last one
-as the command to run and the others in the step before it. That step
-also says to change the binds that are wrong for another reason. With no
-such origin the recovery says how to change the binds. No origin in the
+`mxv add --workspace <workspace> --repo <origin>` for one origin, and
+`mxv add --workspace <workspace> --needed` for several, which adds the
+repository of each need that a variable requires. The step before it says
+to change the binds that are wrong for another reason. With no such origin
+the recovery says how to change the binds. No origin in the
 `repo` field, the reason, the note or the recovery holds a password,
 because a need whose `repo` holds one is refused. An SSH URL keeps its
 user name, such as `git@`, which selects the account on the host and is no
@@ -1159,7 +1163,7 @@ it in `depends_on`.
 
 A bind that names a unit and port of the manifest that the workspace holds
 no host port for yet, as before its first `up`, fails a required variable
-with `mxv::manifest::unrunnable`, whose hint runs `mxv up`. A
+with `mxv::manifest::unrunnable`, whose recovery runs `mxv up`. A
 `<cwd>/starmap.toml` that the process reads without a `starmap` key gets
 the checks of a file that the key names: a symbolic link, a file that is
 not a regular file, or one that reaches outside the checkout fails with
@@ -1238,7 +1242,10 @@ only after a person granted it. When a person runs `up` or `restart` at a
 terminal, each asks about the secret grant after the permission question, naming each unit, variable, store, reference and
 the file that chose the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
-table, the manifest that holds it, and end with `Grant them? [y/N]`. A
+table, the manifest that holds it. After that list, the question repeats each
+reference and the unit that reads it in short, and ends with their number and
+`Grant them? [y/N]`. With more than ten, or when they do not fit the terminal, it
+names the first few and says how many more the list holds. A
 source table's line names what mxv reads, such as
 "your GitHub login for github.com, through `gh auth token`". A yes records
 the grant for the repository, the unit, the variable, the store and the
@@ -1262,14 +1269,19 @@ affects only its unit:
   file and, as `sign_in_table`, the name of the manifest's `[secrets.*]`
   table whose name is the variable's, in any case. mxv matches the table
   by its name only, so a table of another variable never gives this one
-  its sign-in. The recovery of `not_granted` is `mxv up` at a terminal.
-  The recovery of `unavailable` quotes the table's `sign_in` when a person
-  approved it with the table's current check, adds it to the fields as
-  `sign_in`, and then runs `mxv up`. Otherwise it asks the reader to sign
-  in to the secret store of that table the way they normally do, or to ask
-  the repository's owner how, and quotes no `sign_in`, because a
-  repository can write a `sign_in` that prints a secret. When the
-  1Password CLI fails, the message says so in mxv's own words and does not
+  its sign-in. The recovery of `not_granted` is `mxv up` for a person at a
+  terminal, and says what that person lets mxv read, in every workspace of the
+  repository. The recovery of `unavailable` quotes the
+  table's `sign_in` when a person approved it with the table's current check,
+  for these repositories, and adds it to the fields as `sign_in`. An agent may
+  then run it, and `mxv up` after it. The manifest check refuses a `sign_in`
+  that a message cannot print as it stands, such as one with a backtick, with
+  `mxv::manifest::invalid`.
+  Without an approval the recovery asks a person to sign in to the secret
+  store of that table the way they normally do, or to ask the repository's
+  owner how, and quotes no `sign_in`, because a repository can write a
+  `sign_in` that prints a secret. An `op` that is not on PATH is a person's to
+  install. When the 1Password CLI fails, the message says so in mxv's own words and does not
   quote what `op` printed, which can name another variable's reference.
   An `op` that is not on PATH, an `op` that cannot start, and output that
   is not UTF-8 text, is over 64 KiB or cannot be split into one value for
@@ -1554,7 +1566,8 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   every port, new host ports that differ from the old ones. It refuses with
   `mxv::workspace::running` while the workspace's processes run, and it is
   the recovery of `mxv::port::taken` when no process of the workspace holds
-  the port.
+  the port. When one does, the recovery is to make that process listen on the
+  port that it receives, and to stop it.
 - `mxv show` lists the host port that the workspace holds for each port.
 
 A workspace that the current mxv starts has its records in phase's run
@@ -1763,10 +1776,11 @@ the manifest declares, `mxv-provision` fails, and its log says to run
 which creates the table as declared.
 
 When the provisioning fails, `up` fails with `mxv::process::exited`, whose
-`log` field names the provisioning's log. The hint says to read it with
-`mxv logs -w <workspace> mxv-provision`, fix what it names, and run
-`mxv up -w <workspace>` again. A backend that refuses a resource fails the
-provisioning, and the log names the resource and the backend's error.
+`log` field names the provisioning's log. The first step prints it with `mxv
+logs --workspace <workspace> mxv-provision`, and the second says to fix what
+it names and to run the same command again. A backend that refuses a resource
+fails the provisioning, and the log names the resource and the backend's
+error.
 
 The backends keep their data in memory. `mxv down` stops them, and the
 next `up` starts them empty and provisions every resource again.
@@ -1882,7 +1896,7 @@ server at the next `up`.
 | Name | What it is |
 | --- | --- |
 | `mxv-postgres` | The host app that runs the server, on the port `mxv-postgres` of the workspace's ledger. It listens on 127.0.0.1 only and makes no Unix socket. `mxv down` stops it with INT, PostgreSQL's fast shutdown. |
-| `$XDG_DATA_HOME/mxv/services/<workspace id>/postgres/` | The cluster, which `initdb` makes at the first `up`. `down`, a later `up`, `mxv archive` and `mxv restore` keep it, and `mxv remove` deletes it. A cluster of another major version than the server on PATH fails `up` with `mxv::postgres::cluster_version`, which names both versions; install that major, remove the workspace with `mxv remove`, which deletes the cluster, or run `mxv down`, delete the `postgres/` directory, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster. A cluster whose `PG_VERSION` cannot be read, or a `postgres/` that holds files and no `PG_VERSION`, fails `up` with `mxv::postgres::cluster_unreadable`, which names the file, and mxv runs no `initdb` over it. |
+| `$XDG_DATA_HOME/mxv/services/<workspace id>/postgres/` | The cluster, which `initdb` makes at the first `up`. `down`, a later `up`, `mxv archive` and `mxv restore` keep it, and `mxv remove` deletes it. A cluster of another major version than the server on PATH fails `up` with `mxv::postgres::cluster_version`, which names both versions; put that major on PATH. A person who can do without the databases moves the `postgres/` directory away, and the next `mxv up` makes an empty cluster. A cluster whose `PG_VERSION` cannot be read, or a `postgres/` that holds files and no `PG_VERSION`, fails `up` with `mxv::postgres::cluster_unreadable`, which names the file, and mxv runs no `initdb` over it. |
 | `$XDG_DATA_HOME/mxv/services/<workspace id>/secret` | 32 random bytes, mode 0600, which every password of the workspace derives from. A lost secret is replaced at the next `up`, which restarts `mxv-postgres` and each process that needs a postgres service and sets every password again, also when the secret was deleted while the cluster ran. |
 | `mxv-db-<service>` | The role that owns the service's database. It cannot log in. |
 | `<process>` | The role that each process that needs the service logs in as. It is a member of the service's owner role, and its session takes that role in the service's database, so the tables that a process creates belong to the owner role and every process of the service can use them. A process that needs postgres has a name of at most 63 characters that does not start with `pg_` and is neither `public` nor `none`, which PostgreSQL reserves. |
@@ -2122,7 +2136,7 @@ prints a warning that carries an error code, such as `mxv::proxy::port_held`,
 | `mxv proxy status` | Lists every route with its URL, unit and unit state, and says whether Caddy runs. |
 | `mxv proxy start` | Starts Caddy, or loads the current routes into the Caddy that runs. |
 | `mxv proxy stop` | Stops Caddy. The next `mxv up` of a workspace with a route starts it again. |
-| `mxv proxy trust` | Installs Caddy's local certificate authority in the system trust store. |
+| `mxv proxy trust` | Installs Caddy's local certificate authority in the system trust store. It needs a running proxy, which `mxv proxy install` starts also when no workspace declares a route. |
 | `mxv proxy install` | Finds Caddy and checks its version, starts it with the routes of every workspace, or with none, and then runs the trust step of `mxv proxy trust`. It skips the question when this machine already trusts the authority, so running it again changes nothing. |
 | `mxv proxy check` | Reads what the proxy needs and prints a row for each: the Caddy program, the HTTP and HTTPS addresses, the certificate authority, a running Caddy, on macOS the forwarder, and the extra host names. It exits with `mxv::proxy::check_failed` when a row is `missing` or `failed`. It never starts Caddy, loads a configuration, takes the proxy's lock or trusts anything. |
 | `mxv proxy forward install` | On macOS, installs the forwarder, which gives each route's name no port, or brings it up to date. A person types the password for sudo. See "Names without a port on a Mac". |
@@ -2235,7 +2249,7 @@ and prints the line to add when the name does not resolve only to a loopback
 address:
 
 ```
-note: local.app.example.com does not resolve to this machine; add this line to /etc/hosts: 127.0.0.1 local.app.example.com
+note: local.app.example.com does not resolve to this machine; a line for it in /etc/hosts sends that name, which the workspace's mxv.toml chose, to this machine for every program; add this line to /etc/hosts: 127.0.0.1 local.app.example.com
 ```
 
 `mxv proxy status` and `mxv proxy check` report the same.
@@ -2421,8 +2435,9 @@ host, so you can judge the host before you sign in to it.
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's
 `sign_in`. When a person runs it at a terminal, `mxv preflight` lists each
-secret whose check and `sign_in` are not yet approved together, and asks
-`[y/N]`. A yes adds a line of the
+secret whose check and `sign_in` are not yet approved together. It then repeats
+each secret and its check in short, gives the number of the checks that a yes
+runs, says that they run outside the sandbox, and asks `[y/N]`. A yes adds a line of the
 scope, the secret's name, the check's words and the `sign_in` to
 `$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
 approval covers every workspace of the same repositories that declares the
@@ -2617,9 +2632,10 @@ reports `merged`, with every file it read in `manifest_paths`.
   `data`. So that no data is left behind in the old volume, `add` refuses
   with `mxv::volume::renamed` while such an old volume exists, before it
   clones anything. It checks only when the workspace reads the first
-  repository's `mxv.toml`; a workspace manifest keeps its volume names. Its hint gives the commands that copy each old
-  volume's data into the new one and delete the old one; deleting the old
-  volume alone drops its data.
+  repository's `mxv.toml`; a workspace manifest keeps its volume names. Its
+  first step gives the docker commands that copy each old volume's data into
+  the new one. A person then deletes the old volumes and runs the add again;
+  deleting an old volume without the copy drops its data.
 - The workspace manifest keeps its names as written, and its units may
   depend on the checkouts' prefixed names and use their prefixed ports.
   Its paths, such as a process's `cwd` or a `disposable` glob, are
@@ -2649,7 +2665,7 @@ reports `merged`, with every file it read in `manifest_paths`.
   A folder that the workspace has no checkout of, and that the workspace
   manifest does not mark deployed, fails `up` with
   `mxv::manifest::no_checkout` before anything starts, and its recovery is
-  the `mxv add` that adds the repository under that folder. A workspace
+  the `mxv add` that adds the repository under that folder to the workspace. A workspace
   with one checkout refuses every such name the same way. The folder
   comes from the file, so a checkout added under another folder with
   `--as` does not meet the name, and a checkout that `--as` gives that
@@ -2882,9 +2898,10 @@ is never followed. It refuses, and changes nothing, in these cases:
 - The workspace has named docker volumes. A volume may hold the only copy of a
   database, and docker cannot tell cheaply whether a volume holds data, so
   mxv treats every volume as holding data. The refusal is
-  `mxv::workspace::volumes`, which lists the volumes, and its hint repeats
-  the refused command's flags with `--delete-volumes`, which deletes them
-  after the workspace is removed. `--force` does not delete volumes. mxv
+  `mxv::workspace::volumes`, which lists the volumes. Its next steps repeat
+  the refused command's flags with `--delete-volumes`, first as a dry run and
+  then for a person who has copied the data out, because the removal deletes
+  the volumes. `--force` does not delete volumes. mxv
   also removes the workspace's stopped containers. A dry run lists the
   containers that the removal removes and, with `--delete-volumes`, the
   volumes that it deletes. When the workspace has run containers and
@@ -2911,12 +2928,12 @@ is never followed. It refuses, and changes nothing, in these cases:
   disposable, such as `data/`, is deleted only when the person confirms it
   at the prompt, which names it, or passes `--force`. With `--yes` alone,
   the removal refuses with `mxv::workspace::ignored_files` and changes
-  nothing. The refusal's message and its `paths` field list those paths.
-  Its first step is `mxv clean NAME --disposable --idle 0s --dry-run`,
-  which shows what the clean would free and deletes nothing, and its next
-  step is `mxv clean NAME --disposable --idle 0s --yes`, which deletes the
-  workspace's disposable set, those paths with it, and no file outside
-  that set. `mxv archive -w NAME --yes` refuses such paths in the same way, with
+  nothing. The refusal's message and its `paths` field list those paths, and
+  its steps do not repeat them. The first step is to move them out of the
+  workspace and to run the removal again. The next ones are for a person at a
+  terminal: `mxv clean NAME --disposable --idle 0s`, which deletes the
+  workspace's disposable set, those paths with it, and no file outside that
+  set, and the removal itself. `mxv archive -w NAME --yes` refuses such paths in the same way, with
   `mxv::archive::manifest_disposable`. Its first step is to move the paths out
   of the workspace and run the archive again, which loses nothing. The same
   `mxv clean`, which skips a workspace in use, and the archive itself come
@@ -2956,6 +2973,9 @@ is never followed. It refuses, and changes nothing, in these cases:
 - git lists a worktree as locked for a reason other than `initializing`.
   The refusal is `mxv::checkout::locked`, and its next step names the
   `git worktree unlock` command to run when nothing else uses the checkout.
+  While the checkout's directory is away, such as on a disk that is not
+  mounted, the step says to put it back first, because the lock keeps git's
+  entry of it.
   A lock with the reason `initializing`, which a killed `git worktree add`
   leaves, is removed without asking.
 
@@ -2984,11 +3004,21 @@ never deletes an unmerged branch. The merge check reads the base as the
 repository last fetched it, so a branch that was merged by squashing reads as
 unmerged and is kept.
 
-Each refusal's next step names the `mxv remove` command to run after fixing the
-cause, and the refusals that a flag overrides also offer that command as an
-alternative, such as `mxv remove <name> --force --yes`. Each command keeps
-the flags that the refused run gave and has `--yes`, so it runs without a
-terminal. After a removal that kept an unmerged branch, the record is gone,
+No refusal finds three kinds of work, which a removal deletes with the
+checkout: an edit of a file that git's index marks skip-worktree or
+assume-unchanged, and a stash entry or an ignored file inside a submodule. A
+removal also deletes the workspace manifest, which a person may have written,
+the service data, and the secrets that mxv saved for the workspace in the
+login Keychain. The dry run, the question and each step that repeats a removal
+name them.
+
+Each refusal's first step says how to keep what stopped the removal, and then
+runs the same command again. When a flag of that command can lose work or
+data, or when the workspace changed after the command read it, the step is the
+command's dry run, and a person at a terminal runs the command itself. The
+refusals that a flag overrides then offer the removal with that flag, such as
+`mxv remove <name> --force`, also for a person. Such a step has no `--yes` and
+says everything that the removal deletes. After a removal that kept an unmerged branch, the record is gone,
 so the result names the `git branch -D` command that deletes the branch; a
 dry run names the `mxv remove` command with `--delete-unmerged` instead.
 
@@ -3006,8 +3036,8 @@ the workspace may change while mxv waits for the answer. When a new check
 refuses the removal, mxv reports that refusal and removes nothing. When the
 removal would lose more than mxv showed, such as a new untracked file under
 `--force` or a new commit on a detached `HEAD` under `--delete-unmerged`, it
-refuses with `mxv::workspace::changed`, whose recovery is the dry run that
-shows the new plan. It also refuses with `mxv::workspace::changed`, before it
+refuses with `mxv::workspace::changed`, whose next step is the dry run that
+shows the new plan, and the removal again for a person. It also refuses with `mxv::workspace::changed`, before it
 stops or deletes anything, when the workspace's record is another one than
 the question was about, such as a workspace that another command removed and
 made again under the name, and when docker holds a volume that the question
@@ -3681,7 +3711,7 @@ workspaces are still cleaned, and `clean` exits with 1. When a path cannot
 be deleted in full, such as a directory without write permission, `clean`
 goes on with the path's other entries and with the workspace's other paths.
 The workspace then fails with `mxv::file::unwritable`, whose `path` names
-the first entry that could not be deleted, and whose hint names the
+the first entry that could not be deleted, and whose next step names the
 directory that needs write permission, `deleted` lists the paths that
 were deleted, and `freed` gives the bytes freed.
 

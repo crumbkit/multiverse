@@ -1,80 +1,36 @@
-//! The form in which mxv shows text that it did not choose, such as a
-//! folder's name, an error, or the name of an object that a unit made.
+//! The form in which mxv shows text that it did not choose, whose rules phase
+//! holds.
 
-use std::cmp::Ordering;
+pub use phase::{each_in_quotes, in_quotes, printable};
 
-/// Returns `text` with each control character, each format character and
-/// each line or paragraph separator written as its Unicode escape, such as
-/// `\u{1b}`, so a folder name, an error or an object's name cannot hide or
-/// rewrite the lines that mxv prints, and a name that holds an invisible
-/// format character prints differently from the same name without it.
-#[must_use]
-pub fn printable(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    for character in text.chars() {
-        if escaped(character) {
-            shown.extend(character.escape_unicode());
-        } else {
-            shown.push(character);
-        }
+/// Returns `value` between backticks when it holds nothing that [`in_quotes`]
+/// escapes, and as [`in_quotes`] shows it otherwise, for the `AGENTS.md` of a
+/// workspace, whose text stays the same for a plain name.
+pub(crate) fn in_code(value: &(impl std::fmt::Display + ?Sized)) -> String {
+    let (plain, quoted) = (value.to_string(), in_quotes(value));
+    if quoted.len() == plain.len() + 2 {
+        format!("`{plain}`")
+    } else {
+        quoted
     }
-    shown
 }
 
-/// Reports whether [`printable`] replaces `character` with its escape.
-fn escaped(character: char) -> bool {
-    character.is_control() || is_format(character) || matches!(character, '\u{2028}' | '\u{2029}')
+/// Returns `path` as [`in_quotes`] shows it.
+pub(crate) fn path_in_quotes(path: &std::path::Path) -> String {
+    in_quotes(&path.display())
 }
 
-/// Reports whether `character` is in Unicode general category Cf, a format
-/// character.
-fn is_format(character: char) -> bool {
-    let point = u32::from(character);
-    FORMAT
-        .binary_search_by(|&(first, last)| {
-            if last < point {
-                Ordering::Less
-            } else if first > point {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        })
-        .is_ok()
+/// Reads `bytes` as JSON. An error can repeat words of the file that `bytes`
+/// come from, so its text stands as [`in_quotes`] writes it.
+pub(crate) fn read_json<'a, T: serde::Deserialize<'a>>(
+    bytes: &'a [u8],
+) -> Result<T, serde_json::Error> {
+    serde_json::from_slice(bytes).map_err(|error| serde::de::Error::custom(in_quotes(&error)))
 }
 
-/// The code-point ranges of general category Cf in Unicode 16.0, sorted, with
-/// the first and last code point of each range.
-///
-/// RUST-10: the standard library has no test for general category Cf, and a
-/// crate of Unicode tables would be a dependency for 21 ranges. crumbkit
-/// keeps the same table in its `output::table` module, which is private to
-/// it. This table is updated by hand from `UnicodeData.txt` when a new
-/// Unicode version adds a format character. Until then, a format character
-/// added after Unicode 16.0 prints unescaped.
-const FORMAT: &[(u32, u32)] = &[
-    (0x00AD, 0x00AD),
-    (0x0600, 0x0605),
-    (0x061C, 0x061C),
-    (0x06DD, 0x06DD),
-    (0x070F, 0x070F),
-    (0x0890, 0x0891),
-    (0x08E2, 0x08E2),
-    (0x180E, 0x180E),
-    (0x200B, 0x200F),
-    (0x202A, 0x202E),
-    (0x2060, 0x2064),
-    (0x2066, 0x206F),
-    (0xFEFF, 0xFEFF),
-    (0xFFF9, 0xFFFB),
-    (0x110BD, 0x110BD),
-    (0x110CD, 0x110CD),
-    (0x13430, 0x1343F),
-    (0x1BCA0, 0x1BCA3),
-    (0x1D173, 0x1D17A),
-    (0xE0001, 0xE0001),
-    (0xE0020, 0xE007F),
-];
-
-#[cfg(test)]
-mod tests;
+/// Returns `path` inside the first of the checkouts `folders`, or inside `api`
+/// when there is none, as the example of a message shows it.
+pub(crate) fn inside_first(folders: &[String], path: &str) -> String {
+    let folder = folders.first().map_or("api", String::as_str);
+    in_quotes(&format!("{folder}/{path}"))
+}

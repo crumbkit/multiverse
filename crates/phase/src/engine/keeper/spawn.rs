@@ -24,6 +24,7 @@ use crate::engine::keeper::logfile::{diagnostic_log, open_append};
 use crate::engine::keeper::spec::{EndLine, GO, HANDSHAKE_PREFIX, Handshake, KeeperSpec};
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
+use crate::printable::in_quotes;
 use crate::record::process::{Processes, Start, System};
 use crate::record::run::{Exit, HostProcess};
 
@@ -312,7 +313,7 @@ pub(crate) fn spawn(launch: &Launch<'_>, before_go: BeforeGo<'_>) -> Result<Kept
     let stderr = open_append(&diagnostics).map_err(|error| {
         keeper_failed(format!(
             "the keeper's diagnostic log {} cannot be opened: {error}",
-            diagnostics.display()
+            in_quotes(&diagnostics.display())
         ))
     })?;
     let mut command = keeper_command(launch, stderr.into());

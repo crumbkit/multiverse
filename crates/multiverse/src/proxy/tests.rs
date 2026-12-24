@@ -222,7 +222,7 @@ fn a_held_address_fails_with_port_held_naming_the_address_and_the_key() {
 }
 
 #[test]
-fn a_missing_caddy_fails_naming_the_install_command_and_the_config_key() {
+fn a_missing_caddy_fails_naming_the_config_key_and_no_command_to_run() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().join("records"));
     workspace(
@@ -247,8 +247,9 @@ fn a_missing_caddy_fails_naming_the_install_command_and_the_config_key() {
         ProxyError::CaddyMissing { named: None, .. }
     ));
     let text = error.to_string();
-    assert!(text.contains("brew install caddy"), "{text}");
-    assert!(text.contains("`caddy`"), "{text}");
+    // The steps beside the message leave an install to a person.
+    assert!(!text.contains("brew"), "{text}");
+    assert!(text.contains("`caddy` in \""), "{text}");
 }
 
 #[test]
@@ -310,7 +311,7 @@ fn a_version_without_a_major_and_minor_is_unusable_and_names_what_was_printed() 
         process::Version::Found(version) => panic!("found {version}"),
     };
     let devel = reason("devel");
-    assert!(devel.contains("`devel`"), "{devel}");
+    assert!(devel.contains("\"devel\""), "{devel}");
     assert!(devel.contains("no major and minor"), "{devel}");
     assert_eq!(reason(""), "it did not print a version");
 }
@@ -360,7 +361,7 @@ fn a_caddy_that_fails_is_unusable_and_names_the_first_line_it_wrote_on_standard_
     );
     std::fs::set_permissions(&caddy, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(
-        matches!(process::version(&caddy), process::Version::Unusable(reason) if reason == "broken install")
+        matches!(process::version(&caddy), process::Version::Unusable(reason) if reason == "\"broken install\"")
     );
 }
 
@@ -389,7 +390,7 @@ fn a_caddy_with_an_unparseable_version_is_refused_as_missing() {
     );
     let error = proxy.sync(&store, SyncMode::Start, true).unwrap_err();
     assert!(
-        matches!(error, ProxyError::CaddyMissing { ref reason, .. } if reason.contains("`devel`")),
+        matches!(error, ProxyError::CaddyMissing { ref reason, .. } if reason.contains("\"devel\"")),
         "{error}"
     );
 }

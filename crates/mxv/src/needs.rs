@@ -24,10 +24,10 @@ use std::process::ExitCode;
 
 use clap::Args;
 use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row, Run};
+use multiverse::in_quotes;
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{
     Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
-    printable,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -160,7 +160,7 @@ impl fmt::Display for NeedsFailure {
             Self::NotACheckout { dir } => write!(
                 formatter,
                 "{} is missing or is outside any git checkout, so mxv reads no needs from it",
-                printable(dir)
+                in_quotes(dir)
             ),
             Self::OriginNotHosted {
                 dir,
@@ -168,12 +168,12 @@ impl fmt::Display for NeedsFailure {
             } => write!(
                 formatter,
                 "the origin of the checkout {} is a URL {refusal}, so mxv cannot give its origin key",
-                printable(dir)
+                in_quotes(dir)
             ),
             Self::NoOrigin { dir } | Self::OriginNotHosted { dir, refusal: None } => write!(
                 formatter,
                 "the checkout {} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot give its origin key",
-                printable(dir)
+                in_quotes(dir)
             ),
         }
     }
@@ -295,9 +295,10 @@ impl WarningRow {
     /// Returns the warning as one line that names its file, line and
     /// code, such as `mxv.toml:30: mxv::needs::moved: ...`.
     pub(crate) fn line_text(&self) -> String {
-        let place = self
-            .line
-            .map_or_else(|| self.file.clone(), |line| format!("{}:{line}", self.file));
+        let place = self.line.map_or_else(
+            || in_quotes(&self.file),
+            |line| format!("{}:{line}", in_quotes(&self.file)),
+        );
         format!("{place}: {}: {}", self.code, self.message)
     }
 }
@@ -467,11 +468,11 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
         provides: Vec::new(),
         warnings: Vec::new(),
     };
-    let Some(manifest) = Manifest::read(&root).map_err(RunFailure::Manifest)? else {
+    let Some(manifest) = Manifest::read(&root).map_err(RunFailure::manifest)? else {
         return Ok(row);
     };
     let text = Manifest::read_text(&root.join(MANIFEST_FILE))
-        .map_err(RunFailure::Manifest)?
+        .map_err(RunFailure::manifest)?
         .unwrap_or_default();
     let parsed = needs::parse(&text, &|unit| manifest.unit(unit).is_some());
     let bound = needs::need_variables(&manifest, &root)

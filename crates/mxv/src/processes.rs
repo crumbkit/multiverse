@@ -10,20 +10,20 @@ use std::path::{Path, PathBuf};
 
 use crumbkit::{Batch, Document, Listing, Run, Stream};
 use multiverse::{
-    Approvals, AskedSecret, BuildsPassed, DownOutcome, DownResult, Error, Git, Granting, Manifest,
-    ManifestError, Marker, Needed, Reclaimed, Runs, SecretAsk, Store, SyncMode, UpOutcome, Volumes,
-    Workspace, WorkspaceLock, WorkspaceName, WorkspaceState,
+    Approvals, BuildsPassed, DownOutcome, DownResult, Error, Git, Granting, Manifest,
+    ManifestError, Marker, Needed, Reclaimed, Runs, Store, SyncMode, UpOutcome, Volumes, Workspace,
+    WorkspaceLock, WorkspaceName, WorkspaceState, in_quotes,
 };
 use std::time::Duration;
 
 use crate::cli::{PortsResetArgs, ProcessesArgs, StatusArgs};
 use crate::endpoints::{self, StatusRow};
 use crate::environment::Environment;
-use crate::failures::{MxvFailure, shown};
-use crate::grants::{printable, question};
+use crate::failures::MxvFailure;
+use crate::grants::{question, secret_question};
 use crate::proxy::{self, Served};
 use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
-use crate::run_failures::RunFailure;
+use crate::run_failures::{RunFailure, Start};
 use crate::verbs;
 use building::Building;
 pub(crate) use building::{Interrupted, finish_interruptible};
@@ -99,11 +99,22 @@ pub(crate) struct Context {
     pub(crate) workspace: Workspace,
     /// The processes that the command line names after the workspace.
     processes: Vec<String>,
+    /// Whether the command is `mxv restart`.
+    restart: bool,
     /// The checks and `sign_in`s that a person approved for the workspace.
     approvals: Approvals,
 }
 
 impl Context {
+    /// Returns the command that a person runs again to grant what its units
+    /// ask for.
+    fn starting(&self) -> Start<'_> {
+        Start {
+            units: &self.processes,
+            restart: self.restart,
+        }
+    }
+
     /// Narrows the mark that `mxv reclaim` left on the workspace once
     /// `up`, `restart` or `down` has started or stopped the processes
     /// `names`, or every process when `names` is empty, while the command
@@ -181,7 +192,7 @@ impl Context {
             Ok(Marker::Written | Marker::Present) => return Ok(()),
             Ok(Marker::Blocked(path)) => format!(
                 "{} is not a file, so deadband cannot show the workspace of a job run by hand in it",
-                path.display()
+                in_quotes(&path.display())
             ),
             Err(error) => format!(
                 "mxv {error}, so deadband cannot show the workspace of a job run by hand in it"
@@ -220,6 +231,7 @@ pub(crate) fn context(
         approvals: crate::preflight::approvals(environment, &workspace),
         workspace,
         processes: processes.to_vec(),
+        restart: false,
     })
 }
 
@@ -276,7 +288,9 @@ fn checkout(workspace: &Workspace) -> &Path {
 /// manifest or else the checkout's `mxv.toml`, or `None` when it has
 /// neither.
 fn manifest(workspace: &Workspace) -> Result<Option<Manifest>, RunFailure> {
-    workspace.manifest().map_err(RunFailure::Manifest)
+    workspace
+        .manifest()
+        .map_err(RunFailure::manifest_of(workspace))
 }
 
 /// Returns the workspace's manifest, or `None` when it has none or it does
@@ -328,7 +342,7 @@ fn start_warnings(workspace: &Workspace, manifest: &Manifest) -> Vec<String> {
             .map_or_else(|| workspace.manifest_file(), Path::to_path_buf);
         warnings.push(format!(
             "the manifest {} declares no units and no services, so mxv started nothing",
-            path.display()
+            in_quotes(&path.display())
         ));
     }
     warnings
@@ -415,7 +429,12 @@ fn ask_first(
     if output.no_input() || !crate::person_can_answer() {
         return Ok(());
     }
-    ask_person(&mut |text| crate::ask(output, text), context, units)
+    ask_person(
+        &mut |text| crate::ask(output, text),
+        crate::screen(),
+        context,
+        units,
+    )
 }
 
 /// Asks a person, by passing each question to `answer`, to grant the
@@ -439,6 +458,7 @@ fn ask_first(
 /// here; the units that need the secrets fail alone under the lock.
 fn ask_person(
     answer: &mut dyn FnMut(&str) -> bool,
+    screen: crate::question::ending::Screen,
     context: &Context,
     units: impl FnOnce(&Manifest) -> Vec<String>,
 ) -> Result<(), crumbkit::Error> {
@@ -463,11 +483,15 @@ fn ask_person(
         .granting(&id, &context.workspace, &manifest, &names)
         .map_err(MxvFailure::from)?;
     if let Granting::Asks(ask) = granting {
-        let text = question(ask.repository(), ask.paths(), ask.growth());
+        let text = question(screen, ask.repository(), ask.paths(), ask.growth());
         if !answer(&text) {
-            return Err(
-                RunFailure::not_granted(context.workspace.name.as_str(), &ask, true).into(),
-            );
+            return Err(RunFailure::not_granted(
+                context.workspace.name.as_str(),
+                &ask,
+                true,
+                context.starting(),
+            )
+            .into());
         }
         context.runs.grant(&ask).map_err(MxvFailure::from)?;
     }
@@ -475,46 +499,12 @@ fn ask_person(
         .runs
         .secret_granting(&id, &context.workspace, &manifest, &names)
     {
-        let text = secret_question(&ask);
+        let text = secret_question(screen, &ask, &manifest);
         if answer(&text) {
             context.runs.grant_secrets(&ask).map_err(MxvFailure::from)?;
         }
     }
     Ok(())
-}
-
-/// Returns the question, which names no value, that asks a person to let mxv
-/// read the secrets that `ask` names: the repository, then each secret's unit,
-/// variable, source and file, then `Grant them?`, to which [`crate::ask`]
-/// adds ` [y/N] `. [`printable`] escapes all but the unit and the variable,
-/// which are validated names.
-fn secret_question(ask: &SecretAsk) -> String {
-    let paths: Vec<String> = ask
-        .paths()
-        .iter()
-        .map(|path| printable(&shown(path)))
-        .collect();
-    let mut text = format!(
-        "Repository {} ({}) asks mxv to read these secrets:\n",
-        printable(ask.repository()),
-        paths.join(", ")
-    );
-    for AskedSecret {
-        unit,
-        variable,
-        source,
-        file,
-        ..
-    } in ask.secrets()
-    {
-        text.push_str(&format!(
-            "  {unit} reads {variable} from {}, as {} says\n",
-            printable(&source.granted_words()),
-            printable(&shown(file))
-        ));
-    }
-    text.push_str("Grant them?");
-    text
 }
 
 /// Starts the units that `args` names and their dependencies, then warns of unused databases.
@@ -820,6 +810,7 @@ pub(crate) fn restart(
     served: &mut Served,
 ) -> Result<Result<Started, Interrupted>, crumbkit::Error> {
     let mut context = context(environment, args.workspace.as_ref(), &args.processes)?;
+    context.restart = true;
     let manifest = required_manifest(&context)?;
     if let Err(unknown) = manifest.start_order(&context.processes) {
         return Err(RunFailure::UnknownProcess {
@@ -880,7 +871,7 @@ pub(crate) fn status(
     Ok(Listing::from_all(rows, None).summary(StatusSummary::new(
         &context.workspace,
         manifest.as_ref(),
-        error.map(RunFailure::Manifest).as_ref(),
+        error.map(RunFailure::manifest).as_ref(),
         checkouts,
     )))
 }
@@ -1050,6 +1041,7 @@ pub(crate) fn reclaim_stop(
         runs: environment.runs()?,
         workspace: workspace.clone(),
         processes: Vec::new(),
+        restart: false,
         approvals: Approvals::none(),
     };
     let lock = match context.lock() {

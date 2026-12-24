@@ -590,8 +590,8 @@ impl fmt::Display for BadOwner {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "{:?} is not a numeric uid or uid:gid such as 999:999",
-            self.0
+            "{} is not a numeric uid or uid:gid such as 999:999",
+            crate::printable::in_quotes(&self.0)
         )
     }
 }

@@ -949,7 +949,7 @@ fn a_prefixed_postgres_service_over_56_bytes_is_refused_and_names_as() {
     assert_eq!(
         error.to_string(),
         format!(
-            "mxv.toml of the checkout {long}: the postgres service `{long}-db` has a merged name of 57 bytes, more than the 56 that its group role leaves within PostgreSQL's limit of 63"
+            "mxv.toml of the checkout \"{long}\": the postgres service `{long}-db` has a merged name of 57 bytes, more than the 56 that its group role leaves within PostgreSQL's limit of 63"
         )
     );
 }

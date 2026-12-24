@@ -12,7 +12,6 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use clap::Args;
 use crumbkit::{Document, DryRun, Listing, Prose, Run, Yes};
-use multiverse::Host;
 use multiverse::health::{self, Broken, Problem};
 use multiverse::phase::host::TableEntry;
 use multiverse::{
@@ -20,8 +19,9 @@ use multiverse::{
     ArchiveRecords, ArchiveState, Archived, ArchivedCheckout, Archives, DisposablePath, FinishDone,
     Finished, Git, IgnoredEntry, IgnoredKind, KEPT_NAMESPACE, Lifecycle, Mode, PutBack,
     Restoration, RestorePlanned, Uncommitted, Volumes, VolumesAsked, Workspace, WorkspaceName,
-    Workspaces, printable,
+    Workspaces,
 };
+use multiverse::{Host, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -311,7 +311,7 @@ pub(crate) fn counted(count: usize, one: &str, many: &str) -> String {
 }
 
 /// Returns `items` joined as a sentence joins them, such as `a, b and c`.
-pub(crate) fn listed(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [only] => only.clone(),
@@ -320,17 +320,23 @@ pub(crate) fn listed(items: &[String]) -> String {
 }
 
 /// Returns the sentence that ends the question of a command that deletes
-/// the docker volumes `names`, such as ` It deletes the docker volumes a and
-/// b and the data in them.`, or nothing when there is no volume. `mxv
+/// the docker volumes `names`, such as ` It deletes the docker volumes "a" and
+/// "b" and the data in them.`, or nothing when there is no volume. `mxv
 /// remove`, `mxv remove --archived` and `mxv archive` use it.
 pub(crate) fn volumes_clause(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [only] => format!(" It deletes the docker volume {only} and the data in it."),
-        _ => format!(
-            " It deletes the docker volumes {} and the data in them.",
-            listed(names)
+        [only] => format!(
+            " It deletes the docker volume {} and the data in it.",
+            in_quotes(only)
         ),
+        _ => {
+            let names: Vec<String> = names.iter().map(in_quotes).collect();
+            format!(
+                " It deletes the docker volumes {} and the data in them.",
+                and_list(&names)
+            )
+        }
     }
 }
 
@@ -792,7 +798,7 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
     let mut text = format!(
         "Archive the workspace {}? It keeps each checkout's commit in a pin and deletes {}.",
         workspace.name,
-        workspace.path.display()
+        crate::question::seen(&workspace.path)
     );
     if !running.is_empty() {
         text.push_str(&format!(" It stops {}.", running.join(", ")));
@@ -807,7 +813,7 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
         .uncommitted
         .iter()
         .filter(|work| !work.changes.is_empty())
-        .map(|work| printable(&work.folder))
+        .map(|work| in_quotes(&work.folder))
         .collect();
     if !uncommitted.is_empty() {
         text.push_str(&format!(
@@ -818,11 +824,11 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
     let ignored = IgnoredRow::planned(plan);
     if !ignored.is_empty() {
         let count: usize = ignored.iter().map(|row| row.paths.len()).sum();
-        let folders: Vec<String> = ignored.iter().map(|row| printable(&row.folder)).collect();
+        let folders: Vec<String> = ignored.iter().map(|row| in_quotes(&row.folder)).collect();
         text.push_str(&format!(
             " It keeps {} of {} in a private file that only you can read, and restore writes them back.",
             counted(count, "ignored file", "ignored files"),
-            listed(&folders)
+            and_list(&folders)
         ));
     }
     if !plan.lost.is_empty() {
@@ -1152,7 +1158,7 @@ fn restored_already(
             let lifecycle = Lifecycle::new(workspaces, records, &runs);
             stale_pins = match workspaces
                 .plan_restore(records, name, restore_options(args))
-                .map_err(MxvFailure::from)?
+                .map_err(|error| refused.restore_error(error))?
             {
                 RestorePlanned::Unchanged { stale: Some(again) } if again.id == confirmed.id => {
                     // The record is read again under the lock, so a stale
@@ -1167,10 +1173,7 @@ fn restored_already(
                         }
                         ArchiveDeleted::Unchanged => None,
                         ArchiveDeleted::Changed | ArchiveDeleted::VolumesInUse(_) => {
-                            return Err(MxvFailure::RestoreChanged {
-                                name: name.to_string(),
-                            }
-                            .into());
+                            return Err(refused.restore_changed());
                         }
                     }
                 }
@@ -1180,10 +1183,7 @@ fn restored_already(
                     return Err(refused.restore_refusal(refusal).into());
                 }
                 RestorePlanned::Unchanged { .. } | RestorePlanned::Ready(_) => {
-                    return Err(MxvFailure::RestoreChanged {
-                        name: name.to_string(),
-                    }
-                    .into());
+                    return Err(refused.restore_changed());
                 }
             };
             drop(lock);
@@ -1271,7 +1271,7 @@ pub(crate) fn restore(
         .with_port_range(environment.port_range()?);
     let plan = match workspaces
         .plan_restore(&records, &name, restore_options(args))
-        .map_err(MxvFailure::from)?
+        .map_err(|error| refused.restore_error(error))?
     {
         RestorePlanned::Ready(plan) => *plan,
         RestorePlanned::Unchanged { stale } => {
@@ -1326,7 +1326,7 @@ pub(crate) fn restore(
     let missing_mirrors = plan.missing_mirrors.clone();
     let restored = match Lifecycle::new(&workspaces, &records, &runs)
         .restore(&plan)
-        .map_err(MxvFailure::from)?
+        .map_err(|error| refused.restore_error(error))?
     {
         Restoration::Done(restored) => *restored,
         // Another run restored the workspace after the question, so the
@@ -1344,10 +1344,7 @@ pub(crate) fn restore(
             return synced_rerun(output, environment, &name, result, served);
         }
         Restoration::Changed => {
-            return Err(MxvFailure::RestoreChanged {
-                name: name.to_string(),
-            }
-            .into());
+            return Err(refused.restore_changed());
         }
         Restoration::Refused(refusal) => return Err(refused.restore_refusal(refusal).into()),
         Restoration::Unrestored { stopped, why } => {
@@ -1571,6 +1568,7 @@ pub(crate) fn remove(
     );
     text.push_str(&volumes_clause(&names));
     text.push_str(&crate::verbs::services_clause(services.as_deref()));
+    text.push_str(crate::failures::removal::SECRETS_CLAUSE);
     text.push_str(&stopped::removal_clause(&stopped));
     crate::question::confirm(output, args.yes, &text)?;
     // The archive holds the only record of the volumes' stable id, so it
@@ -1587,6 +1585,7 @@ pub(crate) fn remove(
             Ok(Prose::new(
                 RemovalResult::of_archive(&removed.archive, names, warnings, false)
                     .with_services(removed.services.as_deref())
+                    .with_secrets(removed.secrets)
                     .with_stopped(&removed.stopped),
             ))
         }
@@ -1659,7 +1658,7 @@ fn archive_volumes(
             None,
             vec![format!(
                 "the docker volumes {} stay; `--delete-volumes` deletes them",
-                volumes.names().join(", ")
+                crate::question::listed(&volumes.names())
             )],
         )),
         Err(failure) if delete => Err(failure.into()),

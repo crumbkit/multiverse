@@ -31,12 +31,13 @@ use phase::SecretRead;
 use serde::Deserialize;
 use starmap::{Secret, Source, Spec};
 
-use super::{Declared, KEYCHAIN, SECRET_WAIT, SecretProblem};
+use super::{Declared, KEYCHAIN, SECRET_WAIT, SecretFailure, SecretProblem};
 use crate::clock;
 use crate::host_binary::find_program;
 use crate::manifest::{AwsField, HostSource, MANIFEST_FILE, Process};
 use crate::needs::Holder;
 use crate::phase_plan::{CallerEnvironment, Inputs, Unrunnable, UnrunnableKind, lexical, placed};
+use crate::printable::in_quotes;
 use crate::process::{Printed, read_printed};
 use crate::runs::ProcessNote;
 
@@ -104,8 +105,8 @@ impl SecretSource {
     }
 
     /// Returns what a person grants mxv to read, as the grant prompt names
-    /// it: a reference and its store, such as `op://vault/item/field in
-    /// 1password`, or a source and the command that reads it, such as
+    /// it: a reference in quotation marks and its store, such as
+    /// `"op://vault/item/field" in 1password`, or a source and the command that reads it, such as
     /// ``your GitHub login for github.com, through `gh auth token` ``. An
     /// AWS profile's words name the field, which its grant names too.
     #[must_use]
@@ -124,7 +125,10 @@ impl SecretSource {
                 }
             }
             Self::Reference { .. } | Self::Generated | Self::Saved => {
-                format!("{} in {}", self.described(), self.store())
+                let described = self
+                    .reference()
+                    .map_or_else(|| self.described(), |reference| in_quotes(&reference));
+                format!("{described} in {}", self.store())
             }
         }
     }
@@ -203,6 +207,19 @@ impl SourceFailure {
             }
             _ => format!("sign in with `{sign_in}`"),
         }
+    }
+}
+
+/// The reason mxv gives when no 1Password CLI is on PATH.
+pub(super) const NO_ONE_PASSWORD: &str = "mxv found no 1Password CLI, `op`, on PATH";
+
+impl SecretFailure {
+    /// Reports whether the value is missing because the 1Password CLI is not
+    /// on PATH, so no sign-in helps before a person installs it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn lacks_program(&self) -> bool {
+        matches!(&self.problem, SecretProblem::Unavailable { reason } if reason == NO_ONE_PASSWORD)
     }
 }
 
@@ -294,7 +311,7 @@ pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<S
     let mut table: toml::Table = spec
         .to_toml()
         .parse()
-        .map_err(|error: toml::de::Error| failed(error.message().to_owned()))?;
+        .map_err(|error: toml::de::Error| failed(in_quotes(error.message())))?;
     if let Some(declared) = table
         .get_mut("variables")
         .and_then(toml::Value::as_table_mut)

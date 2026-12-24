@@ -321,7 +321,7 @@ esac
     /// Returns the lines of the workspace that left only volumes.
     fn first_item(&self, verb: &str) -> String {
         format!(
-            "{verb} the docker volumes of the workspace id {VOLUMES_ONLY}, which no record holds, and the data in them:\n  docker volume {}\n  docker volume {}",
+            "{verb} the docker volumes of the workspace id {VOLUMES_ONLY}, which no record holds, and the data in them:\n  docker volume \"{}\"\n  docker volume \"{}\"",
             volume(VOLUMES_ONLY, "cache"),
             volume(VOLUMES_ONLY, "db"),
         )
@@ -331,7 +331,7 @@ esac
     /// with `why` before the colon.
     fn second_item(&self, verb: &str, why: &str) -> String {
         format!(
-            "{verb} phase's run record and logs of the workspace id {WITH_LOGS} (SIZE), which no record holds, with its docker volumes and the data in them{why}:\n  {}\n  docker volume {}\n  docker volume {}",
+            "{verb} phase's run record and logs of the workspace id {WITH_LOGS} (SIZE), which no record holds, with its docker volumes and the data in them{why}:\n  \"{}\"\n  docker volume \"{}\"\n  docker volume \"{}\"",
             self.logs(WITH_LOGS).display(),
             volume(WITH_LOGS, "books"),
             volume(WITH_LOGS, "photos"),
@@ -499,7 +499,7 @@ fn a_yes_deletes_exactly_the_named_paths_and_volumes() {
     assert_eq!(deleted.len(), 4, "{shown}");
     for name in &deleted {
         assert!(
-            question.contains(&format!("\n  docker volume {name}\n")),
+            question.contains(&format!("\n  docker volume \"{name}\"\n")),
             "a yes deleted {name}, which the question did not name: {question}"
         );
     }
@@ -521,7 +521,7 @@ fn a_volume_that_appears_after_the_question_keeps_its_whole_item() {
     assert!(shown.contains(&setup.first_item("mxv deleted")), "{shown}");
     assert!(
         shown.contains(&format!(
-            "mxv kept phase's run record and logs of the workspace id {WITH_LOGS} (SIZE), which no record holds, with its docker volumes and the data in them, because another command changed it after mxv listed it:\n  {}\n  {}\n  docker volume {}\n  docker volume {}",
+            "mxv kept phase's run record and logs of the workspace id {WITH_LOGS} (SIZE), which no record holds, with its docker volumes and the data in them, because another command changed it after mxv listed it:\n  \"{}\"\n  \"{}\"\n  docker volume \"{}\"\n  docker volume \"{}\"",
             setup.run_record(WITH_LOGS).display(),
             setup.logs(WITH_LOGS).display(),
             volume(WITH_LOGS, "books"),
@@ -651,7 +651,7 @@ fn a_volume_that_docker_refuses_to_delete_stays_with_the_logs_and_the_next_item_
     );
     assert!(
         shown.contains(&format!(
-            ". Part of it may be gone:\n  {}\n  docker volume {}\n  docker volume {photos}\n",
+            ". Part of it may be gone:\n  \"{}\"\n  docker volume \"{}\"\n  docker volume \"{photos}\"\n",
             setup.logs(WITH_LOGS).display(),
             volume(WITH_LOGS, "books"),
         )),
@@ -686,7 +686,7 @@ fn a_labelled_volume_that_mxv_did_not_make_is_kept_and_not_reported_as_deleted()
     assert_eq!(
         shown,
         format!(
-            "mxv kept the docker volume of the workspace id {VOLUMES_ONLY}, which no record holds, and the data in it, because docker holds no volume of it that mxv made:\n  docker volume copy-of.db\n"
+            "mxv kept the docker volume of the workspace id {VOLUMES_ONLY}, which no record holds, and the data in it, because docker holds no volume of it that mxv made:\n  docker volume \"copy-of.db\"\n"
         )
     );
     assert_eq!(setup.volumes(), ["copy-of.db"]);
@@ -699,7 +699,7 @@ fn the_question_names_the_ignored_files_of_a_moved_aside_archive() {
 
     let asked = Asked::start(&setup, &["repair", "--orphans", "--delete-aside"]);
     let lines = format!(
-        "an archive that mxv repair moved aside because its pins were gone (SIZE), with its ignored files:\n  {}\n  {}\n",
+        "an archive that mxv repair moved aside because its pins were gone (SIZE), with its ignored files:\n  \"{}\"\n  \"{}\"\n",
         aside.display(),
         data.display()
     );
@@ -726,7 +726,7 @@ fn the_question_names_a_run_record_its_logs_and_the_service_data() {
     assert_eq!(
         asked.question,
         format!(
-            "mxv would delete phase's run record and logs of the workspace id {WITH_LOGS} (SIZE), which no record holds:\n  {}\n  {}\nmxv would delete {} (SIZE), the service data of the workspace id {WITH_LOGS}, which no record holds.\n{PHASE}\nService data holds a workspace's PostgreSQL databases.\nDelete 3 paths? [y/N] ",
+            "mxv would delete phase's run record and logs of the workspace id {WITH_LOGS} (SIZE), which no record holds:\n  \"{}\"\n  \"{}\"\nmxv would delete \"{}\" (SIZE), the service data of the workspace id {WITH_LOGS}, which no record holds.\n{PHASE}\nService data holds a workspace's PostgreSQL databases.\nDelete 3 paths? [y/N] ",
             setup.run_record(WITH_LOGS).display(),
             setup.logs(WITH_LOGS).display(),
             services.display(),
@@ -749,7 +749,7 @@ fn the_question_about_one_leftover_names_its_path() {
     assert_eq!(
         asked.question,
         format!(
-            "mxv would delete {} (SIZE), the run files of triage, which no workspace has.\nDelete 1 path? [y/N] ",
+            "mxv would delete \"{}\" (SIZE), the run files of triage, which no workspace has.\nDelete 1 path? [y/N] ",
             files.display()
         )
     );
@@ -764,7 +764,7 @@ fn the_question_names_the_mysql_databases_of_orphaned_service_data() {
     let services = setup.root().join("data/mxv/services").join(WITH_LOGS);
     write(&services.join("mysql/ibdata1"), "");
     let item = format!(
-        "mxv would delete {} (SIZE), the service data of the workspace id {WITH_LOGS}, which no record holds.\n",
+        "mxv would delete \"{}\" (SIZE), the service data of the workspace id {WITH_LOGS}, which no record holds.\n",
         services.display()
     );
 

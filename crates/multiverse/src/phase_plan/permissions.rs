@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::{Unrunnable, UnrunnableKind, app_name, lexical, port_name};
+use crate::printable::{in_quotes, path_in_quotes};
 
 /// Returns the permissions of the app of the process `name`, whose source
 /// directory is `source`: its write paths, its listen ports as phase's port
@@ -35,8 +36,9 @@ pub(super) fn app_permissions(
                 kind: UnrunnableKind::Plan,
                 unit: Some(name.to_owned()),
                 message: format!(
-                    "the process `{name}` may write {path}, which is outside {}, the checkout it runs in",
-                    source.display()
+                    "the process `{name}` may write {}, which is outside {}, the checkout it runs in",
+                    in_quotes(path),
+                    path_in_quotes(source)
                 ),
             });
         };
@@ -45,7 +47,8 @@ pub(super) fn app_permissions(
                 kind: UnrunnableKind::Plan,
                 unit: Some(name.to_owned()),
                 message: format!(
-                    "the process `{name}` may write {path}, which is the whole checkout it runs in, whose `.git` a sandboxed process may only read"
+                    "the process `{name}` may write {}, which is the whole checkout it runs in, whose `.git` a sandboxed process may only read",
+                    in_quotes(path)
                 ),
             });
         }

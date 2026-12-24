@@ -31,6 +31,7 @@ mod name;
 mod net;
 mod phase;
 mod plan;
+mod printable;
 pub mod random;
 mod record;
 mod report;
@@ -84,6 +85,7 @@ pub use crate::plan::{
     OnceWithoutOneshot, PermissionProblem, Permissions, Plan, PlanError, ProcessKind, ProcessPlan,
     ProcessProblem, RunnerKind, SecretDelivery, SourceProblem,
 };
+pub use crate::printable::{each_in_quotes, in_quotes, printable};
 pub use crate::record::{
     BadContainerId, BadDockerName, ContainerId, DockerCause, DockerContext, DockerError,
     DockerKind, DockerName, ForeignObject, Handle, MOST_DOCKER_MESSAGE_BYTES,

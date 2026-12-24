@@ -21,6 +21,7 @@ use std::path::Path;
 use crate::backend::Backend;
 use crate::disposable::{CLONE_NEVER, PathGlob};
 use crate::error::Error;
+use crate::printable::{in_quotes, path_in_quotes};
 use crate::record::{Checkout, Workspace};
 use crate::workspaces::{Entry, Mode, Workspaces};
 
@@ -75,12 +76,13 @@ fn warning(checkout: &Path, path: &str, error: &io::Error) -> String {
     if cannot_clone(error) {
         format!(
             "the file system of {} {UNSUPPORTED}, so mxv cloned no ignored directory and copied nothing",
-            checkout.display()
+            path_in_quotes(checkout)
         )
     } else {
         format!(
             "mxv stopped cloning ignored directories into {} when cloning {path} failed: {error}; mxv never copies them in full",
-            checkout.display()
+            path_in_quotes(checkout),
+            path = in_quotes(&path)
         )
     }
 }

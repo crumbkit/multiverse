@@ -934,7 +934,10 @@ fn unrunnable_write(write: &str) -> crate::phase_plan::Unrunnable {
 fn a_workspace_manifests_write_path_outside_the_checkout_its_process_runs_in_is_unrunnable() {
     let message = unrunnable_write("/work/triage/api/target").message;
     assert!(message.contains("/work/triage/api/target"), "{message}");
-    assert!(message.contains("outside /work/triage/web"), "{message}");
+    assert!(
+        message.contains("outside \"/work/triage/web\""),
+        "{message}"
+    );
 }
 
 #[test]

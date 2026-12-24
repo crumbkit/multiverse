@@ -7,6 +7,7 @@ use std::io;
 
 use super::hosts::{self, Resolution, Resolver};
 use super::{Proxy, ProxyError, Store, caddy_config, declared, ports, process};
+use crate::printable::{in_quotes, path_in_quotes};
 
 /// How one check came out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +130,18 @@ impl Proxy {
                 } else {
                     CheckState::Missing
                 };
-                let mut row = CheckRow::new("hosts", state, found.detail(&name));
+                let listing: Vec<String> = derived
+                    .served
+                    .iter()
+                    .filter(|route| route.extra.contains(&name))
+                    .map(|route| route.workspace.to_string())
+                    .collect();
+                let detail = format!(
+                    "{}; the mxv.toml of the workspace {} lists that name, and a line for it in /etc/hosts sends it to this machine for every program",
+                    found.detail(&name),
+                    listing.join(" and ")
+                );
+                let mut row = CheckRow::new("hosts", state, detail);
                 row.notes.extend(found.advice(&name));
                 rows.push(row);
             }
@@ -185,14 +197,14 @@ impl Proxy {
             Ok((path, version)) => CheckRow::new(
                 "caddy",
                 CheckState::Ok,
-                format!("{}, version {version}", path.display()),
+                format!("{}, version {}", in_quotes(&path.display()), in_quotes(&version)),
             ),
             Err(ProxyError::CaddyTooOld { path, found, .. }) => CheckRow::new(
                 "caddy",
                 CheckState::Failed,
                 format!(
-                    "{} is version {found}; mxv needs 2.8 or later",
-                    path.display()
+                    "{} is version {found}; mxv needs 2.8 or later, which a person installs",
+                    path_in_quotes(&path), found = in_quotes(&found)
                 ),
             ),
             Err(ProxyError::CaddyMissing {
@@ -204,11 +216,11 @@ impl Proxy {
                 CheckState::Missing,
                 match named {
                     Some(path) => format!(
-                        "{} does not run: {reason}; set `caddy` in {} to Caddy 2.8 or later",
-                        path.display(),
-                        config.display()
+                        "{} does not run: {reason}; a person sets `caddy` in {} to Caddy 2.8 or later",
+                        path_in_quotes(&path),
+                        path_in_quotes(&config)
                     ),
-                    None => "no executable named caddy on PATH; install Caddy 2.8 or later, for example `brew install caddy`".to_owned(),
+                    None => "no executable named caddy on PATH; a person installs Caddy 2.8 or later, for example with `brew install caddy`".to_owned(),
                 },
             ),
             Err(error) => CheckRow::new("caddy", CheckState::Failed, error.to_string()),
@@ -259,8 +271,8 @@ impl Proxy {
                     name,
                     CheckState::Failed,
                     format!(
-                        "{address} is held by another process, and on a Mac mxv cannot listen below port 1024; set {key} in {} to a port above 1023, such as the default 8080 or 8443, and run `mxv proxy forward install` for names without a port",
-                        self.settings.config.display()
+                        "{address} is held by another process, and on a Mac mxv cannot listen below port 1024; a person sets {key} in {} to a port above 1023, such as the default 8080 or 8443, and runs `mxv proxy forward install` for names without a port",
+                        path_in_quotes(&self.settings.config)
                     ),
                 )
             }
@@ -268,16 +280,16 @@ impl Proxy {
                 name,
                 CheckState::Failed,
                 format!(
-                    "{address} is held by another process; stop it, or set {key} in {}",
-                    self.settings.config.display()
+                    "{address} is held by another process; a person stops it, or sets {key} in {}",
+                    path_in_quotes(&self.settings.config)
                 ),
             ),
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => CheckRow::new(
                 name,
                 CheckState::Failed,
                 format!(
-                    "the system does not let this user listen on {address}; set {key} in {} to a port above 1023",
-                    self.settings.config.display()
+                    "the system does not let this user listen on {address}; a person sets {key} in {} to a port above 1023",
+                    path_in_quotes(&self.settings.config)
                 ),
             ),
             Err(error) => CheckRow::new(name, CheckState::Failed, format!("{address}: {error}")),
@@ -374,7 +386,7 @@ mod tests {
         let check = proxy.check(&store, &Fake(BTreeMap::new())).unwrap();
         let row = check.rows.iter().find(|row| row.name == "caddy").unwrap();
         assert_eq!(row.state, CheckState::Missing);
-        assert!(row.detail.contains("`devel`"), "{}", row.detail);
+        assert!(row.detail.contains("\"devel\""), "{}", row.detail);
         assert!(check.failing() >= 1);
     }
 
@@ -446,7 +458,7 @@ mod tests {
         let row = check.rows.iter().find(|row| row.name == "hosts").unwrap();
         assert_eq!(
             row.detail,
-            "local.app.example.com does not resolve to this machine"
+            "local.app.example.com does not resolve to this machine; the mxv.toml of the workspace triage lists that name, and a line for it in /etc/hosts sends it to this machine for every program"
         );
         assert_eq!(
             row.notes,

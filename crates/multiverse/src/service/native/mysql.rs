@@ -18,7 +18,7 @@ use std::path::Path;
 use sha2::{Digest as _, Sha256};
 
 use crate::manifest::Manifest;
-use crate::printable::printable;
+use crate::printable::in_quotes;
 use crate::service::ServiceKind;
 
 pub(crate) mod server;
@@ -90,17 +90,21 @@ impl fmt::Display for DatabaseProblem {
         match self {
             Self::TooLong { name } => write!(
                 formatter,
-                "the database name `{name}` of {} bytes, more than MySQL's limit of {MOST_DATABASE_BYTES}",
+                "the database name {} of {} bytes, more than MySQL's limit of {MOST_DATABASE_BYTES}",
+                in_quotes(name),
                 name.len()
             ),
             Self::System { name } => write!(
                 formatter,
-                "the database name `{name}`, which is one of MySQL's own schemas: {}",
+                "the database name {}, which is one of MySQL's own schemas: {}",
+                in_quotes(name),
                 schema_list()
             ),
             Self::CaseClash { name, other } => write!(
                 formatter,
-                "the database name `{name}`, which differs only in case from `{other}`, and MySQL on macOS keeps the two as one database"
+                "the database name {}, which differs only in case from {}, and MySQL on macOS keeps the two as one database",
+                in_quotes(name),
+                in_quotes(other)
             ),
             Self::AccountClash {
                 name,
@@ -108,10 +112,10 @@ impl fmt::Display for DatabaseProblem {
                 account,
             } => write!(
                 formatter,
-                "the MySQL accounts `{}` and `{}` would both be named `{}`, because mxv shortens an account name longer than {MOST_ACCOUNT_BYTES} bytes, MySQL's limit",
-                printable(name),
-                printable(other),
-                printable(account)
+                "the MySQL accounts {} and {} would both be named {}, because mxv shortens an account name longer than {MOST_ACCOUNT_BYTES} bytes, MySQL's limit",
+                in_quotes(name),
+                in_quotes(other),
+                in_quotes(account)
             ),
         }
     }
@@ -132,17 +136,22 @@ pub(crate) fn write_problem(
     match checkout {
         Some(checkout) => write!(
             formatter,
-            "{} of the checkout {checkout}",
-            path.file_name().map_or(path, Path::new).display()
+            "{} of the checkout {}",
+            path.file_name().map_or(path, Path::new).display(),
+            in_quotes(checkout)
         )?,
-        None => write!(formatter, "{}", path.display())?,
+        None => write!(formatter, "{}", in_quotes(&path.display()))?,
     }
     match problem {
         DatabaseProblem::AccountClash { .. } => write!(formatter, ": {problem}"),
         DatabaseProblem::TooLong { .. }
         | DatabaseProblem::System { .. }
         | DatabaseProblem::CaseClash { .. } => {
-            write!(formatter, ": the mysql service `{service}` has {problem}")
+            write!(
+                formatter,
+                ": the mysql service {} has {problem}",
+                in_quotes(service)
+            )
         }
     }
 }

@@ -12,11 +12,14 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crumbkit::{Document, DryRun, Listing, Row, Run, Yes};
-use multiverse::{GitHub, Verdict, Workspace, WorkspaceState, update_board_mount};
+use multiverse::{
+    GitHub, Verdict, Workspace, WorkspaceState, each_in_quotes, in_quotes, update_board_mount,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::archive::{self, ArchiveArgs};
+use crate::caller::Caller;
 use crate::cli::{NewArgs, SweepArgs};
 use crate::clock;
 use crate::environment::Environment;
@@ -135,7 +138,11 @@ impl SweepRow {
     /// update in the row, and warns about each update that failed.
     fn update_board_mounts(&mut self, workspace: &Workspace) {
         for mount in &workspace.board_mounts {
-            let text = format!("{} in {}", mount.path, mount.board.display());
+            let text = format!(
+                "{} in {}",
+                in_quotes(&mount.path),
+                in_quotes(&mount.board.display())
+            );
             match update_board_mount(mount) {
                 Ok(()) => self.board_mounts.push(text),
                 Err(why) => self
@@ -204,7 +211,12 @@ impl fmt::Display for Summary {
 
 /// Runs `mxv new`, which archives the merged workspaces first unless
 /// `--no-sweep` or a dry run says otherwise, and prints its result.
-pub(crate) fn new(output: Run, environment: &Environment, args: &NewArgs) -> ExitCode {
+pub(crate) fn new(
+    output: Run,
+    environment: &Environment,
+    args: &NewArgs,
+    caller: &Caller,
+) -> ExitCode {
     proxy::serving(
         output,
         |output, served| {
@@ -217,17 +229,22 @@ pub(crate) fn new(output: Run, environment: &Environment, args: &NewArgs) -> Exi
                     }
                 }
             }
-            verbs::new(output, environment, args)
+            caller.told(verbs::new(output, environment, args))
         },
         |output, result| crumbkit::finish(output, verbs::NEW, result),
     )
 }
 
 /// Runs `mxv sweep` and prints its result.
-pub(crate) fn run(output: Run, environment: &Environment, args: &SweepArgs) -> ExitCode {
+pub(crate) fn run(
+    output: Run,
+    environment: &Environment,
+    args: &SweepArgs,
+    caller: &Caller,
+) -> ExitCode {
     proxy::serving(
         output,
-        |output, served| sweep(output, environment, args, served),
+        |output, served| caller.told(sweep(output, environment, args, served)),
         |output, result| crumbkit::finish(output, SWEEP, result),
     )
 }
@@ -443,7 +460,7 @@ pub(crate) fn archive_one(
     if !row.uncommitted.is_empty() {
         notes.push(format!(
             "the archive of {name} kept uncommitted work of {} as work-in-progress commits; `mxv restore {name}` puts it back",
-            row.uncommitted.join(", ")
+            each_in_quotes(&row.uncommitted, ", ")
         ));
     }
     crate::warn(&notes);

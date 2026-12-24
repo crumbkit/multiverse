@@ -2035,20 +2035,27 @@ the grant lacks, when the grant says sandboxed and the manifest has no
 new. At a terminal, mxv asks before it takes the workspace's lock:
 
 ```text
-Repository multiverse (~/Code/crumbverse/multiverse) asks for these permissions:
+Repository "multiverse" ("~/Code/crumbverse/multiverse") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:
   api, a new unit:
-    write to target in its checkout
+    write to "target" in its checkout
     listen on the port api
     connect to store
     receive the secret STRIPE_KEY
   worker, a new unit:
     run outside the sandbox, with everything your account can reach
   web, more than it was granted:
-    write to /tmp/cache
+    write to "/tmp/cache"
+In short:
+  worker, outside the sandbox
+  api, in the sandbox
+  web, in the sandbox
+1 of 3 units would run outside the sandbox.
 Grant them? [y/N]
 ```
 
-A yes adds what the list names to the grant, and the command goes on. Any
+The lines after `In short:` fit the terminal. With more than ten units, or when
+they do not fit, they name the first few and say how many more the list holds. A
+yes adds what the list names to the grant, and the command goes on. Any
 other answer ends the command with nothing changed. Without a terminal, or
 with `--no-input`, the command fails with `mxv::permissions::not_granted`,
 which carries the same list and whose recovery is `mxv up` run by a person

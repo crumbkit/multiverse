@@ -1,10 +1,13 @@
-//! The code and the recovery of a plan that phase cannot run, by its kind.
+//! The code and the next steps of a plan that phase cannot run, by its kind.
 
-use crumbkit::{Code, Recovery};
+use crumbkit::{Call, Code, Recovery, Then};
 use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::{BindTarget, UnrunnableKind};
 
-use super::binds_recovery;
+use super::hints::binds_steps;
+use crate::caller::CONTAINER_GOES;
+use crate::failures::RemoveFlags;
+use crate::failures::steps::{Steps, retry_after};
 use crate::{
     MANIFEST_PROVIDED_UNKNOWN, MANIFEST_STARMAP_INVALID, MANIFEST_UNRUNNABLE,
     MYSQL_DATA_UNREADABLE, MYSQL_SOCKET_PATH, PLAN_CHECK, POSTGRES_CLUSTER_UNREADABLE,
@@ -40,12 +43,12 @@ pub(super) fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
     }
 }
 
-/// Returns the recovery of a plan of `workspace` that phase cannot run, by
-/// its `kind`. A refusal of binds whose needs name repositories that the
-/// workspace has no checkout of adds each repository with `mxv add`.
-pub(super) fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Recovery {
+/// Returns the steps of a plan of `workspace` that phase cannot run, by its
+/// `kind`. A refusal of binds whose needs name repositories that the
+/// workspace has no checkout of adds the repositories with `mxv add`.
+pub(super) fn unrunnable_steps(kind: &UnrunnableKind, workspace: &str) -> Steps {
     match kind {
-        UnrunnableKind::ProvidedUnknown(binds) => binds_recovery(
+        UnrunnableKind::ProvidedUnknown(binds) => binds_steps(
             workspace,
             &binds
                 .iter()
@@ -64,37 +67,70 @@ pub(super) fn unrunnable_recovery(kind: &UnrunnableKind, workspace: &str) -> Rec
                 })
                 .collect::<Vec<_>>(),
         ),
-        UnrunnableKind::ProvidedUnassigned(_) => Recovery::hint(format!(
-            "run `mxv up -w {workspace}`, which gives each port of the workspace a host port, and the bind then resolves"
-        )),
-        UnrunnableKind::StarmapInvalid { file } => Recovery::hint(format!(
+        // The first start gives each port of the workspace a host port, and
+        // the bind then resolves.
+        UnrunnableKind::ProvidedUnassigned(_) => {
+            Recovery::after(
+                CONTAINER_GOES,
+                Then::Run(Call::new(&["up"]).value("workspace", workspace)),
+            )
+            .into()
+        }
+        UnrunnableKind::StarmapInvalid { file } => retry_after(format!(
             "open the starmap file {} at each line that the message names and fix the problem that its code names, such as a malformed secret reference",
             file.as_deref().map_or_else(
                 || "(not quoted)".to_owned(),
                 |file| multiverse::quoted_path(file).to_string()
             )
-        )),
-        UnrunnableKind::Check(_) => Recovery::hint(
+        ))
+        .into(),
+        UnrunnableKind::Check(_) => retry_after(
             "fix what each failed check names in the manifest or the unit's starmap file",
-        ),
-        UnrunnableKind::HostBinary { program, .. } => Recovery::hint(format!(
-            "install {program} as the message says, so that it is on the PATH that `mxv up` runs with, and run `mxv up -w {workspace}` again"
+        )
+        .into(),
+        UnrunnableKind::HostBinary { program, .. } => retry_after(format!(
+            "install {program} as the message says, so that it is on the PATH that mxv runs with"
+        ))
+        .into(),
+        UnrunnableKind::ClusterVersion => Steps::from(retry_after(
+            "put the PostgreSQL of the major version that made the cluster, which this error names, on PATH",
+        ))
+        .or(emptied(workspace, "cluster", "PostgreSQL"))
+        .or(RemoveFlags::default().person(
+            workspace,
+            "check that you need nothing in the workspace or in its databases",
         )),
-        UnrunnableKind::ClusterVersion => Recovery::hint(format!(
-            "put the PostgreSQL that made the cluster on PATH and run `mxv up -w {workspace}` again, run `mxv remove {workspace}`, which deletes the workspace with its cluster, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
-        )),
-        UnrunnableKind::ClusterUnreadable => Recovery::hint(format!(
-            "make the cluster's PG_VERSION that the message names readable by this user and run `mxv up -w {workspace}` again, or run `mxv down -w {workspace}`, delete the cluster's directory that the message names, which loses its data, and run `mxv up -w {workspace}`, which makes an empty cluster"
-        )),
-        UnrunnableKind::MysqlSocketPath => Recovery::hint(
-            "make the workspace again with `mxv new` while XDG_DATA_HOME names a directory with a shorter path",
-        ),
-        UnrunnableKind::MysqlDataUnreadable => Recovery::hint(format!(
-            "make the directory that the message names readable by this user and run `mxv up -w {workspace}` again, or run `mxv down -w {workspace}`, delete that directory, which loses the workspace's MySQL data, and run `mxv up -w {workspace}`, which makes an empty one"
-        )),
-        UnrunnableKind::Plan => Recovery::hint("fix what the message names in the manifest"),
-        _ => Recovery::hint("fix what the message names in the manifest"),
+        UnrunnableKind::ClusterUnreadable => Steps::from(retry_after(
+            "make the cluster's PG_VERSION that this error names readable by this user, or put it back when it is not there",
+        ))
+        .or(emptied(workspace, "cluster", "PostgreSQL")),
+        UnrunnableKind::MysqlSocketPath => Recovery::after(
+            format!(
+                "push what a new workspace needs of {workspace}, because a new one has only what origin holds; choose its name, and set XDG_DATA_HOME to a directory with a shorter path for each command on it"
+            ),
+            Then::Run(Call::new(&["new"]).arg("name").arg("repo").flag("no_sweep")),
+        )
+        .into(),
+        UnrunnableKind::MysqlDataUnreadable => Steps::from(retry_after(
+            "make the directory that this error names readable by this user",
+        ))
+        .or(emptied(workspace, "data directory", "MySQL")),
+        UnrunnableKind::Plan | _ => {
+            retry_after("fix what the message names in the manifest").into()
+        }
     }
+}
+
+/// Returns the step for a person who gives up the databases of `server` in
+/// the workspace `workspace`: its `directory` moves away, and the next start
+/// makes an empty one.
+fn emptied(workspace: &str, directory: &str, server: &str) -> Recovery {
+    Recovery::after(
+        format!(
+            "check that you can do without the workspace's {server} databases, stop its units and move the {directory} that this error names away, because the command then makes an empty one, and no app of the workspace finds its data; {CONTAINER_GOES}"
+        ),
+        Then::Terminal(Call::new(&["up"]).value("workspace", workspace)),
+    )
 }
 
 /// Returns the causes of a plan that phase cannot run, by its `kind`: the

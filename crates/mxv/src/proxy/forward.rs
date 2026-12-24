@@ -120,9 +120,11 @@ pub(crate) fn forward_with(
     if !steps.can_answer {
         return Err(ProxyFailure::ForwardNeedsPerson(words).into());
     }
-    let helper = steps.helper.ok_or(ProxyFailure::ForwardHelperMissing)?;
+    let helper = steps
+        .helper
+        .ok_or(ProxyFailure::ForwardHelperMissing(words))?;
     if let Err(ended) = (steps.run)(&helper)? {
-        return Err(ProxyFailure::ForwardFailed { ended }.into());
+        return Err(ProxyFailure::ForwardFailed { ended, words }.into());
     }
     let state = (steps.after)()?;
     Ok(ForwardResult {

@@ -22,6 +22,7 @@ use std::fmt;
 use phase::LabelPrefix;
 use serde::{Deserialize, Serialize};
 
+use crate::printable::{in_code, in_quotes};
 use crate::record::Workspace;
 
 #[cfg(test)]
@@ -136,8 +137,10 @@ impl fmt::Display for BadHost {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "the host profile's {} `{}` is refused: {}",
-            self.field, self.text, self.reason
+            "the host profile's {} {} is refused: {}",
+            self.field,
+            in_quotes(&self.text),
+            self.reason
         )
     }
 }
@@ -398,11 +401,13 @@ fn generic_agents_text(workspace: &Workspace, origins: &[String]) -> String {
     );
     for (index, checkout) in workspace.checkouts.iter().enumerate() {
         text.push_str(&format!(
-            "- `{}/` is on the branch `{}`, which started from `{}`.\n",
-            checkout.name, checkout.branch, checkout.base,
+            "- {} is on the branch {}, which started from {}.\n",
+            in_code(&format!("{}/", checkout.name)),
+            in_code(&checkout.branch),
+            in_code(&checkout.base),
         ));
         if let Some(origin) = origins.get(index) {
-            text.push_str(&format!("  Its origin is `{origin}`.\n"));
+            text.push_str(&format!("  Its origin is {}.\n", in_code(origin)));
         }
     }
     text.push_str("\nThis file sits above the checkouts, so git does not see it.\n");

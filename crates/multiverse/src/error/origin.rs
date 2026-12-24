@@ -4,6 +4,7 @@
 use std::fmt;
 use std::path::Path;
 
+use crate::printable::{path_in_quotes, printable};
 use crate::repo_url::RepoUrlError;
 
 /// Writes the text of [`Error::OriginRefused`](super::Error::OriginRefused)
@@ -25,7 +26,7 @@ pub(super) fn fmt_refused(
     write!(
         formatter,
         "the origin of the repository at {} is a URL {refusal}{tail}",
-        repository.display()
+        path_in_quotes(repository)
     )
 }
 
@@ -35,6 +36,6 @@ pub(super) fn detail(message: &str) -> String {
     if message.is_empty() {
         String::new()
     } else {
-        format!(": {message}")
+        format!(": {}", printable(message))
     }
 }

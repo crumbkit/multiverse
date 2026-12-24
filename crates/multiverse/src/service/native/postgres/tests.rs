@@ -125,13 +125,15 @@ fn a_cluster_of_another_major_version_refuses_and_starts_nothing() {
         message.contains("PostgreSQL 14") && message.contains("version 18"),
         "{message}"
     );
-    // `mxv remove` deletes the cluster with the workspace, and the message
-    // also names the directory to delete for a workspace that stays.
-    assert!(message.contains("mxv remove"), "{message}");
+    // The steps beside the message hold the repairs, and leave the ones that
+    // lose the databases to a person.
     assert!(
-        message.contains(&format!("delete {}", cluster.data.postgres().display())),
+        message.contains("changed nothing in the cluster"),
         "{message}"
     );
+    for order in ["delete", "mxv remove", "mxv up", "mxv down"] {
+        assert!(!message.contains(order), "{message}");
+    }
     assert!(fake.call("initdb.args").is_none());
     assert!(fake.call("single.args").is_none());
 }
@@ -149,6 +151,7 @@ fn a_pg_version_that_cannot_be_read_refuses_names_the_file_and_runs_no_initdb() 
     let message = error.to_string();
     let file = cluster.data.postgres().join("PG_VERSION");
     assert!(message.contains(&file.display().to_string()), "{message}");
+    assert!(!message.contains("delete"), "{message}");
     assert!(fake.call("initdb.args").is_none());
     assert!(fake.call("single.args").is_none());
     assert!(!cluster.data.postgres_init().exists());

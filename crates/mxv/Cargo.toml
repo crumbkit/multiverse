@@ -97,6 +97,9 @@ signal-hook = { workspace = true }
 # that started out ignored alone, and nothing that mxv already links offers
 # that call.
 libc = { workspace = true }
+# rustix's `termios` feature reads the size of the terminal, so a question fits
+# it, without unsafe code. multiverse and phase already link rustix.
+rustix = { workspace = true, features = ["termios"] }
 
 [dev-dependencies]
 crumbkit-test = { workspace = true }

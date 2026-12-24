@@ -303,11 +303,11 @@ impl Preflight {
             };
             let mut clauses = Vec::new();
             if !runs.is_empty() {
-                clauses.push(format!("Run {}", listed(&runs)));
+                clauses.push(format!("Run {}", and_list(&runs)));
             }
             if !sets.is_empty() {
                 let verb = if runs.is_empty() { "Set" } else { "set" };
-                clauses.push(format!("{verb} {}", listed(&sets)));
+                clauses.push(format!("{verb} {}", and_list(&sets)));
             }
             parts.push(format!(
                 "{count} {plural} needed before work starts. {}, then run `mxv preflight` to check again",
@@ -359,7 +359,7 @@ fn check_source(source: &HostSource, caller: &CallerEnvironment, timeout: Durati
 }
 
 /// Returns `items` joined with commas, and `and` before the last.
-fn listed(items: &[String]) -> String {
+fn and_list(items: &[String]) -> String {
     match items.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         _ => items.concat(),

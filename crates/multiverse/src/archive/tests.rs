@@ -929,7 +929,9 @@ fn an_ignored_file_edited_after_the_tar_puts_the_checkout_back_and_refuses() {
         refusal_of(outcome),
         ArchiveRefusal::SourceChanged {
             folder: "app".to_owned(),
-            differences: vec!["the ignored file .env changed after the archive kept it".to_owned()],
+            differences: vec![
+                "the ignored file \".env\" changed after the archive kept it".to_owned()
+            ],
         }
     );
     assert_eq!(
@@ -1941,7 +1943,7 @@ fn restore_fetches_nothing_and_refuses_when_the_mirror_is_gone_listing_what_woul
     assert!(items.contains("1 stash"), "{items}");
     assert!(items.contains("spike"), "{items}");
     assert!(
-        items.contains("1 commit of triage that origin did not hold when archived"),
+        items.contains("1 commit of \"triage\" that origin did not hold when archived"),
         "{items}"
     );
     assert!(!mirror.join("HEAD").exists(), "the refusal made a mirror");
@@ -2818,7 +2820,7 @@ fn a_worktree_made_from_a_clone_is_named_in_a_warning() {
     let plan = setup.plan(ArchiveOptions::default());
     let warnings = plan.warnings.join("\n");
     assert!(
-        warnings.contains("made from the clone app") && warnings.contains("linked"),
+        warnings.contains("made from the clone \"app\"") && warnings.contains("linked"),
         "{warnings}"
     );
 }

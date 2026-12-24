@@ -7,7 +7,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use multiverse::{MysqlServer, Redacted, ServiceData};
+use multiverse::{MysqlServer, Redacted, ServiceData, in_quotes};
 
 use crate::postgres::StartFailure;
 
@@ -83,7 +83,7 @@ pub(crate) fn start(words: &[OsString], vars: &[(OsString, OsString)]) -> StartF
             code: "mxv::mysql::init",
             message: format!(
                 "{} could not be started: {}",
-                server.program.display(),
+                in_quotes(&server.program.display()),
                 multiverse::serve_mysql(&server)
             ),
         },

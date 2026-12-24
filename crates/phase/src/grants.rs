@@ -48,11 +48,13 @@ use sha2::{Digest as _, Sha256};
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::{Permissions, STATE};
+use crate::printable::in_quotes;
 use crate::record::store::{self, Unreplaced, replace_file, secure_dir, sync_directory, take_lock};
 
 mod secrets;
 #[cfg(test)]
 mod tests;
+mod unsandboxed;
 
 pub use secrets::{SecretGrants, SecretRead, SecretRequest};
 pub(crate) use secrets::{grant_secrets, read_secrets, secrets_path};
@@ -520,7 +522,7 @@ pub enum Asked {
 
 impl Asked {
     /// Returns the plain words of each thing the app asks for, such as
-    /// `write to target in its checkout`.
+    /// `write to "target" in its checkout`.
     fn asks(&self) -> Vec<String> {
         match self {
             Self::New(Grant::Unsandboxed) | Self::Unsandboxed => {
@@ -536,9 +538,9 @@ impl Asked {
                 let mut asks = Vec::new();
                 for path in permissions.write.iter().filter(|path| *path != STATE) {
                     if Path::new(path).is_absolute() {
-                        asks.push(format!("write to {path}"));
+                        asks.push(format!("write to {}", in_quotes(path)));
                     } else {
-                        asks.push(format!("write to {path} in its checkout"));
+                        asks.push(format!("write to {} in its checkout", in_quotes(path)));
                     }
                 }
                 asks.extend(
@@ -638,26 +640,16 @@ impl Growth {
         }
     }
 
-    /// Returns how many apps would run outside the sandbox if this growth
-    /// were granted.
-    #[must_use]
-    pub fn unsandboxed(&self) -> usize {
-        self.apps
-            .values()
-            .filter(|asked| matches!(asked, Asked::New(Grant::Unsandboxed) | Asked::Unsandboxed))
-            .count()
-    }
-
     /// Returns the plain words that a question and a refusal print: for
     /// each app, a line that names it and says whether it is new, then a
     /// line for each thing it asks for. The lines show no hash.
     ///
     /// ```text
     ///   api, a new unit:
-    ///     write to target in its checkout
+    ///     write to "target" in its checkout
     ///     listen on the port api
     ///   web, more than it was granted:
-    ///     write to /tmp/cache
+    ///     write to "/tmp/cache"
     /// ```
     #[must_use]
     pub fn lines(&self) -> Vec<String> {
@@ -670,7 +662,7 @@ impl Growth {
     }
 
     /// Returns one sentence for each app, such as `api, a new unit, asks
-    /// to write to target in its checkout and listen on the port api`, for
+    /// to write to "target" in its checkout and listen on the port api`, for
     /// a refusal that prints on one line.
     #[must_use]
     pub fn sentences(&self) -> Vec<String> {
@@ -775,7 +767,7 @@ pub(crate) fn read(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants
         return Ok(None);
     };
     let record: GrantsRecord =
-        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, in_quotes(&error)))?;
     check_scope(&path, scope, &record.paths, &record.checkouts)?;
     for entry in record.apps.values() {
         check_place(&path, scope, entry.from.as_ref())?;
@@ -829,7 +821,7 @@ fn read_versioned(path: &Path, prefix: &str, version: u32) -> Result<Option<Vec<
         ));
     }
     let versioned: Versioned =
-        serde_json::from_slice(&bytes).map_err(|error| unreadable(path, error.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|error| unreadable(path, in_quotes(&error)))?;
     let found = versioned
         .schema
         .strip_prefix(prefix)
@@ -837,7 +829,10 @@ fn read_versioned(path: &Path, prefix: &str, version: u32) -> Result<Option<Vec<
         .ok_or_else(|| {
             unreadable(
                 path,
-                format!("its schema {:?} is no grant file", versioned.schema),
+                format!(
+                    "its schema {} is no grant file",
+                    in_quotes(&versioned.schema)
+                ),
             )
         })?;
     if found > version {

@@ -9,16 +9,19 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crumbkit::{Code, Document, Failure, Field, Prose, Recovery, Run};
-use multiverse::{Approvals, CHECK_TIMEOUT, HostSource, Outcome, Preflight, Secret, Workspace};
+use crumbkit::{Call, Code, Document, Failure, Field, Prose, Recovery, Run, Then};
+use multiverse::{
+    Approvals, CHECK_TIMEOUT, HostSource, Outcome, Preflight, Secret, Workspace, each_in_quotes,
+    in_quotes,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::cli::PreflightArgs;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, WORKSPACE_BUSY, shown};
-use crate::grants::printable;
 use crate::processes;
+use crate::question::ending::{self, Screen};
 use crate::question::seen;
 use crate::run_failures::RunFailure;
 
@@ -163,7 +166,7 @@ impl From<(&str, &Preflight)> for PreflightResult {
                     chosen_by: checked
                         .chosen_host()
                         .and(checked.file.as_deref())
-                        .map(|file| printable(&seen(file))),
+                        .map(shown),
                 })
                 .collect(),
             message,
@@ -202,7 +205,7 @@ impl fmt::Display for PreflightResult {
                     secret
                         .check
                         .as_ref()
-                        .map_or_else(String::new, |check| format!("`{check}` ")),
+                        .map_or_else(String::new, |check| format!("{} ", in_quotes(check))),
                     match reason {
                         Reason::Unrunnable | Reason::NotFound => "could not start",
                         Reason::TimedOut => "did not finish in time",
@@ -212,7 +215,8 @@ impl fmt::Display for PreflightResult {
                         .chosen_by
                         .as_ref()
                         .map_or_else(String::new, |file| format!(
-                            "; {file} chose this host, so sign in only if you know it"
+                            "; {file} chose this host, so sign in only if you know it",
+                            file = in_quotes(&file)
                         )),
                 )?,
             }
@@ -237,7 +241,11 @@ impl PreflightResult {
             > 1;
         match (&secret.checkout, shared) {
             (_, false) => secret.name.clone(),
-            (Some(folder), true) => format!("{} (the checkout {folder})", secret.name),
+            (Some(folder), true) => format!(
+                "{} (the checkout {folder})",
+                secret.name,
+                folder = in_quotes(&folder)
+            ),
             (None, true) => format!("{} (the workspace manifest)", secret.name),
         }
     }
@@ -306,14 +314,19 @@ fn approve_first(
         return Ok(());
     }
     let approvals = Approvals::in_state(&environment.state()?, &workspace.approval_scope());
-    ask_and_approve(&approvals, secrets, |text| crate::ask(output, text))?;
+    let name = workspace.name.as_str();
+    ask_and_approve(&approvals, crate::screen(), name, secrets, |text| {
+        crate::ask(output, text)
+    })?;
     Ok(())
 }
 
-/// Lists the secrets of `secrets` whose check and `sign_in` `approvals`
+/// Lists the secrets of `secrets`, which `workspace` declares, whose check and `sign_in` `approvals`
 /// does not cover, puts the question to `ask`, and records a yes.
 fn ask_and_approve(
     approvals: &Approvals,
+    screen: Screen,
+    workspace: &str,
     secrets: &[Checkable],
     ask: impl FnOnce(&str) -> bool,
 ) -> Result<(), crumbkit::Error> {
@@ -330,6 +343,7 @@ fn ask_and_approve(
         .map(|(name, _, _)| name.as_str())
         .collect();
     let text = approval_prompt(
+        screen,
         &outdated,
         new.iter().map(|(name, secret, _)| {
             (name.as_str(), secret.check.words(), secret.sign_in.as_str())
@@ -344,15 +358,20 @@ fn ask_and_approve(
             .iter()
             .map(|(name, secret, _)| (name.as_str(), secret))
             .collect();
-        approvals.approve(&listed).map_err(approval_failure)?;
+        approvals
+            .approve(&listed)
+            .map_err(|error| approval_failure(error, workspace))?;
     }
     Ok(())
 }
 
 /// Returns the failure of a yes whose approvals `approve` could not write.
-fn approval_failure(error: multiverse::Error) -> crumbkit::Error {
+fn approval_failure(error: multiverse::Error, workspace: &str) -> crumbkit::Error {
     if let multiverse::Error::Busy { path } = &error {
-        return crumbkit::Error::from(ApprovalsBusy { path: path.clone() });
+        return crumbkit::Error::from(ApprovalsBusy {
+            path: path.clone(),
+            workspace: workspace.to_owned(),
+        });
     }
     crumbkit::Error::from(MxvFailure::from(error))
 }
@@ -366,6 +385,8 @@ fn approval_failure(error: multiverse::Error) -> crumbkit::Error {
 pub(crate) struct ApprovalsBusy {
     /// The approvals file's lock file.
     pub(crate) path: PathBuf,
+    /// The workspace whose checks the person approved.
+    pub(crate) workspace: String,
 }
 
 impl Failure for ApprovalsBusy {
@@ -374,8 +395,12 @@ impl Failure for ApprovalsBusy {
     }
 
     fn recovery(&self) -> Recovery {
-        Recovery::hint(
-            "another `mxv preflight` answer, possibly in another workspace, is writing approvals; run `mxv preflight` again and answer the question again",
+        Recovery::after(
+            format!(
+                "once the other answer is written, let a person at a terminal read and answer the question, because the command asks that person to approve each check and each sign_in that the workspace {} declares, for every workspace of the same repositories that declares the same secret with them",
+                self.workspace
+            ),
+            Then::Terminal(Call::new(&["preflight"]).value("workspace", &self.workspace)),
         )
     }
 
@@ -402,8 +427,10 @@ impl std::error::Error for ApprovalsBusy {}
 /// discards, so a person does not run one by hand, and that mxv prints the
 /// `sign_in` for a person or an agent to run. When `outdated` names a
 /// secret whose check had an approval that did not cover the `sign_in`, it
-/// first says why it asks again.
+/// first says why it asks again. Its ending at `screen` gives the secret and
+/// the command of each check in short, and the number of the checks.
 fn approval_prompt<'a>(
+    screen: Screen,
     outdated: &[&str],
     commands: impl IntoIterator<Item = (&'a str, &'a [String], &'a str)>,
 ) -> String {
@@ -415,15 +442,24 @@ fn approval_prompt<'a>(
         ));
     }
     text.push_str("The manifest declares these secrets. mxv runs each check command on this machine, and prints its sign_in when the check fails:\n");
+    let mut entries = Vec::new();
     for (name, words, sign_in) in commands {
+        entries.push(format!("{name}: {}", ending::brief(&words.join(" "))));
         text.push_str(&format!(
-            "  {name}\n    check: {words:?}\n    sign_in: {sign_in:?}\n"
+            "  {name}\n    check: [{}]\n    sign_in: {}\n",
+            each_in_quotes(words, ", "),
+            in_quotes(sign_in)
         ));
     }
     text.push_str(APPROVAL_WARNING);
     text.push_str("mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n");
     text.push_str("A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n");
-    text.push_str("Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails?");
+    let last = format!(
+        "A yes runs {} outside the sandbox, with everything your account can reach.\nRun these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails?",
+        crate::archive::counted(entries.len(), "check", "checks")
+    );
+    let rest = |left| format!("and {left} more, which the list above names");
+    text.push_str(&ending::ending(screen, &entries, rest, &last));
     text
 }
 
@@ -441,14 +477,12 @@ pub(crate) fn preflight(
     args: &PreflightArgs,
 ) -> Result<Prose<PreflightResult>, crumbkit::Error> {
     let context = processes::context(environment, args.workspace.as_ref(), &[])?;
-    let secrets = context
-        .workspace
-        .secrets()
-        .map_err(|error| crumbkit::Error::from(RunFailure::Manifest(error)))?;
-    let sources = context
-        .workspace
-        .secret_sources()
-        .map_err(|error| crumbkit::Error::from(RunFailure::Manifest(error)))?;
+    let secrets = context.workspace.secrets().map_err(|error| {
+        crumbkit::Error::from(RunFailure::manifest_of(&context.workspace)(error))
+    })?;
+    let sources = context.workspace.secret_sources().map_err(|error| {
+        crumbkit::Error::from(RunFailure::manifest_of(&context.workspace)(error))
+    })?;
     approve_first(output, environment, &context.workspace, &secrets)?;
     let report = check(environment, &context.workspace, &secrets, &sources);
     Ok(Prose::new(PreflightResult::from((

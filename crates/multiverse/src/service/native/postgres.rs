@@ -20,6 +20,7 @@ use std::time::Duration;
 use secrecy::ExposeSecret;
 
 use crate::disk::service_data::{POSTGRES_INIT_DIR, ServiceData};
+use crate::printable::{in_quotes, path_in_quotes};
 use crate::process::{self, Ran};
 use crate::redacted::Redacted;
 use crate::store;
@@ -190,15 +191,13 @@ impl fmt::Display for ClusterError {
                 server,
             } => write!(
                 formatter,
-                "the cluster {} was made by PostgreSQL {cluster}, and the postgres on PATH is version {server}, which cannot open it; install PostgreSQL {cluster} on PATH, remove the workspace with `mxv remove`, which deletes the cluster, or stop the workspace with `mxv down`, delete {}, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster",
-                dir.display(),
-                dir.display()
+                "the cluster {} was made by PostgreSQL {cluster}, and the postgres on PATH is version {server}, which cannot open it, so mxv started no postgres and changed nothing in the cluster",
+                path_in_quotes(dir)
             ),
             Self::Unreadable { file, source } => write!(
                 formatter,
-                "the cluster's version file {} cannot be read ({source}), so mxv cannot tell which PostgreSQL made the cluster and runs no initdb over it; make the file readable by this user, or stop the workspace with `mxv down`, delete {}, which holds all of the workspace's postgres data, and run `mxv up`, which makes an empty cluster",
-                file.display(),
-                file.parent().unwrap_or(file).display()
+                "the cluster's version file {} cannot be read ({source}), so mxv cannot tell which PostgreSQL made the cluster, runs no initdb over it and changed nothing in it",
+                path_in_quotes(file)
             ),
             Self::Init { what } => write!(
                 formatter,
@@ -214,6 +213,25 @@ impl fmt::Display for ClusterError {
 }
 
 impl std::error::Error for ClusterError {}
+
+/// Writes the message of the postgres service `service` of the checkout
+/// `checkout`, whose file is `path` and whose merged name leaves no room for
+/// the name of its group role.
+pub(crate) fn write_name_too_long(
+    formatter: &mut fmt::Formatter<'_>,
+    path: &Path,
+    checkout: &str,
+    service: &str,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "{} of the checkout {}: the postgres service `{service}` has a merged name of {} bytes, more than the {} that its group role leaves within PostgreSQL's limit of {MOST_NAME_BYTES}",
+        path.file_name().map_or(path, Path::new).display(),
+        in_quotes(checkout),
+        service.len(),
+        most_service_bytes()
+    )
+}
 
 /// Returns what a run of a program did, as an error's message says it.
 const fn what(ran: &Ran) -> Option<&'static str> {

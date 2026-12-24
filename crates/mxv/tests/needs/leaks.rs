@@ -809,7 +809,7 @@ fn no_deployed_folder_that_is_not_quotable_reaches_a_refusal_or_a_note_and_statu
             Case::twin(
                 "a required url bind to a quotable table that gives no URL",
                 &need,
-                "binds AUTH_URL to the need `auth`, and [deployed.auth] of",
+                "binds AUTH_URL to the need \"auth\", and [deployed.auth] of",
             )
             .with_file(
                 "starmap.toml",

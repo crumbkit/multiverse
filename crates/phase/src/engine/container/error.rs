@@ -9,6 +9,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use crate::printable::in_quotes;
 use crate::record::{DockerCause, DockerError, DockerKind};
 
 /// A failure of a step of the container engine.
@@ -260,7 +261,11 @@ impl fmt::Display for ContainerError {
             } => {
                 write!(formatter, "docker {operation} failed")?;
                 if let Some(service) = service {
-                    write!(formatter, " for the container {service}")?;
+                    write!(
+                        formatter,
+                        " for the container {service}",
+                        service = in_quotes(&service)
+                    )?;
                 }
                 write!(formatter, ": {message}")
             }
@@ -269,10 +274,11 @@ impl fmt::Display for ContainerError {
             }
             Self::Foreign { kind, name } => write!(
                 formatter,
-                "the labels of the docker {kind} {name} do not name its scope"
+                "the labels of the docker {kind} {name} do not name its scope",
+                name = in_quotes(&name)
             ),
             Self::Unreadable { path, .. } => {
-                write!(formatter, "cannot read {}", path.display())
+                write!(formatter, "cannot read {}", in_quotes(&path.display()))
             }
         }
     }

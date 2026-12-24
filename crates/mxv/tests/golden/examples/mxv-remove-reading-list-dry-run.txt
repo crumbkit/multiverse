@@ -1,4 +1,6 @@
-The checkout /home/agent/mxv/reading-list/app was already gone.
-The branch reading-list was already gone.
-The directory /home/agent/mxv/reading-list was already gone.
+The checkout "/home/agent/mxv/reading-list/app" was already gone.
+The branch "reading-list" was already gone.
+mxv would delete any secrets that it saved for the workspace in the login Keychain.
+It would delete work that no refusal lists too: each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule.
+The directory "/home/agent/mxv/reading-list" was already gone.
 mxv would delete the record of the workspace reading-list.

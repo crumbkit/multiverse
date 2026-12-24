@@ -10,6 +10,9 @@
     reason = "the tests write, move and delete the files that a person would"
 )]
 
+#[path = "support/driver.rs"]
+#[expect(dead_code, reason = "the driver also serves the tests of other verbs")]
+mod driver;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -22,280 +25,27 @@ mod support;
 mod terminal;
 
 use std::fs;
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use serde_json::{Value, json};
 use snapbox::cmd::Command;
-use tempfile::TempDir;
 
+use crate::driver::{
+    Kind, Setup, for_a_person, line, lines, read_json, repair, run_git, steps, write,
+};
 use crate::support::{GIT_ENV, PATH, git, repository};
-use crate::terminal::{document, script_args};
 
 const ARCHIVE: &[&str] = &["archive", "-w", "triage", "--yes"];
 const RESTORE: &[&str] = &["restore", "triage", "--yes"];
 const REMOVE: &[&str] = &["remove", "--archived", "triage", "--yes"];
 
-/// Writes `text` to the file at `path`, and creates its directory.
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
-
-fn read_json(path: &Path) -> Value {
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-}
-
-/// A temporary directory with the repository `app` and, below `mxv/`, the
-/// workspace `triage` of it.
-struct Setup {
-    dir: TempDir,
-}
-
-/// How a workspace's checkout is made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    /// A clone, as `mxv new` makes it.
-    Clone,
-    /// A worktree of the repository, as an older mxv made it.
-    Worktree,
-}
-
 impl Setup {
-    fn new() -> Self {
-        Self::of(Kind::Clone)
-    }
-
-    fn of(kind: Kind) -> Self {
-        let setup = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
-        let source = repository(&setup.root());
-        match kind {
-            Kind::Clone => setup.done(&["new", "triage", "--repo", "app"]),
-            Kind::Worktree => setup.worktree(&source),
-        }
-        setup
-    }
-
-    fn worktree(&self, source: &Path) {
-        let checkout = self.checkout();
-        fs::create_dir_all(self.workspace()).unwrap();
-        let at = checkout.to_str().unwrap();
-        git(
-            source,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "--no-track",
-                "-b",
-                "triage",
-                at,
-                "origin/main",
-            ],
-        );
-        let record = json!({
-            "version": 1,
-            "name": "triage",
-            "path": self.workspace(),
-            "checkouts": [{
-                "name": "app",
-                "backend": "git",
-                "source": source,
-                "path": checkout,
-                "branch": "triage",
-                "base": "refs/remotes/origin/main",
-                "commit": self.head(),
-            }],
-        });
-        write(&self.record(), &record.to_string());
-    }
-
-    fn root(&self) -> PathBuf {
-        self.dir.path().canonicalize().unwrap()
-    }
-
-    fn source(&self) -> PathBuf {
-        self.root().join("app")
-    }
-
-    fn workspace(&self) -> PathBuf {
-        self.root().join("mxv/triage")
-    }
-
-    fn checkout(&self) -> PathBuf {
-        self.workspace().join("app")
-    }
-
-    fn record(&self) -> PathBuf {
-        self.root().join("state/mxv/workspaces/triage.json")
-    }
-
-    fn archive_record(&self) -> PathBuf {
-        self.root().join("state/mxv/archives/triage/archive.json")
-    }
-
-    fn head(&self) -> String {
-        git(&self.checkout(), &["rev-parse", "HEAD"])
-            .trim()
-            .to_owned()
-    }
-
-    /// Commits a file in the checkout, and returns the commit.
-    fn commit(&self) -> String {
-        write(&self.checkout().join("local.txt"), "only here\n");
-        git(&self.checkout(), &["add", "local.txt"]);
-        git(&self.checkout(), &["commit", "--quiet", "-m", "Local"]);
-        self.head()
-    }
-
-    /// Returns the variables of each run, with `path` as its `PATH`.
-    fn variables(&self, path: &str) -> Vec<(String, String)> {
-        let root = self.root();
-        let directories = [
-            ("HOME", "home"),
-            ("MXV_ROOT", "mxv"),
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_STATE_HOME", "state"),
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_CACHE_HOME", "cache"),
-        ]
-        .map(|(name, dir)| (name.to_owned(), root.join(dir).display().to_string()));
-        let git = GIT_ENV
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
-        directories
-            .into_iter()
-            .chain(git)
-            .chain([("PATH".to_owned(), path.to_owned())])
-            .collect()
-    }
-
-    /// Returns `command` at the root with the variables of each run.
-    fn with_variables(&self, command: Command, path: &str) -> Command {
-        command
-            .current_dir(self.root())
-            .env_clear()
-            .envs(self.variables(path))
-    }
-
-    /// Runs `mxv` with `args` and `--json` at the root, which is outside the
-    /// workspace, and returns the exit code and the document.
-    fn run(&self, args: &[&str]) -> (i32, Value) {
-        self.run_with(args, PATH)
-    }
-
-    fn run_with(&self, args: &[&str], path: &str) -> (i32, Value) {
-        grants::before(&self.root().join("state/mxv"), args);
-        let command = Command::new(env!("CARGO_BIN_EXE_mxv"))
-            .args(args)
-            .arg("--json");
-        let output = self.with_variables(command, path).output().unwrap();
-        let document = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{args:?}: {error}: {output:?}"));
-        (output.status.code().unwrap(), document)
-    }
-
-    /// Runs `mxv` with `args`, which finishes.
-    fn done(&self, args: &[&str]) {
-        let (exit, document) = self.run(args);
-        assert_eq!(exit, 0, "{args:?}: {document}");
-    }
-
-    /// Runs `mxv` with `args`, which fails with `code`, and returns its steps,
-    /// the recovery first.
-    fn refused(&self, args: &[&str], code: &str) -> Vec<Value> {
-        let (exit, document) = self.run(args);
-        assert_eq!(exit, 1, "{args:?}: {document}");
-        assert_eq!(document["code"], code, "{document}");
-        steps(&document)
-    }
-
-    /// Answers yes to `mxv` with `args` in a terminal, once it asks, and
-    /// returns the exit code and the document.
-    fn answered(&self, args: &[&str]) -> (i32, Value) {
-        let words: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_mxv"))
-            .chain(args.iter().copied())
-            .chain(["--json"])
-            .map(str::to_owned)
-            .collect();
-        let mut child = std::process::Command::new("script")
-            .args(script_args(&words))
-            .current_dir(self.root())
-            .env_clear()
-            .envs(self.variables(PATH))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        let mut stdout = child.stdout.take().unwrap();
-        let (mut shown, mut chunk) = (Vec::new(), [0; 4096]);
-        while !String::from_utf8_lossy(&shown).contains("[y/N]") {
-            let count = stdout.read(&mut chunk).unwrap();
-            let text = String::from_utf8_lossy(&shown);
-            assert_ne!(count, 0, "{args:?} ended before it asked: {text}");
-            shown.extend_from_slice(&chunk[..count]);
-        }
-        writeln!(stdin, "y").unwrap();
-        let mut rest = String::new();
-        stdout.read_to_string(&mut rest).unwrap();
-        drop(stdin);
-        let code = child.wait().unwrap().code().unwrap();
-        (code, document(&args.join(" "), &rest))
-    }
-
-    /// Takes `step`, whose repair the test has made, with `values` in place
-    /// of the placeholders, and returns the exit code and the document. A
-    /// `retry` runs `caller`, the refused command, and a command that asks
-    /// without a terminal is run as its own refusal says.
-    fn take(&self, step: &Value, caller: &[&str], values: &[(&str, &str)]) -> (i32, Value) {
-        let step = if step["kind"] == "after" {
-            &step["then"]
-        } else {
-            step
-        };
-        if step["kind"] == "retry" {
-            return self.run(caller);
-        }
-        let line = step["call"].as_str().unwrap_or_else(|| panic!("{step}"));
-        let words: Vec<&str> = line
-            .split(' ')
-            .skip(1)
-            // A refusal of `mxv --json` repeats the flag.
-            .filter(|word| *word != "--json")
-            .map(|word| {
-                let value = values.iter().find(|(name, _)| *name == word);
-                value.map_or(word, |(_, value)| *value)
-            })
-            .collect();
-        if step["kind"] == "terminal" {
-            return self.answered(&words);
-        }
-        let (exit, document) = self.run(&words);
-        if document["code"] == "mxv::confirmation::needs_yes" {
-            assert!(!words.contains(&"--yes"), "{document}");
-            return self.take(&document["recovery"], caller, values);
-        }
-        (exit, document)
-    }
-
     /// Takes `step`, a dry run, which succeeds and leaves the archive.
     fn looks(&self, step: &Value) {
         assert!(line(step).ends_with(" --dry-run"), "{step}");
         let (exit, document) = self.take(step, &[], &[]);
         assert_eq!(exit, 0, "{step}: {document}");
         assert!(self.archive_record().exists(), "{step}");
-    }
-
-    /// Takes `step`, which succeeds, and then runs `caller`, which succeeds
-    /// too.
-    fn follow(&self, step: &Value, caller: &[&str]) {
-        let (exit, document) = self.take(step, caller, &[]);
-        assert_eq!(exit, 0, "{step}: {document}");
-        self.done(caller);
     }
 
     /// Moves the archived workspace's record, archive and pin back beside
@@ -319,11 +69,6 @@ impl Setup {
         write(&self.archive_record(), &record.to_string());
     }
 
-    /// Returns the directory of the mirrors.
-    fn mirrors(&self) -> PathBuf {
-        self.root().join("data/mxv/mirrors")
-    }
-
     fn delete_pin(&self) {
         let checkout = &read_json(&self.archive_record())["checkouts"][0];
         let holder = checkout["mirror"].as_str().or(checkout["source"].as_str());
@@ -331,55 +76,14 @@ impl Setup {
         git(Path::new(holder.unwrap()), &["update-ref", "-d", pin]);
     }
 
-    /// Moves `from` away, and returns where it is.
-    fn moved(&self, from: &Path) -> PathBuf {
-        let to = self.root().join("moved");
-        fs::rename(from, &to).unwrap();
-        to
+    fn archive_record(&self) -> PathBuf {
+        self.root().join("state/mxv/archives/triage/archive.json")
     }
-}
 
-/// Returns the steps of `failure`, the recovery first.
-fn steps(failure: &Value) -> Vec<Value> {
-    let others = failure["alternatives"].as_array().into_iter().flatten();
-    std::iter::once(&failure["recovery"])
-        .chain(others)
-        .cloned()
-        .collect()
-}
-
-/// Returns the command line of `step`, or `retry`.
-fn line(step: &Value) -> &str {
-    let step = if step["kind"] == "after" {
-        &step["then"]
-    } else {
-        step
-    };
-    step["call"]
-        .as_str()
-        .unwrap_or_else(|| step["kind"].as_str().unwrap())
-}
-
-fn lines(steps: &[Value]) -> Vec<&str> {
-    steps.iter().map(line).collect()
-}
-
-/// Returns the repair of `step`.
-fn repair(step: &Value) -> &str {
-    step["repair"].as_str().unwrap()
-}
-
-/// Runs the git command that the repair of `step` holds between backticks,
-/// with `value` in place of its placeholder.
-fn run_git(step: &Value, value: &str) {
-    let command = repair(step).split('`').nth(1).unwrap();
-    let words: Vec<&str> = command
-        .split(' ')
-        .skip(1)
-        .map(|word| if word.starts_with('<') { value } else { word })
-        .collect();
-    assert!(command.starts_with("git "), "{command}");
-    git(Path::new("/"), &words);
+    /// Returns the directory of the mirrors.
+    fn mirrors(&self) -> PathBuf {
+        self.root().join("data/mxv/mirrors")
+    }
 }
 
 const NAME_TAKEN: &str = "mxv::archive::name_taken";
@@ -388,12 +92,6 @@ const RESTORE_NAME_TAKEN: &str = "mxv::restore::name_taken";
 const REMOVE_ARCHIVE: &str = "mxv remove --archived triage";
 const LOOK_AT_ARCHIVE: &str = "mxv remove --archived triage --dry-run";
 const LOOK_AT_RESTORE: &str = "mxv restore triage --dry-run";
-
-/// Checks that a person takes `step` in a terminal.
-fn for_a_person(step: &Value) {
-    assert_eq!(step["then"]["kind"], "terminal", "{step}");
-    assert!(!line(step).contains("--yes"), "{step}");
-}
 
 /// Checks that `steps` are one repair in words, which names no command, and
 /// then the refused command again.
@@ -474,7 +172,7 @@ fn a_restored_workspace_whose_checkout_is_gone_for_good_leaves_the_name_to_its_a
 
     assert_eq!(exit, 1, "{refusal}");
     assert_eq!(refusal["code"], RESTORE_NAME_TAKEN, "{refusal}");
-    let steps = self::steps(&refusal);
+    let steps = crate::driver::steps(&refusal);
     assert_eq!(
         lines(&steps),
         [
@@ -581,7 +279,7 @@ fn a_worktree_that_cannot_be_read_is_archived_after_the_repair_that_its_state_ne
         }
         let steps = moved.refused(ARCHIVE, UNUSABLE);
         only_words(&steps);
-        let expected = format!("put the repository {} back", moved.source().display());
+        let expected = format!("put the repository \"{}\" back", moved.source().display());
         assert!(repair(&steps[0]).starts_with(&expected), "{steps:?}");
         drop(fs::remove_dir(moved.source()));
         fs::rename(aside, moved.source()).unwrap();
@@ -689,7 +387,7 @@ fn a_worktree_whose_directory_is_gone_gets_no_command_that_drops_its_commits() {
         only_words(&steps);
         assert_eq!(
             repair(&steps[0]),
-            format!("put the directory {} back", setup.checkout().display())
+            format!("put the directory \"{}\" back", setup.checkout().display())
         );
         fs::rename(aside, setup.checkout()).unwrap();
         setup.follow(&steps[0], ARCHIVE);
@@ -956,6 +654,7 @@ fn a_lost_mirror_comes_back_with_a_new_workspace_of_the_repository() {
 fn a_mirror_that_the_repository_no_longer_names_is_made_from_the_clones_own_origin() {
     let setup = Setup {
         dir: tempfile::tempdir().unwrap(),
+        path: PATH.to_owned(),
     };
     let source = repository(&setup.root());
     let origin = format!("file://{}", setup.root().join("origin.git").display());
@@ -1039,7 +738,7 @@ fn work_that_an_archive_cannot_keep_is_finished_first_or_lost_by_name() {
     let item = refusal["fields"]["items"][0].as_str().unwrap();
     let message = refusal["message"].as_str().unwrap();
     assert!(
-        message.contains("An archive with --force also deletes app: test-results/"),
+        message.contains("An archive with --force also deletes \"app: test-results/\""),
         "{message}"
     );
     let steps = setup.refused(ARCHIVE, unkeepable);
@@ -1048,7 +747,7 @@ fn work_that_an_archive_cannot_keep_is_finished_first_or_lost_by_name() {
         ["retry", "mxv archive --workspace triage --force"]
     );
     for_a_person(&steps[1]);
-    assert!(repair(&steps[1]).contains("deletes app: test-results/"));
+    assert!(repair(&steps[1]).contains("deletes each path that this error says only"));
     let abort = item.split('`').nth(3).unwrap();
     let words: Vec<&str> = abort.split(' ').skip(1).collect();
     git(Path::new("/"), &words);
@@ -1122,7 +821,11 @@ fn an_archive_that_cannot_be_finished_is_moved_aside_by_the_repair() {
         assert_eq!(steps, [json!({"kind": "run", "call": "mxv repair triage"})]);
         for caller in [RESTORE, REMOVE] {
             let (_, refusal) = setup.run(caller);
-            assert_eq!(self::steps(&refusal), steps, "{caller:?}: {refusal}");
+            assert_eq!(
+                crate::driver::steps(&refusal),
+                steps,
+                "{caller:?}: {refusal}"
+            );
         }
         let (exit, document) = setup.take(&steps[0], ARCHIVE, &[]);
         assert_eq!(exit, 0, "{document}");
@@ -1320,7 +1023,10 @@ fn an_archive_that_a_declared_path_stops_goes_on_from_a_shell_that_stands_in_the
     );
     for step in &steps[1..] {
         for_a_person(step);
-        assert!(repair(step).contains("app: test-results/"), "{step}");
+        assert!(
+            repair(step).contains("the paths that this error lists"),
+            "{step}"
+        );
     }
     let saved = setup.root().join("saved");
     let archived = script(&format!(
@@ -1451,7 +1157,7 @@ fn a_restore_goes_on_once_nothing_is_in_the_place_of_the_directory() {
     setup.done(ARCHIVE);
     write(&setup.workspace().join("notes.txt"), "mine\n");
     let steps = setup.refused(RESTORE, RESTORE_NAME_TAKEN);
-    let expected = format!("move {} out of the way", setup.workspace().display());
+    let expected = format!("move \"{}\" out of the way", setup.workspace().display());
     assert_eq!(
         steps,
         [json!({"kind": "after", "repair": expected, "then": {"kind": "retry"}})]
@@ -1491,7 +1197,7 @@ fn a_restored_workspace_whose_directory_is_gone_is_whole_again_once_it_is_back()
     setup.stop_restore_before_its_deletion();
     let aside = setup.moved(&setup.workspace());
     let steps = setup.refused(RESTORE, RESTORE_NAME_TAKEN);
-    let expected = format!("put the directory {} back", setup.workspace().display());
+    let expected = format!("put the directory \"{}\" back", setup.workspace().display());
     assert!(repair(&steps[0]).starts_with(&expected), "{steps:?}");
     fs::rename(aside, setup.workspace()).unwrap();
     setup.looks(&steps[0]);
@@ -1587,7 +1293,10 @@ fn a_restore_whose_archived_file_changed_names_the_file_to_put_back() {
         assert_eq!(lines(&steps), ["retry", REMOVE_ARCHIVE]);
         assert_eq!(
             repair(&steps[0]),
-            format!("put the archive's file {} back as it was", copy.display())
+            format!(
+                "put the archive's file \"{}\" back as it was",
+                copy.display()
+            )
         );
         write(&copy, text);
         setup.follow(&steps[0], RESTORE);
@@ -1612,7 +1321,7 @@ fn a_restore_whose_ignored_files_are_damaged_says_first_to_put_their_tar_back() 
         assert_eq!(
             repair(&steps[0]),
             format!(
-                "put the archive's file {} back as it was",
+                "put the archive's file \"{}\" back as it was",
                 dir.join("ignored.tar").display()
             )
         );
@@ -1679,7 +1388,7 @@ fn a_restore_whose_record_holds_a_refused_origin_goes_on_once_the_record_has_ano
     assert_eq!(
         repair(&steps[0]),
         format!(
-            "change the origin of the clone app in the archive's record {} to a URL without the query and fragment",
+            "change the origin of the clone \"app\" in the archive's record \"{}\" to a URL without the query and fragment",
             path.display()
         )
     );

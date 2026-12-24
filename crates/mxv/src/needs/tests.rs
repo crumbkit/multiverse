@@ -44,8 +44,8 @@ fn each_warning_prints_as_a_line_with_its_file_line_and_code() {
     assert_eq!(
         row.child_lines(),
         [
-            "warning: mxv.toml:30: mxv::needs::service_keys: the need `db` names no provider",
-            "warning: mxv.toml: mxv::needs::renamed: renamed",
+            "warning: \"mxv.toml\":30: mxv::needs::service_keys: the need `db` names no provider",
+            "warning: \"mxv.toml\": mxv::needs::renamed: renamed",
         ]
     );
 }

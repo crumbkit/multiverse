@@ -154,7 +154,7 @@ impl RemoveUnfinished {
                 finisher: Finisher::Repair | Finisher::Abandon,
                 ..
             }) => (
-                "stopped partway, a repair moves it aside or finishes it,",
+                "stopped partway, a repair moves it aside or finishes it",
                 ". To delete what remains, take each next step in order",
             ),
             HoldingArchive::Stopped(_) => (
@@ -164,7 +164,7 @@ impl RemoveUnfinished {
             HoldingArchive::Finished { .. } => ("also remains", ""),
         };
         format!(
-            "An archive of {name} {state}, and `mxv repair --orphans` skips what it holds. `mxv remove --archived {name}` and `mxv restore {name}` can also delete the workspace's directory {}, so first move the files that you want to keep out of it{order}",
+            "An archive of {name} {state}, and a repair of what no record names skips what it holds. The removal of that archive and a restore of {name} can also delete the workspace's directory {}, so first move the files that you want to keep out of it{order}",
             seen(directory)
         )
     }

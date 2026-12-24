@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use crate::name::{PortName, ProcessName};
 use crate::plan::probe::{JsonPointer, MOST_EXPECTED_STRING_BYTES, MOST_JSON_EXPECTATIONS};
+use crate::printable::in_quotes;
 
 /// What is wrong with a process in a plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,15 +123,15 @@ impl fmt::Display for ProcessProblem {
             }
             Self::BadVariableName(name) => write!(
                 formatter,
-                "it receives the variable {name:?}, which a process cannot receive"
+                "it receives the variable {name}, which a process cannot receive", name = in_quotes(&name)
             ),
             Self::LoaderVariable(name) => write!(
                 formatter,
-                "it receives the variable {name:?}, which phase gives no process, because names that start with LD_ or DYLD_ configure the dynamic loader; remove it, or set it inside the command that the process runs"
+                "it receives the variable {name}, which phase gives no process, because names that start with LD_ or DYLD_ configure the dynamic loader; remove it, or set it inside the command that the process runs", name = in_quotes(&name)
             ),
             Self::UndeclaredOptional(name) => write!(
                 formatter,
-                "it marks the variable {name:?} optional, which it does not receive"
+                "it marks the variable {name} optional, which it does not receive", name = in_quotes(&name)
             ),
             Self::StopGraceOutOfRange => {
                 formatter.write_str("its stop grace is longer than an hour")
@@ -151,12 +152,12 @@ impl fmt::Display for ProcessProblem {
                 write!(
                     formatter,
                     "it mounts a volume at the relative path {}",
-                    path.display()
+                    in_quotes(&path.display())
                 )
             }
             Self::BadSecretOwner(owner) => write!(
                 formatter,
-                "its secret_owner {owner:?} is not a numeric uid:gid such as 999:999"
+                "its secret_owner {owner} is not a numeric uid:gid such as 999:999", owner = in_quotes(&owner)
             ),
             Self::HttpProbeWithoutPort => formatter.write_str("it has an http probe but no port"),
             Self::ProbePortUnpublished(port) => write!(
@@ -175,8 +176,8 @@ impl fmt::Display for ProcessProblem {
             ),
             Self::BadJsonPointer(pointer) => write!(
                 formatter,
-                "its http probe's JSON pointer {:?} is not empty and does not start with `/`, or holds a `~` that is not `~0` or `~1`",
-                pointer.as_str()
+                "its http probe's JSON pointer {} is not empty and does not start with `/`, or holds a `~` that is not `~0` or `~1`",
+                in_quotes(&pointer.as_str())
             ),
             Self::TooManyJsonExpectations => write!(
                 formatter,
@@ -184,12 +185,12 @@ impl fmt::Display for ProcessProblem {
             ),
             Self::JsonStringTooLong(pointer) => write!(
                 formatter,
-                "its http probe expects the JSON field {pointer} to equal a string longer than {MOST_EXPECTED_STRING_BYTES} bytes"
+                "its http probe expects the JSON field {pointer} to equal a string longer than {MOST_EXPECTED_STRING_BYTES} bytes", pointer = in_quotes(&pointer)
             ),
             Self::EmptyLogPattern => formatter.write_str("its log probe's pattern is empty"),
             Self::BadLogPattern { reason } => write!(
                 formatter,
-                "its log probe's pattern is not a regular expression: {reason}"
+                "its log probe's pattern is not a regular expression: {reason}", reason = in_quotes(&reason)
             ),
             Self::EmptyProbeCommand => formatter.write_str("its probe's command is empty"),
             Self::ZeroProbeTime => formatter.write_str("its probe's period or timeout is zero"),

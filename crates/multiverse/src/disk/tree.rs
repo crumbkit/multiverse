@@ -28,6 +28,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use super::volume::{self, Volume, Volumes};
+use crate::printable::{in_quotes, path_in_quotes};
 
 /// The most directories below a disposable path that mxv checks and
 /// deletes. A deeper tree is kept, and each directory open holds one file
@@ -123,19 +124,28 @@ pub(crate) fn keep_reason_with(root: &Path, relative: &str, volumes: Volumes) ->
     let (parent, name, root_volume) = match open_parent(root, path, volumes) {
         Ok(opened) => opened,
         Err((at, error)) => {
-            return Some(format!("mxv cannot open {}: {error}", shown(root, &at)));
+            return Some(format!(
+                "mxv cannot open {}: {error}",
+                in_quotes(&shown(root, &at))
+            ));
         }
     };
     let stat = match statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
-        Err(error) => return Some(format!("mxv cannot read {body}: {error}")),
+        Err(error) => {
+            return Some(format!(
+                "mxv cannot read {body}: {error}",
+                body = in_quotes(&body)
+            ));
+        }
     };
     if !is_directory(&stat) {
         return None;
     }
     if !volumes(&parent, &name, &stat).same_file_system(root_volume) {
         return Some(format!(
-            "it is the mount point of another file system at {body}/, which mxv leaves alone"
+            "it is the mount point of another file system at {body}, which mxv leaves alone",
+            body = in_quotes(&format!("{body}/"))
         ));
     }
     let walk = Scan {
@@ -174,7 +184,7 @@ impl Scan {
         path: &Path,
         depth: usize,
     ) -> Option<String> {
-        let at = path.display();
+        let at = path_in_quotes(path);
         if depth > MOST_DEPTH {
             return Some(format!(
                 "it is deeper than {MOST_DEPTH} directories at {at}, so mxv cannot check all of it"
@@ -200,7 +210,7 @@ impl Scan {
             && kind("refs").is_some_and(|stat| is_directory(&stat));
         if bare {
             return Some(format!(
-                "it holds the repository {at}/, which may hold commits that exist nowhere else"
+                "it holds the repository {at}, which may hold commits that exist nowhere else"
             ));
         }
         for entry in &entries {
@@ -208,7 +218,7 @@ impl Scan {
             if entry.eq_ignore_ascii_case(".git") {
                 return Some(format!(
                     "it holds the repository {}, which may hold commits that exist nowhere else",
-                    child.display()
+                    path_in_quotes(&child)
                 ));
             }
             let stat = match statat(&fd, entry, AtFlags::SYMLINK_NOFOLLOW) {
@@ -216,7 +226,7 @@ impl Scan {
                 Err(error) => {
                     return Some(format!(
                         "mxv cannot read {}: {error}, so it cannot tell whether it holds a repository",
-                        child.display()
+                        path_in_quotes(&child)
                     ));
                 }
             };
@@ -226,7 +236,7 @@ impl Scan {
             if !(self.volumes)(&fd, entry, &stat).same_file_system(self.root_volume) {
                 return Some(format!(
                     "it holds {}, the mount point of another file system, which mxv leaves alone",
-                    child.display()
+                    path_in_quotes(&child)
                 ));
             }
             if let Some(reason) = self.directory(&fd, entry, &child, depth + 1) {

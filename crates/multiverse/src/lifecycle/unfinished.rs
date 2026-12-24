@@ -98,13 +98,19 @@ impl<B> Lifecycle<'_, B> {
     /// Deletes what remains of the workspace whose checkouts and record
     /// `removal` deleted: its run files, its docker volumes `volumes` and
     /// its service data. The caller holds the workspace's lock.
-    pub(super) fn delete_rest(&self, removal: Removal, volumes: Volumes) -> Removed {
+    pub(super) fn delete_rest(
+        &self,
+        removal: Removal,
+        volumes: Volumes,
+        secrets: usize,
+    ) -> Removed {
         let names = volumes.names();
         match self.run_rest(&removal.workspace, volumes) {
             Ok((held, services)) => Removed::Done(RemovalDone {
                 removal,
                 held,
                 services,
+                secrets,
             }),
             Err((step, error)) => Removed::Unfinished(Box::new(UnfinishedRemoval {
                 left: Leftovers::after(self.runs, step, &removal.workspace, names),

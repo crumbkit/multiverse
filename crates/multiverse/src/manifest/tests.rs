@@ -115,7 +115,7 @@ fn phases_process_table_parses_with_a_warning_that_mxv_runs_another_table() {
     assert_eq!(
         manifest.warnings,
         [
-            "/repo/mxv.toml:3: mxv ignores the table `[process.*]`, which is phase's, and runs only the processes of `[processes.*]`"
+            "\"/repo/mxv.toml\":3: mxv ignores the table `[process.*]`, which is phase's, and runs only the processes of `[processes.*]`"
         ]
     );
 }
@@ -133,7 +133,7 @@ fn a_misspelt_name_of_one_of_mxvs_tables_parses_with_a_warning_that_names_it() {
         assert_eq!(
             manifest.warnings,
             [format!(
-                "/repo/mxv.toml:1: mxv ignores the table `[{written}]`, whose name is close to mxv's `{meant}`, and reads nothing from it"
+                "\"/repo/mxv.toml\":1: mxv ignores the table `[{written}]`, whose name is close to mxv's `{meant}`, and reads nothing from it"
             )],
             "{written}"
         );
@@ -180,7 +180,7 @@ fn a_refused_need_parses_with_a_warning_that_names_its_file_line_and_code() {
         panic!("{:?}", manifest.warnings);
     };
     assert!(
-        warning.starts_with("/repo/mxv.toml:3: mxv::needs::moved: "),
+        warning.starts_with("\"/repo/mxv.toml\":3: mxv::needs::moved: "),
         "{warning}"
     );
     assert!(manifest.needs.is_empty(), "{:?}", manifest.needs);
@@ -193,7 +193,7 @@ fn a_need_for_a_shared_service_parses_with_the_service_keys_warning() {
         panic!("{:?}", manifest.warnings);
     };
     assert!(
-        warning.starts_with("/repo/mxv.toml:1: mxv::needs::service_keys: "),
+        warning.starts_with("\"/repo/mxv.toml\":1: mxv::needs::service_keys: "),
         "{warning}"
     );
 }
@@ -219,7 +219,7 @@ fn a_misspelt_needs_table_parses_with_a_warning_that_names_mxvs_table() {
     assert_eq!(
         manifest.warnings,
         [
-            "/repo/mxv.toml:1: mxv ignores the table `[need]`, whose name is close to mxv's `needs`, and reads nothing from it"
+            "\"/repo/mxv.toml\":1: mxv ignores the table `[need]`, whose name is close to mxv's `needs`, and reads nothing from it"
         ]
     );
 }
@@ -1537,7 +1537,7 @@ fn a_workspace_manifests_write_path_outside_every_checkout_fails_with_its_line()
         message.contains("none of the workspace's checkouts"),
         "{message}"
     );
-    assert!(message.contains("`api`, `web`"), "{message}");
+    assert!(message.contains("\"api\", \"web\""), "{message}");
 }
 
 #[test]

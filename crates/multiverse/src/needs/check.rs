@@ -119,8 +119,11 @@ pub struct CheckFailures {
 }
 
 impl CheckFailures {
-    /// Returns the failures of `failures`, or `None` when it is empty.
-    fn of(failures: Vec<CheckFailure>) -> Option<Self> {
+    /// Returns the failures of `failures`, or `None` when it is empty. It is
+    /// public for the tests of a program that prints them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn of(failures: Vec<CheckFailure>) -> Option<Self> {
         let mut failures = failures.into_iter();
         let first = failures.next()?;
         Some(Self {

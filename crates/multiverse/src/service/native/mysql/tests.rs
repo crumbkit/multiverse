@@ -22,7 +22,7 @@ fn a_mysql_service_named_sys_is_refused() {
     }
     assert_eq!(
         check_database("sys").unwrap_err().to_string(),
-        "the database name `sys`, which is one of MySQL's own schemas: mysql, information_schema, performance_schema and sys"
+        "the database name \"sys\", which is one of MySQL's own schemas: mysql, information_schema, performance_schema and sys"
     );
 }
 
@@ -41,7 +41,7 @@ fn a_database_name_over_64_bytes_is_refused() {
     assert_eq!(problem, DatabaseProblem::TooLong { name: name.clone() });
     assert_eq!(
         problem.to_string(),
-        format!("the database name `{name}` of 65 bytes, more than MySQL's limit of 64")
+        format!("the database name \"{name}\" of 65 bytes, more than MySQL's limit of 64")
     );
 }
 
@@ -64,7 +64,7 @@ fn two_databases_that_differ_only_in_case_are_refused() {
     );
     assert_eq!(
         problem.to_string(),
-        "the database name `API-db`, which differs only in case from `api-db`, and MySQL on macOS keeps the two as one database"
+        "the database name \"API-db\", which differs only in case from \"api-db\", and MySQL on macOS keeps the two as one database"
     );
 }
 
@@ -182,7 +182,7 @@ fn a_clash_prints_a_control_character_in_a_name_as_its_unicode_escape() {
         account: "c\u{7}".to_owned(),
     };
     let text = problem.to_string();
-    for shown in ["`a\\u{1b}[2J.db`", "`b\\u{202e}.db`", "`c\\u{7}`"] {
+    for shown in ["\"a\\u{1b}[2J.db\"", "\"b\\u{202e}.db\"", "\"c\\u{7}\""] {
         assert!(text.contains(shown), "{text}");
     }
 }

@@ -4,8 +4,9 @@
 use std::fmt;
 
 use crumbkit::{Call, Field, Recovery, Then};
-use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, printable};
+use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, in_quotes, printable};
 
+use crate::caller::CONTAINER_GOES;
 use crate::failures::shown;
 use crate::question::seen;
 
@@ -23,75 +24,86 @@ pub(crate) struct Withheld {
 }
 
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
-/// workspace `workspace`. Only a person at a terminal can grant a
-/// reference, because `up` asks there. A store that could not give the
-/// value, when a `[secrets.*]` table is named after the variable, is signed
-/// in to with the table's `sign_in` when a person approved it, and
-/// otherwise the way the person normally does, or as the repository's
-/// owner says. A secret without a bind is saved in the login Keychain with
-/// the `security` command that names its service and account, which asks
-/// for the value. A `[secrets.*]` table's source that gave no value is
-/// fixed with mxv's own words for that source, such as its sign-in.
+/// workspace `workspace`. Only a person gives mxv a secret: at a terminal,
+/// where `up` asks for the grant of a reference, by a sign-in to the store,
+/// or by saving the value in the login Keychain. The one step for an agent is
+/// the `sign_in` of the `[secrets.*]` table named after the variable, when a
+/// person approved that text, for that table with its current check and for
+/// these repositories, and when the step prints the text as it stands.
+/// Otherwise a person signs in the way they normally do, or as the
+/// repository's owner says. A table's source that gave no value is fixed with
+/// mxv's own words for that source, such as its sign-in, and a store whose
+/// program is missing with the installation of that program.
 pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery {
     let failure = &withheld.failure;
+    let (unit, variable) = (&failure.unit, &failure.variable);
+    let store = printable(failure.source.store());
     let up = Call::new(&["up"])
         .value("workspace", workspace)
-        .value("processes", &failure.unit);
-    match (&failure.problem, &failure.sign_in_table) {
-        (SecretProblem::NotGranted, _) => Recovery::Terminal(up),
-        (SecretProblem::Source(kind), _) => Recovery::after(
-            if let SecretSource::Host(host) = &failure.source {
-                printable(&kind.remedy(host, &failure.variable))
-            } else {
-                format!("make the source of {} give its value", failure.variable)
-            },
-            Then::Run(up),
-        ),
-        (SecretProblem::SetInManifest, _) => Recovery::after(
-            format!(
-                "remove {} from the env of the process {} in mxv.toml, so mxv reads it from {}",
-                failure.variable,
-                failure.unit,
-                failure.source.store()
-            ),
-            Then::Run(up),
-        ),
-        (_, Some(table)) => Recovery::after(
-            match &withheld.sign_in {
-                Some(sign_in) => format!(
-                    "sign in with `{}`, the sign_in of `[secrets.{table}]` that you approved",
-                    printable(sign_in)
-                ),
-                None => format!(
-                    "sign in to {}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how",
-                    failure.source.store()
-                ),
-            },
-            Then::Run(up),
-        ),
-        (_, None) if failure.keychain.is_some() => {
-            let save = failure
-                .keychain
-                .as_ref()
-                .map(multiverse::KeychainItem::save_command)
-                .unwrap_or_default();
-            Recovery::after(
+        .value("processes", unit);
+    let gives = match (&failure.problem, &failure.sign_in_table, &failure.keychain) {
+        // The manifest is a file that an agent can change, and `up` then
+        // asks a person for the grant.
+        (SecretProblem::SetInManifest, ..) => {
+            return Recovery::after(
                 format!(
-                    "save the value of {} in the login Keychain with `{save}`, which asks for it, and allow mxv to read it if the Keychain asks",
-                    failure.variable
+                    "take {variable} out of the env of the process {unit} in mxv.toml, so mxv reads it from {store}; {CONTAINER_GOES}"
                 ),
                 Then::Run(up),
-            )
+            );
         }
-        (_, None) => Recovery::after(
-            format!(
-                "make {} give the value of {}",
-                failure.source.store(),
-                failure.variable
+        _ if failure.lacks_program() => {
+            "install the 1Password CLI, `op`, so that it is on PATH, and sign in to it".to_owned()
+        }
+        (SecretProblem::NotGranted, ..) => {
+            return Recovery::after(
+                format!(
+                    "let a person at a terminal read and answer it, because the command asks that person to let mxv read {variable} from {store} for the unit {unit} in every workspace of the repository, later ones included, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}"
+                ),
+                Then::Terminal(up),
+            );
+        }
+        (SecretProblem::Source(kind), ..) => {
+            if let SecretSource::Host(host) = &failure.source {
+                printable(&kind.remedy(host, variable))
+            } else {
+                format!("make the source of {variable} give its value")
+            }
+        }
+        (_, Some(table), _) => match &withheld.sign_in {
+            Some(sign_in) if printed_whole(sign_in) => {
+                return Recovery::after(
+                    format!(
+                        "sign in with `{sign_in}`, the sign_in of `[secrets.{table}]` that a person approved; {CONTAINER_GOES}"
+                    ),
+                    Then::Run(up),
+                );
+            }
+            Some(_) => format!(
+                "sign in with the sign_in of `[secrets.{table}]` in the manifest, which holds a character that this text cannot print"
             ),
-            Then::Run(up),
+            None => format!(
+                "sign in to {store}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how"
+            ),
+        },
+        (_, None, Some(item)) => format!(
+            "save the value of {variable} in the login Keychain with `{}`, which asks for it, and allow mxv to read it if the Keychain asks",
+            item.save_command()
         ),
-    }
+        (_, None, None) => format!("make {store} give the value of {variable}"),
+    };
+    Recovery::after(
+        format!(
+            "let a person do this: {gives}, because the command then reads {variable} for the unit {unit} of the workspace {workspace}; {CONTAINER_GOES}"
+        ),
+        Then::Terminal(up),
+    )
+}
+
+/// Reports whether a step can print `sign_in` between backticks without a
+/// change, so what runs is what the person approved.
+fn printed_whole(sign_in: &str) -> bool {
+    printable(sign_in) == sign_in && !sign_in.contains('`')
 }
 
 /// Returns the fields of [`RunFailure::Secret`]: the workspace, the unit,
@@ -140,7 +152,7 @@ pub(super) fn fmt_secret(
     } = failure;
     let from = match (source.reference(), &failure.keychain) {
         _ if matches!(source, SecretSource::Host(_)) => source.described(),
-        (Some(reference), _) => format!("{reference} in {}", source.store()),
+        (Some(reference), _) => format!("{} in {}", in_quotes(&reference), source.store()),
         (None, Some(item)) => format!(
             "the login Keychain item of service {} and account {}",
             item.service, item.account
@@ -182,7 +194,7 @@ pub(super) fn fmt_secret(
         }
         SecretProblem::SetInManifest => write!(
             formatter,
-            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret, so mxv did not start {unit}; remove {variable} from the env so mxv reads it from {from}",
+            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret that mxv reads from {from}, so mxv did not start {unit}",
             seen(file)
         ),
         _ => write!(

@@ -9,7 +9,7 @@ use crumbkit::{Call, Then, Yes};
 use multiverse::health::{self, Rebuilt};
 use multiverse::{
     Archive, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState, Checkout, Records,
-    RestoreRefusal, UnusableReason, Workspace, WorkspaceName, printable,
+    RestoreRefusal, UnusableReason, Workspace, WorkspaceName, in_quotes,
 };
 
 use super::super::{ArchiveArgs, RestoreArgs, archives};
@@ -150,8 +150,18 @@ impl Given {
         }
     }
 
+    /// Returns `words` with these flags after them, without `--yes`.
+    pub(crate) fn words(self, words: &[&str]) -> Vec<String> {
+        Self { yes: false, ..self }.typed(words)
+    }
+
     /// Returns `mxv` with `words` and these flags.
     pub(super) fn call(self, words: &[&str]) -> Call {
+        Call::typed(self.typed(words))
+    }
+
+    /// Returns `words` with these flags after them.
+    fn typed(self, words: &[&str]) -> Vec<String> {
         let flags = [
             (self.force, "--force"),
             (self.from_origin, "--from-origin"),
@@ -161,7 +171,7 @@ impl Given {
         ];
         let flags = flags.iter().filter(|(given, _)| *given);
         let words = words.iter().chain(flags.map(|(_, flag)| flag));
-        Call::typed(words.map(|word| (*word).to_owned()).collect())
+        words.map(|word| (*word).to_owned()).collect()
     }
 }
 
@@ -305,6 +315,30 @@ impl<'a> Asked<'a> {
             }
             _ => ArchiveFailure::NotFound { name },
         }
+    }
+
+    /// Returns the failure of a restore whose records changed after its
+    /// question.
+    pub(crate) fn restore_changed(&self) -> crumbkit::Error {
+        MxvFailure::RestoreChanged {
+            name: self.name.to_string(),
+            given: self.given,
+        }
+        .into()
+    }
+
+    /// Returns the failure of a restore that `error` ends. The archive names
+    /// the repository of a worktree, so the caller cannot give another.
+    pub(crate) fn restore_error(&self, error: multiverse::Error) -> crumbkit::Error {
+        if let multiverse::Error::RepositoryNotFound { path } = error {
+            return ArchiveFailure::RepositoryGone {
+                name: self.name.to_string(),
+                path,
+                given: self.given,
+            }
+            .into();
+        }
+        MxvFailure::from(error).into()
     }
 
     /// Returns the failure of a restore that ends with `refusal`.
@@ -620,7 +654,7 @@ fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
         ),
         UnusableReason::Submodule(submodule) => format!(
             "push the commits of the submodule {} in {at}, and copy its ignored files somewhere else. Only a person decides to deinitialise it with git, which deletes every file in it",
-            printable(submodule)
+            in_quotes(submodule)
         ),
         UnusableReason::Link(link) => format!(
             "put the directory that the symbolic link {} points to in the link's place",

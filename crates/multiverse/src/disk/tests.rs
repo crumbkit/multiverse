@@ -435,7 +435,7 @@ fn a_directory_that_looks_like_a_bare_repository_is_kept() {
     let usage = setup.usage();
     assert!(usage.disposable.is_empty(), "{usage:?}");
     assert!(
-        usage.kept[0].reason.contains("target/mirror.git/"),
+        usage.kept[0].reason.contains("\"target/mirror.git\""),
         "{usage:?}"
     );
 }

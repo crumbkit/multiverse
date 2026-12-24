@@ -17,6 +17,7 @@ use crate::archive::{Archive, Archives, MANIFEST_COPY, ROOT_DIR, quarantine};
 use crate::error::Error;
 use crate::host::Host;
 use crate::marker::MARKER_FILE;
+use crate::printable::in_quotes;
 use crate::record::{AGENTS_FILE, Workspace};
 use crate::store;
 use crate::workspaces::{Entry, aside};
@@ -351,7 +352,7 @@ pub(super) fn differences(
     let mut found = Vec::new();
     for entry in &scanned.entries {
         let Some(copied) = archive.root.iter().find(|kept| kept.path == entry.path) else {
-            found.push(format!("new path: {}", entry.path));
+            found.push(format!("new path: {}", in_quotes(&entry.path)));
             continue;
         };
         let same = match (&entry.kind, &copied.kind) {
@@ -361,7 +362,10 @@ pub(super) fn differences(
             (kept, other) => kept == other,
         };
         if !same {
-            found.push(format!("path changed after its copy: {}", entry.path));
+            found.push(format!(
+                "path changed after its copy: {}",
+                in_quotes(&entry.path)
+            ));
         }
     }
     found.extend(
@@ -369,13 +373,13 @@ pub(super) fn differences(
             .special
             .iter()
             .filter(|special| !archive.lost.contains(&lost_name(special)))
-            .map(|special| format!("new path: {}", special.name)),
+            .map(|special| format!("new path: {}", in_quotes(&special.name))),
     );
     found.extend(
         scanned
             .blocked
             .iter()
-            .map(|path| format!("path cannot be read: {path}")),
+            .map(|path| format!("path cannot be read: {}", in_quotes(path))),
     );
     let manifest = workspace.manifest_file();
     if !workspace.path.eq(&manifest)

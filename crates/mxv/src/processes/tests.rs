@@ -3,6 +3,7 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+use crate::question::ending::Screen;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,17 +39,26 @@ fn answered(reply: &str) -> (bool, String) {
 
 #[test]
 fn the_question_names_the_repository_and_each_unit_in_plain_words_and_holds_no_hash() {
-    let text = question("multiverse", &[PathBuf::from("/src/multiverse")], &growth());
+    let text = question(
+        Screen::TESTED,
+        "multiverse",
+        &[PathBuf::from("/src/multiverse")],
+        &growth(),
+    );
     let mut person = Answers::new("n\n");
     person.ask(&text);
 
     assert_eq!(
         person.shown(),
-        "Repository multiverse (/src/multiverse) asks for these permissions:\n\
+        "Repository \"multiverse\" (\"/src/multiverse\") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n\
          \x20 api, a new unit:\n\
-         \x20   write to target in its checkout\n\
+         \x20   write to \"target\" in its checkout\n\
          \x20 worker, a new unit:\n\
          \x20   run outside the sandbox, with everything your account can reach\n\
+         In short:\n\
+         \x20 worker, outside the sandbox\n\
+         \x20 api, in the sandbox\n\
+         1 of 2 units would run outside the sandbox.\n\
          Grant them? [y/N] "
     );
     assert!(
@@ -191,6 +201,7 @@ impl Place {
             runs: self.runs(),
             workspace: self.store().read(&Self::name()).unwrap().unwrap(),
             processes: Vec::new(),
+            restart: false,
             approvals: multiverse::Approvals::none(),
         }
     }
@@ -207,7 +218,12 @@ fn ask_after_wait(
     let held = place.runs().lock(&Place::name()).unwrap();
     let asker = thread::spawn(move || {
         let mut person = Answers::new("n\n");
-        let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
+        let asked = ask_person(
+            &mut |text| person.ask(text),
+            Screen::TESTED,
+            &context,
+            |_| Vec::new(),
+        );
         (
             asked
                 .err()
@@ -259,7 +275,12 @@ fn a_question_whose_lock_wait_runs_out_is_busy_and_saves_no_id() {
     let _held = place.runs().lock(&Place::name()).unwrap();
 
     let mut person = Answers::new("y\n");
-    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
+    let asked = ask_person(
+        &mut |text| person.ask(text),
+        Screen::TESTED,
+        &context,
+        |_| Vec::new(),
+    );
 
     let code = asked
         .err()
@@ -360,22 +381,27 @@ fn a_yes_to_the_secret_question_after_the_permission_question_grants_the_referen
     assert!(secret_asks(&context));
 
     let mut person = Answers::new("y\ny\n");
-    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
+    let asked = ask_person(
+        &mut |text| person.ask(text),
+        Screen::TESTED,
+        &context,
+        |_| Vec::new(),
+    );
 
     assert!(asked.is_ok(), "{asked:?}");
     let prompt = person.shown();
     let secrets = prompt
-        .split_once("asks mxv to read these secrets:\n")
+        .split_once("asks mxv to read these secrets, which a yes allows in every workspace of the repository, later ones included:\n")
         .map(|(_, rest)| rest)
         .unwrap_or_else(|| panic!("no secret question: {prompt}"));
     assert!(
         secrets.starts_with(
-            "  api reads CLIENT_SECRET from op://acme-staging/client/credential in 1password, as "
+            "  api reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password, as "
         ),
         "{prompt}"
     );
     assert!(
-        secrets.ends_with("starmap.toml says\nGrant them? [y/N] "),
+        secrets.ends_with("starmap.toml\" says\nIn short:\n  api, outside the sandbox, reads \"op://acme-staging/client/credential\" in 1password\nA yes lets mxv read 1 secret.\nGrant them? [y/N] "),
         "{prompt}"
     );
     assert!(!secret_asks(&context));
@@ -389,13 +415,18 @@ fn the_secret_question_shows_a_bidi_override_in_a_reference_as_its_unicode_escap
     let context = place.context();
 
     let mut person = Answers::new("y\ny\n");
-    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
+    let asked = ask_person(
+        &mut |text| person.ask(text),
+        Screen::TESTED,
+        &context,
+        |_| Vec::new(),
+    );
 
     assert!(asked.is_ok(), "{asked:?}");
     let prompt = person.shown();
     assert!(!prompt.contains('\u{202e}'), "{prompt:?}");
     assert!(
-        prompt.contains("op://acme-staging/client\\u{202e}/credential in 1password"),
+        prompt.contains("op://acme-staging/client\\u{202e}/credential\" in 1password"),
         "{prompt:?}"
     );
 }
@@ -405,7 +436,12 @@ fn a_no_to_the_secret_question_fails_nothing_and_grants_nothing() {
     let (_place, context) = with_secret();
 
     let mut person = Answers::new("y\nn\n");
-    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
+    let asked = ask_person(
+        &mut |text| person.ask(text),
+        Screen::TESTED,
+        &context,
+        |_| Vec::new(),
+    );
 
     assert!(asked.is_ok(), "{asked:?}");
     assert!(person.shown().contains("these secrets"));
@@ -428,21 +464,31 @@ fn the_secret_question_names_each_source_by_what_it_reads_and_the_file_that_name
     let context = place.context();
 
     let mut person = Answers::new("y\ny\n");
-    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
+    let asked = ask_person(
+        &mut |text| person.ask(text),
+        Screen::TESTED,
+        &context,
+        |_| Vec::new(),
+    );
 
     assert!(asked.is_ok(), "{asked:?}");
     let prompt = person.shown();
     let file = dir.join("mxv.toml").display().to_string();
     let secrets = prompt
-        .split_once("asks mxv to read these secrets:\n")
+        .split_once("asks mxv to read these secrets, which a yes allows in every workspace of the repository, later ones included:\n")
         .map(|(_, rest)| rest)
         .unwrap_or_else(|| panic!("no secret question: {prompt}"));
     assert_eq!(
         secrets,
         format!(
-            "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as {file} says\n\
-             \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as {file} says\n\
-             \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as {file} says\n\
+            "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as \"{file}\" says\n\
+             \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as \"{file}\" says\n\
+             \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as \"{file}\" says\n\
+             In short:\n\
+             \x20 api, outside the sandbox, reads your GitHub login for github.com, through `gh auth token`\n\
+             \x20 api, outside the sandbox, reads the access key id of the AWS profile deploy, through `aws configure export-credentials`\n\
+             \x20 api, outside the sandbox, reads the variable NPM_TOKEN of the environment mxv runs in\n\
+             A yes lets mxv read 3 secrets.\n\
              Grant them? [y/N] "
         )
     );
@@ -463,7 +509,12 @@ fn the_secret_question_shows_an_escape_sequence_in_a_checkout_path_as_its_unicod
     let context = place.context();
 
     let mut person = Answers::new("y\ny\n");
-    let asked = ask_person(&mut |text| person.ask(text), &context, |_| Vec::new());
+    let asked = ask_person(
+        &mut |text| person.ask(text),
+        Screen::TESTED,
+        &context,
+        |_| Vec::new(),
+    );
 
     assert!(asked.is_ok(), "{asked:?}");
     let prompt = person.shown();

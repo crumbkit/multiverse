@@ -226,7 +226,7 @@ impl Setup {
         let manifest = self.manifest_file();
         serde_json::json!({
             "kind": "after",
-            "repair": format!("write the workspace manifest that the workspace reads once it has two checkouts, in a file outside every git repository and outside the workspaces' root, with each path relative to the workspace's directory, such as `cwd = \"inbox\"` for a process that ran at the root of inbox; mxv replaces {} with a copy of it and leaves your file as it is", manifest.display()),
+            "repair": format!("write the workspace manifest that the workspace reads once it has two checkouts, in a file outside every git repository and outside the workspaces' root, with each path relative to the workspace's directory, such as `cwd = \"<FOLDER>\"` for a process that ran at the root of the checkout in the folder \"inbox\"; mxv replaces \"{}\" with a copy of it and leaves your file as it is", manifest.display()),
             "then": {"kind": "run", "call": line},
         })
     }
@@ -450,7 +450,7 @@ fn a_stopped_add_of_a_local_repository_that_is_gone_says_to_put_it_back() {
         setup.step(),
         serde_json::json!({
             "kind": "after",
-            "repair": format!("put the repository {} back, because mxv resumes the checkout only from there", repository.display()),
+            "repair": format!("put the repository \"{}\" back, because mxv resumes the checkout only from there", repository.display()),
             "then": {"kind": "run", "call": line},
         })
     );

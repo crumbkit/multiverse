@@ -7,7 +7,11 @@ use std::time::Duration;
 
 use crate::env::EnvironmentError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
+use crate::printable::in_quotes;
 use crate::record::DockerError;
+
+#[cfg(test)]
+mod tests;
 
 /// A failure of one of [`Phase`](crate::Phase)'s operations.
 #[derive(Debug)]
@@ -365,6 +369,53 @@ impl fmt::Display for Operation {
     }
 }
 
+/// Writes why phase could not choose an owner for the volumes of `app`, whose
+/// containers run as `user`.
+fn fmt_volume_owner(
+    formatter: &mut fmt::Formatter<'_>,
+    app: &AppName,
+    user: Option<&str>,
+    problem: &VolumeOwnerProblem,
+) -> fmt::Result {
+    let user = match user {
+        Some(user) => {
+            format!(
+                "the user {user} that the containers of {app} run as",
+                user = in_quotes(&user)
+            )
+        }
+        None => {
+            format!("the user named by the image's USER, which the containers of {app} run as,")
+        }
+    };
+    match problem {
+        VolumeOwnerProblem::ResolvesToRoot => write!(
+            formatter,
+            "{user} is uid 0 in its image, so phase does not give the app's volumes to it"
+        )?,
+        VolumeOwnerProblem::IdNotRun { docker_line } => {
+            write!(
+                formatter,
+                "phase could not resolve {user} to a numeric uid and gid: Docker refused to create or start the helper that runs id in the app's image"
+            )?;
+            if let Some(line) = docker_line {
+                write!(formatter, ": {}", in_quotes(line))?;
+            }
+        }
+        VolumeOwnerProblem::IdFailed { status } => write!(
+            formatter,
+            "phase could not resolve {user} to a numeric uid and gid: id in the app's image exited with status {status}"
+        )?,
+        VolumeOwnerProblem::IdUnreadable => write!(
+            formatter,
+            "phase could not resolve {user} to a numeric uid and gid: id in the app's image did not print one number"
+        )?,
+    }
+    formatter.write_str(
+        "; set the app's volume owner to a numeric uid:gid such as 999:999, or to keep to leave its volumes as they are",
+    )
+}
+
 impl fmt::Display for PhaseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -389,35 +440,45 @@ impl fmt::Display for PhaseError {
             } => write!(
                 formatter,
                 "the run record of the workspace {workspace} at {} cannot be read: {reason}",
-                path.display()
+                in_quotes(&path.display())
             ),
             Self::NewerRecord {
                 workspace, schema, ..
             } => write!(
                 formatter,
-                "a newer phase wrote the run record of the workspace {workspace} as {schema}; upgrade phase to manage it"
+                "a newer phase wrote the run record of the workspace {workspace} as {schema}; upgrade phase to manage it",
+                schema = in_quotes(&schema)
             ),
             Self::GrantsUnreadable { path, reason } => write!(
                 formatter,
                 "the grant file {} cannot be read: {reason}; repair it, or move it away so that the next up asks about every unit again",
-                path.display()
+                in_quotes(&path.display())
             ),
             Self::NewerGrants { path, schema } => write!(
                 formatter,
                 "a newer phase wrote the grant file {} as {schema}; upgrade phase to use it",
-                path.display()
+                in_quotes(&path.display()),
+                schema = in_quotes(&schema)
             ),
             Self::GrantsBusy { path, waited } => write!(
                 formatter,
                 "another grant held the lock {} for {} ms",
-                path.display(),
+                in_quotes(&path.display()),
                 waited.as_millis()
             ),
             Self::StateUnwritable { path, .. } => {
-                write!(formatter, "phase cannot write {}", path.display())
+                write!(
+                    formatter,
+                    "phase cannot write {}",
+                    in_quotes(&path.display())
+                )
             }
             Self::LogUnreadable { path, .. } => {
-                write!(formatter, "phase cannot read the log {}", path.display())
+                write!(
+                    formatter,
+                    "phase cannot read the log {}",
+                    in_quotes(&path.display())
+                )
             }
             Self::ProcessTable { message } => {
                 write!(
@@ -455,40 +516,7 @@ impl fmt::Display for PhaseError {
                 "the secret files of {app}/{process} would belong to root; set its secret_owner to the uid:gid the app reads them as, such as 999:999 for an image that switches to user 999, or set its secret_delivery = \"env\""
             ),
             Self::VolumeOwner { app, user, problem } => {
-                let user = match user {
-                    Some(user) => {
-                        format!("the user {user:?} that the containers of {app} run as")
-                    }
-                    None => format!(
-                        "the user named by the image's USER, which the containers of {app} run as,"
-                    ),
-                };
-                match problem {
-                    VolumeOwnerProblem::ResolvesToRoot => write!(
-                        formatter,
-                        "{user} is uid 0 in its image, so phase does not give the app's volumes to it"
-                    )?,
-                    VolumeOwnerProblem::IdNotRun { docker_line } => {
-                        write!(
-                            formatter,
-                            "phase could not resolve {user} to a numeric uid and gid: Docker refused to create or start the helper that runs id in the app's image"
-                        )?;
-                        if let Some(line) = docker_line {
-                            write!(formatter, ": {line}")?;
-                        }
-                    }
-                    VolumeOwnerProblem::IdFailed { status } => write!(
-                        formatter,
-                        "phase could not resolve {user} to a numeric uid and gid: id in the app's image exited with status {status}"
-                    )?,
-                    VolumeOwnerProblem::IdUnreadable => write!(
-                        formatter,
-                        "phase could not resolve {user} to a numeric uid and gid: id in the app's image did not print one number"
-                    )?,
-                }
-                formatter.write_str(
-                    "; set the app's volume owner to a numeric uid:gid such as 999:999, or to keep to leave its volumes as they are",
-                )
+                fmt_volume_owner(formatter, app, user.as_deref(), problem)
             }
             Self::NotRunnable { app, reason } => {
                 write!(formatter, "phase cannot run {app}: {reason}")

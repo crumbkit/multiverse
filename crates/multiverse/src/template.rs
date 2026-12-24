@@ -47,6 +47,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::manifest::{MOST_MANIFEST_BYTES, Manifest};
+use crate::printable::in_quotes;
 use crate::repo_url::RepoUrl;
 use crate::store;
 
@@ -128,7 +129,7 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
             Err(fault) => skipped.push(match fault.error {
                 Error::TemplateInvalid { path, message } => format!(
                     "mxv skipped the template {}, which it cannot use: {message}",
-                    path.display()
+                    in_quotes(&path.display())
                 ),
                 other @ (Error::RepositoryNotFound { .. }
                 | Error::NoOrigin { .. }
@@ -257,7 +258,10 @@ fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> {
         let key = crate::mirror::key(&url, dir).ok_or_else(|| {
             unknown(invalid(
                 path,
-                format!("the origin `{written}` of the [template] table names no repository"),
+                format!(
+                    "the origin {written} of the [template] table names no repository",
+                    written = in_quotes(&written)
+                ),
             ))
         })?;
         keys.push(key);
@@ -281,7 +285,7 @@ fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> {
             path,
             format!(
                 "the template lies under the root of the workspaces {}, where a checkout could write it",
-                root.display()
+                in_quotes(&root.display())
             ),
         )));
     }
@@ -356,7 +360,7 @@ fn as_url(written: &str) -> String {
 fn origins(path: &Path, text: &str) -> Result<Vec<String>, Error> {
     let table: toml::Table = text
         .parse()
-        .map_err(|error: toml::de::Error| invalid(path, error.message().trim().to_owned()))?;
+        .map_err(|error: toml::de::Error| invalid(path, in_quotes(error.message().trim())))?;
     let shape = "the template needs a top-level [template] table that holds only `origins`, a list of the origin URLs it is for, such as `origins = [\"github.com/acme/app\"]`, and the manifest's own top-level keys, such as `ports`, come before every table";
     let Some(toml::Value::Table(template)) = table.get(TEMPLATE_TABLE) else {
         return Err(invalid(path, shape));

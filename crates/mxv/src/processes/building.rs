@@ -105,7 +105,9 @@ impl Building {
                 .into());
             }
             BuildEnd::NotGranted(ask) => {
-                return Err(RunFailure::not_granted(&workspace, &ask, false).into());
+                return Err(
+                    RunFailure::not_granted(&workspace, &ask, false, context.starting()).into(),
+                );
             }
         };
         let interrupted = self.admission.interrupted();

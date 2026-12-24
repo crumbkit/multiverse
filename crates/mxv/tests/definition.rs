@@ -239,34 +239,7 @@ fn the_definition_of_a_checkout_prints_its_service_needs_units_and_tasks_in_text
     let digest = setup.definition(&[])["digest"].as_str().unwrap().to_owned();
     let commit = git(&setup.root().join("app"), &["rev-parse", "HEAD"]);
     let expected = format!(
-        "service    github.com/acme/app
-commit     {short}
-mode       production
-digest     {digest}
-
-warnings
-  mxv.toml:45: mxv::deployed::ignored: mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed
-
-units
-  address                       form     ports  needs                variables
-  github.com/acme/app#dynamodb  image    ddb    -                    0
-  github.com/acme/app#server    command  http   db, dispatcher-http  5, 1 secret
-  github.com/acme/app#worker    command  -      db, queue            2
-
-needs
-  name             kind            provider                    used by
-  db               mxv/postgres@1  -                           server, worker
-  dispatcher-http  -               github.com/acme/dispatcher  server
-  fixtures         mxv/s3@1        -                           tasks only
-  queue            mxv/sqs@1       -                           worker
-
-provides
-  (none)
-
-tasks
-  name  needs
-  test  db, fixtures
-",
+        "service    github.com/acme/app\ncommit     {short}\nmode       production\ndigest     {digest}\n\nwarnings\n  \"mxv.toml\":45: mxv::deployed::ignored: mxv ignores the [deployed.*] tables of a checkout's own mxv.toml, because only the workspace manifest marks a provider as deployed\n\nunits\n  address                       form     ports  needs                variables\n  github.com/acme/app#dynamodb  image    ddb    -                    0\n  github.com/acme/app#server    command  http   db, dispatcher-http  5, 1 secret\n  github.com/acme/app#worker    command  -      db, queue            2\n\nneeds\n  name             kind            provider                    used by\n  db               mxv/postgres@1  -                           server, worker\n  dispatcher-http  -               github.com/acme/dispatcher  server\n  fixtures         mxv/s3@1        -                           tasks only\n  queue            mxv/sqs@1       -                           worker\n\nprovides\n  (none)\n\ntasks\n  name  needs\n  test  db, fixtures\n",
         short = commit.get(..12).unwrap(),
     );
     assert_eq!(stdout, expected);
@@ -521,12 +494,12 @@ fn a_refused_needs_table_or_a_local_provider_fails_as_incomplete_with_a_cause_fo
     assert_eq!(stdout, "");
     assert!(
         stderr.starts_with(
-            "error: mxv refuses 2 tables of mxv.toml, so a definition would leave them out\n  cause: mxv.toml:5: mxv::needs::moved: "
+            "error: mxv refuses 2 tables of mxv.toml, so a definition would leave them out\n  cause: \"mxv.toml\":5: mxv::needs::moved: "
         ),
         "{stderr}"
     );
     assert!(
-        stderr.contains("\n  cause: mxv.toml:10: mxv::needs::invalid: "),
+        stderr.contains("\n  cause: \"mxv.toml\":10: mxv::needs::invalid: "),
         "{stderr}"
     );
     assert!(
@@ -742,7 +715,7 @@ fn a_checkout_whose_origin_has_a_refused_host_is_told_why() {
     assert_eq!(
         document["message"],
         format!(
-            "the origin of the checkout {} is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot name its service",
+            "the origin of the checkout \"{}\" is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot name its service",
             clone.display()
         ),
         "{document}"

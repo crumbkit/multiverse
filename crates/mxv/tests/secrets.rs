@@ -518,8 +518,40 @@ fn a_store_that_cannot_read_a_granted_secret_names_the_table_of_a_sign_in_that_n
         "{document}"
     );
     assert!(!recovery.contains("sign_in"), "{document}");
+    assert_eq!(
+        failure["recovery"]["then"]["kind"], "terminal",
+        "{document}"
+    );
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
     assert!(setup.op_log().exists(), "mxv did not run op");
+}
+
+#[test]
+fn an_op_that_is_not_on_path_is_installed_by_a_person_before_anyone_signs_in() {
+    let setup = Setup::new(false);
+    setup.grant_secrets();
+    setup.approve_checks();
+    let output = setup
+        .command(&["up", "-w", "triage", "--json"])
+        .env("PATH", PATH)
+        .output()
+        .unwrap();
+
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    let failure = failure(&document);
+    assert_eq!(failure["code"], "mxv::secret::unavailable", "{document}");
+    let message = failure["message"].as_str().unwrap();
+    assert!(message.contains("mxv found no 1Password CLI, `op`, on PATH"));
+    let recovery = &failure["recovery"];
+    assert!(
+        recovery["repair"]
+            .as_str()
+            .unwrap()
+            .starts_with("let a person do this: install the 1Password CLI, `op`,"),
+        "{document}"
+    );
+    assert_eq!(recovery["then"]["kind"], "terminal", "{document}");
 }
 
 #[test]
@@ -541,9 +573,15 @@ fn a_store_that_cannot_read_a_granted_secret_quotes_the_approved_sign_in_of_its_
         failure["fields"]["sign_in"], "op signin --account acme.1password.com",
         "{document}"
     );
-    let recovery = failure["recovery"].to_string();
+    let recovery = &failure["recovery"];
     assert!(
-        recovery.contains("sign in with `op signin --account acme.1password.com`, the sign_in of `[secrets.client_secret]` that you approved"),
+        recovery["repair"].as_str().unwrap().starts_with("sign in with `op signin --account acme.1password.com`, the sign_in of `[secrets.client_secret]` that a person approved"),
+        "{document}"
+    );
+    // An agent may run what the person approved.
+    assert_eq!(recovery["then"]["kind"], "run", "{document}");
+    assert_eq!(
+        recovery["then"]["call"], "mxv up --workspace triage dispatcher",
         "{document}"
     );
     assert_eq!(row(&document, "notes")["state"], "running", "{document}");
@@ -1374,7 +1412,7 @@ fn a_gh_that_is_not_signed_in_fails_only_its_unit_and_prints_no_output_of_gh() {
     assert_eq!(
         failure["message"],
         format!(
-            "mxv could not read the secret GH_TOKEN of the unit dispatcher from your GitHub login for github.com, which {} names, because `gh auth token` exited with an error, so mxv did not start dispatcher",
+            "mxv could not read the secret GH_TOKEN of the unit dispatcher from your GitHub login for github.com, which \"{}\" names, because `gh auth token` exited with an error, so mxv did not start dispatcher",
             file.display()
         ),
         "{document}"

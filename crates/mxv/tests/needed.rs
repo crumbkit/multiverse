@@ -416,7 +416,7 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
     assert_eq!(failure["code"], "mxv::needs::unreachable", "{document}");
     assert_eq!(
         failure["message"],
-        "mxv could not fetch github.com/acme/ledger, which inbox needs for ledger",
+        "mxv could not fetch \"github.com/acme/ledger\", which \"inbox\" needs for \"ledger\"",
         "{document}"
     );
     assert_eq!(
@@ -426,7 +426,7 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
     let again = failure["alternatives"][0]["then"]["call"].as_str().unwrap();
     assert_eq!(again, "mxv add --workspace triage --needed", "{document}");
     assert!(
-        stderr.contains("info: github.com/acme/auth has no mxv.toml on its default branch, so mxv follows no needs from it"),
+        stderr.contains("info: \"github.com/acme/auth\" has no mxv.toml on its default branch, so mxv follows no needs from it"),
         "{stderr}"
     );
     assert!(setup.workspace().join("auth").is_dir());
@@ -436,6 +436,47 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
     let (exit, document, stderr) = setup.json(&words);
     assert_eq!(exit, 0, "{document}{stderr}");
     assert!(setup.workspace().join("ledger").is_dir());
+}
+
+#[test]
+fn a_start_that_lacks_several_repositories_adds_them_all_with_one_step() {
+    let setup = Setup::new();
+    let inbox = app(
+        "web",
+        "http",
+        &(need("auth", "auth", "api") + &need("ledger", "ledger", "api")),
+    );
+    let spec = bound("AUTH_URL", "auth", false) + &bound("LEDGER_URL", "ledger", false);
+    setup.origin("inbox", &[("mxv.toml", &inbox), ("starmap.toml", &spec)]);
+    for name in ["auth", "ledger"] {
+        setup.origin(name, &[("mxv.toml", &app("server", "api", ""))]);
+    }
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+
+    let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(
+        document["code"], "mxv::manifest::provided_unknown",
+        "{document}"
+    );
+    let step = "mxv add --workspace triage --needed";
+    assert_eq!(
+        document["recovery"],
+        serde_json::json!({"kind": "run", "call": step}),
+        "{document}"
+    );
+    // The printed step runs from outside the workspace, and then the start.
+    let words: Vec<&str> = step.split(' ').skip(1).collect();
+    let (exit, document, stderr) = setup.json(&words);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    for name in ["auth", "ledger"] {
+        assert!(setup.workspace().join(name).is_dir(), "{name}");
+    }
+    let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
 }
 
 /// Returns a directory whose `git` kills the mxv that runs it when mxv
@@ -556,7 +597,7 @@ fn add_needed_refuses_two_providers_with_one_last_name_and_adds_nothing() {
         assert_eq!(document["code"], "mxv::checkout::name_taken", "{document}");
         assert_eq!(
             document["message"],
-            "the checkouts of github.com/acme/auth and github.com/other/auth would both take the folder auth",
+            "the checkouts of \"github.com/acme/auth\" and \"github.com/other/auth\" would both take the folder \"auth\"",
             "{document}"
         );
         // The step names the workspace, and it is a dry run after a dry run.

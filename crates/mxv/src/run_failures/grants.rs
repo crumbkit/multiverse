@@ -6,21 +6,34 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
+use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 
 use super::{PERMISSIONS_NOT_GRANTED, RunFailure};
+use crate::caller::grant_allows;
 use crate::failures::{GRANTS_BUSY, shown};
-use crate::grants::printable;
+use crate::grants::in_quotes;
 use crate::question::seen;
+
+/// The command that a person runs to grant what units ask for: the `mxv up`
+/// or `mxv restart` of the caller.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Start<'a> {
+    /// The units that the caller named, or none for all of them.
+    pub(crate) units: &'a [String],
+    /// Whether the caller ran `mxv restart`.
+    pub(crate) restart: bool,
+}
 
 impl RunFailure {
     /// Returns the failure of the workspace `workspace`, whose units ask
     /// for what `ask` names, which no person granted. `declined` says that
-    /// a person at a terminal answered something other than yes.
+    /// a person at a terminal answered something other than yes, and
+    /// `start` is the command that asks again.
     pub(crate) fn not_granted(
         workspace: &str,
         ask: &multiverse::PermissionAsk,
         declined: bool,
+        start: Start<'_>,
     ) -> Self {
         Self::PermissionsNotGranted {
             workspace: workspace.to_owned(),
@@ -28,17 +41,9 @@ impl RunFailure {
             paths: ask.paths().to_vec(),
             asks: ask.growth().sentences(),
             declined,
+            units: start.units.to_vec(),
+            restart: start.restart,
         }
-    }
-}
-
-/// Returns the other steps of `failure`: for a unit that no person granted,
-/// `mxv grant --list`, which lists every repository that waits for a grant.
-pub(super) fn alternatives(failure: &RunFailure) -> Vec<Recovery> {
-    if matches!(failure, RunFailure::PermissionsNotGranted { .. }) {
-        vec![Recovery::Run(Call::new(&["grant"]).flag("list"))]
-    } else {
-        Vec::new()
     }
 }
 
@@ -50,7 +55,7 @@ pub(super) fn fmt_not_granted(
     asks: &[String],
     declined: bool,
 ) -> fmt::Result {
-    let repository = printable(repository);
+    let repository = in_quotes(repository);
     let paths: Vec<String> = paths.iter().map(|path| seen(path)).collect();
     if declined {
         write!(
@@ -134,7 +139,7 @@ fn joined(repositories: &[String]) -> String {
     } else {
         repositories
             .iter()
-            .map(|repository| printable(repository))
+            .map(in_quotes)
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -195,7 +200,13 @@ impl Failure for GrantFailure {
         match self {
             Self::NeedsPerson { call, .. }
             | Self::Declined { call, .. }
-            | Self::Busy { call, .. } => Recovery::Terminal(call.call()),
+            | Self::Busy { call, .. } => Recovery::after(
+                format!(
+                    "let a person at a terminal read and answer it, because {}",
+                    grant_allows(*call == GrantCall::All)
+                ),
+                Then::Terminal(call.call()),
+            ),
         }
     }
 

@@ -94,6 +94,8 @@ pub struct RemovalDone {
     /// PostgreSQL cluster and secret, which the removal deleted, or `None`
     /// when it had none.
     pub services: Option<PathBuf>,
+    /// How many Keychain items of the workspace's secrets it deleted.
+    pub secrets: usize,
 }
 
 /// How [`Lifecycle::remove`] ended without an error.
@@ -419,15 +421,16 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         (self.workspaces.checkpoint)("stopped")?;
         // The secrets go before the record, so a Keychain that refuses
         // keeps the record, and the removal can run again.
-        if let Some(id) = &record.id {
-            (self.forget)(self.runs.keychain(), id)?;
-        }
+        let secrets = match &record.id {
+            Some(id) => (self.forget)(self.runs.keychain(), id)?,
+            None => 0,
+        };
         let removal = match self.workspaces.remove(confirmed)? {
             RemovalOutcome::Done(removal) => removal,
             RemovalOutcome::Changed(RemovalPlan::NotFound) => return Ok(Removed::Unchanged),
             RemovalOutcome::Changed(plan) => return Ok(Removed::Refused(plan)),
         };
-        Ok(self.delete_rest(removal, volumes))
+        Ok(self.delete_rest(removal, volumes, secrets))
     }
 
     /// Deletes the archive that `confirmed` is. It takes the lock of the
@@ -536,11 +539,11 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
         // and the service data go before it, and a Keychain that refuses
         // keeps the archive. An archive runs no unit, so nothing has its
         // cluster open.
-        let mut services = None;
+        let (mut services, mut secrets) = (None, 0);
         if let Some(id) = &archive.workspace_id
             && self.volumes_in_use(&archive)?.is_none()
         {
-            (self.forget)(self.runs.keychain(), id)?;
+            secrets = (self.forget)(self.runs.keychain(), id)?;
             services = self.runs.delete_service_data(id)?;
         }
         // A restore that died leaves what its mark lists, and the mark goes
@@ -560,6 +563,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
             .workspaces
             .remove_archive(self.archives, archive, Mode::Change)?;
         removed.services = services;
+        removed.secrets = secrets;
         removed.stopped = undone;
         Ok(ArchiveDeleted::Done(Box::new(removed)))
     }

@@ -5,11 +5,11 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crumbkit::{Code, FieldValue};
-use multiverse::health;
 use multiverse::{
     ArchiveRecords, FileStatus, Git, MirrorLoss, Records, RepoUrlError, Unkept, UnkeptKind,
-    WorkspaceName, printable,
+    WorkspaceName,
 };
+use multiverse::{health, in_quotes, printable};
 
 use crate::failures::add::Resume;
 use crate::question::seen;
@@ -20,6 +20,7 @@ pub(crate) use asked::tests::texts as repair_texts;
 mod document;
 pub(crate) mod remedy;
 mod steps;
+pub(crate) use steps::{ARCHIVE_GOES, goes, restore_changed};
 
 pub(crate) use asked::{Asked, Given};
 
@@ -443,6 +444,15 @@ pub(crate) enum ArchiveFailure {
         /// `unknown`.
         owner: String,
     },
+    /// The repository of an archived worktree is not where it was.
+    RepositoryGone {
+        /// The archive's name.
+        name: String,
+        /// The repository.
+        path: PathBuf,
+        /// What the caller gave.
+        given: Given,
+    },
     /// The archive records an origin of a clone that mxv does not fetch
     /// from, which only an archive written by an older mxv can hold.
     OriginRefused {
@@ -474,7 +484,7 @@ fn lost(checkouts: &[MirrorLoss]) -> FieldValue<'static> {
     FieldValue::list(checkouts.iter().flat_map(|loss| {
         loss.items
             .iter()
-            .map(|item| format!("{}: {item}", loss.folder))
+            .map(|item| format!("{}: {item}", in_quotes(&loss.folder)))
     }))
 }
 
@@ -490,7 +500,7 @@ fn fmt_mirrors_missing(
         "mxv cannot restore {name}, because the mirror that held its pins is gone:"
     )?;
     for loss in checkouts {
-        let folder = printable(&loss.folder);
+        let folder = in_quotes(&loss.folder);
         write!(formatter, "\n- {folder}: {}", seen(&loss.mirror))?;
     }
     write!(
@@ -498,7 +508,7 @@ fn fmt_mirrors_missing(
         "\nRestoring from origin would lose what only the mirror held, and it restores a commit only when origin holds it"
     )?;
     for loss in checkouts {
-        let folder = printable(&loss.folder);
+        let folder = in_quotes(&loss.folder);
         for item in &loss.items {
             write!(formatter, "\n- {folder}: {}", printable(item))?;
         }
@@ -557,6 +567,39 @@ fn fmt_name_taken(formatter: &mut fmt::Formatter<'_>, name: &str, holder: &Holde
     )
 }
 
+/// Writes the message of [`ArchiveFailure::RestoreNameTaken`] for the name
+/// `name`, whose directory `path` holds what `occupant` says.
+fn fmt_restore_name_taken(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    path: &str,
+    occupant: &Occupant,
+) -> fmt::Result {
+    if *occupant == Occupant::Directory {
+        let path = in_quotes(path);
+        write!(formatter, "the directory {path} already exists")
+    } else {
+        write!(formatter, "a workspace already holds the name {name}")
+    }
+}
+
+/// Writes the message of [`ArchiveFailure::OriginRefused`] for the archive
+/// `name`.
+fn fmt_origin_refused(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    refusal: RepoUrlError,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the archive of {name} records an origin {refusal}{}, so restore made nothing",
+        match refusal {
+            RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from",
+            RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "",
+        }
+    )
+}
+
 impl fmt::Display for ArchiveFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -569,14 +612,14 @@ impl fmt::Display for ArchiveFailure {
             } => write!(
                 formatter,
                 "the checkout {} changed after mxv admitted it, and mxv put it back: {}",
-                printable(folder),
+                in_quotes(folder),
                 crate::question::joined(differences, "; ")
             ),
             Self::MirrorMissing { folder, mirror, .. } => write!(
                 formatter,
                 "the mirror {} of the checkout {} is gone, so nothing could keep its commit",
-                printable(mirror),
-                printable(folder)
+                in_quotes(mirror),
+                in_quotes(folder)
             ),
             Self::Unkeepable {
                 name,
@@ -584,15 +627,16 @@ impl fmt::Display for ArchiveFailure {
                 manifest,
                 ..
             } => fmt_unkeepable(formatter, name, items, manifest),
-            Self::InUse { name, reason, .. } => {
-                let reason = printable(reason);
-                write!(formatter, "the workspace {name} is in use: {reason}")
-            }
+            Self::InUse { name, reason, .. } => write!(
+                formatter,
+                "the workspace {name} is in use: {}",
+                printable(reason)
+            ),
             Self::Unusable { folder, reason, .. } => {
                 write!(
                     formatter,
                     "mxv cannot archive the checkout {}: {}",
-                    printable(folder),
+                    in_quotes(folder),
                     printable(reason)
                 )
             }
@@ -652,14 +696,7 @@ impl fmt::Display for ArchiveFailure {
                 path,
                 occupant,
                 ..
-            } => {
-                if *occupant != Occupant::Directory {
-                    write!(formatter, "a workspace already holds the name {name}")
-                } else {
-                    let path = printable(path);
-                    write!(formatter, "the directory {path} already exists")
-                }
-            }
+            } => fmt_restore_name_taken(formatter, name, path, occupant),
             Self::BranchMoved {
                 folder,
                 branch,
@@ -669,18 +706,18 @@ impl fmt::Display for ArchiveFailure {
             } => write!(
                 formatter,
                 "the branch {} of {} points at {tip}, and the archive pinned {pinned}",
-                printable(branch),
-                printable(folder)
+                in_quotes(branch),
+                in_quotes(folder)
             ),
             Self::CommitMissing { folder, commit, .. } => write!(
                 formatter,
                 "the commit {commit} of {} is gone from every repository that mxv can read, so mxv cannot rebuild this checkout",
-                printable(folder)
+                in_quotes(folder)
             ),
             Self::RootFileChanged { path, .. } => write!(
                 formatter,
                 "the archive's copy of {} differs from its recorded digest",
-                printable(path)
+                in_quotes(path)
             ),
             Self::IgnoredDamaged { paths, .. } => write!(
                 formatter,
@@ -692,15 +729,16 @@ impl fmt::Display for ArchiveFailure {
                 "the rebuilt workspace already holds {}",
                 crate::question::listed(paths)
             ),
-            Self::OriginRefused { name, refusal, .. } => write!(
-                formatter,
-                "the archive of {name} records an origin {refusal}{}, so restore made nothing",
-                match refusal {
-                    RepoUrlError::UserInfo | RepoUrlError::Query =>
-                        ", which mxv does not fetch from",
-                    RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "",
-                }
-            ),
+            Self::OriginRefused { name, refusal, .. } => {
+                fmt_origin_refused(formatter, name, *refusal)
+            }
+            Self::RepositoryGone { path, .. } => {
+                let path = seen(path);
+                write!(
+                    formatter,
+                    "{path} is not a git repository with a working tree"
+                )
+            }
             Self::HostHookMissing { name, owner } => write!(
                 formatter,
                 "the archive of {name} holds files that the host {owner} kept, and mxv has no hook to check them, so it restored nothing"
@@ -728,6 +766,9 @@ pub(crate) fn size(bytes: u64) -> String {
 /// from [`remedy::of`].
 fn item_line(item: &Unkept) -> String {
     let remedy = remedy::of(&item.dir, &item.kind);
+    let mut item = item.clone();
+    item.kind = in_kind_quotes(item.kind);
+    item.folder = in_quotes(&item.folder);
     match &item.kind {
         UnkeptKind::TooLarge {
             path,
@@ -759,4 +800,25 @@ fn item_line(item: &Unkept) -> String {
         | UnkeptKind::Ignored { .. }
         | _ => format!("{item}. {remedy}"),
     }
+}
+
+/// Returns `kind` with each name and path that it holds as [`in_quotes`]
+/// shows it, for the message and for the lines of the `items` field.
+fn in_kind_quotes(mut kind: UnkeptKind) -> UnkeptKind {
+    match &mut kind {
+        UnkeptKind::Paused { at: path, .. } if path.is_empty() => {}
+        UnkeptKind::Submodule { path, work } => {
+            *path = in_quotes(path);
+            *work = in_quotes(work);
+        }
+        UnkeptKind::Paused { at: path, .. }
+        | UnkeptKind::Nested { path }
+        | UnkeptKind::TooLarge { path, .. }
+        | UnkeptKind::Hidden { path, .. }
+        | UnkeptKind::Unlisted { path }
+        | UnkeptKind::Ignored { path }
+        | UnkeptKind::Root { entry: path } => *path = in_quotes(path),
+        _ => {}
+    }
+    kind
 }

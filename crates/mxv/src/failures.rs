@@ -5,12 +5,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
-use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal, printable};
+use multiverse::{BadName, Error, RepoUrlError, SshRefusal, in_quotes, printable};
 
 pub(crate) mod add;
 pub(crate) mod origin;
 mod recovery;
-mod removal;
+pub(crate) mod removal;
 pub(crate) mod steps;
 #[cfg(test)]
 mod tests;
@@ -19,7 +19,7 @@ pub(crate) mod unfinished;
 
 use crate::question::seen;
 pub(crate) use recovery::GIT;
-pub(crate) use removal::{clean_words, remove_line, remove_volumes_line};
+pub(crate) use removal::{RemoveFlags, clean_words, remove_line, volumes_kept};
 use steps::steps;
 use texts::{bad_config, unpushed_text};
 
@@ -277,9 +277,7 @@ pub(crate) enum MxvFailure {
         name: String,
     },
     /// Another workspace took the name while the command waited for the
-    /// workspace's lock, such as through `mxv archive` and then
-    /// `mxv restore` or `mxv new`, so the workspace that the command found
-    /// is gone.
+    /// lock, such as through `mxv archive` and then `mxv new`.
     Replaced {
         /// The name.
         name: String,
@@ -310,8 +308,8 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Each change, with its checkout's name in front.
         changes: Vec<String>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A checkout holds ignored files outside the disposable set.
     IgnoredFiles {
@@ -322,8 +320,8 @@ pub(crate) enum MxvFailure {
         /// Why a checkout's disposable set holds fewer globs than its
         /// `mxv.toml` declares, such as an invalid manifest.
         warnings: Vec<String>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// The removal would delete paths that only the repository's own
     /// `mxv.toml` declares disposable, and `--yes` without `--force` gave
@@ -333,16 +331,14 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Each such path, with its checkout's name in front.
         paths: Vec<String>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// The workspace changed while mxv waited for the confirmation, so the
     /// removal would lose more than mxv showed, and mxv removed nothing.
     Changed {
         /// The workspace's name.
         name: String,
-        /// What the removal's flags allowed.
-        allow: Allow,
     },
     /// A process outside phase works in the workspace, so `remove` refuses
     /// without `--force`.
@@ -351,8 +347,8 @@ pub(crate) enum MxvFailure {
         name: String,
         /// Which process, in a clause.
         reason: String,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// The records of the name changed between the question of `mxv
     /// repair` and the repair, so it would do something other than what
@@ -369,6 +365,8 @@ pub(crate) enum MxvFailure {
     RestoreChanged {
         /// The name.
         name: String,
+        /// What the caller gave.
+        given: crate::archive::failure::Given,
     },
     /// A checkout's `HEAD` holds commits that no branch holds.
     StrayCommits {
@@ -376,10 +374,12 @@ pub(crate) enum MxvFailure {
         name: String,
         /// The checkout's directory.
         path: PathBuf,
+        /// Whether the directory is not there.
+        gone: bool,
         /// The number of commits that removing the checkout would lose.
         commits: u32,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A clone holds commits that no remote branch of its `origin` holds.
     Unpushed {
@@ -394,8 +394,8 @@ pub(crate) enum MxvFailure {
         /// then, and against the clone's own remote branches. `None` when
         /// the mirror has never fetched.
         fetched_ago: Option<crumbkit::Age>,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A clone holds stash entries.
     Stashed {
@@ -405,8 +405,8 @@ pub(crate) enum MxvFailure {
         path: PathBuf,
         /// The number of stash entries.
         stashes: u32,
-        /// What the removal's flags allowed.
-        allow: Allow,
+        /// What the caller gave.
+        flags: RemoveFlags,
     },
     /// A checkout is locked for a reason other than `initializing`.
     Locked {
@@ -416,10 +416,10 @@ pub(crate) enum MxvFailure {
         repository: PathBuf,
         /// The checkout's directory.
         path: PathBuf,
+        /// Whether the directory is not there.
+        gone: bool,
         /// The lock's reason.
         reason: String,
-        /// What the removal's flags allowed.
-        allow: Allow,
     },
     /// The workspace's directory already exists.
     DirectoryTaken {
@@ -843,9 +843,9 @@ impl Failure for MxvFailure {
             | Self::Creating { name }
             | Self::Exists { name }
             | Self::BadName { name, .. }
-            | Self::Changed { name, .. }
+            | Self::Changed { name }
             | Self::RepairChanged { name }
-            | Self::RestoreChanged { name } => {
+            | Self::RestoreChanged { name, .. } => {
                 vec![Field::new("name", name)]
             }
             Self::Replaced { name, id } => vec![Field::new("name", name), Field::new("id", id)],
@@ -1245,7 +1245,7 @@ fn add_message(failure: &MxvFailure) -> String {
             ..
         } => format!(
             "the workspace {name} has one checkout, {}, and a workspace manifest {} whose paths are relative to that checkout, so mxv cannot tell which paths the workspace manifest of two checkouts names",
-            printable(folder),
+            in_quotes(folder),
             seen(manifest)
         ),
         MxvFailure::Incomplete {
@@ -1255,7 +1255,7 @@ fn add_message(failure: &MxvFailure) -> String {
             ..
         } => format!(
             "an earlier `mxv add` to the workspace {name} stopped before it finished the checkout {} of {}",
-            printable(folder),
+            in_quotes(folder),
             seen(repository)
         ),
         MxvFailure::ExistingFolderInvalid {
@@ -1264,7 +1264,7 @@ fn add_message(failure: &MxvFailure) -> String {
             reason,
         } => format!(
             "the folder {} of the one checkout of the workspace {name} is not a folder name, so it cannot prefix that checkout's names once the workspace has two checkouts: {}; mxv cannot rename the folder, so create a workspace with every repository and a valid folder for each",
-            printable(folder),
+            in_quotes(folder),
             printable(reason)
         ),
         MxvFailure::ResumeBlocked { name, path, reason } => format!(
@@ -1325,7 +1325,7 @@ impl fmt::Display for MxvFailure {
                 "mxv new did not finish the workspace {name}, so its checkouts may be missing or partial"
             ),
             Self::Exists { name } => write!(formatter, "a workspace named {name} already exists"),
-            Self::BadName { name, .. } => write!(formatter, "{name:?} is not a workspace name"),
+            Self::BadName { name, .. } => write!(formatter, "{} is not a workspace name", in_quotes(name)),
             Self::Dirty { name, changes, .. } => write!(
                 formatter,
                 "the workspace {name} has {} uncommitted or untracked {}",
@@ -1347,7 +1347,7 @@ impl fmt::Display for MxvFailure {
                 "the removal of the workspace {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
                 crate::question::listed(paths)
             ),
-            Self::Changed { name, .. } => write!(
+            Self::Changed { name } => write!(
                 formatter,
                 "the workspace {name} changed while mxv waited for the confirmation, so the removal would lose more than mxv showed, and mxv removed nothing"
             ),
@@ -1358,7 +1358,7 @@ impl fmt::Display for MxvFailure {
                 formatter,
                 "the records of {name} changed after mxv asked, so mxv repaired nothing"
             ),
-            Self::RestoreChanged { name } => write!(
+            Self::RestoreChanged { name, .. } => write!(
                 formatter,
                 "the records of {name} changed after mxv asked, so mxv changed nothing"
             ),
@@ -1368,7 +1368,7 @@ impl fmt::Display for MxvFailure {
                 formatter,
                 "the checkout {} of the workspace {name} is locked: {}",
                 seen(path),
-                if reason.is_empty() { "git gives no reason".to_owned() } else { printable(reason) }
+                if reason.is_empty() { "git gives no reason".to_owned() } else { in_quotes(reason) }
             ),
             Self::StrayCommits {
                 name,
@@ -1410,22 +1410,22 @@ impl fmt::Display for MxvFailure {
             Self::BranchExists { repository, branch } => write!(
                 formatter,
                 "the repository {} already has a branch named {}",
-                seen(repository), printable(branch)
+                seen(repository), in_quotes(branch)
             ),
             Self::FolderTaken { repository, folder } => write!(
                 formatter,
                 "the checkout of {} would take the folder {}, which another checkout of the workspace or a file that mxv writes already has",
-                seen(repository), printable(folder)
+                seen(repository), in_quotes(folder)
             ),
             Self::BadFolder { folder, reason } => {
-                write!(formatter, "`{}` is not a folder name: {}", printable(folder), printable(reason))
+                write!(formatter, "{} is not a folder name: {}", in_quotes(folder), printable(reason))
             }
             Self::OriginRefused { refusal } => origin::fmt_refused(formatter, *refusal),
             Self::CheckoutNotFound {
                 name, checkout, ..
             } => write!(
                 formatter,
-                "the workspace {name} has no checkout in the folder {}", printable(checkout)
+                "the workspace {name} has no checkout in the folder {}", in_quotes(checkout)
             ),
             Self::Worktrees { name } => write!(
                 formatter,

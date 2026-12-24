@@ -334,10 +334,10 @@ fn chosen(
                         message: format!(
                             "{} of {} gives {variable_q} of {} a secret reference, and the starmap file {} does not declare {variable_q} with source = \"secret\"",
                             table_name(&deployed.folder),
-                            deployed.file.display(),
+                            crate::printable::in_quotes(&deployed.file.display()),
                             consumer_shown(consumer),
                             provided::file_shown(file, &root).1,
-                            variable_q = quoted(variable.as_str()),
+                            variable_q = quoted(variable.as_str())
                         ),
                     });
                 };
@@ -875,7 +875,7 @@ fn describe_one_password(error: &io::Error) -> &'static str {
     // The spawn of `op` failed, which starmap-resolve passes on as the
     // error of the spawn.
     if error.kind() == io::ErrorKind::NotFound {
-        return "mxv found no 1Password CLI, `op`, on PATH; install it and sign in to it";
+        return sources::NO_ONE_PASSWORD;
     }
     if error.kind() == io::ErrorKind::PermissionDenied {
         return "mxv could not start the 1Password CLI, `op`; check that the `op` on PATH is a program you can run";

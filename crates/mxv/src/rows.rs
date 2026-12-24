@@ -2,15 +2,15 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
 
 use crumbkit::{Age, Children, Line, Row};
 use multiverse::health::{Broken, Problem, Repair};
 use multiverse::{
     Allow, Backend, BranchFate, Checkout, CheckoutRemoval, ConsumerValue, Deployed, DiskUsage,
     DisposableSource, Fate, IgnoredEntry, Kind, Manifest, ManifestSource, ProcessNote,
-    ProcessState, ProcessStatus, Removal, Workspace, WorkspaceKind, WorkspaceName,
+    ProcessState, ProcessStatus, Workspace, WorkspaceKind,
 };
+use multiverse::{each_in_quotes, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -346,7 +346,7 @@ pub(crate) fn repair_text(repair: &Repair) -> String {
         Repair::Repair(name) => format!("mxv repair {name}"),
         Repair::MoveAside(path) => format!(
             "move {} aside by hand; mxv never deletes a record it cannot read",
-            path.display()
+            in_quotes(&path.display())
         ),
     }
 }
@@ -619,7 +619,14 @@ impl ShowRow {
             kept_paths: usage
                 .kept
                 .iter()
-                .map(|kept| format!("{}: {}, because {}", kept.checkout, kept.path, kept.reason))
+                .map(|kept| {
+                    format!(
+                        "{}: {}, because {}",
+                        in_quotes(&kept.checkout),
+                        in_quotes(&kept.path),
+                        kept.reason
+                    )
+                })
                 .collect(),
             warnings: joined(&usage.warnings),
             services: BTreeMap::new(),
@@ -715,6 +722,9 @@ pub(crate) struct RemovalResult {
     /// Whether the result reports the deletion of an archive.
     #[serde(skip)]
     of_archive: bool,
+    /// How many Keychain items the removal deleted.
+    #[serde(skip)]
+    secrets: usize,
     /// Whether the result reports a dry run, which changed nothing.
     #[serde(skip)]
     planned: bool,
@@ -821,94 +831,6 @@ impl From<&CheckoutRemoval> for CheckoutRemovalRow {
             stray_commits: removal.lost_commits(),
             stashes: u32::try_from(removal.stashes().len()).unwrap_or(u32::MAX),
         }
-    }
-}
-
-impl RemovalResult {
-    /// Returns the result of `removal`, which a dry run only planned when
-    /// `planned` is set.
-    pub(crate) fn new(removal: &Removal, planned: bool) -> Self {
-        Self {
-            state: LifecycleState::of(planned),
-            name: removal.workspace.name.to_string(),
-            path: removal.workspace.path.display().to_string(),
-            directory: removal.directory.into(),
-            branches_deleted: Vec::new(),
-            checkouts: removal
-                .checkouts
-                .iter()
-                .map(CheckoutRemovalRow::from)
-                .collect(),
-            force: removal.allow.discard_changes,
-            delete_unmerged: removal.allow.delete_unmerged,
-            disposable: removal.disposable.clone(),
-            discarded: removal.discarded.clone(),
-            containers: Vec::new(),
-            volumes: Vec::new(),
-            services: None,
-            manifest_paths: removal.manifest.clone(),
-            warnings: removal.warnings.clone(),
-            manifest_deleted: removal
-                .workspace_manifest
-                .as_ref()
-                .map(|path| path.display().to_string()),
-            pins: Vec::new(),
-            of_archive: false,
-            planned,
-        }
-    }
-
-    /// Returns the result of a removal of `name` that had nothing to do,
-    /// because no workspace has the name, or with `of_archive` no archive.
-    /// `planned` is set on a dry run, as for every result.
-    pub(crate) fn unchanged(
-        name: &WorkspaceName,
-        path: &Path,
-        of_archive: bool,
-        planned: bool,
-    ) -> Self {
-        Self {
-            state: LifecycleState::Unchanged,
-            name: name.to_string(),
-            path: path.display().to_string(),
-            directory: DirectoryFate::Missing,
-            branches_deleted: Vec::new(),
-            checkouts: Vec::new(),
-            force: false,
-            delete_unmerged: false,
-            disposable: Vec::new(),
-            discarded: Vec::new(),
-            containers: Vec::new(),
-            volumes: Vec::new(),
-            services: None,
-            manifest_paths: Vec::new(),
-            warnings: Vec::new(),
-            manifest_deleted: None,
-            pins: Vec::new(),
-            of_archive,
-            planned,
-        }
-    }
-
-    /// Returns this result with the docker containers that the removal
-    /// removes and the volumes that it deletes.
-    pub(crate) fn with_docker(mut self, containers: Vec<String>, volumes: Vec<String>) -> Self {
-        self.containers = containers;
-        self.volumes = volumes;
-        self
-    }
-
-    /// Returns this result with `services`, the directory of the service
-    /// data that the removal deletes, or none.
-    pub(crate) fn with_services(mut self, services: Option<&Path>) -> Self {
-        self.services = services.map(|path| path.display().to_string());
-        self
-    }
-
-    /// Returns this result with `warnings` added after its own.
-    pub(crate) fn with_warnings(mut self, warnings: Vec<String>) -> Self {
-        self.warnings.extend(warnings);
-        self
     }
 }
 
@@ -1346,21 +1268,31 @@ impl fmt::Display for DeployedRow {
             Some(url) => write!(
                 formatter,
                 "The provider {}{repo} is deployed at {url}.",
-                self.folder
+                in_quotes(&self.folder),
+                repo = in_quotes(&repo),
+                url = in_quotes(&url)
             )?,
-            None => write!(formatter, "The provider {}{repo} is deployed.", self.folder)?,
+            None => write!(
+                formatter,
+                "The provider {}{repo} is deployed.",
+                in_quotes(&self.folder)
+            )?,
         }
         for consumer in &self.consumers {
             match (&consumer.url, &consumer.secret) {
                 (Some(url), _) => write!(
                     formatter,
                     " {} of {} receives {url}.",
-                    consumer.variable, consumer.consumer
+                    consumer.variable,
+                    in_quotes(&consumer.consumer),
+                    url = in_quotes(&url)
                 )?,
                 (None, Some(secret)) => write!(
                     formatter,
                     " {} of {} is read from {secret}.",
-                    consumer.variable, consumer.consumer
+                    consumer.variable,
+                    in_quotes(&consumer.consumer),
+                    secret = in_quotes(&secret)
                 )?,
                 (None, None) => {}
             }
@@ -1426,7 +1358,7 @@ impl CheckoutStateRow {
             row.problem = Some(match &head.toplevel {
                 Some(toplevel) => format!(
                     "it has no .git of its own, so git reads the repository at {}",
-                    toplevel.display()
+                    in_quotes(&toplevel.display())
                 ),
                 None => "it is not a git checkout".to_owned(),
             });
@@ -1450,7 +1382,8 @@ impl fmt::Display for CheckoutStateRow {
             return write!(
                 formatter,
                 "The checkout {} at {} cannot be read: {problem}.",
-                self.name, self.path
+                in_quotes(&self.name),
+                in_quotes(&self.path)
             );
         }
         let commit = self
@@ -1462,12 +1395,15 @@ impl fmt::Display for CheckoutStateRow {
             Some(branch) => write!(
                 formatter,
                 "The checkout {} at {} is on {branch} at {commit}, with {changes} uncommitted or untracked entries.",
-                self.name, self.path
+                in_quotes(&self.name),
+                in_quotes(&self.path),
+                branch = in_quotes(&branch)
             ),
             None => write!(
                 formatter,
                 "The checkout {} at {} has a detached HEAD at {commit}, with {changes} uncommitted or untracked entries.",
-                self.name, self.path
+                in_quotes(&self.name),
+                in_quotes(&self.path)
             ),
         }
     }
@@ -1517,16 +1453,24 @@ impl fmt::Display for StatusSummary {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (&self.manifest, &self.manifest_path) {
             (ManifestRow::Workspace, Some(path)) => {
-                write!(formatter, "The manifest is the workspace manifest {path}.")?;
+                write!(
+                    formatter,
+                    "The manifest is the workspace manifest {path}.",
+                    path = in_quotes(&path)
+                )?;
             }
             (ManifestRow::Repository, Some(path)) => {
-                write!(formatter, "The manifest is the repository's {path}.")?;
+                write!(
+                    formatter,
+                    "The manifest is the repository's {path}.",
+                    path = in_quotes(&path)
+                )?;
             }
             (ManifestRow::Merged, Some(_)) => {
                 write!(
                     formatter,
                     "The manifest merges {}.",
-                    self.manifest_paths.join(", ")
+                    each_in_quotes(&self.manifest_paths, ", ")
                 )?;
             }
             _ => formatter.write_str("The workspace has no manifest.")?,

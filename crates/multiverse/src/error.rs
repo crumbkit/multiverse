@@ -9,15 +9,18 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::printable::{in_quotes, path_in_quotes, printable};
 use crate::repo_url::{RepoUrl, RepoUrlError};
 
 mod origin;
 mod ssh;
 #[cfg(test)]
 mod tests;
+mod texts;
 
 pub use ssh::SshRefusal;
 use ssh::ssh_host;
+use texts::{archive_unfinished, fmt_busy, fmt_keychain, fmt_timed_out, host_mismatch};
 
 /// A technical failure of a workspace operation.
 #[derive(Debug)]
@@ -489,12 +492,13 @@ impl Error {
         match self {
             Self::OriginNoBranch { origin, .. } => write!(
                 formatter,
-                "the origin {origin} has no default branch, so a workspace has nothing to branch from"
+                "the origin {} has no default branch, so a workspace has nothing to branch from",
+                in_quotes(&origin.to_string())
             ),
             Self::MirrorBusy { mirror } => write!(
                 formatter,
                 "another mxv command holds the lock of the mirror {} and has not released it",
-                mirror.display()
+                path_in_quotes(mirror)
             ),
             Self::MirrorFetchFailed {
                 origin,
@@ -503,8 +507,9 @@ impl Error {
                 ..
             } => write!(
                 formatter,
-                "mxv could not fetch {origin} into the mirror {}{}",
-                mirror.display(),
+                "mxv could not fetch {} into the mirror {}{}",
+                in_quotes(&origin.to_string()),
+                path_in_quotes(mirror),
                 origin::detail(message)
             ),
             Self::SshRefused {
@@ -528,7 +533,9 @@ impl Error {
                 };
                 write!(
                     formatter,
-                    "ssh refused to fetch {remote}, because {host} {why}{}",
+                    "ssh refused to fetch {}, because {} {why}{}",
+                    in_quotes(&remote.to_string()),
+                    in_quotes(host),
                     origin::detail(message)
                 )
             }
@@ -593,9 +600,9 @@ fn lead_in(
     message: &str,
 ) -> fmt::Result {
     match docker_line {
-        Some(line) => write!(formatter, "{lead}: {line}"),
+        Some(line) => write!(formatter, "{lead}: {line}", line = in_quotes(&line)),
         None if message.is_empty() => write!(formatter, "{lead}"),
-        None => formatter.write_str(message),
+        None => formatter.write_str(&printable(message)),
     }
 }
 
@@ -642,7 +649,10 @@ impl Error {
             } => {
                 let lead = match container {
                     Some(container) => {
-                        format!("docker {operation} failed for the container {container}")
+                        format!(
+                            "docker {operation} failed for the container {container}",
+                            container = in_quotes(&container)
+                        )
                     }
                     None => format!("docker {operation} failed"),
                 };
@@ -650,7 +660,8 @@ impl Error {
             }
             Self::DockerForeign { kind, name } => write!(
                 formatter,
-                "the docker {kind} {name} has a name of mxv's, and its labels name another mxv state directory or none, so mxv leaves it alone"
+                "the docker {kind} {} has a name of mxv's, and its labels name another mxv state directory or none, so mxv leaves it alone",
+                in_quotes(name)
             ),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
@@ -713,7 +724,7 @@ impl Error {
             Self::StoppedRestoreHoldsOtherFiles { name, path, found } => write!(
                 formatter,
                 "a stopped restore of {name} made the directory {}, {found}",
-                path.display()
+                path_in_quotes(path)
             ),
             Self::RepositoryNotFound { .. }
             | Self::NoOrigin { .. }
@@ -773,20 +784,23 @@ impl Error {
         match self {
             Self::TemplateInvalid { path, message } => write!(
                 formatter,
-                "the template {} cannot be used: {message}",
-                path.display()
+                "the template {} cannot be used: {}",
+                path_in_quotes(path),
+                printable(message)
             ),
             Self::ManifestUntrusted { path, reason } => write!(
                 formatter,
-                "mxv does not copy {} as a workspace manifest, because {reason}, where a repository or an agent could have written it",
-                path.display()
+                "mxv does not copy {} as a workspace manifest, because {}, where a repository or an agent could have written it",
+                path_in_quotes(path),
+                printable(reason)
             ),
             Self::TemplateAmbiguous { origin, templates } => write!(
                 formatter,
-                "more than one template lists the origin {origin}: {}",
+                "more than one template lists the origin {}: {}",
+                in_quotes(&origin.to_string()),
                 templates
                     .iter()
-                    .map(|path| path.display().to_string())
+                    .map(|path| path_in_quotes(path))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -863,11 +877,13 @@ impl Error {
             ),
             Self::HostHookFailed { name, message } => write!(
                 formatter,
-                "the host's archive hook failed to save the files of the workspace {name}, so the archive stopped before it moved any checkout: {message}"
+                "the host's archive hook failed to save the files of the workspace {name}, so the archive stopped before it moved any checkout: {message}",
+                message = in_quotes(&message)
             ),
             Self::HostFileUnkeepable { name, path } => write!(
                 formatter,
-                "the host's archive hook wrote {path} for the workspace {name}, which is not a regular file or directory, {what_to_do}"
+                "the host's archive hook wrote {path} for the workspace {name}, which is not a regular file or directory, {what_to_do}",
+                path = in_quotes(&path)
             ),
             Self::HostFilesTooMany { name, count } => write!(
                 formatter,
@@ -877,7 +893,8 @@ impl Error {
             Self::HostFileTooLarge { name, path, bytes } => write!(
                 formatter,
                 "the host's archive hook wrote {path} of {bytes} bytes for the workspace {name}, more than the {} bytes an archive keeps of one file, {what_to_do}",
-                crate::archive::ARCHIVE_MAX_FILE
+                crate::archive::ARCHIVE_MAX_FILE,
+                path = in_quotes(&path)
             ),
             Self::HostFilesTooLarge { name, bytes } => write!(
                 formatter,
@@ -932,51 +949,18 @@ impl Error {
     }
 }
 
-/// Writes the message of [`Error::ArchiveUnfinished`], apart from
-/// [`Error`]'s `fmt`, which would otherwise pass clippy's line limit.
-fn archive_unfinished(
-    formatter: &mut fmt::Formatter<'_>,
-    name: &crate::name::WorkspaceName,
-    readable: bool,
-) -> fmt::Result {
-    if readable {
-        write!(
-            formatter,
-            "the workspace {name} has no stable id beside an archive of it that an older mxv did not finish, so mxv cannot name its containers and started nothing"
-        )
-    } else {
-        write!(
-            formatter,
-            "the workspace {name} has no stable id, and mxv cannot read the archive record of its name, so mxv cannot name its containers and started nothing"
-        )
-    }
-}
-
-/// Writes the message of [`Error::HostMismatch`], apart from
-/// [`Error`]'s `fmt`, which would otherwise pass clippy's line limit.
-fn host_mismatch(
-    formatter: &mut fmt::Formatter<'_>,
-    workspaces: &crate::host::HostName,
-    archives: &crate::host::HostName,
-) -> fmt::Result {
-    write!(
-        formatter,
-        "the workspaces belong to the host {workspaces} and the archives to the host {archives}, so nothing was done"
-    )
-}
-
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RepositoryNotFound { path } => write!(
                 formatter,
                 "{} is not a git repository with a working tree",
-                path.display()
+                path_in_quotes(path)
             ),
             Self::NoOrigin { repository } => write!(
                 formatter,
                 "the repository {} has no remote named origin",
-                repository.display()
+                path_in_quotes(repository)
             ),
             Self::OriginRefused {
                 repository,
@@ -985,12 +969,12 @@ impl fmt::Display for Error {
             Self::EmptyOrigin { repository } => write!(
                 formatter,
                 "the origin of {} has no commits, so a workspace has nothing to branch from",
-                repository.display()
+                path_in_quotes(repository)
             ),
             Self::NoDefaultBranch { repository } => write!(
                 formatter,
                 "the repository {} has no origin/HEAD, origin/main or origin/master to branch from",
-                repository.display()
+                path_in_quotes(repository)
             ),
             Self::ProgramMissing { program, .. } => write!(formatter, "cannot start {program}"),
             Self::CommandFailed {
@@ -998,46 +982,35 @@ impl fmt::Display for Error {
                 dir,
                 code,
                 message,
-            } => {
-                write!(formatter, "git {operation} failed in {}", dir.display())?;
-                if let Some(code) = code {
-                    write!(formatter, " with exit code {code}")?;
-                }
-                if !message.is_empty() {
-                    write!(formatter, ": {message}")?;
-                }
-                Ok(())
-            }
+            } => texts::command_failed(formatter, operation, dir, *code, message),
             Self::TimedOut {
                 operation,
                 dir,
                 deadline,
-            } => write!(
-                formatter,
-                "git {operation} in {} did not finish within {} seconds, so mxv stopped it",
-                dir.display(),
-                deadline.as_secs()
-            ),
+            } => fmt_timed_out(formatter, operation, dir, *deadline),
             Self::StateUnreadable { path, .. } => {
-                write!(formatter, "cannot read {}", path.display())
+                write!(formatter, "cannot read {}", path_in_quotes(path))
             }
-            Self::Unwritable { path, .. } => write!(formatter, "cannot write {}", path.display()),
+            Self::Unwritable { path, .. } => {
+                write!(formatter, "cannot write {}", path_in_quotes(path))
+            }
             Self::CorruptRecord { path, .. } => {
                 write!(
                     formatter,
                     "the workspace record {} is corrupt",
-                    path.display()
+                    path_in_quotes(path)
                 )
             }
             Self::Inaccessible { path, source } => write!(
                 formatter,
                 "mxv cannot tell what is at {}: {source}",
-                path.display()
+                path_in_quotes(path)
             ),
             Self::MismatchedRecord { path, name } => write!(
                 formatter,
                 "the workspace record {} holds the name {name}, which its file name does not match",
-                path.display()
+                path_in_quotes(path),
+                name = in_quotes(&name)
             ),
             Self::StateChanged { name } => write!(
                 formatter,
@@ -1049,7 +1022,8 @@ impl fmt::Display for Error {
             ),
             Self::MismatchedCheckout { name, folder } => write!(
                 formatter,
-                "the checkout {folder} of the workspace {name} does not match the workspace's kind, so mxv wrote nothing"
+                "the checkout {folder} of the workspace {name} does not match the workspace's kind, so mxv wrote nothing",
+                folder = in_quotes(&folder)
             ),
             Self::WrongLock { locked, acted_on } => write!(
                 formatter,
@@ -1076,17 +1050,26 @@ impl fmt::Display for Error {
             Self::NewerRecord { path, version } => write!(
                 formatter,
                 "the workspace record {} has version {version}, which this version of multiverse cannot read",
-                path.display()
+                path_in_quotes(path)
             ),
             Self::ProcessUnstartable { process, source } => {
-                write!(formatter, "cannot start the unit {process}: {source}")
+                write!(
+                    formatter,
+                    "cannot start the unit {}: {source}",
+                    in_quotes(process)
+                )
             }
             Self::ProcessTable { message } => {
-                write!(formatter, "cannot read the process table: {message}")
+                write!(
+                    formatter,
+                    "cannot read the process table: {}",
+                    printable(message)
+                )
             }
             Self::UnsupportedOs { message } => write!(
                 formatter,
-                "mxv cannot read this operating system's process table: {message}"
+                "mxv cannot read this operating system's process table: {}",
+                printable(message)
             ),
             Self::Busy { path } => fmt_busy(formatter, "lock", path),
             Self::GrantsBusy { path } => fmt_busy(formatter, "grant lock", path),
@@ -1111,29 +1094,14 @@ impl fmt::Display for Error {
             | Self::DockerFailed { .. }
             | Self::DockerForeign { .. } => self.fmt_docker(formatter),
             Self::Phase { code, message } => {
-                write!(formatter, "phase failed with {code}: {message}")
+                write!(
+                    formatter,
+                    "phase failed with {code}: {}",
+                    printable(message)
+                )
             }
         }
     }
-}
-
-/// Writes the text of [`Error::Busy`] or [`Error::GrantsBusy`] for the
-/// lock file `path`, which `lock` names, such as `grant lock`.
-fn fmt_busy(formatter: &mut fmt::Formatter<'_>, lock: &str, path: &std::path::Path) -> fmt::Result {
-    write!(
-        formatter,
-        "another mxv command holds the {lock} {} and has not released it",
-        path.display()
-    )
-}
-
-/// Writes the text of [`Error::KeychainRefused`] for the Keychain service
-/// `service`, which refused for `reason`.
-fn fmt_keychain(formatter: &mut fmt::Formatter<'_>, service: &str, reason: &str) -> fmt::Result {
-    write!(
-        formatter,
-        "the Keychain refused to delete the secrets of the service {service}, so mxv kept the workspace's record: {reason}"
-    )
 }
 
 /// A failure of phase's container engine is the docker failure of the same

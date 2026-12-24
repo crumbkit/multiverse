@@ -9,6 +9,12 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+#[path = "support/held_lock.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests hold a lock, and the helper also deletes a record meanwhile"
+)]
+mod held_lock;
 #[path = "support/secret_origins.rs"]
 #[expect(
     dead_code,
@@ -234,7 +240,7 @@ fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
         row(&document, "open")["reason"],
-        "the branch open of app is not merged"
+        "the branch \"open\" of \"app\" is not merged"
     );
     assert_eq!(setup.live().len(), 2);
     let (exit, stdout, stderr) = setup.text(&["sweep", "--dry-run"]);
@@ -263,7 +269,7 @@ fn sweep_without_gh_says_it_could_not_check_the_merge_and_why() {
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
         row(&document, "open")["reason"],
-        "mxv could not check whether the branch open of app merged, so it keeps the workspace: no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges"
+        "mxv could not check whether the branch \"open\" of \"app\" merged, so it keeps the workspace: no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges"
     );
 }
 
@@ -276,7 +282,7 @@ fn sweep_with_a_failing_gh_says_gh_pr_list_exited_with_an_error() {
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
         row(&document, "open")["reason"],
-        "mxv could not check whether the branch open of app merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
+        "mxv could not check whether the branch \"open\" of \"app\" merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
     );
 }
 
@@ -435,6 +441,52 @@ fn mxv_new_with_no_sweep_leaves_a_merged_workspace_alone() {
     let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app", "--no-sweep"]);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(setup.live().len(), 2);
+}
+
+/// What the retry of an `mxv new` that sweeps first says.
+const SWEEPS_FIRST: &str =
+    "unless it has --no-sweep, the command first archives each merged workspace";
+
+/// Returns the words beside the step of the failure in `document`, which has
+/// `code`, that repeats the command.
+fn retry<'a>(document: &'a Value, code: &str) -> &'a str {
+    assert_eq!(document["code"], code, "{document}");
+    let others = document["alternatives"].as_array().into_iter().flatten();
+    let step = std::iter::once(&document["recovery"])
+        .chain(others)
+        .find(|step| step["then"]["kind"] == "retry")
+        .unwrap_or_else(|| panic!("no step repeats the command: {document}"));
+    step["repair"].as_str().unwrap()
+}
+
+#[test]
+fn the_retry_of_a_failed_mxv_new_says_that_it_sweeps_first_and_what_goes() {
+    let setup = Setup::new();
+    fs::remove_dir_all(setup.root().join("origin.git")).unwrap();
+
+    let document = setup.json(&["new", "fresh", "--repo", "app"]);
+    let step = retry(&document, "mxv::mirror::fetch_failed");
+    assert!(step.contains(SWEEPS_FIRST), "{document}");
+    assert!(step.contains("docker volumes"), "{document}");
+
+    let document = setup.json(&["new", "fresh", "--repo", "app", "--no-sweep"]);
+    assert!(!document.to_string().contains(SWEEPS_FIRST), "{document}");
+}
+
+#[test]
+fn the_retry_of_an_mxv_new_after_a_held_lock_says_to_wait_and_that_it_sweeps_first() {
+    let setup = Setup::new();
+    let held = held_lock::hold(&setup.root().join("state/mxv"), "fresh");
+
+    let document = setup.json(&["new", "fresh", "--repo", "app"]);
+
+    let step = retry(&document, "mxv::workspace::busy");
+    assert!(
+        step.starts_with("wait until the other command has finished; "),
+        "{document}"
+    );
+    assert!(step.contains(SWEEPS_FIRST), "{document}");
+    drop(held);
 }
 
 #[test]

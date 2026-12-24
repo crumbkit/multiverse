@@ -42,7 +42,7 @@ fn a_failed_docker_command_names_its_operation_its_container_and_dockers_own_lin
     );
     assert_eq!(
         error.to_string(),
-        "docker compose up failed for the container web: Error response from daemon: port is already allocated"
+        "docker compose up failed for the container \"web\": \"Error response from daemon: port is already allocated\""
     );
 }
 
@@ -120,7 +120,7 @@ fn a_daemon_that_does_not_answer_reads_as_docker_unavailable_with_dockers_own_li
     );
     assert_eq!(
         error.to_string(),
-        "the docker daemon does not answer: Cannot connect to the Docker daemon at unix:///nowhere.sock"
+        "the docker daemon does not answer: \"Cannot connect to the Docker daemon at unix:///nowhere.sock\""
     );
 }
 
@@ -211,7 +211,7 @@ fn an_ssh_refusal_prints_the_host_and_the_line_ssh_gave() {
     };
     assert_eq!(
         error.to_string(),
-        "ssh refused to fetch ssh://git@example.invalid/acme/app.git, because example.invalid has a key that the known hosts file does not hold: Host key verification failed."
+        "ssh refused to fetch \"ssh://git@example.invalid/acme/app.git\", because \"example.invalid\" has a key that the known hosts file does not hold: Host key verification failed."
     );
 }
 
@@ -223,7 +223,7 @@ fn a_mismatched_checkout_names_its_folder_and_its_workspace_and_says_mxv_wrote_n
     };
     assert_eq!(
         error.to_string(),
-        "the checkout app of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
+        "the checkout \"app\" of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
     );
 }
 

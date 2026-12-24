@@ -2,10 +2,10 @@
 //! file system chose as [`printable`] shows it. The JSON keeps the names raw.
 
 use std::fmt;
-
-use multiverse::printable;
+use std::path::Path;
 
 use crate::command;
+use multiverse::{Removal, WorkspaceName, in_quotes, printable};
 
 use super::{
     Allow, BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult, commits,
@@ -48,10 +48,10 @@ impl fmt::Display for RemovalResult {
             return self.write_archived(formatter, deletes);
         }
         for path in &self.discarded {
-            writeln!(formatter, "mxv {discards} {}.", printable(path))?;
+            writeln!(formatter, "mxv {discards} {}.", in_quotes(path))?;
         }
         for path in &self.disposable {
-            let shown = printable(path);
+            let shown = in_quotes(path);
             if self.manifest_paths.contains(path) {
                 writeln!(
                     formatter,
@@ -65,25 +65,25 @@ impl fmt::Display for RemovalResult {
             }
         }
         for container in &self.containers {
-            let container = printable(container);
+            let container = in_quotes(container);
             writeln!(formatter, "mxv {removes} the docker container {container}.")?;
         }
         if let Some(path) = &self.manifest_deleted {
-            let path = printable(path);
+            let path = in_quotes(path);
             writeln!(formatter, "mxv {deletes} the workspace manifest {path}.")?;
         }
-        for volume in self.volumes.iter().map(|volume| printable(volume)) {
+        for volume in self.volumes.iter().map(in_quotes) {
             writeln!(
                 formatter,
                 "mxv {deletes} the docker volume {volume} and the data in it."
             )?;
         }
         if let Some(path) = &self.services {
-            let path = printable(path);
+            let path = in_quotes(path);
             writeln!(formatter, "mxv {deletes} the service data {path}.")?;
         }
         for checkout in &self.checkouts {
-            let (path, branch) = (printable(&checkout.path), printable(&checkout.branch));
+            let (path, branch) = (in_quotes(&checkout.path), in_quotes(&checkout.branch));
             match checkout.checkout {
                 DirectoryFate::Removed | DirectoryFate::Kept => {
                     writeln!(formatter, "mxv {removes} the checkout {path}.")?;
@@ -122,7 +122,7 @@ impl fmt::Display for RemovalResult {
                             "git",
                             &[&"-C", &checkout.repository, &"log", &checkout.branch]
                         ),
-                        &format!("git log in {}", command::named(&checkout.repository))
+                        &format!("git log in {}", in_quotes(&checkout.repository))
                     )
                 )?,
                 BranchState::DeletedUnmerged => writeln!(
@@ -135,7 +135,23 @@ impl fmt::Display for RemovalResult {
                 }
             }
         }
-        let path = printable(&self.path);
+        if self.secrets > 0 && !self.planned {
+            writeln!(
+                formatter,
+                "mxv {deletes} the secrets that it saved for the workspace in the login Keychain."
+            )?;
+        }
+        if self.planned {
+            writeln!(
+                formatter,
+                "mxv {deletes} any secrets that it saved for the workspace in the login Keychain."
+            )?;
+            writeln!(
+                formatter,
+                "It would delete work that no refusal lists too: each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule."
+            )?;
+        }
+        let path = in_quotes(&self.path);
         match self.directory {
             DirectoryFate::Removed => writeln!(formatter, "mxv {removes} the directory {path}.")?,
             DirectoryFate::Kept => writeln!(
@@ -176,8 +192,105 @@ impl RemovalResult {
                 &"-D",
                 &checkout.branch,
             ];
-            let instead = format!("git branch -D in {}", command::named(&checkout.repository));
+            let instead = format!("git branch -D in {}", in_quotes(&checkout.repository));
             command::pasted(command::line("git", &words), &instead)
         }
+    }
+}
+
+impl RemovalResult {
+    /// Returns the result of `removal`, which a dry run only planned when
+    /// `planned` is set.
+    pub(crate) fn new(removal: &Removal, planned: bool) -> Self {
+        Self {
+            state: LifecycleState::of(planned),
+            name: removal.workspace.name.to_string(),
+            path: removal.workspace.path.display().to_string(),
+            directory: removal.directory.into(),
+            branches_deleted: Vec::new(),
+            checkouts: removal
+                .checkouts
+                .iter()
+                .map(CheckoutRemovalRow::from)
+                .collect(),
+            force: removal.allow.discard_changes,
+            delete_unmerged: removal.allow.delete_unmerged,
+            disposable: removal.disposable.clone(),
+            discarded: removal.discarded.clone(),
+            containers: Vec::new(),
+            volumes: Vec::new(),
+            services: None,
+            manifest_paths: removal.manifest.clone(),
+            warnings: removal.warnings.clone(),
+            manifest_deleted: removal
+                .workspace_manifest
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            pins: Vec::new(),
+            of_archive: false,
+            secrets: 0,
+            planned,
+        }
+    }
+
+    /// Returns the result of a removal of `name` that had nothing to do,
+    /// because no workspace has the name, or with `of_archive` no archive.
+    /// `planned` is set on a dry run, as for every result.
+    pub(crate) fn unchanged(
+        name: &WorkspaceName,
+        path: &Path,
+        of_archive: bool,
+        planned: bool,
+    ) -> Self {
+        Self {
+            state: LifecycleState::Unchanged,
+            name: name.to_string(),
+            path: path.display().to_string(),
+            directory: DirectoryFate::Missing,
+            branches_deleted: Vec::new(),
+            checkouts: Vec::new(),
+            force: false,
+            delete_unmerged: false,
+            disposable: Vec::new(),
+            discarded: Vec::new(),
+            containers: Vec::new(),
+            volumes: Vec::new(),
+            services: None,
+            manifest_paths: Vec::new(),
+            warnings: Vec::new(),
+            manifest_deleted: None,
+            pins: Vec::new(),
+            of_archive,
+            secrets: 0,
+            planned,
+        }
+    }
+
+    /// Returns this result with the docker containers that the removal
+    /// removes and the volumes that it deletes.
+    pub(crate) fn with_docker(mut self, containers: Vec<String>, volumes: Vec<String>) -> Self {
+        self.containers = containers;
+        self.volumes = volumes;
+        self
+    }
+
+    /// Returns this result with `services`, the directory of the service
+    /// data that the removal deletes, or none.
+    pub(crate) fn with_services(mut self, services: Option<&Path>) -> Self {
+        self.services = services.map(|path| path.display().to_string());
+        self
+    }
+
+    /// Returns this result with the number of Keychain items that the removal
+    /// deleted.
+    pub(crate) fn with_secrets(mut self, secrets: usize) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    /// Returns this result with `warnings` added after its own.
+    pub(crate) fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+        self.warnings.extend(warnings);
+        self
     }
 }

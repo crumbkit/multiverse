@@ -18,6 +18,8 @@ use crate::phase_plan::{
 };
 use crate::testing::write;
 
+mod quoted;
+
 /// A merged manifest of two checkouts, `catalogue` and `shelf`. The
 /// catalogue's api listens on `catalogue-http` and also uses
 /// `catalogue-admin`, its worker listens on no port, and the shelf's web
@@ -244,13 +246,13 @@ fn an_unknown_unit_fails_with_a_message_that_names_the_unit_and_the_port() {
     );
     assert_eq!(failure.unit.as_deref(), Some("shelf-web"));
     assert!(
-        failure.message.contains("`catalogue/search`"),
+        failure.message.contains("\"catalogue/search\""),
         "{failure:?}"
     );
     assert!(
         failure
             .message
-            .contains("the listen port of `catalogue/search`"),
+            .contains("the listen port of \"catalogue/search\""),
         "{failure:?}"
     );
 }
@@ -277,8 +279,8 @@ fn an_unknown_port_fails_with_a_message_that_names_the_unit_and_the_port() {
         [("CATALOGUE_PORT", "catalogue/api", "grpc")],
         "{failure:?}"
     );
-    assert!(failure.message.contains("`catalogue/api`"), "{failure:?}");
-    assert!(failure.message.contains("`grpc`"), "{failure:?}");
+    assert!(failure.message.contains("\"catalogue/api\""), "{failure:?}");
+    assert!(failure.message.contains("\"grpc\""), "{failure:?}");
 }
 
 #[test]
@@ -304,7 +306,7 @@ fn a_unit_with_no_listen_port_fails_with_a_message_that_names_the_unit_and_the_p
         "{failure:?}"
     );
     assert!(
-        failure.message.contains("`catalogue/worker`"),
+        failure.message.contains("\"catalogue/worker\""),
         "{failure:?}"
     );
     assert!(
@@ -335,7 +337,7 @@ fn a_bind_with_both_process_and_app_fails_with_a_message_that_names_the_unit_and
         "{failure:?}"
     );
     assert!(failure.message.contains("both"), "{failure:?}");
-    assert!(failure.message.contains("`catalogue/api`"), "{failure:?}");
+    assert!(failure.message.contains("\"catalogue/api\""), "{failure:?}");
 }
 
 #[test]
@@ -359,7 +361,7 @@ fn a_bind_with_an_unknown_qualifier_fails_with_provided_unknown() {
         matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(_)),
         "{failure:?}"
     );
-    assert!(failure.message.contains("`scheme`"), "{failure:?}");
+    assert!(failure.message.contains("\"scheme\""), "{failure:?}");
 }
 
 #[test]
@@ -765,7 +767,7 @@ fn a_checkout_that_the_workspace_does_not_have_fails_with_provided_unknown() {
         "{failure:?}"
     );
     assert!(
-        failure.message.contains("no checkout `library`"),
+        failure.message.contains("no checkout \"library\""),
         "{failure:?}"
     );
 }
@@ -813,7 +815,7 @@ fn an_optional_variable_bound_to_a_checkout_that_the_workspace_lacks_is_left_uns
     assert_eq!(checkout, "ledger");
     assert_eq!(
         message,
-        "left LEDGER_URL unset, because the workspace has no checkout `ledger`"
+        "left LEDGER_URL unset, because the workspace has no checkout \"ledger\""
     );
     assert!(!notes[0].is_warning());
 }
@@ -1029,12 +1031,12 @@ fn two_required_binds_to_two_missing_checkouts_fail_once_and_the_failure_lists_b
             assert_eq!(checkout_of(bind), Some(checkout), "{bind:?}");
             assert!(
                 bind.reason
-                    .contains(&format!("the workspace has no checkout `{checkout}`")),
+                    .contains(&format!("the workspace has no checkout \"{checkout}\"")),
                 "{bind:?}"
             );
             assert!(bind.message.contains(&bind.variable), "{bind:?}");
             assert!(
-                bind.message.contains("starmap.toml of `shelf-web`"),
+                bind.message.contains("starmap.toml\" of `shelf-web`"),
                 "{bind:?}"
             );
         }
@@ -1070,7 +1072,7 @@ fn a_wrong_qualifier_and_a_missing_checkout_in_one_file_are_both_listed() {
     let UnrunnableKind::ProvidedUnknown(binds) = &failure.kind else {
         panic!("{failure:?}");
     };
-    assert!(binds.first().reason.contains("`scheme`"), "{failure:?}");
+    assert!(binds.first().reason.contains("\"scheme\""), "{failure:?}");
 }
 
 #[test]
@@ -1464,7 +1466,7 @@ fn required_need_binds_to_missing_repositories_are_refused_with_their_origins() 
         assert_eq!(checkout_of(bind), None, "{bind:?}");
         assert!(
             bind.message.contains(&format!(
-                "binds {} to the need `{}`",
+                "binds {} to the need \"{}\"",
                 bind.variable,
                 need_of(bind).map(|need| need.name.as_str()).unwrap()
             )),
@@ -1472,7 +1474,7 @@ fn required_need_binds_to_missing_repositories_are_refused_with_their_origins() 
         );
         assert!(
             bind.reason.contains(&format!(
-                "the workspace has no checkout of {}",
+                "the workspace has no checkout of \"{}\"",
                 repo_of(bind).unwrap()
             )),
             "{bind:?}"
@@ -1498,7 +1500,7 @@ fn an_optional_need_bind_to_a_missing_repository_is_left_unset_with_one_note() {
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!(
         notes[0].message(),
-        "left LEDGER_URL unset, because the workspace has no checkout of github.com/acme/ledger, which the need `ledger-http` names"
+        "left LEDGER_URL unset, because the workspace has no checkout of \"github.com/acme/ledger\", which the need \"ledger-http\" names"
     );
 }
 
@@ -1527,11 +1529,11 @@ fn a_need_beside_app_or_port_is_refused() {
 fn an_undeclared_a_refused_and_a_contract_need_are_refused_and_say_why() {
     let refused_need = "[needs.ledger-http]\nrepo = \"github.com/acme/ledger\"\nfrom = \"http\"\noptional = true\n";
     for (needs, need, said) in [
-        (SHELF_NEEDS, "auth-api", "declares no need `auth-api`"),
+        (SHELF_NEEDS, "auth-api", "declares no need \"auth-api\""),
         (
             refused_need,
             "ledger-http",
-            "a [needs.ledger-http] table that mxv refused",
+            "a [needs.*] table that mxv refused",
         ),
         (SHELF_NEEDS, "pricing", "names the contract `acme.pricing`"),
         (
@@ -1568,7 +1570,7 @@ fn a_folder_bind_to_a_missing_checkout_names_the_repository_of_a_need_with_that_
     let bind = &binds[0];
     assert!(
         bind.reason.contains(
-            "names the repository github.com/acme/ledger, which is likely the one to add"
+            "names the repository \"github.com/acme/ledger\", which is likely the one to add"
         ),
         "{bind:?}"
     );
@@ -1589,7 +1591,7 @@ fn a_folder_bind_that_no_needs_repository_names_keeps_the_text_it_had() {
     );
     assert_eq!(
         binds[0].reason,
-        "the workspace has no checkout `shop`; its checkouts are `catalogue`, `shelf`"
+        "the workspace has no checkout \"shop\"; its checkouts are \"catalogue\", \"shelf\""
     );
 }
 
@@ -1704,7 +1706,7 @@ fn a_process_of_one_of_several_checkouts_does_not_read_the_workspace_manifests_n
             binds
                 .first()
                 .reason
-                .contains("declares no need `catalogue-http`"),
+                .contains("declares no need \"catalogue-http\""),
             "{failure:?}"
         );
     }
@@ -1830,7 +1832,7 @@ fn a_folder_bind_names_the_checkout_that_already_holds_a_needs_repository() {
     let reason = &binds.first().reason;
     assert!(
         reason.contains(
-            "names the repository github.com/acme/ledger, which the workspace has as the checkout `catalogue`"
+            "names the repository \"github.com/acme/ledger\", which the workspace has as the checkout \"catalogue\""
         ),
         "{reason}"
     );
@@ -2025,7 +2027,7 @@ fn a_port_bind_and_a_required_bind_with_no_url_to_a_deployed_provider_are_refuse
     assert!(
         reasons[1]
             .1
-            .contains("gives no URL for LEDGER_URL of `shelf/web`"),
+            .contains("gives no URL for LEDGER_URL of \"shelf/web\""),
         "{reasons:?}"
     );
     assert!(binds.iter().all(|bind| checkout_of(bind) == Some("ledger")));

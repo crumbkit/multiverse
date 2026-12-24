@@ -748,7 +748,7 @@ fn a_manifest_that_widens_a_running_unit_is_refused_without_a_terminal_and_chang
         refused["fields"]["asks"],
         serde_json::json!([
             "other, a new unit, asks to run outside the sandbox, with everything your account can reach",
-            "writer, more than it was granted, asks to write to more in its checkout",
+            "writer, more than it was granted, asks to write to \"more\" in its checkout",
         ]),
         "{refused}"
     );

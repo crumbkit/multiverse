@@ -4,21 +4,20 @@
 use crumbkit::{Batch, Call, Document, Listing, Prose, Run};
 use std::path::PathBuf;
 
-use multiverse::Host;
 use multiverse::health::{self, Problem};
 use multiverse::{
-    AddOutcome, Allow, ArchiveState, Checkout, Cloned, Git, Joined, Lifecycle, Manifest,
-    ManifestProblem, Mode, NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo,
-    RepoSource, Store, Workspace, WorkspaceName, WorkspaceState, Workspaces, checkout_prefix,
-    prefixed, printable,
+    AddOutcome, ArchiveState, Checkout, Cloned, Git, Joined, Lifecycle, Manifest, ManifestProblem,
+    Mode, NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo, RepoSource, Store,
+    Workspace, WorkspaceName, WorkspaceState, Workspaces, checkout_prefix, prefixed,
 };
+use multiverse::{Host, printable};
 
 use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
 use crate::clock;
 use crate::environment::Environment;
-use crate::failures::MxvFailure;
 use crate::failures::add::{Given, unfinished};
 use crate::failures::unfinished::RemoveUnfinished;
+use crate::failures::{MxvFailure, RemoveFlags};
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 use crate::run_failures::RunFailure;
@@ -198,7 +197,7 @@ fn copied(
         } else {
             Manifest::read_named(&from)
         }
-        .map_err(RunFailure::Manifest)?;
+        .map_err(RunFailure::manifest)?;
         workspaces
             .check_manifest_source(&from, root)
             .map_err(MxvFailure::from)?;
@@ -314,7 +313,7 @@ pub(crate) fn new(
         NewOutcome::BadFolder { folder, reason, .. } => {
             Err(MxvFailure::BadFolder { folder, reason }.into())
         }
-        NewOutcome::ManifestRefused(error) => Err(RunFailure::Manifest(error).into()),
+        NewOutcome::ManifestRefused(error) => Err(RunFailure::manifest(error).into()),
     }
 }
 
@@ -377,7 +376,7 @@ pub(crate) fn add(
                 Some(dir) if file.is_relative() => dir.join(file),
                 _ => file.clone(),
             };
-            let text = Manifest::read_named_unchecked(&from).map_err(RunFailure::Manifest)?;
+            let text = Manifest::read_named_unchecked(&from).map_err(RunFailure::manifest)?;
             workspaces
                 .check_manifest_source(&from, &root.path)
                 .map_err(MxvFailure::from)?;
@@ -407,6 +406,7 @@ pub(crate) fn add(
         return Err(RunFailure::VolumeRenamed {
             workspace: name.to_string(),
             volumes,
+            given: Box::new(Given::new(args, name.as_str(), output.is_dry_run())),
         }
         .into());
     }
@@ -448,7 +448,9 @@ pub(crate) fn add(
             let given = Given::new(args, name.as_str(), output.is_dry_run());
             return Err(given.needs_manifest(manifest, folder).into());
         }
-        AddOutcome::ManifestRefused(error) => return Err(RunFailure::Manifest(error).into()),
+        AddOutcome::ManifestRefused(error) => {
+            return Err(RunFailure::manifest_of(&workspace)(error).into());
+        }
         AddOutcome::Incomplete { workspace, .. } => {
             match unfinished(&workspace, Some(&environment.mirrors()?)) {
                 Some(failure) => return Err(failure.into()),
@@ -654,19 +656,19 @@ pub(crate) fn cd(environment: &Environment, args: &CdArgs) -> Result<Prose<Strin
 }
 
 /// Returns why a process outside phase works in `workspace`, which stops
-/// its removal unless `allow` has `--force`. A process that phase did not
+/// its removal unless `flags` have `--force`. A process that phase did not
 /// start loses its working directory when the checkouts go.
 fn outside_user(
     name: &WorkspaceName,
     workspace: &Workspace,
-    allow: Allow,
+    flags: RemoveFlags,
 ) -> Result<Option<String>, crumbkit::Error> {
     let outside = crate::archive::outside_reason(workspace).map_err(MxvFailure::from)?;
     match outside {
-        Some(reason) if !allow.discard_changes => Err(MxvFailure::RemoveInUse {
+        Some(reason) if !flags.allow.discard_changes => Err(MxvFailure::RemoveInUse {
             name: name.to_string(),
             reason,
-            allow,
+            flags,
         }
         .into()),
         other => Ok(other),
@@ -699,7 +701,7 @@ fn removal_question(name: &WorkspaceName, removal: &Removal, from_manifest: bool
     let parts = match &removal.workspace_manifest {
         Some(path) => format!(
             "its checkouts, its workspace manifest {} and its record",
-            path.display()
+            crate::question::seen(path)
         ),
         None => "its checkouts and its record".to_owned(),
     };
@@ -738,10 +740,7 @@ pub(crate) fn remove(
     let workspaces = configured(environment)?;
     // Running processes stop the removal unless it is forced, and a forced
     // removal stops them after the person confirms.
-    let allow = Allow {
-        discard_changes: args.force,
-        delete_unmerged: args.delete_unmerged,
-    };
+    let flags = RemoveFlags::new(args, output.is_dry_run());
     let mut names = Vec::new();
     let mut containers = Vec::new();
     let mut outside = None;
@@ -759,7 +758,7 @@ pub(crate) fn remove(
         // Phase's own units work in the checkouts, so a workspace with
         // running units has no process outside phase to look for.
         if running.is_empty() {
-            outside = outside_user(&name, &workspace, allow)?;
+            outside = outside_user(&name, &workspace, flags)?;
         }
         // A volume may hold the only copy of a database, so removing it
         // needs its own flag, and `--force` alone keeps the workspace.
@@ -768,7 +767,7 @@ pub(crate) fn remove(
             return Err(RunFailure::Volumes {
                 workspace: name.to_string(),
                 volumes: found.names(),
-                allow,
+                flags,
             }
             .into());
         }
@@ -776,7 +775,7 @@ pub(crate) fn remove(
         containers = processes::containers(environment, &workspace)?;
     }
     let plan = workspaces
-        .plan_removal(&name, allow)
+        .plan_removal(&name, flags.allow)
         .map_err(MxvFailure::from)?;
     let planned = output.is_dry_run();
     let gone = || -> Result<Prose<RemovalResult>, crumbkit::Error> {
@@ -794,7 +793,7 @@ pub(crate) fn remove(
         | RemovalPlan::Unpushed { .. }
         | RemovalPlan::Stashed { .. }
         | RemovalPlan::Locked { .. }
-        | RemovalPlan::Unowned { .. }) => return Err(refusal(&name, allow, refused).into()),
+        | RemovalPlan::Unowned { .. }) => return Err(refusal(&name, flags, refused).into()),
     };
     if output.is_dry_run() {
         return Ok(Prose::new(
@@ -813,12 +812,13 @@ pub(crate) fn remove(
         return Err(MxvFailure::ManifestDisposable {
             name: name.to_string(),
             paths: removal.manifest.clone(),
-            allow,
+            flags,
         }
         .into());
     }
     let mut question = removal_question(&name, &removal, from_manifest);
     question.push_str(&services_clause(services.as_deref()));
+    question.push_str(crate::failures::removal::UNLISTED_CLAUSE);
     question.push_str(&outside_clause(outside.as_deref().map(printable)));
     if args.delete_volumes {
         question.push_str(&crate::archive::volumes_clause(&names));
@@ -848,6 +848,7 @@ pub(crate) fn remove(
                 RemovalResult::new(&removed, false)
                     .with_docker(containers, names)
                     .with_services(done.services.as_deref())
+                    .with_secrets(done.secrets)
                     .with_warnings(held),
             ))
         }
@@ -856,10 +857,9 @@ pub(crate) fn remove(
         Removed::Unchanged | Removed::Refused(RemovalPlan::NotFound) => gone(),
         Removed::Changed | Removed::Refused(RemovalPlan::Ready(_)) => Err(MxvFailure::Changed {
             name: name.to_string(),
-            allow,
         }
         .into()),
-        Removed::Refused(refused) => Err(refusal(&name, allow, refused).into()),
+        Removed::Refused(refused) => Err(refusal(&name, flags, refused).into()),
         Removed::Running(processes) => Err(RunFailure::Running {
             workspace: name.to_string(),
             processes,
@@ -868,7 +868,7 @@ pub(crate) fn remove(
         Removed::InUse(reason) => Err(MxvFailure::RemoveInUse {
             name: name.to_string(),
             reason,
-            allow,
+            flags,
         }
         .into()),
         Removed::Unstoppable(unstoppable) => Err(RunFailure::Unstoppable {
@@ -914,17 +914,17 @@ fn stopped_archive(
 }
 
 /// Returns the failure of a removal of the workspace `name` that `plan`
-/// refuses, where the removal's flags allowed what `allow` allows. A plan
+/// refuses, where the caller gave `flags`. A plan
 /// that is ready refuses nothing, and reads as a workspace that changed.
-fn refusal(name: &WorkspaceName, allow: Allow, plan: RemovalPlan) -> MxvFailure {
+fn refusal(name: &WorkspaceName, flags: RemoveFlags, plan: RemovalPlan) -> MxvFailure {
     let name = name.to_string();
     match plan {
-        RemovalPlan::Ready(_) => MxvFailure::Changed { name, allow },
+        RemovalPlan::Ready(_) => MxvFailure::Changed { name },
         RemovalPlan::NotFound => MxvFailure::NotFound { name },
         RemovalPlan::Dirty { changes, .. } => MxvFailure::Dirty {
             name,
             changes,
-            allow,
+            flags,
         },
         RemovalPlan::IgnoredFiles {
             paths, warnings, ..
@@ -932,15 +932,16 @@ fn refusal(name: &WorkspaceName, allow: Allow, plan: RemovalPlan) -> MxvFailure 
             name,
             paths,
             warnings,
-            allow,
+            flags,
         },
         RemovalPlan::StrayCommits {
             checkout, commits, ..
         } => MxvFailure::StrayCommits {
             name,
+            gone: !checkout.is_dir(),
             path: checkout,
             commits,
-            allow,
+            flags,
         },
         RemovalPlan::Unpushed {
             checkout,
@@ -952,7 +953,7 @@ fn refusal(name: &WorkspaceName, allow: Allow, plan: RemovalPlan) -> MxvFailure 
             path: checkout,
             commits,
             fetched_ago: fetched.map(|time| crumbkit::Age::since(time, clock::wall_now())),
-            allow,
+            flags,
         },
         RemovalPlan::Stashed {
             checkout, stashes, ..
@@ -960,7 +961,7 @@ fn refusal(name: &WorkspaceName, allow: Allow, plan: RemovalPlan) -> MxvFailure 
             name,
             path: checkout,
             stashes,
-            allow,
+            flags,
         },
         RemovalPlan::Locked {
             workspace,
@@ -973,9 +974,9 @@ fn refusal(name: &WorkspaceName, allow: Allow, plan: RemovalPlan) -> MxvFailure 
                 .iter()
                 .find(|listed| listed.path == checkout)
                 .map_or_else(|| checkout.clone(), |listed| listed.source.clone()),
+            gone: !checkout.is_dir(),
             path: checkout,
             reason,
-            allow,
         },
         RemovalPlan::Unowned { checkout, .. } => MxvFailure::Unowned {
             name,

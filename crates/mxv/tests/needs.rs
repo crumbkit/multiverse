@@ -299,7 +299,7 @@ fn a_refused_needs_table_warns_in_status_and_show_and_up_still_starts() {
     assert_eq!(exit, 0, "{status}");
     let status = status.to_string();
     assert!(status.contains("mxv::needs::moved"), "{status}");
-    assert!(status.contains("mxv.toml:5"), "{status}");
+    assert!(status.contains(r#"mxv.toml\":5"#), "{status}");
     let (exit, shown, _) = setup.json(&["show", "triage"]);
     assert_eq!(exit, 0, "{shown}");
     assert!(shown.to_string().contains("mxv::needs::moved"), "{shown}");
@@ -361,7 +361,7 @@ ready = { log = "^ready$" }
     assert_eq!(failure["fields"]["unit"], "web", "{document}");
     assert_eq!(failure["fields"]["variable"], "API_TOKEN", "{document}");
     let said = failure.to_string();
-    assert!(said.contains("remove API_TOKEN from the env"), "{document}");
+    assert!(said.contains("take API_TOKEN out of the env"), "{document}");
     let row = |name: &str| {
         document["data"]
             .as_array()
@@ -1021,7 +1021,7 @@ fn a_misspelt_key_of_a_need_or_a_provide_is_a_warning_that_names_the_file_line_a
     );
     let (_, text_stdout) = &said[2];
     assert!(
-        text_stdout.contains("warning: mxv.toml:9: mxv::needs::invalid: the need `dispatcher-http` holds the key repoo"),
+        text_stdout.contains("warning: \"mxv.toml\":9: mxv::needs::invalid: the need `dispatcher-http` holds the key repoo"),
         "{text_stdout}"
     );
     for (stream, text) in &said {
@@ -1055,7 +1055,7 @@ fn a_mistyped_value_elsewhere_in_mxv_toml_fails_its_checkout_naming_the_file_and
     assert_eq!(failure["code"], "mxv::manifest::invalid", "{document}");
     let message = failure["message"].as_str().unwrap();
     assert!(
-        message.starts_with(&format!("{}:17: ", broken.join("mxv.toml").display())),
+        message.starts_with(&format!("\"{}\":17: ", broken.join("mxv.toml").display())),
         "{document}"
     );
     assert!(message.contains("`secrets.op.check`"), "{document}");
@@ -1430,7 +1430,7 @@ fn a_misspelt_top_level_table_and_a_checkout_s_own_deployed_table_are_warnings_o
     );
     let (_, text_stdout) = &said[2];
     assert!(
-        text_stdout.contains("warning: mxv.toml:5: mxv::manifest::ignored_table"),
+        text_stdout.contains("warning: \"mxv.toml\":5: mxv::manifest::ignored_table"),
         "{text_stdout}"
     );
     for (_, text) in &said {
@@ -1484,7 +1484,7 @@ fn a_checkout_whose_origin_has_a_refused_host_is_told_why() {
     assert_eq!(
         failures[0]["message"],
         format!(
-            "the origin of the checkout {} is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot give its origin key",
+            "the origin of the checkout \"{}\" is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot give its origin key",
             setup.root().join("shelf").display()
         ),
         "{document}"

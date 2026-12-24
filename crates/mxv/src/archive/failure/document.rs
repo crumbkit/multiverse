@@ -13,6 +13,7 @@ use super::{
     RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED, item_line, lost, mirrors,
     steps,
 };
+use crate::failures::{REPOSITORY_NOT_FOUND, shown};
 
 impl ArchiveFailure {
     /// Every code that an [`ArchiveFailure`] returns.
@@ -75,6 +76,7 @@ impl Failure for ArchiveFailure {
             Self::IgnoredTaken { .. } => RESTORE_IGNORED_TAKEN,
             Self::HostHookMissing { .. } => RESTORE_HOST_HOOK_MISSING,
             Self::OriginRefused { .. } => ARCHIVE_ORIGIN_REFUSED,
+            Self::RepositoryGone { .. } => REPOSITORY_NOT_FOUND,
         }
     }
 
@@ -198,6 +200,7 @@ impl Failure for ArchiveFailure {
             Self::OriginRefused {
                 name: of, folder, ..
             } => vec![name(of), Field::new("folder", folder)],
+            Self::RepositoryGone { path, .. } => vec![Field::new("path", shown(path))],
         }
     }
 }

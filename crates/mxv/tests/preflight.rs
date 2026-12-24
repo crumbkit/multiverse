@@ -497,11 +497,7 @@ fn mxv_preflight_runs_mxvs_own_check_of_each_source_without_an_approval() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout,
-        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
-         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
-         GH_TOKEN: works\n\
-         NPM_TOKEN: set NPM_TOKEN in the environment you run mxv in (it is not set)\n\
-         2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again.\n"
+        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check \"aws sts get-caller-identity --profile deploy\" failed)\nAWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check \"aws sts get-caller-identity --profile deploy\" failed)\nGH_TOKEN: works\nNPM_TOKEN: set NPM_TOKEN in the environment you run mxv in (it is not set)\n2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again.\n"
     );
 
     let output = setup

@@ -31,6 +31,7 @@ use crate::clock;
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::ports;
+use crate::printable::in_quotes;
 use crate::service::{KeyAttribute, Queue, REGION, ServiceKind, Table};
 
 mod mysql;
@@ -165,7 +166,7 @@ impl Spec {
     /// Returns [`ProvisionError::BadSpec`] when `text` is not a spec.
     pub fn parse(text: &str) -> Result<Self, ProvisionError> {
         serde_json::from_str(text).map_err(|error| ProvisionError::BadSpec {
-            message: error.to_string(),
+            message: in_quotes(&error),
         })
     }
 }
@@ -322,7 +323,7 @@ impl Response {
 
     /// Returns the refusal of creating `resource`.
     fn refusal(&self, resource: &str) -> ProvisionError {
-        let mut error = self.code();
+        let mut error = in_quotes(&self.code());
         let message = [self.field("message"), self.field("Message")]
             .into_iter()
             .find_map(|value| value.as_str().map(str::to_owned))
@@ -334,7 +335,7 @@ impl Response {
             })
             .unwrap_or_default();
         if !message.is_empty() {
-            error = format!("{error}: {message}");
+            error = format!("{error}: {}", in_quotes(&message));
         }
         ProvisionError::Refused {
             resource: resource.to_owned(),
@@ -418,7 +419,11 @@ impl Request<'_> {
         loop {
             let last = match self.send_once(deadline) {
                 Ok(response) if response.status < 500 => return Ok(response),
-                Ok(response) => format!("HTTP status {}: {}", response.status, response.code()),
+                Ok(response) => format!(
+                    "HTTP status {}: {}",
+                    response.status,
+                    in_quotes(&response.code())
+                ),
                 Err(error) => error.to_string(),
             };
             if clock::now() + RETRY_INTERVAL >= deadline {
@@ -643,7 +648,7 @@ fn create_table(
         {
             return Err(ProvisionError::Changed {
                 resource: resource.to_owned(),
-                what: format!("expiry on `{current}`"),
+                what: format!("expiry on {current}", current = in_quotes(&current)),
                 one: true,
             });
         }

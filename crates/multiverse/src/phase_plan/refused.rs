@@ -89,8 +89,11 @@ pub struct RefusedBinds {
 
 impl RefusedBinds {
     /// Returns the binds of `binds`, sorted by process and then variable,
-    /// or `None` when `binds` is empty.
-    pub(crate) fn sorted(mut binds: Vec<RefusedBind>) -> Option<Self> {
+    /// or `None` when `binds` is empty. It is public for the tests of a
+    /// program that prints them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn sorted(mut binds: Vec<RefusedBind>) -> Option<Self> {
         binds.sort_by(|left, right| {
             (&left.unit, &left.variable).cmp(&(&right.unit, &right.variable))
         });

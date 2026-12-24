@@ -461,8 +461,10 @@ fn a_process_that_exits_before_it_is_ready_fails_up_with_its_code_and_points_to_
             .is_some_and(|log| log.ends_with(".log")),
         "{document}"
     );
-    let hint = document["recovery"]["text"].as_str().unwrap_or_default();
-    assert!(hint.contains("mxv logs -w triage server"), "{hint}");
+    assert_eq!(
+        document["recovery"]["call"], "mxv logs --workspace triage server",
+        "{document}"
+    );
     assert!(!document.to_string().contains("cannot bind"), "{document}");
 }
 
@@ -1446,7 +1448,10 @@ fn up_in_text_names_the_log_of_a_process_that_exited_before_it_was_ready_and_quo
         errors.contains("the unit build exited with code 101 before it was ready"),
         "{errors}"
     );
-    assert!(errors.contains("mxv logs -w triage build"), "{errors}");
+    assert!(
+        errors.contains("`mxv logs --workspace triage build`"),
+        "{errors}"
+    );
     assert!(!errors.contains("compiling"), "{errors}");
     assert!(!errors.contains("hunter2"), "{errors}");
 }
@@ -3371,11 +3376,9 @@ fn the_first_up_of_a_repository_without_a_terminal_lists_every_host_unit_and_sta
             "worker, a new unit, asks to run outside the sandbox, with everything your account can reach",
         ]
     );
-    assert_eq!(document["recovery"]["kind"], "terminal", "{document}");
-    assert!(
-        document["recovery"]
-            .to_string()
-            .contains("mxv up --workspace triage"),
+    assert_eq!(
+        document["recovery"]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv up --workspace triage"}),
         "{document}"
     );
     assert!(setup.grant_files().is_empty(), "{:?}", setup.grant_files());

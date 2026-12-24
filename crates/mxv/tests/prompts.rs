@@ -479,9 +479,11 @@ fn refused_for_a_person(args: &[&str], how: &str, (exit, document): (i32, Value)
     assert_eq!(exit, 1, "{args:?} {how}: {document}");
     assert_eq!(document["code"], code, "{args:?} {how}: {document}");
     assert_eq!(
-        document["recovery"]["kind"], "terminal",
+        document["recovery"]["then"]["kind"], "terminal",
         "{args:?} {how}: {document}"
     );
+    let text = document["recovery"]["repair"].as_str().unwrap();
+    assert!(text.starts_with("let a person"), "{text}");
 }
 
 #[test]
@@ -839,7 +841,7 @@ const HOSTILE_WRITES: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\nperm
 fn assert_writes_escaped(text: &str) {
     for shown in ["co\\u{200b}py", "re\\u{202e}verse"] {
         assert!(
-            text.contains(&format!("write to {shown} in its checkout")),
+            text.contains(&format!("write to \"{shown}\" in its checkout")),
             "{text:?}"
         );
     }
@@ -901,7 +903,7 @@ fn the_text_of_grant_list_shows_a_write_path_without_a_raw_format_character() {
 }
 
 #[test]
-fn the_json_of_grant_list_keeps_a_write_path_as_the_manifest_writes_it() {
+fn the_json_of_grant_list_shows_a_write_path_as_the_question_does() {
     let setup = Setup::new();
     write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
 
@@ -911,7 +913,7 @@ fn the_json_of_grant_list_keeps_a_write_path_as_the_manifest_writes_it() {
     let asks = document["data"]["repositories"][0]["asks"][0]
         .as_str()
         .unwrap();
-    assert!(asks.contains("write to co\u{200b}py in"), "{document}");
+    assert!(asks.contains("write to \"co\\u{200b}py\" in"), "{document}");
 }
 
 #[test]
@@ -1016,8 +1018,8 @@ fn the_refusals_of_up_and_restart_escape_each_write_path_in_their_text_and_their
             document["fields"]["asks"][0]
                 .as_str()
                 .unwrap()
-                .contains("li\u{2028}ne"),
-            "the field keeps the raw path: {document}"
+                .contains("li\\u{2028}ne"),
+            "the field shows the path as the message does: {document}"
         );
     }
 }

@@ -16,18 +16,21 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 
-use crumbkit::{Call, Code, Failure, Recovery, Run, Sink};
+use crumbkit::{Call, Code, Failure, Recovery, Run, Sink, Then};
 use multiverse::phase::Cancel;
 use multiverse::{
-    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, printable,
+    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, in_quotes,
+    printable,
 };
 
+use crate::caller::CONTAINER_GOES;
 use crate::cli::ExecArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::failures::steps::retry_after;
 use crate::processes;
 use crate::run::{narrowed, run_start};
-use crate::run_failures::RunFailure;
+use crate::run_failures::{RunFailure, Start};
 use crate::signals::{Cancelling, Kind};
 
 #[cfg(test)]
@@ -52,10 +55,13 @@ pub(crate) enum ExecFailure {
     /// context.
     #[failure(
         code = PROCESS_NOT_RUNNING,
-        recovery = Recovery::Run(
-            Call::new(&["up"])
-                .value("workspace", workspace)
-                .value("processes", process)
+        recovery = Recovery::after(
+            CONTAINER_GOES,
+            Then::Run(
+                Call::new(&["up"])
+                    .value("workspace", workspace)
+                    .value("processes", process)
+            )
         ),
         field(workspace = workspace, process = process)
     )]
@@ -68,9 +74,9 @@ pub(crate) enum ExecFailure {
     /// The command could not start in the process's context.
     #[failure(
         code = EXEC_UNSTARTABLE,
-        recovery = Recovery::hint(format!(
-            "check that the command's program exists on the PATH of {}, or give its full path, and run the command again",
-            printable(process)
+        recovery = retry_after(format!(
+            "check that the command's program exists on the PATH of {}, such as by installing it",
+            in_quotes(process)
         )),
         field(workspace = workspace, process = process, reason = reason)
     )]
@@ -85,7 +91,7 @@ pub(crate) enum ExecFailure {
     /// The command, which names no unit, could not start in the workspace.
     #[failure(
         code = EXEC_UNSTARTABLE,
-        hint = "check that the command's program exists on the PATH that mxv gives it, or give its full path, and run the command again",
+        recovery = retry_after("check that the command's program exists on the PATH that mxv gives it, such as by installing it"),
         field(workspace = workspace, reason = reason)
     )]
     UnstartableInWorkspace {
@@ -98,7 +104,7 @@ pub(crate) enum ExecFailure {
     /// input, output or error is a terminal.
     #[failure(
         code = EXEC_SANDBOXED_TERMINAL,
-        hint = "run the command with no terminal on its standard input, output and error, such as `mxv exec -w {workspace} {process} -- COMMAND </dev/null 2>&1 | cat`, or run it in the context of a process whose manifest gives it no permissions table",
+        hint = "run the command with no terminal on its standard input, output and error, such as with `</dev/null 2>&1 | cat` after it",
         field(workspace = workspace, process = process)
     )]
     SandboxedTerminal {
@@ -123,14 +129,14 @@ impl fmt::Display for ExecFailure {
             Self::NotRunning { workspace, process } => write!(
                 formatter,
                 "{} of the workspace {workspace} is not running, so mxv runs no command in its context",
-                printable(process)
+                in_quotes(process)
             ),
             Self::Unstartable {
                 process, reason, ..
             } => write!(
                 formatter,
                 "the command could not start in the context of {}: {}",
-                printable(process),
+                in_quotes(process),
                 printable(reason)
             ),
             Self::UnstartableInWorkspace { workspace, reason } => write!(
@@ -277,7 +283,7 @@ fn run_in_workspace(
     let homes = context
         .workspace
         .task_homes()
-        .map_err(RunFailure::Manifest)?;
+        .map_err(RunFailure::manifest_of(&context.workspace))?;
     let homes = narrowed(&context.workspace, homes, args.repo.as_ref())?;
     let current = environment.current_dir().filter(|_| args.repo.is_none());
     let place = place_of(&homes, &context.workspace.path, current);
@@ -351,7 +357,11 @@ fn run_in_process(
             .into());
         }
         ExecTarget::NotGranted(ask) => {
-            return Err(RunFailure::not_granted(&workspace, &ask, false).into());
+            let start = Start {
+                units: &[process.to_owned()],
+                restart: false,
+            };
+            return Err(RunFailure::not_granted(&workspace, &ask, false, start).into());
         }
     };
     // A person who runs a command in a workspace is using it, so mxv

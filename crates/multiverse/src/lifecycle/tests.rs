@@ -271,7 +271,10 @@ fn remove_deletes_the_workspaces_secrets_by_its_stable_id_before_its_record() {
         .remove(setup.removal(), &RemoveAsked::default())
         .unwrap();
 
-    assert!(matches!(outcome, Removed::Done(_)), "{outcome:?}");
+    assert!(
+        matches!(&outcome, Removed::Done(done) if done.secrets == 1),
+        "{outcome:?}"
+    );
     assert_eq!(FORGOTTEN.with(|seen| seen.borrow().clone()), [(id, true)]);
     assert!(!setup.record_exists());
 }
@@ -891,7 +894,10 @@ fn deleting_an_archive_deletes_the_workspaces_secrets_by_its_stable_id_before_it
         .delete_archive(&archive, &VolumesAsked::default())
         .unwrap();
 
-    assert!(matches!(outcome, ArchiveDeleted::Done(_)), "{outcome:?}");
+    assert!(
+        matches!(&outcome, ArchiveDeleted::Done(removed) if removed.secrets == 1),
+        "{outcome:?}"
+    );
     assert_eq!(
         ARCHIVE_FORGOTTEN.with(|seen| seen.borrow().clone()),
         [(id, true)]
@@ -931,7 +937,10 @@ fn deleting_the_archive_that_a_finished_restore_left_keeps_the_restored_workspac
         .delete_archive_held(&lock, &stale, &VolumesAsked::default())
         .unwrap();
 
-    assert!(matches!(outcome, ArchiveDeleted::Done(_)), "{outcome:?}");
+    assert!(
+        matches!(&outcome, ArchiveDeleted::Done(removed) if removed.secrets == 0),
+        "{outcome:?}"
+    );
     assert_eq!(ARCHIVE_FORGOTTEN.with(|seen| seen.borrow().clone()), []);
     drop(lock);
 }

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::keeper::MOST_SPEC_BYTES;
 use crate::plan::restart::{Restart, Stop};
+use crate::printable::in_quotes;
 use crate::record::run::{Ended, HostProcess};
 use crate::sandbox::SandboxSpec;
 
@@ -216,7 +217,10 @@ impl KeeperSpec {
 pub(crate) fn check_resolved(resolved: &BTreeSet<String>) -> Result<(), String> {
     for name in resolved {
         if name.is_empty() || name.contains(['=', '\0']) {
-            return Err(format!("the resolved name {name:?} is not a variable name"));
+            return Err(format!(
+                "the resolved name {name} is not a variable name",
+                name = in_quotes(&name)
+            ));
         }
         if INHERITED.contains(&name.as_str()) {
             return Err(format!(

@@ -9,6 +9,7 @@
 
 mod admission;
 mod archive;
+mod caller;
 mod clean;
 mod cli;
 mod clock;
@@ -224,9 +225,11 @@ where
     if matches!(cli.verb, Verb::List(_)) && word.as_deref() == Some(LIST_ALIAS) {
         say(&[format!("note: mxv {LIST_ALIAS} runs mxv list")]);
     }
+    // The steps of a failure repeat the command only as its caller can.
+    let caller = caller::Caller::new(&cli.verb, output.is_dry_run(), environment);
     match cli.verb {
-        Verb::New(args) => sweep::new(output, environment, &args),
-        Verb::Sweep(args) => sweep::run(output, environment, &args),
+        Verb::New(args) => sweep::new(output, environment, &args, &caller),
+        Verb::Sweep(args) => sweep::run(output, environment, &args, &caller),
         Verb::Add(args) if args.needed => needed::finish(output, environment, &args),
         Verb::Add(args) => {
             let result = verbs::add(&output, environment, &args);
@@ -246,7 +249,7 @@ where
         // `&mut output`, so it runs before `finish`.
         Verb::Remove(args) => proxy::serving(
             output,
-            |output, served| verbs::remove(output, environment, &args, served),
+            |output, served| caller.told(verbs::remove(output, environment, &args, served)),
             |output, result| crumbkit::finish(output, verbs::REMOVE, result),
         ),
         // `clean` reads `--dry-run` and asks for confirmation through
@@ -256,15 +259,23 @@ where
         // they run before `finish`.
         Verb::Clean(args) => proxy::serving(
             output,
-            |output, served| clean::clean(output, environment, &args, served),
+            |output, served| caller.told(clean::clean(output, environment, &args, &caller, served)),
             |output, result| crumbkit::finish(output, clean::CLEAN, result),
         ),
         Verb::Reclaim(args) => proxy::serving(
             output,
-            |output, served| reclaim::reclaim(output, environment, &args, served),
+            |output, served| {
+                caller.told(reclaim::reclaim(
+                    output,
+                    environment,
+                    &args,
+                    &caller,
+                    served,
+                ))
+            },
             |output, result| crumbkit::finish(output, reclaim::RECLAIM, result),
         ),
-        Verb::Grant(args) => grants::finish_grant(output, environment, &args),
+        Verb::Grant(args) => grants::finish_grant(output, environment, &args, &caller),
         Verb::Revoke(args) => grants::finish_revoke(output, environment, &args),
         Verb::Pin(args) => {
             let result = reclaim::pin(environment, &args, true);
@@ -278,17 +289,17 @@ where
         // so each runs before `finish`.
         Verb::Up(args) => proxy::serving(
             output,
-            |output, served| processes::up(output, environment, &args, served),
+            |output, served| caller.told(processes::up(output, environment, &args, served)),
             |output, result| processes::finish_interruptible(output, processes::UP, result),
         ),
         Verb::Down(args) => proxy::serving(
             output,
-            |_, served| processes::down(environment, &args, served),
+            |_, served| caller.told(processes::down(environment, &args, served)),
             |output, result| crumbkit::finish(output, processes::DOWN, result),
         ),
         Verb::Restart(args) => proxy::serving(
             output,
-            |output, served| processes::restart(output, environment, &args, served),
+            |output, served| caller.told(processes::restart(output, environment, &args, served)),
             |output, result| processes::finish_interruptible(output, processes::RESTART, result),
         ),
         Verb::Status(args) => {
@@ -311,23 +322,23 @@ where
             |_, served| processes::ports_reset(environment, &args, served),
             |output, result| crumbkit::finish(output, processes::PORTS_RESET, result),
         ),
-        Verb::Proxy { command } => proxy::run(output, environment, command),
+        Verb::Proxy { command } => proxy::run(output, environment, command, &caller),
         // `archive` and `restore` read `--dry-run` and ask for confirmation
         // through `&mut output`, so each runs before `finish`.
         Verb::Archive(args) => proxy::serving(
             output,
-            |output, served| archive::archive(output, environment, &args, served),
+            |output, served| caller.told(archive::archive(output, environment, &args, served)),
             |output, result| crumbkit::finish(output, archive::ARCHIVE, result),
         ),
         Verb::Restore(args) => proxy::serving(
             output,
-            |output, served| archive::restore(output, environment, &args, served),
+            |output, served| caller.told(archive::restore(output, environment, &args, served)),
             |output, result| crumbkit::finish(output, archive::RESTORE, result),
         ),
         // `repair` reads `--dry-run` and asks for confirmation through
         // `&mut output`, so it runs before `finish`.
         Verb::Repair(args) => {
-            let result = repair::repair(&mut output, environment, &args);
+            let result = caller.told(repair::repair(&mut output, environment, &args));
             crumbkit::finish(output, repair::REPAIR, result)
         }
         // crumbkit's own commands read the command tree through
@@ -733,6 +744,18 @@ pub(crate) fn person_can_answer() -> bool {
     stdin_is_terminal() && stderr.is_terminal() && crumbkit::agent::detect().is_none()
 }
 
+/// Returns the size of the terminal that a question prints at, which is mxv's
+/// standard error.
+pub(crate) fn screen() -> question::ending::Screen {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/mxv/src/lib.rs owns standard error, and a question asks only how large it is"
+    )]
+    let stderr = std::io::stderr();
+    let size = rustix::termios::tcgetwinsize(&stderr).ok();
+    question::ending::Screen::of(size.map(|size| (size.ws_col, size.ws_row)))
+}
+
 /// Asks `question` on standard error and reads the answer from standard
 /// input, as [`ask_to`] does. Call it only when [`person_can_answer`] is
 /// true and `output` has no `--no-input`.
@@ -862,6 +885,6 @@ pub(crate) fn mirror_wait_notice(mirror: &std::path::Path, wait: std::time::Dura
         stderr,
         "mxv is waiting up to {} seconds for another mxv command to finish with the mirror {}.",
         wait.as_secs(),
-        mirror.display()
+        crate::question::seen(mirror)
     ));
 }

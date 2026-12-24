@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 
+use crate::printable::in_quotes;
 use crate::store;
 
 use super::install::{self, Layout, Request};
@@ -68,5 +69,5 @@ pub fn run(words: &[OsString], sudo_uid: Option<OsString>, errors: &mut dyn Writ
 /// the installed copy.
 fn own_bytes() -> Result<Vec<u8>, String> {
     let path = std::env::current_exe().map_err(|error| error.to_string())?;
-    store::read(&path).map_err(|error| format!("{}: {error}", path.display()))
+    store::read(&path).map_err(|error| format!("{}: {error}", in_quotes(&path.display())))
 }

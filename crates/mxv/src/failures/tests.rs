@@ -2,9 +2,10 @@ use crumbkit::{Call, Failure as _, Recovery, Then};
 use multiverse::{Allow, SshRefusal};
 
 use super::{
-    MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, SSH_AUTHENTICATION_FAILED,
-    SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, WORKSPACE_NOT_FOUND,
+    MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, RemoveFlags,
+    SSH_AUTHENTICATION_FAILED, SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, WORKSPACE_NOT_FOUND,
 };
+use crate::archive::failure::Given;
 use crate::command::testing::{program_line, run_line};
 
 #[test]
@@ -41,6 +42,7 @@ fn a_workspace_replaced_during_a_lock_wait_is_not_found_and_names_the_new_stable
 fn a_restore_whose_records_changed_after_the_question_offers_its_dry_run() {
     let failure = MxvFailure::RestoreChanged {
         name: "triage".to_owned(),
+        given: Given::all(false),
     };
 
     assert_eq!(failure.code(), RESTORE_CHANGED);
@@ -48,15 +50,35 @@ fn a_restore_whose_records_changed_after_the_question_offers_its_dry_run() {
         failure.to_string(),
         "the records of triage changed after mxv asked, so mxv changed nothing"
     );
-    let Recovery::Run(call) = failure.recovery() else {
+    let Recovery::After {
+        then: Then::Run(call),
+        ..
+    } = &failure.recovery()
+    else {
         panic!("{failure:?} offers no call");
     };
-    let expected = Call::typed(vec![
-        "restore".to_owned(),
-        "triage".to_owned(),
-        "--dry-run".to_owned(),
-    ]);
-    assert_eq!(format!("{call:?}"), format!("{expected:?}"));
+    let words = [
+        "restore",
+        "triage",
+        "--force",
+        "--from-origin",
+        "--delete-volumes",
+    ];
+    let words = |last: &[&str]| {
+        Call::typed(
+            words
+                .iter()
+                .chain(last)
+                .map(|&word| word.to_owned())
+                .collect(),
+        )
+    };
+    assert_eq!(*call, words(&["--dry-run"]));
+    // The caller has not seen the archive that is there now.
+    let [Recovery::After { then, .. }] = &failure.alternatives()[..] else {
+        panic!("{failure:?} leaves a person no restore");
+    };
+    assert_eq!(*then, Then::Terminal(words(&[])));
 }
 
 #[test]
@@ -70,12 +92,12 @@ fn a_stopped_restore_beside_the_persons_files_names_them_and_says_to_move_them()
     assert_eq!(failure.code(), RESTORE_STOPPED_HOLDS_OTHER_FILES);
     assert_eq!(
         failure.to_string(),
-        "a stopped restore of triage made the directory /work/triage, which now holds entries that the restore did not make, so mxv deleted nothing and kept the record of what the restore made: mine.txt, notes"
+        "a stopped restore of triage made the directory \"/work/triage\", which now holds entries that the restore did not make, so mxv deleted nothing and kept the record of what the restore made: \"mine.txt\", \"notes\""
     );
     assert_eq!(
         failure.recovery(),
         Recovery::after(
-            "move or delete the entries mine.txt, notes of /work/triage, which the stopped restore did not make",
+            "move the entries that this error lists away from \"/work/triage\", because the stopped restore did not make them",
             Then::Retry
         )
     );
@@ -306,47 +328,60 @@ fn a_workspace_without_an_id_beside_an_older_archive_runs_an_archive_or_leaves_a
         let failure = archive_unfinished(readable);
         assert_eq!(failure.code(), super::WORKSPACE_ARCHIVE_UNFINISHED);
         assert_eq!(run_line(&failure.recovery()), first);
-        assert_eq!(
-            failure.alternatives(),
-            [Recovery::Terminal(
-                Call::new(&["remove"]).value("name", "triage")
-            )]
-        );
+        let [removal] = failure.alternatives().try_into().unwrap();
+        assert_eq!(person_line(&removal), "`mxv remove triage`");
+    }
+}
+
+/// Returns the command line that `step` leaves to a person in a terminal,
+/// between backticks.
+fn person_line(step: &Recovery) -> String {
+    let Recovery::After {
+        repair,
+        then: Then::Terminal(call),
+    } = step
+    else {
+        panic!("{step:?} is no step for a person")
+    };
+    assert!(repair.contains("because the command deletes"), "{repair}");
+    run_line(&Recovery::Run(call.clone()))
+}
+
+#[test]
+fn a_removal_of_a_workspace_in_use_stops_the_process_first_and_leaves_force_to_a_person() {
+    let failure = MxvFailure::RemoveInUse {
+        name: "triage".to_owned(),
+        reason: "the process 7 works in it".to_owned(),
+        flags: flags(false, true, false),
+    };
+
+    assert_eq!(
+        failure.recovery(),
+        Recovery::after(
+            "stop that process or move it out of the workspace",
+            Then::Retry
+        )
+    );
+    let [forced] = failure.alternatives().try_into().unwrap();
+    assert_eq!(
+        person_line(&forced),
+        "`mxv remove triage --force --delete-unmerged`"
+    );
+    let text = crate::command::testing::advice(&forced);
+    for goes in [
+        "each uncommitted change, stash and ignored file",
+        "each commit that only the workspace holds",
+        "service data",
+        "login Keychain",
+        "which a person may have written",
+        "skip-worktree",
+    ] {
+        assert!(text.contains(goes), "{goes}: {text}");
     }
 }
 
 #[test]
-fn a_removal_of_a_workspace_in_use_stops_the_process_first_and_forces_last() {
-    let failure = MxvFailure::RemoveInUse {
-        name: "triage".to_owned(),
-        reason: "the process 7 works in it".to_owned(),
-        allow: Allow {
-            delete_unmerged: true,
-            ..Allow::default()
-        },
-    };
-
-    assert_eq!(
-        crate::command::testing::advice(&failure.recovery()),
-        "stop that process or move it out of the workspace"
-    );
-    assert_eq!(
-        run_line(&failure.recovery()),
-        "`mxv remove triage --delete-unmerged --yes`"
-    );
-    let [forced] = failure.alternatives().try_into().unwrap();
-    assert_eq!(
-        crate::command::testing::advice(&forced),
-        "check that the workspace holds no uncommitted change, stash or ignored file that you want to keep, because the command deletes them"
-    );
-    assert_eq!(
-        run_line(&forced),
-        "`mxv remove triage --force --delete-unmerged --yes`"
-    );
-}
-
-#[test]
-fn a_repair_that_deletes_data_comes_after_the_one_that_keeps_it() {
+fn a_file_that_mxv_cannot_use_is_repaired_or_moved_away_and_never_deleted() {
     let path = || std::path::PathBuf::from("/s/triage.json");
     let corrupt = multiverse::Error::CorruptRecord {
         path: path(),
@@ -356,24 +391,24 @@ fn a_repair_that_deletes_data_comes_after_the_one_that_keeps_it() {
         path: path(),
         name: "other".to_owned(),
     };
-    for (failure, keeps, deletes) in [
+    for (failure, keeps, moves) in [
         (
             MxvFailure::from(corrupt),
-            "repair /s/triage.json",
-            "delete /s/triage.json, which makes mxv forget that workspace",
+            "repair \"/s/triage.json\"",
+            "move \"/s/triage.json\" to another directory, which makes mxv forget that workspace",
         ),
         (
             MxvFailure::from(mismatched),
-            "rename /s/triage.json to the name that it holds",
-            "delete /s/triage.json, which makes mxv forget that workspace",
+            "rename \"/s/triage.json\" to the name that it holds",
+            "move \"/s/triage.json\" to another directory, which makes mxv forget that workspace",
         ),
         (
             MxvFailure::ConfigUnreadable {
                 path: path(),
                 source: std::io::Error::other("denied"),
             },
-            "make /s/triage.json a readable file",
-            "remove /s/triage.json",
+            "make \"/s/triage.json\" a readable file",
+            "move \"/s/triage.json\" to another directory, so that mxv uses its defaults",
         ),
         (
             MxvFailure::PartlyCleaned {
@@ -383,14 +418,14 @@ fn a_repair_that_deletes_data_comes_after_the_one_that_keeps_it() {
                 failed: Vec::new(),
                 freed: 0,
             },
-            "give the directory /s write permission",
-            "delete /s/triage.json yourself",
+            "give the directory that holds the path that this error names write permission",
+            "move the path that this error names to another directory",
         ),
     ] {
         assert_eq!(failure.recovery(), Recovery::after(keeps, Then::Retry));
         assert_eq!(
             failure.alternatives(),
-            [Recovery::after(deletes, Then::Retry)]
+            [Recovery::after(moves, Then::Retry)]
         );
     }
 }
@@ -412,7 +447,7 @@ fn a_clean_without_a_limit_offers_a_dry_run_of_every_workspace_with_the_flags_gi
         };
         assert_eq!(
             repair(&failure),
-            "set `max_disposable = \"50GiB\"` in /c/config.toml"
+            "set `max_disposable = \"50GiB\"` in \"/c/config.toml\""
         );
         let [shows] = failure.alternatives().try_into().unwrap();
         assert_eq!(run_line(&shows), runs);
@@ -434,7 +469,7 @@ fn a_write_refused_for_a_mismatched_checkout_reads_as_a_defect_of_mxv_to_report(
     );
     assert_eq!(
         failure.to_string(),
-        "the checkout app of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
+        "the checkout \"app\" of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
     );
     let Recovery::Hint(hint) = failure.recovery() else {
         panic!("{failure:?} offers no hint");
@@ -494,46 +529,78 @@ fn shown_writes_bytes_of_a_path_that_are_not_utf_8_as_the_replacement_character(
     assert_eq!(super::shown(path), "/srv/\u{fffd}ws");
 }
 
-/// Returns each refusal of a removal of `triage` with the flags of `allow`
-/// whose cause the person repairs first, with the text of that repair.
-fn repairable_refusals(allow: Allow) -> [(MxvFailure, &'static str); 6] {
+/// Returns the flags of a removal.
+fn flags(force: bool, delete_unmerged: bool, delete_volumes: bool) -> RemoveFlags {
+    RemoveFlags {
+        allow: Allow {
+            discard_changes: force,
+            delete_unmerged,
+        },
+        delete_volumes,
+        dry_run: false,
+    }
+}
+
+/// Returns each refusal of a removal of `triage` with `flags` whose cause the
+/// person repairs first, with a part of the text of that repair and the flag
+/// of the removal that loses the cause, when one does.
+fn repairable_refusals(
+    flags: RemoveFlags,
+) -> Vec<(MxvFailure, &'static str, Option<&'static str>)> {
     let name = || "triage".to_owned();
-    [
+    let stray = |gone| MxvFailure::StrayCommits {
+        name: name(),
+        path: "/w/app".into(),
+        gone,
+        commits: 1,
+        flags,
+    };
+    let locked = |gone| MxvFailure::Locked {
+        name: name(),
+        repository: "/r/app".into(),
+        path: "/w/app".into(),
+        gone,
+        reason: "in use".to_owned(),
+    };
+    vec![
         (
             MxvFailure::Dirty {
                 name: name(),
                 changes: vec!["notes.md".to_owned()],
-                allow,
+                flags,
             },
-            "commit, stash or delete the changes",
+            "commit each change, or move it out",
+            Some("--force"),
         ),
         (
             MxvFailure::IgnoredFiles {
                 name: name(),
                 paths: vec![".env".to_owned()],
                 warnings: Vec::new(),
-                allow,
+                flags,
             },
-            "move the ignored files you want to keep out of the checkout",
+            "move each ignored file",
+            Some("--force"),
         ),
         (
-            MxvFailure::StrayCommits {
-                name: name(),
-                path: "/w/app".into(),
-                commits: 1,
-                allow,
-            },
-            "keep the commits on a branch with `git -C /w/app switch -c <BRANCH>`",
+            stray(false),
+            "with `git -C /w/app switch -c <BRANCH>`",
+            Some("--delete-unmerged"),
         ),
         (
-            MxvFailure::Locked {
-                name: name(),
-                repository: "/r/app".into(),
-                path: "/w/app".into(),
-                reason: "in use".to_owned(),
-                allow,
-            },
-            "when nothing else uses the checkout, unlock it with `git -C /r/app worktree unlock /w/app`",
+            stray(true),
+            "put the checkout's directory \"/w/app\" back",
+            Some("--delete-unmerged"),
+        ),
+        (
+            locked(false),
+            "whose directory is there, unlock it with `git -C /r/app worktree unlock /w/app`",
+            None,
+        ),
+        (
+            locked(true),
+            "put the checkout's directory \"/w/app\" back",
+            None,
         ),
         (
             MxvFailure::Unpushed {
@@ -541,42 +608,41 @@ fn repairable_refusals(allow: Allow) -> [(MxvFailure, &'static str); 6] {
                 path: "/w/app".into(),
                 commits: 1,
                 fetched_ago: None,
-                allow,
+                flags,
             },
-            "push the branches with `git -C /w/app push origin HEAD`; a tag is cleared only by a later workspace of the repository, and a note never",
+            "with `git -C /w/app push origin HEAD`",
+            Some("--delete-unmerged"),
         ),
         (
             MxvFailure::Stashed {
                 name: name(),
                 path: "/w/app".into(),
                 stashes: 1,
-                allow,
+                flags,
             },
-            "apply or drop the stash entries with `git -C /w/app stash pop` or `git -C /w/app stash drop`",
+            "with `git -C /w/app stash pop --index`",
+            Some("--force"),
         ),
     ]
 }
 
 #[test]
-fn a_refused_removal_runs_again_after_its_repair_with_the_flags_given_and_yes() {
-    let forced = Allow {
-        discard_changes: true,
-        ..Allow::default()
-    };
-    for (allow, flags) in [
-        (Allow::default(), &["--yes"][..]),
-        (forced, &["--force", "--yes"][..]),
-    ] {
-        for (failure, repair) in repairable_refusals(allow) {
-            let words: Vec<String> = ["remove", "triage"]
-                .iter()
-                .chain(flags)
-                .map(|&word| word.to_owned())
-                .collect();
+fn a_refused_removal_runs_again_after_its_repair_and_a_person_loses_the_cause() {
+    for flags in [flags(false, false, false), flags(true, true, true)] {
+        for (failure, starts, flag) in repairable_refusals(flags) {
+            assert!(repair(&failure).contains(starts), "{failure:?}");
+            let others = failure.alternatives();
+            let Some(flag) = flag else {
+                assert!(others.is_empty(), "{failure:?}");
+                continue;
+            };
+            let [person] = others.try_into().unwrap();
+            let line = person_line(&person);
+            assert!(line.contains(flag), "{line}");
             assert_eq!(
-                failure.recovery(),
-                Recovery::after(repair, Then::Run(Call::typed(words))),
-                "{failure:?}"
+                line.contains("--delete-volumes"),
+                flags.delete_volumes,
+                "{line}"
             );
         }
     }
@@ -594,7 +660,7 @@ fn an_add_to_a_workspace_of_git_worktrees_offers_a_new_workspace() {
     );
     assert_eq!(
         run_line(&failure.recovery()),
-        "`mxv new <NAME> --repo <PATH|ORIGIN>`"
+        "`mxv new <NAME> --repo <PATH|ORIGIN> --no-sweep`"
     );
 }
 
@@ -613,7 +679,7 @@ fn a_checkout_that_needs_its_repository_and_a_manifest_asks_for_both_before_one_
 
     let repair = crate::command::testing::advice(&failure.recovery());
     assert!(
-        repair.starts_with("put the repository /r/web back, because mxv resumes the checkout only from there; write the workspace manifest"),
+        repair.starts_with("put the repository \"/r/web\" back, because mxv resumes the checkout only from there; write the workspace manifest"),
         "{repair}"
     );
     assert_eq!(

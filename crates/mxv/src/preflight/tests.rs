@@ -1,8 +1,9 @@
+use crate::question::ending::Screen;
 use std::path::{Path, PathBuf};
 
 use multiverse::{Approvals, Checked, Manifest, Outcome, Preflight};
 
-use crumbkit::Recovery;
+use crumbkit::{Call, Recovery, Then};
 
 use super::{
     APPROVAL_WARNING, Checkable, PreflightResult, approval_failure, approval_prompt,
@@ -26,6 +27,7 @@ fn the_approval_prompt_warns_that_a_check_prints_its_credential_and_must_not_be_
     let words = words("op read op://acme-vault/acme-item/credential");
 
     let prompt = shown(&approval_prompt(
+        Screen::TESTED,
         &[],
         [("acme", words.as_slice(), "op signin")],
     ));
@@ -42,6 +44,7 @@ fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
     let words = words("aws sts get-caller-identity --profile work");
 
     let prompt = shown(&approval_prompt(
+        Screen::TESTED,
         &[],
         [("aws", words.as_slice(), "aws sso login --profile work")],
     ));
@@ -56,6 +59,9 @@ fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
             "A check command can print the credential it uses, such as `op read` does. mxv discards what a check prints, so do not run one by hand.\n",
             "mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n",
             "A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n",
+            "In short:\n",
+            "  aws: \"aws sts get-caller-identity --profile work\"\n",
+            "A yes runs 1 check outside the sandbox, with everything your account can reach.\n",
             "Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails? [y/N] ",
         )
     );
@@ -65,7 +71,11 @@ fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
 fn the_approval_prompt_says_first_why_it_asks_again_for_a_check_with_an_old_approval() {
     let words = words("true");
 
-    let prompt = approval_prompt(&["aws"], [("aws", words.as_slice(), "aws sso login")]);
+    let prompt = approval_prompt(
+        Screen::TESTED,
+        &["aws"],
+        [("aws", words.as_slice(), "aws sso login")],
+    );
 
     assert!(
         prompt.starts_with(
@@ -79,7 +89,11 @@ fn the_approval_prompt_says_first_why_it_asks_again_for_a_check_with_an_old_appr
 fn the_approval_prompt_gives_no_reason_when_no_check_had_an_old_approval() {
     let words = words("true");
 
-    let prompt = approval_prompt(&[], [("aws", words.as_slice(), "aws sso login")]);
+    let prompt = approval_prompt(
+        Screen::TESTED,
+        &[],
+        [("aws", words.as_slice(), "aws sso login")],
+    );
 
     assert!(prompt.starts_with("The manifest declares"), "{prompt}");
     assert!(!prompt.contains("asks again"), "{prompt}");
@@ -125,7 +139,10 @@ fn a_yes_at_the_prompt_approves_the_listed_secret_and_keeps_another_secret_of_th
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &list, |text| reply(text, "y\n", &mut shown)).unwrap();
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &list, |text| {
+        reply(text, "y\n", &mut shown)
+    })
+    .unwrap();
 
     assert!(shown.contains("  op\n"), "{shown}");
     assert!(!shown.contains("  aws\n"), "{shown}");
@@ -143,7 +160,10 @@ fn a_no_at_the_prompt_approves_nothing_and_keeps_the_earlier_approvals() {
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &list, |text| reply(text, "n\n", &mut shown)).unwrap();
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &list, |text| {
+        reply(text, "n\n", &mut shown)
+    })
+    .unwrap();
 
     assert!(shown.contains("  op\n"), "{shown}");
     assert!(covered(&approvals, &list, 0));
@@ -173,7 +193,7 @@ fn a_yes_keeps_a_replacement_that_another_workspace_approved_while_the_prompt_wa
     let other = Approvals::in_state(state.path(), "/repo");
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &first, |text| {
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &first, |text| {
         // A person answers yes in the other workspace while this prompt
         // waits.
         other
@@ -199,40 +219,53 @@ fn a_yes_with_no_other_yes_meanwhile_keeps_the_earlier_approval_and_adds_the_new
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &first, |text| reply(text, "y\n", &mut shown)).unwrap();
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &first, |text| {
+        reply(text, "y\n", &mut shown)
+    })
+    .unwrap();
 
     assert!(covered(&approvals, &first, 0));
     assert!(covered(&approvals, &first, 1));
 }
 
 #[test]
-fn a_yes_that_meets_the_held_approvals_lock_says_to_run_mxv_preflight_again() {
-    let error = approval_failure(multiverse::Error::Busy {
-        path: PathBuf::from("/state/mxv/preflight-approved.lock"),
-    });
+fn a_yes_that_meets_the_held_approvals_lock_is_answered_again_by_a_person_for_that_workspace() {
+    let error = approval_failure(
+        multiverse::Error::Busy {
+            path: PathBuf::from("/state/mxv/preflight-approved.lock"),
+        },
+        "shop",
+    );
     let failure = error.failure();
 
     assert_eq!(failure.code().as_str(), "mxv::workspace::busy");
     assert_eq!(
         failure.to_string(),
-        "another `mxv preflight` holds the lock /state/mxv/preflight-approved.lock on the file of approved checks, so mxv recorded no approval"
+        "another `mxv preflight` holds the lock \"/state/mxv/preflight-approved.lock\" on the file of approved checks, so mxv recorded no approval"
     );
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{error:?} offers no hint");
+    let Recovery::After {
+        repair,
+        then: Then::Terminal(call),
+    } = failure.recovery()
+    else {
+        panic!("{error:?} leaves a person no step");
     };
-    assert_eq!(
-        hint,
-        "another `mxv preflight` answer, possibly in another workspace, is writing approvals; run `mxv preflight` again and answer the question again"
+    assert_eq!(call, Call::new(&["preflight"]).value("workspace", "shop"));
+    assert!(
+        repair.contains("approve each check and each sign_in that the workspace shop declares"),
+        "{repair}"
     );
-    assert!(!hint.contains("mxv up"), "{hint}");
 }
 
 #[test]
 fn a_yes_that_cannot_write_the_approvals_keeps_the_library_failure_and_its_recovery() {
-    let error = approval_failure(multiverse::Error::Unwritable {
-        path: PathBuf::from("/state/mxv/preflight-approved"),
-        source: std::io::Error::other("disk full"),
-    });
+    let error = approval_failure(
+        multiverse::Error::Unwritable {
+            path: PathBuf::from("/state/mxv/preflight-approved"),
+            source: std::io::Error::other("disk full"),
+        },
+        "shop",
+    );
     let failure = error.failure();
 
     assert_eq!(failure.code().as_str(), "mxv::file::unwritable");
@@ -297,8 +330,8 @@ fn the_report_of_source_tables_names_mxvs_own_sign_in_and_check_as_the_mockup_sh
 
     assert_eq!(
         report.to_string(),
-        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
-         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check \"aws sts get-caller-identity --profile deploy\" failed)\n\
+         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check \"aws sts get-caller-identity --profile deploy\" failed)\n\
          GH_TOKEN: works\n\
          NPM_TOKEN: set NPM_TOKEN in the environment you run mxv in (it is not set)\n\
          2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again.\n"
@@ -358,7 +391,7 @@ fn a_source_row_whose_program_cannot_start_names_its_check_and_no_install() {
     let text = report.to_string();
 
     assert!(
-        text.contains("GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` could not start)\n"),
+        text.contains("GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check \"gh auth status --hostname github.com\" could not start)\n"),
         "{text}"
     );
     assert!(!text.contains("did not find"), "{text}");
@@ -403,7 +436,7 @@ fn two_rows_of_one_name_from_two_files_name_the_checkout_or_the_workspace_manife
     assert_eq!(
         report.to_string(),
         "GH_TOKEN (the workspace manifest): works\n\
-         GH_TOKEN (the checkout web): works\n\
+         GH_TOKEN (the checkout \"web\"): works\n\
          Every sign-in works.\n"
     );
     let json = serde_json::to_value(&report).unwrap();
@@ -456,7 +489,7 @@ fn a_failed_row_for_a_host_other_than_github_com_names_the_file_that_chose_the_h
 
     assert_eq!(
         report.to_string(),
-        "GH_TOKEN: sign in with `gh auth login --hostname ghe.acme.example` (the check `gh auth status --hostname ghe.acme.example` failed); /work/shop/web/mxv.toml chose this host, so sign in only if you know it\n\
+        "GH_TOKEN: sign in with `gh auth login --hostname ghe.acme.example` (the check \"gh auth status --hostname ghe.acme.example\" failed); \"/work/shop/web/mxv.toml\" chose this host, so sign in only if you know it\n\
          1 sign-in is needed before work starts. Run `gh auth login --hostname ghe.acme.example` for the host that a repository chose, then run `mxv preflight` to check again.\n"
     );
 }
@@ -472,7 +505,7 @@ fn a_failed_row_for_github_com_names_no_file() {
 
     assert_eq!(
         report.to_string(),
-        "GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` failed)\n\
+        "GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check \"gh auth status --hostname github.com\" failed)\n\
          1 sign-in is needed before work starts. Run `gh auth login --hostname github.com`, then run `mxv preflight` to check again.\n"
     );
 }
@@ -492,7 +525,7 @@ fn the_file_that_chose_a_host_is_shown_with_its_control_characters_escaped() {
 
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(
-        text.contains("; /work/sh\\u{1b}[2Jop/mxv.toml chose this host"),
+        text.contains("; \"/work/sh\\u{1b}[2Jop/mxv.toml\" chose this host"),
         "{text:?}"
     );
 }

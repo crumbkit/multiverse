@@ -32,6 +32,7 @@ use crate::clock::deadline_in;
 use crate::error::PhaseError;
 use crate::name::WorkspaceId;
 use crate::name::{AppName, ProcessName};
+use crate::printable::in_quotes;
 use crate::record::run::{
     Ended, EntryState, HostProcess, Launching, ObjectKey, RUN_VERSION, Ready, RunRecord, RunSchema,
     Started, Unplanned,
@@ -119,15 +120,15 @@ impl RunStore {
             )));
         }
         let versioned: Versioned =
-            serde_json::from_slice(&bytes).map_err(|error| unreadable(error.to_string()))?;
+            serde_json::from_slice(&bytes).map_err(|error| unreadable(in_quotes(&error)))?;
         let version = versioned
             .schema
             .strip_prefix(SCHEMA_PREFIX)
             .and_then(|version| version.parse::<u32>().ok())
             .ok_or_else(|| {
                 unreadable(format!(
-                    "its schema {:?} is no run record",
-                    versioned.schema
+                    "its schema {} is no run record",
+                    in_quotes(&versioned.schema)
                 ))
             })?;
         if version > RUN_VERSION {
@@ -138,7 +139,7 @@ impl RunStore {
             });
         }
         let mut record: RunRecord =
-            serde_json::from_slice(&bytes).map_err(|error| unreadable(error.to_string()))?;
+            serde_json::from_slice(&bytes).map_err(|error| unreadable(in_quotes(&error)))?;
         // An older record reads as the current version with the fields it
         // lacks at their defaults, and phase writes it back as the current
         // version.
@@ -146,7 +147,7 @@ impl RunStore {
         if &record.workspace != workspace {
             return Err(unreadable(format!(
                 "it names the workspace {}",
-                record.workspace
+                in_quotes(&record.workspace)
             )));
         }
         Ok(Some(record))

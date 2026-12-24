@@ -2,7 +2,7 @@
 //! which may be a user name, a password or a token, mxv left out of the
 //! workspace's clone.
 
-use multiverse::{Backend as _, Checkout, Git, Mode};
+use multiverse::{Backend as _, Checkout, Git, Mode, in_quotes};
 
 /// Returns the note for the checkout `name`. This function is the only place
 /// that holds the note's text, and the integration tests compare with it.
@@ -10,7 +10,7 @@ use multiverse::{Backend as _, Checkout, Git, Mode};
 pub fn password_note(name: &str) -> String {
     format!(
         "note: {}'s origin address contains sign-in details, which may be a user name, a password or a token. mxv left them out of the workspace's copy. If git needs them for a fetch or a push there, it uses your credential helper or asks you.",
-        multiverse::printable(name)
+        in_quotes(&name)
     )
 }
 

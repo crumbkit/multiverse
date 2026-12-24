@@ -3,6 +3,7 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+use crate::question::ending::Screen;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -196,6 +197,7 @@ impl Place {
         let mut prompt = Vec::new();
         let granted = grant_with(
             &mut |text| person.ask(text),
+            Screen::TESTED,
             &mut prompt,
             can_answer,
             runs,
@@ -220,6 +222,7 @@ fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_no
 
     let refused = grant_with(
         &mut |text| Answers::new("y\n").ask(text),
+        Screen::TESTED,
         &mut prompt,
         false,
         &place.runs(),
@@ -233,7 +236,7 @@ fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_no
     let message = failure.to_string();
     assert!(
         message.contains("only a person at a terminal can grant permissions")
-            && message.contains("mail, web"),
+            && message.contains("\"mail\", \"web\""),
         "{message}"
     );
     assert!(prompt.is_empty(), "{}", String::from_utf8_lossy(&prompt));
@@ -251,11 +254,11 @@ fn one_yes_grants_every_listed_repository_and_each_up_then_asks_nothing() {
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.contains("These 3 repositories ask for these permissions:"),
+        prompt.contains("These 3 repositories ask for these permissions, which a yes grants in every workspace of each repository, later ones included:"),
         "{prompt}"
     );
     assert!(
-        prompt.contains("2 units would run outside the sandbox."),
+        prompt.contains("In short:\n  web of \"mail\", outside the sandbox\n  web of \"web\", outside the sandbox\n  api of \"search\", in the sandbox\n2 of 3 units would run outside the sandbox.\nGrant all of them?"),
         "{prompt}"
     );
     assert!(prompt.ends_with("Grant all of them? [y/N] "), "{prompt}");
@@ -301,10 +304,14 @@ fn two_workspaces_of_one_repository_appear_once_and_share_the_written_grant() {
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.contains("This repository asks for these permissions:"),
+        prompt.contains("This repository asks for these permissions, which a yes grants in every workspace of the repository, later ones included:"),
         "{prompt}"
     );
-    assert_eq!(prompt.matches("web (/nowhere/web)").count(), 1, "{prompt}");
+    assert_eq!(
+        prompt.matches("\"web\" (\"/nowhere/web\")").count(),
+        1,
+        "{prompt}"
+    );
     assert!(prompt.contains("for shop and shop-2"), "{prompt}");
     assert_eq!(place.grant_files().len(), 1);
     assert!(place.covered("shop"));
@@ -324,7 +331,7 @@ fn a_unit_that_asks_for_a_superset_after_the_yes_asks_again() {
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, false).unwrap();
     assert_eq!(
         listed.sentences(),
-        ["api, more than it was granted, asks to write to cache in its checkout"]
+        ["api, more than it was granted, asks to write to \"cache\" in its checkout"]
     );
 }
 
@@ -371,7 +378,7 @@ fn grant_saves_each_missing_stable_id_before_it_asks_and_writes_no_grant_on_no()
     let (code, prompt) = place.grant_all(true, "n\n");
 
     assert_eq!(code.as_deref(), Some("mxv::permissions::not_granted"));
-    assert!(prompt.contains("web (/nowhere/web)"), "{prompt}");
+    assert!(prompt.contains("\"web\" (\"/nowhere/web\")"), "{prompt}");
     let saved = place
         .store()
         .read(&"shop".parse().unwrap())
@@ -447,6 +454,7 @@ fn a_busy_scope_stops_the_batch_and_names_the_scopes_left() {
     let mut prompt = Vec::new();
     let refused = grant_with(
         &mut |text| Answers::new("y\n").ask(text),
+        Screen::TESTED,
         &mut prompt,
         true,
         &runs.with_lock_wait(Duration::from_millis(20)),
@@ -460,7 +468,7 @@ fn a_busy_scope_stops_the_batch_and_names_the_scopes_left() {
     assert_eq!(failure.code().as_str(), "mxv::grants::busy");
     let message = failure.to_string();
     assert!(
-        message.contains("granted mail") && message.contains("not web"),
+        message.contains("granted \"mail\"") && message.contains("not \"web\""),
         "{message}"
     );
     assert!(place.covered("mail"));
@@ -475,6 +483,7 @@ fn grant_with_nothing_waiting_reports_that_it_granted_nothing() {
 
     let listed = grant_with(
         &mut |text| Answers::new("").ask(text),
+        Screen::TESTED,
         &mut Vec::new(),
         false,
         &place.runs(),
@@ -494,6 +503,7 @@ fn grant_that_writes_every_listed_repository_reports_that_it_granted_them() {
 
     let listed = grant_with(
         &mut |text| Answers::new("y\n").ask(text),
+        Screen::TESTED,
         &mut Vec::new(),
         true,
         &place.runs(),
@@ -517,11 +527,11 @@ fn the_listing_lines_up_the_workspaces_of_each_repository_without_a_comma() {
     let text = GrantList::new(listed, false, &Selected::All).to_string();
 
     assert!(
-        text.contains("  search (/nowhere/search)  workspace search\n"),
+        text.contains("  \"search\" (\"/nowhere/search\")  workspace search\n"),
         "{text}"
     );
     assert!(
-        text.contains("  web (/nowhere/web)        workspaces shop, shop-2\n"),
+        text.contains("  \"web\" (\"/nowhere/web\")        workspaces shop, shop-2\n"),
         "{text}"
     );
 }
@@ -537,13 +547,13 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
     });
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
 
     for text in [&one, &batch] {
         assert!(!text.contains('\u{1b}'), "{text:?}");
         assert!(
-            text.contains("web\\u{1b}[8m (/nowhere/web\\u{1b}[8m)"),
+            text.contains("\"web\\u{1b}[8m\" (\"/nowhere/web\\u{1b}[8m\")"),
             "{text}"
         );
     }
@@ -557,17 +567,17 @@ fn the_questions_print_a_zero_width_space_in_a_repository_folder_as_its_code() {
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
 
     assert!(
         one.starts_with(
-            "Repository co\\u{200b}py (/nowhere/co\\u{200b}py) asks for these permissions:\n"
+            "Repository \"co\\u{200b}py\" (\"/nowhere/co\\u{200b}py\") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n"
         ),
         "{one:?}"
     );
     assert!(
-        batch.contains("  co\\u{200b}py (/nowhere/co\\u{200b}py), for shop"),
+        batch.contains("  \"co\\u{200b}py\" (\"/nowhere/co\\u{200b}py\"), for shop"),
         "{batch:?}"
     );
 }
@@ -583,17 +593,20 @@ fn the_questions_and_the_list_print_a_hostile_write_path_escaped_and_json_keeps_
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
     let list = GrantList::new(listed, false, &Selected::All);
 
     for text in [one, batch, list.to_string()] {
-        assert!(text.contains("write to co\\u{200b}py in"), "{text:?}");
-        assert!(text.contains("write to re\\u{202e}verse in"), "{text:?}");
+        assert!(text.contains("write to \"co\\u{200b}py\" in"), "{text:?}");
+        assert!(
+            text.contains("write to \"re\\u{202e}verse\" in"),
+            "{text:?}"
+        );
     }
     let json = serde_json::to_value(&list).unwrap();
     let asks = json["repositories"][0]["asks"][0].as_str().unwrap();
-    assert!(asks.contains("write to co\u{200b}py in"), "{asks:?}");
+    assert!(asks.contains("write to \"co\\u{200b}py\" in"), "{asks:?}");
 }
 
 #[test]
@@ -607,11 +620,17 @@ fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
     });
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
 
-    assert!(one.contains("Repository web (/nowhere/web) asks"), "{one}");
-    assert!(batch.contains("  web (/nowhere/web), for shop"), "{batch}");
+    assert!(
+        one.contains("Repository \"web\" (\"/nowhere/web\") asks"),
+        "{one}"
+    );
+    assert!(
+        batch.contains("  \"web\" (\"/nowhere/web\"), for shop"),
+        "{batch}"
+    );
     assert!(batch.contains("its manifest says \"no\""), "{batch}");
 }
 
@@ -669,7 +688,7 @@ fn a_revoke_whose_second_repository_is_busy_names_the_repositories_revoked_and_l
     assert_eq!(failure.code().as_str(), "mxv::grants::busy");
     let message = failure.to_string();
     assert!(
-        message.contains("revoked mail") && message.contains("not web"),
+        message.contains("revoked \"mail\"") && message.contains("not \"web\""),
         "{message}"
     );
     assert!(!place.covered("mail"));

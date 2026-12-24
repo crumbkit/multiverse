@@ -22,6 +22,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::printable::in_quotes;
 use crate::process::{Ran, run_command};
 use crate::{ports, store};
 
@@ -123,18 +124,18 @@ impl fmt::Display for InstallError {
         match self {
             Self::NotRoot => f.write_str("mxv-forward install and uninstall run only as root; `mxv proxy forward install` runs them with sudo"),
             Self::NoSudoUid => f.write_str("sudo set no SUDO_UID, so mxv-forward cannot tell whose state directory to serve; run it through `mxv proxy forward install`"),
-            Self::BadSudoUid(value) => write!(f, "SUDO_UID is `{value}`, and mxv-forward needs the uid of an account other than root"),
+            Self::BadSudoUid(value) => write!(f, "SUDO_UID is {value}, and mxv-forward needs the uid of an account other than root", value = in_quotes(&value)),
             Self::UnknownAccount(uid) => write!(f, "no account has the uid {uid}"),
             Self::BadState(why) | Self::Launchctl(why) => f.write_str(why),
-            Self::UnsafePath(path) => write!(f, "{} is a link, or someone other than root can write it, so mxv-forward will not install there", path.display()),
-            Self::OtherAccount(user) => write!(f, "the account {user} installed the forwarder, and one account per Mac can; {user} runs `mxv proxy forward remove` first"),
+            Self::UnsafePath(path) => write!(f, "{} is a link, or someone other than root can write it, so mxv-forward will not install there", in_quotes(&path.display())),
+            Self::OtherAccount(user) => write!(f, "the account {user} installed the forwarder, and one account per Mac can; {user} runs `mxv proxy forward remove` first", user = in_quotes(&user)),
             Self::Held { address, holder } => write!(f, "{address} is held by {holder}; stop it, and run the install again"),
             Self::NotAnswering(addresses) => write!(
                 f,
                 "the forwarder was installed, and {} did not accept a connection",
                 addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             ),
-            Self::Io(path, error) => write!(f, "{}: {error}", path.display()),
+            Self::Io(path, error) => write!(f, "{}: {error}", in_quotes(&path.display())),
         }
     }
 }
@@ -326,16 +327,17 @@ fn check_state(state: &Path, uid: u32) -> Result<(), InstallError> {
     if !state.is_absolute() {
         return Err(InstallError::BadState(format!(
             "the state directory {} is not an absolute path",
-            state.display()
+            in_quotes(&state.display())
         )));
     }
-    let found = fs::symlink_metadata(state)
-        .map_err(|error| InstallError::BadState(format!("{}: {error}", state.display())))?;
+    let found = fs::symlink_metadata(state).map_err(|error| {
+        InstallError::BadState(format!("{}: {error}", in_quotes(&state.display())))
+    })?;
     let mode = found.mode() & 0o7777;
     if !found.is_dir() || found.uid() != uid || mode != 0o700 {
         return Err(InstallError::BadState(format!(
             "{} must be a directory, not a link, of uid {uid} with mode 700; it is owned by uid {} with mode {mode:o}",
-            state.display(),
+            in_quotes(&state.display()),
             found.uid()
         )));
     }
@@ -344,7 +346,7 @@ fn check_state(state: &Path, uid: u32) -> Result<(), InstallError> {
         if bytes > MOST_SOCKET_BYTES {
             return Err(InstallError::BadState(format!(
                 "{} is {bytes} bytes, and a socket path holds at most {MOST_SOCKET_BYTES}; use a shorter XDG_STATE_HOME",
-                job.socket(state).display()
+                in_quotes(&job.socket(state).display())
             )));
         }
     }
@@ -459,7 +461,11 @@ fn holder(layout: &Layout, port: u16) -> String {
         } else if let Some(login) = line.strip_prefix('L')
             && let Some(name) = command.take()
         {
-            found.push(format!("{name} of the account {login}"));
+            found.push(format!(
+                "{name} of the account {login}",
+                login = in_quotes(&login),
+                name = in_quotes(&name)
+            ));
         }
     }
     found.sort();
@@ -496,7 +502,7 @@ fn launchctl(layout: &Layout, arguments: &[&str]) -> Result<(), InstallError> {
         ))),
         Ran::Unstartable => Err(InstallError::Launchctl(format!(
             "{} could not be started",
-            layout.launchctl.display()
+            in_quotes(&layout.launchctl.display())
         ))),
         Ran::TimedOut => Err(InstallError::Launchctl(format!(
             "`launchctl {}` did not finish within {} seconds",

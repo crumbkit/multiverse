@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crumbkit::Failure as _;
-use multiverse::{Allow, BoardMount, Operation, RepoUrlError};
+use crumbkit::{Failure as _, Recovery, Then};
+use multiverse::{BoardMount, Operation, RenamedVolume, RepoUrlError};
 
 use super::testing::{
     UNPRINTABLE, VALUES, advice, check_read_back, given, leaves_out, lines, program_line, run_line,
@@ -14,9 +14,9 @@ use super::testing::{
 };
 use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
-use crate::failures::MxvFailure;
 use crate::failures::add::{Given, Resume};
 use crate::failures::origin::repository_origin_recovery;
+use crate::failures::{MxvFailure, RemoveFlags};
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
 use crate::run::SharedTask;
@@ -285,7 +285,7 @@ fn a_path_that_is_not_utf8_leaves_the_placeholder_of_its_argument() {
 /// Returns the refusals of a removal of a checkout at `path` of the
 /// repository `repository`, with the git commands that each prints.
 fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<String>>)> {
-    let (name, allow) = ("triage".to_owned(), Allow::default());
+    let (name, flags) = ("triage".to_owned(), RemoveFlags::default());
     let at = PathBuf::from(path);
     vec![
         (
@@ -293,8 +293,8 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
                 name: name.clone(),
                 repository: PathBuf::from(repository),
                 path: at.clone(),
+                gone: false,
                 reason: String::new(),
-                allow,
             },
             vec![words(&[
                 "git", "-C", repository, "worktree", "unlock", path,
@@ -304,8 +304,9 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
             MxvFailure::StrayCommits {
                 name: name.clone(),
                 path: at.clone(),
+                gone: false,
                 commits: 1,
-                allow,
+                flags,
             },
             vec![words(&["git", "-C", path, "switch", "-c"])],
         ),
@@ -315,7 +316,7 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
                 path: at.clone(),
                 commits: 1,
                 fetched_ago: None,
-                allow,
+                flags,
             },
             vec![words(&["git", "-C", path, "push", "origin", "HEAD"])],
         ),
@@ -324,12 +325,9 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
                 name,
                 path: at,
                 stashes: 1,
-                allow,
+                flags,
             },
-            vec![
-                words(&["git", "-C", path, "stash", "pop"]),
-                words(&["git", "-C", path, "stash", "drop"]),
-            ],
+            vec![words(&["git", "-C", path, "stash", "pop", "--index"])],
         ),
     ]
 }
@@ -462,21 +460,49 @@ fn a_board_mount_that_failed_to_update_is_one_word_of_board_mount_update() {
     }
 }
 
+/// Returns the docker volume `old` that becomes `new` with `labels`.
+fn renamed(old: &str, new: &str, label: &str) -> RenamedVolume {
+    RenamedVolume::new(
+        "data".to_owned(),
+        old.to_owned(),
+        new.to_owned(),
+        vec![label.to_owned()],
+    )
+}
+
 #[test]
 fn a_renamed_volume_with_a_label_is_one_word_of_each_docker_command() {
+    let caller = given(&["--repo", "app"]);
     for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let labels = [value.to_owned()];
-        let text = volumes_renamed(&[("triage_data", "triage_app_data", &labels)]);
+        let data = renamed("triage_data", "triage_app_data", value);
+        let cache = renamed("triage_cache", "triage_app_cache", value);
+        let steps = volumes_renamed(&[data], &caller);
+        let text = advice(&steps.recovery);
+        let [person] = &steps.alternatives[..] else {
+            panic!("{steps:?}");
+        };
+        check_read_back(
+            &advice(person),
+            &[words(&["docker", "volume", "rm", "triage_data"])],
+        );
+        assert!(
+            matches!(
+                person,
+                Recovery::After {
+                    then: Then::Terminal(_),
+                    ..
+                }
+            ),
+            "{person:?}"
+        );
         if UNPRINTABLE.contains(&value) {
-            assert_eq!(
-                text,
-                "to keep each old volume's data in the volume that the container mounts after the add, create a new Docker volume, copy the data into it, then remove the old volume; run `mxv add` again. To drop the data instead, delete the old volumes."
+            assert!(leaves_out(&text, "docker", value), "{text}");
+            // The words are there once, however many volumes need them.
+            let both = volumes_renamed(
+                &[renamed("triage_data", "triage_app_data", value), cache],
+                &caller,
             );
-            let both = volumes_renamed(&[
-                ("triage_data", "triage_app_data", &labels),
-                ("triage_cache", "triage_app_cache", &labels),
-            ]);
-            assert_eq!(both, text);
+            assert_eq!(advice(&both.recovery), text);
             continue;
         }
         check_read_back(
@@ -505,39 +531,9 @@ fn a_renamed_volume_with_a_label_is_one_word_of_each_docker_command() {
                     "/from/.",
                     "/to/",
                 ]),
-                words(&["docker", "volume", "rm", "triage_data"]),
             ],
         );
     }
-}
-
-#[test]
-fn renamed_volumes_of_which_only_some_print_list_each_printable_command_and_one_step_in_words() {
-    let printable = ["app".to_owned()];
-    let unprintable = [UNPRINTABLE[0].to_owned()];
-    let commands = volume_copy("triage_data", "triage_app_data", &printable)
-        .expect("a plain label prints its commands");
-    let words_step =
-        "create a new Docker volume, copy the data into it, then remove the old volume";
-    let expected = |steps: &str| {
-        format!(
-            "to keep each old volume's data in the volume that the container mounts after the add, {steps}; run `mxv add` again. To drop the data instead, delete the old volumes."
-        )
-    };
-    let printable_first = volumes_renamed(&[
-        ("triage_data", "triage_app_data", &printable),
-        ("triage_cache", "triage_app_cache", &unprintable),
-        ("triage_logs", "triage_app_logs", &unprintable),
-    ]);
-    assert_eq!(
-        printable_first,
-        expected(&format!("{commands}; {words_step}"))
-    );
-    let words_first = volumes_renamed(&[
-        ("triage_cache", "triage_app_cache", &unprintable),
-        ("triage_data", "triage_app_data", &printable),
-    ]);
-    assert_eq!(words_first, expected(&format!("{words_step}; {commands}")));
 }
 
 /// Values with a semicolon, a quote or a `#`, which each printed command
@@ -610,7 +606,7 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
             &crate::sweep::retry(&BoardMount::new(PathBuf::from(&board), value.to_owned())),
             &[words(&["board", "-C", &board, "mount", "update", value])],
         );
-        let docker = volume_copy("triage_data", "triage_app_data", &[value.to_owned()])
+        let docker = volume_copy(&renamed("triage_data", "triage_app_data", value))
             .expect("a punctuated label prints its commands");
         let create = words(&[
             "docker",
@@ -635,6 +631,6 @@ fn a_submodule_path_with_a_backtick_prints_the_backtick_as_an_escape() {
     let text = remedy::paused(Path::new("/w/app"), value, Operation::Merge);
     assert_eq!(
         text,
-        "Finish it in /w/app/x\\u{60} echo two;echo '. Only a person decides to abort it, which drops the conflict resolutions and every other change made since it paused."
+        "Finish it in \"/w/app/x\\u{60} echo two;echo '\". Only a person decides to abort it, which drops the conflict resolutions and every other change made since it paused."
     );
 }

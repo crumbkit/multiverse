@@ -47,6 +47,7 @@ fn removal(fate: BranchState, planned: bool) -> RemovalResult {
         manifest_deleted: Some(NAME.to_owned()),
         pins: named(),
         of_archive: false,
+        secrets: 1,
         planned,
     }
 }
@@ -64,8 +65,32 @@ fn a_removal_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
             let text = removal(fate, planned).to_string();
 
             assert!(!raw(&text), "{text}");
-            assert_eq!(text.lines().count(), 13, "{text}");
+            assert_eq!(
+                text.lines().count(),
+                if planned { 15 } else { 14 },
+                "{text}"
+            );
+            assert!(text.contains("login Keychain"), "{text}");
+            assert_eq!(text.contains("skip-worktree"), planned, "{text}");
         }
+    }
+}
+
+#[test]
+fn a_finished_removal_names_the_keychain_only_when_it_deleted_a_secret_from_it() {
+    for of_archive in [false, true] {
+        let text = |secrets, planned| {
+            let result = RemovalResult {
+                secrets,
+                of_archive,
+                ..removal(BranchState::Deleted, planned)
+            };
+            result.to_string()
+        };
+
+        assert!(!text(0, false).contains("Keychain"), "{}", text(0, false));
+        assert!(text(2, false).contains("mxv deleted the secrets that it saved"));
+        assert!(text(0, true).contains("mxv would delete any secrets that it saved"));
     }
 }
 

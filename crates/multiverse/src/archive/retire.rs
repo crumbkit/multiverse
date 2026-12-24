@@ -15,6 +15,7 @@ use crate::archive::{IgnoredEntry, IgnoredSource, host_files, ignored, root};
 use crate::backend::{Backend, Head, RefHolder, WipTrees};
 use crate::disk::DisposablePath;
 use crate::error::Error;
+use crate::printable::in_quotes;
 use crate::record::{Checkout, Workspace, WorkspaceKind, WorkspaceState};
 use crate::store;
 use crate::workspaces::{
@@ -118,25 +119,25 @@ impl Snapshot {
                 after
                     .iter()
                     .filter(|item| !before.contains(item))
-                    .map(|item| format!("new {what}: {item}")),
+                    .map(|item| format!("new {what}: {}", in_quotes(item))),
             );
             found.extend(
                 before
                     .iter()
                     .filter(|item| !after.contains(item))
-                    .map(|item| format!("{what} is gone: {item}")),
+                    .map(|item| format!("{what} is gone: {}", in_quotes(item))),
             );
         }
         found.extend(
             later
                 .paths
                 .difference(&self.paths)
-                .map(|path| format!("new path: {path}")),
+                .map(|path| format!("new path: {}", in_quotes(path))),
         );
         found.extend(
             self.paths
                 .difference(&later.paths)
-                .map(|path| format!("path is gone: {path}")),
+                .map(|path| format!("path is gone: {}", in_quotes(path))),
         );
         found
     }
@@ -162,7 +163,10 @@ impl Retiring<'_> {
             .into_iter()
             .map(|path| {
                 let relative = path.split_once('/').map_or(path.as_str(), |(_, rest)| rest);
-                format!("the ignored file {relative} changed after the archive kept it")
+                format!(
+                    "the ignored file {} changed after the archive kept it",
+                    in_quotes(relative)
+                )
             })
             .collect())
     }
@@ -337,7 +341,10 @@ impl<B: Backend> Workspaces<B> {
         if let Some(new) = plan.lost.iter().find(|item| !confirmed.lost.contains(item)) {
             return Ok(ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
                 folder: name.to_string(),
-                differences: vec![format!("--force would lose more than mxv showed: {new}")],
+                differences: vec![format!(
+                    "--force would lose more than mxv showed: {}",
+                    in_quotes(new)
+                )],
             }));
         }
         let retiring = || {
@@ -548,12 +555,10 @@ impl<B: Backend> Workspaces<B> {
                     late,
                 })
             }
-            RemovalOutcome::Changed(fresh) => {
+            RemovalOutcome::Changed(_) => {
                 Ok(ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
                     folder: name.to_string(),
-                    differences: vec![format!(
-                        "the workspace changed while mxv removed it: {fresh:?}"
-                    )],
+                    differences: vec!["the workspace changed while mxv removed it".to_owned()],
                 }))
             }
         }

@@ -454,7 +454,22 @@ fn over_limit_without_a_limit_in_the_config_file_fails_with_no_limit() {
         "{document}"
     );
     let (_, document) = setup.json(&["clean", "--over-limit", "--idle", "2h", "--disposable"]);
-    let call = document["alternatives"][0]["call"].as_str().unwrap();
+    // The clean that the caller asked for deletes what only a repository
+    // declares disposable, so a person takes it.
+    assert_eq!(
+        document["recovery"]["then"]["call"],
+        "mxv clean --over-limit --idle 7200s --disposable --dry-run",
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"][0]["then"],
+        serde_json::json!({
+            "kind": "terminal",
+            "call": "mxv clean --over-limit --idle 7200s --disposable",
+        }),
+        "{document}"
+    );
+    let call = document["alternatives"][1]["call"].as_str().unwrap();
     assert_eq!(
         call, "mxv clean --all --idle 7200s --disposable --dry-run",
         "{document}"
@@ -548,7 +563,7 @@ fn a_path_that_cannot_be_deleted_in_full_fails_its_workspace_and_names_the_entry
     assert!(path.ends_with("target/locked/app"), "{document}");
     let hint = failure["recovery"]["repair"].as_str().unwrap();
     assert!(
-        hint.contains(&format!("directory {} write", locked.display())),
+        hint.contains("the directory that holds the path that this error names write"),
         "{hint}"
     );
     assert_eq!(
@@ -572,12 +587,13 @@ fn the_refusal_of_clean_escapes_the_path_that_it_cannot_delete() {
     let failure = &document["failures"][0];
     let path = failure["fields"]["path"].as_str().unwrap();
     assert!(path.contains("li\u{2028}ne"), "{document}");
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.contains("li\\u{2028}ne co\\u{200b}py re\\u{202e}verse"),
+        "{message:?}"
+    );
     for text in [&failure["message"], &failure["recovery"]["repair"]] {
         let text = text.as_str().unwrap();
-        assert!(
-            text.contains("li\\u{2028}ne co\\u{200b}py re\\u{202e}verse"),
-            "{text:?}"
-        );
         assert!(
             !text.contains(['\u{2028}', '\u{200b}', '\u{202e}']),
             "{text:?}"
@@ -624,11 +640,6 @@ fn remove_with_yes_refuses_a_path_that_only_the_manifest_declares_disposable() {
     assert!(!checkout.exists());
 }
 
-/// The repair of the step that deletes the paths that only a manifest
-/// declares disposable.
-const CHECK_THE_LISTED_PATHS: &str =
-    "check that the paths that this error lists hold nothing you want to keep";
-
 /// Commits and pushes an `mxv.toml` in `checkout` that alone declares
 /// `web/test-results/` disposable, ignores that directory, and writes a
 /// report into it, as a test run would.
@@ -668,8 +679,8 @@ fn words(call: &Value) -> Vec<String> {
 }
 
 /// Refuses `mxv remove reading-list --yes` for the declared test results,
-/// checks that the refusal keeps its code and offers the steps in order, and
-/// runs the read-only first step. Returns the refusal.
+/// and checks that the refusal keeps its code and offers the steps in order.
+/// Returns the refusal.
 fn refused_removal(setup: &Setup, checkout: &Path) -> Value {
     let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
     assert_eq!(exit, 1, "{document}");
@@ -681,38 +692,24 @@ fn refused_removal(setup: &Setup, checkout: &Path) -> Value {
         document["fields"]["paths"][0], "app: web/test-results/",
         "{document}"
     );
-    assert_eq!(
-        steps(&document),
-        vec![
-            serde_json::json!({
-                "kind": "run",
-                "call": "mxv clean reading-list --disposable --idle 0s --dry-run",
-            }),
-            serde_json::json!({
-                "kind": "after",
-                "repair": CHECK_THE_LISTED_PATHS,
-                "then": {
-                    "kind": "run",
-                    "call": "mxv clean reading-list --disposable --idle 0s --yes",
-                },
-            }),
-            serde_json::json!({"kind": "terminal", "call": "mxv remove reading-list"}),
-            serde_json::json!({"kind": "run", "call": "mxv remove reading-list --force --yes"}),
-        ],
-        "{document}"
-    );
-    let dry_run = words(&document["recovery"]["call"]);
-    let output = setup
-        .command(&dry_run.iter().map(String::as_str).collect::<Vec<_>>())
-        .output()
-        .unwrap();
-    let printed = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{printed}");
-    // The dry run as the refusal prints it shows the workspace's row, and
-    // the row's paths are long fields that the text leaves out; the
-    // refusal's own message is what lists the paths.
-    assert!(printed.contains("reading-list"), "{printed}");
-    assert!(!printed.contains("test-results"), "{printed}");
+    let steps = steps(&document);
+    let [moves, clean, removal] = &steps[..] else {
+        panic!("{document}")
+    };
+    assert_eq!(moves["then"], serde_json::json!({"kind": "retry"}));
+    let repair = moves["repair"].as_str().unwrap();
+    assert!(repair.starts_with("move the paths that this error lists out of the workspace, to a directory that you keep; the same command also deletes the workspace's service data"), "{repair}");
+    for (step, call) in [
+        (clean, "mxv clean reading-list --disposable --idle 0s"),
+        (removal, "mxv remove reading-list"),
+    ] {
+        assert_eq!(
+            step["then"],
+            serde_json::json!({"kind": "terminal", "call": call})
+        );
+        let text = step["repair"].as_str().unwrap();
+        assert!(text.contains("the paths that this error lists"), "{text}");
+    }
     assert!(checkout.join("web/test-results/report.html").exists());
     document
 }
@@ -793,7 +790,10 @@ fn a_removal_refused_for_many_long_manifest_only_paths_lists_every_one_in_text_a
 /// that it deleted them.
 fn clean_as_the_refusal_names(setup: &Setup, checkout: &Path, refusal: &Value) {
     let clean = words(&refusal["alternatives"][0]["then"]["call"]);
-    let clean: Vec<&str> = clean.iter().map(String::as_str).collect();
+    // The person answers yes.
+    let clean: Vec<&str> = (clean.iter().map(String::as_str))
+        .chain(["--yes"])
+        .collect();
     let (exit, cleaned) = setup.json(&clean);
     assert_eq!(exit, 0, "{cleaned}");
     assert!(!checkout.join("web/test-results").exists(), "{cleaned}");
@@ -885,7 +885,7 @@ fn clean_with_yes_keeps_a_manifest_only_disposable_path_and_deletes_it_with_disp
         "{document}"
     );
     let skipped = row["skipped"][0].as_str().unwrap();
-    assert!(skipped.contains("app: data/"), "{skipped}");
+    assert!(skipped.contains("\"app\": \"data/\""), "{skipped}");
     assert!(
         skipped.contains("clean <NAME> --yes --disposable"),
         "{skipped}"
@@ -917,7 +917,7 @@ fn a_workspace_whose_every_disposable_path_is_kept_names_them_in_its_reason() {
     let row = &document["data"][0];
     assert_eq!(row["state"], "kept", "{document}");
     let reason = row["reason"].as_str().unwrap();
-    assert!(reason.contains("app: data/"), "{reason}");
+    assert!(reason.contains("\"app\": \"data/\""), "{reason}");
     assert!(
         !reason.contains("holds no disposable directory"),
         "{reason}"

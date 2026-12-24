@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::container::{ContainerState, Identity};
+use crate::printable::in_quotes;
 use crate::record::DockerName;
 
 /// A kind of Docker object that the run record names, and that a
@@ -320,6 +321,23 @@ pub const MOST_DOCKER_MESSAGE_BYTES: usize = 2048;
 
 /// The marker at the end of a message that was cut short.
 const CUT: &str = "...";
+
+/// The most bytes of docker's own line in a message, so that the words that phase
+/// puts before and after it, and its last quotation mark, stay below
+/// [`MOST_DOCKER_MESSAGE_BYTES`].
+const MOST_SAID_BYTES: usize = MOST_DOCKER_MESSAGE_BYTES - 512;
+
+/// Returns `line`, which docker, an image or a registry wrote, in quotation
+/// marks, with as much of its start as [`MOST_SAID_BYTES`] bytes hold.
+pub(crate) fn said(line: &str) -> String {
+    let mut shown = in_quotes(line);
+    let mut end = line.len();
+    while shown.len() > MOST_SAID_BYTES {
+        end = line.floor_char_boundary(end.saturating_sub(shown.len() - MOST_SAID_BYTES));
+        shown = in_quotes(&format!("{}{CUT}", line.get(..end).unwrap_or_default()));
+    }
+    shown
+}
 
 /// Returns `message`, kept to [`MOST_DOCKER_MESSAGE_BYTES`] bytes.
 ///

@@ -360,11 +360,11 @@ fn a_failure_of_a_command_that_a_signal_ended_names_the_signal() {
     assert_eq!(explanation(killed, ""), "git was ended by signal 9");
     assert_eq!(
         explanation(killed, "fatal: the cause\n"),
-        "fatal: the cause (git was ended by signal 9)"
+        "\"fatal: the cause\" (git was ended by signal 9)"
     );
     assert_eq!(
         explanation(ExitStatus::from_raw(1 << 8), "fatal: the cause\n"),
-        "fatal: the cause"
+        "\"fatal: the cause\""
     );
 }
 
@@ -972,7 +972,7 @@ fn a_fetch_that_cannot_reach_the_persons_proxy_names_the_proxy_without_its_passw
     .unwrap_err();
     assert_eq!(
         message_of(&error),
-        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+        "git could not connect to the proxy \"127.0.0.1:1\" that git's settings name for example.invalid"
     );
 }
 
@@ -993,7 +993,7 @@ fn a_fetch_in_a_clone_that_names_a_proxy_uses_the_proxy_that_the_person_names_fo
     .unwrap_err();
     assert_eq!(
         message_of(&error),
-        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+        "git could not connect to the proxy \"127.0.0.1:1\" that git's settings name for example.invalid"
     );
 }
 
@@ -1058,7 +1058,7 @@ fn a_fetch_in_a_clone_whose_config_is_too_long_to_read_uses_the_proxy_that_the_p
     .unwrap_err();
     assert_eq!(
         message_of(&error),
-        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+        "git could not connect to the proxy \"127.0.0.1:1\" that git's settings name for example.invalid"
     );
 }
 
@@ -1080,7 +1080,7 @@ fn a_fetch_in_a_clone_that_names_a_proxy_uses_the_proxy_of_the_environment_when_
     .unwrap_err();
     assert_eq!(
         message_of(&error),
-        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+        "git could not connect to the proxy \"127.0.0.1:1\" that git's settings name for example.invalid"
     );
 }
 
@@ -1140,11 +1140,11 @@ fn a_fetch_in_a_clone_that_names_a_proxy_uses_the_persons_proxy_for_the_url_that
     .unwrap_err();
     assert_eq!(
         message_of(&through_environment),
-        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+        "git could not connect to the proxy \"127.0.0.1:1\" that git's settings name for example.invalid"
     );
     assert_eq!(
         message_of(&through_config),
-        "git could not connect to the proxy 127.0.0.1:3 that git's settings name for example.invalid"
+        "git could not connect to the proxy \"127.0.0.1:3\" that git's settings name for example.invalid"
     );
 }
 
@@ -1243,6 +1243,6 @@ fn a_fetch_in_a_worktree_of_the_persons_repository_uses_the_proxy_of_that_reposi
     let error = with_persons_config(fixture.dir.path(), "", || Git.fetch(&worktree)).unwrap_err();
     assert_eq!(
         message_of(&error),
-        "git could not connect to the proxy 127.0.0.1:1 that git's settings name for example.invalid"
+        "git could not connect to the proxy \"127.0.0.1:1\" that git's settings name for example.invalid"
     );
 }

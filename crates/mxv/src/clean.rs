@@ -25,13 +25,13 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crumbkit::{Age, Batch, Document, Row, Run};
+use multiverse::in_quotes;
 use multiverse::phase::host::TableEntry;
-use multiverse::{
-    DisposablePath, DisposableSource, Error, Git, KeptPath, Workspace, Workspaces, printable,
-};
+use multiverse::{DisposablePath, DisposableSource, Error, Git, KeptPath, Workspace, Workspaces};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::caller::Caller;
 use crate::cli::CleanArgs;
 use crate::clock;
 use crate::environment::Environment;
@@ -282,7 +282,7 @@ fn question(picked: &[&Candidate]) -> String {
         .flat_map(|candidate| {
             from_manifest(&candidate.paths)
                 .into_iter()
-                .map(|path| format!("{} in {}", printable(&path), candidate.workspace.name))
+                .map(|path| format!("{} in {}", in_quotes(&path), candidate.workspace.name))
         })
         .collect();
     if !declared.is_empty() {
@@ -297,7 +297,12 @@ fn question(picked: &[&Candidate]) -> String {
 /// Returns `kept` with its checkout's name in front and its reason, such
 /// as `app: node_modules/, because it holds the git entry ...`.
 fn kept_text(kept: &KeptPath) -> String {
-    format!("{}: {}, because {}", kept.checkout, kept.path, kept.reason)
+    format!(
+        "{}: {}, because {}",
+        in_quotes(&kept.checkout),
+        in_quotes(&kept.path),
+        kept.reason
+    )
 }
 
 /// Returns the reason of a row that kept the paths `kept`, or `None` when
@@ -580,9 +585,9 @@ fn clean_one(
                 .map(|failed| {
                     format!(
                         "{}: {}, at {}: {}",
-                        failed.checkout,
-                        failed.path,
-                        failed.failed.display(),
+                        in_quotes(&failed.checkout),
+                        in_quotes(&failed.path),
+                        in_quotes(&failed.failed.display()),
                         failed.error
                     )
                 })
@@ -692,6 +697,7 @@ pub(crate) fn clean(
     output: &mut Run,
     environment: &Environment,
     args: &CleanArgs,
+    caller: &Caller,
     served: &mut Served,
 ) -> Result<Batch<CleanRow, crumbkit::Error>, crumbkit::Error> {
     let (limit, archive) = if args.over_limit {
@@ -723,7 +729,7 @@ pub(crate) fn clean(
     )?;
     let mut batch = Batch::new(&["clean"], "names", &cleaned.keys);
     for result in cleaned.results {
-        batch.push(result);
+        batch.push(caller.told(result));
     }
     Ok(batch.note(cleaned.summary))
 }

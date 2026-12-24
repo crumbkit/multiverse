@@ -67,10 +67,14 @@ use crate::manifest::{MANIFEST_FILE, Manifest, Process, ReadyCheck, StarmapFound
 use crate::mirror::RepoOrigin;
 use crate::name::{quoted, quoted_path};
 use crate::needs::{Holder, Known, Met, Need, ProvidedVariable, Provider as NeedProvider};
+use crate::printable::{each_in_quotes, in_quotes};
 use crate::runs::ProcessNote;
+pub(crate) use texts::not_parsed;
+use texts::port_list;
 
 #[cfg(test)]
 mod tests;
+mod texts;
 mod unreachable;
 
 pub(super) use unreachable::unreachable;
@@ -289,12 +293,15 @@ impl Place {
                 let named = format!(
                     "the need `{}` of {} names the repository {}",
                     need.name,
-                    self.needs_file.display(),
-                    origin
+                    in_quotes(&self.needs_file.display()),
+                    in_quotes(&origin)
                 );
                 Some(match self.checkout_of(origin) {
                     Some(folder) => {
-                        format!("{named}, which the workspace has as the checkout `{folder}`")
+                        format!(
+                            "{named}, which the workspace has as the checkout {folder}",
+                            folder = in_quotes(&folder)
+                        )
                     }
                     None => format!("{named}, which is likely the one to add"),
                 })
@@ -433,7 +440,10 @@ fn kind(text: &str) -> Result<ProviderKind, Unrunnable> {
     text.parse().map_err(|error| Unrunnable {
         kind: UnrunnableKind::Plan,
         unit: None,
-        message: format!("the provider kind {text} does not parse: {error}"),
+        message: format!(
+            "the provider kind {text} does not parse: {error}",
+            text = in_quotes(&text)
+        ),
     })
 }
 
@@ -591,7 +601,7 @@ fn deployed_target(
     let table = format!(
         "{} of {}",
         table_name(&deployed.folder),
-        deployed.file.display()
+        in_quotes(&deployed.file.display())
     );
     if reference.kind().as_str() == PORT_KIND {
         return Some(Err(Unknown {
@@ -603,12 +613,12 @@ fn deployed_target(
         }));
     }
     let Some(url) = deployed.url_for(&place.consumers, variable) else {
-        let consumer = place.consumers.first().map_or("", String::as_str);
+        let consumer_q = in_quotes(place.consumers.first().map_or("", String::as_str));
         return Some(Err(Unknown {
             reason: format!(
-                "{table} gives no URL for {} of `{consumer}`; give the table a `url`, or the consumer an entry such as {} = {{ url = \"https://...\" }} under consumers.\"{consumer}\"",
+                "{table} gives no URL for {} of {consumer_q}; give the table a `url`, or the consumer an entry such as {} = {{ url = \"https://...\" }} under consumers.{consumer_q}",
                 variable.as_str(),
-                variable.as_str(),
+                variable.as_str()
             ),
             ..unknown
         }));
@@ -675,7 +685,7 @@ impl Unknown {
     /// typed.
     fn phrase(&self) -> String {
         match &self.target {
-            BindTarget::Need(need) => format!("the need `{}`", need.name),
+            BindTarget::Need(need) => format!("the need {}", in_quotes(&need.name)),
             BindTarget::Unit { app, port, .. } => port_phrase(app, port),
             BindTarget::Deployed { .. } | BindTarget::Unread => port_phrase("", LISTEN),
         }
@@ -712,7 +722,8 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
         .find(|(key, _)| !QUALIFIERS.contains(key))
     {
         return Err(unknown(format!(
-            "the bind has the qualifier `{key}`, and a multiverse bind takes only `process` or `app`, and `port`, or `need` alone"
+            "the bind has the qualifier {key}, and a multiverse bind takes only `process` or `app`, and `port`, or `need` alone",
+            key = in_quotes(&key)
         )));
     }
     if let Some(need) = reference.qualifier(NEED) {
@@ -723,7 +734,9 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
             return Err(Unknown {
                 target: need_named(need, &place.needs_file, None, None),
                 reason: format!(
-                    "the bind names both the need `{need}` and `{key}`, and a need names the unit and port itself, so `need` takes no `process`, `app` or `port` beside it"
+                    "the bind names both the need {need} and {key}, and a need names the unit and port itself, so `need` takes no `process`, `app` or `port` beside it",
+                    key = in_quotes(&key),
+                    need = in_quotes(&need)
                 ),
             });
         }
@@ -731,7 +744,9 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
     }
     if let (Some(process), Some(app)) = (process, app) {
         return Err(unknown(format!(
-            "the bind names both `process = \"{process}\"` and `app = \"{app}\"`, and names its unit with only one of them"
+            "the bind names both `process = {process}` and `app = {app}`, and names its unit with only one of them",
+            app = in_quotes(&app),
+            process = in_quotes(&process)
         )));
     }
     if named.is_empty() {
@@ -749,8 +764,9 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
                     .likely_repository(checkout)
                     .map_or_else(String::new, |likely| format!("; {likely}"));
                 return Err(unknown(format!(
-                    "the workspace has no checkout `{checkout}`; its checkouts are {}{likely}",
-                    listed(&place.checkouts.iter().map(String::as_str).collect())
+                    "the workspace has no checkout {checkout}; its checkouts are {}{likely}",
+                    each_in_quotes(&place.checkouts, ", "),
+                    checkout = in_quotes(&checkout)
                 )));
             }
             vec![(Some(checkout), place.merged(Some(checkout), bare))]
@@ -771,7 +787,8 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
         .find_map(|(checkout, merged)| manifest.unit(&merged).map(|unit| (checkout, merged, unit)))
     else {
         return Err(unknown(format!(
-            "the workspace's manifest has no unit `{named}`"
+            "the workspace's manifest has no unit {named}",
+            named = in_quotes(&named)
         )));
     };
     let ports = unit_ports(unit);
@@ -785,8 +802,10 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
         }
         Some(port) => {
             return Err(unknown(format!(
-                "`{named}` has no port `{port}`; its ports are {}",
-                listed(&own_ports)
+                "{named} has no port {port}; its ports are {}",
+                port_list(&own_ports),
+                named = in_quotes(&named),
+                port = in_quotes(&port)
             )));
         }
         None => match unit {
@@ -796,8 +815,9 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
             }) => listen.clone(),
             Unit::Process(_) | Unit::Container(_) => {
                 return Err(unknown(format!(
-                    "`{named}` listens on no port, so the bind names one of its ports with `port`; its ports are {}",
-                    listed(&own_ports)
+                    "{named} listens on no port, so the bind names one of its ports with `port`; its ports are {}",
+                    port_list(&own_ports),
+                    named = in_quotes(&named)
                 )));
             }
         },
@@ -823,14 +843,15 @@ fn target(manifest: &Manifest, place: &Place, reference: &ProvidedRef) -> Result
 /// with the repository's origin, and when the checkout has no port or unit
 /// that `from` names, or the unit listens on no port.
 fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target, Unknown> {
-    let file = place.needs_file.display();
+    let file = crate::printable::path_in_quotes(&place.needs_file);
     let unknown = |reason: String| Unknown {
         target: need_named(name, &place.needs_file, None, None),
         reason,
     };
     let Some(need) = place.need(name) else {
         return Err(unknown(format!(
-            "{file} declares no need `{name}`, and a [needs.{name}] table that mxv refused, such as one that holds as or optional, declares none"
+            "{file} declares no need {}, and a [needs.*] table that mxv refused, such as one that holds as or optional, declares none",
+            in_quotes(name)
         )));
     };
     let origin = match &need.provider {
@@ -845,7 +866,8 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
         return Err(Unknown {
             target: need_named(name, &place.needs_file, Some(origin), None),
             ..unknown(format!(
-                "the workspace has no checkout of {origin}, which the need `{name}` of {file} names"
+                "the workspace has no checkout of {}, which the need `{name}` of {file} names",
+                in_quotes(origin)
             ))
         });
     };
@@ -880,7 +902,8 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
             )) => ((*unit).clone(), listen.clone()),
             Some(_) => {
                 return Err(unknown(format!(
-                    "the need `{name}` of {file} names `{from}` of the checkout `{checkout}`, which listens on no port"
+                    "the need `{name}` of {file} names `{from}` of the checkout {}, which listens on no port",
+                    in_quotes(checkout)
                 )));
             }
             None => {
@@ -890,8 +913,9 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
                     .map(|port| place.own_name(Some(checkout), port))
                     .collect();
                 return Err(unknown(format!(
-                    "the need `{name}` of {file} names `{from}`, and the checkout `{checkout}` has no port or unit `{from}`; its ports are {}",
-                    listed(&ports)
+                    "the need `{name}` of {file} names `{from}`, and the checkout {} has no port or unit `{from}`; its ports are {}",
+                    in_quotes(checkout),
+                    port_list(&ports)
                 )));
             }
         },
@@ -925,18 +949,6 @@ pub(crate) fn unit_ports(unit: Unit<'_>) -> BTreeSet<&str> {
             .map(|published| published.port.as_str())
             .collect(),
     }
-}
-
-/// Returns `ports` as a list of names in backticks, or `none`.
-fn listed(ports: &BTreeSet<&str>) -> String {
-    if ports.is_empty() {
-        return "none".to_owned();
-    }
-    ports
-        .iter()
-        .map(|port| format!("`{port}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Returns the starmap file of `process`, as an absolute path when the
@@ -1042,40 +1054,6 @@ pub(super) fn file_shown(file: &Path, root: &Path) -> (Option<PathBuf>, String) 
     (relative, shown)
 }
 
-/// Returns why the starmap file `text` does not parse, as `error` says,
-/// with each problem named by its line and its kind's code. A problem that
-/// starmap gives no position, which it reports at the span `0..0`, and a
-/// file that is too large are named by their code alone. Each line and
-/// code is named once, in the order of its first problem.
-///
-/// The text holds no problem's own message, because starmap quotes the
-/// value that a problem is about, which may be a secret's reference.
-pub(crate) fn not_parsed(text: &str, error: &SpecError) -> String {
-    let mut seen = BTreeSet::new();
-    let problems: Vec<String> = error
-        .problems()
-        .iter()
-        .map(|problem| {
-            let span = problem.span();
-            let kind = problem.kind();
-            let code = kind.code();
-            if kind == SpecProblemKind::TooLarge || span == (0..0) {
-                code.to_owned()
-            } else {
-                format!("line {} ({code})", line_of(text, span.start))
-            }
-        })
-        .filter(|named| seen.insert(named.clone()))
-        .collect();
-    format!("does not parse: {}", problems.join(", "))
-}
-
-/// Returns the line, counted from 1, that holds the byte `at` of `text`.
-fn line_of(text: &str, at: usize) -> usize {
-    let before = text.as_bytes().get(..at).unwrap_or(text.as_bytes());
-    before.iter().filter(|byte| **byte == b'\n').count() + 1
-}
-
 /// Returns why a default starmap file that `found` describes is refused.
 pub(crate) fn found_reason(found: StarmapFound) -> &'static str {
     match found {
@@ -1106,9 +1084,9 @@ fn provided_variables(spec: &Spec) -> impl Iterator<Item = (&Name, &ProvidedRef)
 /// of` a unit when the bind names no port, and `the port` otherwise.
 fn port_phrase(app: &str, port: &str) -> String {
     if port == LISTEN {
-        format!("the listen port of `{app}`")
+        format!("the listen port of {}", in_quotes(app))
     } else {
-        format!("the port `{port}` of `{app}`")
+        format!("the port {} of {}", in_quotes(port), in_quotes(app))
     }
 }
 
@@ -1120,7 +1098,7 @@ fn unassigned(name: &str, file: &Path, variable: &Name, found: Target, reason: &
     Unrunnable {
         message: format!(
             "the starmap file {} of `{name}` binds {} to {}, and {reason}",
-            file.display(),
+            crate::printable::path_in_quotes(file),
             variable.as_str(),
             port_phrase(&found.app, &found.shown),
         ),
@@ -1139,7 +1117,7 @@ fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> R
     RefusedBind {
         message: format!(
             "the starmap file {} of `{name}` binds {} to {}, and {}",
-            file.display(),
+            crate::printable::path_in_quotes(file),
             variable.as_str(),
             unknown.phrase(),
             unknown.reason
@@ -1204,12 +1182,15 @@ impl Skipped {
                     self.variable
                 ),
                 (None, None) => format!(
-                    "left {} unset, because the workspace has no checkout `{}`",
-                    self.variable, self.checkout
+                    "left {} unset, because the workspace has no checkout {}",
+                    self.variable,
+                    in_quotes(&self.checkout)
                 ),
                 (None, Some((need, origin))) => format!(
-                    "left {} unset, because the workspace has no checkout of {origin}, which the need `{need}` names",
-                    self.variable
+                    "left {} unset, because the workspace has no checkout of {origin}, which the need {need} names",
+                    self.variable,
+                    need = in_quotes(&need),
+                    origin = in_quotes(&origin)
                 ),
             },
             variable: self.variable.clone(),
@@ -1309,7 +1290,7 @@ fn without_url(
             format!(
                 "{} of {}",
                 table_name(&deployed.folder),
-                deployed.file.display()
+                in_quotes(&deployed.file.display())
             )
         })
 }

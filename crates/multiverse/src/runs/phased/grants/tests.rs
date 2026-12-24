@@ -171,7 +171,7 @@ fn a_unit_that_asks_for_a_superset_after_the_yes_asks_again() {
 
     assert_eq!(
         again.growth().sentences(),
-        ["worker, more than it was granted, asks to write to cache in its checkout"]
+        ["worker, more than it was granted, asks to write to \"cache\" in its checkout"]
     );
 }
 
@@ -201,7 +201,7 @@ fn a_unit_widened_after_the_question_was_printed_asks_again_at_up() {
     let at_up = ask(&runs, &search, WRITES_OUT_AND_CACHE).unwrap();
     assert_eq!(
         at_up.growth().sentences(),
-        ["worker, more than it was granted, asks to write to cache in its checkout"]
+        ["worker, more than it was granted, asks to write to \"cache\" in its checkout"]
     );
 }
 

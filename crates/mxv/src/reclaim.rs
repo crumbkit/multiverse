@@ -27,11 +27,13 @@ use std::time::{Duration, SystemTime};
 
 use clap::Args;
 use crumbkit::{Age, Batch, Document, DryRun, Prose, Row, Run};
+use multiverse::in_quotes;
 use multiverse::phase::host::TableEntry;
 use multiverse::{Footprint, Git, Runs, Workspace, Workspaces};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::caller::Caller;
 use crate::clean::{self, Archiving, CleanState, Holder, Limit, Selection};
 use crate::clock;
 use crate::environment::Environment;
@@ -71,7 +73,8 @@ pub(crate) fn parse_idle(text: &str) -> Result<Duration, String> {
     let age = parse_age(text)?;
     if age < MIN_IDLE {
         return Err(format!(
-            "{text:?} is shorter than 10m, the shortest idle age that --idle accepts; stop_idle and clean_idle in the config file can set a shorter one"
+            "{text} is shorter than 10m, the shortest idle age that --idle accepts; stop_idle and clean_idle in the config file can set a shorter one",
+            text = in_quotes(&text)
         ));
     }
     Ok(age)
@@ -161,7 +164,8 @@ pub(crate) enum Need {
 pub(crate) fn parse_need(text: &str) -> Result<Need, String> {
     let shape = || {
         format!(
-            "{text:?} is not a need, which is memory=<SIZE> or disk=<SIZE>, such as memory=2GiB"
+            "{text} is not a need, which is memory=<SIZE> or disk=<SIZE>, such as memory=2GiB",
+            text = in_quotes(&text)
         )
     };
     let (resource, size) = text.split_once('=').ok_or_else(shape)?;
@@ -464,7 +468,7 @@ pub(crate) fn user_reason(users: &[(u32, PathBuf)]) -> Option<String> {
     users.first().map(|(pid, dir)| {
         format!(
             "process {pid} outside phase works in it, in {}",
-            dir.display()
+            crate::question::seen(dir)
         )
     })
 }
@@ -648,11 +652,12 @@ pub(crate) fn reclaim(
     output: &mut Run,
     environment: &Environment,
     args: &ReclaimArgs,
+    caller: &Caller,
     served: &mut Served,
 ) -> Result<Batch<ReclaimRow, crumbkit::Error>, crumbkit::Error> {
     match args.need {
         Need::Memory(need) => memory(output, environment, args, need),
-        Need::Disk(need) => disk(output, environment, args, need, served),
+        Need::Disk(need) => disk(output, environment, args, need, caller, served),
     }
 }
 
@@ -799,6 +804,7 @@ fn disk(
     environment: &Environment,
     args: &ReclaimArgs,
     need: u64,
+    caller: &Caller,
     served: &mut Served,
 ) -> Result<Batch<ReclaimRow, crumbkit::Error>, crumbkit::Error> {
     let cleaned = clean::run(
@@ -819,7 +825,7 @@ fn disk(
     let mut batch = Batch::new(&["reclaim"], "names", &cleaned.keys);
     let mut count = 0;
     for result in cleaned.results {
-        let row = result.map(|row| {
+        let row = caller.told(result).map(|row| {
             let state = match row.state {
                 CleanState::Cleaned => ReclaimState::Cleaned,
                 CleanState::WouldClean => ReclaimState::WouldClean,
