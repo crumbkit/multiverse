@@ -419,19 +419,24 @@ const LOCKS_DIR: &str = "locks";
 const PHASE_DIR: &str = "phase";
 
 /// The keeper that [`Runs::keep_touched`] starts, which touches a
-/// workspace until it is dropped.
+/// workspace until it is dropped. It holds no thread when its thread could
+/// not start.
 #[derive(Debug)]
-pub struct Toucher {
+pub struct Toucher(Option<Touching>);
+
+/// The thread of a [`Toucher`], and the sender whose drop stops it.
+#[derive(Debug)]
+struct Touching {
     /// Dropping it tells the thread to stop.
-    stop: Option<mpsc::Sender<()>>,
+    stop: mpsc::Sender<()>,
     /// The thread that touches the workspace.
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl Drop for Toucher {
     fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(thread) = self.thread.take() {
+        if let Some(Touching { stop, thread }) = self.0.take() {
+            drop(stop);
             let _ = thread.join();
         }
     }
@@ -717,10 +722,7 @@ impl Runs {
                 }
             })
             .ok();
-        Toucher {
-            stop: Some(stop),
-            thread,
-        }
+        Toucher(thread.map(|thread| Touching { stop, thread }))
     }
 
     /// Returns when an mxv command last named the workspace `name`, as

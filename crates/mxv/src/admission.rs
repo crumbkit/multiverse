@@ -101,7 +101,9 @@ impl Deadband {
     /// command with no unit, as `kind` says, which lowers mxv's priority
     /// once it has a place. When `gate` is false it asks the daemon nothing,
     /// so the task gets no job variables. Only a `SIGTERM` to mxv cancels a
-    /// task or a command, because the terminal signals either itself.
+    /// task or a command with a terminal, because the terminal signals
+    /// either itself, and every signal that mxv takes cancels one in a
+    /// process group of its own, as [`Kind::Grouped`] says.
     pub(crate) fn for_task(environment: &Environment, gate: bool, kind: Kind) -> Self {
         Self {
             asks: gate,
