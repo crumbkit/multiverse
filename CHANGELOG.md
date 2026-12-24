@@ -23,8 +23,8 @@ workspace may need to act on.
     running when the command exits is killed then, without the rest of
     the kill wait.
   - No signal to mxv's process group reaches the command any more, so a
-    `SIGINT`, `SIGHUP` or `SIGQUIT` to mxv now cancels it, as a `SIGTERM`
-    does and as each of them does for a sandboxed command, and mxv then
+    `SIGINT`, `SIGHUP` or `SIGQUIT` to mxv, sent to mxv alone or to its
+    process group, now cancels it, as a `SIGTERM` does and as each of them does for a sandboxed command, and mxv then
     exits with the command's status. A supervisor that sends `SIGKILL` to
     mxv's process group kills mxv alone, and the command and its group run
     on, no longer counted by deadband.

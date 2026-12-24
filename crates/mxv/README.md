@@ -1547,7 +1547,8 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   - When none of mxv's standard input, output and error is a terminal and
     mxv has no controlling terminal, as under an agent or a CI job, an
     unsandboxed command runs in a process group of its own, with a UNIT or
-    without. `SIGINT`, `SIGHUP`, `SIGQUIT` and `SIGTERM` to mxv stop it, and
+    without. `SIGINT`, `SIGHUP`, `SIGQUIT` and `SIGTERM` to mxv, sent to mxv
+    alone or to its process group, stop it, and
     when it ends mxv sends `SIGKILL` to what is left of its group, with no
     `SIGTERM` first, so its background processes do not outlive it. For a
     container's command only the local `docker exec` client is in that
