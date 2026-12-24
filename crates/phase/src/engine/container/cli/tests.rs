@@ -23,7 +23,7 @@ use crate::engine::container::cli::DockerCli;
 use crate::engine::container::{ContainerError, ContainerState};
 use crate::record::DockerName;
 use crate::record::docker::{
-    Docker, DockerCause, DockerError, DockerKind, DockerObject, SeenContainer,
+    Docker, DockerCause, DockerFailure, DockerKind, DockerObject, SeenContainer,
 };
 
 /// The fake `docker` program. It appends each call's arguments to
@@ -458,7 +458,7 @@ fn a_docker_that_does_not_answer_fails_a_find_and_never_reports_an_object_gone()
         .docker()
         .find(&object(&workspace, DockerKind::Container, &db, None));
     assert!(
-        matches!(found, Err(DockerError::Unavailable { .. })),
+        matches!(&found, Err(error) if error.kind() == DockerFailure::Unavailable),
         "{found:?}"
     );
 }
@@ -470,7 +470,7 @@ fn a_missing_docker_program_fails_a_find_as_unavailable() {
     let db = name("db");
     let found = docker.find(&object(&workspace, DockerKind::Container, &db, None));
     assert!(
-        matches!(found, Err(DockerError::Unavailable { .. })),
+        matches!(&found, Err(error) if error.kind() == DockerFailure::Unavailable),
         "{found:?}"
     );
 }
@@ -548,7 +548,7 @@ fn removing_a_running_container_whose_update_docker_refuses_fails_as_refused() {
         .docker()
         .remove(DockerKind::Container, &id, Duration::from_secs(7));
     assert!(
-        matches!(&removed, Err(DockerError::Refused { message, .. }) if message.contains("cannot update")),
+        matches!(&removed, Err(error) if error.kind() == DockerFailure::Refused && error.message().contains("cannot update")),
         "{removed:?}"
     );
     assert!(fake.has(&id));
@@ -596,7 +596,7 @@ fn a_removal_that_docker_answers_and_refuses_fails_as_refused() {
         .docker()
         .remove(DockerKind::Volume, "data", Duration::ZERO);
     assert!(
-        matches!(&removed, Err(DockerError::Refused { message, .. }) if message.contains("in use")),
+        matches!(&removed, Err(error) if error.kind() == DockerFailure::Refused && error.message().contains("in use")),
         "{removed:?}"
     );
 }
@@ -609,7 +609,7 @@ fn a_removal_while_docker_does_not_answer_fails_as_unavailable() {
         .docker()
         .remove(DockerKind::Volume, "data", Duration::ZERO);
     assert!(
-        matches!(removed, Err(DockerError::Unavailable { .. })),
+        matches!(&removed, Err(error) if error.kind() == DockerFailure::Unavailable),
         "{removed:?}"
     );
 }
@@ -623,7 +623,7 @@ fn the_failures_of_sweeps_docker_carry_the_cause_of_what_failed() {
         .unwrap_err();
     assert_eq!(missing.cause(), DockerCause::DockerMissing);
     assert!(
-        matches!(missing, DockerError::Unavailable { .. }),
+        missing.kind() == DockerFailure::Unavailable,
         "{missing:?}"
     );
 
@@ -935,12 +935,12 @@ fn an_unknown_docker_context_fails_a_find_and_a_removal_and_never_reports_an_obj
         let db = name("db");
         let found = docker.find(&object(&workspace, kind, &db, Some(&id)));
         assert!(
-            matches!(&found, Err(DockerError::Unavailable { message, .. }) if message.contains("context not found")),
+            matches!(&found, Err(error) if error.kind() == DockerFailure::Unavailable && error.message().contains("context not found")),
             "{kind:?}: {found:?}"
         );
         let removed = docker.remove(kind, &id, Duration::ZERO);
         assert!(
-            matches!(removed, Err(DockerError::Unavailable { .. })),
+            matches!(&removed, Err(error) if error.kind() == DockerFailure::Unavailable),
             "{kind:?}: {removed:?}"
         );
     }
@@ -958,7 +958,7 @@ fn a_removal_of_every_kind_while_docker_does_not_answer_fails_as_unavailable() {
     ] {
         let removed = fake.docker().remove(kind, "data", Duration::ZERO);
         assert!(
-            matches!(removed, Err(DockerError::Unavailable { .. })),
+            matches!(&removed, Err(error) if error.kind() == DockerFailure::Unavailable),
             "{kind:?}: {removed:?}"
         );
     }
@@ -977,7 +977,7 @@ fn a_find_of_every_kind_while_docker_does_not_answer_fails_as_unavailable() {
     ] {
         let found = fake.docker().find(&object(&workspace, kind, &db, None));
         assert!(
-            matches!(found, Err(DockerError::Unavailable { .. })),
+            matches!(&found, Err(error) if error.kind() == DockerFailure::Unavailable),
             "{kind:?}: {found:?}"
         );
     }
@@ -1147,15 +1147,16 @@ running 0"#,
         fake.calls()
     );
     fake.mark("down");
-    assert!(matches!(
-        fake.docker().container_seen(&object(
+    let error = fake
+        .docker()
+        .container_seen(&object(
             &workspace,
             DockerKind::Container,
             &db,
-            Some(&running)
-        )),
-        Err(DockerError::Unavailable { .. })
-    ));
+            Some(&running),
+        ))
+        .unwrap_err();
+    assert_eq!(error.kind(), DockerFailure::Unavailable);
 }
 
 #[test]
@@ -1206,18 +1207,18 @@ fn a_find_that_docker_fails_names_the_inspect_command_of_the_objects_kind() {
 fn a_helper_removal_that_docker_did_not_answer_in_time_counts_as_docker_not_answering() {
     let timed_out = ContainerError::timed_out("container ls", "docker did not answer in time");
 
-    assert!(matches!(
-        super::helper_removal_failure(&timed_out),
-        DockerError::Unavailable { .. }
-    ));
+    assert_eq!(
+        super::helper_removal_failure(&timed_out).kind(),
+        DockerFailure::Unavailable
+    );
 }
 
 #[test]
 fn a_helper_removal_that_docker_refused_stays_a_refusal() {
     let refused = ContainerError::failed("container ls", None, "permission denied");
 
-    assert!(matches!(
-        super::helper_removal_failure(&refused),
-        DockerError::Refused { .. }
-    ));
+    assert_eq!(
+        super::helper_removal_failure(&refused).kind(),
+        DockerFailure::Refused
+    );
 }

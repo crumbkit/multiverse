@@ -1281,12 +1281,7 @@ impl Error {
     /// code `code`, as the docker failure that mxv reported before phase
     /// ran its apps.
     pub(crate) fn of_docker_error(source: &phase::DockerError, code: &'static str) -> Self {
-        let message = match source {
-            phase::DockerError::Unavailable { message, .. }
-            | phase::DockerError::Refused { message, .. } => message.as_str(),
-            _ => "",
-        };
-        Self::of_docker(code, source.cause(), source.context(), message)
+        Self::of_docker(code, source.cause(), source.context(), source.message())
     }
 
     /// Returns the docker failure that phase reported with the code

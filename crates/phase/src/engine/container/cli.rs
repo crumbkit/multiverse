@@ -9,7 +9,7 @@
 //! An object is gone only when Docker's daemon answered that it does not
 //! have it. Every other failure, such as an unknown context, a daemon that
 //! does not answer or a missing `docker` program, fails the call with
-//! [`DockerError::Unavailable`].
+//! [`DockerFailure::Unavailable`](crate::DockerFailure::Unavailable).
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};

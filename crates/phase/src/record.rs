@@ -24,7 +24,8 @@ pub(crate) mod sweep;
 pub(crate) mod testing;
 
 pub use crate::record::docker::{
-    DockerCause, DockerContext, DockerError, DockerKind, ForeignObject, MOST_DOCKER_MESSAGE_BYTES,
+    DockerCause, DockerContext, DockerError, DockerFailure, DockerKind, ForeignObject,
+    MOST_DOCKER_MESSAGE_BYTES,
 };
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ use crate::engine::container::Identity as WorkspaceIdentity;
 use crate::engine::host::{HostRunner, HostStop, HostStopped};
 use crate::error::PhaseError;
 use crate::name::WorkspaceId;
-use crate::record::docker::{Docker, DockerError, DockerKind, DockerObject};
+use crate::record::docker::{Docker, DockerFailure, DockerKind, DockerObject};
 use crate::record::process::{self, Identity, Processes, vouched};
 use crate::record::run::{
     Ended, EntryState, HostEntry, HostProcess, ObjectKey, RunRecord, VolumeLifetime,
@@ -174,7 +174,8 @@ impl Sweeper<'_, '_, '_> {
             .any(|state| state != EntryState::Stopped);
         if live && self.journal.is_some() {
             match self.reach.docker.remove_volume_helpers(self.identity) {
-                Ok(()) | Err(DockerError::Unavailable { .. }) => {}
+                Ok(()) => {}
+                Err(source) if source.kind() == DockerFailure::Unavailable => {}
                 Err(source) => return Err(PhaseError::Docker { source }),
             }
         }

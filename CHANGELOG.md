@@ -92,6 +92,11 @@ workspace may need to act on.
   refused it before.
 - The multiverse library's `RestorePlan` holds its `RestoreOptions` as
   `options`, in place of the fields `force` and `from_origin`.
+- mxv-phase: `DockerError` is a struct in place of an enum.
+  - `DockerError::kind` returns a `DockerFailure`, `Unavailable` or
+    `Refused`, and `DockerError::message` returns the message. A program that
+    matched `DockerError::Unavailable { message, .. }` calls them instead.
+  - The other accessors, the constructors and the printed text stay.
 
 ### Fixed
 
