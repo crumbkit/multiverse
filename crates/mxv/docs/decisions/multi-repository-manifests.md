@@ -247,7 +247,9 @@ it. The run looks at the checkout's directory:
 The run then writes `AGENTS.md` and the record with the checkout's commit.
 Any other `mxv add` to the workspace fails with
 `mxv::checkout::incomplete`, whose hint names the unfinished folder and
-the `mxv add -w <ws> --repo <repository> --as <folder>` that resumes it.
+the `mxv add -w <ws> --repo <repository> --as <folder>` that resumes it,
+with `--manifest <FILE>` when the workspace has one other checkout and a
+workspace manifest.
 
 The record already lists the unfinished checkout, so until the `add`
 resumes, the workspace counts as one of several checkouts while one of

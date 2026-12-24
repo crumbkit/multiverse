@@ -339,6 +339,15 @@ fn add_of_a_folder_the_workspace_has_fails_with_name_taken() {
     assert_eq!(document["code"], "mxv::checkout::name_taken", "{document}");
 }
 
+/// Returns the words after `mxv` of `line`, a next step that mxv printed,
+/// with `value` in place of its placeholder.
+fn filled<'a>(line: &'a str, value: &'a str) -> Vec<&'a str> {
+    line.split(' ')
+        .skip(1)
+        .map(|word| if word.starts_with('<') { value } else { word })
+        .collect()
+}
+
 #[test]
 fn add_to_a_workspace_with_a_workspace_manifest_needs_the_next_manifest_and_installs_it() {
     let setup = Setup::new();
@@ -359,20 +368,20 @@ fn add_to_a_workspace_with_a_workspace_manifest_needs_the_next_manifest_and_inst
     let (exit, document) = setup.json(&["add", "-w", "triage", "--repo", "web"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::manifest::needed", "{document}");
-    assert!(document.to_string().contains("--manifest"), "{document}");
+    assert_eq!(
+        document["recovery"]["then"],
+        serde_json::json!({
+            "kind": "run",
+            "call": "mxv add --workspace triage --repo web --manifest <FILE>",
+        }),
+        "{document}"
+    );
+    let line = document["recovery"]["then"]["call"].as_str().unwrap();
     assert!(!setup.workspace("triage").join("web").exists());
     let next = setup.root().join("next.toml");
     let text = "disposable = [\"api/data/cache/\", \"web/coverage/\"]\n\n[processes.server]\nargv = [\"true\"]\ncwd = \"api\"\n";
     write_text(&next, text);
-    let (exit, document) = setup.json(&[
-        "add",
-        "-w",
-        "triage",
-        "--repo",
-        "web",
-        "--manifest",
-        "next.toml",
-    ]);
+    let (exit, document) = setup.json(&filled(line, "next.toml"));
     assert_eq!(exit, 0, "{document}");
     assert_eq!(
         fs::read_to_string(setup.workspace("triage").join("mxv.toml")).unwrap(),
@@ -426,8 +435,15 @@ fn an_add_that_stopped_partway_is_resumed_by_the_same_add_and_refuses_any_other(
     let (exit, document) = setup.json(&["add", "-w", "triage", "--repo", "docs"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::checkout::incomplete", "{document}");
-    let text = document.to_string();
-    assert!(text.contains("--as web"), "{document}");
+    let resume = document["recovery"]["call"].as_str().unwrap().to_owned();
+    assert_eq!(
+        resume,
+        format!(
+            "mxv add --workspace triage --repo {} --as web",
+            setup.root().join("web").display()
+        ),
+        "{document}"
+    );
     assert!(!workspace.join("docs").exists());
 
     // The commands that act on the manifest refuse until the add resumes,
@@ -454,7 +470,7 @@ fn an_add_that_stopped_partway_is_resumed_by_the_same_add_and_refuses_any_other(
         assert_eq!(exit, 0, "{args:?}: {document}");
     }
 
-    let (exit, document) = setup.json(&["add", "-w", "triage", "--repo", "web"]);
+    let (exit, document) = setup.json(&filled(&resume, ""));
     assert_eq!(exit, 0, "{document}");
     assert_eq!(branch(&workspace.join("web")), "triage");
     let record: Value = serde_json::from_str(&setup.record("triage")).unwrap();
@@ -475,7 +491,10 @@ fn add_refuses_a_workspace_whose_one_checkout_has_a_folder_that_cannot_be_a_pref
         "{document}"
     );
     assert_eq!(document["fields"]["folder"], "_infra", "{document}");
-    assert!(document.to_string().contains("mxv new"), "{document}");
+    assert_eq!(
+        document["recovery"]["call"], "mxv new <NAME> --repo <PATH|ORIGIN> --as <FOLDER>",
+        "{document}"
+    );
     assert!(!setup.workspace("solo").join("api").exists());
 }
 

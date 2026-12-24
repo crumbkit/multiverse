@@ -2711,8 +2711,12 @@ when the directory holds work: a stash, a commit that origin lacks, an
 uncommitted change or untracked path, or an ignored path outside its
 disposable set, such as `.env`. Any other `mxv add` to that workspace,
 and `up`, `restart`, `ports reset` and `clean`, fail with
-`mxv::checkout::incomplete`, whose hint gives the command that resumes
-the unfinished checkout. `status`, `show`, `down`, `logs` and `remove`
+`mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
+the unfinished checkout. When the workspace has one other checkout and a
+workspace manifest, that `mxv add` needs `--manifest <FILE>` again, and the
+step says so. mxv does not record the `--manifest` or the `--no-clone` of a
+run that stopped, so in every other case the step leaves them out, and a
+workspace manifest that is there stays. `status`, `show`, `down`, `logs` and `remove`
 keep working. When a resumed `add` fails, it restores the workspace's
 earlier record and deletes the new clone, unless the clone finished and
 holds work; then it keeps both and fails with
@@ -2729,8 +2733,8 @@ it with the problem "mxv new did not finish it" and the repair
 `mxv::workspace::creating` where it fails with `mxv::workspace::exists` for
 a finished workspace, and `up`,
 `restart`, `ports reset`, `run`, `exec`, `pin`, `unpin`, `add`, `archive`
-and `clean` fail with `mxv::workspace::creating`, whose hint is
-`mxv remove NAME` and then `mxv new` again. `mxv reclaim` keeps such a
+and `clean` fail with `mxv::workspace::creating`, whose next step is
+`mxv remove NAME`, after which `mxv new` makes the workspace afresh. `mxv reclaim` keeps such a
 workspace with a reason. `status`, `show`, `down`, `logs` and `remove`
 keep working, and `mxv remove` and `mxv remove --force` remove it. A
 command that writes the record fails with `mxv::workspace::state_changed`
@@ -2747,11 +2751,12 @@ one on its next write. When an older mxv also left an archive of the name
 retiring without a workspace id, the write gives it none, because the two
 records count as one workspace only while neither holds an id. phase names
 a workspace's containers by that id, so `up`, `restart` and `run` then fail
-with `mxv::workspace::archive_unfinished` and start nothing. Its hint is
-`mxv archive NAME`, which finishes the archive that the older mxv started,
-or `mxv remove NAME` when `mxv archive` refuses. When the archive record
-cannot be read, the hint is `mxv remove NAME`, or moving the archive record
-aside by hand. `pin`, `ports reset`, `down` and
+with `mxv::workspace::archive_unfinished` and start nothing. Its next step
+is `mxv archive --workspace NAME`, which finishes the archive that the older
+mxv started. When the archive record cannot be read, the next step is
+`mxv list --archived`, which says why, and a person can then move the record
+aside by hand. In both cases a person can run `mxv remove NAME` in place of
+it. `pin`, `ports reset`, `down` and
 the other commands keep working.
 
 `mxv new` copies no template into a workspace of several repositories,

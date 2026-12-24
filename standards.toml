@@ -66,11 +66,11 @@ cases = ["lane", "multiverse", "postgres-18"]
 # adopted crumbkit 0.6.5's standard checked KIT-1 against mxv's code, the
 # review of crumbkit/multiverse#273, which took crumbkit 0.6.17 and named
 # mxv's usage-log switch MXV_USAGE_LOG, checked KIT-USE-1, and the review of
-# the pull request that took crumbkit 0.7.1, whose check_recoveries refuses
-# a command of mxv in a failure's prose, checked KIT-3. A row turns
-# stale after 90 days; nothing in multiverse asks for a new review sooner,
-# so a change to one of these rules or to the code it binds needs one by
-# hand.
+# the pull request that typed the steps of new, add, needs and clean checked
+# KIT-3, with the exception that crumbkit-standards.toml records. A row
+# turns stale after 90 days; nothing in multiverse asks for a new review
+# sooner, so a change to one of these rules or to the code it binds needs
+# one by hand.
 
 [[review]]
 rule = "crumbkit/KIT-1"
@@ -79,8 +79,8 @@ on = 2026-12-05
 
 [[review]]
 rule = "crumbkit/KIT-3"
-by = "the review report of the pull request that took crumbkit 0.7.1"
-on = 2026-12-23
+by = "the review report of the pull request that typed the steps of new, add, needs and clean"
+on = 2026-12-24
 
 [[review]]
 rule = "crumbkit/KIT-USE-1"

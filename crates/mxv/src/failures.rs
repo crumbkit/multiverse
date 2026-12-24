@@ -4,28 +4,25 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
+use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
 use multiverse::{Allow, BadName, Error, RepoUrlError, SshRefusal, printable};
 
+pub(crate) mod add;
 pub(crate) mod origin;
 mod recovery;
 mod removal;
+pub(crate) mod steps;
 #[cfg(test)]
 mod tests;
 mod texts;
 pub(crate) mod unfinished;
 
-use crate::command;
 use crate::question::seen;
-use origin::origin_recovery;
-use recovery::{
-    library_recovery, locked_recovery, remove_in_use_recovery, stashed_recovery, stray_recovery,
-    unpushed_recovery,
-};
+pub(crate) use recovery::GIT;
 pub(crate) use removal::{
     clean_disposable, clean_disposable_dry_run, remove_line, remove_volumes_line,
 };
-use removal::{forced, removal_after, removal_words, remove_words, run_removal, unmerged};
+use steps::steps;
 use texts::{bad_config, unpushed_text};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
@@ -489,6 +486,8 @@ pub(crate) enum MxvFailure {
         manifest: PathBuf,
         /// The folder of the workspace's one checkout.
         folder: String,
+        /// The `mxv add` that the caller ran, which the next step repeats.
+        given: Box<add::Given>,
     },
     /// An earlier `mxv add` left a checkout of the workspace unfinished,
     /// and this `mxv add` names another checkout.
@@ -497,8 +496,11 @@ pub(crate) enum MxvFailure {
         name: String,
         /// The folder of the unfinished checkout.
         folder: String,
-        /// The repository of the unfinished checkout.
+        /// The repository of the unfinished checkout, or the mirror of a
+        /// checkout made from an origin.
         repository: PathBuf,
+        /// The `mxv add` that resumes the checkout.
+        resume: Box<add::Resume>,
     },
     /// `mxv add` would prefix the names of the workspace's one checkout
     /// with its folder, which is not a folder name.
@@ -549,6 +551,10 @@ pub(crate) enum MxvFailure {
     NoLimit {
         /// The config file.
         path: PathBuf,
+        /// The `--idle` that the caller gave.
+        idle: Option<std::time::Duration>,
+        /// Whether the caller gave `--disposable`.
+        disposable: bool,
     },
     /// `mxv clean` could not delete every disposable path of a workspace.
     /// It deleted the others and reports them.
@@ -727,14 +733,6 @@ pub(crate) fn shown(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// Returns the keys that the config file may set, as a hint names them.
-fn settings() -> String {
-    let (last, rest) = crate::config::SETTINGS
-        .split_last()
-        .map_or(("", &[][..]), |(last, rest)| (*last, rest));
-    format!("{} and {last}", rest.join(", "))
-}
-
 impl Failure for MxvFailure {
     fn code(&self) -> Code<'_> {
         match self {
@@ -834,190 +832,11 @@ impl Failure for MxvFailure {
     }
 
     fn recovery(&self) -> Recovery {
-        match self {
-            Self::NotFound { .. } => Recovery::Run(Call::new(&["list"])),
-            Self::Replaced { .. } => Recovery::hint(
-                "run the command again, which acts on the workspace that holds the name now",
-            ),
-            Self::Creating { name } => Recovery::hint(format!(
-                "run `mxv remove {name}`, which removes what the stopped `mxv new` made, then `mxv new` again"
-            )),
-            Self::Exists { name } => Recovery::Run(Call::new(&["show"]).value("names", name)),
-            Self::BadName { .. } => Recovery::hint(
-                "use 1 to 64 letters, digits, '-', '_' and '.', starting with a letter or a digit",
-            ),
-            Self::Dirty { name, allow, .. } => {
-                removal_after("commit, stash or delete the changes", name, *allow)
-            }
-            Self::IgnoredFiles { name, allow, .. } => removal_after(
-                "move the ignored files you want to keep out of the checkout",
-                name,
-                *allow,
-            ),
-            Self::ManifestDisposable { name, .. } => clean_disposable_dry_run(name),
-            Self::Changed { name, allow } => {
-                Recovery::Run(Call::typed(remove_words(name, *allow, "--dry-run")))
-            }
-            Self::RemoveInUse { name, allow, .. } => remove_in_use_recovery(name, *allow),
-            Self::RepairChanged { name } => Recovery::hint(format!(
-                "run `mxv repair {name}` again, which asks about the records as they now stand"
-            )),
-            Self::RestoreChanged { name } => Recovery::Run(Call::typed(vec![
-                "restore".to_owned(),
-                name.clone(),
-                "--dry-run".to_owned(),
-            ])),
-            Self::Locked {
-                name,
-                repository,
-                path,
-                allow,
-                ..
-            } => locked_recovery(name, repository, path, *allow),
-            Self::StrayCommits {
-                name, path, allow, ..
-            } => stray_recovery(name, path, *allow),
-            Self::Unpushed {
-                name, path, allow, ..
-            } => unpushed_recovery(name, path, *allow),
-            Self::Stashed {
-                name, path, allow, ..
-            } => stashed_recovery(name, path, *allow),
-            Self::DirectoryTaken { path } => Recovery::hint(format!(
-                "choose another name, or move {} out of the way",
-                seen(path)
-            )),
-            Self::Unowned { path, .. } => Recovery::hint(format!(
-                "move {} out of the way, because git does not list it as a checkout, and run the removal again",
-                seen(path)
-            )),
-            Self::BranchExists { repository, branch } => Recovery::hint(format!(
-                "choose another name, or delete the branch {} in {}",
-                printable(branch),
-                seen(repository)
-            )),
-            Self::FolderTaken { repository, folder } => Recovery::hint(format!(
-                "give the checkout of {} another folder with `--as <FOLDER>` right after its `--repo`, because the folder {} is taken",
-                seen(repository),
-                printable(folder)
-            )),
-            Self::BadFolder { .. } => Recovery::hint(
-                "give the checkout a folder with `--as <FOLDER>` right after its `--repo`, of 1 to 64 lowercase letters, digits, '-', '_' and '.', starting with a letter or a digit, other than mxv.toml",
-            ),
-            Self::OriginRefused { refusal } => Recovery::hint(origin_recovery(*refusal)),
-            Self::CheckoutNotFound { name, .. } => {
-                Recovery::Run(Call::new(&["show"]).value("names", name))
-            }
-            Self::Worktrees { .. } => Recovery::Run(Call::new(&["new"]).arg("name").arg("repo")),
-            Self::ManifestNeeded {
-                name,
-                manifest,
-                folder,
-            } => Recovery::hint(format!(
-                "write the workspace manifest that the workspace reads once it has two checkouts, in a file outside the workspace, with each path relative to the workspace's directory, such as `cwd = \"{folder}\"` for a process that ran at the root of {folder}, and pass it to `mxv add -w {name} --manifest <FILE>`, which replaces {} with a copy of it and leaves your file as it is",
-                seen(manifest),
-                folder = printable(folder)
-            )),
-            Self::Incomplete {
-                name,
-                folder,
-                repository,
-            } => Recovery::hint(format!(
-                "finish the unfinished checkout first with {}, which resumes it, and then run this command again",
-                command::pasted(
-                    command::line(
-                        "mxv",
-                        &[&"add", &"-w", name, &"--repo", repository, &"--as", folder]
-                    ),
-                    &format!(
-                        "mxv add of {} as {}",
-                        command::named(&repository.display().to_string()),
-                        command::named(folder)
-                    )
-                )
-            )),
-            Self::ExistingFolderInvalid { name, folder, .. } => Recovery::hint(format!(
-                "mxv cannot rename the folder {} of the workspace {name}, so create a new workspace with every repository and a valid folder for each, such as `mxv new <NAME> --repo <PATH> --as <FOLDER> --repo <OTHER>`",
-                printable(folder)
-            )),
-            Self::ResumeBlocked { path, .. } => Recovery::hint(format!(
-                "look in {}, keep what you need somewhere else, delete the directory, and run the same `mxv add` again",
-                seen(path)
-            )),
-            Self::NoHome => Recovery::hint("set HOME to your home directory"),
-            Self::RelativeRoot { .. } => Recovery::hint(
-                "set MXV_ROOT to an absolute path, or unset it to use the config file or the default root",
-            ),
-            Self::BadConfig { path, line, .. } => Recovery::hint(match line {
-                Some(line) => format!(
-                    "fix line {line} of {}, which may set only {}",
-                    seen(path),
-                    settings()
-                ),
-                None => format!("fix {}, which may set only {}", seen(path), settings()),
-            }),
-            // Deleting an entry needs write permission on the directory
-            // that holds it, so the hint names that directory.
-            Self::PartlyCleaned { name, path, .. } => Recovery::hint(format!(
-                "give the directory {} write permission, or delete {} yourself, and run `mxv clean {name}` again",
-                seen(path.parent().unwrap_or(path)),
-                seen(path)
-            )),
-            Self::NoLimit { path } => Recovery::hint(format!(
-                "set `max_disposable = \"50GiB\"` in {}, or name the workspaces to clean, or pass `--all`",
-                seen(path)
-            )),
-            Self::ConfigUnreadable { path, .. } => {
-                Recovery::hint(format!("make {} a readable file, or remove it", seen(path)))
-            }
-            Self::Library(error) => library_recovery(error),
-        }
+        steps(self).recovery
     }
 
     fn alternatives(&self) -> Vec<Recovery> {
-        match self {
-            Self::Dirty { name, allow, .. } | Self::IgnoredFiles { name, allow, .. } => {
-                vec![run_removal(name, forced(*allow))]
-            }
-            Self::ManifestDisposable { name, allow, .. } => vec![
-                clean_disposable(name),
-                Recovery::Terminal(Call::typed(removal_words(name, *allow))),
-                run_removal(name, forced(*allow)),
-            ],
-            Self::StrayCommits { name, allow, .. } | Self::Unpushed { name, allow, .. } => {
-                vec![run_removal(name, unmerged(*allow))]
-            }
-            Self::Stashed { name, allow, .. } => vec![run_removal(name, forced(*allow))],
-            Self::NotFound { .. }
-            | Self::Replaced { .. }
-            | Self::Creating { .. }
-            | Self::Exists { .. }
-            | Self::BadName { .. }
-            | Self::Changed { .. }
-            | Self::RemoveInUse { .. }
-            | Self::RepairChanged { .. }
-            | Self::RestoreChanged { .. }
-            | Self::Locked { .. }
-            | Self::DirectoryTaken { .. }
-            | Self::Unowned { .. }
-            | Self::BranchExists { .. }
-            | Self::FolderTaken { .. }
-            | Self::BadFolder { .. }
-            | Self::OriginRefused { .. }
-            | Self::CheckoutNotFound { .. }
-            | Self::Worktrees { .. }
-            | Self::ManifestNeeded { .. }
-            | Self::Incomplete { .. }
-            | Self::ExistingFolderInvalid { .. }
-            | Self::ResumeBlocked { .. }
-            | Self::NoHome
-            | Self::RelativeRoot { .. }
-            | Self::BadConfig { .. }
-            | Self::ConfigUnreadable { .. }
-            | Self::NoLimit { .. }
-            | Self::PartlyCleaned { .. }
-            | Self::Library(_) => Vec::new(),
-        }
+        steps(self).alternatives
     }
 
     fn fields(&self) -> Vec<Field<'_>> {
@@ -1146,7 +965,7 @@ impl Failure for MxvFailure {
                 }
                 fields
             }
-            Self::ConfigUnreadable { path, .. } | Self::NoLimit { path } => {
+            Self::ConfigUnreadable { path, .. } | Self::NoLimit { path, .. } => {
                 vec![Field::new("path", shown(path))]
             }
             Self::PartlyCleaned {
@@ -1167,28 +986,7 @@ impl Failure for MxvFailure {
     }
 }
 
-/// Returns the recovery of a lock that another command holds, or of a
-/// Keychain that refused to delete a workspace's items.
-fn lock_recovery(error: &Error) -> Recovery {
-    if let Error::KeychainRefused { service, .. } = error {
-        Recovery::after(
-            format!(
-                "unlock the login keychain, or delete the items of the service {service} in Keychain Access"
-            ),
-            Then::Retry,
-        )
-    } else if let Error::GrantsBusy { .. } = error {
-        Recovery::hint(
-            "another mxv command is granting permissions to this repository; run the command again when it finishes",
-        )
-    } else {
-        Recovery::hint(
-            "wait for the other mxv command on this workspace to finish, such as an `mxv up` that waits for a unit to be ready, and run the command again",
-        )
-    }
-}
-
-/// Returns the values at fault in a failure of [`lock_recovery`]: the lock
+/// Returns the values at fault in a failure of a lock or a Keychain: the lock
 /// file, or the Keychain service and why it refused.
 fn lock_fields(error: &Error) -> Vec<Field<'_>> {
     if let Error::KeychainRefused { service, reason } = error {
@@ -1373,6 +1171,7 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
             name,
             manifest,
             folder,
+            ..
         } => vec![
             Field::new("name", name),
             Field::new("manifest", shown(manifest)),
@@ -1382,6 +1181,7 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
             name,
             folder,
             repository,
+            ..
         } => vec![
             Field::new("name", name),
             Field::new("folder", folder),
@@ -1444,6 +1244,7 @@ fn add_message(failure: &MxvFailure) -> String {
             name,
             manifest,
             folder,
+            ..
         } => format!(
             "the workspace {name} has one checkout, {}, and a workspace manifest {} whose paths are relative to that checkout, so mxv cannot tell which paths the workspace manifest of two checkouts names",
             printable(folder),
@@ -1453,6 +1254,7 @@ fn add_message(failure: &MxvFailure) -> String {
             name,
             folder,
             repository,
+            ..
         } => format!(
             "an earlier `mxv add` to the workspace {name} stopped before it finished the checkout {} of {}",
             printable(folder),
@@ -1463,7 +1265,7 @@ fn add_message(failure: &MxvFailure) -> String {
             folder,
             reason,
         } => format!(
-            "the folder {} of the one checkout of the workspace {name} is not a folder name, so it cannot prefix that checkout's names once the workspace has two checkouts: {}",
+            "the folder {} of the one checkout of the workspace {name} is not a folder name, so it cannot prefix that checkout's names once the workspace has two checkouts: {}; mxv cannot rename the folder, so create a workspace with every repository and a valid folder for each",
             printable(folder),
             printable(reason)
         ),
@@ -1649,7 +1451,7 @@ impl fmt::Display for MxvFailure {
                 "mxv cannot read the config file {}: {source}",
                 seen(path)
             ),
-            Self::NoLimit { path } => write!(
+            Self::NoLimit { path, .. } => write!(
                 formatter,
                 "--over-limit needs a limit, and the config file {} sets no `max_disposable`",
                 seen(path)

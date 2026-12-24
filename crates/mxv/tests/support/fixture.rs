@@ -35,8 +35,9 @@ pub(crate) struct Repositories {
 
 /// Returns a new directory of repositories: a bare `origin.git`, its clones
 /// `app` and `web`, a repository `plain` without an origin, a clone
-/// `fresh` of an origin without commits, and a clone `queried` whose
-/// origin is a URL with a query. The clone `app` also holds a branch named
+/// `fresh` of an origin without commits, a clone `queried` whose origin is a
+/// URL with a query, and a clone `hosted` whose origin is a hosted URL and
+/// whose `mxv.toml` declares the unit `server`. The clone `app` also holds a branch named
 /// `taken`.
 pub(crate) fn repositories() -> Repositories {
     let dir = tempfile::tempdir().unwrap();
@@ -76,6 +77,32 @@ pub(crate) fn repositories() -> Repositories {
             "https://example.invalid/acme/app?ref=main",
         ],
     );
+    git(&root, &["clone", "--quiet", "origin.git", "hosted"]);
+    let hosted = root.join("hosted");
+    git(
+        &hosted,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/acme/app",
+        ],
+    );
+    declare_server(&hosted);
     let path = root.to_str().unwrap().to_owned();
     Repositories { _dir: dir, path }
+}
+
+/// Writes an `mxv.toml` that declares the unit `server` into the checkout
+/// `dir`, as a person would by hand.
+fn declare_server(dir: &std::path::Path) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the fixture writes a file that a person would write by hand"
+    )]
+    std::fs::write(
+        dir.join("mxv.toml"),
+        "[processes.server]\nargv = [\"true\"]\n",
+    )
+    .unwrap();
 }

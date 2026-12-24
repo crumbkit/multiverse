@@ -12,7 +12,7 @@
 use std::fmt;
 use std::process::ExitCode;
 
-use crumbkit::{Batch, Code, Document, Failure, Recovery, Row, Run};
+use crumbkit::{Batch, Code, Document, Failure, Field, Recovery, Row, Run, Then};
 use multiverse::needs::follow::{
     self, Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, checkout_of,
     walk_needs,
@@ -23,8 +23,11 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::cli::AddArgs;
+use crate::command::{line, named};
 use crate::environment::Environment;
-use crate::failures::{CHECKOUT_NAME_TAKEN, MxvFailure};
+use crate::failures::add::Given;
+use crate::failures::steps::Steps;
+use crate::failures::{CHECKOUT_NAME_TAKEN, GIT, MxvFailure};
 use crate::run_failures::RunFailure;
 use crate::{processes, verbs};
 
@@ -32,7 +35,7 @@ use crate::{processes, verbs};
 mod tests;
 
 /// The code of a provider that mxv could not fetch.
-pub(crate) const NEEDS_UNREACHABLE: Code = Code::from_spelling("mxv::needs::unreachable");
+pub const NEEDS_UNREACHABLE: Code = Code::from_spelling("mxv::needs::unreachable");
 
 /// The document that `mxv add --needed` prints.
 pub(crate) const NEEDED: Document<Batch<NeededRow, crumbkit::Error>> = Document::new(
@@ -42,19 +45,10 @@ pub(crate) const NEEDED: Document<Batch<NeededRow, crumbkit::Error>> = Document:
     "Each need of the workspace's checkouts and of each provider that the walk added, with the checkout that provides it and what the walk did, and a failure for each provider that mxv could not fetch.",
 );
 
-/// A provider that mxv could not fetch.
-#[derive(Debug, Failure)]
-#[failure(
-    code = NEEDS_UNREACHABLE,
-    recovery = Recovery::hint(format!(
-        "check that you can fetch it, such as with {}, and run `mxv add --needed` again",
-        crate::command::pasted(
-            crate::command::line("git", &[&"ls-remote", &format!("https://{origin}")]),
-            "git ls-remote"
-        )
-    )),
-    field(origin = origin, consumer = consumer, need = need, reason = reason)
-)]
+/// A provider that mxv could not fetch. An origin that no command line
+/// prints leaves out the first of its steps, which `#[derive(Failure)]`
+/// cannot do, so the impl is written by hand.
+#[derive(Debug)]
 pub(crate) struct Unreachable {
     /// The provider's origin key.
     pub(crate) origin: String,
@@ -64,6 +58,48 @@ pub(crate) struct Unreachable {
     pub(crate) need: String,
     /// git's reason, which holds no password.
     pub(crate) reason: String,
+    /// The `mxv add --needed` that the caller ran, which the last step
+    /// repeats.
+    pub(crate) given: Given,
+}
+
+impl Unreachable {
+    /// Returns the next steps: the command that shows whether git can read
+    /// the provider's origin, and then the same `mxv add --needed`.
+    fn steps(&self) -> Steps {
+        let again = Recovery::after(
+            format!("check that you can fetch {}", named(&self.origin)),
+            Then::Run(self.given.again()),
+        );
+        let url = format!("https://{}", self.origin);
+        if line("git", &[&"ls-remote", &url]).is_none() {
+            return again.into();
+        }
+        Steps::from(Recovery::program(GIT, ["ls-remote", &url])).or(again)
+    }
+}
+
+impl Failure for Unreachable {
+    fn code(&self) -> Code<'_> {
+        NEEDS_UNREACHABLE
+    }
+
+    fn recovery(&self) -> Recovery {
+        self.steps().recovery
+    }
+
+    fn alternatives(&self) -> Vec<Recovery> {
+        self.steps().alternatives
+    }
+
+    fn fields(&self) -> Vec<Field<'_>> {
+        vec![
+            Field::new("origin", &self.origin),
+            Field::new("consumer", &self.consumer),
+            Field::new("need", &self.need),
+            Field::new("reason", &self.reason),
+        ]
+    }
 }
 
 impl fmt::Display for Unreachable {
@@ -85,14 +121,7 @@ impl std::error::Error for Unreachable {}
 #[derive(Debug, Failure)]
 #[failure(
     code = CHECKOUT_NAME_TAKEN,
-    recovery = Recovery::hint(format!(
-        "give the checkout of {} another folder with {}, and run `mxv add --needed` again",
-        crate::command::named(second),
-        crate::command::line("mxv", &[&"add", &"--repo", second, &"--as"]).map_or_else(
-            || "`mxv add` and `--as <FOLDER>`".to_owned(),
-            |line| format!("`{line} <FOLDER>`")
-        )
-    )),
+    recovery = Recovery::Run(given.in_another_folder(second)),
     field(folder = folder, first = first, second = second)
 )]
 pub(crate) struct SharedFolder {
@@ -102,6 +131,9 @@ pub(crate) struct SharedFolder {
     pub(crate) first: String,
     /// The origin key of the provider that the walk found second.
     pub(crate) second: String,
+    /// The `mxv add --needed` that the caller ran, whose workspace and
+    /// flags the next step keeps.
+    pub(crate) given: Given,
 }
 
 impl fmt::Display for SharedFolder {
@@ -121,14 +153,15 @@ impl std::error::Error for SharedFolder {}
 /// Returns the failure of `clash`: [`MxvFailure::FolderTaken`], which
 /// `mxv add` of the provider would print, when a checkout of the workspace
 /// has the folder, or [`SharedFolder`] when an earlier provider of the walk
-/// would take it.
-fn refused(clash: Clash) -> crumbkit::Error {
+/// would take it. `given` is what the caller gave.
+fn refused(clash: Clash, given: Given) -> crumbkit::Error {
     let second = key_of(&clash.origin);
     match clash.holder {
         Holder::Provider(first) => SharedFolder {
             folder: clash.folder,
             first: key_of(&first),
             second,
+            given,
         }
         .into(),
         Holder::Checkout | _ => MxvFailure::FolderTaken {
@@ -182,6 +215,7 @@ fn needed(
         None => processes::current(&verbs::store(environment)?, environment)?
             .ok_or(RunFailure::NotCurrent)?,
     };
+    let given = Given::new(args, workspace.name.as_str(), output.is_dry_run());
     let start = consumers(&workspace)?;
     let mirrors = environment.mirrors()?;
     let found = |origin: &RepoOrigin| checkout_of(&workspace, Some(&mirrors), origin);
@@ -210,7 +244,7 @@ fn needed(
             .iter()
             .map(|checkout| checkout.name.as_str()),
     ) {
-        return Err(refused(clash));
+        return Err(refused(clash, given));
     }
     crate::say(
         &walk
@@ -222,7 +256,7 @@ fn needed(
     if !output.is_dry_run() {
         add_each(output, environment, &workspace, args, &mut walk)?;
     }
-    Ok(batch(&walk))
+    Ok(batch(&walk, &given))
 }
 
 /// Adds each provider of `walk` to `workspace` with `mxv add`, in the
@@ -251,7 +285,9 @@ fn add_each(
                 None
             },
             dry_run: args.dry_run,
-            needed: false,
+            // `verbs::add` reads the flag only for the next step of a
+            // refusal, which repeats the caller's `--needed`.
+            needed: true,
         };
         verbs::add(output, environment, &add)?;
         walk.added(folder);
@@ -301,8 +337,8 @@ fn key_of(origin: &RepoOrigin) -> String {
 }
 
 /// Returns the rows of `walk`, with a failure after them for each provider
-/// that mxv could not fetch.
-fn batch(walk: &Walk) -> Batch<NeededRow, crumbkit::Error> {
+/// that mxv could not fetch. `given` is what the caller gave.
+fn batch(walk: &Walk, given: &Given) -> Batch<NeededRow, crumbkit::Error> {
     let unreachable: Vec<&follow::Needed> = walk
         .rows
         .iter()
@@ -329,6 +365,7 @@ fn batch(walk: &Walk) -> Batch<NeededRow, crumbkit::Error> {
             consumer: row.consumer.clone(),
             need: row.need.name.clone(),
             reason: row.reason.clone().unwrap_or_default(),
+            given: given.clone(),
         }
         .into()));
     }

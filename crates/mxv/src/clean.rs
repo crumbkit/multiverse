@@ -502,7 +502,7 @@ fn measure(
     now: SystemTime,
     idle: Duration,
 ) -> Result<Candidate, MxvFailure> {
-    processes::refuse_unfinished(&workspace)?;
+    processes::refuse_unfinished(&workspace, Some(&environment.mirrors()?))?;
     let usage = workspaces.disk_usage(&workspace)?;
     let running = processes::running(environment, &workspace)?;
     // No phase pids: `busy` checks `running` first, so a workspace with
@@ -698,6 +698,8 @@ pub(crate) fn clean(
         let config = environment.config()?;
         let limit = config.max_disposable.ok_or(MxvFailure::NoLimit {
             path: environment.config_file()?,
+            idle: args.idle,
+            disposable: args.disposable,
         })?;
         (Limit::Total(limit), Archiving::Off)
     } else {

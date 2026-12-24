@@ -5,6 +5,7 @@ use std::fmt;
 use crumbkit::{Call, Code, Failure, Recovery};
 use multiverse::{RepoUrlError, printable, quoted};
 
+use crate::failures::steps::retry_after;
 use crate::needs::{origin_missing, origin_not_hosted};
 
 /// The code of a directory that is missing or outside any git checkout.
@@ -106,9 +107,7 @@ fn incomplete_recovery(tables: usize, binds: usize) -> Recovery {
         (0, _) => "bind",
         _ => "table or bind",
     };
-    Recovery::hint(format!(
-        "fix each {what} that a cause names, then run the same command again"
-    ))
+    retry_after(format!("fix each {what} that a cause names"))
 }
 
 /// Returns `count` and `noun`, plural unless `count` is 1, such as

@@ -2,10 +2,11 @@
 //! values that a shell would split or expand, and the check that reads each
 //! printed command line back through sh, bash, zsh and fish.
 
-use clap::CommandFactory as _;
+use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Recovery, RenderCall as _, Then};
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Verb};
+use crate::failures::add::Given;
 
 /// The values that each place puts into its command lines, each of which a
 /// shell would split, expand or read as something else when unquoted.
@@ -37,6 +38,27 @@ pub(crate) fn run_line(recovery: &Recovery) -> String {
         panic!("{recovery:?} runs no command")
     };
     format!("`{}`", call.render(&mut Cli::command()).unwrap())
+}
+
+/// Returns the command line of another program that `recovery` runs, with
+/// each word quoted as crumbkit quotes it, between backticks as a `help:`
+/// line shows it. A program holds its name for crumbkit alone, so the
+/// caller gives it as `name`.
+pub(crate) fn program_line(recovery: &Recovery, name: &str) -> String {
+    let Recovery::Program { args, .. } = recovery else {
+        panic!("{recovery:?} runs no other program")
+    };
+    let words: Vec<&dyn super::Word> = args.iter().map(|arg| arg as &dyn super::Word).collect();
+    super::pasted(super::line(name, &words), "no line")
+}
+
+/// Returns what a caller of `mxv add -w triage` with `words` gave.
+pub(crate) fn given(words: &[&str]) -> Given {
+    let line = ["mxv", "add", "-w", "triage"].iter().chain(words);
+    let Verb::Add(args) = Cli::try_parse_from(line).unwrap().verb else {
+        panic!("{words:?} are not words of mxv add")
+    };
+    Given::new(&args, "triage", words.contains(&"--dry-run"))
 }
 
 /// Returns whether `text` holds no command line of `program` between

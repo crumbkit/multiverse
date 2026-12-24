@@ -111,6 +111,7 @@ pub use crate::failures::{
     WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WRONG_LOCK,
 };
 #[doc(hidden)]
+pub use crate::needed::NEEDS_UNREACHABLE;
 pub use crate::needs::{NEEDS_NO_ORIGIN, NEEDS_NOT_A_CHECKOUT};
 #[doc(hidden)]
 pub use crate::proxy::{
@@ -153,6 +154,11 @@ pub const CODES: &[Code<'static>] = failures::CODES;
 /// crumbkit-test's codes, recovery and twin checks beside [`CODES`].
 #[doc(hidden)]
 pub const NEEDS_CODES: &[Code<'static>] = needs::NeedsFailure::CODES;
+
+/// Every failure code that only `mxv add --needed` has, which the tests
+/// pass to crumbkit-test's codes, recovery and twin checks beside [`CODES`].
+#[doc(hidden)]
+pub const NEEDED_CODES: &[Code<'static>] = &[NEEDS_UNREACHABLE];
 
 /// Every failure code of the `mxv proxy` commands and of the warnings that
 /// the lifecycle verbs print, which the tests pass to crumbkit-test's

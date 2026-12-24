@@ -453,6 +453,15 @@ fn over_limit_without_a_limit_in_the_config_file_fails_with_no_limit() {
         document["recovery"].to_string().contains("max_disposable"),
         "{document}"
     );
+    let (_, document) = setup.json(&["clean", "--over-limit", "--idle", "2h", "--disposable"]);
+    let call = document["alternatives"][0]["call"].as_str().unwrap();
+    assert_eq!(
+        call, "mxv clean --all --idle 7200s --disposable --dry-run",
+        "{document}"
+    );
+    let words: Vec<&str> = call.split(' ').skip(1).collect();
+    let (exit, document) = setup.json(&words);
+    assert_eq!(exit, 0, "{document}");
 }
 
 /// Writes an ignored `node_modules/` and `target/` into the clone, as an
@@ -537,7 +546,7 @@ fn a_path_that_cannot_be_deleted_in_full_fails_its_workspace_and_names_the_entry
     assert_eq!(failure["code"], "mxv::file::unwritable", "{document}");
     let path = failure["fields"]["path"].as_str().unwrap();
     assert!(path.ends_with("target/locked/app"), "{document}");
-    let hint = failure["recovery"]["text"].as_str().unwrap();
+    let hint = failure["recovery"]["repair"].as_str().unwrap();
     assert!(
         hint.contains(&format!("directory {} write", locked.display())),
         "{hint}"
@@ -563,7 +572,7 @@ fn the_refusal_of_clean_escapes_the_path_that_it_cannot_delete() {
     let failure = &document["failures"][0];
     let path = failure["fields"]["path"].as_str().unwrap();
     assert!(path.contains("li\u{2028}ne"), "{document}");
-    for text in [&failure["message"], &failure["recovery"]["text"]] {
+    for text in [&failure["message"], &failure["recovery"]["repair"]] {
         let text = text.as_str().unwrap();
         assert!(
             text.contains("li\\u{2028}ne co\\u{200b}py re\\u{202e}verse"),

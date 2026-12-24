@@ -31,6 +31,7 @@ mod host_tests;
 #[cfg(test)]
 mod multi_tests;
 mod provider;
+mod resume;
 mod source;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -1855,9 +1856,7 @@ impl<B: Backend> Workspaces<B> {
                         workspace,
                     });
                 }
-                workspace
-                    .checkouts
-                    .retain(|checkout| checkout.commit.is_some() || checkout.name != folder);
+                workspace.leave_out_unfinished(&folder);
                 true
             }
             None => false,
@@ -1901,9 +1900,7 @@ impl<B: Backend> Workspaces<B> {
             });
         }
         if manifest.is_none()
-            && !workspace.has_several_checkouts()
-            && workspace.manifest_inputs().workspace.is_some()
-            && let Some(first) = workspace.checkouts.first()
+            && let Some(first) = workspace.checkout_that_needs_manifest()
         {
             return Ok(AddOutcome::ManifestNeeded {
                 manifest: workspace.manifest_file(),

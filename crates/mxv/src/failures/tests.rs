@@ -5,6 +5,7 @@ use super::{
     MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, SSH_AUTHENTICATION_FAILED,
     SSH_HOST_KEY_CHANGED, SSH_HOST_KEY_UNVERIFIED, WORKSPACE_NOT_FOUND,
 };
+use crate::command::testing::{program_line, run_line};
 
 #[test]
 fn a_record_that_is_gone_at_a_write_reads_as_a_workspace_that_is_not_found() {
@@ -33,10 +34,7 @@ fn a_workspace_replaced_during_a_lock_wait_is_not_found_and_names_the_new_stable
         failure.to_string(),
         "the workspace triage was archived or removed while mxv waited for its lock, and another workspace, with the stable id 0123456789abcdef0123456789abcdef, took the name, so mxv changed nothing; run the command again to act on the new workspace"
     );
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{failure:?} offers no hint");
-    };
-    assert!(hint.contains("run the command again"), "{hint}");
+    assert_eq!(failure.recovery(), Recovery::Retry);
 }
 
 #[test]
@@ -75,8 +73,11 @@ fn a_stopped_restore_beside_the_persons_files_names_them_and_says_to_move_them()
         "a stopped restore of triage made the directory /work/triage, which now holds entries that the restore did not make, so mxv deleted nothing and kept the record of what the restore made: mine.txt, notes"
     );
     assert_eq!(
-        hint(&failure),
-        "move or delete these entries of /work/triage, which the stopped restore did not make, and run the command again: mine.txt, notes"
+        failure.recovery(),
+        Recovery::after(
+            "move or delete the entries mine.txt, notes of /work/triage, which the stopped restore did not make",
+            Then::Retry
+        )
     );
     let fields: Vec<String> = failure
         .fields()
@@ -100,12 +101,17 @@ fn ssh_refused(refusal: SshRefusal, port: Option<u16>) -> MxvFailure {
     })
 }
 
-/// Returns the advice of `failure`'s recovery.
-fn hint(failure: &MxvFailure) -> String {
-    let Recovery::Hint(text) = failure.recovery() else {
-        panic!("{failure:?} offers no advice");
+/// Returns the repair of `failure`'s recovery, after which the same command
+/// runs again.
+fn repair(failure: &MxvFailure) -> String {
+    let Recovery::After {
+        repair,
+        then: Then::Retry,
+    } = failure.recovery()
+    else {
+        panic!("{failure:?} offers no repair before the same command");
     };
-    text
+    repair
 }
 
 #[test]
@@ -130,14 +136,14 @@ fn each_ssh_refusal_has_its_own_code_and_names_the_remote_and_the_host() {
         ] {
             assert!(fields.contains(value), "{value} is missing from {fields}");
         }
-        assert!(hint(&failure).contains("git.example.com"), "{failure:?}");
+        assert!(repair(&failure).contains("git.example.com"), "{failure:?}");
     }
-    let unverified = hint(&ssh_refused(SshRefusal::HostKeyUnverified, Some(2222)));
+    let unverified = repair(&ssh_refused(SshRefusal::HostKeyUnverified, Some(2222)));
     assert!(
         unverified.contains("`ssh -p 2222 git@git.example.com`"),
         "{unverified}"
     );
-    let changed = hint(&ssh_refused(SshRefusal::HostKeyChanged, Some(2222)));
+    let changed = repair(&ssh_refused(SshRefusal::HostKeyChanged, Some(2222)));
     assert!(
         changed.contains("`ssh-keygen -R '[git.example.com]:2222'`"),
         "{changed}"
@@ -163,9 +169,9 @@ fn a_command_in_an_ssh_recovery_holds_a_login_only_when_a_shell_reads_it_as_writ
             message: String::new(),
         });
         assert!(
-            hint(&failure).contains(words),
+            repair(&failure).contains(words),
             "{login}: {}",
-            hint(&failure)
+            repair(&failure)
         );
     }
 }
@@ -175,11 +181,14 @@ fn a_command_in_a_fetch_recovery_holds_an_origin_only_when_a_shell_reads_it_as_w
     for (origin, word) in [
         (
             "https://example.invalid/acme/app",
-            "https://example.invalid/acme/app",
+            Some("https://example.invalid/acme/app"),
         ),
-        ("ssh://a;id@example.invalid/acme/app", "<ORIGIN>"),
-        ("https://example.invalid/acme/$(id)", "<ORIGIN>"),
-        ("git@git.sr.ht:~someone/app", "'git@git.sr.ht:~someone/app'"),
+        ("ssh://a;id@example.invalid/acme/app", None),
+        ("https://example.invalid/acme/$(id)", None),
+        (
+            "git@git.sr.ht:~someone/app",
+            Some("'git@git.sr.ht:~someone/app'"),
+        ),
     ] {
         let origin = Box::new(multiverse::RepoUrl::parse(origin).unwrap());
         let fetch = MxvFailure::from(multiverse::Error::MirrorFetchFailed {
@@ -188,26 +197,31 @@ fn a_command_in_a_fetch_recovery_holds_an_origin_only_when_a_shell_reads_it_as_w
             message: String::new(),
             record_removed: false,
         });
-        assert!(
-            hint(&fetch).contains(&format!("`git ls-remote {word}`")),
-            "{}",
-            hint(&fetch)
-        );
-        assert_eq!(
-            hint(&fetch).contains("replacing <ORIGIN> with the origin that the error names"),
-            word == "<ORIGIN>",
-            "{}",
-            hint(&fetch)
-        );
         let branch = MxvFailure::from(multiverse::Error::OriginNoBranch {
             origin,
             mirror: "/srv/mirror.git".into(),
         });
-        assert!(
-            hint(&branch).contains(&format!("`git ls-remote --symref {word} HEAD`")),
-            "{}",
-            hint(&branch)
-        );
+        let Some(word) = word else {
+            for failure in [&fetch, &branch] {
+                assert!(!repair(failure).contains('`'), "{failure:?}");
+                assert!(failure.alternatives().is_empty(), "{failure:?}");
+            }
+            continue;
+        };
+        for (failure, line) in [
+            (&fetch, format!("`git ls-remote {word}`")),
+            (&branch, format!("`git ls-remote --symref {word} HEAD`")),
+        ] {
+            assert_eq!(program_line(&failure.recovery(), "git"), line);
+            let [
+                Recovery::After {
+                    then: Then::Retry, ..
+                },
+            ] = failure.alternatives()[..]
+            else {
+                panic!("{failure:?} offers no repair after the check");
+            };
+        }
     }
 }
 
@@ -219,22 +233,20 @@ fn a_removed_mirror_record_asks_only_for_the_command_again() {
         message: String::new(),
         record_removed: true,
     });
-    assert_eq!(
-        hint(&failure),
-        "run the command again to fetch the mirror from its origin"
-    );
+    assert_eq!(failure.recovery(), Recovery::Retry);
+    assert!(failure.alternatives().is_empty(), "{failure:?}");
 }
 
 #[test]
 fn the_recovery_of_a_changed_host_key_never_tells_the_person_to_accept_it() {
-    let changed = hint(&ssh_refused(SshRefusal::HostKeyChanged, None));
+    let changed = repair(&ssh_refused(SshRefusal::HostKeyChanged, None));
     assert!(!changed.contains("yes"), "{changed}");
     assert!(changed.contains("find out why"), "{changed}");
     assert!(
         changed.contains("`ssh-keygen -R git.example.com`"),
         "{changed}"
     );
-    let unverified = hint(&ssh_refused(SshRefusal::HostKeyUnverified, None));
+    let unverified = repair(&ssh_refused(SshRefusal::HostKeyUnverified, None));
     assert!(
         unverified.contains("compare the fingerprint"),
         "{unverified}"
@@ -248,79 +260,163 @@ fn a_record_whose_state_changed_at_a_write_asks_for_the_command_again() {
     });
 
     assert_eq!(failure.code(), super::WORKSPACE_STATE_CHANGED);
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{failure:?} offers no hint");
-    };
-    assert!(hint.contains("run the command again"), "{hint}");
+    assert_eq!(failure.recovery(), Recovery::Retry);
 }
 
 #[test]
-fn a_workspace_that_mxv_new_did_not_finish_names_mxv_remove_and_then_mxv_new() {
+fn a_workspace_that_mxv_new_did_not_finish_runs_its_removal_without_yes() {
     let failure = MxvFailure::Creating {
         name: "triage".to_owned(),
     };
 
     assert_eq!(failure.code(), super::WORKSPACE_CREATING);
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{failure:?} offers no hint");
-    };
-    assert!(hint.contains("`mxv remove triage`"), "{hint}");
-    assert!(hint.contains("`mxv new`"), "{hint}");
+    assert_eq!(run_line(&failure.recovery()), "`mxv remove triage`");
 }
 
 #[test]
-fn a_library_error_that_mxv_gives_no_recovery_of_its_own_offers_a_retry() {
+fn a_library_error_that_no_command_reaches_reads_as_a_defect_of_mxv_to_report() {
     // `From` turns a missing record into a workspace that is not found, so
-    // only a failure built by hand reaches the fallback arm.
+    // only a failure built by hand reaches this arm.
     let failure = MxvFailure::Library(multiverse::Error::RecordMissing {
         name: "triage".parse().unwrap(),
     });
 
-    assert_eq!(failure.recovery(), Recovery::Retry);
-}
-
-#[test]
-fn a_library_error_that_mxv_gives_a_recovery_of_its_own_offers_that_recovery() {
-    let failure = MxvFailure::Library(multiverse::Error::StateChanged {
-        name: "triage".parse().unwrap(),
-    });
-
-    assert_ne!(failure.recovery(), Recovery::Retry);
-}
-
-/// Returns the area, the reason and the hint of the failure of a workspace
-/// without a stable id beside an archive record, which is `readable` or not.
-fn archive_unfinished(readable: bool) -> ((String, String), String) {
-    let failure = MxvFailure::from(multiverse::Error::ArchiveUnfinished {
-        name: "triage".parse().unwrap(),
-        readable,
-    });
     let Recovery::Hint(hint) = failure.recovery() else {
         panic!("{failure:?} offers no hint");
     };
-    let code = failure.code();
-    ((code.area().to_owned(), code.reason().to_owned()), hint)
+    assert!(hint.contains("this is a defect of mxv"), "{hint}");
+}
+
+/// Returns the failure of a workspace without a stable id beside an archive
+/// record, which is `readable` or not.
+fn archive_unfinished(readable: bool) -> MxvFailure {
+    MxvFailure::from(multiverse::Error::ArchiveUnfinished {
+        name: "triage".parse().unwrap(),
+        readable,
+    })
 }
 
 #[test]
-fn a_workspace_without_an_id_beside_an_older_unfinished_archive_names_mxv_archive() {
-    let (code, hint) = archive_unfinished(true);
-    assert_eq!(
-        code,
-        ("workspace".to_owned(), "archive_unfinished".to_owned())
-    );
-    assert!(hint.contains("`mxv archive triage`"), "{hint}");
+fn a_workspace_without_an_id_beside_an_older_archive_runs_an_archive_or_leaves_a_person_the_removal()
+ {
+    for (readable, first) in [
+        (true, "`mxv archive --workspace triage`"),
+        (false, "`mxv list --archived`"),
+    ] {
+        let failure = archive_unfinished(readable);
+        assert_eq!(failure.code(), super::WORKSPACE_ARCHIVE_UNFINISHED);
+        assert_eq!(run_line(&failure.recovery()), first);
+        assert_eq!(
+            failure.alternatives(),
+            [Recovery::Terminal(
+                Call::new(&["remove"]).value("name", "triage")
+            )]
+        );
+    }
 }
 
 #[test]
-fn a_workspace_without_an_id_beside_an_unreadable_archive_record_names_mxv_remove() {
-    let (code, hint) = archive_unfinished(false);
+fn a_removal_of_a_workspace_in_use_stops_the_process_first_and_forces_last() {
+    let failure = MxvFailure::RemoveInUse {
+        name: "triage".to_owned(),
+        reason: "the process 7 works in it".to_owned(),
+        allow: Allow {
+            delete_unmerged: true,
+            ..Allow::default()
+        },
+    };
+
     assert_eq!(
-        code,
-        ("workspace".to_owned(), "archive_unfinished".to_owned())
+        crate::command::testing::advice(&failure.recovery()),
+        "stop that process or move it out of the workspace"
     );
-    assert!(hint.contains("`mxv remove triage`"), "{hint}");
-    assert!(!hint.contains("`mxv archive triage`"), "{hint}");
+    assert_eq!(
+        run_line(&failure.recovery()),
+        "`mxv remove triage --delete-unmerged --yes`"
+    );
+    let [forced] = failure.alternatives().try_into().unwrap();
+    assert_eq!(
+        crate::command::testing::advice(&forced),
+        "check that the workspace holds no uncommitted change, stash or ignored file that you want to keep, because the command deletes them"
+    );
+    assert_eq!(
+        run_line(&forced),
+        "`mxv remove triage --force --delete-unmerged --yes`"
+    );
+}
+
+#[test]
+fn a_repair_that_deletes_data_comes_after_the_one_that_keeps_it() {
+    let path = || std::path::PathBuf::from("/s/triage.json");
+    let corrupt = multiverse::Error::CorruptRecord {
+        path: path(),
+        source: serde_json::from_str::<u8>("x").unwrap_err(),
+    };
+    let mismatched = multiverse::Error::MismatchedRecord {
+        path: path(),
+        name: "other".to_owned(),
+    };
+    for (failure, keeps, deletes) in [
+        (
+            MxvFailure::from(corrupt),
+            "repair /s/triage.json",
+            "delete /s/triage.json, which makes mxv forget that workspace",
+        ),
+        (
+            MxvFailure::from(mismatched),
+            "rename /s/triage.json to the name that it holds",
+            "delete /s/triage.json, which makes mxv forget that workspace",
+        ),
+        (
+            MxvFailure::ConfigUnreadable {
+                path: path(),
+                source: std::io::Error::other("denied"),
+            },
+            "make /s/triage.json a readable file",
+            "remove /s/triage.json",
+        ),
+        (
+            MxvFailure::PartlyCleaned {
+                name: "triage".to_owned(),
+                path: path(),
+                deleted: Vec::new(),
+                failed: Vec::new(),
+                freed: 0,
+            },
+            "give the directory /s write permission",
+            "delete /s/triage.json yourself",
+        ),
+    ] {
+        assert_eq!(failure.recovery(), Recovery::after(keeps, Then::Retry));
+        assert_eq!(
+            failure.alternatives(),
+            [Recovery::after(deletes, Then::Retry)]
+        );
+    }
+}
+
+#[test]
+fn a_clean_without_a_limit_offers_a_dry_run_of_every_workspace_with_the_flags_given() {
+    for (idle, disposable, runs) in [
+        (None, false, "`mxv clean --all --dry-run`"),
+        (
+            Some(std::time::Duration::from_secs(7200)),
+            true,
+            "`mxv clean --all --idle 7200s --disposable --dry-run`",
+        ),
+    ] {
+        let failure = MxvFailure::NoLimit {
+            path: "/c/config.toml".into(),
+            idle,
+            disposable,
+        };
+        assert_eq!(
+            repair(&failure),
+            "set `max_disposable = \"50GiB\"` in /c/config.toml"
+        );
+        let [shows] = failure.alternatives().try_into().unwrap();
+        assert_eq!(run_line(&shows), runs);
+    }
 }
 
 #[test]
@@ -497,7 +593,31 @@ fn an_add_to_a_workspace_of_git_worktrees_offers_a_new_workspace() {
         "the workspace triage holds git worktrees, and mxv adds checkouts only to a workspace of clones, so create one with every repository"
     );
     assert_eq!(
-        crate::command::testing::run_line(&failure.recovery()),
+        run_line(&failure.recovery()),
         "`mxv new <NAME> --repo <PATH|ORIGIN>`"
+    );
+}
+
+#[test]
+fn a_checkout_that_needs_its_repository_and_a_manifest_asks_for_both_before_one_command() {
+    let failure = MxvFailure::Incomplete {
+        name: "triage".to_owned(),
+        folder: "web".to_owned(),
+        repository: "/r/web".into(),
+        resume: Box::new(super::add::Resume {
+            repo: Some("/r/web".into()),
+            gone: Some("/r/web".into()),
+            manifest: Some(("/w/triage/mxv.toml".into(), "api".to_owned())),
+        }),
+    };
+
+    let repair = crate::command::testing::advice(&failure.recovery());
+    assert!(
+        repair.starts_with("put the repository /r/web back, because mxv resumes the checkout only from there; write the workspace manifest"),
+        "{repair}"
+    );
+    assert_eq!(
+        run_line(&failure.recovery()),
+        "`mxv add --workspace triage --repo /r/web --as web --manifest <FILE>`"
     );
 }

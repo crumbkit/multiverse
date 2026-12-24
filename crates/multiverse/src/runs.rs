@@ -556,6 +556,12 @@ impl Runs {
         self
     }
 
+    /// Returns the directory that [`Runs::with_mirrors`] named.
+    #[must_use]
+    pub fn mirrors(&self) -> Option<&Path> {
+        self.mirrors.as_deref()
+    }
+
     /// Returns these run files with `dir`, such as
     /// `$XDG_DATA_HOME/mxv/services`, as the directory of the workspaces'
     /// service data, which holds each workspace's PostgreSQL cluster and
