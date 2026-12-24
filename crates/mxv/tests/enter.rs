@@ -1,8 +1,8 @@
-//! Tests of the command line that mxv teaches for entering a workspace. A
-//! shell takes `cd ""` as a success, so the line runs `mxv cd` once on its
-//! own first, and a failure there stops it. One test reads every text that
-//! mxv ships or prints, and the others run the taught lines in sh, bash, zsh
-//! and fish.
+//! Tests of the command line that mxv teaches for entering a workspace. sh,
+//! bash and zsh take `cd ""` as a success, and fish refuses it, so the line
+//! runs `mxv cd` once on its own first, and a failure there stops it. One
+//! test reads every text that mxv ships or prints, and the others run the
+//! taught lines in sh, bash, zsh and fish.
 
 #![cfg(test)]
 #![cfg(unix)]
@@ -26,10 +26,22 @@ use crate::support::{GIT_ENV, PATH, repository};
 /// it without a dollar sign.
 const INNER: &str = "(mxv cd ";
 
-/// Returns `text` with each run of white space as one space, and with the
-/// quotation marks that a Rust or JSON string escapes as plain ones.
+/// Returns `text` with each run of white space as one space, without the
+/// slashes that start a line of a Rust comment and the backslash that breaks
+/// a line of a Rust string, and with the quotation marks that a Rust or JSON
+/// string escapes as plain ones.
 fn flat(text: &str) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<&str> = text
+        .lines()
+        .flat_map(|line| {
+            let line = line.trim();
+            let line = ["///", "//!", "//"]
+                .iter()
+                .find_map(|slashes| line.strip_prefix(slashes))
+                .unwrap_or(line);
+            line.strip_suffix('\\').unwrap_or(line).split_whitespace()
+        })
+        .collect();
     words.join(" ").replace("\\\"", "\"")
 }
 
@@ -38,21 +50,37 @@ fn taught(words: &str) -> String {
     format!("mxv cd {words} && cd \"$(mxv cd {words})\"")
 }
 
+/// Returns the arguments of the `mxv cd` that `code` runs, which may have
+/// flags of mxv before `cd`, or `None` when it runs another command.
+fn cd_words(code: &str) -> Option<&str> {
+    let words = code.trim_start().strip_prefix("mxv ")?;
+    if words.starts_with('-') {
+        return words.split_once(" cd ").map(|(_, words)| words);
+    }
+    words.strip_prefix("cd ")
+}
+
 /// Returns the arguments of each `mxv cd` that `text` runs in a command
-/// substitution, with whether the taught line holds it.
+/// substitution, with whether the taught line holds it. A substitution is in
+/// parentheses, or in the backquotes right after a `cd`. Other backquotes
+/// quote code in Markdown.
 fn entries(text: &str) -> Vec<(String, bool)> {
     let text = flat(text);
-    text.match_indices(INNER)
-        .map(|(at, _)| {
-            let rest = &text[at + INNER.len()..];
-            let words = rest.split(')').next().unwrap();
+    text.match_indices(['(', '`'])
+        .filter_map(|(at, open)| {
+            let before = &text[..at];
+            let close = if open == "(" { ')' } else { '`' };
+            if close == '`' && !(before.ends_with("cd ") || before.ends_with("cd \"")) {
+                return None;
+            }
+            let code = text[at + 1..].split(close).next().unwrap();
+            let words = cd_words(code)?;
             let line = taught(words);
-            let before = line.find(INNER).unwrap();
             let held = at
-                .checked_sub(before)
+                .checked_sub(line.find(INNER).unwrap())
                 .and_then(|start| text.get(start..))
                 .is_some_and(|text| text.starts_with(&line));
-            (words.to_owned(), held)
+            Some((words.to_owned(), held))
         })
         .collect()
 }
@@ -75,7 +103,7 @@ fn texts(dir: &Path) -> Vec<PathBuf> {
             name.ends_with("tests.rs") || path.components().any(|part| part.as_os_str() == "tests");
         let read = match path.extension().and_then(|extension| extension.to_str()) {
             Some("rs") => !test,
-            Some("md" | "txt" | "json" | "toml") => true,
+            Some("md" | "txt" | "stderr" | "json" | "toml") => true,
             _ => false,
         };
         if read {
@@ -105,8 +133,8 @@ fn every_text_checks_mxv_cd_before_it_enters_a_workspace() {
     }
     assert!(
         unchecked.is_empty(),
-        "`cd \"\"` succeeds, so each of these stays in the current directory when \
-         mxv cd fails; write {}:\n{}",
+        "`cd \"\"` succeeds in sh, bash and zsh, so each of these stays in the \
+         current directory there when mxv cd fails; write {}:\n{}",
         taught("NAME"),
         unchecked.join("\n")
     );
@@ -132,9 +160,31 @@ fn the_check_finds_a_line_without_mxv_cd_in_front() {
         ("cd (mxv cd NAME)", false),
         ("mxv cd NAME; cd \"$(mxv cd NAME)\"", false),
         ("mxv cd OTHER && cd \"$(mxv cd NAME)\"", false),
+        ("mxv cd NAME &&\n/// cd \"$(mxv\n/// cd NAME)\"", true),
+        ("/// cd \"$(mxv\n    /// cd NAME)\"", false),
+        ("//! cd \"$(mxv\n//! cd NAME)\"", false),
+        ("\"cd \\\"$(mxv \\\n  cd NAME)\\\"\"", false),
+        ("cd \"`mxv cd NAME`\"", false),
+        ("cd `mxv cd NAME`", false),
+        ("cd \"$(mxv --no-input cd NAME)\"", false),
+        ("cd \"$(mxv --fields path cd NAME)\"", false),
     ] {
         assert_eq!(entries(text), [("NAME".to_owned(), held)], "{text}");
     }
+    for text in ["`mxv cd NAME` prints it", "$(mxv list)", "(mxv prints it)"] {
+        assert_eq!(entries(text), [], "{text}");
+    }
+}
+
+#[test]
+fn the_check_reads_the_recorded_standard_error() {
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/examples");
+    let read = texts(&golden);
+    assert!(
+        read.iter()
+            .any(|path| path.extension().is_some_and(|name| name == "stderr")),
+        "{read:?}"
+    );
 }
 
 /// A temporary directory with the workspace `triage` of the repository

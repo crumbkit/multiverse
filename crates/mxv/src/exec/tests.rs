@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use clap::Parser as _;
 use crumbkit::{Failure as _, Recovery};
 use multiverse::phase::ChildStatus;
-use multiverse::{ExecEnd, TaskHome};
+use multiverse::{CommandEnd, ExecEnd, TaskHome};
 
+use super::end::{exit_number, stopped_line};
 use super::{
     EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, ExecFailure, PROCESS_NOT_RUNNING, Place, ended,
-    exit_number, place_of,
+    place_of,
 };
 use crate::cli::{Cli, ExecArgs, Verb};
 use crate::failures::rendered;
@@ -77,11 +78,30 @@ fn mxv_exits_with_128_plus_the_signal_that_ended_the_command() {
 
 #[test]
 fn a_command_that_ran_ends_with_its_status() {
-    let status = ChildStatus::Code(7);
+    let exited = CommandEnd {
+        status: ChildStatus::Code(7),
+        survivors: false,
+    };
 
-    let end = ended("triage", "web", ExecEnd::Exited(status)).unwrap();
+    let end = ended("triage", "web", ExecEnd::Exited(exited)).unwrap();
 
-    assert_eq!(end, status);
+    assert_eq!(end, exited);
+}
+
+#[test]
+fn only_a_command_whose_processes_mxv_stopped_gets_the_line_that_says_so() {
+    let end = |survivors| CommandEnd {
+        status: ChildStatus::Code(0),
+        survivors,
+    };
+
+    assert_eq!(stopped_line("command", end(false)), None);
+    assert_eq!(
+        stopped_line("command", end(true)).as_deref(),
+        Some(
+            "mxv stopped processes that the command left running. A process that must keep running belongs in mxv.toml."
+        )
+    );
 }
 
 #[test]

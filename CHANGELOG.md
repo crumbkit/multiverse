@@ -13,6 +13,10 @@ workspace may need to act on.
   controlling terminal, such as under an agent, a service or a CI job.
   Such a command now runs in a process group of its own. A process that
   must keep running belongs in `mxv.toml` as a process.
+  - When mxv stopped such a process, it writes one line to standard error:
+    `mxv stopped processes that the command left running. A process that must
+    keep running belongs in mxv.toml.` For a task the line says `task`.
+    Standard output and the exit code stay the command's own.
   - When the command exits, mxv sends `SIGKILL` at once to every process
     left in its group, with no `SIGTERM` first, so such a process gets no
     chance to clean up, such as to remove a lock file or a half-written
@@ -26,9 +30,12 @@ workspace may need to act on.
     `SIGINT`, `SIGHUP` or `SIGQUIT` to mxv, sent to mxv alone or to its
     process group, now cancels it, as a `SIGTERM` does and as each of them
     does for a sandboxed command, and mxv then exits with the command's
-    status. A supervisor that sends `SIGKILL` to mxv's process group kills
-    mxv alone, and the command and its group run on, no longer counted by
-    deadband.
+    status. A signal that mxv was started ignoring stays ignored, as `SIGINT`
+    and `SIGQUIT` are when a shell without job control starts mxv with `&`,
+    and `SIGTERM` stops the command. A second signal ends mxv at once, and a
+    command that outlasts `SIGTERM` can then run on. A supervisor that sends
+    `SIGKILL` to mxv's process group kills mxv alone, and the command and its
+    group run on, no longer counted by deadband.
   - For a container's command, only the local `docker exec` client runs
     in that group, so a process that the command starts inside the
     container keeps running.
@@ -39,6 +46,9 @@ workspace may need to act on.
     controlling terminal, still shares mxv's process group, so the
     terminal's Ctrl-C reaches it, and its background processes still
     outlive it.
+- The background processes of a sandboxed command of `mxv exec UNIT` now end
+  with it too, with `SIGKILL` and the same line on standard error. Before, mxv
+  stopped them only on a cancel.
 - A build of `mxv up` or `mxv restart` that leaves a process in its
   process group, such as a compiler's daemon, now has that process killed
   with `SIGKILL`, with no `SIGTERM` first, when the build exits, and mxv
@@ -72,8 +82,9 @@ workspace may need to act on.
   stops the command at a deadline. `exec_runs_in_own_group` reports
   whether an unsandboxed command with inherited streams runs in a process
   group of its own, which no signal to the caller's group reaches.
-  multiverse's `ExecEnd::Exited` and `TaskEnd::Exited` hold a
-  `ChildStatus`.
+  multiverse's `ExecEnd::Exited` and `TaskEnd::Exited` hold a `CommandEnd`,
+  which gives the command's `ChildStatus` and whether mxv stopped processes
+  that it left running.
 - mxv-phase's `ReleaseSpec::asset` is an `AssetName`, and
   `ReleaseSpec::new` takes one. `SourceProblem::BadAssetName` is gone: a
   text that names no file is refused as `BadSourceText::BadFileName` when
@@ -85,9 +96,10 @@ workspace may need to act on.
 ### Fixed
 
 - The line that mxv teaches for entering a workspace is now `mxv cd NAME && cd
-  "$(mxv cd NAME)"`. The line that it taught before stayed in the current
-  directory and succeeded when `mxv cd` failed, so the next command ran in the
-  wrong directory. `mxv cd` itself does not change.
+  "$(mxv cd NAME)"`. In sh, bash and zsh, the line that it taught before stayed
+  in the current directory and succeeded when `mxv cd` failed, so the next
+  command ran in the wrong directory. fish refuses `cd ""`, so the line failed
+  there. `mxv cd` itself does not change.
   - The new line stands in `mxv cd --help`, the mxv skill, the README and the
     `AGENTS.md` that mxv writes into a workspace. The `AGENTS.md` of an existing
     workspace keeps the old line until `mxv add` writes the file again. `mxv
@@ -96,6 +108,12 @@ workspace may need to act on.
   - The help and the skill say to join the next command with `&&` too.
   - The summary of `mxv cd` and the description of `mxv/cd/v1` say what the
     command prints, and show no shell line.
+- The mxv skill tells an agent to find a workspace's services with `mxv status
+  --json --fields checkout,name,state,ready,endpoints,log`. The skill's command
+  had `--long` too, which mxv refuses beside `--fields` with `mxv::cli::usage`.
+  `mxv skills install` updates an installed copy of the skill.
+- The next step after `mxv::build::failed` says that mxv, and not the
+  repository's build command, writes the line about processes that it stopped.
 
 ## [0.17.0] - 2026-12-24
 

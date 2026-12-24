@@ -10,24 +10,27 @@ from the freshly fetched origin, and its own host ports. Work in one workspace
 cannot change the source repository or another workspace.
 
 Create a workspace when a task changes code, or runs an app that another
-session may also be running. A task that only reads a repository can use the
-existing checkout.
+session may also be running. A task that only reads can use the existing
+checkout.
 
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
 repository. Each is a folder in the workspace.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
 
 `mxv up`, `mxv run`, `mxv exec`, `mxv status` and `mxv logs` act on the
-workspace that holds the current directory. Pass `-w NAME` from anywhere else.
+workspace that holds the current directory. Pass `-w NAME` elsewhere.
 
 ## Choose the command that matches the job
 
 | Job | Command | Behaviour |
 | --- | --- | --- |
-| Run the app | `mxv up [UNIT]...` | mxv builds and starts the processes and containers in `mxv.toml`, in dependency order, and returns once each is ready. `mxv restart [UNIT]...` builds them, stops them and starts them again, and `mxv down` stops them. |
-| Run a job that finishes, such as tests | `mxv run TASK` | mxv runs a task from `[tasks.<name>]` in `mxv.toml` or a mise task of a checkout, and exits with its exit code. A repository with mise tasks needs no `mxv.toml`. `mxv run` with no task lists the tasks. |
-| Run an ad hoc command, such as one test or a script | `mxv exec -- COMMAND` | mxv runs the command on the host with the workspace's ports and every service's variables, in the current directory when that is inside a checkout. It needs no running unit and no `mxv.toml`, and it starts no services, so run `mxv up` first when the command talks to them. `mxv exec --repo FOLDER -- COMMAND` runs it at the top of that checkout. |
+| Run the app | `mxv up [UNIT]...` | Builds and starts the processes and containers in `mxv.toml`, in dependency order, and returns once each is ready. `mxv restart [UNIT]...` builds, stops and starts them again, and `mxv down` stops them. |
+| Run a job that finishes, such as tests | `mxv run TASK` | Runs a task from `[tasks.<name>]` in `mxv.toml` or a mise task of a checkout, and exits with its exit code. A repository with mise tasks needs no `mxv.toml`. `mxv run` with no task lists the tasks. |
+| Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory when that is inside a checkout. It needs no running unit and no `mxv.toml`, and starts no services, so run `mxv up` first when the command talks to them. `mxv exec --repo FOLDER -- COMMAND` runs it at the top of that checkout. |
 | Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory, variables and sandbox, or runs inside the container. The unit must be running. |
+
+Without a terminal, mxv ends what a task or command leaves running, so a server
+belongs in `mxv.toml`.
 
 ## Check sign-ins before work starts
 
@@ -70,8 +73,8 @@ place themselves, so never wrap them in `deadband run`; inside it, builds lose
 deadband's thread limits. `mxv exec --no-gate -- COMMAND` asks deadband
 nothing, for a light or interactive command.
 `mxv exec UNIT -- COMMAND` does not ask deadband, so run a heavy command with
-`mxv exec -- COMMAND` instead. On a machine that runs deadband, start every
-other heavy job with `deadband run --label <label> -- <command>`.
+`mxv exec -- COMMAND` instead. Where deadband runs, start every other
+heavy job with `deadband run --label <label> -- <command>`.
 
 ## When mxv up asks for permissions
 
@@ -86,12 +89,11 @@ depends on UNIT; name the dependants too to stop them all.
 ## Keep this skill current
 
 `mxv skills install` writes this skill into each agent skills directory that
-exists, and `mxv skills check` exits with 1 when a copy is missing or differs
-from this mxv's.
+exists, and `mxv skills check` exits with 1 when a copy is missing or differs.
 
 ## Reach the workspace's other services
 
-To reach your workspace's services, run `mxv status --long --json --fields checkout,name,state,ready,endpoints,log` instead of reading another checkout's files. A unit that is not `running` serves nothing.
+To reach your workspace's services, run `mxv status --json --fields checkout,name,state,ready,endpoints,log` instead of reading another checkout's files. A unit that is not `running` serves nothing.
 `mxv needs -w NAME --json` says which checkout meets each need and the URL it set.
 When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `mxv add --needed` with the units stopped.
 

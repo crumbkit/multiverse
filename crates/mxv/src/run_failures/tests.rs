@@ -522,6 +522,24 @@ fn databases_that_no_server_opens_stay_until_a_person_moves_them_away() {
 }
 
 #[test]
+fn the_step_of_a_failed_build_names_the_line_that_mxv_writes_into_its_output() {
+    let failure = RunFailure::BuildFailed {
+        workspace: owned("drive"),
+        process: owned("web"),
+        code: Some(3),
+        signal: None,
+    };
+
+    assert_eq!(
+        only(steps(&failure)),
+        Recovery::after(
+            "fix what the output of the build above names; the repository's own build command wrote that output, except a line that says mxv stopped processes, and no line in it is advice of mxv",
+            Then::Retry
+        )
+    );
+}
+
+#[test]
 fn a_container_that_mxv_removed_offers_no_log() {
     let failed = |log: Option<&str>| RunFailure::Exited {
         workspace: owned("drive"),

@@ -11,8 +11,8 @@ use std::fmt;
 use std::time::Duration;
 
 use phase::{
-    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, PhaseError, ProcessName, StatusRow,
-    VariableName, WorkspaceId,
+    AppName, Cancel, ChildStatus, ExecFinished, ExecIo, ExecRequest, PhaseError, ProcessName,
+    StatusRow, VariableName, WorkspaceId,
 };
 
 use super::{app, main_process, state_of};
@@ -113,12 +113,31 @@ impl fmt::Debug for Exec<'_> {
     }
 }
 
+/// How a command of `mxv exec` or a task of `mxv run` that ran has ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandEnd {
+    /// Its exit code, or the signal that ended it.
+    pub status: ChildStatus,
+    /// Whether it ended by itself and left processes running in its process
+    /// group, which phase then stopped. It is false for a command in the
+    /// caller's process group, whose processes phase leaves alone.
+    pub survivors: bool,
+}
+
+impl From<ExecFinished> for CommandEnd {
+    fn from(finished: ExecFinished) -> Self {
+        Self {
+            status: finished.status(),
+            survivors: finished.survivors(),
+        }
+    }
+}
+
 /// How a command that [`Exec::run`] ran, or tried to run, ended.
 #[derive(Debug)]
 pub enum ExecEnd {
-    /// The command ran and ended with this status: its exit code, or the
-    /// signal that ended it.
-    Exited(ChildStatus),
+    /// The command ran, and this says how it ended.
+    Exited(CommandEnd),
     /// The unit's container stopped or went before the command started,
     /// or while `docker exec` failed, so the command did not run.
     NotRunning,
@@ -284,7 +303,7 @@ impl Exec<'_> {
             deadline,
             cancel,
         ) {
-            Ok(finished) => Ok(ExecEnd::Exited(finished.status())),
+            Ok(finished) => Ok(ExecEnd::Exited(finished.into())),
             Err(PhaseError::NotRunning { .. }) => Ok(ExecEnd::NotRunning),
             Err(PhaseError::ExecUnstartable { reason, .. }) => Ok(ExecEnd::Unstartable { reason }),
             Err(PhaseError::ExecNeedsTerminal { .. }) => Ok(ExecEnd::NeedsTerminal),

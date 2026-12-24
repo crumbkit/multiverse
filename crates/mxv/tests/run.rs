@@ -110,6 +110,32 @@ impl Setup {
         )
     }
 
+    /// Runs `mxv` as [`Setup::run`] does, in a session of its own, so it has
+    /// no controlling terminal whatever terminal the test runs under.
+    fn run_in_session(&self, args: &[&str]) -> (i32, String, String) {
+        let root = self.root();
+        grants::before(&root.join("state/mxv"), args);
+        let output = Command::new(SETSID_PROGRAM)
+            .args(SETSID_WORDS)
+            .args(args)
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", &self.path)
+            .envs(GIT_ENV.iter().copied())
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("MXV_ROOT", root.join("workspaces"))
+            .timeout(MOST_WAIT)
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
     /// Runs `mxv` with `--json` and returns its exit code and document.
     fn json(&self, args: &[&str]) -> (i32, Value) {
         // `--json` goes first, because each word after a task is the task's.
@@ -447,6 +473,21 @@ const SIGTERM: i32 = 15;
 /// program.
 const SETSID_PROGRAM: &str = "/usr/bin/perl";
 
+/// The words after [`SETSID_PROGRAM`] that start mxv with the words that
+/// follow.
+const SETSID_WORDS: &[&str] = &[
+    "-MPOSIX",
+    "-e",
+    "POSIX::setsid() or die qq(setsid: $!); exec { $ARGV[0] } @ARGV or die qq(exec: $!)",
+    env!("CARGO_BIN_EXE_mxv"),
+];
+
+/// Returns the manifest of [`task`] whose task asks deadband nothing, so mxv
+/// writes no line about the missing daemon.
+fn ungated(name: &str, script: &str) -> String {
+    format!("{}gate = false\n", task(name, script))
+}
+
 /// The number of `SIGKILL`.
 const SIGKILL: i32 = 9;
 
@@ -482,12 +523,7 @@ impl Started {
     /// whatever terminal the test runs under, and waits until the script
     /// has written `started`.
     fn in_session(setup: &Setup, checkout: PathBuf, args: &[&str]) -> Self {
-        let mut words = vec![
-            "-MPOSIX",
-            "-e",
-            "POSIX::setsid() or die qq(setsid: $!); exec { $ARGV[0] } @ARGV or die qq(exec: $!)",
-            env!("CARGO_BIN_EXE_mxv"),
-        ];
+        let mut words = SETSID_WORDS.to_vec();
         words.extend_from_slice(args);
         let started = Self::spawn_program(
             setup,
@@ -859,6 +895,69 @@ fn sigterm_to_mxv_ends_the_task_and_every_process_it_started() {
         kill_process(&child);
     }
     assert!(!outlived, "the task's background process outlived mxv");
+}
+
+#[test]
+fn mxv_says_on_standard_error_that_it_stopped_what_a_command_or_a_task_left_running() {
+    let setup = Setup::new();
+    let script = "sleep 60 & echo $!; exit 3";
+    setup.workspace("triage", Some(&ungated("check", script)));
+    for (what, args) in [
+        (
+            "command",
+            &[
+                "exec",
+                "--no-gate",
+                "-w",
+                "triage",
+                "--",
+                "sh",
+                "-c",
+                script,
+            ][..],
+        ),
+        ("task", &["run", "-w", "triage", "check"]),
+    ] {
+        let (exit, stdout, stderr) = setup.run_in_session(args);
+
+        assert_eq!(exit, 3, "{what}: {stderr}");
+        assert!(
+            stdout.trim_end().parse::<u32>().is_ok(),
+            "{what}: standard output holds more than the script's: {stdout}"
+        );
+        assert_eq!(
+            stderr,
+            format!(
+                "mxv stopped processes that the {what} left running. A process that must keep running belongs in mxv.toml.\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_command_or_a_task_that_leaves_nothing_running_gets_no_line_of_mxv() {
+    let setup = Setup::new();
+    let script = "sleep 0 & wait; echo done";
+    setup.workspace("triage", Some(&ungated("check", script)));
+    for args in [
+        &[
+            "exec",
+            "--no-gate",
+            "-w",
+            "triage",
+            "--",
+            "sh",
+            "-c",
+            script,
+        ][..],
+        &["run", "-w", "triage", "check"],
+    ] {
+        assert_eq!(
+            setup.run_in_session(args),
+            (0, "done\n".to_owned(), String::new()),
+            "{args:?}"
+        );
+    }
 }
 
 #[test]

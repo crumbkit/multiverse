@@ -11,10 +11,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crumbkit::{Call, Code, Document, Failure, Field, FieldValue, Recovery, Row, Run, Sink};
-use multiverse::phase::ChildStatus;
 use multiverse::{
-    MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices, each_in_quotes,
-    in_quotes, printable,
+    CommandEnd, MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices,
+    each_in_quotes, in_quotes, printable,
 };
 use multiverse::{Store, TaskStart, Workspace};
 use schemars::JsonSchema;
@@ -23,7 +22,7 @@ use serde::Serialize;
 use crate::admission::Deadband;
 use crate::cli::RunArgs;
 use crate::environment::Environment;
-use crate::exec::{ExecFailure, agent_marker, exit_number};
+use crate::exec::{ExecFailure, agent_marker, finish};
 use crate::failures::MxvFailure;
 use crate::processes::{self, Context};
 use crate::question::listed;
@@ -478,14 +477,14 @@ fn list(environment: &Environment, args: &RunArgs) -> Result<Vec<TaskRow>, crumb
     Ok(homes.iter().flat_map(Home::rows).collect())
 }
 
-/// Runs the task `name` that `args` names. It returns the task's exit
-/// status and whether mxv caught a signal while it ran.
+/// Runs the task `name` that `args` names. It returns how the task
+/// ended and whether mxv caught a signal while it ran.
 fn run_task(
     output: &Run,
     environment: &Environment,
     args: &RunArgs,
     name: &str,
-) -> Result<(ChildStatus, bool), crumbkit::Error> {
+) -> Result<(CommandEnd, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
     processes::refuse_unfinished(&context.workspace, context.runs.mirrors())?;
     let workspace = context.workspace.name.to_string();
@@ -497,7 +496,7 @@ fn run_task(
     crate::warn(&found.note.iter().cloned().collect::<Vec<_>>());
     let (start, gate) = start_of(&found, args.task_words());
     match run_start(&mut context, environment, start, gate, Kind::Task)? {
-        (TaskEnd::Exited(status), caught) => Ok((status, caught)),
+        (TaskEnd::Exited(end), caught) => Ok((end, caught)),
         (TaskEnd::Unstartable { reason }, _) => Err(ExecFailure::Unstartable {
             workspace,
             process: name.to_owned(),
@@ -587,14 +586,7 @@ pub(crate) fn run(mut output: Run, environment: &Environment, args: &RunArgs) ->
         return code;
     }
     match run_task(&output, environment, args, name) {
-        Ok((status, caught)) => {
-            // Only a signal that mxv caught counts as an interruption, so a
-            // task that crashed with a signal of its own does not.
-            if caught {
-                crumbkit::events::interrupted();
-            }
-            crumbkit::events::ended(exit_number(status), None)
-        }
+        Ok((end, caught)) => finish("task", end, caught),
         Err(error) => output.fail(&mut sink, error.failure()),
     }
 }

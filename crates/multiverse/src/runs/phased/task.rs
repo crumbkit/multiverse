@@ -61,7 +61,7 @@ use phase::{
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 
-use super::exec::{AgentMarker, EXEC_WAIT};
+use super::exec::{AgentMarker, CommandEnd, EXEC_WAIT};
 use crate::clock::{self, deadline_in};
 use crate::error::Error;
 use crate::manifest::Manifest;
@@ -279,9 +279,8 @@ impl TaskStart {
 /// How a task that [`PreparedTask::run`] ran, or tried to run, ended.
 #[derive(Debug)]
 pub enum TaskEnd {
-    /// The task ran and ended with this status: its exit code, or the
-    /// signal that ended it.
-    Exited(ChildStatus),
+    /// The task ran, and this says how it ended.
+    Exited(CommandEnd),
     /// The task could not start, such as when its program does not exist.
     Unstartable {
         /// Why, in phase's words, which hold no variable's value.
@@ -377,12 +376,11 @@ impl PreparedTask<'_> {
         );
         match ended {
             Ok(finished) => {
-                let status = finished.status();
-                place.end(match status {
+                place.end(match finished.status() {
                     ChildStatus::Code(code) => Some(code),
                     ChildStatus::Signal(_) | _ => None,
                 });
-                Ok(TaskEnd::Exited(status))
+                Ok(TaskEnd::Exited(finished.into()))
             }
             Err(PhaseError::ExecUnstartable { reason, .. }) => {
                 place.end(None);
