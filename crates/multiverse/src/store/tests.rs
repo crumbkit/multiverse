@@ -1278,3 +1278,14 @@ fn a_listing_of_a_missing_directory_is_empty_and_one_of_a_file_fails() {
     let file = crate::store::entries_if_present(&dir.path().join("a")).unwrap_err();
     assert_eq!(file.kind(), std::io::ErrorKind::NotADirectory);
 }
+
+#[test]
+fn an_entry_of_a_checkout_is_named_relative_to_it_and_only_its_own_git_directory_has_no_name() {
+    let root = Path::new("/work/app");
+    let named = |path: &str| crate::store::relative_entry(root, &root.join(path));
+    assert_eq!(named("notes.md").as_deref(), Some("notes.md"));
+    assert_eq!(named("web/src").as_deref(), Some("web/src"));
+    assert_eq!(named(".git"), None);
+    assert_eq!(named("sub/.git").as_deref(), Some("sub/.git"));
+    assert_eq!(named(".github").as_deref(), Some(".github"));
+}

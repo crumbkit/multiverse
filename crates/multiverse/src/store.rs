@@ -43,7 +43,7 @@ mod listing;
 mod tests;
 
 pub(crate) use digest::{file_digest, hex_digest};
-pub(crate) use listing::entries_if_present;
+pub(crate) use listing::{entries_if_present, relative_entry};
 
 /// The most bytes of a record that the store reads. A larger record is
 /// reported as corrupt.

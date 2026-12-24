@@ -241,14 +241,9 @@ fn walk(
     for entry in store::read_dir(dir).map_err(unreadable)? {
         let entry = entry.map_err(unreadable)?;
         let path = entry.path();
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        if relative == ".git" {
+        let Some(relative) = store::relative_entry(root, &path) else {
             continue;
-        }
+        };
         let key = listing_key(&relative);
         if entry.file_type().map_err(unreadable)?.is_dir() {
             if !listed.contains(&format!("{key}/")) && !submodules.contains(&relative) {
