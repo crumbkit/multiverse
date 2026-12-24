@@ -42,7 +42,6 @@
 //! repository. Otherwise mxv skips it and returns a warning that names it.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
@@ -202,22 +201,12 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
 /// Returns the `*.toml` files in `dir`, in name order, or none when `dir`
 /// does not exist.
 fn files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
-    let entries = match store::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(Error::Inaccessible {
-                path: dir.to_path_buf(),
-                source,
-            });
-        }
-    };
+    let entries = store::entries_if_present(dir).map_err(|source| Error::Inaccessible {
+        path: dir.to_path_buf(),
+        source,
+    })?;
     let mut files = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|source| Error::Inaccessible {
-            path: dir.to_path_buf(),
-            source,
-        })?;
         let path = entry.path();
         if path
             .extension()

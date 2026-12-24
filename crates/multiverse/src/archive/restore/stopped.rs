@@ -441,13 +441,7 @@ fn find_other_files(
         path: dir.to_path_buf(),
         source,
     };
-    let entries = match store::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(unreadable(source)),
-    };
-    for entry in entries {
-        let entry = entry.map_err(unreadable)?;
+    for entry in store::entries_if_present(dir).map_err(unreadable)? {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let shown = if prefix.is_empty() {

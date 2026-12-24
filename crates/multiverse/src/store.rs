@@ -38,10 +38,12 @@ use crate::name::WorkspaceName;
 use crate::record::{RECORD_VERSION, Workspace, WorkspaceState};
 
 mod digest;
+mod listing;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use digest::{file_digest, hex_digest};
+pub(crate) use listing::entries_if_present;
 
 /// The most bytes of a record that the store reads. A larger record is
 /// reported as corrupt.
@@ -635,14 +637,8 @@ pub(crate) fn entries(dir: &Path) -> Result<Vec<Entry>, Error> {
         path: dir.to_path_buf(),
         source,
     };
-    let listed = match read_dir(dir) {
-        Ok(listed) => listed,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(unreadable(error)),
-    };
     let mut found = Vec::new();
-    for entry in listed {
-        let entry = entry.map_err(unreadable)?;
+    for entry in entries_if_present(dir).map_err(unreadable)? {
         let dir = entry.file_type().map_err(unreadable)?.is_dir();
         if let Ok(name) = entry.file_name().into_string() {
             found.push(Entry {

@@ -85,6 +85,37 @@ fn a_missing_directory_holds_no_template_and_other_files_are_ignored() {
 }
 
 #[test]
+fn templates_are_read_in_name_order_and_only_when_they_end_in_toml() {
+    let dir = templates(&[
+        ("c.toml", "not a manifest"),
+        ("a.toml", "not a manifest"),
+        ("b.toml.bak", "not a manifest"),
+        ("b.toml", "not a manifest"),
+    ]);
+    let found = search(dir.path(), "https://github.com/acme/app").unwrap();
+    let named: Vec<bool> = ["a.toml", "b.toml", "c.toml"]
+        .iter()
+        .zip(&found.skipped)
+        .map(|(name, skipped)| {
+            skipped.contains(&format!("\"{}\"", dir.path().join(name).display()))
+        })
+        .collect();
+    assert_eq!(named, [true; 3], "{:?}", found.skipped);
+    assert_eq!(found.skipped.len(), 3, "{:?}", found.skipped);
+}
+
+#[test]
+fn a_file_in_place_of_the_directory_of_templates_fails_as_inaccessible_and_names_it() {
+    let dir = templates(&[("templates", "a file")]);
+    let path = dir.path().join("templates");
+    let error = found(&path, "https://github.com/acme/app").unwrap_err();
+    assert!(
+        matches!(&error, Error::Inaccessible { path: named, .. } if *named == path),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn two_templates_that_list_one_origin_fail_as_ambiguous_and_name_both() {
     let other = APP.replace("github.com/acme/app", "git@github.com:acme/app.git");
     let dir = templates(&[("a.toml", APP), ("b.toml", &other)]);

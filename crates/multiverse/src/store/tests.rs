@@ -1260,3 +1260,21 @@ fn the_store_lists_a_directory_s_entries() {
     names.sort();
     assert_eq!(names, ["a", "b"]);
 }
+
+#[test]
+fn a_listing_of_a_missing_directory_is_empty_and_one_of_a_file_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path().join("a"), "");
+    fs::create_dir(dir.path().join("b")).unwrap();
+    let mut names: Vec<_> = crate::store::entries_if_present(dir.path())
+        .unwrap()
+        .iter()
+        .map(fs::DirEntry::file_name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a", "b"]);
+    let absent = crate::store::entries_if_present(&dir.path().join("absent")).unwrap();
+    assert!(absent.is_empty());
+    let file = crate::store::entries_if_present(&dir.path().join("a")).unwrap_err();
+    assert_eq!(file.kind(), std::io::ErrorKind::NotADirectory);
+}
