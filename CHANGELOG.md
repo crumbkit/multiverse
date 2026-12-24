@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.17.0] - 2026-12-24
+
 ### Added
 
 - `mxv schemas show mxv/manifest/v1` prints the JSON Schema of `mxv.toml`, and
