@@ -4226,7 +4226,7 @@ fn a_link_at_the_path_of_a_killed_restore_refuses_the_removal_and_the_repair() {
             );
             assert!(
                 failure.contains(&format!(
-                    "move or delete the symbolic link {shown}, which the stopped restore did not make, and run the command again\n"
+                    "move or delete the symbolic link {shown}, which the stopped restore did not make, then run the same command again\n"
                 )),
                 "{args:?}: {failure}"
             );

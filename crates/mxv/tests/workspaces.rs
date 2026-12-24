@@ -1172,8 +1172,18 @@ fn remove_refuses_a_workspace_that_a_process_outside_phase_works_in_and_names_it
         "{document}"
     );
     assert!(workspace.join("app").is_dir());
-    assert!(
-        document.to_string().contains("remove reading-list --force"),
+    assert_eq!(
+        document["recovery"],
+        serde_json::json!({
+            "kind": "after",
+            "repair": "stop that process or move it out of the workspace",
+            "then": {"kind": "run", "call": "mxv remove reading-list --yes"},
+        }),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"],
+        serde_json::json!([{"kind": "run", "call": "mxv remove reading-list --force --yes"}]),
         "{document}"
     );
 }
@@ -2051,7 +2061,7 @@ fn new_over_ssh_that_would_prompt_fails_with_the_ssh_code_names_the_remote_and_l
     assert_eq!(document["fields"]["host"], "example.invalid");
     assert_eq!(document["fields"]["message"], "Permission denied.");
     assert!(
-        document["recovery"]["text"]
+        document["recovery"]["repair"]
             .as_str()
             .unwrap()
             .contains("ssh-add"),
@@ -2970,8 +2980,25 @@ fn new_of_an_origin_without_a_default_branch_fails_naming_the_origin_and_leaves_
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::origin::no_default_branch");
     assert_eq!(document["fields"]["origin"], url);
-    let hint = document["recovery"].to_string();
-    assert!(hint.contains("push a commit"), "{hint}");
+    assert_eq!(
+        document["recovery"],
+        serde_json::json!({
+            "kind": "program",
+            "program": "git",
+            "args": ["ls-remote", "--symref", url, "HEAD"],
+            "run": format!("git ls-remote --symref {url} HEAD"),
+        }),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"],
+        serde_json::json!([{
+            "kind": "after",
+            "repair": format!("push a commit to the default branch of {url}"),
+            "then": {"kind": "retry"},
+        }]),
+        "{document}"
+    );
     assert!(!setup.workspace("reading-list").exists());
     assert_eq!(setup.json(&["list"]).1["total"], 0);
 }
@@ -3165,7 +3192,7 @@ fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
         );
         assert!(
             stderr.contains(&format!(
-                "help:  set the origin with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone, with `git -C {} remote set-url origin <url>`",
+                "help:  set the origin with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone, with `git -C {} remote set-url origin <url>`, then run the same command again",
                 setup.clone.display()
             )),
             "{url}: {stderr}"
@@ -3227,7 +3254,7 @@ fn new_refuses_a_repository_whose_origin_has_a_query_before_its_mirror_is_prepar
     );
     assert!(
         stderr.contains(&format!(
-            "help:  set the origin without the query with `git -C {} remote set-url origin <url>`",
+            "help:  set the origin without the query with `git -C {} remote set-url origin <url>`, then run the same command again",
             setup.clone.display()
         )),
         "{stderr}"

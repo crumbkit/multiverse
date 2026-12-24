@@ -9,11 +9,13 @@ use crumbkit::Failure as _;
 use multiverse::{Allow, BoardMount, Operation, RepoUrlError};
 
 use super::testing::{
-    UNPRINTABLE, VALUES, advice, check_read_back, leaves_out, lines, run_line, words,
+    UNPRINTABLE, VALUES, advice, check_read_back, given, leaves_out, lines, program_line, run_line,
+    words,
 };
 use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
 use crate::failures::MxvFailure;
+use crate::failures::add::Given;
 use crate::failures::origin::repository_origin_recovery;
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
@@ -91,73 +93,98 @@ fn a_branch_that_moved_before_a_restore_is_one_word_of_the_git_command() {
     }
 }
 
+/// Returns what a caller of `mxv add --needed -w triage` gave.
+fn needed() -> Given {
+    given(&["--needed"])
+}
+
+/// Returns the failure of a provider whose origin key is `origin`.
+fn unreachable(origin: &str) -> Unreachable {
+    Unreachable {
+        origin: origin.to_owned(),
+        consumer: "app".to_owned(),
+        need: "auth".to_owned(),
+        reason: String::new(),
+        given: needed(),
+    }
+}
+
 #[test]
 fn a_provider_that_cannot_be_fetched_is_one_word_of_git_ls_remote() {
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let text = advice(
-            &Unreachable {
-                origin: value.to_owned(),
-                consumer: "app".to_owned(),
-                need: "auth".to_owned(),
-                reason: String::new(),
-            }
-            .recovery(),
-        );
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "git", value), "{text}");
-            continue;
-        }
+    for value in VALUES.into_iter().chain(PUNCTUATED) {
+        let failure = unreachable(value);
         check_read_back(
-            &text,
+            &program_line(&failure.recovery(), "git"),
             &[words(&["git", "ls-remote", &format!("https://{value}")])],
         );
+        let [again] = failure.alternatives().try_into().unwrap();
+        assert_eq!(run_line(&again), "`mxv add --workspace triage --needed`");
+    }
+    for value in UNPRINTABLE {
+        let failure = unreachable(value);
+        let text = advice(&failure.recovery());
+        assert!(leaves_out(&text, "git", value), "{text}");
+        assert_eq!(
+            run_line(&failure.recovery()),
+            "`mxv add --workspace triage --needed`"
+        );
+        assert!(failure.alternatives().is_empty(), "{failure:?}");
     }
 }
 
 #[test]
 fn two_providers_of_one_folder_name_the_second_as_one_word_of_mxv_add() {
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let text = advice(
-            &SharedFolder {
-                folder: "app".to_owned(),
-                first: "github.com/acme/app".to_owned(),
-                second: value.to_owned(),
-            }
-            .recovery(),
-        );
-        if UNPRINTABLE.contains(&value) {
-            assert!(!text.contains("`mxv add --repo"), "{text}");
-            assert!(!text.contains(value), "{text}");
-            continue;
-        }
-        // The hint also names `mxv add --needed`, which holds no value.
-        let text = text.replace("`mxv add --needed`", "mxv add --needed");
-        check_read_back(&text, &[words(&["mxv", "add", "--repo", value, "--as"])]);
+    // crumbkit leaves a call with one of `UNPRINTABLE` out of the text.
+    for value in VALUES.into_iter().chain(PUNCTUATED) {
+        let shared = SharedFolder {
+            folder: "app".to_owned(),
+            first: "github.com/acme/app".to_owned(),
+            second: value.to_owned(),
+            given: needed(),
+        };
+        let line = run_line(&shared.recovery());
+        // A value that starts with `-` follows its flag after an `=`.
+        let expected = if value.starts_with('-') {
+            words(&[
+                "mxv",
+                "add",
+                "--workspace",
+                "triage",
+                &format!("--repo={value}"),
+                "--as",
+            ])
+        } else {
+            words(&[
+                "mxv",
+                "add",
+                "--workspace",
+                "triage",
+                "--repo",
+                value,
+                "--as",
+            ])
+        };
+        assert!(line.ends_with(" --as <FOLDER>`"), "{line}");
+        check_read_back(&line, &[expected]);
     }
 }
 
 #[test]
 fn an_unfinished_checkout_is_one_word_of_mxv_add() {
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
+    // crumbkit leaves a call with one of `UNPRINTABLE` out of the text.
+    for value in VALUES.into_iter().chain(PUNCTUATED) {
         let repository = format!("/r/{value}");
-        let text = advice(
-            &MxvFailure::Incomplete {
-                name: "triage".to_owned(),
-                folder: "app".to_owned(),
-                repository: PathBuf::from(&repository),
-            }
-            .recovery(),
-        );
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "mxv", value), "{text}");
-            continue;
-        }
+        let failure = MxvFailure::Incomplete {
+            name: "triage".to_owned(),
+            folder: "app".to_owned(),
+            repository: PathBuf::from(&repository),
+        };
         check_read_back(
-            &text,
+            &run_line(&failure.recovery()),
             &[words(&[
                 "mxv",
                 "add",
-                "-w",
+                "--workspace",
                 "triage",
                 "--repo",
                 &repository,
@@ -166,6 +193,73 @@ fn an_unfinished_checkout_is_one_word_of_mxv_add() {
             ])],
         );
     }
+}
+
+#[test]
+fn an_add_that_needs_a_manifest_runs_again_with_what_the_caller_gave_and_a_manifest() {
+    for (gave, runs) in [
+        (
+            &["--repo", "web"][..],
+            "`mxv add --workspace triage --repo web --manifest <FILE>`",
+        ),
+        (
+            &["--repo", "web", "--as", "site", "--no-clone", "--dry-run"],
+            "`mxv add --workspace triage --repo web --as site --manifest <FILE> --no-clone --dry-run`",
+        ),
+        (
+            &["--needed"],
+            "`mxv add --workspace triage --needed --manifest <FILE>`",
+        ),
+    ] {
+        let refused = given(gave).needs_manifest("/w/triage/mxv.toml".into(), "api".to_owned());
+        assert_eq!(run_line(&refused.recovery()), runs, "{gave:?}");
+    }
+}
+
+#[test]
+fn the_steps_of_add_needed_keep_every_flag_that_the_caller_gave() {
+    let gave = &[
+        "--needed",
+        "--manifest",
+        "next.toml",
+        "--no-clone",
+        "--dry-run",
+    ];
+    let shared = SharedFolder {
+        folder: "auth".to_owned(),
+        first: "github.com/acme/auth".to_owned(),
+        second: "github.com/other/auth".to_owned(),
+        given: given(gave),
+    };
+    assert_eq!(
+        run_line(&shared.recovery()),
+        "`mxv add --workspace triage --repo github.com/other/auth --as <FOLDER> --manifest next.toml --no-clone --dry-run`"
+    );
+    let unreachable = Unreachable {
+        given: given(gave),
+        ..unreachable("github.com/acme/auth")
+    };
+    let [again] = unreachable.alternatives().try_into().unwrap();
+    assert_eq!(
+        run_line(&again),
+        "`mxv add --workspace triage --needed --manifest next.toml --no-clone --dry-run`"
+    );
+}
+
+#[test]
+fn a_path_that_is_not_utf8_leaves_the_placeholder_of_its_argument() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let failure = MxvFailure::Incomplete {
+        name: "triage".to_owned(),
+        folder: "app".to_owned(),
+        repository: PathBuf::from(OsStr::from_bytes(b"/r/\xff")),
+    };
+    assert_eq!(
+        run_line(&failure.recovery()),
+        "`mxv add --workspace triage --repo <PATH|ORIGIN> --as app`"
+    );
 }
 
 /// Returns the refusals of a removal of a checkout at `path` of the
@@ -465,42 +559,7 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
             &advice(&moved.recovery()),
             &[words(&["git", "branch", "--force", value, "0123abc"])],
         );
-        let unreachable = Unreachable {
-            origin: value.to_owned(),
-            consumer: "app".to_owned(),
-            need: "auth".to_owned(),
-            reason: String::new(),
-        };
-        check_read_back(
-            &advice(&unreachable.recovery()),
-            &[words(&["git", "ls-remote", &format!("https://{value}")])],
-        );
-        let shared = SharedFolder {
-            folder: "app".to_owned(),
-            first: "github.com/acme/app".to_owned(),
-            second: value.to_owned(),
-        };
-        let text = advice(&shared.recovery()).replace("`mxv add --needed`", "mxv add --needed");
-        check_read_back(&text, &[words(&["mxv", "add", "--repo", value, "--as"])]);
         let repository = format!("/r/{value}");
-        let incomplete = MxvFailure::Incomplete {
-            name: "triage".to_owned(),
-            folder: "app".to_owned(),
-            repository: PathBuf::from(&repository),
-        };
-        check_read_back(
-            &advice(&incomplete.recovery()),
-            &[words(&[
-                "mxv",
-                "add",
-                "-w",
-                "triage",
-                "--repo",
-                &repository,
-                "--as",
-                "app",
-            ])],
-        );
         for (failure, expected) in removal_refusals(&repository, &dir) {
             check_read_back(&advice(&failure.recovery()), &expected);
         }

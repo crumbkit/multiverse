@@ -698,6 +698,8 @@ pub(crate) fn clean(
         let config = environment.config()?;
         let limit = config.max_disposable.ok_or(MxvFailure::NoLimit {
             path: environment.config_file()?,
+            idle: args.idle,
+            disposable: args.disposable,
         })?;
         (Limit::Total(limit), Archiving::Off)
     } else {

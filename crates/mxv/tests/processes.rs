@@ -3750,7 +3750,10 @@ fn up_restart_and_run_beside_an_older_unfinished_archive_without_ids_refuse_unti
             errors.contains("mxv::workspace::archive_unfinished"),
             "{args:?}: {errors}"
         );
-        assert!(errors.contains("mxv archive triage"), "{args:?}: {errors}");
+        assert!(
+            errors.contains("run `mxv archive --workspace triage`"),
+            "{args:?}: {errors}"
+        );
         assert!(!errors.contains("DockerFailed"), "{args:?}: {errors}");
     }
     assert!(!setup.started("sleeper"));
@@ -3788,7 +3791,11 @@ fn up_of_a_record_without_an_id_beside_an_archive_record_that_cannot_be_read_nam
         errors.contains("mxv::workspace::archive_unfinished"),
         "{errors}"
     );
-    assert!(errors.contains("mxv remove triage"), "{errors}");
+    assert!(
+        errors.contains("run `mxv list --archived`")
+            && errors.contains("run `mxv remove triage` in a terminal"),
+        "{errors}"
+    );
     assert!(!setup.started("sleeper"));
     assert_eq!(setup.record("triage")["id"], Value::Null);
 }

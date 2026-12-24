@@ -843,7 +843,7 @@ fn a_checkout_whose_origin_carries_a_query_a_credential_in_its_path_or_another_s
     assert_eq!(failures.len(), UNKEYED_ORIGINS.len(), "{document}");
     for failure in failures {
         assert_eq!(failure["code"], "mxv::needs::no_origin", "{document}");
-        let hint = failure["recovery"]["text"].as_str().unwrap();
+        let hint = failure["recovery"]["repair"].as_str().unwrap();
         assert!(hint.contains("remote set-url origin"), "{hint}");
         assert!(!hint.contains("remote add"), "{hint}");
     }
@@ -1457,7 +1457,7 @@ fn a_checkout_with_no_origin_is_told_to_add_one_and_one_with_a_refused_origin_to
     assert_eq!(failures.len(), 2, "{document}");
     let hints: Vec<&str> = failures
         .iter()
-        .map(|failure| failure["recovery"]["text"].as_str().unwrap())
+        .map(|failure| failure["recovery"]["repair"].as_str().unwrap())
         .collect();
     assert!(
         hints.iter().any(|hint| hint.contains("remote add origin")),

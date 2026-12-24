@@ -6,6 +6,8 @@ use std::path::Path;
 use crumbkit::{Field, Recovery};
 use multiverse::RepoUrlError;
 
+use super::steps::retry_after;
+
 /// Writes why mxv refuses a `--repo` URL that `refusal` refuses.
 pub(super) fn fmt_refused(
     formatter: &mut fmt::Formatter<'_>,
@@ -46,7 +48,7 @@ pub(super) const fn origin_recovery(refusal: RepoUrlError) -> &'static str {
 /// Returns what to do about the origin of the repository at `repository`,
 /// which `refusal` refuses. The origin exists, so the step changes it.
 pub(crate) fn repository_origin_recovery(repository: &Path, refusal: RepoUrlError) -> Recovery {
-    Recovery::hint(format!(
+    retry_after(format!(
         "set {} with {}",
         match refusal {
             RepoUrlError::Query => "the origin without the query",

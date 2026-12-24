@@ -17,6 +17,7 @@ use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::failures::add::Given;
 use crate::failures::unfinished::RemoveUnfinished;
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
@@ -444,12 +445,8 @@ pub(crate) fn add(
         AddOutcome::ManifestNeeded {
             manifest, folder, ..
         } => {
-            return Err(MxvFailure::ManifestNeeded {
-                name: name.to_string(),
-                manifest,
-                folder,
-            }
-            .into());
+            let given = Given::new(args, name.as_str(), output.is_dry_run());
+            return Err(given.needs_manifest(manifest, folder).into());
         }
         AddOutcome::ManifestRefused(error) => return Err(RunFailure::Manifest(error).into()),
         AddOutcome::Incomplete {

@@ -419,11 +419,23 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
         "mxv could not fetch github.com/acme/ledger, which inbox needs for ledger",
         "{document}"
     );
+    assert_eq!(
+        failure["recovery"]["run"], "git ls-remote https://github.com/acme/ledger",
+        "{document}"
+    );
+    let again = failure["alternatives"][0]["then"]["call"].as_str().unwrap();
+    assert_eq!(again, "mxv add --workspace triage --needed", "{document}");
     assert!(
         stderr.contains("info: github.com/acme/auth has no mxv.toml on its default branch, so mxv follows no needs from it"),
         "{stderr}"
     );
     assert!(setup.workspace().join("auth").is_dir());
+    // The printed step runs from outside the workspace once origin answers.
+    setup.origin("ledger", &[]);
+    let words: Vec<&str> = again.split(' ').skip(1).collect();
+    let (exit, document, stderr) = setup.json(&words);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    assert!(setup.workspace().join("ledger").is_dir());
 }
 
 #[test]
@@ -441,6 +453,7 @@ fn add_needed_refuses_two_providers_with_one_last_name_and_adds_nothing() {
     let (exit, document, stderr) =
         setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
     assert_eq!(exit, 0, "{document}{stderr}");
+    let mut step = String::new();
     for run in [&["--dry-run"][..], &[]] {
         let args = [&["add", "-w", "triage", "--needed"][..], run].concat();
         let (exit, document, stderr) = setup.json(&args);
@@ -451,22 +464,27 @@ fn add_needed_refuses_two_providers_with_one_last_name_and_adds_nothing() {
             "the checkouts of github.com/acme/auth and github.com/other/auth would both take the folder auth",
             "{document}"
         );
+        // The step names the workspace, and it is a dry run after a dry run.
+        step = ["mxv add --workspace triage --repo github.com/other/auth --as <FOLDER>"]
+            .iter()
+            .chain(run)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
         assert_eq!(
-            document["recovery"]["text"],
-            "give the checkout of github.com/other/auth another folder with `mxv add --repo github.com/other/auth --as <FOLDER>`, and run `mxv add --needed` again",
+            document["recovery"],
+            serde_json::json!({"kind": "run", "call": step}),
             "{document}"
         );
         assert!(!setup.workspace().join("auth").exists(), "{args:?}");
     }
-    let (exit, document, stderr) = setup.json(&[
-        "add",
-        "-w",
-        "triage",
-        "--repo",
-        "github.com/other/auth",
-        "--as",
-        "sso",
-    ]);
+    // The printed step runs from outside the workspace.
+    let words: Vec<&str> = step
+        .split(' ')
+        .skip(1)
+        .map(|word| if word == "<FOLDER>" { "sso" } else { word })
+        .collect();
+    let (exit, document, stderr) = setup.json(&words);
     assert_eq!(exit, 0, "{document}{stderr}");
     let (exit, document, stderr) = setup.json(&["add", "-w", "triage", "--needed"]);
     assert_eq!(exit, 0, "{document}{stderr}");

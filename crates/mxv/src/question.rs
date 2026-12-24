@@ -17,6 +17,8 @@ use multiverse::printable;
 #[cfg(test)]
 mod refusals_tests;
 #[cfg(test)]
+mod steps_tests;
+#[cfg(test)]
 mod tests;
 
 /// Asks `question` with crumbkit's `Run::confirm`, with each line of it as

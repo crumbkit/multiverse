@@ -35,6 +35,7 @@ use serde::Serialize;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::origin::repository_origin_recovery;
+use crate::failures::steps::retry_after;
 use crate::run_failures::RunFailure;
 
 pub(crate) mod met;
@@ -121,8 +122,8 @@ pub(crate) enum NeedsFailure {
 
 /// Returns what to do about the checkout `dir`, which has no `origin`.
 pub(crate) fn origin_missing(dir: &str) -> Recovery {
-    Recovery::hint(format!(
-        "give the checkout an origin remote with a hosted URL, such as {}, and run the command again",
+    retry_after(format!(
+        "give the checkout an origin remote with a hosted URL, such as {}",
         crate::command::git_in(
             Path::new(dir),
             &[&"remote", &"add", &"origin"],
@@ -137,8 +138,8 @@ pub(crate) fn origin_missing(dir: &str) -> Recovery {
 pub(crate) fn origin_not_hosted(dir: &str, refusal: Option<RepoUrlError>) -> Recovery {
     match refusal {
         Some(refusal) => repository_origin_recovery(Path::new(dir), refusal),
-        None => Recovery::hint(format!(
-            "set the checkout's origin to a hosted URL, such as with {}, and run the command again",
+        None => retry_after(format!(
+            "set the checkout's origin to a hosted URL, such as with {}",
             crate::command::git_in(
                 Path::new(dir),
                 &[&"remote", &"set-url", &"origin"],

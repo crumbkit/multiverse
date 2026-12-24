@@ -20,7 +20,9 @@ use crumbkit::{Failure, Recovery};
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
 use multiverse::{HostName, RepoUrlError, UnrunnableKind, Waited};
 
+use super::steps_tests::library;
 use crate::archive::failure::{ArchiveFailure, Finisher, Holder};
+use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
 use crate::exec::ExecFailure;
 use crate::failures::MxvFailure;
@@ -32,7 +34,7 @@ use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure, RunFailure};
 
 /// A text that forges a line, hides a character and reverses the rest.
-const HOSTILE: &str = "/x\nhelp: y\u{2028}z\u{200b}\u{202e}/w";
+pub(super) const HOSTILE: &str = "/x\nhelp: y\u{2028}z\u{200b}\u{202e}/w";
 
 /// The parts of [`HOSTILE`] that no refusal may show. A message may hold a
 /// line feed of its own, so the first part holds the character before it.
@@ -103,12 +105,12 @@ macro_rules! refusals {
 
 /// Returns each refusal of the list, and the names of the types that the
 /// list holds.
-fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
+pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
     let url = RepoUrlError::Query;
     refusals! {
         structs {
-            Unreachable { origin, consumer, need, reason }
-            SharedFolder { folder, first, second } ApprovalsBusy { path }
+            Unreachable { origin, consumer, need, reason, given = given(&["--needed"]) }
+            SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path }
             SharedTask { workspace: WorkspaceName, task, words = vec![hostile()], checkouts = vec![hostile()] }
         }
         MxvFailure {
@@ -127,9 +129,9 @@ fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
             FolderTaken { repository, folder } BadFolder { folder, reason } OriginRefused { refusal = url }
             CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![hostile()] }
-            ManifestNeeded { name: WorkspaceName, manifest, folder } Incomplete { name: WorkspaceName, folder, repository }
+            ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", HOSTILE])) } Incomplete { name: WorkspaceName, folder, repository }
             ExistingFolderInvalid { name: WorkspaceName, folder, reason } ResumeBlocked { name: WorkspaceName, path, reason }
-            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason } NoLimit { path }
+            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason } NoLimit { path, idle = none(), disposable = none() }
             ConfigUnreadable { path, source = std::io::Error::other("own") }
             PartlyCleaned { name: WorkspaceName, path, deleted = vec![hostile()], failed = vec![hostile()], freed = 1 }
             ; Library { 0 }
@@ -209,9 +211,20 @@ fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
 #[test]
 fn no_refusal_shows_a_text_that_a_repository_controls_without_its_escapes() {
     let mut raw = Vec::new();
-    for failure in refusals().0 {
-        let mut texts = failure.causes();
-        texts.push(failure.to_string());
+    // Other tests read the messages of the library's own failures, so this
+    // one reads only the steps that mxv gives them.
+    let library = library().into_iter().map(|failure| (failure, false));
+    for (failure, message) in refusals()
+        .0
+        .into_iter()
+        .map(|failure| (failure, true))
+        .chain(library)
+    {
+        let mut texts = Vec::new();
+        if message {
+            texts = failure.causes();
+            texts.push(failure.to_string());
+        }
         let mut steps = failure.alternatives();
         steps.push(failure.recovery());
         texts.extend(steps.into_iter().filter_map(|step| match step {

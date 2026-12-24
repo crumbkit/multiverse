@@ -15,6 +15,7 @@ mxv new a/b --repo app --dry-run
 mxv new taken --repo app --dry-run
   fails with mxv::branch::exists
   hint
+  after a repair, retry
 
 mxv new triage --repo missing --dry-run
   fails with mxv::repository::not_found
@@ -22,7 +23,7 @@ mxv new triage --repo missing --dry-run
 
 mxv new triage --repo plain --dry-run
   fails with mxv::repository::no_origin
-  hint
+  after a repair, retry
 
 mxv new triage --repo https://someone:hunter2@example.invalid/acme/app --dry-run
   fails with mxv::origin::refused
@@ -30,23 +31,25 @@ mxv new triage --repo https://someone:hunter2@example.invalid/acme/app --dry-run
 
 mxv new triage --repo queried --dry-run
   fails with mxv::repository::origin_refused
-  hint
+  after a repair, retry
 
 mxv new triage --repo fresh --dry-run
   fails with mxv::repository::empty_origin
-  hint
+  after a repair, retry
 
 mxv new triage --repo app --dry-run (with MXV_ROOT=work)
   fails with mxv::environment::relative_root
-  hint
+  after a repair, retry
+  after a repair, retry
 
 mxv new triage --repo app --dry-run
   fails with mxv::directory::taken
   hint
+  after a repair, retry
 
 mxv new triage --repo app --dry-run (with PATH=/nonexistent)
   fails with mxv::git::not_found
-  hint
+  after a repair, retry
 
 mxv show reading-list
   fails with mxv::record::newer
@@ -54,19 +57,22 @@ mxv show reading-list
 
 mxv show reading-list
   fails with mxv::record::corrupt
-  hint
+  after a repair, retry
+  after a repair, retry
 
 mxv show reading-list
   fails with mxv::record::mismatched
-  hint
+  after a repair, retry
+  after a repair, retry
 
 mxv new triage --repo app --dry-run
   fails with mxv::config::invalid
-  hint
+  after a repair, retry
 
 mxv new triage --repo app --dry-run
   fails with mxv::config::unreadable
-  hint
+  after a repair, retry
+  after a repair, retry
 
 mxv remove reading-list
   fails with mxv::confirmation::needs_yes
@@ -95,7 +101,9 @@ mxv status -w missing
 
 mxv clean --over-limit --dry-run
   fails with mxv::config::no_limit
-  hint
+  after a repair, retry
+  run mxv clean --all --dry-run
+    exits 0
 
 mxv new triage --repo app --repo app --as app --dry-run
   fails with mxv::checkout::name_taken
@@ -104,6 +112,27 @@ mxv new triage --repo app --repo app --as app --dry-run
 mxv new triage --repo app --as AGENTS.md --dry-run
   fails with mxv::checkout::invalid_name
   hint
+
+mxv needs --repo missing
+  fails with mxv::needs::not_a_checkout
+  hint
+
+mxv needs --repo plain
+  fails with mxv::needs::no_origin
+  after a repair, retry
+
+mxv definition --repo missing
+  fails with mxv::definition::not_a_checkout
+  hint
+
+mxv definition --repo plain
+  fails with mxv::definition::no_origin
+  after a repair, retry
+
+mxv definition --repo hosted --unit missing
+  fails with mxv::definition::unknown_unit
+  run mxv definition --repo hosted
+    exits 0
 
 mxv cd reading-list missing
   fails with mxv::checkout::not_found
@@ -219,6 +248,8 @@ codes that no start provokes:
   mxv::workspace::changed: Only a workspace that changes while mxv remove waits for the person's answer provokes it, and the check's runs have no terminal to wait at; the library's workspace tests provoke the change.
   mxv::remove::in_use: Only a process outside phase whose working directory is in the workspace provokes it, and the check's fixture has none; tests/workspaces.rs starts such a process and provokes it.
   mxv::remove::unfinished: Only a live workspace whose run files, docker volumes or service data mxv cannot delete provokes it, and the check's fixture copies keep the permissions writable; tests/workspaces.rs provokes it with a run directory that mxv cannot write and runs the recovery.
+  mxv::needs::unreachable: Only `mxv add --needed` in a live workspace of clones, one of which needs a repository that git cannot fetch, provokes it; tests/needed.rs provokes it and runs its steps.
+  mxv::definition::incomplete: Only a checkout whose mxv.toml holds a table that mxv refuses provokes it, and the fixture's mxv.toml has none; tests/definition.rs provokes it.
   mxv::path::inaccessible: Only a workspace path below a directory without search permission provokes it, and the check's fixture copies keep the permissions searchable; the library's workspace tests provoke it.
   mxv::environment::no_directory: Only a run in which mxv finds no home directory provokes it, and etcetera reads the home directory from the user database when HOME is unset, so every test run has one.
   mxv::checkout::unowned: Only a checkout directory that git does not list provokes it, and the fixture's workspace has no checkout directory.

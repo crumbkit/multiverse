@@ -23,6 +23,38 @@ workspace may need to act on.
     the task, the first as the recovery and the others as alternatives.
     Each keeps the words that the caller gave after the task's name.
     Before, it named only the first.
+- The refusals of `mxv new`, `add`, `add --needed`, `needs`, `definition`,
+  `clean --over-limit` and `repair`, and the failures of git, docker, ssh,
+  records and templates, give their next steps in the same form. The codes,
+  exit codes and fields do not change. A script that reads the `text` of one
+  of these hints reads `kind`, and then `repair`, `call` or `run`.
+  - These steps were refused when they ran, and now run.
+    `mxv::manifest::needed` repeats the refused `mxv add` with
+    `--manifest <FILE>`, where it left out `--repo`.
+    `mxv::workspace::archive_unfinished` gives `mxv archive --workspace
+    NAME`, where it gave `mxv archive NAME`. `mxv::needs::unreachable` and
+    the `mxv::checkout::name_taken` of two providers name the workspace, so
+    their `mxv add` also runs outside it.
+  - The steps of these refusals of `mxv add` keep the `--no-clone`,
+    `--manifest` and `--dry-run` that the caller gave.
+  - `mxv::remove::in_use`, `mxv::repair::changed`,
+    `mxv::repair::names_taken`, `mxv::checkout::incomplete`,
+    `mxv::checkout::invalid_name` of a workspace's one checkout and
+    `mxv::workspace::creating` give a command to run.
+    `mxv::checkout::invalid_name` says in its message that mxv cannot
+    rename the folder.
+  - `mxv::mirror::fetch_failed`, `mxv::origin::no_default_branch` and
+    `mxv::needs::unreachable` give the `git ls-remote` that shows the cause.
+  - Where the refused command itself is the step, the failure gives `retry`,
+    or `after` with what to repair first. `mxv::workspace::state_changed`,
+    `mxv::grants::busy`, `mxv::mirror::locked` and, outside `mxv
+    preflight`, `mxv::workspace::busy` give `retry`.
+  - A failure with several repairs gives one step for each. The first loses
+    nothing, and one that deletes data comes last, as in
+    `mxv::record::corrupt`.
+  - `mxv::git::timed_out` gives `mxv list` in place of a forced removal of a
+    workspace that it could not name. `mxv::phase::failed` gives `mxv status
+    --workspace <WORKSPACE>`, which also runs outside the workspace.
 - mxv builds on crumbkit 0.7.1.
 
 ## [0.16.0] - 2026-12-23
