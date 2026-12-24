@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::error::Error;
 use crate::manifest::Manifest;
+use crate::printable::in_quotes;
 use crate::template::{Found, Template, find};
 use crate::testing::write;
 
@@ -187,6 +188,108 @@ fn a_malformed_template_that_does_not_list_the_origin_is_skipped_with_a_warning(
             found.skipped
         );
     }
+}
+
+/// The sentence that says what a `[template]` table holds.
+const SHAPE: &str = "the template needs a top-level [template] table that holds only `origins`, a list of the origin URLs it is for, such as `origins = [\"github.com/acme/app\"]`, and the manifest's own top-level keys, such as `ports`, come before every table";
+
+/// Returns what [`find`] says of the one template `text` for the origin
+/// `github.com/acme/app`: the message of its failure and whether the
+/// search failed with it, or skipped the template.
+fn refusal(text: &str) -> (String, bool) {
+    let dir = templates(&[("app.toml", text)]);
+    let file = dir.path().join("app.toml");
+    match search(dir.path(), "https://github.com/acme/app") {
+        Err(Error::TemplateInvalid { path, message }) => {
+            assert_eq!(path, file);
+            (message, true)
+        }
+        Err(error) => panic!("{error:?}"),
+        Ok(found) => {
+            assert_eq!(found.template, None, "{text}");
+            let skipped = format!(
+                "mxv skipped the template \"{}\", which it cannot use: ",
+                file.display()
+            );
+            let message = found.skipped[0].strip_prefix(&skipped);
+            (message.unwrap().to_owned(), false)
+        }
+    }
+}
+
+#[test]
+fn a_template_table_of_another_shape_says_the_shape_and_fails_only_when_its_origins_name_the_repository()
+ {
+    for (table, fails) in [
+        ("", false),
+        ("[[template]]\norigins = [\"github.com/acme/app\"]", false),
+        ("[template]", false),
+        ("[template]\nports = [\"web\"]", false),
+        ("[template]\norigins = []", false),
+        ("[template]\norigins = \"github.com/acme/app\"", false),
+        ("[template]\norigins = [\"github.com/acme/app\", 7]", false),
+        (
+            "[template]\norigins = [\"github.com/acme/app\", \" \"]",
+            false,
+        ),
+        (
+            "[template]\norigins = [\"github.com/acme/app\", \"https://\"]\nname = \"app\"",
+            false,
+        ),
+        (
+            "[template]\norigins = [\"github.com/acme/other\"]\nname = \"app\"",
+            false,
+        ),
+        (
+            "[template]\norigins = [\"github.com/acme/app\"]\nname = \"app\"",
+            true,
+        ),
+        (
+            "[template]\norigins = [\" github.com/acme/app \"]\nsince = 2026-12-24T10:00:00Z",
+            true,
+        ),
+        (
+            "[template]\norigins = [\"github.com/acme/app\"]\n[template.more]\nname = \"app\"",
+            true,
+        ),
+    ] {
+        assert_eq!(refusal(table), (SHAPE.to_owned(), fails), "{table}");
+    }
+}
+
+#[test]
+fn a_template_key_that_is_no_table_is_skipped_as_an_unknown_key_of_the_manifest() {
+    for key in [
+        "template = \"github.com/acme/app\"",
+        "template = [[\"github.com/acme/app\"]]",
+    ] {
+        let (message, failed) = refusal(key);
+        assert!(
+            message.ends_with("the manifest has the unknown key `template`"),
+            "{key}: {message}"
+        );
+        assert!(!failed, "{key}");
+    }
+}
+
+#[test]
+fn an_origin_that_names_no_repository_is_quoted_as_written_and_its_template_is_skipped() {
+    let text = "[template]\norigins = [\"github.com/acme/app\", \" https://example.com \"]\n";
+    assert_eq!(
+        refusal(text),
+        (
+            "the origin \"https://example.com\" of the [template] table names no repository"
+                .to_owned(),
+            false
+        )
+    );
+}
+
+#[test]
+fn a_template_with_a_number_that_toml_cannot_hold_is_skipped_with_the_words_of_the_parser() {
+    let text = format!("{APP}port = 99999999999999999999\n");
+    let words = text.parse::<toml::Table>().unwrap_err();
+    assert_eq!(refusal(&text), (in_quotes(words.message().trim()), false));
 }
 
 #[test]

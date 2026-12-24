@@ -41,8 +41,12 @@
 //! repository's, `mxv new` fails, because the person meant it for the
 //! repository. Otherwise mxv skips it and returns a warning that names it.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::error::Error;
 use crate::manifest::{MOST_MANIFEST_BYTES, Manifest};
@@ -55,6 +59,10 @@ mod tests;
 
 /// The top-level table of a template that lists the origins it is for.
 pub const TEMPLATE_TABLE: &str = "template";
+
+/// What a template needs, which mxv says when a `[template]` table is
+/// missing or holds anything else.
+const SHAPE: &str = "the template needs a top-level [template] table that holds only `origins`, a list of the origin URLs it is for, such as `origins = [\"github.com/acme/app\"]`, and the manifest's own top-level keys, such as `ports`, come before every table";
 
 /// A template that matches a repository's origin, ready to be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +102,25 @@ struct Fault {
     error: Error,
     /// The normalised origins that the template lists, when they can be
     /// read in spite of the fault.
+    keys: Option<Vec<PathBuf>>,
+}
+
+/// The `[template]` table of a template.
+#[derive(Deserialize)]
+struct Listing {
+    /// Each origin as the person wrote it.
+    origins: Vec<String>,
+    /// Every other key, of which a valid table has none.
+    #[serde(flatten)]
+    others: BTreeMap<String, IgnoredAny>,
+}
+
+/// A `[template]` table that mxv cannot use.
+struct Unlisted {
+    /// What is wrong with the table, or with the text that holds it.
+    message: String,
+    /// The normalised origins that it lists, when each of them names a
+    /// repository in spite of that.
     keys: Option<Vec<PathBuf>>,
 }
 
@@ -230,35 +257,20 @@ fn invalid(path: &Path, message: impl Into<String>) -> Error {
 /// Reads the template at `path`, whose relative local origins are relative
 /// to `dir`, and which must lie outside `root`.
 fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> {
-    let unknown = |error| Fault { error, keys: None };
-    let text = text(path).map_err(unknown)?;
+    let text = text(path).map_err(|error| Fault { error, keys: None })?;
     // The origins are read before anything else is checked, so a template
     // that is meant for the repository fails rather than being skipped.
-    let keys = listed(&text, dir);
+    let listed = listed(&text, dir);
+    let readable = match &listed {
+        Ok(keys) => Some(keys.clone()),
+        Err(unlisted) => unlisted.keys.clone(),
+    };
     let known = |error| Fault {
         error,
-        keys: keys.clone(),
+        keys: readable.clone(),
     };
     Manifest::parse(&text, path).map_err(|error| known(invalid(path, error.to_string())))?;
-    let origins = origins(path, &text).map_err(known)?;
-    let mut keys = Vec::new();
-    for written in &origins {
-        let url = as_url(written);
-        let key = crate::mirror::key(&url, dir).ok_or_else(|| {
-            unknown(invalid(
-                path,
-                format!(
-                    "the origin {written} of the [template] table names no repository",
-                    written = in_quotes(&written)
-                ),
-            ))
-        })?;
-        keys.push(key);
-    }
-    let known = |error| Fault {
-        error,
-        keys: Some(keys.clone()),
-    };
+    let keys = listed.map_err(|unlisted| known(invalid(path, unlisted.message)))?;
     let linked = !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file());
     if linked {
         return Err(known(invalid(
@@ -302,23 +314,37 @@ fn text(path: &Path) -> Result<String, Error> {
 }
 
 /// Returns the normalised origins that the `[template]` table of `text`
-/// lists, when the table can be read as a list of strings that each name
-/// a repository, whatever else is wrong with the template.
-fn listed(text: &str, dir: &Path) -> Option<Vec<PathBuf>> {
-    let table: toml::Table = text.parse().ok()?;
-    let toml::Value::Table(template) = table.get(TEMPLATE_TABLE)? else {
-        return None;
+/// lists, with relative local origins relative to `dir`.
+fn listed(text: &str, dir: &Path) -> Result<Vec<PathBuf>, Unlisted> {
+    let mut table: toml::Table = text.parse().map_err(|error: toml::de::Error| Unlisted {
+        message: in_quotes(error.message().trim()),
+        keys: None,
+    })?;
+    let unshaped = |keys| Unlisted {
+        message: SHAPE.to_owned(),
+        keys,
     };
-    let toml::Value::Array(listed) = template.get("origins")? else {
-        return None;
+    let Some(listing) = table
+        .remove(TEMPLATE_TABLE)
+        .and_then(|table| table.try_into::<Listing>().ok())
+    else {
+        return Err(unshaped(None));
     };
-    listed
+    let origins: Vec<&str> = listing.origins.iter().map(|origin| origin.trim()).collect();
+    let keys: Result<Vec<PathBuf>, &str> = origins
         .iter()
-        .map(|item| {
-            let written = item.as_str()?.trim();
-            crate::mirror::key(&as_url(written), dir)
-        })
-        .collect()
+        .map(|written| crate::mirror::key(&as_url(written), dir).ok_or(*written))
+        .collect();
+    if !listing.others.is_empty() || origins.is_empty() || origins.contains(&"") {
+        return Err(unshaped(keys.ok()));
+    }
+    keys.map_err(|written| Unlisted {
+        message: format!(
+            "the origin {written} of the [template] table names no repository",
+            written = in_quotes(&written)
+        ),
+        keys: None,
+    })
 }
 
 /// Returns `written`, an origin of a template, as a URL: as it is when it
@@ -342,43 +368,6 @@ fn as_url(written: &str) -> String {
     } else {
         format!("https://{written}")
     }
-}
-
-/// Returns the origins of the `[template]` table of `text`, the template
-/// at `path`.
-fn origins(path: &Path, text: &str) -> Result<Vec<String>, Error> {
-    let table: toml::Table = text
-        .parse()
-        .map_err(|error: toml::de::Error| invalid(path, in_quotes(error.message().trim())))?;
-    let shape = "the template needs a top-level [template] table that holds only `origins`, a list of the origin URLs it is for, such as `origins = [\"github.com/acme/app\"]`, and the manifest's own top-level keys, such as `ports`, come before every table";
-    let Some(toml::Value::Table(template)) = table.get(TEMPLATE_TABLE) else {
-        return Err(invalid(path, shape));
-    };
-    if template.keys().any(|key| key != "origins") {
-        return Err(invalid(path, shape));
-    }
-    let Some(toml::Value::Array(listed)) = template.get("origins") else {
-        return Err(invalid(path, shape));
-    };
-    let mut origins = Vec::new();
-    for item in listed {
-        match item {
-            toml::Value::String(origin) if !origin.trim().is_empty() => {
-                origins.push(origin.trim().to_owned());
-            }
-            toml::Value::String(_)
-            | toml::Value::Integer(_)
-            | toml::Value::Float(_)
-            | toml::Value::Boolean(_)
-            | toml::Value::Datetime(_)
-            | toml::Value::Array(_)
-            | toml::Value::Table(_) => return Err(invalid(path, shape)),
-        }
-    }
-    if origins.is_empty() {
-        return Err(invalid(path, shape));
-    }
-    Ok(origins)
 }
 
 /// Reports whether `line` is the header of the `[template]` table or of a
