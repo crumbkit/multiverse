@@ -16,11 +16,12 @@ use std::fmt;
 use clap::Args;
 use crumbkit::{Document, DryRun, Prose, Run, Yes};
 use multiverse::health::{Orphan, OrphanKind, Repaired, Swept, UNRECORDED};
-use multiverse::{Lifecycle, Mode, Repairing, WorkspaceName, printable};
+use multiverse::{Lifecycle, Mode, Repairing, WorkspaceName};
+use multiverse::{each_in_quotes, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::archive::{archives, counted, listed};
+use crate::archive::{and_list, archives, counted};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
@@ -330,7 +331,7 @@ impl fmt::Display for OrphanRow {
         };
         let (what, comma, end) = match (self.paths.as_slice(), self.volumes.as_slice()) {
             ([path], []) => (
-                format!("{} ({size}), {item}{clause}", printable(path)),
+                format!("{} ({size}), {item}{clause}", in_quotes(&path)),
                 "",
                 ".".to_owned(),
             ),
@@ -343,10 +344,10 @@ impl fmt::Display for OrphanRow {
                 } else {
                     format!("{item} ({size}){clause}, with its {volumes} and {data}")
                 };
-                let lines = (paths.iter().map(|path| format!("\n  {}", printable(path)))).chain(
+                let lines = (paths.iter().map(|path| format!("\n  {}", in_quotes(path)))).chain(
                     names
                         .iter()
-                        .map(|name| format!("\n  docker volume {}", printable(name))),
+                        .map(|name| format!("\n  docker volume {}", in_quotes(&name))),
                 );
                 (what, ",", format!(":{}", lines.collect::<String>()))
             }
@@ -364,7 +365,7 @@ impl fmt::Display for OrphanRow {
             OrphanState::PartlyDeleted => write!(
                 formatter,
                 "mxv deleted {} of {what}{comma} and then stopped, because {reasons}{end}",
-                printable(&self.deleted.join(", "))
+                each_in_quotes(&self.deleted, ", ")
             ),
         }
     }
@@ -406,12 +407,12 @@ impl fmt::Display for RepairResult {
                 } else {
                     "would move"
                 };
-                let kept = printable(self.kept.first().map_or("", String::as_str));
+                let kept = in_quotes(self.kept.first().map_or("", String::as_str));
                 writeln!(
                     formatter,
                     "mxv {moved} the archive of {name} aside to {kept}, because its pins are gone and no restore could bring the workspace back."
                 )?;
-                if let Some(tar) = self.kept.get(1).map(|tar| printable(tar)) {
+                if let Some(tar) = self.kept.get(1).map(in_quotes) {
                     writeln!(formatter, "Its ignored files stay in {tar}.")?;
                 }
                 write!(
@@ -451,7 +452,7 @@ impl fmt::Display for RepairResult {
                     |directory| {
                         format!(
                             "what the restore had made, such as {}",
-                            printable(directory)
+                            in_quotes(&directory)
                         )
                     },
                 );
@@ -483,7 +484,7 @@ fn question(name: &WorkspaceName, planned: &Repaired) -> Option<String> {
     match planned {
         Repaired::MovedAside { kept, .. } => Some(format!(
             "Move the archive of {name} aside to {}? Its pins are gone, so no restore can bring the workspace back.",
-            kept.display()
+            in_quotes(&kept.display())
         )),
         Repaired::Renamed { from, archive } => Some(format!(
             "Finish the older archive of {from} as {}?",
@@ -497,7 +498,7 @@ fn question(name: &WorkspaceName, planned: &Repaired) -> Option<String> {
             directory: true,
         } => Some(format!(
             "Delete what the restore of {name} that stopped made, including {}? The archive stays.",
-            archive.path.display()
+            in_quotes(&archive.path.display())
         )),
         Repaired::Undone { .. } => Some(format!(
             "Delete what the restore of {name} that stopped made? The archive stays."
@@ -709,7 +710,7 @@ fn sweep_question(swept: &[&Orphan]) -> String {
     .filter(|(count, ..)| *count > 0)
     .map(|(count, one, many)| counted(count, one, many))
     .collect();
-    lines.push(format!("Delete {}?", listed(&counts)));
+    lines.push(format!("Delete {}?", and_list(&counts)));
     lines.join("\n")
 }
 

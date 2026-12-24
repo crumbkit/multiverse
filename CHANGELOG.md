@@ -129,8 +129,17 @@ workspace may need to act on.
     `--orphans` or `--archived`. That holds for a failure such as
     `mxv::workspace::busy` too. After `mxv::workspace::changed`,
     `mxv::workspace::state_changed`, or when another workspace has the name,
-    it holds for each of these commands and for `sweep`. Any other failure
-    gives the same command again, as a `retry`.
+    it holds for each of these commands and for `sweep`, but not for an `mxv
+    archive` or `mxv restore` without such a flag, whose step stays a
+    `retry`. After `mxv::keychain::refused` the removal is a person's step.
+    Any other failure gives the same command again, as a `retry`.
+  - The `retry` of `mxv sweep`, `mxv new`, `mxv clean NAME`, `mxv clean --all`,
+    `mxv reclaim --need disk` and `mxv repair NAME` says what the command
+    deletes, such as the docker volumes of merged workspaces.
+  - A `retry` after another command held a lock says to wait until that
+    command has finished, also where it says what the command loses.
+  - The result of a finished removal names the login Keychain only when mxv
+    deleted a secret from it. The dry run says `any secrets`.
   - The steps of a removal, its question and its dry run name what a removal
     deletes and no refusal lists: the secrets that mxv saved in the login
     Keychain, an edit of a file that git's index marks skip-worktree or
@@ -221,16 +230,37 @@ workspace may need to act on.
     /etc/hosts sends a host name to this machine for every program, and that
     the `mxv.toml` of a workspace chose the name.
   - `mxv::workspace::busy` of `mxv preflight` names the workspace.
-- The messages, the questions and the steps of mxv show a path, a branch, a
-  folder, an origin and each other value that a repository or a build can
-  choose in quotation marks, with each quotation mark, backslash, backtick,
-  control character and character that changes the direction of the text
-  escaped. The fields hold the values as they are; a field that holds a whole
-  sentence, such as `message`, `reason`, `asks` and `differences`, has the
-  quotation marks too. The questions about permissions and secrets do the same.
-- phase: `Growth::lines` and `Growth::sentences` show each write path in
-  quotation marks.
-- multiverse: `in_quotes` is new. `ArchiveRefusal::Unusable` holds its reason as an
+- The messages, the questions, the steps and the results of mxv show a path, a
+  branch, a folder, an origin, the values of a starmap bind, the name of a
+  database object and each other value that mxv did not write itself in
+  quotation marks. Each quotation mark, backslash, backtick, `$`, control
+  character, character that no terminal shows, blank other than a space, and
+  space after another space is escaped.
+  - The text of git, docker, mise and Caddy stands in quotation marks too. A
+    step that points at the text of git or docker says whose text it is. The
+    step after a failed build or a unit that stopped says that the repository's
+    own command wrote the output.
+  - A message about a manifest starts with the file's path in quotation marks
+    and the line, as in `"/work/app/mxv.toml":4:`. It was the path alone. The
+    names of keys and units in it stay between backticks, and a name that mxv
+    does not print is `(not quoted)`, as before.
+  - A name, an id, a host or a number whose type allows only letters, digits
+    and a few signs stands as it is.
+  - The fields hold the values as they are; a field that holds a whole
+    sentence, such as `message`, `reason`, `asks` and `differences`, has the
+    quotation marks and the escapes too. A cell of a table holds the value.
+- The question about permissions of `mxv up`, `restart` and `grant` ends with
+  the number and the names of the units that would run outside the sandbox. The
+  question about secrets ends with each reference and the unit that reads it. A
+  long reference shows its start, its end and its length there. When there are
+  more than ten, or the lines would fill the terminal, the question gives the
+  number and says to read the list above.
+- phase: `in_quotes`, `each_in_quotes`, `printable` and
+  `Growth::unsandboxed_apps` are new. `Growth::lines` and
+  `Growth::sentences` show each write path in quotation marks.
+- multiverse: `in_quotes` and `each_in_quotes` are new. `RemovalDone` and
+  `ArchivedRemoval` have the new field `secrets`, the number of Keychain items
+  that the removal deleted. `ArchiveRefusal::Unusable` holds its reason as an
   `UnusableReason`, which prints the text that the field held as a `String`.
   This breaks a caller that reads the field as a `String`. `Unkeepable` has
   the new field `manifest`, `Records` implements `Default`, and

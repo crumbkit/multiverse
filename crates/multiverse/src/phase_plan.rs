@@ -57,13 +57,17 @@ use phase::{
 use crate::manifest::{Container, Manifest, Process, ReadyCheck, Unit};
 use crate::name::WorkspaceName;
 use crate::needs::{self, CheckFailures};
+use crate::printable::in_quotes;
 use crate::record::Workspace;
 use crate::redacted::{ExposeSecret, Redacted};
 use crate::runs::ProcessNote;
 use crate::service::Service;
+pub(crate) use names::app_name;
+use names::port_name;
 
 mod digest;
 mod finish;
+mod names;
 mod native;
 mod origins;
 mod permissions;
@@ -796,37 +800,12 @@ fn permission(
     ))
 }
 
-/// Returns the app name of the unit `name`.
-///
-/// # Errors
-///
-/// Returns [`Unrunnable`] when `name` is not an app name, such as one with
-/// an uppercase letter.
-pub(crate) fn app_name(name: &str) -> Result<AppName, Unrunnable> {
-    AppName::try_from(name.to_owned()).map_err(|error| Unrunnable {
-        kind: UnrunnableKind::Plan,
-        unit: Some(name.to_owned()),
-        message: format!(
-            "`{name}` is not a name phase can run, which holds 1 to 64 lowercase letters, digits, '-' and '_' and starts with a letter or a digit: {error}"
-        ),
-    })
-}
-
 /// Returns the process name [`MAIN`].
 fn main_process() -> Result<ProcessName, Unrunnable> {
     ProcessName::try_from(MAIN.to_owned()).map_err(|error| Unrunnable {
         kind: UnrunnableKind::Plan,
         unit: None,
         message: format!("{MAIN}: {error}"),
-    })
-}
-
-/// Returns the phase port name of the port `port` of `unit`.
-fn port_name(unit: &str, port: &str) -> Result<PortName, Unrunnable> {
-    PortName::try_from(port.to_owned()).map_err(|error| Unrunnable {
-        kind: UnrunnableKind::Plan,
-        unit: Some(unit.to_owned()),
-        message: format!("the port `{port}` of `{unit}` is not a port name phase accepts: {error}"),
     })
 }
 
@@ -1063,8 +1042,7 @@ fn container_app(
         kind: UnrunnableKind::Plan,
         unit: Some(name.to_owned()),
         message: format!(
-            "the image `{}` of `{name}` is not one phase runs, which is pinned by a tag other than `latest` or by an `@sha256:` digest: {error}",
-            container.image
+            "the image {} of `{name}` is not one phase runs, which is pinned by a tag other than `latest` or by an `@sha256:` digest: {error}", in_quotes(&container.image)
         ),
     })?;
     let mut plan = AppPlan::new(app.clone(), RunnerKind::Container, Source::image(image));
@@ -1097,7 +1075,8 @@ fn container_app(
             kind: UnrunnableKind::Plan,
             unit: Some(name.to_owned()),
             message: format!(
-                "the volume `{volume}` of `{name}` is not a volume name phase accepts: {error}"
+                "the volume {} of `{name}` is not a volume name phase accepts: {error}",
+                in_quotes(volume)
             ),
         })?;
         main.volumes.insert(volume, PathBuf::from(mount));

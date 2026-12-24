@@ -316,8 +316,8 @@ fn the_report_of_source_tables_names_mxvs_own_sign_in_and_check_as_the_mockup_sh
 
     assert_eq!(
         report.to_string(),
-        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
-         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check `aws sts get-caller-identity --profile deploy` failed)\n\
+        "AWS_ACCESS_KEY_ID: sign in with `aws sso login --profile deploy` (the check \"aws sts get-caller-identity --profile deploy\" failed)\n\
+         AWS_SECRET_ACCESS_KEY: sign in with `aws sso login --profile deploy` (the check \"aws sts get-caller-identity --profile deploy\" failed)\n\
          GH_TOKEN: works\n\
          NPM_TOKEN: set NPM_TOKEN in the environment you run mxv in (it is not set)\n\
          2 sign-ins are needed before work starts. Run `aws sso login --profile deploy` and set NPM_TOKEN, then run `mxv preflight` to check again.\n"
@@ -377,7 +377,7 @@ fn a_source_row_whose_program_cannot_start_names_its_check_and_no_install() {
     let text = report.to_string();
 
     assert!(
-        text.contains("GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` could not start)\n"),
+        text.contains("GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check \"gh auth status --hostname github.com\" could not start)\n"),
         "{text}"
     );
     assert!(!text.contains("did not find"), "{text}");
@@ -422,7 +422,7 @@ fn two_rows_of_one_name_from_two_files_name_the_checkout_or_the_workspace_manife
     assert_eq!(
         report.to_string(),
         "GH_TOKEN (the workspace manifest): works\n\
-         GH_TOKEN (the checkout web): works\n\
+         GH_TOKEN (the checkout \"web\"): works\n\
          Every sign-in works.\n"
     );
     let json = serde_json::to_value(&report).unwrap();
@@ -475,7 +475,7 @@ fn a_failed_row_for_a_host_other_than_github_com_names_the_file_that_chose_the_h
 
     assert_eq!(
         report.to_string(),
-        "GH_TOKEN: sign in with `gh auth login --hostname ghe.acme.example` (the check `gh auth status --hostname ghe.acme.example` failed); /work/shop/web/mxv.toml chose this host, so sign in only if you know it\n\
+        "GH_TOKEN: sign in with `gh auth login --hostname ghe.acme.example` (the check \"gh auth status --hostname ghe.acme.example\" failed); \"/work/shop/web/mxv.toml\" chose this host, so sign in only if you know it\n\
          1 sign-in is needed before work starts. Run `gh auth login --hostname ghe.acme.example` for the host that a repository chose, then run `mxv preflight` to check again.\n"
     );
 }
@@ -491,7 +491,7 @@ fn a_failed_row_for_github_com_names_no_file() {
 
     assert_eq!(
         report.to_string(),
-        "GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check `gh auth status --hostname github.com` failed)\n\
+        "GH_TOKEN: sign in with `gh auth login --hostname github.com` (the check \"gh auth status --hostname github.com\" failed)\n\
          1 sign-in is needed before work starts. Run `gh auth login --hostname github.com`, then run `mxv preflight` to check again.\n"
     );
 }
@@ -511,7 +511,7 @@ fn the_file_that_chose_a_host_is_shown_with_its_control_characters_escaped() {
 
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(
-        text.contains("; /work/sh\\u{1b}[2Jop/mxv.toml chose this host"),
+        text.contains("; \"/work/sh\\u{1b}[2Jop/mxv.toml\" chose this host"),
         "{text:?}"
     );
 }

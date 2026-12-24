@@ -24,6 +24,7 @@ use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
 
 use crate::clock::{POLL_INTERVAL, pause};
+use crate::printable::in_quotes;
 
 #[cfg(test)]
 mod tests;
@@ -81,7 +82,11 @@ impl std::fmt::Display for RelayError {
                 )
             }
             Self::BadSocketPath(path) => {
-                write!(f, "{} names no socket in a directory", path.display())
+                write!(
+                    f,
+                    "{} names no socket in a directory",
+                    in_quotes(&path.display())
+                )
             }
             Self::UnsafeDirectory(why) | Self::NotSocket(why) => f.write_str(why),
             Self::Io(error) => write!(f, "{error}"),
@@ -173,7 +178,7 @@ impl SocketDir {
         if stat.st_uid != self.uid || mode != 0o700 {
             return Err(RelayError::UnsafeDirectory(format!(
                 "{} is owned by uid {} with mode {mode:o}, and the relay needs uid {} with mode 700",
-                self.dir.display(),
+                in_quotes(&self.dir.display()),
                 stat.st_uid,
                 self.uid
             )));
@@ -181,17 +186,17 @@ impl SocketDir {
         if ignores_ownership(&dir)? {
             return Err(RelayError::UnsafeDirectory(format!(
                 "{} lies on a volume that ignores ownership",
-                self.dir.display()
+                in_quotes(&self.dir.display())
             )));
         }
         let entry = rustix::fs::statat(&dir, self.name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|error| {
-                RelayError::NotSocket(format!("{}: {error}", self.path().display()))
+                RelayError::NotSocket(format!("{}: {error}", in_quotes(&self.path().display())))
             })?;
         if FileType::from_raw_mode(entry.st_mode) != FileType::Socket {
             return Err(RelayError::NotSocket(format!(
                 "{} is not a socket",
-                self.path().display()
+                in_quotes(&self.path().display())
             )));
         }
         Ok(dir)

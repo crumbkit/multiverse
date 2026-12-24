@@ -4,13 +4,13 @@
 use crumbkit::{Batch, Call, Document, Listing, Prose, Run};
 use std::path::PathBuf;
 
-use multiverse::Host;
 use multiverse::health::{self, Problem};
 use multiverse::{
     AddOutcome, ArchiveState, Checkout, Cloned, Git, Joined, Lifecycle, Manifest, ManifestProblem,
     Mode, NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo, RepoSource, Store,
-    Workspace, WorkspaceName, WorkspaceState, Workspaces, checkout_prefix, prefixed, printable,
+    Workspace, WorkspaceName, WorkspaceState, Workspaces, checkout_prefix, prefixed,
 };
+use multiverse::{Host, printable};
 
 use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
 use crate::clock;
@@ -848,6 +848,7 @@ pub(crate) fn remove(
                 RemovalResult::new(&removed, false)
                     .with_docker(containers, names)
                     .with_services(done.services.as_deref())
+                    .with_secrets(done.secrets)
                     .with_warnings(held),
             ))
         }

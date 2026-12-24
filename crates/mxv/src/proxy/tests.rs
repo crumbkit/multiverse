@@ -107,7 +107,7 @@ fn a_running_proxy_shows_its_version_pid_and_addresses() {
     let text = summary(true, 2, AuthorityState::Untrusted).to_string();
     assert_eq!(
         text,
-        "proxy: running (caddy 2.10.0, pid 48213), http 127.0.0.1:80, https 127.0.0.1:443\ncertificate authority: created, not trusted by this machine; a person runs `mxv proxy trust`"
+        "proxy: running (caddy \"2.10.0\", pid 48213), http 127.0.0.1:80, https 127.0.0.1:443\ncertificate authority: created, not trusted by this machine; a person runs `mxv proxy trust`"
     );
 }
 

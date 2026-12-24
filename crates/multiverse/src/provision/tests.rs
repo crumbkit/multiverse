@@ -399,7 +399,7 @@ fn a_table_whose_expiry_is_on_another_attribute_fails_and_says_to_run_down_then_
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "the table inbox exists with expiry on `gone` other than the manifest declares, and mxv cannot change it in place; run `mxv down`, which drops the backends' in-memory data, and then `mxv up`"
+        "the table inbox exists with expiry on \"gone\" other than the manifest declares, and mxv cannot change it in place; run `mxv down`, which drops the backends' in-memory data, and then `mxv up`"
     );
 }
 
@@ -421,7 +421,7 @@ fn a_backend_that_refuses_a_resource_fails_with_the_resource_and_the_backends_er
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "the backend refused to create the table inbox with HTTP status 400: ValidationException: bad key"
+        "the backend refused to create the table inbox with HTTP status 400: \"ValidationException\": \"bad key\""
     );
 }
 

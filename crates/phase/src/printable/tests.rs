@@ -1,4 +1,4 @@
-use super::{FORMAT, in_quotes, printable};
+use super::{HIDDEN, each_in_quotes, in_quotes, printable};
 
 #[test]
 fn each_format_character_and_each_line_separator_is_escaped() {
@@ -56,6 +56,46 @@ fn a_value_ends_where_its_quotation_marks_end() {
     }
 }
 
+#[test]
+fn a_value_shows_a_dollar_sign_a_repeated_space_and_each_unseen_character_as_its_escape() {
+    for (text, shown) in [
+        ("a  b   c", r#""a \u{20}b \u{20}\u{20}c""#),
+        (" a", "\" a\""),
+        ("x$y", r#""x\u{24}y""#),
+        (
+            "a\u{a0}b\u{3000}c\u{2003}d",
+            r#""a\u{a0}b\u{3000}c\u{2003}d""#,
+        ),
+    ] {
+        assert_eq!(in_quotes(text), shown);
+    }
+    // Variation selectors, fillers, a joiner, a braille blank and a code point
+    // that Unicode has reserved as ignorable.
+    for character in [
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{e0100}',
+        '\u{e01ef}',
+        '\u{3164}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{ffa0}',
+        '\u{34f}',
+        '\u{2800}',
+        '\u{180b}',
+        '\u{17b4}',
+        '\u{2065}',
+        '\u{e0fff}',
+    ] {
+        let escape: String = character.escape_unicode().collect();
+        assert_eq!(in_quotes(&character), format!("\"{escape}\""));
+        assert_eq!(printable(&character.to_string()), escape);
+    }
+    // A sentence keeps the spaces that lay it out.
+    assert_eq!(printable("  api, a new unit:"), "  api, a new unit:");
+    assert_eq!(each_in_quotes(["a", "b c"], ", "), "\"a\", \"b c\"");
+}
+
 /// The emoji is a thumb with a skin tone, a sequence without a joiner.
 #[test]
 fn letters_marks_and_emoji_print_unchanged() {
@@ -66,17 +106,17 @@ fn letters_marks_and_emoji_print_unchanged() {
 
 #[test]
 fn the_table_is_sorted_and_its_ranges_do_not_overlap() {
-    for &(first, last) in FORMAT {
+    for &(first, last) in HIDDEN {
         assert!(first <= last, "{first:x}..{last:x}");
     }
-    for (&(_, last), &(next, _)) in FORMAT.iter().zip(FORMAT.iter().skip(1)) {
+    for (&(_, last), &(next, _)) in HIDDEN.iter().zip(HIDDEN.iter().skip(1)) {
         assert!(last < next, "{last:x} is not below {next:x}");
     }
 }
 
 #[test]
 fn both_ends_of_each_range_are_escaped() {
-    for &(first, last) in FORMAT {
+    for &(first, last) in HIDDEN {
         for point in [first, last] {
             let character = char::from_u32(point).unwrap();
             assert_eq!(

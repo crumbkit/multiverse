@@ -249,7 +249,7 @@ fn an_as_before_every_repo_is_refused_as_a_usage_error() {
     let setup = Setup::new();
     let (exit, _, stderr) = setup.text(&["new", "triage", "--as", "x", "--repo", "api"]);
     assert_eq!(exit, 2, "{stderr}");
-    assert!(stderr.contains("--as x"), "{stderr}");
+    assert!(stderr.contains("--as \"x\""), "{stderr}");
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn two_as_after_one_repo_are_refused_as_a_usage_error() {
         "new", "triage", "--repo", "api", "--as", "x", "--as", "y", "--repo", "web",
     ]);
     assert_eq!(exit, 2, "{stderr}");
-    assert!(stderr.contains("--as y"), "{stderr}");
+    assert!(stderr.contains("--as \"y\""), "{stderr}");
 }
 
 #[test]

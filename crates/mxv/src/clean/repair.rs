@@ -9,6 +9,7 @@
 //! command that frees it.
 
 use multiverse::health::{self, Orphan, OrphanKind, Repair, Swept};
+use multiverse::in_quotes;
 use multiverse::{Git, Workspaces};
 
 use super::{CleanRow, CleanState};
@@ -119,14 +120,14 @@ impl Repairs {
             lines.push(format!(
                 "mxv repair --orphans lists {} more that only a person can approve deleting: {}.",
                 Size(bytes),
-                archive::listed(&parts)
+                archive::and_list(&parts)
             ));
         }
         if !self.broken.is_empty() {
             lines.push(format!(
                 "mxv list names {} that mxv clean leaves to a person: run {}.",
                 archive::counted(self.broken.len(), "broken record", "broken records"),
-                archive::listed(&self.broken)
+                archive::and_list(&self.broken)
             ));
         }
         lines
@@ -158,7 +159,10 @@ pub(super) fn plan(
                     Some(Repair::Remove(name)) => format!("`mxv remove {name}`"),
                     Some(Repair::Repair(name)) => format!("`mxv repair {name}`"),
                     Some(Repair::MoveAside(path)) => {
-                        format!("nothing, and move {} aside by hand", path.display())
+                        format!(
+                            "nothing, and move {} aside by hand",
+                            in_quotes(&path.display())
+                        )
                     }
                     Some(Repair::Archive(_)) | None => format!("`mxv repair {}`", broken.name),
                 };

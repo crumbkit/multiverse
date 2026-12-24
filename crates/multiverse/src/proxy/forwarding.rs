@@ -17,6 +17,7 @@ use super::check::{CheckRow, CheckState};
 use super::{Proxy, ProxyError, Settings};
 use crate::error::Error;
 use crate::forward::{self, Forwarder, JOBS, Ports};
+use crate::printable::in_quotes;
 use crate::process::{Ran, run_command};
 use crate::store;
 
@@ -344,8 +345,8 @@ pub(super) fn forward_row(facts: &Facts<'_>) -> CheckRow {
                 CheckState::Failed,
                 format!(
                     "the jobs pass connections to {}, outside {}; `mxv proxy forward install` points them here",
-                    socket.display(),
-                    facts.dir.display()
+                    in_quotes(&socket.display()),
+                    in_quotes(&facts.dir.display())
                 ),
             );
         }

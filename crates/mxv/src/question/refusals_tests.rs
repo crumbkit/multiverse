@@ -20,7 +20,7 @@ use crumbkit::{Failure, Recovery};
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
 use multiverse::{HostName, RepoUrlError, UnrunnableKind, Waited};
 
-use super::steps_tests::{cases, library};
+use super::steps_tests::every;
 use crate::archive::failure::{ArchiveFailure, Finisher, Holder, Occupant, PinHolder};
 use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
@@ -230,21 +230,11 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
 #[test]
 fn no_refusal_shows_a_text_that_a_repository_controls_without_its_escapes() {
     let mut raw = Vec::new();
-    // Other tests read the messages of the library's own failures, so this
-    // one reads only the steps that mxv gives them.
-    let library = library().into_iter().chain(cases());
-    let library = library.map(|failure| (failure, false));
-    for (failure, message) in refusals()
-        .0
-        .into_iter()
-        .map(|failure| (failure, true))
-        .chain(library)
-    {
-        let mut texts = Vec::new();
-        if message {
-            texts = failure.causes();
-            texts.push(failure.to_string());
-        }
+    for failure in every() {
+        let mut texts = failure.causes();
+        texts.push(failure.to_string());
+        let sources = std::iter::successors(failure.source(), |error| error.source());
+        texts.extend(sources.map(ToString::to_string));
         let mut steps = failure.alternatives();
         steps.push(failure.recovery());
         texts.extend(steps.into_iter().filter_map(|step| match step {
@@ -262,6 +252,8 @@ fn no_refusal_shows_a_text_that_a_repository_controls_without_its_escapes() {
         });
         raw.extend(texts);
     }
+    raw.sort();
+    raw.dedup();
     assert!(
         raw.is_empty(),
         "pass each name through in_quotes, and each other text through printable: {raw:#?}"

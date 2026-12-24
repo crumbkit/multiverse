@@ -227,7 +227,7 @@ fn a_cause_that_ends_its_own_sentence_gets_no_second_full_stop() {
     };
 
     let text = failure.to_string();
-    assert!(text.contains("running? Its docker volumes"), "{text}");
+    assert!(text.contains("running?\". Its docker volumes"), "{text}");
 }
 
 #[test]

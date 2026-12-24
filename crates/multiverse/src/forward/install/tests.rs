@@ -311,7 +311,7 @@ fn install_refuses_an_address_that_another_program_holds_and_names_the_holder() 
         address,
         SocketAddr::from((Ipv4Addr::LOCALHOST, scratch.layout.ports.http))
     );
-    assert_eq!(holder, "OrbStack Helper of the account someone");
+    assert_eq!(holder, "\"OrbStack Helper\" of the account \"someone\"");
 }
 
 #[test]

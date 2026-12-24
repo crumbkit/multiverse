@@ -334,10 +334,10 @@ fn chosen(
                         message: format!(
                             "{} of {} gives {variable_q} of {} a secret reference, and the starmap file {} does not declare {variable_q} with source = \"secret\"",
                             table_name(&deployed.folder),
-                            deployed.file.display(),
+                            crate::printable::in_quotes(&deployed.file.display()),
                             consumer_shown(consumer),
                             provided::file_shown(file, &root).1,
-                            variable_q = quoted(variable.as_str()),
+                            variable_q = quoted(variable.as_str())
                         ),
                     });
                 };

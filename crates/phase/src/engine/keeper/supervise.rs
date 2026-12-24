@@ -34,6 +34,7 @@ use crate::engine::restart::{
 };
 use crate::env::{AppliedEnvironment, EnvironmentSource};
 use crate::plan::restart::StopSignal;
+use crate::printable::in_quotes;
 use crate::record::process::{Processes, Start, System};
 use crate::record::run::{Ended, Exit, HostProcess, Ready};
 
@@ -149,7 +150,10 @@ fn start_and_supervise(
     let log = match open_append(&spec.log) {
         Ok(log) => log,
         Err(error) => {
-            let reason = format!("the log {} cannot be opened: {error}", spec.log.display());
+            let reason = format!(
+                "the log {} cannot be opened: {error}",
+                in_quotes(&spec.log.display())
+            );
             diagnostics.note(&reason);
             write_handshake(output, &Handshake::Unstartable(reason));
             return KeeperExit::Unstartable;
@@ -487,7 +491,12 @@ impl Supervisor<'_> {
             reason = "no limit: the app runs until it exits or its keeper stops it, and crates/phase/src/engine/keeper/supervise.rs starts the keeper's app process (PROC-1)"
         )]
         let spawned = command.spawn();
-        let mut child = spawned.map_err(|error| format!("{program} cannot start: {error}"))?;
+        let mut child = spawned.map_err(|error| {
+            format!(
+                "{program} cannot start: {error}",
+                program = in_quotes(&program)
+            )
+        })?;
         let pid = child.id();
         // The child is not reaped yet, so its start time is readable even
         // when it has already exited.

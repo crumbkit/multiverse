@@ -5,11 +5,11 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crumbkit::{Code, FieldValue};
-use multiverse::health;
 use multiverse::{
     ArchiveRecords, FileStatus, Git, MirrorLoss, Records, RepoUrlError, Unkept, UnkeptKind,
-    WorkspaceName, in_quotes, printable,
+    WorkspaceName,
 };
+use multiverse::{health, in_quotes, printable};
 
 use crate::failures::add::Resume;
 use crate::question::seen;
@@ -484,7 +484,7 @@ fn lost(checkouts: &[MirrorLoss]) -> FieldValue<'static> {
     FieldValue::list(checkouts.iter().flat_map(|loss| {
         loss.items
             .iter()
-            .map(|item| format!("{}: {item}", loss.folder))
+            .map(|item| format!("{}: {item}", in_quotes(&loss.folder)))
     }))
 }
 
@@ -768,6 +768,7 @@ fn item_line(item: &Unkept) -> String {
     let remedy = remedy::of(&item.dir, &item.kind);
     let mut item = item.clone();
     item.kind = in_kind_quotes(item.kind);
+    item.folder = in_quotes(&item.folder);
     match &item.kind {
         UnkeptKind::TooLarge {
             path,

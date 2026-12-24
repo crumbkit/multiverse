@@ -15,7 +15,7 @@ use crumbkit::{
 };
 use multiverse::{
     Error, ForwardVerb, ProcessStatus, Proxy, ProxyError, ProxyStatus, Route, Store, SyncMode,
-    Workspace, WorkspaceName,
+    Workspace, WorkspaceName, in_quotes,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -578,7 +578,7 @@ impl fmt::Display for ProxySummary {
         if self.running {
             let mut about = Vec::new();
             if let Some(version) = &self.version {
-                about.push(format!("caddy {version}"));
+                about.push(format!("caddy {}", in_quotes(version)));
             }
             if let Some(pid) = self.pid {
                 about.push(format!("pid {pid}"));
@@ -859,8 +859,9 @@ fn ask_and_trust(output: &mut Run, proxy: &Proxy) -> Result<String, crumbkit::Er
         .caddy_data()
         .join("pki/authorities/local/root.key");
     let question = format!(
-        "mxv will ask Caddy to add its local certificate authority, \"{authority}\", to this machine's trust store.\nThe system will ask for your password. Any program that can read the authority's key at {} could then sign a certificate that this machine trusts for any name.\nContinue?",
-        crate::question::seen(&key)
+        "mxv will ask Caddy to add its local certificate authority, {authority}, to this machine's trust store.\nThe system will ask for your password. Any program that can read the authority's key at {} could then sign a certificate that this machine trusts for any name.\nContinue?",
+        crate::question::seen(&key),
+        authority = in_quotes(&authority)
     );
     crate::question::confirm(output, Yes::default(), &question)?;
     let ended =
@@ -987,7 +988,11 @@ pub(crate) fn install(
     let (caddy, version) = proxy.caddy().map_err(fail)?;
     let settings = proxy.settings();
     let (http, https) = (settings.http(), settings.https());
-    crate::say(&[format!("mxv found caddy {version} at {}.", caddy.display())]);
+    crate::say(&[format!(
+        "mxv found caddy {} at {}.",
+        in_quotes(&version),
+        in_quotes(&caddy.display())
+    )]);
     let mut start = || {
         let ensured = proxy.ensure_running(&store).map_err(fail)?;
         crate::say(&[ran_line(ensured.started, ensured.routes, http, https)]);

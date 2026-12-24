@@ -22,7 +22,9 @@ use crate::store::Created;
 use crate::workspaces::{
     CloneStart, MadeSoFar, Mode, Workspaces, default_branch, delete_directory,
 };
+use lost::lost_items;
 
+mod lost;
 mod refusal;
 mod stopped;
 
@@ -204,6 +206,8 @@ pub struct ArchivedRemoval {
     /// [`crate::Lifecycle::delete_archive`] deleted, or `None` when it had
     /// none or a live workspace has the archive's stable id.
     pub services: Option<std::path::PathBuf>,
+    /// How many Keychain items of the workspace's secrets it deleted.
+    pub secrets: usize,
     /// What [`crate::Lifecycle::delete_archive`] deleted of a restore of the
     /// archive that stopped.
     pub stopped: StoppedRestore,
@@ -546,8 +550,7 @@ impl<B: Backend> Workspaces<B> {
         match fetched {
             Ok(()) => {}
             Err(error) if !fresh => warnings.push(format!(
-                "mxv could not fetch the origin of {}, so the restored clone starts from what its mirror last fetched: {error}",
-                checkout.folder
+                "mxv could not fetch the origin of {}, so the restored clone starts from what its mirror last fetched: {error}", in_quotes(&checkout.folder)
             )),
             Err(error) => {
                 if !exists {
@@ -611,7 +614,8 @@ impl<B: Backend> Workspaces<B> {
                 return Ok(Some(missing_commit(checkout)));
             };
             lose(format!(
-                "the archived commit {archived}, so the checkout starts at {tip}, the tip of {branch} on origin"
+                "the archived commit {archived}, so the checkout starts at {tip}, the tip of {branch} on origin",
+                branch = in_quotes(&branch)
             ));
             checkout.commit = tip;
             checkout.upstream = None;
@@ -638,7 +642,7 @@ impl<B: Backend> Workspaces<B> {
             if holds(&stash.commit)? {
                 now.stashes.push(stash);
             } else {
-                lose(format!("the stash {}", stash.message));
+                lose(format!("the stash {}", in_quotes(&stash.message)));
             }
         }
         let named = [
@@ -651,7 +655,7 @@ impl<B: Backend> Workspaces<B> {
                 if holds(&object)? {
                     keep.insert(name, object);
                 } else {
-                    lose(format!("{label} {name}"));
+                    lose(format!("{label} {name}", name = in_quotes(&name)));
                 }
             }
         }
@@ -1033,14 +1037,16 @@ impl<B: Backend> Workspaces<B> {
                 }
                 Err(error) => warnings.push(format!(
                     "mxv could not list the pins below {dir} in {}: {error}",
-                    path_in_quotes(repository)
+                    path_in_quotes(repository),
+                    dir = in_quotes(&dir)
                 )),
             }
             for pin in pins {
                 if let Err(error) = self.backend.delete_ref(holder, &pin) {
                     warnings.push(format!(
                         "mxv could not delete the pin {pin} in {}: {error}",
-                        path_in_quotes(repository)
+                        path_in_quotes(repository),
+                        pin = in_quotes(&pin)
                     ));
                 }
             }
@@ -1069,6 +1075,7 @@ impl<B: Backend> Workspaces<B> {
                 archive,
                 warnings: Vec::new(),
                 services: None,
+                secrets: 0,
                 stopped: StoppedRestore::default(),
             });
         }
@@ -1079,6 +1086,7 @@ impl<B: Backend> Workspaces<B> {
             archive,
             warnings,
             services: None,
+            secrets: 0,
             stopped: StoppedRestore::default(),
         })
     }
@@ -1144,50 +1152,4 @@ fn missing_commit(checkout: &ArchivedCheckout) -> RestoreRefusal {
         folder: checkout.folder.clone(),
         commit: checkout.commit.clone(),
     }
-}
-
-/// Returns one phrase for each kind of thing that `kept` holds, such as
-/// `1 stash`, for a refusal that lists what a lost mirror took with it.
-fn lost_items(checkout: &ArchivedCheckout) -> Vec<String> {
-    let kept = &checkout.kept;
-    let plural = |count: usize, one: &str, many: &str| {
-        format!("{count} {}", if count == 1 { one } else { many })
-    };
-    let mut items = Vec::new();
-    if !checkout.local_only.is_empty() {
-        let of = if checkout.detached {
-            "its detached HEAD".to_owned()
-        } else {
-            in_quotes(&checkout.branch)
-        };
-        items.push(format!(
-            "{} of {of} that origin did not hold when archived",
-            plural(checkout.local_only.len(), "commit", "commits")
-        ));
-    }
-    if kept.wip.is_some() {
-        items.push("uncommitted work".to_owned());
-    }
-    if !kept.stashes.is_empty() {
-        items.push(plural(kept.stashes.len(), "stash", "stashes"));
-    }
-    for name in kept.branches.keys() {
-        items.push(format!("the local branch {}", in_quotes(name)));
-    }
-    let tags = kept.tags.keys();
-    items.extend(tags.map(|name| format!("the tag {}", in_quotes(name))));
-    if !kept.worktree.is_empty() {
-        items.push(plural(
-            kept.worktree.len(),
-            "per-worktree reference",
-            "per-worktree references",
-        ));
-    }
-    if !kept.orphans.is_empty() {
-        items.push(format!(
-            "{} that no branch reaches",
-            plural(kept.orphans.len(), "commit", "commits")
-        ));
-    }
-    items
 }

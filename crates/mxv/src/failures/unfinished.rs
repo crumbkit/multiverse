@@ -154,7 +154,7 @@ impl RemoveUnfinished {
                 finisher: Finisher::Repair | Finisher::Abandon,
                 ..
             }) => (
-                "stopped partway, a repair moves it aside or finishes it,",
+                "stopped partway, a repair moves it aside or finishes it",
                 ". To delete what remains, take each next step in order",
             ),
             HoldingArchive::Stopped(_) => (

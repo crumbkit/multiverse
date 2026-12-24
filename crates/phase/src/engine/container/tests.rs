@@ -235,13 +235,13 @@ fn the_message_of_a_failed_docker_command_is_its_first_docker_or_error_line() {
         message(
             "Unable to find image 'busybox:0' locally\ndocker: Error response from daemon: manifest unknown\n\nRun 'docker run --help' for more information\n"
         ),
-        "docker: Error response from daemon: manifest unknown"
+        "\"docker: Error response from daemon: manifest unknown\""
     );
     assert_eq!(
         message("Error response from daemon: No such container: x\nmore\n"),
-        "Error response from daemon: No such container: x"
+        "\"Error response from daemon: No such container: x\""
     );
-    assert_eq!(message("first\nlast\n\n"), "last");
+    assert_eq!(message("first\nlast\n\n"), "\"last\"");
     assert_eq!(message(""), "");
 }
 
@@ -851,7 +851,7 @@ fn the_failure_constructors_keep_the_text_of_a_failure() {
     );
     assert_eq!(
         Error::unexpected("scope check", Some("db"), "the scope does not match").to_string(),
-        "docker scope check failed for the container db: the scope does not match"
+        "docker scope check failed for the container \"db\": the scope does not match"
     );
 }
 

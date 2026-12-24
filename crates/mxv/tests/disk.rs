@@ -885,7 +885,7 @@ fn clean_with_yes_keeps_a_manifest_only_disposable_path_and_deletes_it_with_disp
         "{document}"
     );
     let skipped = row["skipped"][0].as_str().unwrap();
-    assert!(skipped.contains("app: data/"), "{skipped}");
+    assert!(skipped.contains("\"app\": \"data/\""), "{skipped}");
     assert!(
         skipped.contains("clean <NAME> --yes --disposable"),
         "{skipped}"
@@ -917,7 +917,7 @@ fn a_workspace_whose_every_disposable_path_is_kept_names_them_in_its_reason() {
     let row = &document["data"][0];
     assert_eq!(row["state"], "kept", "{document}");
     let reason = row["reason"].as_str().unwrap();
-    assert!(reason.contains("app: data/"), "{reason}");
+    assert!(reason.contains("\"app\": \"data/\""), "{reason}");
     assert!(
         !reason.contains("holds no disposable directory"),
         "{reason}"

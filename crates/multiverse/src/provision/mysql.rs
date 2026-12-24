@@ -38,6 +38,7 @@ use super::ProvisionError;
 use crate::clock;
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::manifest::Manifest;
+use crate::printable::in_quotes;
 use crate::process::{self, Ran};
 use crate::service::native::mysql::server::{self, ADMIN};
 use crate::service::native::mysql::{self, grant_pattern, identifier, literal};
@@ -329,7 +330,7 @@ impl Run<'_> {
             Ran::TimedOut => "did not finish before the deadline",
         };
         Err(ProvisionError::Mysql {
-            message: format!("{} {failed}", self.spec.client.display()),
+            message: format!("{} {failed}", in_quotes(&self.spec.client.display())),
         })
     }
 
@@ -358,7 +359,7 @@ impl Run<'_> {
             if clock::now() >= until {
                 let named: Vec<String> = left
                     .iter()
-                    .map(|(id, user)| format!("{id} ({user})"))
+                    .map(|(id, user)| format!("{id} ({user})", user = in_quotes(&user)))
                     .collect();
                 return Err(ProvisionError::Mysql {
                     message: format!(

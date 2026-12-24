@@ -12,6 +12,7 @@ use starmap::{Spec, SpecError};
 
 use super::Chosen;
 use crate::phase_plan::{Unrunnable, UnrunnableKind};
+use crate::printable::in_quotes;
 
 /// Returns `spec` with the reference of the bind of each variable of
 /// `chosen` replaced by its chosen 1Password reference. Every other key of
@@ -49,7 +50,7 @@ pub(super) fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<S
     let mut table: toml::Table = spec
         .to_toml()
         .parse()
-        .map_err(|error: toml::de::Error| failed(error.message().to_owned()))?;
+        .map_err(|error: toml::de::Error| failed(in_quotes(error.message())))?;
     for chosen in chosen {
         let entry = table
             .get_mut("variables")

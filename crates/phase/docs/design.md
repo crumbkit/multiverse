@@ -2045,10 +2045,13 @@ Repository "multiverse" ("~/Code/crumbverse/multiverse") asks for these permissi
     run outside the sandbox, with everything your account can reach
   web, more than it was granted:
     write to "/tmp/cache"
+1 unit would run outside the sandbox: worker.
 Grant them? [y/N]
 ```
 
-A yes adds what the list names to the grant, and the command goes on. Any
+The last line before the question repeats which units would run outside the
+sandbox, because the list can be longer than the terminal is high. With more
+than ten such units, it gives their number and names the list. A yes adds what the list names to the grant, and the command goes on. Any
 other answer ends the command with nothing changed. Without a terminal, or
 with `--no-input`, the command fails with `mxv::permissions::not_granted`,
 which carries the same list and whose recovery is `mxv up` run by a person

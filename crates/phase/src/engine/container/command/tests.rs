@@ -365,8 +365,8 @@ fn the_message_of_a_failed_command_is_kept_to_the_most_bytes_of_a_docker_message
         "{}",
         kept.len()
     );
-    assert!(kept.starts_with("Error response from daemon: x"));
-    assert!(kept.ends_with("..."));
+    assert!(kept.starts_with("\"Error response from daemon: x"));
+    assert!(kept.ends_with("...\""));
 }
 
 #[test]

@@ -59,6 +59,7 @@ use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{self, Built, BuiltTask, TaskEntry, Unrunnable};
+use crate::printable::in_quotes;
 use crate::process::ran_to_its_end;
 use crate::record::Workspace;
 use crate::runs::{Admission, Asked, ProcessNote, Runs, WorkspaceLock};
@@ -138,7 +139,7 @@ struct Listed {
 fn listing(status: ExitStatus, stdout: &[u8], stderr: &[u8]) -> MiseListing {
     if !status.success() {
         return MiseListing::Refused {
-            message: String::from_utf8_lossy(stderr).trim().to_owned(),
+            message: in_quotes(String::from_utf8_lossy(stderr).trim()),
         };
     }
     match serde_json::from_slice::<Vec<Listed>>(stdout) {
@@ -149,7 +150,10 @@ fn listing(status: ExitStatus, stdout: &[u8], stderr: &[u8]) -> MiseListing {
                 .collect(),
         ),
         Err(error) => MiseListing::Refused {
-            message: format!("mxv cannot read what `mise tasks ls --json` printed: {error}"),
+            message: format!(
+                "mxv cannot read what `mise tasks ls --json` printed: {}",
+                in_quotes(&error)
+            ),
         },
     }
 }
@@ -503,7 +507,7 @@ mod tests {
         assert_eq!(
             listing(ExitStatus::from_raw(256), b"", b"not trusted\n"),
             MiseListing::Refused {
-                message: "not trusted".to_owned()
+                message: "\"not trusted\"".to_owned()
             }
         );
     }

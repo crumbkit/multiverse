@@ -349,11 +349,11 @@ fn a_host_that_git_could_not_find_is_the_proxy_only_when_curl_says_so() {
         ),
         (
             "fatal: unable to access 'https://example.invalid/a/': Could not resolve proxy: proxy.invalid",
-            "git could not find the proxy proxy.invalid:8080 that git's settings name for example.invalid by its name",
+            "git could not find the proxy \"proxy.invalid:8080\" that git's settings name for example.invalid by its name",
         ),
         (
             "fatal: unable to access 'https://example.invalid/a/': Failed to connect to proxy.invalid port 8080: Connection refused",
-            "git could not connect to the proxy proxy.invalid:8080 that git's settings name for example.invalid",
+            "git could not connect to the proxy \"proxy.invalid:8080\" that git's settings name for example.invalid",
         ),
     ] {
         assert_eq!(

@@ -211,8 +211,8 @@ pub(crate) fn read_secrets(
     let Some(bytes) = read_versioned(&path, SECRETS_SCHEMA_PREFIX, SECRETS_VERSION)? else {
         return Ok(None);
     };
-    let record: SecretGrantsRecord =
-        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
+    let record: SecretGrantsRecord = serde_json::from_slice(&bytes)
+        .map_err(|error| unreadable(&path, crate::printable::in_quotes(&error)))?;
     check_scope(&path, scope, &record.paths, &record.checkouts)?;
     for entry in record.apps.values().flatten() {
         check_place(&path, scope, entry.from.as_ref())?;

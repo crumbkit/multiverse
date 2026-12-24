@@ -340,7 +340,7 @@ what a repair would do before it does it.
 
 | `problem` | `repair` | What the repair does |
 | --- | --- | --- |
-| The error of a record that mxv cannot read, which names the file | `move PATH aside by hand; mxv never deletes a record it cannot read` | Nothing in mxv. Move the file aside by hand, or read the record with the newer mxv that wrote it. |
+| The error of a record that mxv cannot read, which names the file | `move "PATH" aside by hand; mxv never deletes a record it cannot read` | Nothing in mxv. Move the file aside by hand, or read the record with the newer mxv that wrote it. |
 | mxv new did not finish it | `mxv remove NAME` | Deletes what `mxv new` made and the record. |
 | every checkout directory is gone | `mxv remove NAME` | Deletes the record and what is left of the workspace. |
 | the archive stopped before it finished | `mxv archive -w NAME` | Carries the archive on from where it stopped, and finishes it. |
@@ -895,7 +895,8 @@ new, that adds a `write`, `listen` or `connect` entry, or that loses its
 terminal, mxv lists what each host process asks for and asks
 `Grant them? [y/N]`,
 and a yes widens the grant for every workspace of the repository, which the
-question says. After `mxv reclaim`, `mxv up` without
+question says. Directly before `Grant them?`, the question repeats how many
+units would run outside the sandbox and names them. After `mxv reclaim`, `mxv up` without
 names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
 repository fails with `mxv::grants::busy` and starts nothing. Without a
@@ -1240,7 +1241,9 @@ only after a person granted it. When a person runs `up` or `restart` at a
 terminal, each asks about the secret grant after the permission question, naming each unit, variable, store, reference and
 the file that chose the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
-table, the manifest that holds it, and end with `Grant them? [y/N]`. A
+table, the manifest that holds it. After that list, the question repeats each
+reference and the unit that reads it, and ends with `Grant them? [y/N]`; with
+more than ten, it gives their number and says to read the list. A
 source table's line names what mxv reads, such as
 "your GitHub login for github.com, through `gh auth token`". A yes records
 the grant for the repository, the unit, the variable, the store and the
@@ -1269,8 +1272,9 @@ affects only its unit:
   repository. The recovery of `unavailable` quotes the
   table's `sign_in` when a person approved it with the table's current check,
   for these repositories, and adds it to the fields as `sign_in`. An agent may
-  then run it, and `mxv up` after it. A `sign_in` that the text cannot print
-  as the person approved it, such as one with a backtick, stays with a person.
+  then run it, and `mxv up` after it. The manifest check refuses a `sign_in`
+  that a message cannot print as it stands, such as one with a backtick, with
+  `mxv::manifest::invalid`.
   Without an approval the recovery asks a person to sign in to the secret
   store of that table the way they normally do, or to ask the repository's
   owner how, and quotes no `sign_in`, because a repository can write a

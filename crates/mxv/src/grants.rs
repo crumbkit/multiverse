@@ -38,6 +38,7 @@ use crate::verbs::parse_name;
 /// from its folder, which nothing checks.
 pub(crate) use multiverse::{in_quotes, printable};
 
+mod ending;
 #[cfg(test)]
 mod tests;
 
@@ -329,13 +330,15 @@ pub(crate) fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> 
         text.push_str(&printable(&line));
         text.push('\n');
     }
+    let units: Vec<String> = growth.unsandboxed_apps().map(ToString::to_string).collect();
+    text.push_str(&ending::unsandboxed(&units));
     text.push_str("Grant them?");
     text
 }
 
 /// Returns `words` joined as a sentence lists them: `a`, `a and b`, or
 /// `a, b and c`.
-fn listed(words: &[String]) -> String {
+fn and_list(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [one] => one.clone(),
@@ -373,25 +376,23 @@ fn batch_question(waiting: &Waiting) -> String {
             "These {count} repositories ask for these permissions, which a yes grants in every workspace of each repository, later ones included:\n\n"
         )),
     }
-    let mut unsandboxed = 0;
+    let mut unsandboxed = Vec::new();
     for waits in &waiting.repositories {
         text.push_str(&format!(
             "  {} ({}), for {}\n",
             in_quotes(waits.ask.repository()),
             paths_of(&waits.ask),
-            listed(&waits.workspaces)
+            and_list(&waits.workspaces)
         ));
         for line in waits.ask.growth().lines() {
             text.push_str(&format!("  {}\n", printable(&line)));
         }
-        unsandboxed += waits.ask.growth().unsandboxed();
+        let repository = ending::brief(waits.ask.repository());
+        let units = waits.ask.growth().unsandboxed_apps();
+        unsandboxed.extend(units.map(|unit| format!("{unit} of {repository}")));
     }
     text.push('\n');
-    match unsandboxed {
-        0 => {}
-        1 => text.push_str("1 unit would run outside the sandbox.\n"),
-        count => text.push_str(&format!("{count} units would run outside the sandbox.\n")),
-    }
+    text.push_str(&ending::unsandboxed(&unsandboxed));
     text.push_str("Grant all of them?");
     text
 }
@@ -480,6 +481,7 @@ pub(crate) fn secret_question(ask: &SecretAsk) -> String {
             in_quotes(&shown(file))
         ));
     }
+    text.push_str(&ending::secrets(ask.secrets()));
     text.push_str("Grant them?");
     text
 }
@@ -617,7 +619,7 @@ impl GrantList {
             .repositories
             .iter()
             .map(|row| {
-                let paths: Vec<String> = row.paths.iter().map(|path| in_quotes(path)).collect();
+                let paths: Vec<String> = row.paths.iter().map(in_quotes).collect();
                 format!("{} ({})", in_quotes(&row.repository), paths.join(", "))
             })
             .collect();
@@ -839,7 +841,7 @@ fn revoke_question(targets: &[(GrantRepository, Vec<String>)]) -> String {
                     .map(|path| in_quotes(&shown(path)))
                     .collect::<Vec<_>>()
                     .join(", "),
-                listed(workspaces)
+                and_list(workspaces)
             )
         }
         targets => {
@@ -851,7 +853,7 @@ fn revoke_question(targets: &[(GrantRepository, Vec<String>)]) -> String {
                 text.push_str(&format!(
                     "  {}, for {}\n",
                     in_quotes(repository.repository()),
-                    listed(workspaces)
+                    and_list(workspaces)
                 ));
             }
             text.push_str(after);
@@ -910,7 +912,7 @@ impl fmt::Display for RevokeList {
         }
         let mut lines = Vec::new();
         for row in &self.repositories {
-            let name = printable(&row.repository);
+            let name = in_quotes(&row.repository);
             lines.push(match (row.permissions, row.secrets) {
                 (true, true) => {
                     format!("Revoked the permission grant and the secret grant of {name}.")

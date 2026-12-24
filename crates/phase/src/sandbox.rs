@@ -58,6 +58,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::name::{AppName, WorkspaceId};
 use crate::plan::{AppPlan, Permissions, ProcessPlan, RunnerKind, STATE};
+use crate::printable::in_quotes;
 use crate::record::store;
 use crate::source::Source;
 
@@ -462,48 +463,43 @@ impl fmt::Display for SandboxError {
             ),
             Self::WorkspaceRoot(path) => write!(
                 formatter,
-                "the app runs in {}, the workspace's own directory, which holds the workspace manifest and every checkout, so phase sandboxes only an app that runs in one checkout",
-                path.display()
+                "the app runs in {}, the workspace's own directory, which holds the workspace manifest and every checkout, so phase sandboxes only an app that runs in one checkout", in_quotes(&path.display())
             ),
             Self::Protected { allowed, protected } => write!(
                 formatter,
-                "the sandbox would allow {}, which overlaps {}, a path that the sandbox always denies",
-                allowed.display(),
-                protected.display()
+                "the sandbox would allow {}, which overlaps {}, a path that the sandbox always denies", in_quotes(&allowed.display()), in_quotes(&protected.display())
             ),
             Self::ReadOnly { allowed, read_only } => write!(
                 formatter,
-                "the sandbox would let the app write {}, which overlaps {}, a path that the app may only read",
-                allowed.display(),
-                read_only.display()
+                "the sandbox would let the app write {}, which overlaps {}, a path that the app may only read", in_quotes(&allowed.display()), in_quotes(&read_only.display())
             ),
             Self::Moved { path, now } => write!(
                 formatter,
                 "the sandbox allows {}, which now resolves to {}",
-                path.display(),
-                now.display()
+                in_quotes(&path.display()),
+                in_quotes(&now.display())
             ),
             Self::SharedDirectory { path, dir } => write!(
                 formatter,
                 "the sandbox would let the app write {}, which lies inside {}, a directory that other users or processes may write",
-                path.display(),
-                dir.display()
+                in_quotes(&path.display()),
+                in_quotes(&dir.display())
             ),
             Self::OutsideCheckout { path, checkout } => write!(
                 formatter,
                 "the sandbox would let the app write {}, which lies outside its checkout {} and its own state and temporary directories",
-                path.display(),
-                checkout.display()
+                in_quotes(&path.display()),
+                in_quotes(&checkout.display())
             ),
             Self::Unusable { path, reason } => write!(
                 formatter,
                 "the sandbox needs {}, which phase cannot use: {reason}",
-                path.display()
+                in_quotes(&path.display())
             ),
             Self::Unwritable(path) => write!(
                 formatter,
                 "the path {} holds a character that a sandbox profile cannot hold",
-                path.display()
+                in_quotes(&path.display())
             ),
             Self::Launcher(reason) => write!(
                 formatter,
@@ -1253,7 +1249,7 @@ fn create_dir_nofollow(path: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
         dir = opened.map_err(|errno| match errno {
             Errno::LOOP | Errno::NOTDIR => std::io::Error::other(format!(
                 "{} is a symbolic link or not a directory",
-                Path::new(name).display()
+                in_quotes(&Path::new(name).display())
             )),
             errno => errno.into(),
         })?;
@@ -1381,9 +1377,12 @@ pub(crate) fn launcher(program: &Path, leading: &[OsString]) -> Result<Launcher,
     let words = leading
         .iter()
         .map(|word| {
-            word.to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| SandboxError::Launcher(format!("the word {word:?} is not UTF-8")))
+            word.to_str().map(str::to_owned).ok_or_else(|| {
+                SandboxError::Launcher(format!(
+                    "the word {word} is not UTF-8",
+                    word = in_quotes(&word.to_string_lossy())
+                ))
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Launcher {

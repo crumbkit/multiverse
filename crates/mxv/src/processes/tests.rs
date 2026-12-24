@@ -49,6 +49,7 @@ fn the_question_names_the_repository_and_each_unit_in_plain_words_and_holds_no_h
          \x20   write to \"target\" in its checkout\n\
          \x20 worker, a new unit:\n\
          \x20   run outside the sandbox, with everything your account can reach\n\
+         1 unit would run outside the sandbox: worker.\n\
          Grant them? [y/N] "
     );
     assert!(
@@ -376,7 +377,7 @@ fn a_yes_to_the_secret_question_after_the_permission_question_grants_the_referen
         "{prompt}"
     );
     assert!(
-        secrets.ends_with("starmap.toml\" says\nGrant them? [y/N] "),
+        secrets.ends_with("starmap.toml\" says\nA yes lets mxv read 1 secret:\n  api reads \"op://acme-staging/client/credential\" in 1password\nGrant them? [y/N] "),
         "{prompt}"
     );
     assert!(!secret_asks(&context));
@@ -444,6 +445,10 @@ fn the_secret_question_names_each_source_by_what_it_reads_and_the_file_that_name
             "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as \"{file}\" says\n\
              \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as \"{file}\" says\n\
              \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as \"{file}\" says\n\
+             A yes lets mxv read 3 secrets:\n\
+             \x20 api reads your GitHub login for github.com, through `gh auth token`\n\
+             \x20 api reads the access key id of the AWS profile deploy, through `aws configure export-credentials`\n\
+             \x20 api reads the variable NPM_TOKEN of the environment mxv runs in\n\
              Grant them? [y/N] "
         )
     );

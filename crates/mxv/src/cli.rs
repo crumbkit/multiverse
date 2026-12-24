@@ -30,6 +30,7 @@ use crate::run::RUN;
 use crate::sweep::SWEEP;
 use crate::units::parse_age;
 use crate::verbs::{ADD, CD, LIST, NEW, REMOVE, SHOW};
+use multiverse::in_quotes;
 
 mod usage;
 
@@ -743,23 +744,21 @@ impl clap::FromArgMatches for Repos {
             .into_iter()
             .map(|(index, path)| (index, RepoArg { path, folder: None }))
             .collect();
+        let conflict = |text| clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, text);
         for (index, folder) in folders {
             let Some((_, repo)) = repos.iter_mut().rev().find(|(at, _)| *at < index) else {
-                return Err(clap::Error::raw(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    format!(
-                        "--as {folder} comes before any --repo, and names the folder of the --repo right before it\n"
-                    ),
-                ));
+                return Err(conflict(format!(
+                    "--as {} comes before any --repo, and names the folder of the --repo right before it\n",
+                    in_quotes(&folder)
+                )));
             };
             if let Some(first) = &repo.folder {
-                return Err(clap::Error::raw(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    format!(
-                        "--as {folder} and --as {first} both follow --repo {}, which takes at most one\n",
-                        repo.path.display()
-                    ),
-                ));
+                return Err(conflict(format!(
+                    "--as {} and --as {} both follow --repo {}, which takes at most one\n",
+                    in_quotes(&folder),
+                    in_quotes(first),
+                    in_quotes(&repo.path.display())
+                )));
             }
             repo.folder = Some(folder);
         }

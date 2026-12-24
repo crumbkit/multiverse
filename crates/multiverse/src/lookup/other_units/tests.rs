@@ -98,7 +98,7 @@ fn a_folder_the_workspace_has_no_checkout_of_is_refused_with_its_file_and_line()
     assert_eq!(
         error.to_string(),
         format!(
-            "{}:9: `seed` depends on `auth/api`, and the workspace has no checkout `auth` and marks it deployed in no `[deployed.*]` table",
+            "\"{}\":9: `seed` depends on `auth/api`, and the workspace has no checkout `auth` and marks it deployed in no `[deployed.*]` table",
             workspace.path.join("inbox/mxv.toml").display()
         )
     );

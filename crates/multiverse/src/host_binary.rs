@@ -31,6 +31,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::printable::in_quotes;
 use crate::process::{Ran, run_command_in};
 
 use self::facts::{Facts, MAILPIT, MYSQL, POSTGRES, Program, REDIS, RUSTACK};
@@ -248,8 +249,8 @@ pub(crate) fn find_in(
                 code: BinaryRefusalCode::Missing,
                 program: name,
                 message: format!(
-                    "mxv runs `{name}` from the directory of `{}`, which holds no `{name}`; {}",
-                    path.display(),
+                    "mxv runs `{name}` from the directory of {}, which holds no `{name}`; {}",
+                    in_quotes(&path.display()),
                     facts.install
                 ),
             })
@@ -311,14 +312,18 @@ fn version(
                     code: BinaryRefusalCode::WrongServer,
                     program: name,
                     message: format!(
-                        "`{shown}` is {}, and mxv runs only {}, {} or later; {}",
-                        other.title, other.wanted, facts.floor, other.install
+                        "{shown} is {}, and mxv runs only {}, {} or later; {}",
+                        other.title,
+                        other.wanted,
+                        facts.floor,
+                        other.install,
+                        shown = in_quotes(&shown)
                     ),
                 });
             }
             match (program.version_word)(&text).and_then(BinaryVersion::parse) {
                 Some(found) if found.at_least(&server.floor()) => return Ok(found),
-                Some(found) => format!("is version {found}"),
+                Some(found) => format!("is version {found}", found = in_quotes(&found)),
                 None => format!("printed no version that mxv reads {run_as}"),
             }
         }
@@ -334,7 +339,10 @@ fn version(
             BinaryRefusalCode::TooOld
         },
         program: name,
-        message: format!("`{shown}` {did}, and mxv needs {title} {floor} or later; {install}"),
+        message: format!(
+            "{shown} {did}, and mxv needs {title} {floor} or later; {install}",
+            shown = in_quotes(&shown)
+        ),
     })
 }
 

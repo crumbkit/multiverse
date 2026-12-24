@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::name::PortName;
+use crate::printable::in_quotes;
 
 /// The time between two attempts of a probe, unless the plan states another.
 pub const DEFAULT_PROBE_PERIOD: Duration = Duration::from_secs(10);
@@ -398,7 +399,8 @@ impl fmt::Display for BadLogPattern {
             Self::Invalid(problem) => {
                 write!(
                     formatter,
-                    "the log pattern is not a regular expression: {problem}"
+                    "the log pattern is not a regular expression: {problem}",
+                    problem = in_quotes(&problem)
                 )
             }
         }

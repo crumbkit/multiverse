@@ -51,6 +51,7 @@ use std::os::fd::{AsRawFd as _, BorrowedFd, RawFd};
 use std::process::{Command, ExitCode};
 
 use super::SandboxSpec;
+use crate::printable::in_quotes;
 
 /// The flag that starts the launcher.
 const SANDBOXED: &str = "--sandboxed";
@@ -128,8 +129,12 @@ fn run(args: &[OsString]) -> Result<Infallible, String> {
     let spec = spec
         .to_str()
         .ok_or_else(|| "the launcher's sandbox is not UTF-8".to_owned())?;
-    let mut spec: SandboxSpec = serde_json::from_str(spec)
-        .map_err(|error| format!("the launcher's sandbox cannot be read: {error}"))?;
+    let mut spec: SandboxSpec = serde_json::from_str(spec).map_err(|error| {
+        format!(
+            "the launcher's sandbox cannot be read: {}",
+            in_quotes(&error)
+        )
+    })?;
     leave_terminal()?;
     // The checkout or an app's directory may have changed since the engine
     // built the sandbox, for example by a restart after the app replaced a
@@ -140,9 +145,9 @@ fn run(args: &[OsString]) -> Result<Infallible, String> {
         if &now != file {
             return Err(format!(
                 "{} now resolves to {}, not to {}, the file that the sandbox grants for it",
-                program.to_string_lossy(),
-                now.display(),
-                file.display()
+                in_quotes(&program.to_string_lossy()),
+                in_quotes(&now.display()),
+                in_quotes(&file.display())
             ));
         }
     }
@@ -172,7 +177,7 @@ fn run(args: &[OsString]) -> Result<Infallible, String> {
     let error = std::os::unix::process::CommandExt::exec(&mut command);
     Err(format!(
         "{} cannot start under the sandbox: {error}",
-        program.to_string_lossy()
+        in_quotes(&program.to_string_lossy())
     ))
 }
 

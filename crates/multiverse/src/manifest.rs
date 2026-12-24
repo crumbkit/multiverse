@@ -122,6 +122,7 @@ use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
 use crate::name::{WorkspaceName, is_quotable, is_unit_name, quoted, quoted_path};
 use crate::needs::{Declared, Holder};
+use crate::printable::in_quotes;
 use crate::redacted::Redacted;
 use crate::service::{Backend, RESERVED_PREFIX, Service};
 use crate::store;
@@ -631,7 +632,7 @@ pub enum ManifestProblem {
 
 impl fmt::Display for ManifestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let path = self.path.display();
+        let path = crate::printable::path_in_quotes(&self.path);
         let place = match self.line {
             Some(line) => format!("{path}:{line}"),
             None => path.to_string(),
@@ -1053,7 +1054,7 @@ fn check_top_level(errors: &Errors<'_>, text: &str) -> Result<Vec<String>, Manif
         if let Some(message) = ignored::message(name) {
             warnings.push(format!(
                 "{}:{}: {message}",
-                errors.path.display(),
+                in_quotes(&errors.path.display()),
                 errors.line(&key.span())
             ));
         }
@@ -1138,8 +1139,8 @@ fn needs_of(
     let parsed = crate::needs::parse(text, &|unit| units.contains(unit));
     for refusal in &parsed.refusals {
         let place = refusal.line.map_or_else(
-            || path.display().to_string(),
-            |line| format!("{}:{line}", path.display()),
+            || crate::printable::path_in_quotes(path),
+            |line| format!("{}:{line}", crate::printable::path_in_quotes(path)),
         );
         warnings.push(format!(
             "{place}: {}: {}",
@@ -2412,8 +2413,8 @@ fn check_starmap(
                 "a path relative to the checkout, such as `cli/starmap.toml`".to_owned()
             } else {
                 format!(
-                    "a path relative to the workspace's directory inside one of its checkouts, such as `{}/starmap.toml`",
-                    root.checkouts.first().map_or("api", String::as_str)
+                    "a path relative to the workspace's directory inside one of its checkouts, such as {}",
+                    crate::printable::inside_first(root.checkouts, "starmap.toml")
                 )
             };
             return Err(errors.invalid(
@@ -2473,7 +2474,7 @@ fn starmap_problem<'a>(value: &'a str, checkouts: &[String]) -> Result<Vec<&'a s
             "lies in none of the workspace's checkouts, {}",
             checkouts
                 .iter()
-                .map(|folder| format!("`{folder}`"))
+                .map(crate::printable::in_quotes)
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -2551,8 +2552,8 @@ fn check_permissions(
                 "a path relative to the checkout, such as `target`".to_owned()
             } else {
                 format!(
-                    "a path relative to the workspace's directory inside one of its checkouts, such as `{}/target`",
-                    granted.checkouts.first().map_or("api", String::as_str)
+                    "a path relative to the workspace's directory inside one of its checkouts, such as {}",
+                    crate::printable::inside_first(granted.checkouts, "target")
                 )
             };
             return Err(errors.invalid(
@@ -2693,7 +2694,7 @@ fn write_problem(path: &str, checkouts: &[String]) -> Option<String> {
                     "lies in none of the workspace's checkouts, {}",
                     checkouts
                         .iter()
-                        .map(|folder| format!("`{folder}`"))
+                        .map(crate::printable::in_quotes)
                         .collect::<Vec<_>>()
                         .join(", ")
                 ));
@@ -2786,7 +2787,7 @@ fn check_ready(
                                 format!("the `log` pattern of {process_q} is empty", process_q = quoted(process))
                             }
                             BadLogPattern::Invalid(problem) => format!(
-                                "the `log` pattern of {process_q} is not a regular expression: {problem}",
+                                "the `log` pattern of {process_q} is not a regular expression: {}", crate::printable::in_quotes(problem),
                             process_q = quoted(process)
                             ),
                         };

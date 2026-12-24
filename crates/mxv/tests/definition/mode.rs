@@ -155,11 +155,7 @@ fn a_bind_to_a_need_that_mxv_toml_does_not_declare_fails_as_incomplete_and_names
     assert_eq!(stdout, "");
     assert_eq!(
         stderr,
-        "error: mxv refuses 1 bind of a starmap file, so a definition would leave it out
-  cause: crates/server/starmap.toml: the variable `DISPATCHER_URL` of the unit `server` binds the need `ghost`, and mxv.toml declares no need `ghost`
-  help:  fix each bind that a cause names, then run the same command again
-  code:  mxv::definition::incomplete
-"
+        "error: mxv refuses 1 bind of a starmap file, so a definition would leave it out\n  cause: \"crates/server/starmap.toml\": the variable `DISPATCHER_URL` of the unit `server` binds the need `ghost`, and mxv.toml declares no need `ghost`\n  help:  fix each bind that a cause names, then run the same command again\n  code:  mxv::definition::incomplete\n"
     );
 }
 
@@ -211,7 +207,7 @@ fn a_bind_that_names_a_service_fails_as_incomplete_and_a_bind_to_a_declared_need
     assert_eq!(stdout, "");
     assert!(
         stderr.contains(
-            "\n  cause: crates/server/starmap.toml: the variable `DISPATCHER_URL` of the unit `server` binds the need `db`, and mxv.toml declares no need `db`\n"
+            "\n  cause: \"crates/server/starmap.toml\": the variable `DISPATCHER_URL` of the unit `server` binds the need `db`, and mxv.toml declares no need `db`\n"
         ),
         "{stderr}"
     );

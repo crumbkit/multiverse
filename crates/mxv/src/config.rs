@@ -47,7 +47,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use multiverse::{BadGlob, PathGlob};
+use multiverse::{BadGlob, PathGlob, in_quotes};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
@@ -184,7 +184,7 @@ pub(crate) fn parse(path: &Path, text: &str, home: &Path) -> Result<Config, MxvF
     let table = DeTable::parse(text).map_err(|error| {
         bad(
             error.span().map(|span| span.start),
-            error.message().to_owned(),
+            in_quotes(error.message()),
         )
     })?;
     let mut config = Config::default();
@@ -253,8 +253,9 @@ pub(crate) fn parse(path: &Path, text: &str, home: &Path) -> Result<Config, MxvF
                 return Err(bad(
                     at,
                     format!(
-                        "the key {name:?} is not a setting; the settings are {}",
-                        SETTINGS.join(", ")
+                        "the key {name} is not a setting; the settings are {}",
+                        SETTINGS.join(", "),
+                        name = in_quotes(&name)
                     ),
                 ));
             }
@@ -302,7 +303,10 @@ fn globs(
             parse(text).map_err(|reason| {
                 bad(
                     Some(item.span().start),
-                    format!("the `{key}` glob {text:?} is refused: {reason}"),
+                    format!(
+                        "the `{key}` glob {text} is refused: {reason}",
+                        text = in_quotes(&text)
+                    ),
                 )
             })
         })
@@ -330,12 +334,14 @@ fn loopback(key: &str, value: &DeValue<'_>) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("`{key}` must be a string, such as \"127.0.0.1:80\""))?;
     let address: SocketAddr = text.parse().map_err(|_| {
         format!(
-            "`{key}` is {text:?}, and it must be an address with a port, such as \"127.0.0.1:80\""
+            "`{key}` is {text}, and it must be an address with a port, such as \"127.0.0.1:80\"",
+            text = in_quotes(&text)
         )
     })?;
     if !address.ip().is_loopback() {
         return Err(format!(
-            "`{key}` is {text:?}, and it must be a loopback address, because the proxy serves only this machine"
+            "`{key}` is {text}, and it must be a loopback address, because the proxy serves only this machine",
+            text = in_quotes(&text)
         ));
     }
     Ok(address)
@@ -347,11 +353,16 @@ fn caddy(value: &DeValue<'_>, home: &Path) -> Result<PathBuf, String> {
     let text = value
         .as_str()
         .ok_or_else(|| "`caddy` must be a string that holds an absolute path".to_owned())?;
-    let expanded = expand(text, home)
-        .ok_or_else(|| format!("`caddy` is {text:?}, and only `~` or `~/` may start a path"))?;
+    let expanded = expand(text, home).ok_or_else(|| {
+        format!(
+            "`caddy` is {text}, and only `~` or `~/` may start a path",
+            text = in_quotes(&text)
+        )
+    })?;
     if !expanded.is_absolute() {
         return Err(format!(
-            "`caddy` is the relative path {text:?}, and it must be an absolute path"
+            "`caddy` is the relative path {text}, and it must be an absolute path",
+            text = in_quotes(&text)
         ));
     }
     Ok(expanded)
@@ -366,11 +377,16 @@ fn root(value: &DeValue<'_>, home: &Path) -> Result<PathBuf, String> {
     if written.contains('\0') {
         return Err("`root` holds a NUL character, which no path can hold".to_owned());
     }
-    let expanded = expand(written, home)
-        .ok_or_else(|| format!("`root` is {written:?}, and only `~` or `~/` may start a path"))?;
+    let expanded = expand(written, home).ok_or_else(|| {
+        format!(
+            "`root` is {written}, and only `~` or `~/` may start a path",
+            written = in_quotes(&written)
+        )
+    })?;
     if !expanded.is_absolute() {
         return Err(format!(
-            "`root` is the relative path {written:?}, and it must be an absolute path"
+            "`root` is the relative path {written}, and it must be an absolute path",
+            written = in_quotes(&written)
         ));
     }
     Ok(expanded)

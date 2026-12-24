@@ -22,9 +22,13 @@ use crate::clock;
 use crate::error::Error;
 use crate::host::{Host, HostName};
 use crate::name::WorkspaceName;
+use crate::printable::in_quotes;
 use crate::record::{Checkout, HostData, Made, Workspace, WorkspaceKind};
 use crate::store::{self, MOST_RECORD_BYTES};
 use crate::workspaces::{MadeSoFar, delete_directory};
+
+mod foreign;
+use foreign::{below_a_host, foreign_reference, strange_start};
 
 /// The version of the archive record that an older multiverse wrote, which
 /// had no [`ArchiveState::Retired`]. A record of this version or lower that
@@ -55,7 +59,10 @@ impl ArchiveId {
         })?;
         Self::try_from(String::from(minted)).map_err(|text| Error::StateUnreadable {
             path: PathBuf::from(RANDOM_DEVICE),
-            source: io::Error::other(format!("the minted id {text:?} is not an archive id")),
+            source: io::Error::other(format!(
+                "the minted id {text} is not an archive id",
+                text = in_quotes(&text)
+            )),
         })
     }
 
@@ -74,7 +81,8 @@ impl TryFrom<String> for ArchiveId {
             Ok(Self(text))
         } else {
             Err(format!(
-                "the archive id {text:?} is not 32 lowercase hex digits"
+                "the archive id {text} is not 32 lowercase hex digits",
+                text = in_quotes(&text)
             ))
         }
     }
@@ -428,7 +436,8 @@ impl TryFrom<String> for KeptRef {
             Ok(Self(name))
         } else {
             Err(format!(
-                "the reference {name} is not below refs/<host>/kept/"
+                "the reference {name} is not below refs/<host>/kept/",
+                name = in_quotes(&name)
             ))
         }
     }
@@ -984,7 +993,7 @@ fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
         path: path.to_path_buf(),
         source,
     };
-    let versioned: Versioned = serde_json::from_slice(&bytes).map_err(corrupt)?;
+    let versioned: Versioned = crate::printable::read_json(&bytes).map_err(corrupt)?;
     if versioned.version > ARCHIVE_VERSION {
         return Err(Error::NewerRecord {
             path: path.to_path_buf(),
@@ -992,11 +1001,11 @@ fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
         });
     }
     // `ArchiveId` refuses an id that is not 32 lowercase hex digits.
-    let archive: Archive = serde_json::from_slice(&bytes).map_err(corrupt)?;
+    let archive: Archive = crate::printable::read_json(&bytes).map_err(corrupt)?;
     if let Some(entry) = archive.root.iter().find(|entry| !stays_inside(&entry.path)) {
         return Err(corrupt(serde::de::Error::custom(format!(
             "the root entry {} leaves the workspace's directory",
-            entry.path
+            in_quotes(&entry.path)
         ))));
     }
     if let Some(file) = archive
@@ -1006,7 +1015,7 @@ fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
     {
         return Err(corrupt(serde::de::Error::custom(format!(
             "the host file {} leaves the archive's host directory",
-            file.path
+            in_quotes(&file.path)
         ))));
     }
     if let Some(entry) = archive
@@ -1016,7 +1025,7 @@ fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
     {
         return Err(corrupt(serde::de::Error::custom(format!(
             "the ignored entry {} leaves the workspace's directory",
-            entry.path
+            in_quotes(&entry.path)
         ))));
     }
     let stranger = archive
@@ -1038,14 +1047,14 @@ fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
     {
         return Err(corrupt(serde::de::Error::custom(format!(
             "the restore mark names the repository {}, which is no checkout's source",
-            repository.display()
+            in_quotes(&repository.display())
         ))));
     }
     for checkout in &archive.checkouts {
         if !inside_workspace(&archive.path, &checkout.path) {
             return Err(corrupt(serde::de::Error::custom(format!(
                 "the checkout {} leaves the workspace's directory",
-                checkout.folder
+                in_quotes(&checkout.folder)
             ))));
         }
         if let Some(commit) = checkout
@@ -1056,19 +1065,21 @@ fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
         {
             return Err(corrupt(serde::de::Error::custom(format!(
                 "the orphan {commit} of the checkout {} does not name a kept reference",
-                checkout.folder
+                in_quotes(&checkout.folder),
+                commit = in_quotes(&commit)
             ))));
         }
         if !below_a_host(&checkout.pin, "archives") {
             return Err(corrupt(serde::de::Error::custom(format!(
                 "the pin {} leaves refs/<host>/archives/",
-                checkout.pin
+                in_quotes(&checkout.pin)
             ))));
         }
         if let Some(name) = checkout.kept.escaping_name() {
             return Err(corrupt(serde::de::Error::custom(format!(
                 "the kept reference {name} of the checkout {} leaves its namespace",
-                checkout.folder
+                in_quotes(&checkout.folder),
+                name = in_quotes(&name)
             ))));
         }
         // `mxv restore` rebuilds a checkout with a mirror as a clone and
@@ -1079,13 +1090,13 @@ fn read_record(path: &Path) -> Result<Option<Archive>, Error> {
             (WorkspaceKind::Clone, None) => {
                 return Err(corrupt(serde::de::Error::custom(format!(
                     "the checkout {} of an archive of clones names no mirror",
-                    checkout.folder
+                    in_quotes(&checkout.folder)
                 ))));
             }
             (WorkspaceKind::Worktree, Some(_)) => {
                 return Err(corrupt(serde::de::Error::custom(format!(
                     "the checkout {} of an archive of worktrees names a mirror",
-                    checkout.folder
+                    in_quotes(&checkout.folder)
                 ))));
             }
             (WorkspaceKind::Clone, Some(_)) | (WorkspaceKind::Worktree, None) => {}
@@ -1113,65 +1124,6 @@ fn is_archive_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// Returns the first start that `mark` gives for a branch and that is not the
-/// archived commit of the checkout, because a restore creates a branch only
-/// at its checkout's archived commit and undoing it deletes that branch.
-fn strange_start<'a>(archive: &Archive, mark: &'a RestoreMark) -> Option<&'a str> {
-    mark.0
-        .branches
-        .iter()
-        .zip(&archive.checkouts)
-        .find_map(|(start, checkout)| start.as_deref().filter(|start| *start != checkout.commit))
-}
-
-/// Reports whether `reference`, a reference from a record, lies below
-/// `refs/<host>/<kind>/` for some valid host name, such as below
-/// `refs/mxv/archives/` for the kind `archives`.
-fn below_a_host(reference: &str, kind: &str) -> bool {
-    reference
-        .strip_prefix("refs/")
-        .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(name, rest)| {
-            HostName::new(name).is_ok()
-                && rest
-                    .strip_prefix(kind)
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    .is_some_and(stays_inside)
-        })
-}
-
-/// Returns the error of the record `archive` at `path` when one of its
-/// pins or kept references lies outside `host`'s namespaces, as when
-/// another host wrote it, or `None` when every one lies inside. A host
-/// never pins, restores or deletes another host's references.
-fn foreign_reference(archive: &Archive, host: &Host, path: &Path) -> Option<Error> {
-    let pins = host.pin_namespace();
-    let kept = host.kept_namespace();
-    let pin = archive
-        .checkouts
-        .iter()
-        .map(|checkout| checkout.pin.as_str())
-        .find(|pin| !pin.starts_with(&pins));
-    let restored = archive.restoring.as_ref().and_then(|mark| {
-        mark.0
-            .refs
-            .iter()
-            .map(|(_, reference)| reference.as_str())
-            .find(|reference| !reference.starts_with(&kept))
-    });
-    let (reference, namespace) = match (pin, restored) {
-        (Some(pin), _) => (pin, pins),
-        (None, Some(reference)) => (reference, kept),
-        (None, None) => return None,
-    };
-    Some(Error::CorruptRecord {
-        path: path.to_path_buf(),
-        source: serde::de::Error::custom(format!(
-            "the reference {reference} is not below {namespace}, so another host wrote the archive"
-        )),
-    })
 }
 
 /// Reports whether `path`, a path from a record, names something below the

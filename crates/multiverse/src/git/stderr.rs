@@ -4,6 +4,7 @@
 use std::process::ExitStatus;
 
 use crate::mirror::redacted;
+use crate::printable::in_quotes;
 
 /// The most lines of standard error that a failure quotes when git printed
 /// no `fatal:` or `error:` line.
@@ -36,11 +37,17 @@ pub(super) fn message(stderr: &str) -> String {
 }
 
 /// Returns why a command with exit status `status` failed: [`message`]
-/// of its standard error, followed by the signal that ended it, if a signal
+/// of its standard error, in quotation marks because git, a hook or a server
+/// wrote it, followed by the signal that ended it, if a signal
 /// did. A command that a signal ended may print nothing, so naming the
 /// signal keeps the failure from reading as empty.
 pub(crate) fn explanation(status: ExitStatus, stderr: &str) -> String {
-    let explained = redacted(&message(stderr));
+    let said = redacted(&message(stderr));
+    let explained = if said.is_empty() {
+        said
+    } else {
+        in_quotes(&said)
+    };
     match signal(status) {
         None => explained,
         Some(signal) if explained.is_empty() => format!("git was ended by signal {signal}"),

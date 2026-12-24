@@ -17,6 +17,7 @@ use crate::lookup::{ManifestSource, checkout_prefix, prefixed};
 use crate::manifest::{Manifest, ManifestError};
 use crate::mirror::{Origin, RepoOrigin};
 use crate::name::WorkspaceName;
+use crate::printable::{each_in_quotes, in_quotes};
 use crate::record::{self, Checkout, HostData, Workspace, WorkspaceKind, WorkspaceState};
 use crate::repo_url::GitRemote;
 use crate::store::{self, Created, Records, Store};
@@ -243,7 +244,8 @@ fn prefix_usable(folder: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "the prefix `{prefix}` that the folder gives does not start with a letter or a digit"
+        "the prefix {prefix} that the folder gives does not start with a letter or a digit",
+        prefix = in_quotes(&prefix)
     ))
 }
 
@@ -823,7 +825,8 @@ fn is_partial(checkout: &Checkout) -> Result<bool, Error> {
 fn partial_refusal(workspace: Workspace, checkout: &str) -> RemovalPlan {
     RemovalPlan::Dirty {
         changes: vec![format!(
-            "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it"
+            "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it",
+            checkout = in_quotes(&checkout)
         )],
         workspace,
     }
@@ -1176,17 +1179,14 @@ impl<B: Backend> Workspaces<B> {
                     .unwrap_or_default(),
                 linked.then(|| {
                     format!(
-                        "the workspace manifest {} is a symbolic link or a hard link of another file, so mxv deletes the paths it declares disposable only after a confirmation, as it does for a repository's mxv.toml",
-                        workspace.manifest_file().display()
+                        "the workspace manifest {} is a symbolic link or a hard link of another file, so mxv deletes the paths it declares disposable only after a confirmation, as it does for a repository's mxv.toml", in_quotes(&workspace.manifest_file().display())
                     )
                 }),
             ),
             Err(error) => (
                 Vec::new(),
                 Some(format!(
-                    "the manifest {} of the checkout {} is invalid, so mxv uses only the built-in disposable set and the config file's globs there: {error}",
-                    error.path.display(),
-                    checkout.name
+                    "the manifest {} of the checkout {} is invalid, so mxv uses only the built-in disposable set and the config file's globs there: {error}", in_quotes(&error.path.display()), in_quotes(&checkout.name)
                 )),
             ),
         };
@@ -1225,8 +1225,8 @@ impl<B: Backend> Workspaces<B> {
             }
             Err(error) => warnings.push(format!(
                 "the manifest {} of the checkout {} is invalid, so mxv uses only the built-in disposable set and the config file's globs there: {error}",
-                error.path.display(),
-                checkout.name
+                in_quotes(&error.path.display()),
+                in_quotes(&checkout.name)
             )),
         }
         match workspace.workspace_manifest() {
@@ -1241,7 +1241,7 @@ impl<B: Backend> Workspaces<B> {
                 } else {
                     warnings.push(format!(
                         "the workspace manifest {} is a symbolic link or a hard link of another file, so mxv deletes the paths it declares disposable only after a confirmation, as it does for a repository's mxv.toml",
-                        workspace.manifest_file().display()
+                        in_quotes(&workspace.manifest_file().display())
                     ));
                     DisposableSource::Manifest
                 };
@@ -1250,15 +1250,15 @@ impl<B: Backend> Workspaces<B> {
             Ok(None) => {}
             Err(error) if error.path == workspace.manifest_file() => warnings.push(format!(
                 "the workspace manifest {} is invalid, so mxv adds none of its globs in the checkout {}: {error}",
-                error.path.display(),
-                checkout.name
+                in_quotes(&error.path.display()),
+                in_quotes(&checkout.name)
             )),
             // The checkout's own file was reported above.
             Err(error) if error.path == checkout.path.join(&*workspace.names.file) => {}
             Err(error) => warnings.push(format!(
                 "the manifest {} of another checkout is invalid, so mxv adds none of the workspace manifest's globs in the checkout {}: {error}",
-                error.path.display(),
-                checkout.name
+                in_quotes(&error.path.display()),
+                in_quotes(&checkout.name)
             )),
         }
         let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
@@ -1450,7 +1450,7 @@ impl<B: Backend> Workspaces<B> {
         if resolved.starts_with(&root) {
             return Err(untrusted(format!(
                 "it lies under the root of the workspaces {}",
-                root.display()
+                in_quotes(&root.display())
             )));
         }
         let Some(dir) = resolved.parent() else {
@@ -1461,7 +1461,7 @@ impl<B: Backend> Workspaces<B> {
                 Ok(Repository { root, .. }) | Err(Error::NoOrigin { repository: root }) => {
                     return Err(untrusted(format!(
                         "it lies inside the git work tree {}",
-                        root.display()
+                        in_quotes(&root.display())
                     )));
                 }
                 Err(Error::RepositoryNotFound { .. }) => {}
@@ -2079,13 +2079,13 @@ impl<B: Backend> Workspaces<B> {
         if !sorted.changes.is_empty() {
             return Some(format!(
                 "the clone holds uncommitted changes or untracked paths: {}",
-                sorted.changes.join(", ")
+                each_in_quotes(&sorted.changes, ", ")
             ));
         }
         if !sorted.ignored.is_empty() {
             return Some(format!(
                 "the clone holds ignored paths outside its disposable set: {}",
-                sorted.ignored.join(", ")
+                each_in_quotes(&sorted.ignored, ", ")
             ));
         }
         None
@@ -2285,7 +2285,7 @@ impl<B: Backend> Workspaces<B> {
                 code: None,
                 message: format!(
                     "the new clone already holds a branch named {}",
-                    checkout.branch
+                    in_quotes(&checkout.branch)
                 ),
             });
         }

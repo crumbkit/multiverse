@@ -5,11 +5,11 @@
 use std::fmt;
 use std::path::Path;
 
-use multiverse::{KEPT_NAMESPACE, printable};
+use multiverse::{KEPT_NAMESPACE, in_quotes, printable};
 
 use super::{
     ArchiveResult, DisposableRow, IgnoredRow, KeptRow, LifecycleState, PutBackRow, RestoreResult,
-    counted, listed,
+    and_list, counted,
 };
 use crate::command;
 use crate::rows::left_directory;
@@ -22,19 +22,19 @@ impl KeptRow {
     /// Writes the sentences of this row, with `keeps` as the verb, such
     /// as `would keep`.
     fn write(&self, formatter: &mut fmt::Formatter<'_>, keeps: &str) -> fmt::Result {
-        let folder = &self.folder;
+        let folder = in_quotes(&self.folder);
         if !self.changes.is_empty() {
             write!(
                 formatter,
                 "mxv {keeps} the staged and unstaged changes of {folder}, {}, as uncommitted work that restore brings back.",
                 counted(self.changes.len(), "file", "files")
             )?;
-            match self.branch.as_deref().map(printable) {
+            match self.branch.as_deref().map(in_quotes) {
                 Some(branch) => writeln!(formatter, " The branch {branch} stays where it is.")?,
                 None => writeln!(formatter)?,
             }
         }
-        for path in self.untracked.iter().map(|path| printable(path)) {
+        for path in &self.untracked {
             let what = if path.ends_with('/') {
                 "directory"
             } else {
@@ -42,7 +42,8 @@ impl KeptRow {
             };
             writeln!(
                 formatter,
-                "mxv {keeps} the untracked {what} {folder}/{path} with the uncommitted work."
+                "mxv {keeps} the untracked {what} {} with the uncommitted work.",
+                in_quotes(&format!("{}/{path}", self.folder))
             )?;
         }
         if self.uncommitted && self.changes.is_empty() && self.untracked.is_empty() {
@@ -70,14 +71,19 @@ impl KeptRow {
                 "mxv {keeps} the tag {tag} of {folder}, which origin does not hold."
             )?;
         }
-        for name in shown(&self.worktree) {
+        for name in &self.worktree {
             writeln!(
                 formatter,
-                "mxv {keeps} the per-worktree reference refs/worktree/{name} of {folder}."
+                "mxv {keeps} the per-worktree reference {} of {folder}.",
+                in_quotes(&format!("refs/worktree/{name}"))
             )?;
         }
         if !self.orphans.is_empty() {
-            let orphans = shown(&self.orphans);
+            let orphans: Vec<String> = self
+                .orphans
+                .iter()
+                .map(|commit| printable(commit))
+                .collect();
             let references: Vec<String> = (orphans.iter())
                 .map(|commit| format!("{KEPT_NAMESPACE}{commit}"))
                 .collect();
@@ -86,7 +92,7 @@ impl KeptRow {
                 "mxv {keeps} {} of {folder} that no branch reaches, {}, as {} after restore.",
                 counted(self.orphans.len(), "commit", "commits"),
                 orphans.join(", "),
-                listed(&references)
+                and_list(&references)
             )?;
         }
         Ok(())
@@ -101,7 +107,7 @@ impl IgnoredRow {
             formatter,
             "mxv {keeps} {} of {}, {} in all, in a private file that only you can read: {}.",
             counted(self.paths.len(), "ignored file", "ignored files"),
-            self.folder,
+            in_quotes(&self.folder),
             Size(self.bytes),
             shown(&self.paths).join(", ")
         )
@@ -119,9 +125,8 @@ impl DisposableRow {
             .iter()
             .map(|row| {
                 format!(
-                    "{}/{} ({})",
-                    row.folder,
-                    printable(&row.path),
+                    "{} ({})",
+                    in_quotes(&format!("{}/{}", row.folder, row.path)),
                     Size(row.bytes)
                 )
             })
@@ -134,7 +139,7 @@ impl DisposableRow {
         writeln!(
             formatter,
             "mxv {deletes} the disposable {noun} {}.",
-            listed(&named)
+            and_list(&named)
         )
     }
 }
@@ -149,7 +154,7 @@ impl fmt::Display for ArchiveResult {
                 printable(&self.restore)
             );
         }
-        for warning in shown(&self.warnings) {
+        for warning in self.warnings.iter().map(|warning| printable(warning)) {
             writeln!(formatter, "Warning: {warning}.")?;
         }
         let (archived, stops, deletes, loses, keeps, is) = if self.planned {
@@ -194,15 +199,16 @@ impl fmt::Display for ArchiveResult {
                 formatter,
                 "The commit {} of {} {is} in {} as {}.",
                 pin.commit,
-                pin.folder,
-                printable(&pin.repository),
-                printable(&pin.reference)
+                in_quotes(&pin.folder),
+                in_quotes(&pin.repository),
+                in_quotes(&pin.reference)
             )?;
         }
-        for commit in shown(&self.local_only) {
+        for commit in &self.local_only {
             writeln!(
                 formatter,
-                "The commit {commit} exists only on this machine."
+                "The commit {} exists only on this machine.",
+                in_quotes(&commit)
             )?;
         }
         writeln!(
@@ -211,7 +217,7 @@ impl fmt::Display for ArchiveResult {
             printable(&self.name)
         )?;
         writeln!(formatter, "`{}` brings it back.", printable(&self.restore))?;
-        if let Some(dir) = self.cd.as_deref().map(printable) {
+        if let Some(dir) = self.cd.as_deref().map(in_quotes) {
             write!(
                 formatter,
                 "The current directory was inside the workspace. Change to {dir}."
@@ -225,7 +231,7 @@ impl PutBackRow {
     /// Writes the sentences of this row, with `puts` as the verb, such as
     /// `would put`.
     fn write(&self, formatter: &mut fmt::Formatter<'_>, puts: &str) -> fmt::Result {
-        let folder = &self.folder;
+        let folder = in_quotes(&self.folder);
         if self.uncommitted {
             let parts: Vec<String> = [
                 (self.staged, "staged file", "staged files"),
@@ -245,7 +251,7 @@ impl PutBackRow {
                 writeln!(
                     formatter,
                     "mxv {puts} back the uncommitted work of {folder}: {}.",
-                    listed(&parts)
+                    and_list(&parts)
                 )?;
             }
         }
@@ -259,23 +265,24 @@ impl PutBackRow {
         let mut references: Vec<String> = self
             .branches
             .iter()
-            .map(|branch| format!("the local branch {}", printable(branch)))
+            .map(|branch| format!("the local branch {}", in_quotes(branch)))
             .collect();
         let tags = self
             .tags
             .iter()
-            .map(|tag| format!("the tag {}", printable(tag)));
+            .map(|tag| format!("the tag {}", in_quotes(tag)));
         references.extend(tags);
-        references.extend(
-            shown(&self.worktree)
-                .into_iter()
-                .map(|name| format!("the per-worktree reference refs/worktree/{name}")),
-        );
+        references.extend(self.worktree.iter().map(|name| {
+            format!(
+                "the per-worktree reference {}",
+                in_quotes(&format!("refs/worktree/{name}"))
+            )
+        }));
         if !references.is_empty() {
             writeln!(
                 formatter,
                 "mxv {puts} back {} of {folder}.",
-                listed(&references)
+                and_list(&references)
             )?;
         }
         if !self.kept.is_empty() {
@@ -283,7 +290,7 @@ impl PutBackRow {
                 formatter,
                 "mxv {puts} back {} of {folder} as {}.",
                 counted(self.kept.len(), "commit", "commits"),
-                listed(&shown(&self.kept))
+                and_list(&shown(&self.kept))
             )?;
         }
         if !self.ignored.is_empty() {
@@ -305,7 +312,7 @@ impl PutBackRow {
             writeln!(
                 formatter,
                 "Warning: the submodule {submodule} of {} comes back uninitialised. {} initialises it.",
-                self.folder,
+                in_quotes(&self.folder),
                 command::git_in(
                     Path::new(&self.path),
                     &[&"submodule", &"update", &"--init"],
@@ -322,7 +329,7 @@ impl fmt::Display for RestoreResult {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = printable(&self.name);
         if self.state == LifecycleState::Unchanged {
-            for warning in shown(&self.warnings) {
+            for warning in self.warnings.iter().map(|warning| printable(warning)) {
                 writeln!(formatter, "Warning: {warning}.")?;
             }
             // Without a stale archive, the workspace of the name may be one
@@ -341,7 +348,7 @@ impl fmt::Display for RestoreResult {
             writeln!(
                 formatter,
                 "mxv {deleted} the archive record of {name} that an earlier restore left, with its pins {}.",
-                listed(&shown(&self.stale_pins))
+                and_list(&shown(&self.stale_pins))
             )?;
             return writeln!(
                 formatter,
@@ -352,7 +359,7 @@ impl fmt::Display for RestoreResult {
         if let Some(path) = self.directory_deleted.as_ref().filter(|_| !self.planned) {
             writeln!(formatter, "mxv deleted {}.", left_directory(path))?;
         }
-        for warning in shown(&self.warnings) {
+        for warning in self.warnings.iter().map(|warning| printable(warning)) {
             writeln!(formatter, "Warning: {warning}.")?;
         }
         let (restored, gives, clones, puts) = if self.planned {
@@ -360,15 +367,15 @@ impl fmt::Display for RestoreResult {
         } else {
             ("restored", "gave", "cloned", "put")
         };
-        for folder in &self.missing_mirrors {
+        for folder in shown(&self.missing_mirrors) {
             writeln!(formatter, "mxv {clones} the mirror of {folder} again.")?;
         }
         for checkout in &self.checkouts {
             let place = checkout.branch.as_ref().map_or_else(
                 || format!("detached at {}", checkout.commit),
-                |branch| format!("on {} at {}", printable(branch), checkout.commit),
+                |branch| format!("on {} at {}", in_quotes(branch), checkout.commit),
             );
-            let path = printable(&checkout.path);
+            let path = in_quotes(&checkout.path);
             writeln!(formatter, "The checkout {path} is {place}.")?;
         }
         for row in &self.put_back {
@@ -398,7 +405,8 @@ impl fmt::Display for RestoreResult {
                 .collect();
             writeln!(
                 formatter,
-                "mxv lost what only the old mirror of {folder} held: {}.",
+                "mxv lost what only the old mirror of {} held: {}.",
+                in_quotes(folder),
                 what.join("; ")
             )?;
         }
@@ -412,14 +420,14 @@ impl fmt::Display for RestoreResult {
         write!(
             formatter,
             "mxv {restored} the workspace {name} at {}.",
-            printable(&self.path)
+            in_quotes(&self.path)
         )
     }
 }
 
-/// Returns each of `texts` as [`printable`] shows it.
+/// Returns each of `texts` as [`in_quotes`] shows it.
 fn shown(texts: &[String]) -> Vec<String> {
-    texts.iter().map(|text| printable(text)).collect()
+    texts.iter().map(in_quotes).collect()
 }
 
 /// The warnings of [`PutBackRow::write_submodules`], for a test.

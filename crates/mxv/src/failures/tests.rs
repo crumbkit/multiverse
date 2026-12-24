@@ -469,7 +469,7 @@ fn a_write_refused_for_a_mismatched_checkout_reads_as_a_defect_of_mxv_to_report(
     );
     assert_eq!(
         failure.to_string(),
-        "the checkout app of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
+        "the checkout \"app\" of the workspace triage does not match the workspace's kind, so mxv wrote nothing"
     );
     let Recovery::Hint(hint) = failure.recovery() else {
         panic!("{failure:?} offers no hint");

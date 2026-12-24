@@ -149,7 +149,7 @@ fn a_malformed_template_that_does_not_list_the_origin_is_skipped_with_a_warning(
         assert_eq!(found.skipped.len(), 1, "{reason}: {:?}", found.skipped);
         assert!(
             found.skipped[0].starts_with(&format!(
-                "mxv skipped the template {}",
+                "mxv skipped the template \"{}\"",
                 dir.path().join("a.toml").display()
             )),
             "{reason}: {:?}",

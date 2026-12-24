@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::error::Error;
+use crate::printable::in_quotes;
 use crate::store;
 
 #[cfg(test)]
@@ -549,7 +550,7 @@ fn write_back(tar: &Path, ready: &[(&IgnoredEntry, PathBuf)]) -> Result<(), Erro
             path: tar.to_path_buf(),
             source: io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                format!("the tar no longer holds {path}"),
+                format!("the tar no longer holds {path}", path = in_quotes(&path)),
             ),
         });
     }

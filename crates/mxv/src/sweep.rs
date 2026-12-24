@@ -12,7 +12,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crumbkit::{Document, DryRun, Listing, Row, Run, Yes};
-use multiverse::{GitHub, Verdict, Workspace, WorkspaceState, update_board_mount};
+use multiverse::{
+    GitHub, Verdict, Workspace, WorkspaceState, each_in_quotes, in_quotes, update_board_mount,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -136,7 +138,11 @@ impl SweepRow {
     /// update in the row, and warns about each update that failed.
     fn update_board_mounts(&mut self, workspace: &Workspace) {
         for mount in &workspace.board_mounts {
-            let text = format!("{} in {}", mount.path, mount.board.display());
+            let text = format!(
+                "{} in {}",
+                in_quotes(&mount.path),
+                in_quotes(&mount.board.display())
+            );
             match update_board_mount(mount) {
                 Ok(()) => self.board_mounts.push(text),
                 Err(why) => self
@@ -449,7 +455,7 @@ pub(crate) fn archive_one(
     if !row.uncommitted.is_empty() {
         notes.push(format!(
             "the archive of {name} kept uncommitted work of {} as work-in-progress commits; `mxv restore {name}` puts it back",
-            row.uncommitted.join(", ")
+            each_in_quotes(&row.uncommitted, ", ")
         ));
     }
     crate::warn(&notes);

@@ -48,12 +48,13 @@ use sha2::{Digest as _, Sha256};
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::{Permissions, STATE};
+use crate::printable::in_quotes;
 use crate::record::store::{self, Unreplaced, replace_file, secure_dir, sync_directory, take_lock};
 
-mod quoted;
 mod secrets;
 #[cfg(test)]
 mod tests;
+mod unsandboxed;
 
 pub use secrets::{SecretGrants, SecretRead, SecretRequest};
 pub(crate) use secrets::{grant_secrets, read_secrets, secrets_path};
@@ -537,9 +538,9 @@ impl Asked {
                 let mut asks = Vec::new();
                 for path in permissions.write.iter().filter(|path| *path != STATE) {
                     if Path::new(path).is_absolute() {
-                        asks.push(format!("write to {}", quoted::quoted(path)));
+                        asks.push(format!("write to {}", in_quotes(path)));
                     } else {
-                        asks.push(format!("write to {} in its checkout", quoted::quoted(path)));
+                        asks.push(format!("write to {} in its checkout", in_quotes(path)));
                     }
                 }
                 asks.extend(
@@ -637,16 +638,6 @@ impl Growth {
             };
             self.apps.insert(app.clone(), merged);
         }
-    }
-
-    /// Returns how many apps would run outside the sandbox if this growth
-    /// were granted.
-    #[must_use]
-    pub fn unsandboxed(&self) -> usize {
-        self.apps
-            .values()
-            .filter(|asked| matches!(asked, Asked::New(Grant::Unsandboxed) | Asked::Unsandboxed))
-            .count()
     }
 
     /// Returns the plain words that a question and a refusal print: for
@@ -776,7 +767,7 @@ pub(crate) fn read(state_dir: &Path, scope: &GrantScope) -> Result<Option<Grants
         return Ok(None);
     };
     let record: GrantsRecord =
-        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, error.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|error| unreadable(&path, in_quotes(&error)))?;
     check_scope(&path, scope, &record.paths, &record.checkouts)?;
     for entry in record.apps.values() {
         check_place(&path, scope, entry.from.as_ref())?;
@@ -830,7 +821,7 @@ fn read_versioned(path: &Path, prefix: &str, version: u32) -> Result<Option<Vec<
         ));
     }
     let versioned: Versioned =
-        serde_json::from_slice(&bytes).map_err(|error| unreadable(path, error.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|error| unreadable(path, in_quotes(&error)))?;
     let found = versioned
         .schema
         .strip_prefix(prefix)
@@ -838,7 +829,10 @@ fn read_versioned(path: &Path, prefix: &str, version: u32) -> Result<Option<Vec<
         .ok_or_else(|| {
             unreadable(
                 path,
-                format!("its schema {:?} is no grant file", versioned.schema),
+                format!(
+                    "its schema {} is no grant file",
+                    in_quotes(&versioned.schema)
+                ),
             )
         })?;
     if found > version {

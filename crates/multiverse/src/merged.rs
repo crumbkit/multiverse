@@ -18,6 +18,7 @@ use serde::Deserialize;
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::host_binary::{absolute_path, find_program};
+use crate::printable::in_quotes;
 use crate::process::{Ran, run_command, run_on_path};
 use crate::record::{BoardMount, Workspace, WorkspaceState};
 use crate::workspaces::{Workspaces, default_branch};
@@ -208,16 +209,21 @@ impl<B: Backend> Workspaces<B> {
             let head = self.backend.head(&checkout.path)?;
             let (Some(commit), Some(branch)) = (head.commit, head.branch) else {
                 return Ok(Verdict::Kept(format!(
-                    "the checkout {folder} has no branch or no commit checked out"
+                    "the checkout {folder} has no branch or no commit checked out",
+                    folder = in_quotes(&folder)
                 )));
             };
             if !self.backend.changes(&checkout.path)?.changed.is_empty() {
                 return Ok(Verdict::Kept(format!(
-                    "the checkout {folder} has uncommitted changes"
+                    "the checkout {folder} has uncommitted changes",
+                    folder = in_quotes(&folder)
                 )));
             }
             if !self.backend.stashes(&checkout.path)?.is_empty() {
-                return Ok(Verdict::Kept(format!("the checkout {folder} has stashes")));
+                return Ok(Verdict::Kept(format!(
+                    "the checkout {folder} has stashes",
+                    folder = in_quotes(&folder)
+                )));
             }
             if checkout.commit.as_deref() == Some(commit.as_str()) {
                 // No commit of its own, so there is no change to merge.
@@ -225,7 +231,8 @@ impl<B: Backend> Workspaces<B> {
             }
             if let Err(error) = self.backend.fetch(&checkout.path) {
                 return Ok(Verdict::Kept(format!(
-                    "mxv could not fetch origin in {folder}: {error}"
+                    "mxv could not fetch origin in {folder}: {error}",
+                    folder = in_quotes(&folder)
                 )));
             }
             let unmerged = self
@@ -250,12 +257,16 @@ impl<B: Backend> Workspaces<B> {
                     PullRequestAnswer::Merged => {}
                     PullRequestAnswer::NotMerged => {
                         return Ok(Verdict::Kept(format!(
-                            "the branch {branch} of {folder} is not merged"
+                            "the branch {branch} of {folder} is not merged",
+                            branch = in_quotes(&branch),
+                            folder = in_quotes(&folder)
                         )));
                     }
                     PullRequestAnswer::Unknown(cause) => {
                         return Ok(Verdict::Kept(format!(
-                            "mxv could not check whether the branch {branch} of {folder} merged, so it keeps the workspace: {cause}"
+                            "mxv could not check whether the branch {branch} of {folder} merged, so it keeps the workspace: {cause}",
+                            branch = in_quotes(&branch),
+                            folder = in_quotes(&folder)
                         )));
                     }
                 }

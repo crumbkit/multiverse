@@ -94,6 +94,7 @@ impl RemovalResult {
                 .map(|checkout| checkout.pin.clone())
                 .collect(),
             of_archive: true,
+            secrets: 0,
             planned,
         }
     }
@@ -116,20 +117,20 @@ impl RemovalResult {
         deletes: &str,
     ) -> fmt::Result {
         for pin in &self.pins {
-            writeln!(formatter, "mxv {deletes} the pin {}.", printable(pin))?;
+            writeln!(formatter, "mxv {deletes} the pin {}.", in_quotes(&pin))?;
         }
         for volume in &self.volumes {
             writeln!(
                 formatter,
                 "mxv {deletes} the docker volume {} and the data in it.",
-                printable(volume)
+                in_quotes(&volume)
             )?;
         }
         if let Some(path) = &self.services {
             writeln!(
                 formatter,
                 "mxv {deletes} the service data {}.",
-                printable(path)
+                in_quotes(&path)
             )?;
         }
         if self.directory == DirectoryFate::Removed {
@@ -138,10 +139,17 @@ impl RemovalResult {
         for branch in &self.branches_deleted {
             writeln!(formatter, "mxv {deletes} {branch}.")?;
         }
-        writeln!(
-            formatter,
-            "mxv {deletes} the secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them."
-        )?;
+        if self.planned {
+            writeln!(
+                formatter,
+                "mxv {deletes} any secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them."
+            )?;
+        } else if self.secrets > 0 {
+            writeln!(
+                formatter,
+                "mxv {deletes} the secrets that it saved for the archive's workspace in the login Keychain."
+            )?;
+        }
         write!(
             formatter,
             "mxv {deletes} the archive {}.",

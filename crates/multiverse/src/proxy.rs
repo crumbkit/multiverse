@@ -35,7 +35,7 @@ use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
 use crate::ports;
-use crate::printable::path_in_quotes;
+use crate::printable::{in_quotes, path_in_quotes};
 use crate::store::{self, LOCK_WAIT, Store};
 
 mod admin;
@@ -346,7 +346,8 @@ impl fmt::Display for ProxyError {
             Self::CaddyTooOld { path, found, .. } => write!(
                 f,
                 "{} is Caddy {found}, and mxv needs Caddy 2.8 or later",
-                path_in_quotes(path)
+                path_in_quotes(path),
+                found = in_quotes(&found)
             ),
             Self::StartFailed { message } => write!(f, "Caddy did not start: {message}"),
             Self::LoadFailed { message } => write!(f, "Caddy refused the configuration: {message}"),
@@ -794,7 +795,7 @@ impl Proxy {
         })?;
         if response.status != 200 {
             return Err(ProxyError::LoadFailed {
-                message: String::from_utf8_lossy(&response.body).trim().to_owned(),
+                message: in_quotes(String::from_utf8_lossy(&response.body).trim()),
             });
         }
         store::replace_file(&self.settings.bootstrap(), &bytes)?;
@@ -958,8 +959,8 @@ impl Proxy {
             if clock::now() >= deadline {
                 return Err(start_failed(format!(
                     "the admin socket {} did not appear within {} seconds",
-                    socket.display(),
-                    START_WAIT.as_secs()
+                    in_quotes(&socket.display()),
+                    in_quotes(&START_WAIT.as_secs())
                 )));
             }
             pause(POLL_INTERVAL);

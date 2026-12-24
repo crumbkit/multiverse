@@ -40,6 +40,7 @@ use super::ProvisionError;
 use crate::clock;
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
+use crate::printable::in_quotes;
 use crate::process::{self, Ran};
 use crate::service::native::postgres::{
     GROUP_PREFIX, RESERVED_ROLE_PREFIX, SECRET_VARIABLE, SUPERUSER, TASK_ROLE, group, identifier,
@@ -542,6 +543,6 @@ pub(crate) fn provision(
         Ran::TimedOut => "did not finish before the deadline",
     };
     Err(ProvisionError::Postgres {
-        message: format!("{} {failed}", spec.psql.display()),
+        message: format!("{} {failed}", in_quotes(&spec.psql.display())),
     })
 }

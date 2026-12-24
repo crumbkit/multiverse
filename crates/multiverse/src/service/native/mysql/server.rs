@@ -24,6 +24,7 @@ use std::time::Duration;
 use secrecy::ExposeSecret;
 
 use crate::disk::service_data::{MYSQL_INIT_DIR, ServiceData};
+use crate::printable::in_quotes;
 use crate::process::{self, Ran};
 use crate::redacted::Redacted;
 use crate::store;
@@ -118,12 +119,12 @@ impl fmt::Display for ServerError {
             Self::Unreadable { dir, source } => write!(
                 formatter,
                 "the MySQL data directory {} cannot be read ({source}), so mxv cannot tell whether it holds data and initialises nothing over it",
-                dir.display()
+                in_quotes(&dir.display())
             ),
             Self::SocketPath { path } => write!(
                 formatter,
                 "MySQL's socket {} has a path of {} bytes, more than the {MOST_SOCKET_BYTES} that macOS allows",
-                path.display(),
+                in_quotes(&path.display()),
                 path.as_os_str().len()
             ),
             Self::Init { what } => write!(

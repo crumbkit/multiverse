@@ -903,7 +903,7 @@ fn the_text_of_grant_list_shows_a_write_path_without_a_raw_format_character() {
 }
 
 #[test]
-fn the_json_of_grant_list_keeps_a_write_path_as_the_manifest_writes_it() {
+fn the_json_of_grant_list_shows_a_write_path_as_the_question_does() {
     let setup = Setup::new();
     write(&setup.checkout().join("mxv.toml"), HOSTILE_WRITES);
 
@@ -913,7 +913,7 @@ fn the_json_of_grant_list_keeps_a_write_path_as_the_manifest_writes_it() {
     let asks = document["data"]["repositories"][0]["asks"][0]
         .as_str()
         .unwrap();
-    assert!(asks.contains("write to \"co\u{200b}py\" in"), "{document}");
+    assert!(asks.contains("write to \"co\\u{200b}py\" in"), "{document}");
 }
 
 #[test]
@@ -1018,8 +1018,8 @@ fn the_refusals_of_up_and_restart_escape_each_write_path_in_their_text_and_their
             document["fields"]["asks"][0]
                 .as_str()
                 .unwrap()
-                .contains("li\u{2028}ne"),
-            "the field keeps the raw path: {document}"
+                .contains("li\\u{2028}ne"),
+            "the field shows the path as the message does: {document}"
         );
     }
 }

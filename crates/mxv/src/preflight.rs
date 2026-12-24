@@ -10,14 +10,16 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crumbkit::{Call, Code, Document, Failure, Field, Prose, Recovery, Run, Then};
-use multiverse::{Approvals, CHECK_TIMEOUT, HostSource, Outcome, Preflight, Secret, Workspace};
+use multiverse::{
+    Approvals, CHECK_TIMEOUT, HostSource, Outcome, Preflight, Secret, Workspace, each_in_quotes,
+    in_quotes,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::cli::PreflightArgs;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, WORKSPACE_BUSY, shown};
-use crate::grants::printable;
 use crate::processes;
 use crate::question::seen;
 use crate::run_failures::RunFailure;
@@ -163,7 +165,7 @@ impl From<(&str, &Preflight)> for PreflightResult {
                     chosen_by: checked
                         .chosen_host()
                         .and(checked.file.as_deref())
-                        .map(|file| printable(&shown(file))),
+                        .map(shown),
                 })
                 .collect(),
             message,
@@ -202,7 +204,7 @@ impl fmt::Display for PreflightResult {
                     secret
                         .check
                         .as_ref()
-                        .map_or_else(String::new, |check| format!("`{check}` ")),
+                        .map_or_else(String::new, |check| format!("{} ", in_quotes(check))),
                     match reason {
                         Reason::Unrunnable | Reason::NotFound => "could not start",
                         Reason::TimedOut => "did not finish in time",
@@ -212,7 +214,8 @@ impl fmt::Display for PreflightResult {
                         .chosen_by
                         .as_ref()
                         .map_or_else(String::new, |file| format!(
-                            "; {file} chose this host, so sign in only if you know it"
+                            "; {file} chose this host, so sign in only if you know it",
+                            file = in_quotes(&file)
                         )),
                 )?,
             }
@@ -237,7 +240,11 @@ impl PreflightResult {
             > 1;
         match (&secret.checkout, shared) {
             (_, false) => secret.name.clone(),
-            (Some(folder), true) => format!("{} (the checkout {folder})", secret.name),
+            (Some(folder), true) => format!(
+                "{} (the checkout {folder})",
+                secret.name,
+                folder = in_quotes(&folder)
+            ),
             (None, true) => format!("{} (the workspace manifest)", secret.name),
         }
     }
@@ -430,7 +437,9 @@ fn approval_prompt<'a>(
     text.push_str("The manifest declares these secrets. mxv runs each check command on this machine, and prints its sign_in when the check fails:\n");
     for (name, words, sign_in) in commands {
         text.push_str(&format!(
-            "  {name}\n    check: {words:?}\n    sign_in: {sign_in:?}\n"
+            "  {name}\n    check: [{}]\n    sign_in: {}\n",
+            each_in_quotes(words, ", "),
+            in_quotes(sign_in)
         ));
     }
     text.push_str(APPROVAL_WARNING);

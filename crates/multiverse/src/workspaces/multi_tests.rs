@@ -930,7 +930,7 @@ fn a_broken_checkout_manifest_removes_the_workspace_manifests_globs_from_every_c
     assert!(!warning.contains("the workspace manifest "), "{warning}");
     let (_, warning) = setup.workspaces.disposable_set(&workspace, web);
     let warning = warning.unwrap();
-    assert!(warning.contains("of the checkout web"), "{warning}");
+    assert!(warning.contains("of the checkout \"web\""), "{warning}");
     assert_eq!(warning.matches("is invalid").count(), 1, "{warning}");
 }
 

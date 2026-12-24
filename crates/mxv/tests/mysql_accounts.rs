@@ -218,7 +218,7 @@ fn up_names_the_two_mysql_accounts_and_the_fix_in_the_owner_signed_words() {
     assert_eq!(
         document["message"],
         format!(
-            "{}: the MySQL accounts \"checkout-payments-worker-49976.db0\" and \"checkout-payments-worker-86949.db1\" would both be named \"checkout-payments-worke-41e58df7\", because mxv shortens an account name longer than 32 bytes, MySQL's limit",
+            "\"{}\": the MySQL accounts \"checkout-payments-worker-49976.db0\" and \"checkout-payments-worker-86949.db1\" would both be named \"checkout-payments-worke-41e58df7\", because mxv shortens an account name longer than 32 bytes, MySQL's limit",
             manifest.display()
         ),
         "{document}"

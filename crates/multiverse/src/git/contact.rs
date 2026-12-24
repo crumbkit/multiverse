@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use super::{FETCH_DEADLINE, Finished, signal, ssh};
 use crate::error::{Error, SshRefusal};
+use crate::printable::in_quotes;
 use crate::repo_url::RepoUrl;
 
 #[cfg(test)]
@@ -138,7 +139,10 @@ impl Cause {
     fn sentence(self, origin: &str, proxy: Option<&Proxy>) -> String {
         if let Some(proxy) = proxy {
             let named = match &proxy.host {
-                Some(host) => format!("the proxy {host} that git's settings name for {origin}"),
+                Some(host) => format!(
+                    "the proxy {host} that git's settings name for {origin}",
+                    host = in_quotes(&host)
+                ),
                 None => format!("the proxy that git's settings or environment name for {origin}"),
             };
             match self {

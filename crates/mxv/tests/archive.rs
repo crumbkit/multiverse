@@ -551,8 +551,8 @@ fn an_ignored_file_over_the_limit_refuses_the_archive_and_names_itself() {
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::unkeepable", "{document}");
     assert!(
-        document.to_string().contains(
-            "app: the ignored file \\\".env\\\" is 9 bytes, over archive_max_file (4 bytes). Move it out of the workspace. Only a person decides to delete it."
+        document["message"].as_str().unwrap().contains(
+            "\"app\": the ignored file \".env\" is 9 bytes, over archive_max_file (4 bytes). Move it out of the workspace. Only a person decides to delete it."
         ),
         "{document}"
     );
@@ -2115,11 +2115,11 @@ fn a_dry_run_names_what_the_archive_keeps_and_the_restore_names_what_it_put_back
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{text}");
     for line in [
-        "mxv would keep the untracked file app/draft.txt with the uncommitted work.",
-        "mxv would keep 1 stash of app.",
-        "mxv would keep the local branch spike-cache of app.",
-        "mxv would keep 1 ignored file of app, 9 B in all, in a private file that only you can read: app/.env.",
-        "mxv would delete the disposable directory app/target/ (",
+        "mxv would keep the untracked file \"app/draft.txt\" with the uncommitted work.",
+        "mxv would keep 1 stash of \"app\".",
+        "mxv would keep the local branch \"spike-cache\" of \"app\".",
+        "mxv would keep 1 ignored file of \"app\", 9 B in all, in a private file that only you can read: \"app/.env\".",
+        "mxv would delete the disposable directory \"app/target/\" (",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
@@ -2132,10 +2132,10 @@ fn a_dry_run_names_what_the_archive_keeps_and_the_restore_names_what_it_put_back
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{text}");
     for line in [
-        "mxv put back the uncommitted work of app: 1 untracked file.",
-        "mxv put back 1 stash of app.",
-        "mxv put back the local branch spike-cache of app.",
-        "mxv put back 1 ignored file of app: app/.env.",
+        "mxv put back the uncommitted work of \"app\": 1 untracked file.",
+        "mxv put back 1 stash of \"app\".",
+        "mxv put back the local branch \"spike-cache\" of \"app\".",
+        "mxv put back 1 ignored file of \"app\": \"app/.env\".",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
@@ -3897,7 +3897,7 @@ fn removing_an_archive_names_the_directory_of_a_killed_restore_before_and_after_
     assert_eq!(
         planned,
         format!(
-            "mxv would delete the pin {pin}.\nmxv would delete the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv would delete the secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv would delete the archive triage.\n"
+            "mxv would delete the pin \"{pin}\".\nmxv would delete the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv would delete any secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv would delete the archive triage.\n"
         )
     );
     let (exit, document) = killed
@@ -3917,7 +3917,7 @@ fn removing_an_archive_names_the_directory_of_a_killed_restore_before_and_after_
     assert_eq!(
         done,
         format!(
-            "mxv deleted the pin {pin}.\nmxv deleted the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv deleted the secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv deleted the archive triage.\n"
+            "mxv deleted the pin \"{pin}\".\nmxv deleted the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv deleted the archive triage.\n"
         )
     );
     assert!(!directory.exists());
@@ -3936,7 +3936,7 @@ fn removing_an_archive_that_no_killed_restore_marked_names_no_directory_and_no_b
         assert_eq!(
             killed.text(&["remove", "--archived", "triage", "--dry-run"]),
             format!(
-                "mxv would delete the pin {pin}.\nmxv would delete the secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv would delete the archive triage.\n"
+                "mxv would delete the pin \"{pin}\".\nmxv would delete any secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv would delete the archive triage.\n"
             )
         );
         let (exit, document) = killed
@@ -3977,7 +3977,7 @@ fn removing_an_archive_names_the_branch_that_a_killed_restore_created_and_its_un
         assert_eq!(
             killed.text(&["remove", "--archived", "triage", "--dry-run"]),
             format!(
-                "mxv would delete the pin {pin}.\nmxv would delete the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv would delete the branch \"triage\" of \"{source}\"{although}.\nmxv would delete the secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv would delete the archive triage.\n"
+                "mxv would delete the pin \"{pin}\".\nmxv would delete the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv would delete the branch \"triage\" of \"{source}\"{although}.\nmxv would delete any secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv would delete the archive triage.\n"
             )
         );
         assert_eq!(killed.branch(), killed.commit);
@@ -4041,7 +4041,7 @@ fn the_result_of_removing_an_archive_names_the_deleted_branch_below_the_director
     assert_eq!(
         killed.text(&["remove", "--archived", "triage", "--yes"]),
         format!(
-            "mxv deleted the pin {pin}.\nmxv deleted the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv deleted the branch \"triage\" of \"{source}\", although it holds 1 commit that is not on its base.\nmxv deleted the secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them.\nmxv deleted the archive triage.\n"
+            "mxv deleted the pin \"{pin}\".\nmxv deleted the directory \"{shown}\", which a stopped restore left, with everything in it.\nmxv deleted the branch \"triage\" of \"{source}\", although it holds 1 commit that is not on its base.\nmxv deleted the archive triage.\n"
         )
     );
 }
@@ -4149,13 +4149,13 @@ fn a_restore_after_a_killed_one_names_the_directory_that_it_first_deletes() {
         assert!(question.contains(&expected), "{question}\n{expected}");
 
         let restored = format!(
-            "The checkout {shown}/app is on triage at {}.\n",
+            "The checkout \"{shown}/app\" is on \"triage\" at {}.\n",
             killed.commit
         );
         assert_eq!(
             killed.text(&["restore", "triage", "--dry-run"]),
             format!(
-                "Warning: a restore of this workspace stopped, so mxv first deletes the directory \"{shown}\", with everything in it, including {since}.\n{restored}mxv would restore the workspace triage at {shown}.\n"
+                "Warning: a restore of this workspace stopped, so mxv first deletes the directory \"{shown}\", with everything in it, including {since}.\n{restored}mxv would restore the workspace triage at \"{shown}\".\n"
             )
         );
         let (exit, document) = killed.setup.run(&["restore", "triage", "--dry-run"]);
@@ -4169,7 +4169,7 @@ fn a_restore_after_a_killed_one_names_the_directory_that_it_first_deletes() {
         assert_eq!(
             killed.text(&["restore", "triage", "--yes"]),
             format!(
-                "mxv deleted the directory \"{shown}\", which a stopped restore left, with everything in it.\n{restored}mxv restored the workspace triage at {shown}.\n"
+                "mxv deleted the directory \"{shown}\", which a stopped restore left, with everything in it.\n{restored}mxv restored the workspace triage at \"{shown}\".\n"
             )
         );
         assert_eq!(
@@ -4291,7 +4291,7 @@ fn a_link_at_the_path_of_a_killed_restore_refuses_the_removal_and_the_repair() {
             );
             assert!(
                 failure.contains(&format!(
-                    "move the symbolic link \"{shown}\" away, which the stopped restore did not make, then run"
+                    "move the symbolic link \"{shown}\" away, which the stopped restore did not make"
                 )),
                 "{args:?}: {failure}"
             );

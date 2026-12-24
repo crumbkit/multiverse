@@ -21,7 +21,7 @@ use secrecy::ExposeSecret;
 use super::{ACCOUNTS, MysqlSpec, OPTION_FILE, Run};
 use crate::clock;
 use crate::disk::service_data::ServiceSecret;
-use crate::printable::printable;
+use crate::printable::in_quotes;
 use crate::service::HOST;
 use crate::service::native::mysql::server::ADMIN;
 use crate::store;
@@ -102,50 +102,24 @@ pub(crate) fn kept(stale: &[(String, String)], rows: &[Vec<String>]) -> Vec<Kept
         .collect()
 }
 
-/// How a line quotes a name: the log writes it bare, and `mxv up`'s
-/// warning in backticks.
-#[derive(Clone, Copy)]
-enum Quote {
-    /// The log of `mxv-provision`.
-    Bare,
-    /// The warning of `mxv up`.
-    Backticks,
-}
-
-impl Quote {
-    /// Returns `text` as [`printable`] shows it, quoted.
-    fn quoted(self, text: &str) -> String {
-        let shown = printable(text);
-        match self {
-            Self::Bare => shown,
-            Self::Backticks => format!("`{shown}`"),
-        }
-    }
-}
-
 /// Returns the line of the log of `mxv-provision` for `kept`.
 pub(crate) fn kept_line(kept: &Kept) -> String {
-    line(kept, Quote::Bare, "mysql account", "mxv-provision")
+    line(kept, "mysql account", "mxv-provision")
 }
 
 /// Returns the warning of `mxv up` for `kept`, without the `warning: ` and
 /// the full stop that `mxv up` adds.
 pub(crate) fn kept_warning(kept: &Kept) -> String {
-    line(
-        kept,
-        Quote::Backticks,
-        "the MySQL account",
-        "`mxv-provision`",
-    )
+    line(kept, "the MySQL account", "`mxv-provision`")
 }
 
-/// Returns the line for `kept` that starts with `account`, quotes each name
-/// as `quote` says and names the program `provision`.
-fn line(kept: &Kept, quote: Quote, account: &str, provision: &str) -> String {
+/// Returns the line for `kept` that starts with `account` and names the
+/// program `provision`.
+fn line(kept: &Kept, account: &str, provision: &str) -> String {
     let user = if kept.host == HOST {
-        quote.quoted(&kept.user)
+        in_quotes(&kept.user)
     } else {
-        quote.quoted(&format!("{}@{}", kept.user, kept.host))
+        in_quotes(&format!("{}@{}", kept.user, kept.host))
     };
     let mut named: Vec<String> = kept
         .objects
@@ -153,9 +127,9 @@ fn line(kept: &Kept, quote: Quote, account: &str, provision: &str) -> String {
         .map(|object| {
             format!(
                 "the {} {}.{}",
-                printable(&object.kind),
-                quote.quoted(&object.schema),
-                quote.quoted(&object.name)
+                object.kind,
+                in_quotes(&object.schema),
+                in_quotes(&object.name)
             )
         })
         .collect();
@@ -173,12 +147,12 @@ fn line(kept: &Kept, quote: Quote, account: &str, provision: &str) -> String {
     };
     format!(
         "{account} {user} is no longer used but stays locked, because it owns {}, which still {runs} with its rights; drop {them} and the next {provision} run removes the account",
-        listed(&named)
+        and_list(&named)
     )
 }
 
 /// Returns `items` joined with commas and a last `and`.
-fn listed(items: &[String]) -> String {
+fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),

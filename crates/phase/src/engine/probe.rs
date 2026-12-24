@@ -63,6 +63,7 @@ use std::time::Duration;
 
 use crate::cancel::Cancel;
 use crate::plan::probe::{JsonExpectation, JsonPointer};
+use crate::printable::in_quotes;
 
 mod command;
 mod http;
@@ -316,11 +317,11 @@ impl fmt::Display for Failure {
             ),
             Self::NotJson => formatter.write_str("the response body is not JSON"),
             Self::FieldMissing(pointer) => {
-                write!(formatter, "the JSON field {pointer} is missing")
+                write!(formatter, "the JSON field {pointer} is missing", pointer = in_quotes(&pointer))
             }
             Self::FieldDiffers(pointer) => write!(
                 formatter,
-                "the JSON field {pointer} holds another value than the probe expects"
+                "the JSON field {pointer} holds another value than the probe expects", pointer = in_quotes(&pointer)
             ),
             Self::BadBody => {
                 formatter.write_str("the response's headers or chunked body could not be read")

@@ -327,7 +327,7 @@ fn sources() -> Vec<Error> {
             operation: "pull".to_owned(),
             container: None,
             message: told(),
-            docker_line: None,
+            docker_line: Some(text()),
         },
         Error::DockerForeign {
             kind: "volume",

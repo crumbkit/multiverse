@@ -873,6 +873,6 @@ pub(crate) fn mirror_wait_notice(mirror: &std::path::Path, wait: std::time::Dura
         stderr,
         "mxv is waiting up to {} seconds for another mxv command to finish with the mirror {}.",
         wait.as_secs(),
-        mirror.display()
+        crate::question::seen(mirror)
     ));
 }

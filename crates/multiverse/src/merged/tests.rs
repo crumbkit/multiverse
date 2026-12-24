@@ -186,7 +186,7 @@ fn a_source_that_cannot_answer_keeps_the_workspace_and_names_the_cause() {
         .unwrap();
     assert_eq!(
         kept(&refused),
-        "mxv could not check whether the branch reading-list of app merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
+        "mxv could not check whether the branch \"reading-list\" of \"app\" merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
     );
 }
 

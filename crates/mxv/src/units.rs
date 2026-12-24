@@ -8,6 +8,7 @@
 //! or `s`, for weeks, days, hours, minutes and seconds, such as `7d`. A
 //! space may stand between the number and the unit.
 
+use multiverse::in_quotes;
 use std::fmt;
 use std::time::Duration;
 
@@ -70,12 +71,16 @@ fn number_and_unit(text: &str, units: &[(&str, u64)]) -> Option<(u64, u64)> {
 pub(crate) fn parse_size(text: &str) -> Result<u64, String> {
     let (number, scale) = number_and_unit(text, SIZE_UNITS).ok_or_else(|| {
         format!(
-            "{text:?} is not a size, which is a whole number and a unit, such as 50GiB or 500MB"
+            "{text} is not a size, which is a whole number and a unit, such as 50GiB or 500MB",
+            text = in_quotes(&text)
         )
     })?;
-    number
-        .checked_mul(scale)
-        .ok_or_else(|| format!("{text:?} is more bytes than mxv can count"))
+    number.checked_mul(scale).ok_or_else(|| {
+        format!(
+            "{text} is more bytes than mxv can count",
+            text = in_quotes(&text)
+        )
+    })
 }
 
 /// Returns the length of time that `text` names, an age as the module
@@ -87,13 +92,18 @@ pub(crate) fn parse_size(text: &str) -> Result<u64, String> {
 pub(crate) fn parse_age(text: &str) -> Result<Duration, String> {
     let (number, scale) = number_and_unit(text, AGE_UNITS).ok_or_else(|| {
         format!(
-            "{text:?} is not a length of time, which is a whole number and one of w, d, h, m or s, such as 7d"
+            "{text} is not a length of time, which is a whole number and one of w, d, h, m or s, such as 7d", text = in_quotes(&text)
         )
     })?;
     number
         .checked_mul(scale)
         .map(Duration::from_secs)
-        .ok_or_else(|| format!("{text:?} is longer than mxv can count"))
+        .ok_or_else(|| {
+            format!(
+                "{text} is longer than mxv can count",
+                text = in_quotes(&text)
+            )
+        })
 }
 
 /// A number of bytes on disk, which prints as `1.5 GiB` in text and as the

@@ -25,10 +25,9 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crumbkit::{Age, Batch, Document, Row, Run};
+use multiverse::in_quotes;
 use multiverse::phase::host::TableEntry;
-use multiverse::{
-    DisposablePath, DisposableSource, Error, Git, KeptPath, Workspace, Workspaces, in_quotes,
-};
+use multiverse::{DisposablePath, DisposableSource, Error, Git, KeptPath, Workspace, Workspaces};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -298,7 +297,12 @@ fn question(picked: &[&Candidate]) -> String {
 /// Returns `kept` with its checkout's name in front and its reason, such
 /// as `app: node_modules/, because it holds the git entry ...`.
 fn kept_text(kept: &KeptPath) -> String {
-    format!("{}: {}, because {}", kept.checkout, kept.path, kept.reason)
+    format!(
+        "{}: {}, because {}",
+        in_quotes(&kept.checkout),
+        in_quotes(&kept.path),
+        kept.reason
+    )
 }
 
 /// Returns the reason of a row that kept the paths `kept`, or `None` when
@@ -581,9 +585,9 @@ fn clean_one(
                 .map(|failed| {
                     format!(
                         "{}: {}, at {}: {}",
-                        failed.checkout,
-                        failed.path,
-                        failed.failed.display(),
+                        in_quotes(&failed.checkout),
+                        in_quotes(&failed.path),
+                        in_quotes(&failed.failed.display()),
                         failed.error
                     )
                 })

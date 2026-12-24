@@ -12,7 +12,6 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use clap::Args;
 use crumbkit::{Document, DryRun, Listing, Prose, Run, Yes};
-use multiverse::Host;
 use multiverse::health::{self, Broken, Problem};
 use multiverse::phase::host::TableEntry;
 use multiverse::{
@@ -20,8 +19,9 @@ use multiverse::{
     ArchiveRecords, ArchiveState, Archived, ArchivedCheckout, Archives, DisposablePath, FinishDone,
     Finished, Git, IgnoredEntry, IgnoredKind, KEPT_NAMESPACE, Lifecycle, Mode, PutBack,
     Restoration, RestorePlanned, Uncommitted, Volumes, VolumesAsked, Workspace, WorkspaceName,
-    Workspaces, in_quotes, printable,
+    Workspaces,
 };
+use multiverse::{Host, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -311,7 +311,7 @@ pub(crate) fn counted(count: usize, one: &str, many: &str) -> String {
 }
 
 /// Returns `items` joined as a sentence joins them, such as `a, b and c`.
-pub(crate) fn listed(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [only] => only.clone(),
@@ -331,10 +331,10 @@ pub(crate) fn volumes_clause(names: &[String]) -> String {
             in_quotes(only)
         ),
         _ => {
-            let names: Vec<String> = names.iter().map(|name| in_quotes(name)).collect();
+            let names: Vec<String> = names.iter().map(in_quotes).collect();
             format!(
                 " It deletes the docker volumes {} and the data in them.",
-                listed(&names)
+                and_list(&names)
             )
         }
     }
@@ -828,7 +828,7 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
         text.push_str(&format!(
             " It keeps {} of {} in a private file that only you can read, and restore writes them back.",
             counted(count, "ignored file", "ignored files"),
-            listed(&folders)
+            and_list(&folders)
         ));
     }
     if !plan.lost.is_empty() {
@@ -1585,6 +1585,7 @@ pub(crate) fn remove(
             Ok(Prose::new(
                 RemovalResult::of_archive(&removed.archive, names, warnings, false)
                     .with_services(removed.services.as_deref())
+                    .with_secrets(removed.secrets)
                     .with_stopped(&removed.stopped),
             ))
         }

@@ -234,7 +234,7 @@ fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
         row(&document, "open")["reason"],
-        "the branch open of app is not merged"
+        "the branch \"open\" of \"app\" is not merged"
     );
     assert_eq!(setup.live().len(), 2);
     let (exit, stdout, stderr) = setup.text(&["sweep", "--dry-run"]);
@@ -263,7 +263,7 @@ fn sweep_without_gh_says_it_could_not_check_the_merge_and_why() {
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
         row(&document, "open")["reason"],
-        "mxv could not check whether the branch open of app merged, so it keeps the workspace: no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges"
+        "mxv could not check whether the branch \"open\" of \"app\" merged, so it keeps the workspace: no `gh` program is on the PATH; install the GitHub CLI so that mxv can see squash merges"
     );
 }
 
@@ -276,7 +276,7 @@ fn sweep_with_a_failing_gh_says_gh_pr_list_exited_with_an_error() {
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
         row(&document, "open")["reason"],
-        "mxv could not check whether the branch open of app merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
+        "mxv could not check whether the branch \"open\" of \"app\" merged, so it keeps the workspace: `gh pr list` exited with an error; `gh auth status` says whether gh is signed in"
     );
 }
 

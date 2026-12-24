@@ -555,12 +555,10 @@ impl<B: Backend> Workspaces<B> {
                     late,
                 })
             }
-            RemovalOutcome::Changed(fresh) => {
+            RemovalOutcome::Changed(_) => {
                 Ok(ArchiveOutcome::Refused(ArchiveRefusal::SourceChanged {
                     folder: name.to_string(),
-                    differences: vec![format!(
-                        "the workspace changed while mxv removed it: {fresh:?}"
-                    )],
+                    differences: vec!["the workspace changed while mxv removed it".to_owned()],
                 }))
             }
         }

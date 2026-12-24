@@ -311,7 +311,7 @@ pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<S
     let mut table: toml::Table = spec
         .to_toml()
         .parse()
-        .map_err(|error: toml::de::Error| failed(error.message().to_owned()))?;
+        .map_err(|error: toml::de::Error| failed(in_quotes(error.message())))?;
     if let Some(declared) = table
         .get_mut("variables")
         .and_then(toml::Value::as_table_mut)

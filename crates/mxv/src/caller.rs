@@ -19,7 +19,8 @@ use crate::environment::Environment;
 use crate::failures::removal::REMOVED_TOO;
 use crate::failures::steps::Steps;
 use crate::failures::{
-    KEYCHAIN_REFUSED, RemoveFlags, WORKSPACE_CHANGED, WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
+    GRANTS_BUSY, KEYCHAIN_REFUSED, MIRROR_LOCKED, RemoveFlags, WORKSPACE_BUSY, WORKSPACE_CHANGED,
+    WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
 };
 use crate::grants::GrantArgs;
 use crate::proxy::{ForwardCommand, ProxyCommand};
@@ -31,9 +32,10 @@ use crate::repair::RepairArgs;
 pub(crate) enum Caller {
     /// A command that loses nothing, or its dry run.
     Safe,
-    /// `mxv up`, `down` or `restart`, which loses only what
-    /// [`CONTAINER_GOES`] says.
-    Units,
+    /// A command whose retry is always the caller's, beside the sentence that
+    /// says what it loses: `mxv up`, `down` and `restart`, and `mxv new`, which
+    /// sweeps first.
+    Tells(&'static str),
     /// A command that deletes `goes`.
     Deletes {
         /// The words after `mxv`.
@@ -44,7 +46,7 @@ pub(crate) enum Caller {
         loses: bool,
         /// What the command deletes in any case, for the text beside a
         /// retry of it.
-        always: Option<&'static str>,
+        always: Option<String>,
     },
     /// A command that asks a person.
     Asks {
@@ -82,7 +84,8 @@ impl Caller {
             Verb::Proxy { command } => Self::proxy(command),
             Verb::Grant(args) if !args.list => Self::grant(args),
             _ if dry_run => Self::Safe,
-            Verb::Up(_) | Verb::Down(_) | Verb::Restart(_) => Self::Units,
+            Verb::Up(_) | Verb::Down(_) | Verb::Restart(_) => Self::Tells(CONTAINER_GOES),
+            Verb::New(args) if !args.no_sweep => Self::Tells(SWEPT_FIRST),
             Verb::Remove(args) => Self::remove(args),
             Verb::Archive(args) => {
                 let name = args.workspace.clone().or_else(current);
@@ -92,16 +95,13 @@ impl Caller {
                 };
                 Self::with(Given::archive(args, false), &words)
             }
-            Verb::Restore(args) => Self::with(Given::restore(args, false), &["restore", &args.name]),
+            Verb::Restore(args) => {
+                Self::with(Given::restore(args, false), &["restore", &args.name])
+            }
             Verb::Repair(args) => Self::repair(args),
             Verb::Clean(args) => Self::clean(args),
             Verb::Reclaim(args) => Self::reclaim(args),
-            Verb::Sweep(_) => Self::Deletes {
-                words: vec!["sweep".to_owned()],
-                goes: "the directory, the build output and the docker volumes of each merged workspace, whose commits and uncommitted work its archive keeps".to_owned(),
-                loses: false,
-                always: None,
-            },
+            Verb::Sweep(_) => Self::asked(vec!["sweep".to_owned()], SWEEP_GOES.to_owned(), false),
             // Each other verb deletes no work, or asks no person. A verb that
             // is new does not compile until it stands here or above.
             Verb::New(_)
@@ -168,7 +168,18 @@ impl Caller {
             words: flags.words(&args.name),
             goes: flags.goes(),
             loses: flags.loses(),
-            always: Some(REMOVED_TOO),
+            always: Some(REMOVED_TOO.to_owned()),
+        }
+    }
+
+    /// Returns the caller of `words`, which deletes `goes` in any case, and
+    /// more than an archive keeps when `loses`.
+    fn asked(words: Vec<String>, goes: String, loses: bool) -> Self {
+        Self::Deletes {
+            words,
+            always: Some(goes.clone()),
+            goes,
+            loses,
         }
     }
 
@@ -199,12 +210,8 @@ impl Caller {
                 always: None,
             };
         };
-        Self::Deletes {
-            words: chosen(&[(true, "repair"), (true, name)]),
-            goes: REPAIR_GOES.to_owned(),
-            loses: false,
-            always: None,
-        }
+        let words = chosen(&[(true, "repair"), (true, name)]);
+        Self::asked(words, REPAIR_GOES.to_owned(), false)
     }
 
     /// Returns the caller of the clean that `args` name.
@@ -222,14 +229,10 @@ impl Caller {
         let archived = if args.over_limit {
             ""
         } else {
-            ", and the directory and the docker volumes of each merged workspace that it archives"
+            ", the directory of each merged or idle workspace that it archives, whose work the archive keeps, and the docker volumes of each merged one with the data in them"
         };
-        Self::Deletes {
-            words,
-            goes: format!("{}{archived}", disposable_goes(args.disposable)),
-            loses: args.disposable,
-            always: None,
-        }
+        let goes = format!("{}{archived}", disposable_goes(args.disposable));
+        Self::asked(words, goes, args.disposable)
     }
 
     /// Returns the caller of the reclaim that `args` name. One of memory
@@ -241,15 +244,11 @@ impl Caller {
         let mut words = chosen(&[(true, "reclaim"), (true, "--need")]);
         words.push(format!("disk={bytes}B"));
         add_age(&mut words, args.idle, args.disposable);
-        Self::Deletes {
-            words,
-            goes: format!(
-                "{}, and the directory of each idle workspace that it archives, whose work the archive keeps",
-                disposable_goes(args.disposable)
-            ),
-            loses: args.disposable,
-            always: None,
-        }
+        let goes = format!(
+            "{}, and the directory of each idle workspace that it archives, whose work the archive keeps",
+            disposable_goes(args.disposable)
+        );
+        Self::asked(words, goes, args.disposable)
     }
 
     /// Returns the caller of `mxv proxy` with `command`.
@@ -302,10 +301,18 @@ impl Caller {
     pub(crate) fn steps(&self, code: Code<'_>, steps: Vec<Recovery>) -> Option<Steps> {
         let last = steps.iter().rposition(repeats)?;
         let terminal = |words: &[String]| Then::Terminal(Call::typed(words.to_vec()));
+        let held = [WORKSPACE_BUSY, GRANTS_BUSY, MIRROR_LOCKED].contains(&code);
+        let mut steps = steps;
+        for step in steps
+            .iter_mut()
+            .filter(|step| held && **step == Recovery::Retry)
+        {
+            *step = Recovery::after(OTHER_DONE, Then::Retry);
+        }
         let told: Vec<Recovery> = match self {
             Self::Safe => return None,
-            Self::Units => {
-                let beside = |step| repeated(step, CONTAINER_GOES, Then::Retry);
+            Self::Tells(loses) => {
+                let beside = |step| repeated(step, loses, Then::Retry);
                 steps.into_iter().map(beside).collect()
             }
             Self::Asks { words, allows } => {
@@ -324,7 +331,7 @@ impl Caller {
                 always,
                 ..
             } if !changed(code) => {
-                let why = format!("the same command also deletes {}", (*always)?);
+                let why = also(always.as_deref()?);
                 let beside = |step| repeated(step, &why, Then::Retry);
                 steps.into_iter().map(beside).collect()
             }
@@ -374,6 +381,11 @@ pub(crate) const fn grant_allows(all: bool) -> &'static str {
     }
 }
 
+/// Returns the words beside a retry of a command that deletes `goes`.
+pub(crate) fn also(goes: &str) -> String {
+    format!("the same command also deletes {goes}")
+}
+
 /// Returns the check of a person before a command that deletes `goes`.
 fn check(goes: &str) -> String {
     format!("check that you can do without what goes, because the command deletes {goes}")
@@ -383,6 +395,15 @@ fn check(goes: &str) -> String {
 /// each start, so an agent runs these commands and knows it.
 pub(crate) const CONTAINER_GOES: &str =
     "a container that the command stops or starts loses what it holds outside a named volume";
+
+/// What a held lock asks of a command that says more than a bare retry.
+const OTHER_DONE: &str = "wait until the other command has finished";
+
+/// What a sweep of merged workspaces deletes.
+const SWEEP_GOES: &str = "the directory, the build output and the docker volumes, with the data in them, of each merged workspace, whose commits and uncommitted work its archive keeps";
+
+/// What `mxv new` deletes, which sweeps first.
+pub(crate) const SWEPT_FIRST: &str = "unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them";
 
 /// What the repair of the records of one name can delete.
 pub(crate) const REPAIR_GOES: &str = "what its dry run names: the record, the pins and the copies of ignored files of an archive that it abandons or that a restore rebuilt, or what a stopped restore made";

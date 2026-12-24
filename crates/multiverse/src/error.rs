@@ -9,7 +9,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::printable::{in_quotes, path_in_quotes};
+use crate::printable::{in_quotes, path_in_quotes, printable};
 use crate::repo_url::{RepoUrl, RepoUrlError};
 
 mod origin;
@@ -600,9 +600,9 @@ fn lead_in(
     message: &str,
 ) -> fmt::Result {
     match docker_line {
-        Some(line) => write!(formatter, "{lead}: {line}"),
+        Some(line) => write!(formatter, "{lead}: {line}", line = in_quotes(&line)),
         None if message.is_empty() => write!(formatter, "{lead}"),
-        None => formatter.write_str(message),
+        None => formatter.write_str(&printable(message)),
     }
 }
 
@@ -649,7 +649,10 @@ impl Error {
             } => {
                 let lead = match container {
                     Some(container) => {
-                        format!("docker {operation} failed for the container {container}")
+                        format!(
+                            "docker {operation} failed for the container {container}",
+                            container = in_quotes(&container)
+                        )
                     }
                     None => format!("docker {operation} failed"),
                 };
@@ -781,13 +784,15 @@ impl Error {
         match self {
             Self::TemplateInvalid { path, message } => write!(
                 formatter,
-                "the template {} cannot be used: {message}",
-                path_in_quotes(path)
+                "the template {} cannot be used: {}",
+                path_in_quotes(path),
+                printable(message)
             ),
             Self::ManifestUntrusted { path, reason } => write!(
                 formatter,
-                "mxv does not copy {} as a workspace manifest, because {reason}, where a repository or an agent could have written it",
-                path_in_quotes(path)
+                "mxv does not copy {} as a workspace manifest, because {}, where a repository or an agent could have written it",
+                path_in_quotes(path),
+                printable(reason)
             ),
             Self::TemplateAmbiguous { origin, templates } => write!(
                 formatter,
@@ -872,11 +877,13 @@ impl Error {
             ),
             Self::HostHookFailed { name, message } => write!(
                 formatter,
-                "the host's archive hook failed to save the files of the workspace {name}, so the archive stopped before it moved any checkout: {message}"
+                "the host's archive hook failed to save the files of the workspace {name}, so the archive stopped before it moved any checkout: {message}",
+                message = in_quotes(&message)
             ),
             Self::HostFileUnkeepable { name, path } => write!(
                 formatter,
-                "the host's archive hook wrote {path} for the workspace {name}, which is not a regular file or directory, {what_to_do}"
+                "the host's archive hook wrote {path} for the workspace {name}, which is not a regular file or directory, {what_to_do}",
+                path = in_quotes(&path)
             ),
             Self::HostFilesTooMany { name, count } => write!(
                 formatter,
@@ -886,7 +893,8 @@ impl Error {
             Self::HostFileTooLarge { name, path, bytes } => write!(
                 formatter,
                 "the host's archive hook wrote {path} of {bytes} bytes for the workspace {name}, more than the {} bytes an archive keeps of one file, {what_to_do}",
-                crate::archive::ARCHIVE_MAX_FILE
+                crate::archive::ARCHIVE_MAX_FILE,
+                path = in_quotes(&path)
             ),
             Self::HostFilesTooLarge { name, bytes } => write!(
                 formatter,
@@ -974,20 +982,7 @@ impl fmt::Display for Error {
                 dir,
                 code,
                 message,
-            } => {
-                write!(
-                    formatter,
-                    "git {operation} failed in {}",
-                    path_in_quotes(dir)
-                )?;
-                if let Some(code) = code {
-                    write!(formatter, " with exit code {code}")?;
-                }
-                if !message.is_empty() {
-                    write!(formatter, ": {message}")?;
-                }
-                Ok(())
-            }
+            } => texts::command_failed(formatter, operation, dir, *code, message),
             Self::TimedOut {
                 operation,
                 dir,
@@ -1014,7 +1009,8 @@ impl fmt::Display for Error {
             Self::MismatchedRecord { path, name } => write!(
                 formatter,
                 "the workspace record {} holds the name {name}, which its file name does not match",
-                path_in_quotes(path)
+                path_in_quotes(path),
+                name = in_quotes(&name)
             ),
             Self::StateChanged { name } => write!(
                 formatter,
@@ -1026,7 +1022,8 @@ impl fmt::Display for Error {
             ),
             Self::MismatchedCheckout { name, folder } => write!(
                 formatter,
-                "the checkout {folder} of the workspace {name} does not match the workspace's kind, so mxv wrote nothing"
+                "the checkout {folder} of the workspace {name} does not match the workspace's kind, so mxv wrote nothing",
+                folder = in_quotes(&folder)
             ),
             Self::WrongLock { locked, acted_on } => write!(
                 formatter,
@@ -1056,14 +1053,23 @@ impl fmt::Display for Error {
                 path_in_quotes(path)
             ),
             Self::ProcessUnstartable { process, source } => {
-                write!(formatter, "cannot start the unit {process}: {source}")
+                write!(
+                    formatter,
+                    "cannot start the unit {}: {source}",
+                    in_quotes(process)
+                )
             }
             Self::ProcessTable { message } => {
-                write!(formatter, "cannot read the process table: {message}")
+                write!(
+                    formatter,
+                    "cannot read the process table: {}",
+                    printable(message)
+                )
             }
             Self::UnsupportedOs { message } => write!(
                 formatter,
-                "mxv cannot read this operating system's process table: {message}"
+                "mxv cannot read this operating system's process table: {}",
+                printable(message)
             ),
             Self::Busy { path } => fmt_busy(formatter, "lock", path),
             Self::GrantsBusy { path } => fmt_busy(formatter, "grant lock", path),
@@ -1088,7 +1094,11 @@ impl fmt::Display for Error {
             | Self::DockerFailed { .. }
             | Self::DockerForeign { .. } => self.fmt_docker(formatter),
             Self::Phase { code, message } => {
-                write!(formatter, "phase failed with {code}: {message}")
+                write!(
+                    formatter,
+                    "phase failed with {code}: {}",
+                    printable(message)
+                )
             }
         }
     }

@@ -27,6 +27,7 @@ use std::time::{Duration, SystemTime};
 
 use clap::Args;
 use crumbkit::{Age, Batch, Document, DryRun, Prose, Row, Run};
+use multiverse::in_quotes;
 use multiverse::phase::host::TableEntry;
 use multiverse::{Footprint, Git, Runs, Workspace, Workspaces};
 use schemars::JsonSchema;
@@ -72,7 +73,8 @@ pub(crate) fn parse_idle(text: &str) -> Result<Duration, String> {
     let age = parse_age(text)?;
     if age < MIN_IDLE {
         return Err(format!(
-            "{text:?} is shorter than 10m, the shortest idle age that --idle accepts; stop_idle and clean_idle in the config file can set a shorter one"
+            "{text} is shorter than 10m, the shortest idle age that --idle accepts; stop_idle and clean_idle in the config file can set a shorter one",
+            text = in_quotes(&text)
         ));
     }
     Ok(age)
@@ -162,7 +164,8 @@ pub(crate) enum Need {
 pub(crate) fn parse_need(text: &str) -> Result<Need, String> {
     let shape = || {
         format!(
-            "{text:?} is not a need, which is memory=<SIZE> or disk=<SIZE>, such as memory=2GiB"
+            "{text} is not a need, which is memory=<SIZE> or disk=<SIZE>, such as memory=2GiB",
+            text = in_quotes(&text)
         )
     };
     let (resource, size) = text.split_once('=').ok_or_else(shape)?;

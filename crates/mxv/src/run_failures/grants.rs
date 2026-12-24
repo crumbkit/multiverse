@@ -139,7 +139,7 @@ fn joined(repositories: &[String]) -> String {
     } else {
         repositories
             .iter()
-            .map(|repository| in_quotes(repository))
+            .map(in_quotes)
             .collect::<Vec<_>>()
             .join(", ")
     }

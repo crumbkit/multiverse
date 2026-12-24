@@ -104,11 +104,7 @@ impl fmt::Display for UnusableReason {
             Self::Blocked(entries) => write!(
                 formatter,
                 "mxv cannot read or empty {}; give yourself read and write access, then archive again",
-                entries
-                    .iter()
-                    .map(|entry| in_quotes(entry))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                entries.iter().map(in_quotes).collect::<Vec<_>>().join(", ")
             ),
             Self::ManifestLinked(manifest) => write!(
                 formatter,
@@ -118,7 +114,8 @@ impl fmt::Display for UnusableReason {
             Self::Unexpected(plan) => {
                 write!(
                     formatter,
-                    "the removal plan refused it unexpectedly: {plan}"
+                    "the removal plan refused it unexpectedly: {plan}",
+                    plan = in_quotes(&plan)
                 )
             }
         }

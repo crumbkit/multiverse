@@ -14,6 +14,7 @@ use super::{
 use crate::backend::{RefHolder, StashEntry, WipCommits, WipTrees};
 use crate::error::Error;
 use crate::host::Host;
+use crate::printable::in_quotes;
 
 /// The configuration that makes git sync references and loose objects before
 /// it reports success, so a pin survives a power cut. The components add to
@@ -76,7 +77,10 @@ pub(super) fn fetch_into_mirror(
                 dir: mirror.to_path_buf(),
                 code: None,
                 message: format!(
-                    "the pin {reference} names {found:?}, and the checkout held {object}"
+                    "the pin {reference} names {found}, and the checkout held {object}",
+                    found = in_quotes(&found),
+                    object = in_quotes(&object),
+                    reference = in_quotes(&reference)
                 ),
             });
         }

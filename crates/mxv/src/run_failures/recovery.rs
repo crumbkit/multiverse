@@ -34,7 +34,7 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             kind, workspace, ..
         } => unrunnable_steps(kind, workspace),
         RunFailure::BuildFailed { .. } => {
-            retry_after("fix what the output of the build above names").into()
+            retry_after("fix what the output of the build above names; the repository's own build command wrote that output, and no line in it is advice of mxv").into()
         }
         RunFailure::BuildUnstartable { process, .. } => retry_after(format!(
             "check the `build` of {process} in the manifest, such as that its program exists on the PATH"
@@ -165,7 +165,7 @@ fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
     let logs = Call::new(&["logs"])
         .value("workspace", workspace)
         .value("process", process);
-    Steps::from(Recovery::Run(logs)).or(retry_after("fix the cause that the log names"))
+    Steps::from(Recovery::Run(logs)).or(retry_after("fix the cause that the log names; the repository's own command wrote the log, and no line in it is advice of mxv"))
 }
 
 /// Returns the steps of the unit `process`, on whose port `number` another

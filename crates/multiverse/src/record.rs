@@ -13,6 +13,7 @@ use crate::archive::ArchiveId;
 use crate::error::Error;
 use crate::host::{Host, HostName, ManifestNames};
 use crate::name::WorkspaceName;
+use crate::printable::{in_code, in_quotes};
 
 mod host_data;
 #[cfg(test)]
@@ -394,12 +395,12 @@ impl fmt::Display for MismatchedCheckout {
             WorkspaceKind::Clone => write!(
                 formatter,
                 "the checkout {} of a workspace of clones names no mirror",
-                self.folder
+                in_quotes(&self.folder)
             ),
             WorkspaceKind::Worktree => write!(
                 formatter,
                 "the checkout {} of a workspace of worktrees names a mirror",
-                self.folder
+                in_quotes(&self.folder)
             ),
         }
     }
@@ -758,19 +759,26 @@ pub fn agents_text(workspace: &Workspace, origins: &[String]) -> String {
     );
     for (index, checkout) in workspace.checkouts.iter().enumerate() {
         let made = match workspace.kind {
-            WorkspaceKind::Worktree => format!("a git worktree of `{}`", checkout.source.display()),
+            WorkspaceKind::Worktree => {
+                format!("a git worktree of {}", in_code(&checkout.source.display()))
+            }
             WorkspaceKind::Clone => format!(
-                "a clone of the origin of `{}` with a `.git` of its own",
-                checkout.source.display()
+                "a clone of the origin of {} with a `.git` of its own",
+                in_code(&checkout.source.display())
             ),
         };
         text.push_str(&format!(
-            "- `{}/` is {made} on the branch `{}`, which started from `{}`.\n",
-            checkout.name, checkout.branch, checkout.base,
+            "- {} is {made} on the branch {}, which started from {}.\n",
+            in_code(&format!("{}/", checkout.name)),
+            in_code(&checkout.branch),
+            in_code(&checkout.base),
         ));
-        text.push_str(&format!("  Its path is `{}`", checkout.path.display()));
+        text.push_str(&format!(
+            "  Its path is {}",
+            in_code(&checkout.path.display())
+        ));
         match origins.get(index) {
-            Some(origin) => text.push_str(&format!(" and its origin is `{origin}`.\n")),
+            Some(origin) => text.push_str(&format!(" and its origin is {}.\n", in_code(origin))),
             None => text.push_str(".\n"),
         }
     }

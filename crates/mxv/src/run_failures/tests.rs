@@ -116,8 +116,8 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
                 deployed: None,
             }))
         }),
-        reason: owned(text),
-        message: owned(text),
+        reason: owned("the library names each value in quotation marks"),
+        message: owned("the library names each value in quotation marks"),
     };
     let binds =
         |binds| UnrunnableKind::ProvidedUnknown(Box::new(RefusedBinds::sorted(binds).unwrap()));
@@ -538,7 +538,7 @@ fn a_container_that_mxv_removed_offers_no_log() {
     assert_eq!(
         host.alternatives,
         [Recovery::after(
-            "fix the cause that the log names",
+            "fix the cause that the log names; the repository's own command wrote the log, and no line in it is advice of mxv",
             Then::Retry
         )]
     );

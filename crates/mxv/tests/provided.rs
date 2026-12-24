@@ -261,9 +261,9 @@ fn up_refuses_a_bind_to_a_unit_that_does_not_exist_before_any_process_starts() {
     assert_eq!(document["fields"]["app"], "catalogue/search", "{document}");
     assert_eq!(document["fields"]["port"], "listen", "{document}");
     let message = document["message"].as_str().unwrap();
-    assert!(message.contains("`catalogue/search`"), "{document}");
+    assert!(message.contains("\"catalogue/search\""), "{document}");
     assert!(
-        message.contains("the listen port of `catalogue/search`"),
+        message.contains("the listen port of \"catalogue/search\""),
         "{document}"
     );
     assert!(!workspace.join("shelf/seen.txt").exists());
@@ -285,8 +285,8 @@ fn up_refuses_a_bind_to_a_port_that_the_unit_does_not_have_and_names_both() {
     assert_eq!(document["fields"]["app"], "catalogue/api", "{document}");
     assert_eq!(document["fields"]["port"], "grpc", "{document}");
     let message = document["message"].as_str().unwrap();
-    assert!(message.contains("`catalogue/api`"), "{document}");
-    assert!(message.contains("`grpc`"), "{document}");
+    assert!(message.contains("\"catalogue/api\""), "{document}");
+    assert!(message.contains("\"grpc\""), "{document}");
 }
 
 #[test]
@@ -497,7 +497,7 @@ fn up_leaves_an_optional_bind_to_a_missing_checkout_unset_and_starts_every_proce
                         note["level"] == "info"
                             && note["message"].as_str().is_some_and(|message| {
                                 message.ends_with(&format!(
-                                    "because the workspace has no checkout `{other}`"
+                                    "because the workspace has no checkout \"{other}\""
                                 ))
                             })
                     }),
@@ -556,7 +556,7 @@ fn run_of_a_task_prints_one_line_per_skipped_bind_before_the_task_starts() {
     for (checkout, variable) in [("catalogue", "CATALOGUE_URL"), ("ledger", "LEDGER_URL")] {
         assert!(
             lines.iter().any(|line| line.contains(variable)
-                && line.contains(&format!("no checkout `{checkout}`"))),
+                && line.contains(&format!("no checkout \"{checkout}\""))),
             "{stderr}"
         );
     }
@@ -624,7 +624,7 @@ fn up_lists_every_required_bind_to_a_missing_checkout_in_one_failure() {
     assert!(
         binds[0]["reason"]
             .as_str()
-            .is_some_and(|reason| reason.contains("no checkout `ledger`")),
+            .is_some_and(|reason| reason.contains("no checkout \"ledger\"")),
         "{document}"
     );
     assert!(!workspace.join("shelf/seen.txt").exists());
@@ -928,7 +928,7 @@ fn a_folder_bind_to_a_missing_checkout_names_the_likely_repository_and_keeps_the
         bind["reason"]
             .as_str()
             .is_some_and(|reason| reason.contains(
-                "names the repository github.com/acme/dispatcher, which is likely the one to add"
+                "names the repository \"github.com/acme/dispatcher\", which is likely the one to add"
             )),
         "{document}"
     );
@@ -1221,7 +1221,7 @@ fn up_refuses_a_unit_that_depends_on_a_checkout_the_workspace_lacks_and_names_mx
         failure["message"]
             .as_str()
             .unwrap()
-            .ends_with("mxv.toml:4: `web` depends on `ledger/api`, and the workspace has no checkout `ledger` and marks it deployed in no `[deployed.*]` table"),
+            .ends_with("mxv.toml\":4: `web` depends on `ledger/api`, and the workspace has no checkout `ledger` and marks it deployed in no `[deployed.*]` table"),
         "{failure}"
     );
     assert_eq!(failure["recovery"]["kind"], "run", "{failure}");

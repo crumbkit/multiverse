@@ -54,7 +54,7 @@ fn an_item_with_one_path_is_one_sentence_for_each_kind() {
     ] {
         assert_eq!(
             row(kind, &["/s/item"], &[]).to_string(),
-            format!("mxv would delete /s/item (4.0 KiB), {what}.")
+            format!("mxv would delete \"/s/item\" (4.0 KiB), {what}.")
         );
     }
 }
@@ -64,12 +64,12 @@ fn an_item_with_several_paths_lists_each_on_its_own_line() {
     assert_eq!(
         row(OrphanRowKind::RunRecord, &["/s/run.json", "/s/logs"], &[]).to_string(),
         format!(
-            "mxv would delete phase's run record and logs of the workspace id {ID} (4.0 KiB), which no record holds:\n  /s/run.json\n  /s/logs"
+            "mxv would delete phase's run record and logs of the workspace id {ID} (4.0 KiB), which no record holds:\n  \"/s/run.json\"\n  \"/s/logs\""
         )
     );
     assert_eq!(
         row(OrphanRowKind::MovedAside, &["/s/.docs", "/d/docs"], &[]).to_string(),
-        "mxv would delete an archive that mxv repair moved aside because its pins were gone (4.0 KiB), with its ignored files:\n  /s/.docs\n  /d/docs"
+        "mxv would delete an archive that mxv repair moved aside because its pins were gone (4.0 KiB), with its ignored files:\n  \"/s/.docs\"\n  \"/d/docs\""
     );
 }
 
@@ -78,19 +78,19 @@ fn an_item_with_docker_volumes_lists_each_on_its_own_line() {
     assert_eq!(
         row(OrphanRowKind::RunRecord, &["/s/logs"], &["p.a", "p.b"]).to_string(),
         format!(
-            "mxv would delete phase's run record and logs of the workspace id {ID} (4.0 KiB), which no record holds, with its docker volumes and the data in them:\n  /s/logs\n  docker volume p.a\n  docker volume p.b"
+            "mxv would delete phase's run record and logs of the workspace id {ID} (4.0 KiB), which no record holds, with its docker volumes and the data in them:\n  \"/s/logs\"\n  docker volume \"p.a\"\n  docker volume \"p.b\""
         )
     );
     assert_eq!(
         row(OrphanRowKind::RunRecord, &[], &["p.a", "p.b"]).to_string(),
         format!(
-            "mxv would delete the docker volumes of the workspace id {ID}, which no record holds, and the data in them:\n  docker volume p.a\n  docker volume p.b"
+            "mxv would delete the docker volumes of the workspace id {ID}, which no record holds, and the data in them:\n  docker volume \"p.a\"\n  docker volume \"p.b\""
         )
     );
     assert_eq!(
         row(OrphanRowKind::RunRecord, &[], &["p.a"]).to_string(),
         format!(
-            "mxv would delete the docker volume of the workspace id {ID}, which no record holds, and the data in it:\n  docker volume p.a"
+            "mxv would delete the docker volume of the workspace id {ID}, which no record holds, and the data in it:\n  docker volume \"p.a\""
         )
     );
 }
@@ -104,7 +104,7 @@ fn a_list_of_many_volumes_is_never_shortened() {
         assert!(
             shown
                 .lines()
-                .any(|line| line == format!("  docker volume {name}")),
+                .any(|line| line == format!("  docker volume \"{name}\"")),
             "{name}: {shown}"
         );
     }
@@ -122,7 +122,7 @@ fn each_state_of_a_listed_item_gives_its_reason_before_the_list() {
         .to_string()
     };
     let what = "an archive that mxv repair moved aside because its pins were gone (4.0 KiB), with its ignored files";
-    let list = ":\n  /s/.docs\n  /d/docs";
+    let list = ":\n  \"/s/.docs\"\n  \"/d/docs\"";
     assert_eq!(
         shown(OrphanState::Deleted, &[]),
         format!("mxv deleted {what}{list}")
@@ -139,7 +139,7 @@ fn each_state_of_a_listed_item_gives_its_reason_before_the_list() {
     );
     assert_eq!(
         shown(OrphanState::PartlyDeleted, &["/s/.docs"]),
-        format!("mxv deleted /s/.docs of {what}, and then stopped, because it broke{list}")
+        format!("mxv deleted \"/s/.docs\" of {what}, and then stopped, because it broke{list}")
     );
 }
 

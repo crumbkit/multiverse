@@ -57,7 +57,7 @@ pub(crate) fn seen(path: &Path) -> String {
 /// Returns `texts`, each as [`in_quotes`] shows it, joined by commas, as a
 /// question lists them.
 pub(crate) fn listed(texts: &[String]) -> String {
-    let texts: Vec<String> = texts.iter().map(|text| in_quotes(text)).collect();
+    let texts: Vec<String> = texts.iter().map(in_quotes).collect();
     texts.join(", ")
 }
 

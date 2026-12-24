@@ -10,6 +10,7 @@ use crumbkit_process::{Capture, Input, OverLimit, RunError, RunOptions, Scope};
 
 use crate::clock::deadline_in;
 use crate::host_binary::is_executable;
+use crate::printable::in_quotes;
 use crate::process::ran_to_its_end;
 
 /// How long `caddy version` and `security verify-cert` may take.
@@ -111,8 +112,10 @@ pub(super) fn version(caddy: &Path) -> Version {
     let (stdout, stderr) = finished.into_output();
     if !ended {
         let said = String::from_utf8_lossy(stderr.bytes());
-        let said = said.lines().next().unwrap_or("it did not print a version");
-        return Version::Unusable(said.trim().to_owned());
+        let Some(said) = said.lines().next() else {
+            return Version::Unusable("it did not print a version".to_owned());
+        };
+        return Version::Unusable(in_quotes(said.trim()));
     }
     let out = String::from_utf8_lossy(stdout.bytes());
     let Some(word) = out
@@ -126,7 +129,8 @@ pub(super) fn version(caddy: &Path) -> Version {
     CaddyVersion::parse(word).map_or_else(
         || {
             Version::Unusable(format!(
-                "it printed `{word}`, which has no major and minor version"
+                "it printed {word}, which has no major and minor version",
+                word = in_quotes(&word)
             ))
         },
         Version::Found,

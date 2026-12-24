@@ -3,6 +3,7 @@
 
 use multiverse::{
     Checkout, Cloned, DEFAULT_CLONE_ON_NEW, Git, Manifest, Mode, PathGlob, Workspace, Workspaces,
+    in_quotes,
 };
 
 use super::Copied;
@@ -110,7 +111,7 @@ pub(super) fn clone_into(
             {
                 warning = Some(format!(
                     "mxv cloned no ignored directory into {}, because it was cloned from an origin and no repository on this machine holds its ignored directories",
-                    checkout.name
+                    in_quotes(&checkout.name)
                 ));
             }
             continue;

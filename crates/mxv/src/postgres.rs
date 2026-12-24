@@ -8,7 +8,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use multiverse::{PostgresCluster, Redacted, ServiceData};
+use multiverse::{PostgresCluster, Redacted, ServiceData, in_quotes};
 
 #[cfg(test)]
 mod tests;
@@ -101,7 +101,7 @@ pub(crate) fn start(words: &[OsString], vars: &[(OsString, OsString)]) -> StartF
             code: "mxv::postgres::init",
             message: format!(
                 "{} could not be started: {}",
-                cluster.program.display(),
+                in_quotes(&cluster.program.display()),
                 multiverse::serve_postgres(&cluster)
             ),
         },

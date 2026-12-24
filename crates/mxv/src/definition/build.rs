@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use multiverse::quoted;
 use multiverse::unit_variables::UnitVariables;
 use multiverse::{
     AttributeType, Container, DEFAULT_READY_TIMEOUT, KeyAttribute, Manifest, Process, ReadyCheck,
     Service, ServiceKind,
 };
+use multiverse::{in_quotes, quoted};
 
 use super::document::{
     CommandForm, CommandUnit, Definition, ImageForm, ImageUnit, IndexParam, KindUsed, Mode,
@@ -182,8 +182,8 @@ fn undeclared_binds(read: &Read) -> Vec<String> {
         for (variable, need) in &found.bound_needs {
             if !declared(need) {
                 causes.push(format!(
-                    "{file}: the variable {} of the unit {} binds the need {}, and mxv.toml declares no need {}",
-                    quoted(variable),
+                    "{}: the variable {} of the unit {} binds the need {}, and mxv.toml declares no need {}",
+                    in_quotes(&file),quoted(variable),
                     quoted(unit),
                     quoted(need),
                     quoted(need)

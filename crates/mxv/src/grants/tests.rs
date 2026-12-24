@@ -255,7 +255,7 @@ fn one_yes_grants_every_listed_repository_and_each_up_then_asks_nothing() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("2 units would run outside the sandbox."),
+        prompt.contains("2 units would run outside the sandbox: web of \"mail\" and web of \"web\".\nGrant all of them?"),
         "{prompt}"
     );
     assert!(prompt.ends_with("Grant all of them? [y/N] "), "{prompt}");
@@ -600,7 +600,7 @@ fn the_questions_and_the_list_print_a_hostile_write_path_escaped_and_json_keeps_
     }
     let json = serde_json::to_value(&list).unwrap();
     let asks = json["repositories"][0]["asks"][0].as_str().unwrap();
-    assert!(asks.contains("write to \"co\u{200b}py\" in"), "{asks:?}");
+    assert!(asks.contains("write to \"co\\u{200b}py\" in"), "{asks:?}");
 }
 
 #[test]

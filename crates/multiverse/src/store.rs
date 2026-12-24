@@ -476,14 +476,14 @@ fn read_record(path: &Path) -> Result<Option<Workspace>, Error> {
         path: path.to_path_buf(),
         source,
     };
-    let versioned: Versioned = serde_json::from_slice(&bytes).map_err(corrupt)?;
+    let versioned: Versioned = crate::printable::read_json(&bytes).map_err(corrupt)?;
     if versioned.version > RECORD_VERSION {
         return Err(Error::NewerRecord {
             path: path.to_path_buf(),
             version: versioned.version,
         });
     }
-    serde_json::from_slice(&bytes).map(Some).map_err(corrupt)
+    Ok(Some(crate::printable::read_json(&bytes).map_err(corrupt)?))
 }
 
 /// Writes `bytes` to the file at `path`, replacing any file there in one

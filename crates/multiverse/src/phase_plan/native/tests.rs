@@ -319,7 +319,7 @@ fn postgres_14_is_refused_as_too_old() {
         }
     ));
     assert!(
-        unrunnable.message.contains("is version 14.12"),
+        unrunnable.message.contains("is version \"14.12\""),
         "{}",
         unrunnable.message
     );
@@ -697,7 +697,7 @@ fn redis_7_0_is_refused_as_too_old() {
         (BinaryRefusalCode::TooOld, "redis-server")
     );
     assert!(
-        unrunnable.message.contains("is version 7.0.15"),
+        unrunnable.message.contains("is version \"7.0.15\""),
         "{}",
         unrunnable.message
     );

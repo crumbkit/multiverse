@@ -131,7 +131,10 @@ fn an_error_about_the_plans_run_as_user_quotes_it() {
         .error("db".parse().unwrap(), VolumeOwnerProblem::ResolvesToRoot)
         .to_string();
 
-    assert!(message.contains(r#"the user "ev\nil" that"#), "{message}");
+    assert!(
+        message.contains(r#"the user "ev\u{a}il" that"#),
+        "{message}"
+    );
     assert!(!message.contains('\n'), "{message:?}");
 }
 

@@ -360,7 +360,7 @@ pub(crate) fn message(stderr: &str) -> String {
         .clone()
         .find(|line| line.starts_with("docker:") || line.starts_with("Error"))
         .or_else(|| lines.next_back())
-        .map(|line| crate::record::docker::bounded(line.to_owned()))
+        .map(crate::record::docker::said)
         .unwrap_or_default()
 }
 

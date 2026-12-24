@@ -46,6 +46,7 @@ use toml::Spanned;
 use super::{Errors, Manifest, ManifestError, ManifestProblem, Process};
 use crate::mirror::RepoOrigin;
 use crate::name::{is_quotable, is_unit_name, quoted};
+use crate::printable::in_quotes;
 use crate::repo_url::RepoUrlError;
 
 #[cfg(test)]
@@ -521,7 +522,7 @@ pub(crate) fn warn_unknown_consumers(manifest: &mut Manifest, checkouts: &[(Stri
                 });
             warnings.push(format!(
                 "{}:{}: the consumer {consumer_q} of {} names no process of the workspace, so mxv uses none of its entries{hint}",
-                deployed.file.display(),
+                in_quotes(&deployed.file.display()),
                 deployed.line,
                 table_name(&deployed.folder),
             consumer_q = consumer_shown(consumer)
@@ -565,7 +566,7 @@ pub(crate) fn drop_untrusted(manifest: &mut Manifest, path: &std::path::Path) {
     manifest.deployed.clear();
     manifest.warnings.push(format!(
         "the workspace manifest {} is a symbolic link or a hard link of another file, so mxv ignores its [deployed.*] tables, as it ignores a repository's own; replace the link with a regular file to use them",
-        path.display()
+        in_quotes(&path.display())
     ));
 }
 
@@ -580,7 +581,7 @@ pub(super) fn dropped_warning(manifest: &Manifest) -> Option<String> {
         .collect();
     Some(format!(
         "{}:{}: mxv ignores {}, because only the workspace manifest marks a provider as deployed",
-        first.file.display(),
+        in_quotes(&first.file.display()),
         first.line,
         names.join(", ")
     ))

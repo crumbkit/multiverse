@@ -826,7 +826,7 @@ fn a_mariadb_mysqld_is_refused_by_name() {
         assert_eq!(
             refusal.message,
             format!(
-                "`{}` is MariaDB, and mxv runs only Oracle's MySQL, 9.7 or later; install it with `brew unlink mariadb` followed by `brew install mysql`, or with any tool that puts `mysqld` and `mysql` in one directory of PATH",
+                "\"{}\" is MariaDB, and mxv runs only Oracle's MySQL, 9.7 or later; install it with `brew unlink mariadb` followed by `brew install mysql`, or with any tool that puts `mysqld` and `mysql` in one directory of PATH",
                 path.display()
             )
         );

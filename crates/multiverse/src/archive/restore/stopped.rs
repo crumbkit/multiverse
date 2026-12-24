@@ -69,7 +69,7 @@ impl fmt::Display for OtherFiles {
                 "which now holds entries that the restore did not make, {kept}: {}",
                 paths
                     .iter()
-                    .map(|path| crate::printable::in_quotes(path))
+                    .map(crate::printable::in_quotes)
                     .collect::<Vec<_>>()
                     .join(", ")
             ),

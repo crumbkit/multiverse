@@ -7,7 +7,7 @@ use std::io;
 
 use super::hosts::{self, Resolution, Resolver};
 use super::{Proxy, ProxyError, Store, caddy_config, declared, ports, process};
-use crate::printable::path_in_quotes;
+use crate::printable::{in_quotes, path_in_quotes};
 
 /// How one check came out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,14 +197,14 @@ impl Proxy {
             Ok((path, version)) => CheckRow::new(
                 "caddy",
                 CheckState::Ok,
-                format!("{}, version {version}", path.display()),
+                format!("{}, version {}", in_quotes(&path.display()), in_quotes(&version)),
             ),
             Err(ProxyError::CaddyTooOld { path, found, .. }) => CheckRow::new(
                 "caddy",
                 CheckState::Failed,
                 format!(
                     "{} is version {found}; mxv needs 2.8 or later, which a person installs",
-                    path_in_quotes(&path)
+                    path_in_quotes(&path), found = in_quotes(&found)
                 ),
             ),
             Err(ProxyError::CaddyMissing {
@@ -386,7 +386,7 @@ mod tests {
         let check = proxy.check(&store, &Fake(BTreeMap::new())).unwrap();
         let row = check.rows.iter().find(|row| row.name == "caddy").unwrap();
         assert_eq!(row.state, CheckState::Missing);
-        assert!(row.detail.contains("`devel`"), "{}", row.detail);
+        assert!(row.detail.contains("\"devel\""), "{}", row.detail);
         assert!(check.failing() >= 1);
     }
 

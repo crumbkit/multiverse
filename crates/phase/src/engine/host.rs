@@ -31,6 +31,7 @@ use crate::engine::probe::LogLines;
 use crate::error::PhaseError;
 use crate::net;
 use crate::plan::restart::StopSignal;
+use crate::printable::in_quotes;
 use crate::record::process::{self, Identity, System};
 pub use crate::record::process::{
     BadProcessId, Member, ProcessError, ProcessGroup, ProcessId, RawStart, TableEntry,
@@ -174,7 +175,10 @@ impl HostRunner for System {
         LogFollower::at_end_or_empty(log)
             .map(|lines| Box::new(lines) as Box<dyn LogLines + Send>)
             .map_err(|error| PhaseError::ProcessTable {
-                message: format!("the log {} cannot be read: {error}", log.display()),
+                message: format!(
+                    "the log {} cannot be read: {error}",
+                    in_quotes(&log.display())
+                ),
             })
     }
 

@@ -140,7 +140,7 @@ pub(crate) fn write_problem(
             path.file_name().map_or(path, Path::new).display(),
             in_quotes(checkout)
         )?,
-        None => write!(formatter, "{}", path.display())?,
+        None => write!(formatter, "{}", in_quotes(&path.display()))?,
     }
     match problem {
         DatabaseProblem::AccountClash { .. } => write!(formatter, ": {problem}"),

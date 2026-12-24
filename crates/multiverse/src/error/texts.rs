@@ -2,9 +2,10 @@
 //! of [`super::Error`].
 
 use std::fmt;
+use std::path::Path;
 use std::time::Duration;
 
-use crate::printable::path_in_quotes;
+use crate::printable::{path_in_quotes, printable};
 
 /// Writes the message of [`super::Error::ArchiveUnfinished`], apart from
 /// [`super::Error`]'s `fmt`, which would otherwise pass clippy's line limit.
@@ -78,6 +79,30 @@ pub(super) fn fmt_keychain(
 ) -> fmt::Result {
     write!(
         formatter,
-        "the Keychain refused to delete the secrets of the service {service}, so mxv kept the workspace's record: {reason}"
+        "the Keychain refused to delete the secrets of the service {service}, so mxv kept the workspace's record: {}",
+        printable(reason)
     )
+}
+
+/// Writes that git's `operation` in `dir` failed with `code` and what git
+/// wrote, which `message` holds.
+pub(super) fn command_failed(
+    formatter: &mut fmt::Formatter<'_>,
+    operation: &str,
+    dir: &Path,
+    code: Option<i32>,
+    message: &str,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "git {operation} failed in {}",
+        path_in_quotes(dir)
+    )?;
+    if let Some(code) = code {
+        write!(formatter, " with exit code {code}")?;
+    }
+    if !message.is_empty() {
+        write!(formatter, ": {}", printable(message))?;
+    }
+    Ok(())
 }

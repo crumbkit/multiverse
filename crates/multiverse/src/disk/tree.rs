@@ -28,7 +28,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use super::volume::{self, Volume, Volumes};
-use crate::printable::path_in_quotes;
+use crate::printable::{in_quotes, path_in_quotes};
 
 /// The most directories below a disposable path that mxv checks and
 /// deletes. A deeper tree is kept, and each directory open holds one file
@@ -124,19 +124,28 @@ pub(crate) fn keep_reason_with(root: &Path, relative: &str, volumes: Volumes) ->
     let (parent, name, root_volume) = match open_parent(root, path, volumes) {
         Ok(opened) => opened,
         Err((at, error)) => {
-            return Some(format!("mxv cannot open {}: {error}", shown(root, &at)));
+            return Some(format!(
+                "mxv cannot open {}: {error}",
+                in_quotes(&shown(root, &at))
+            ));
         }
     };
     let stat = match statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
-        Err(error) => return Some(format!("mxv cannot read {body}: {error}")),
+        Err(error) => {
+            return Some(format!(
+                "mxv cannot read {body}: {error}",
+                body = in_quotes(&body)
+            ));
+        }
     };
     if !is_directory(&stat) {
         return None;
     }
     if !volumes(&parent, &name, &stat).same_file_system(root_volume) {
         return Some(format!(
-            "it is the mount point of another file system at {body}/, which mxv leaves alone"
+            "it is the mount point of another file system at {body}, which mxv leaves alone",
+            body = in_quotes(&format!("{body}/"))
         ));
     }
     let walk = Scan {

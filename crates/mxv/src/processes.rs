@@ -12,7 +12,7 @@ use crumbkit::{Batch, Document, Listing, Run, Stream};
 use multiverse::{
     Approvals, BuildsPassed, DownOutcome, DownResult, Error, Git, Granting, Manifest,
     ManifestError, Marker, Needed, Reclaimed, Runs, Store, SyncMode, UpOutcome, Volumes, Workspace,
-    WorkspaceLock, WorkspaceName, WorkspaceState,
+    WorkspaceLock, WorkspaceName, WorkspaceState, in_quotes,
 };
 use std::time::Duration;
 
@@ -192,7 +192,7 @@ impl Context {
             Ok(Marker::Written | Marker::Present) => return Ok(()),
             Ok(Marker::Blocked(path)) => format!(
                 "{} is not a file, so deadband cannot show the workspace of a job run by hand in it",
-                path.display()
+                in_quotes(&path.display())
             ),
             Err(error) => format!(
                 "mxv {error}, so deadband cannot show the workspace of a job run by hand in it"
@@ -342,7 +342,7 @@ fn start_warnings(workspace: &Workspace, manifest: &Manifest) -> Vec<String> {
             .map_or_else(|| workspace.manifest_file(), Path::to_path_buf);
         warnings.push(format!(
             "the manifest {} declares no units and no services, so mxv started nothing",
-            path.display()
+            in_quotes(&path.display())
         ));
     }
     warnings

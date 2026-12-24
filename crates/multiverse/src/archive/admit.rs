@@ -20,9 +20,13 @@ use crate::disposable::DisposableSet;
 use crate::error::Error;
 use crate::health::{ArchiveCase, archive_case, pins_gone};
 use crate::name::WorkspaceName;
+use crate::printable::{each_in_quotes, in_quotes};
 use crate::record::{Made, Workspace, WorkspaceKind, WorkspaceState};
 use crate::store::{self, MOST_RECORD_BYTES};
 use crate::workspaces::{Allow, CheckoutRemoval, Fate, Mode, Removal, RemovalPlan, Workspaces};
+
+mod submodules;
+pub(super) use submodules::submodule_items;
 
 /// What the person lets `mxv archive` do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -452,38 +456,6 @@ enum Subject {
     Done(ArchivePlanned),
 }
 
-/// Returns the work of each submodule in `found`, of the checkout at
-/// `checkout`, as the submodule's path and the work, one item for each.
-/// An ignored path that the built-in disposable set names is a build's
-/// output and does not count, unless it holds what a build does not make,
-/// such as a repository. A commit that only another reference of a
-/// submodule's git directory keeps counts as work of `.git/modules`.
-pub(super) fn submodule_items(checkout: &Path, found: &Concealed) -> Vec<(String, String)> {
-    let disposable = DisposableSet::built_in();
-    let mut items = Vec::new();
-    for work in found.submodules.iter().chain(&found.orphaned) {
-        let lists = [&work.changes.changed, &work.stashes, &work.commits];
-        let root = checkout.join(&work.path);
-        let ignored = work.changes.ignored.iter().filter(|path| {
-            disposable.source(path).is_none() || crate::disk::keep_reason(&root, path).is_some()
-        });
-        items.extend(
-            lists
-                .into_iter()
-                .flatten()
-                .chain(ignored)
-                .map(|item| (work.path.clone(), item.clone())),
-        );
-    }
-    items.extend(
-        found
-            .module_referenced
-            .iter()
-            .map(|item| (".git/modules".to_owned(), item.clone())),
-    );
-    items
-}
-
 /// Returns the refusal of a workspace that `mxv new` did not finish, of
 /// either kind, or of the first checkout of `workspace` that an archive
 /// cannot start on: one that `mxv add` left unfinished, or a clone whose
@@ -586,7 +558,10 @@ fn walk_ignored(
             let Some(name) = name.to_str() else {
                 return Err(unreadable(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("the name {name:?} is not UTF-8"),
+                    format!(
+                        "the name {name} is not UTF-8",
+                        name = in_quotes(&name.to_string_lossy())
+                    ),
                 )));
             };
             walk_ignored(checkout, &format!("{relative}/{name}"), max_file, visit)?;
@@ -975,15 +950,14 @@ impl<B: Backend> Workspaces<B> {
         .map(|(what, listed)| {
             format!(
                 "the restored clone {} will not have the {what} {}, which exist only in this clone",
-                checkout.name,
-                listed.join(", ")
+                in_quotes(&checkout.name),
+                each_in_quotes(&listed, ", ")
             )
         })
         .collect();
         warnings.extend(names.worktrees.iter().map(|worktree| {
             format!(
-                "the worktree {worktree} was made from the clone {}, and it stops working when mxv deletes the clone",
-                checkout.name
+                "the worktree {worktree} was made from the clone {}, and it stops working when mxv deletes the clone", in_quotes(&checkout.name), worktree = in_quotes(&worktree)
             )
         }));
         Ok(warnings)

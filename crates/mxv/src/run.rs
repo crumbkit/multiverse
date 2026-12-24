@@ -11,8 +11,11 @@ use std::path::PathBuf;
 use std::process::{ExitCode, ExitStatus};
 
 use crumbkit::{Call, Code, Document, Failure, Field, FieldValue, Recovery, Row, Run, Sink};
-use multiverse::{MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices};
-use multiverse::{Store, TaskStart, Workspace, in_quotes, printable};
+use multiverse::{
+    MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices, each_in_quotes,
+    in_quotes, printable,
+};
+use multiverse::{Store, TaskStart, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -292,7 +295,7 @@ fn refusal(home: &Home) -> Option<String> {
         .tasks
         .checkout
         .as_deref()
-        .unwrap_or("the workspace manifest");
+        .map_or_else(|| "the workspace manifest".to_owned(), in_quotes);
     Some(format!(
         "mise did not list the tasks of {place}, so mxv offers none of them: {message}"
     ))
@@ -410,13 +413,14 @@ fn resolve<'a>(
         .collect();
     let note = if shared.is_some() && !hidden.is_empty() {
         Some(format!(
-            "{name} is in the workspace manifest and in {}, so mxv runs the one in the workspace manifest; --repo runs a checkout's",
-            hidden.join(", ")
+            "{} is in the workspace manifest and in {}, so mxv runs the one in the workspace manifest; --repo runs a checkout's",
+            in_quotes(name),
+            each_in_quotes(&hidden, ", ")
         ))
     } else {
         both.then(|| {
             format!(
-                "{name} is declared in {DECLARED} and listed by mise, so mxv runs the one in {DECLARED}"
+                "{} is declared in {DECLARED} and listed by mise, so mxv runs the one in {DECLARED}", in_quotes(name)
             )
         })
     };

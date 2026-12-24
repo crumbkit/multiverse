@@ -13,8 +13,10 @@ use super::probe::{
 use super::restart::Restart;
 use super::{AppPlan, MOST_READY_TIMEOUT, MOST_STOP_GRACE, ProcessKind, ProcessPlan, RunnerKind};
 use crate::name::{AppName, PortName, ProcessName, is_loader_variable, is_variable_name};
+use crate::printable::in_quotes;
 use crate::source::Source;
 
+mod plan_problem;
 mod process_problem;
 
 pub use process_problem::ProcessProblem;
@@ -191,7 +193,8 @@ impl fmt::Display for PermissionProblem {
         match self {
             Self::ExternalHost(host) => write!(
                 formatter,
-                "it may connect to {host:?}, which is not an app of the plan, and phase reaches external hosts only through its allowlist proxy, which is not built yet"
+                "it may connect to {host}, which is not an app of the plan, and phase reaches external hosts only through its allowlist proxy, which is not built yet",
+                host = in_quotes(&host)
             ),
             Self::NotADependency(app) => write!(
                 formatter,
@@ -203,19 +206,24 @@ impl fmt::Display for PermissionProblem {
             ),
             Self::BadWrite(path) => write!(
                 formatter,
-                "it may write {path:?}, which is neither $STATE, an absolute path without `..`, nor a path inside its checkout that a sandbox profile can hold"
+                "it may write {path}, which is neither $STATE, an absolute path without `..`, nor a path inside its checkout that a sandbox profile can hold",
+                path = in_quotes(&path)
             ),
             Self::WriteOutsideCheckout(path) => write!(
                 formatter,
-                "it may write {path:?}, which lies outside its checkout, and a sandboxed app may write only inside its checkout and $STATE until phase can compare the writes of other workspaces"
+                "it may write {path}, which lies outside its checkout, and a sandboxed app may write only inside its checkout and $STATE until phase can compare the writes of other workspaces",
+                path = in_quotes(&path)
             ),
             Self::SharedWrite { path, other } => write!(
                 formatter,
-                "it may write {path:?}, which lies inside or holds a different path that {other} may write"
+                "it may write {path}, which lies inside or holds a different path that {other} may write",
+                path = in_quotes(&path)
             ),
             Self::NestedWrite { outer, inner } => write!(
                 formatter,
-                "it may write {inner:?}, which lies inside {outer:?}, another path it may write"
+                "it may write {inner}, which lies inside {outer}, another path it may write",
+                inner = in_quotes(&inner),
+                outer = in_quotes(&outer)
             ),
         }
     }
@@ -307,7 +315,8 @@ impl fmt::Display for PlanError {
             ),
             Self::BadOverride { app, name } => write!(
                 formatter,
-                "an override of {app} names the variable {name:?}, which a process cannot receive"
+                "an override of {app} names the variable {name}, which a process cannot receive",
+                name = in_quotes(&name)
             ),
             Self::SecretOverride { app, name } => write!(
                 formatter,
@@ -343,60 +352,6 @@ fn write_chain<N: fmt::Display>(formatter: &mut fmt::Formatter<'_>, names: &[N])
         write!(formatter, "{name}")?;
     }
     Ok(())
-}
-
-impl fmt::Display for SourceProblem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::RelativeCheckout(dir) => {
-                write!(
-                    formatter,
-                    "the checkout {} is a relative path",
-                    dir.display()
-                )
-            }
-            Self::OutputOutsideCheckout(path) => {
-                write!(
-                    formatter,
-                    "the build output {} is outside the checkout",
-                    path.display()
-                )
-            }
-            Self::BinaryOutsideAsset(path) => {
-                write!(
-                    formatter,
-                    "the program {} is outside the asset",
-                    path.display()
-                )
-            }
-            Self::BadAssetName(asset) => {
-                write!(formatter, "the asset name {asset:?} does not name a file")
-            }
-        }
-    }
-}
-
-impl fmt::Display for ContainerProblem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::OnHostApp => formatter.write_str("the app runs on the host"),
-            Self::RelativeHostPath(path) => {
-                write!(formatter, "the host path {} is relative", path.display())
-            }
-            Self::RelativeContainerPath(path) => {
-                write!(
-                    formatter,
-                    "the container path {} is relative",
-                    path.display()
-                )
-            }
-            Self::EmptyUser => formatter.write_str("the run-as user is empty"),
-            Self::BadOwner(owner) => write!(
-                formatter,
-                "the volume owner {owner:?} is not keep or a numeric uid or uid:gid such as 999:999"
-            ),
-        }
-    }
 }
 
 /// Reports whether `owner` is a numeric `uid:gid`, such as `999:999`.

@@ -24,10 +24,10 @@ use std::process::ExitCode;
 
 use clap::Args;
 use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row, Run};
+use multiverse::in_quotes;
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{
     Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
-    in_quotes,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -295,9 +295,10 @@ impl WarningRow {
     /// Returns the warning as one line that names its file, line and
     /// code, such as `mxv.toml:30: mxv::needs::moved: ...`.
     pub(crate) fn line_text(&self) -> String {
-        let place = self
-            .line
-            .map_or_else(|| self.file.clone(), |line| format!("{}:{line}", self.file));
+        let place = self.line.map_or_else(
+            || in_quotes(&self.file),
+            |line| format!("{}:{line}", in_quotes(&self.file)),
+        );
         format!("{place}: {}: {}", self.code, self.message)
     }
 }

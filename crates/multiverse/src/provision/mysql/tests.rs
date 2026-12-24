@@ -375,7 +375,7 @@ fn a_mysql_client_that_fails_fails_the_provisioning_and_names_it() {
     let client = dir.path().join("mysql").display().to_string();
     assert!(
         error.contains(&format!(
-            "{client} exited with an error, which it wrote above"
+            "\"{client}\" exited with an error, which it wrote above"
         )),
         "{error}"
     );
@@ -464,7 +464,7 @@ fn a_session_of_a_removed_account_that_cannot_be_ended_fails_the_provisioning() 
     )
     .unwrap_err()
     .to_string();
-    assert!(error.contains("42 (app-gone.app-db)"), "{error}");
+    assert!(error.contains("42 (\"app-gone.app-db\")"), "{error}");
     let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
     assert!(!calls.contains("CREATE DATABASE"), "{calls}");
 }
@@ -580,12 +580,27 @@ fn a_kept_line_escapes_control_characters_in_an_object_name() {
     let found = kept(&stale, &listed);
     let warning = kept_warning(&found[0]);
     assert!(
-        warning.contains("`app-db`.`a\\u{1b}[2Jb\\u{9}c`"),
+        warning.contains("\"app-db\".\"a\\u{1b}[2Jb\\u{9}c\""),
         "{warning}"
     );
     assert!(!warning.chars().any(char::is_control), "{warning}");
     let line = kept_line(&found[0]);
-    assert!(line.contains("app-db.a\\u{1b}[2Jb\\u{9}c"), "{line}");
+    assert!(
+        line.contains("\"app-db\".\"a\\u{1b}[2Jb\\u{9}c\""),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_kept_line_shows_a_name_with_a_quotation_mark_and_backticks_escaped() {
+    let name = "copy`y\"z `q` w";
+    let kept = one_kept(vec![object("api-db", "trigger", name)], 1);
+    for text in [kept_warning(&kept), kept_line(&kept)] {
+        assert!(
+            text.contains("\"copy\\u{60}y\\\"z \\u{60}q\\u{60} w\""),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -596,12 +611,12 @@ fn a_kept_line_escapes_an_arabic_letter_mark_in_the_user_name() {
     };
     let warning = kept_warning(&kept);
     assert!(
-        warning.starts_with("the MySQL account `a\\u{61c}b` is no longer used"),
+        warning.starts_with("the MySQL account \"a\\u{61c}b\" is no longer used"),
         "{warning:?}"
     );
     let line = kept_line(&kept);
     assert!(
-        line.starts_with("mysql account a\\u{61c}b is no longer used"),
+        line.starts_with("mysql account \"a\\u{61c}b\" is no longer used"),
         "{line:?}"
     );
 }
@@ -617,16 +632,16 @@ fn a_kept_line_keeps_an_ordinary_name_whole() {
     );
     assert_eq!(
         kept_warning(&kept),
-        "the MySQL account `api-web.api-db` is no longer used but stays locked, because it owns the trigger `api-db`.`copy` and the event `api-db`.`tick`, which still run with its rights; drop them and the next `mxv-provision` run removes the account"
+        "the MySQL account \"api-web.api-db\" is no longer used but stays locked, because it owns the trigger \"api-db\".\"copy\" and the event \"api-db\".\"tick\", which still run with its rights; drop them and the next `mxv-provision` run removes the account"
     );
     assert_eq!(
         kept_line(&kept),
-        "mysql account api-web.api-db is no longer used but stays locked, because it owns the trigger api-db.copy and the event api-db.tick, which still run with its rights; drop them and the next mxv-provision run removes the account"
+        "mysql account \"api-web.api-db\" is no longer used but stays locked, because it owns the trigger \"api-db\".\"copy\" and the event \"api-db\".\"tick\", which still run with its rights; drop them and the next mxv-provision run removes the account"
     );
     let single = one_kept(vec![object("api-db", "trigger", "copy")], 1);
     assert_eq!(
         kept_warning(&single),
-        "the MySQL account `api-web.api-db` is no longer used but stays locked, because it owns the trigger `api-db`.`copy`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
+        "the MySQL account \"api-web.api-db\" is no longer used but stays locked, because it owns the trigger \"api-db\".\"copy\", which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
     );
 }
 
@@ -642,7 +657,7 @@ fn a_kept_line_names_ten_objects_and_counts_the_rest() {
     let warning = kept_warning(&kept);
     assert!(
         warning.contains(
-            "the view `api-db`.`v8`, the view `api-db`.`v9` and 37 more objects, which still run"
+            "the view \"api-db\".\"v8\", the view \"api-db\".\"v9\" and 37 more objects, which still run"
         ),
         "{warning}"
     );
@@ -655,7 +670,9 @@ fn a_kept_line_names_ten_objects_and_counts_the_rest() {
 fn a_kept_line_with_ten_objects_counts_nothing() {
     let warning = kept_warning(&one_kept(numbered(MOST_NAMED), 10));
     assert!(
-        warning.contains(", the view `api-db`.`v8` and the view `api-db`.`v9`, which still run"),
+        warning.contains(
+            ", the view \"api-db\".\"v8\" and the view \"api-db\".\"v9\", which still run"
+        ),
         "{warning}"
     );
     assert!(!warning.contains("more"), "{warning}");
@@ -736,7 +753,7 @@ fn a_run_that_keeps_an_account_logs_it_with_its_objects() {
     assert_eq!(
         logged,
         [
-            "mysql account app-gone.app-db is no longer used but stays locked, because it owns the event app-db.tick and the trigger app-db.copy, which still run with its rights; drop them and the next mxv-provision run removes the account",
+            "mysql account \"app-gone.app-db\" is no longer used but stays locked, because it owns the event \"app-db\".\"tick\" and the trigger \"app-db\".\"copy\", which still run with its rights; drop them and the next mxv-provision run removes the account",
             "mysql databases app-api_db, app-db and their accounts exist",
         ]
     );
@@ -838,7 +855,7 @@ fn ups_query_removes_its_option_file_and_directory_when_it_succeeds() {
     assert_eq!(
         query.run(),
         [
-            "the MySQL account `app-gone.app-db` is no longer used but stays locked, because it owns the trigger `app-db`.`copy`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
+            "the MySQL account \"app-gone.app-db\" is no longer used but stays locked, because it owns the trigger \"app-db\".\"copy\", which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
         ]
     );
     let calls = query.calls();
@@ -894,7 +911,7 @@ fn ups_warning_escapes_a_trigger_name_that_reorders_or_rewrites_the_terminal() {
         assert_eq!(
             query.run(),
             [format!(
-                "the MySQL account `app-gone.app-db` is no longer used but stays locked, because it owns the trigger `app-db`.`{shown}`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
+                "the MySQL account \"app-gone.app-db\" is no longer used but stays locked, because it owns the trigger \"app-db\".\"{shown}\", which still runs with its rights; drop it and the next `mxv-provision` run removes the account"
             )]
         );
     }
@@ -908,7 +925,7 @@ fn the_provision_log_escapes_a_trigger_name_that_reorders_or_rewrites_the_termin
             logged,
             [
                 format!(
-                    "mysql account app-gone.app-db is no longer used but stays locked, because it owns the event app-db.tick and the trigger app-db.{shown}, which still run with its rights; drop them and the next mxv-provision run removes the account"
+                    "mysql account \"app-gone.app-db\" is no longer used but stays locked, because it owns the event \"app-db\".\"tick\" and the trigger \"app-db\".\"{shown}\", which still run with its rights; drop them and the next mxv-provision run removes the account"
                 ),
                 "mysql databases app-api_db, app-db and their accounts exist".to_owned(),
             ]

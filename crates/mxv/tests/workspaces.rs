@@ -1489,7 +1489,7 @@ fn list_reports_a_corrupt_record_and_still_lists_the_other_workspaces() {
     assert_eq!(
         listed["data"][0]["repair"],
         format!(
-            "move {} aside by hand; mxv never deletes a record it cannot read",
+            "move \"{}\" aside by hand; mxv never deletes a record it cannot read",
             record.display()
         )
     );
@@ -2320,9 +2320,9 @@ fn new_skips_a_malformed_template_of_no_known_origin_and_warns_about_it() {
     let (exit, document) = setup.json(&["new", "reading-list", "--repo", "app"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["manifest"], "none", "{document}");
-    let warnings = document["data"]["warnings"].to_string();
+    let warnings = document["data"]["warnings"].as_str().unwrap();
     assert!(
-        warnings.contains(&format!("mxv skipped the template {}", path.display())),
+        warnings.contains(&format!("mxv skipped the template \"{}\"", path.display())),
         "{document}"
     );
 }
@@ -2447,7 +2447,7 @@ fn remove_deletes_the_workspace_manifest_with_the_workspace() {
     assert_eq!(exit, 0, "{text}");
     assert!(
         text.contains(&format!(
-            "mxv would delete the workspace manifest {}.",
+            "mxv would delete the workspace manifest \"{}\".",
             manifest.display()
         )),
         "{text}"
@@ -3371,7 +3371,7 @@ fn the_password_note_prints_a_direction_reversing_character_in_a_checkouts_name_
     assert_eq!(
         stderr
             .lines()
-            .filter(|line| line.starts_with("note: re\\u{202e}verse's origin address contains"))
+            .filter(|line| line.starts_with("note: \"re\\u{202e}verse\"'s origin address contains"))
             .count(),
         1,
         "{stderr:?}"

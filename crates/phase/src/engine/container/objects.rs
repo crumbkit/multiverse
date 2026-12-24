@@ -25,6 +25,7 @@ use crate::engine::container::names::{
 };
 use crate::engine::container::secrets::{IMAGE_CONFIG_FORMAT, ImageConfig};
 use crate::net;
+use crate::printable::in_quotes;
 
 /// How long a readiness probe waits for a published port to close a
 /// connection, which tells a port that nothing inside the container
@@ -197,7 +198,10 @@ pub(super) fn mint_container(
         Error::unexpected(
             "container inspect",
             Some(service.as_str()),
-            format!("docker printed {printed_id:?} as the container's id"),
+            format!(
+                "docker printed {printed_id} as the container's id",
+                printed_id = in_quotes(&printed_id)
+            ),
         )
     })?;
     let printed_state = lines.next().unwrap_or_default();
@@ -214,7 +218,10 @@ pub(super) fn mint_container(
         Error::unexpected(
             "container inspect",
             Some(service.as_str()),
-            format!("docker printed {printed_user:?} as the container's user"),
+            format!(
+                "docker printed {printed_user} as the container's user",
+                printed_user = in_quotes(&printed_user)
+            ),
         )
     })?;
     Ok(Inspected {

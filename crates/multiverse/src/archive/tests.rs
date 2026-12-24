@@ -2820,7 +2820,7 @@ fn a_worktree_made_from_a_clone_is_named_in_a_warning() {
     let plan = setup.plan(ArchiveOptions::default());
     let warnings = plan.warnings.join("\n");
     assert!(
-        warnings.contains("made from the clone app") && warnings.contains("linked"),
+        warnings.contains("made from the clone \"app\"") && warnings.contains("linked"),
         "{warnings}"
     );
 }
