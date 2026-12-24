@@ -26,7 +26,6 @@ use crate::engine::container::names::{
 use crate::engine::container::secrets::{IMAGE_CONFIG_FORMAT, ImageConfig};
 use crate::net;
 use crate::printable::in_quotes;
-use crate::source::ImageReference;
 
 /// How long a readiness probe waits for a published port to close a
 /// connection, which tells a port that nothing inside the container
@@ -398,7 +397,7 @@ pub(crate) fn stop_until(
 /// Returns the errors of `docker version` and [`Error::Failed`] when the
 /// pull fails or misses its deadline.
 pub(crate) fn ensure_image(
-    image: &ImageReference,
+    image: &crate::source::ImageReference,
     deadline: Duration,
     cancel: &Cancel,
 ) -> Result<(), Error> {
@@ -588,12 +587,7 @@ pub(crate) fn ensure_volume(scope: &Scope, key: &VolumeKey) -> Result<OwnedVolum
         return Ok(volume);
     }
     let mut args = vec!["volume".to_owned(), "create".to_owned()];
-    if let serde_json::Value::Object(labels) = scope.labels(Label::Volume, key.as_str()) {
-        for (label, value) in labels {
-            args.push("--label".to_owned());
-            args.push(format!("{label}={}", value.as_str().unwrap_or_default()));
-        }
-    }
+    args.extend(scope.labels(Label::Volume, key.as_str()).arguments());
     args.extend(["--".to_owned(), name.as_str().to_owned()]);
     quick(args, "volume create")?.checked("volume create", None)?;
     inspect_volume(scope, &name)?.ok_or_else(|| {

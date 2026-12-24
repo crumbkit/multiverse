@@ -1421,12 +1421,12 @@ phase/src/engine/container/names.rs | value | 1 | self.volume_prefix()
 phase/src/engine/container/names.rs | value | 1 | service
 phase/src/engine/container/names.rs | value | 2 | short_hash(self.identity.id.as_str())
 phase/src/engine/container/names.rs | value | 1 | volume
-phase/src/engine/container/objects.rs | value | 1 | label
+phase/src/engine/container/names/labels.rs | value | 1 | key
+phase/src/engine/container/names/labels.rs | value | 1 | value
 phase/src/engine/container/objects.rs | value | 1 | labels_format(".Config.Labels")
 phase/src/engine/container/objects.rs | value | 1 | name
 phase/src/engine/container/objects.rs | value | 1 | path
 phase/src/engine/container/objects.rs | value | 1 | status
-phase/src/engine/container/objects.rs | value | 1 | value.as_str().unwrap_or_default()
 phase/src/engine/container/runner.rs | number | 5 | code
 phase/src/engine/container/runner.rs | value | 1 | day
 phase/src/engine/container/runner.rs | value | 1 | fraction
@@ -1458,11 +1458,9 @@ phase/src/engine/container/volume_owner.rs | system | 1 | status
 phase/src/engine/container/volume_owner.rs | value | 1 | value
 phase/src/engine/container/volumes.rs | value | 1 | error
 phase/src/engine/container/volumes.rs | value | 1 | id
-phase/src/engine/container/volumes.rs | value | 1 | label
 phase/src/engine/container/volumes.rs | value | 1 | labels.key(Label::RunRecord)
 phase/src/engine/container/volumes.rs | value | 2 | labels.key(Label::Volume)
 phase/src/engine/container/volumes.rs | value | 2 | labels.key(Label::WorkspaceId)
-phase/src/engine/container/volumes.rs | value | 1 | value.as_str().unwrap_or_default()
 phase/src/engine/exec.rs | name | 1 | app
 phase/src/engine/exec.rs | system | 2 | error
 phase/src/engine/exec.rs | name | 1 | process

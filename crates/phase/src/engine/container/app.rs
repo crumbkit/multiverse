@@ -42,7 +42,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::engine::container::compose::{literal, variable_of};
-use crate::engine::container::names::{Label, Scope, ServiceName, VolumeKey};
+use crate::engine::container::names::{Label, Labels, Scope, ServiceName, VolumeKey};
 use crate::engine::container::objects::stop_seconds;
 use crate::engine::container::secrets::{ImageConfig, SECRETS_DIR, SECRETS_MODE, entrypoint};
 use crate::engine::containers::ContainerObjects;
@@ -296,29 +296,14 @@ fn grace(grace: Duration) -> String {
     format!("{}s", stop_seconds(grace))
 }
 
-/// Returns `labels` with each value as compose file text, in which Compose
-/// interpolates nothing, so a label holds its value as written.
-fn escaped(labels: Value) -> Value {
-    match labels {
-        Value::Object(labels) => Value::Object(
-            labels
-                .into_iter()
-                .map(|(key, value)| match value {
-                    Value::String(text) => (key, Value::String(literal(&text))),
-                    other @ (Value::Null
-                    | Value::Bool(_)
-                    | Value::Number(_)
-                    | Value::Array(_)
-                    | Value::Object(_)) => (key, other),
-                })
-                .collect(),
-        ),
-        other @ (Value::Null
-        | Value::Bool(_)
-        | Value::Number(_)
-        | Value::String(_)
-        | Value::Array(_)) => other,
-    }
+/// Returns `labels` as a map of a compose file, with each value as compose
+/// file text, in which Compose interpolates nothing, so a label holds its
+/// value as written.
+fn compose_labels(labels: &Labels) -> Value {
+    labels
+        .iter()
+        .map(|(key, value)| (key.to_owned(), Value::String(literal(value))))
+        .collect()
 }
 
 /// Returns a path inside a container or on the host as compose file text,
@@ -470,13 +455,10 @@ fn compose_file_with(
             Value::String("bridge".to_owned()),
         );
         let mut labels = scope.labels(Label::Container, service.as_str());
-        if let (false, Value::Object(labels)) = (secrets.is_empty(), &mut labels) {
-            labels.insert(
-                scope.identity().labels.key(Label::Secrets),
-                Value::String(SECRET_FILES.to_owned()),
-            );
+        if !secrets.is_empty() {
+            labels.add(scope.identity().labels.key(Label::Secrets), SECRET_FILES);
         }
-        definition.insert("labels".to_owned(), escaped(labels));
+        definition.insert("labels".to_owned(), compose_labels(&labels));
         let command = match image_config {
             Some(image) if !secrets.is_empty() => image.argv(&process.run),
             _ => process.run.clone(),

@@ -12,7 +12,7 @@ use crate::engine::container::command::{
 };
 use crate::engine::container::compose::{UpFailure, up_failure, without_image_user};
 use crate::engine::container::names::{
-    ContainerId, Identity, Label, LabelPrefix, Scope, ServiceName, VolumeKey, VolumeName,
+    ContainerId, Identity, Label, LabelPrefix, Labels, Scope, ServiceName, VolumeKey, VolumeName,
 };
 use crate::engine::container::objects::{
     ContainerState, STOP_TIMEOUT_FORMAT, mint_container, mint_volume, stop_timeout_of,
@@ -504,13 +504,18 @@ fn an_app_scope_names_its_project_after_the_workspace_and_the_app_and_its_volume
     );
 }
 
+/// Returns `labels` as a JSON object.
+fn as_json(labels: &Labels) -> serde_json::Value {
+    labels.iter().collect()
+}
+
 #[test]
 fn an_app_scope_labels_a_container_with_the_workspace_id_run_record_and_app_and_a_volume_without_the_app()
  {
     let scope = app_scope("api");
     let run_record = format!("/state/runs/{WORKSPACE_ID}.json");
     assert_eq!(
-        scope.labels(Label::Container, "server"),
+        as_json(&scope.labels(Label::Container, "server")),
         json!({
             "mxv.workspace-id": WORKSPACE_ID,
             "mxv.run-record": run_record,
@@ -519,7 +524,7 @@ fn an_app_scope_labels_a_container_with_the_workspace_id_run_record_and_app_and_
         })
     );
     assert_eq!(
-        scope.labels(Label::Volume, "data"),
+        as_json(&scope.labels(Label::Volume, "data")),
         json!({
             "mxv.workspace-id": WORKSPACE_ID,
             "mxv.run-record": run_record,
@@ -1085,7 +1090,7 @@ fn a_scope_under_another_label_prefix_labels_its_objects_with_that_prefix_and_ow
     let mxv = Scope::app(identity(LabelPrefix::mxv()), &app);
     let run_record = format!("/state/runs/{WORKSPACE_ID}.json");
 
-    let labels = example.labels(Label::Container, "server");
+    let labels = as_json(&example.labels(Label::Container, "server"));
     assert_eq!(
         labels,
         json!({
@@ -1108,7 +1113,7 @@ fn a_scope_under_another_label_prefix_labels_its_objects_with_that_prefix_and_ow
     let printed = labels.to_string();
     assert!(example.owns(&printed, Label::Container, "server"));
     assert!(!mxv.owns(&printed, Label::Container, "server"));
-    let theirs = mxv.labels(Label::Volume, "data").to_string();
+    let theirs = as_json(&mxv.labels(Label::Volume, "data")).to_string();
     assert!(mxv.owns(&theirs, Label::Volume, "data"));
     assert!(!example.owns(&theirs, Label::Volume, "data"));
 }

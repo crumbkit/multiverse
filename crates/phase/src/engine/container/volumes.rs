@@ -67,26 +67,19 @@ pub fn app_volume_name(phase: &Phase, id: &WorkspaceId, volume: &VolumeKey) -> O
         .map(|scope| scope.volume_name(volume).as_str().to_owned())
 }
 
-/// Returns the labels, as `name=value` pairs in name order, that phase
-/// gives the data volume `volume` of the apps of the workspace whose stable
-/// id is `id`. A volume created with exactly these labels under
+/// Returns the labels, as `name=value` pairs that start with the volume's
+/// own, that phase gives the data volume `volume` of the apps of the
+/// workspace whose stable id is `id`. A volume created with exactly these labels under
 /// [`app_volume_name`] is one that phase mounts as its own.
 #[must_use]
 pub fn app_volume_labels(phase: &Phase, id: &WorkspaceId, volume: &VolumeKey) -> Vec<String> {
     let Ok(scope) = app_volume_scope(phase, id) else {
         return Vec::new();
     };
-    match scope.labels(Label::Volume, volume.as_str()) {
-        serde_json::Value::Object(labels) => labels
-            .into_iter()
-            .map(|(label, value)| format!("{label}={}", value.as_str().unwrap_or_default()))
-            .collect(),
-        serde_json::Value::Null
-        | serde_json::Value::Bool(_)
-        | serde_json::Value::Number(_)
-        | serde_json::Value::String(_)
-        | serde_json::Value::Array(_) => Vec::new(),
-    }
+    scope
+        .labels(Label::Volume, volume.as_str())
+        .pairs()
+        .collect()
 }
 
 /// Returns each workspace id that docker labels a data volume of `phase`
