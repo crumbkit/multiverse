@@ -12,13 +12,15 @@
 //! [`ManifestProblem::NoCheckout`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use phase::AppName;
+
+use super::own_file::OwnFile;
 use super::{checkout_prefix, prefixed};
 use crate::manifest::deployed::consumer_shown;
 use crate::manifest::{Manifest, ManifestError, ManifestProblem, OtherUnit};
 use crate::name::quoted;
-use crate::record::Checkout;
 
 #[cfg(test)]
 mod tests;
@@ -35,18 +37,18 @@ pub(super) struct Others<'a> {
 
 /// Returns each of `folders`, the folders of the workspace's checkouts,
 /// with the merged names of the processes and containers that its own
-/// file declares, from `read`, each checkout's file, the checkout and its
-/// renamed manifest.
+/// file declares, from `read`, each checkout's file.
 pub(super) fn own_units(
     folders: &[String],
-    read: &[(PathBuf, &Checkout, Manifest)],
+    read: &[OwnFile<'_>],
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut own: BTreeMap<String, BTreeSet<String>> = folders
         .iter()
         .map(|folder| (folder.clone(), BTreeSet::new()))
         .collect();
-    for (_, checkout, manifest) in read {
-        if let Some(folder) = checkout.path.file_name() {
+    for file in read {
+        if let Some(folder) = file.checkout.path.file_name() {
+            let manifest = &file.manifest;
             own.entry(folder.to_string_lossy().into_owned())
                 .or_default()
                 .extend(
@@ -54,17 +56,16 @@ pub(super) fn own_units(
                         .processes
                         .keys()
                         .chain(manifest.containers.keys())
-                        .cloned(),
+                        .map(|unit| file.merged(unit.as_str())),
                 );
         }
     }
     own
 }
 
-/// Resolves the units of other checkouts that the units of `manifest`,
-/// read from `path`, name, and empties each unit's `other_units`. `own` is
-/// the prefix of the checkout whose file it is, which the merged names of
-/// its units carry, or `None` for the workspace manifest.
+/// Checks each unit of another checkout that a unit of `manifest`, read
+/// from `path`, names. The units of `manifest` have the names that the file
+/// gives them, which the errors show.
 ///
 /// # Errors
 ///
@@ -72,20 +73,43 @@ pub(super) fn own_units(
 /// has no checkout of and does not mark deployed, and
 /// [`ManifestProblem::Invalid`] for a unit that the checkout does not
 /// declare.
-pub(super) fn resolve(
-    manifest: &mut Manifest,
+pub(super) fn check(
+    manifest: &Manifest,
     path: &Path,
-    own: Option<&str>,
     others: &Others<'_>,
 ) -> Result<(), ManifestError> {
-    let shown = |name: &str| {
-        own.and_then(|prefix| name.strip_prefix(&format!("{prefix}-")))
-            .unwrap_or(name)
-            .to_owned()
+    let processes = manifest
+        .processes
+        .iter()
+        .map(|(name, process)| (name, &process.other_units));
+    let containers = manifest
+        .containers
+        .iter()
+        .map(|(name, container)| (name, &container.other_units));
+    for (name, named) in processes.chain(containers) {
+        for other in named {
+            check_other(name.as_str(), other, path, others)?;
+        }
+    }
+    Ok(())
+}
+
+/// Resolves the units of other checkouts that the units of `manifest`
+/// name, which [`check`] has passed, and empties each unit's
+/// `other_units`. A unit whose merged name phase cannot run is left out,
+/// because the merge refuses the file that declares it.
+pub(super) fn resolve(manifest: &mut Manifest, others: &Others<'_>) {
+    let merged = |other: &OtherUnit| -> Option<AppName> {
+        if others.deployed.contains(&other.checkout) {
+            return None;
+        }
+        prefixed(&checkout_prefix(&other.checkout), &other.unit)
+            .parse()
+            .ok()
     };
-    for (name, process) in &mut manifest.processes {
+    for process in manifest.processes.values_mut() {
         for other in std::mem::take(&mut process.other_units) {
-            let Some(merged) = merged_name(&shown(name), &other, path, others)? else {
+            let Some(merged) = merged(&other) else {
                 continue;
             };
             if other.connect
@@ -98,33 +122,32 @@ pub(super) fn resolve(
             }
         }
     }
-    for (name, container) in &mut manifest.containers {
+    for container in manifest.containers.values_mut() {
         for other in std::mem::take(&mut container.other_units) {
-            if let Some(merged) = merged_name(&shown(name), &other, path, others)?
+            if let Some(merged) = merged(&other)
                 && !container.depends_on.contains(&merged)
             {
                 container.depends_on.push(merged);
             }
         }
     }
-    Ok(())
 }
 
-/// Returns the merged name of `other`, which the unit `unit` of the file
-/// `path` names, or `None` when its folder is deployed.
-fn merged_name(
+/// Checks `other`, which the unit `unit` of the file `path` names: its
+/// folder is deployed, or a checkout that declares the unit.
+fn check_other(
     unit: &str,
     other: &OtherUnit,
     path: &Path,
     others: &Others<'_>,
-) -> Result<Option<String>, ManifestError> {
+) -> Result<(), ManifestError> {
     let failure = |problem| ManifestError {
         path: path.to_path_buf(),
         line: other.line,
         problem,
     };
     if others.deployed.contains(&other.checkout) {
-        return Ok(None);
+        return Ok(());
     }
     let Some(own) = others.checkouts.get(&other.checkout) else {
         return Err(failure(ManifestProblem::NoCheckout {
@@ -148,7 +171,7 @@ fn merged_name(
             ),
         }));
     }
-    Ok(Some(merged))
+    Ok(())
 }
 
 /// Returns an error when a unit of the merged manifest `manifest` depends
@@ -161,7 +184,7 @@ pub(super) fn check_cycle(manifest: &Manifest, path: &Path) -> Result<(), Manife
             problem: ManifestProblem::Invalid {
                 message: format!(
                     "{name_q} depends on itself through a dependency cycle of the workspace's checkouts",
-                    name_q = quoted(&name)
+                    name_q = quoted(name)
                 ),
             },
         }),

@@ -144,8 +144,8 @@ pub fn unit_variables(
     let mut units = BTreeMap::new();
     for (name, process) in &manifest.processes {
         units.insert(
-            name.clone(),
-            process_variables(manifest, checkout, name, process, mode)?,
+            name.to_string(),
+            process_variables(manifest, checkout, name.as_str(), process, mode)?,
         );
     }
     for (name, container) in &manifest.containers {
@@ -154,7 +154,7 @@ pub fn unit_variables(
             found.feed(variable, FedBy::Constant);
         }
         units.insert(
-            name.clone(),
+            name.to_string(),
             found.finish(None, BTreeSet::new(), BTreeMap::new()),
         );
     }

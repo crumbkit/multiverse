@@ -6,7 +6,9 @@ use crate::lookup::ManifestSource;
 use crate::manifest::ManifestProblem;
 use crate::needs::Holder;
 use crate::record::{Checkout, Workspace};
-use crate::testing::{unmade_clone, write};
+use crate::testing::{texts, unmade_clone, write};
+
+mod merged_names;
 
 fn workspace(dir: &Path) -> Workspace {
     let path = dir.join("reading-list");
@@ -222,7 +224,7 @@ fn a_workspace_with_several_checkouts_merges_their_manifests_with_prefixed_names
     assert_eq!(server.cwd, workspace.path.join("api/server"));
     assert_eq!(server.ports["PORT"], "api-http");
     assert_eq!(server.listen.as_deref(), Some("api-http"));
-    assert_eq!(server.depends_on, ["api-db"]);
+    assert_eq!(texts(&server.depends_on), ["api-db"]);
     assert!(server.env["SELF"] == "http://127.0.0.1:{port.api-http}/{{x}}");
     assert!(manifest.containers.contains_key("api-db"));
     assert_eq!(
@@ -264,8 +266,11 @@ fn a_merged_manifest_names_the_file_that_declares_each_process() {
     assert_eq!(
         manifest.declared_by,
         BTreeMap::from([
-            ("api-server".to_owned(), Holder::Checkout("api".to_owned())),
-            ("proxy".to_owned(), Holder::Workspace),
+            (
+                "api-server".parse().unwrap(),
+                Holder::Checkout("api".to_owned())
+            ),
+            ("proxy".parse().unwrap(), Holder::Workspace),
         ])
     );
 }
@@ -283,7 +288,10 @@ fn the_manifest_of_a_workspace_with_one_checkout_names_its_checkout_for_its_proc
 
     assert_eq!(
         manifest.declared_by,
-        BTreeMap::from([("server".to_owned(), Holder::Checkout("app".to_owned()))])
+        BTreeMap::from([(
+            "server".parse().unwrap(),
+            Holder::Checkout("app".to_owned())
+        )])
     );
 }
 

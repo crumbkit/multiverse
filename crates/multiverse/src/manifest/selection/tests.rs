@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use crate::manifest::{Manifest, Selected};
+use phase::AppName;
+
+use crate::manifest::{Manifest, Selected, UnknownUnit};
 
 /// A manifest with the postgres service `db`, the redis service `cache`,
 /// the process `web`, which needs `db` and depends on the container
@@ -32,12 +34,16 @@ fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
+fn units(names: &[&str]) -> Vec<AppName> {
+    names.iter().map(|name| name.parse().unwrap()).collect()
+}
+
 #[test]
 fn no_name_selects_every_unit_and_the_services() {
     assert_eq!(
         manifest().selection(&[]),
         Ok(Selected {
-            units: names(&["cache", "queue", "web"]),
+            units: units(&["cache", "queue", "web"]),
             services: true,
         })
     );
@@ -53,7 +59,7 @@ fn no_name_of_a_manifest_without_services_selects_every_unit_alone() {
     assert_eq!(
         manifest.selection(&[]),
         Ok(Selected {
-            units: names(&["web"]),
+            units: units(&["web"]),
             services: false,
         })
     );
@@ -64,7 +70,7 @@ fn a_process_selects_it_after_its_dependencies_and_no_service() {
     assert_eq!(
         manifest().selection(&names(&["web"])),
         Ok(Selected {
-            units: names(&["queue", "web"]),
+            units: units(&["queue", "web"]),
             services: false,
         })
     );
@@ -100,7 +106,7 @@ fn a_process_named_like_a_service_selects_the_process() {
     assert_eq!(
         manifest().selection(&names(&["cache"])),
         Ok(Selected {
-            units: names(&["cache"]),
+            units: units(&["cache"]),
             services: false,
         })
     );
@@ -111,7 +117,7 @@ fn a_process_and_a_service_app_select_both() {
     assert_eq!(
         manifest().selection(&names(&["mxv-postgres", "web"])),
         Ok(Selected {
-            units: names(&["queue", "web"]),
+            units: units(&["queue", "web"]),
             services: true,
         })
     );
@@ -121,7 +127,7 @@ fn a_process_and_a_service_app_select_both() {
 fn a_service_app_that_the_manifest_does_not_run_returns_its_name() {
     assert_eq!(
         manifest().selection(&names(&["mxv-mysql"])),
-        Err("mxv-mysql".to_owned())
+        Err(UnknownUnit::new("mxv-mysql"))
     );
 }
 
@@ -129,7 +135,7 @@ fn a_service_app_that_the_manifest_does_not_run_returns_its_name() {
 fn an_unknown_name_returns_it() {
     assert_eq!(
         manifest().selection(&names(&["web", "search"])),
-        Err("search".to_owned())
+        Err(UnknownUnit::new("search"))
     );
 }
 
@@ -142,6 +148,16 @@ fn a_manifest_without_services_refuses_mxv_provision() {
     .unwrap();
     assert_eq!(
         manifest.selection(&names(&["mxv-provision"])),
-        Err("mxv-provision".to_owned())
+        Err(UnknownUnit::new("mxv-provision"))
     );
+}
+
+#[test]
+fn an_unknown_name_is_returned_as_it_was_typed_and_the_first_of_several() {
+    for typed in ["Web!", "WEB", "", "DB", "web/api"] {
+        let unknown = manifest()
+            .selection(&names(&["web", typed, "gone"]))
+            .unwrap_err();
+        assert_eq!(unknown.name(), typed);
+    }
 }

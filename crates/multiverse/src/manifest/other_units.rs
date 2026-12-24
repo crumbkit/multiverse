@@ -21,6 +21,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
+use phase::AppName;
 use toml::Spanned;
 
 use super::deployed::{consumer_shown, is_folder};
@@ -62,6 +63,21 @@ pub(super) struct Dependencies {
     pub(super) own: Vec<String>,
     /// The units of other checkouts.
     pub(super) other: Vec<OtherUnit>,
+}
+
+/// Returns the app name of the unit that a manifest names `name`, or
+/// `None` when phase runs no app of that name. mxv refuses such a unit
+/// where it is declared: the parse of a file refuses the file's own, with
+/// [`super::ManifestProblem::UnitName`] once every other check has passed,
+/// and the workspace's merged manifest refuses one of another checkout,
+/// such as one whose merged name is too long.
+pub(super) fn app(name: &str) -> Option<AppName> {
+    name.parse().ok()
+}
+
+/// Returns the app name of each of `names`, as [`app`] does.
+pub(super) fn apps(names: &[String]) -> Vec<AppName> {
+    names.iter().filter_map(|name| app(name)).collect()
 }
 
 /// Returns the checkout and unit of `value` when it is
@@ -126,15 +142,15 @@ pub(super) fn check_dependencies(
 }
 
 /// Checks the connection `unit` of the permissions of `process` against
-/// `granted`, and returns the unit's name when it is a unit of the
-/// manifest or of the manifests it joins, or `None` when it is
-/// `<checkout>/<unit>`, which [`mark_connected`] records.
+/// `granted`, and returns the unit's app name, as [`app`] does, when it
+/// is a unit of the manifest or of the manifests it joins, or `None` when
+/// it is `<checkout>/<unit>`, which [`mark_connected`] records.
 pub(super) fn check_connect(
     errors: &Errors<'_>,
     process: &str,
     unit: &Spanned<String>,
     granted: &Granted<'_>,
-) -> Result<Option<String>, ManifestError> {
+) -> Result<Option<AppName>, ManifestError> {
     let name = unit.get_ref();
     let process_q = quoted(process);
     let name_q = consumer_shown(name);
@@ -163,7 +179,7 @@ pub(super) fn check_connect(
             ),
         ));
     }
-    Ok((!name.contains('/')).then(|| name.clone()))
+    Ok(app(name).filter(|_| !name.contains('/')))
 }
 
 /// Marks each of `other` that the checked permissions of `raw` connect to.

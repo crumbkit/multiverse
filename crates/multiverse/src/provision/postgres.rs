@@ -163,7 +163,7 @@ impl PostgresSpec {
                 .map(|(service, _)| service.clone())
                 .collect();
             if !needed.is_empty() {
-                logins.insert(name.clone(), needed);
+                logins.insert(name.to_string(), needed);
             }
         }
         logins.insert(TASK_ROLE.to_owned(), databases.clone());

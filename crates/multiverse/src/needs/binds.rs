@@ -66,17 +66,22 @@ pub fn need_variables(
                 Ok(()) => {}
                 Err(StarmapFound::Missing) => continue,
                 Err(other) => {
-                    return Err(starmap_invalid(&file, checkout, name, found_reason(other)));
+                    return Err(starmap_invalid(
+                        &file,
+                        checkout,
+                        name.as_str(),
+                        found_reason(other),
+                    ));
                 }
             }
         }
-        let spec = read_spec(&file, checkout, name)?;
+        let spec = read_spec(&file, checkout, name.as_str())?;
         let relative = file.strip_prefix(checkout).unwrap_or(&file).to_path_buf();
         let mut variables: Vec<NeedVariable> = bound(&spec)
             .map(|(need, variable, required, url)| NeedVariable {
                 need: need.to_owned(),
                 variable: variable.to_owned(),
-                unit: name.clone(),
+                unit: name.to_string(),
                 file: relative.clone(),
                 required,
                 url,
@@ -130,7 +135,7 @@ pub(crate) fn need_variables_read(
             .map(|(need, variable, required, url)| NeedVariable {
                 need: need.to_owned(),
                 variable: variable.to_owned(),
-                unit: name.clone(),
+                unit: name.to_string(),
                 file: file.clone(),
                 required,
                 url,

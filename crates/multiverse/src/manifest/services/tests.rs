@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::manifest::{Joined, Manifest, ManifestError, ManifestProblem};
 use crate::service::{Backend, Placeholder, ServiceKind};
+use crate::testing::merged;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let result = Manifest::parse(text, Path::new("/repo/mxv.toml"));
@@ -746,7 +747,7 @@ fn a_workspace_process_that_sets_a_variable_of_a_joined_service_it_needs_fails()
 #[test]
 fn a_renamed_manifest_keeps_its_service_names_and_needs() {
     let manifest = parse(SERVICES).unwrap();
-    let renamed = manifest.renamed(&|name| format!("app-{name}"));
+    let renamed = merged(&manifest, "app");
     assert_eq!(
         renamed.services.keys().collect::<Vec<_>>(),
         ["jobs", "keys", "mail", "store"]

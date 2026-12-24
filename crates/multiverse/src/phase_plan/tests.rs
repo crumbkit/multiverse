@@ -789,7 +789,7 @@ fn the_requested_permissions_of_host_units_need_no_ports_and_match_the_plan() {
     let caller = CallerEnvironment::default();
     let manifest = manifest(SANDBOXED_SERVER);
     let no_ports = BTreeMap::new();
-    let units = manifest.start_order(&[]).unwrap();
+    let units = manifest.units_in_order();
 
     let requested = crate::phase_plan::permissions(
         &Inputs {

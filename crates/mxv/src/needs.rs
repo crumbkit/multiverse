@@ -578,7 +578,7 @@ fn provides_of(manifest: &Manifest) -> Vec<ProvideRow> {
                 .map(|route| plain(route, ProvideKind::Route, manifest.listener_of(route))),
         )
         .collect();
-    let mut units: Vec<&String> = manifest
+    let mut units: Vec<_> = manifest
         .processes
         .keys()
         .chain(manifest.containers.keys())
@@ -587,7 +587,7 @@ fn provides_of(manifest: &Manifest) -> Vec<ProvideRow> {
     provides.extend(
         units
             .into_iter()
-            .map(|unit| plain(unit, ProvideKind::Unit, Some(unit.clone()))),
+            .map(|unit| plain(unit.as_str(), ProvideKind::Unit, Some(unit.to_string()))),
     );
     if let Some(declared) = manifest.needs.get(&Holder::Workspace) {
         provides.extend(declared.provides.iter().map(|socket| ProvideRow {

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{Unrunnable, UnrunnableKind, app_name, lexical, port_name};
+use super::{Unrunnable, UnrunnableKind, lexical, port_name};
 use crate::printable::{in_quotes, path_in_quotes};
 
 /// Returns the permissions of the app of the process `name`, whose source
@@ -16,8 +16,8 @@ use crate::printable::{in_quotes, path_in_quotes};
 ///
 /// Returns [`Unrunnable`] when a write path is absolute and lies outside
 /// `source`, such as a workspace manifest's path into another checkout
-/// than the one the process runs in, or a port or unit name is not one
-/// that phase accepts.
+/// than the one the process runs in, or a port name is not one that phase
+/// accepts.
 pub(super) fn app_permissions(
     name: &str,
     permissions: &crate::manifest::Permissions,
@@ -57,8 +57,8 @@ pub(super) fn app_permissions(
     for port in &permissions.listen {
         granted.listen.insert(port_name(name, port)?);
     }
-    for unit in &permissions.connect {
-        granted.connect.insert(app_name(unit)?.to_string());
-    }
+    granted
+        .connect
+        .extend(permissions.connect.iter().map(ToString::to_string));
     Ok(granted)
 }

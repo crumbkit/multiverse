@@ -107,8 +107,8 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use phase::BadLogPattern;
 pub use phase::LogPattern;
+use phase::{AppName, BadLogPattern};
 use toml::Spanned;
 
 pub use self::ignored::{IgnoredTable, ignored_tables};
@@ -131,6 +131,7 @@ mod env_value;
 mod held;
 mod ignored;
 mod not_parsed;
+mod order;
 mod other_units;
 pub(crate) mod raw;
 mod renamed;
@@ -143,6 +144,7 @@ mod task_name;
 use command::CommandKey;
 pub use command::{BadCommand, Command};
 pub use env_value::EnvValue;
+pub use order::UnknownUnit;
 pub use other_units::OtherUnit;
 pub use raw::ManifestFile;
 use raw::{RawContainer, RawManifest, RawPermissions, RawProcess, RawReady, RawTask};
@@ -189,9 +191,9 @@ pub struct Manifest {
     /// or of the ports that a manifest joins.
     pub routes: Vec<String>,
     /// The processes, by name.
-    pub processes: BTreeMap<String, Process>,
+    pub processes: BTreeMap<AppName, Process>,
     /// The containers, by name. No container has the name of a process.
-    pub containers: BTreeMap<String, Container>,
+    pub containers: BTreeMap<AppName, Container>,
     /// The globs of the repository's own disposable paths, such as
     /// `web/test-results/`, which extend the built-in [`DISPOSABLE`] set.
     /// A path that a glob matches is disposable only while git reports it
@@ -236,7 +238,7 @@ pub struct Manifest {
     /// manifest, by the process's merged name: the workspace manifest, or
     /// the `mxv.toml` of the checkout in a folder. A manifest read from one
     /// file holds none.
-    pub declared_by: BTreeMap<String, Holder>,
+    pub declared_by: BTreeMap<AppName, Holder>,
     /// The `[deployed.<folder>]` tables of the workspace manifest, by
     /// folder. A workspace's checkout's own file holds none, because mxv
     /// drops its tables with a warning: only the workspace manifest marks
@@ -293,21 +295,7 @@ impl Joined {
     /// Adds the ports, units and services of `manifest`, and the ports
     /// that its units listen on or publish.
     pub fn add(&mut self, manifest: &Manifest) {
-        self.services.extend(
-            manifest
-                .services
-                .iter()
-                .map(|(name, service)| (name.clone(), service.clone())),
-        );
-        self.ports.extend(manifest.ports.iter().cloned());
-        self.units.extend(
-            manifest
-                .processes
-                .keys()
-                .chain(manifest.containers.keys())
-                .cloned(),
-        );
-        self.listened.extend(manifest.listeners());
+        self.add_merged(manifest, &str::to_owned);
     }
 
     /// Adds the checkout in the folder `folder` of the workspace.
@@ -329,7 +317,7 @@ impl<'a> Unit<'a> {
     /// Returns the processes and containers that start, and are ready,
     /// before this one.
     #[must_use]
-    pub fn depends_on(self) -> &'a [String] {
+    pub fn depends_on(self) -> &'a [AppName] {
         match self {
             Unit::Process(process) => &process.depends_on,
             Unit::Container(container) => &container.depends_on,
@@ -377,7 +365,7 @@ pub struct Container {
     pub ready: Option<Ready>,
     /// The processes and containers that start, and are ready, before this
     /// one.
-    pub depends_on: Vec<String>,
+    pub depends_on: Vec<AppName>,
     /// The units of other checkouts that `depends_on` names, until the
     /// workspace's merged manifest adds them to `depends_on`.
     pub other_units: Vec<OtherUnit>,
@@ -423,7 +411,7 @@ pub struct Process {
     /// port accepts a connection.
     pub ready: Option<Ready>,
     /// The processes that start, and are ready, before this one.
-    pub depends_on: Vec<String>,
+    pub depends_on: Vec<AppName>,
     /// The units of other checkouts that `depends_on` names, until the
     /// workspace's merged manifest adds them to `depends_on`.
     pub other_units: Vec<OtherUnit>,
@@ -480,7 +468,7 @@ pub struct Permissions {
     pub listen: BTreeSet<String>,
     /// The processes and containers that the process may connect to, each
     /// one a unit that it depends on.
-    pub connect: BTreeSet<String>,
+    pub connect: BTreeSet<AppName>,
 }
 
 /// The write path of a process's [`Permissions`] that names the process's
@@ -1002,27 +990,23 @@ fn needs_of(
     }
 }
 
-/// Checks that no unit of `manifest` depends on itself through a cycle.
-fn check_cycle(
-    errors: &Errors<'_>,
-    raw: &RawManifest,
-    manifest: &Manifest,
-) -> Result<(), ManifestError> {
-    let Some(name) = manifest.cycle() else {
+/// Checks that no unit of `raw` depends on itself through a cycle.
+fn check_cycle(errors: &Errors<'_>, raw: &RawManifest) -> Result<(), ManifestError> {
+    let Some(name) = order::raw_cycle(raw) else {
         return Ok(());
     };
     let span = raw
         .processes
         .keys()
         .chain(raw.containers.keys())
-        .find(|key| key.get_ref() == &name)
+        .find(|key| key.get_ref() == name)
         .map(Spanned::span);
     Err(errors.at(
         span.as_ref(),
         ManifestProblem::Invalid {
             message: format!(
                 "{name_q} depends on itself through a dependency cycle",
-                name_q = quoted(&name)
+                name_q = quoted(name)
             ),
         },
     ))
@@ -1061,23 +1045,19 @@ fn check_runnable(
     manifest: &Manifest,
     joined: &Joined,
 ) -> Result<(), ManifestError> {
-    let own = |depends_on: &mut Vec<String>| {
-        depends_on.retain(|name| !joined.units.contains(name));
-    };
+    let other = |name: &AppName| joined.units.iter().any(|unit| unit == name.as_str());
     let mut checked = manifest.clone();
     for process in checked.processes.values_mut() {
-        own(&mut process.depends_on);
+        process.depends_on.retain(|name| !other(name));
         if let Some(permissions) = &mut process.permissions {
-            permissions
-                .connect
-                .retain(|name| !joined.units.contains(name));
+            permissions.connect.retain(|name| !other(name));
         }
         process
             .needs
             .retain(|service| manifest.services.contains_key(service));
     }
     for container in checked.containers.values_mut() {
-        own(&mut container.depends_on);
+        container.depends_on.retain(|name| !other(name));
     }
     let manifest = &checked;
     let span = |name: &str| {
@@ -1087,7 +1067,13 @@ fn check_runnable(
             .find(|key| key.get_ref() == name)
             .map(Spanned::span)
     };
-    for name in manifest.names() {
+    let declared: BTreeSet<&String> = raw
+        .processes
+        .keys()
+        .chain(raw.containers.keys())
+        .map(Spanned::get_ref)
+        .collect();
+    for name in declared {
         if crate::phase_plan::app_name(name).is_err() {
             return Err(errors.at(
                 span(name).as_ref(),
@@ -1370,7 +1356,7 @@ impl Manifest {
                             "the cwd {} of {name_q} leaves the repository through a symbolic link to {}",
                             quoted_path(&process.cwd),
                             crate::printable::path_in_quotes(&resolved),
-                            name_q = quoted(name)
+                            name_q = quoted(name.as_str())
                         ),
                     },
                 });
@@ -1517,7 +1503,7 @@ impl Manifest {
                 &raw_process.hosts,
                 &mut hosted,
             )?;
-            processes.insert(name.get_ref().clone(), process);
+            processes.extend(other_units::app(name.get_ref()).map(|app| (app, process)));
         }
         let containers = check_containers(
             &errors,
@@ -1580,7 +1566,7 @@ impl Manifest {
             deployed,
             ..Self::default()
         };
-        check_cycle(&errors, &raw, &manifest)?;
+        check_cycle(&errors, &raw)?;
         check_runnable(&errors, &raw, &manifest, joined)?;
         Ok(manifest)
     }
@@ -1624,13 +1610,13 @@ impl Manifest {
                 process
                     .listen
                     .as_ref()
-                    .map(|port| (port.clone(), name.clone()))
+                    .map(|port| (port.clone(), name.to_string()))
             })
             .chain(self.containers.iter().flat_map(|(name, container)| {
                 container
                     .ports
                     .iter()
-                    .map(|published| (published.port.clone(), name.clone()))
+                    .map(|published| (published.port.clone(), name.to_string()))
             }))
             .collect()
     }
@@ -1667,77 +1653,6 @@ impl Manifest {
             .needs
             .iter()
             .filter_map(|name| self.services.get_key_value(name))
-    }
-
-    /// Returns the names of every process and container, in name order.
-    fn names(&self) -> BTreeSet<&String> {
-        self.processes
-            .keys()
-            .chain(self.containers.keys())
-            .collect()
-    }
-
-    /// Returns the processes and containers that `mxv up` starts for
-    /// `names`, in the order it starts them: each one after its
-    /// dependencies, and those that do not depend on each other in name
-    /// order. Empty `names` select every process and container.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first name that the manifest declares no process or
-    /// container for.
-    pub fn start_order(&self, names: &[String]) -> Result<Vec<String>, String> {
-        let selected: Vec<&String> = if names.is_empty() {
-            self.names().into_iter().collect()
-        } else {
-            names.iter().collect()
-        };
-        let mut order = Vec::new();
-        for name in selected {
-            if self.unit(name).is_none() {
-                return Err(name.clone());
-            }
-            self.visit(name, &mut order, &mut Vec::new());
-        }
-        Ok(order)
-    }
-
-    /// Adds `name` to `order` after its dependencies, unless it is already
-    /// there. `path` holds the processes being visited, so a cycle, which
-    /// `parse` refuses, cannot recurse for ever.
-    fn visit(&self, name: &str, order: &mut Vec<String>, path: &mut Vec<String>) {
-        if order.iter().any(|done| done == name) || path.iter().any(|seen| seen == name) {
-            return;
-        }
-        path.push(name.to_owned());
-        if let Some(unit) = self.unit(name) {
-            for dependency in unit.depends_on() {
-                self.visit(dependency, order, path);
-            }
-        }
-        path.pop();
-        order.push(name.to_owned());
-    }
-
-    /// Returns a process that depends on itself, directly or through other
-    /// processes, or `None`.
-    pub(crate) fn cycle(&self) -> Option<String> {
-        self.names()
-            .into_iter()
-            .find(|name| self.reaches(name, name, &mut BTreeSet::new()))
-            .cloned()
-    }
-
-    /// Reports whether `target` is a dependency of `from`, directly or
-    /// through other processes.
-    fn reaches<'a>(&'a self, from: &'a str, target: &str, seen: &mut BTreeSet<&'a str>) -> bool {
-        let Some(unit) = self.unit(from) else {
-            return false;
-        };
-        unit.depends_on().iter().any(|dependency| {
-            dependency == target
-                || (seen.insert(dependency.as_str()) && self.reaches(dependency, target, seen))
-        })
     }
 }
 
@@ -1836,7 +1751,7 @@ fn check_containers(
     shared: &Shared<'_>,
     listeners: &mut BTreeMap<String, String>,
     hosted: &mut BTreeSet<String>,
-) -> Result<BTreeMap<String, Container>, ManifestError> {
+) -> Result<BTreeMap<AppName, Container>, ManifestError> {
     let mut containers = BTreeMap::new();
     for (name, raw_container) in &raw.containers {
         let mut container =
@@ -1869,7 +1784,7 @@ fn check_containers(
             }
             listeners.insert(published.port.clone(), name.get_ref().clone());
         }
-        containers.insert(name.get_ref().clone(), container);
+        containers.extend(other_units::app(name.get_ref()).map(|app| (app, container)));
     }
     Ok(containers)
 }
@@ -2234,7 +2149,7 @@ fn check_process(
         ports: port_variables,
         listen,
         ready,
-        depends_on,
+        depends_on: other_units::apps(&depends_on),
         other_units,
         permissions,
         needs: Vec::new(),
@@ -2951,7 +2866,7 @@ fn check_container(
         volumes,
         owner,
         ready,
-        depends_on: dependencies.own,
+        depends_on: other_units::apps(&dependencies.own),
         other_units: dependencies.other,
         hosts: Vec::new(),
     })

@@ -97,6 +97,22 @@ workspace may need to act on.
     `Refused`, and `DockerError::message` returns the message. A program that
     matched `DockerError::Unavailable { message, .. }` calls them instead.
   - The other accessors, the constructors and the printed text stay.
+- mxv-phase: `AppName` implements `Borrow<str>`, so a map keyed by app names
+  is read with a text.
+- multiverse: the names of processes and containers are `phase::AppName` in
+  place of `String`: the keys of `Manifest::processes`, `containers` and
+  `declared_by`, the `depends_on` of `Process`, `Container` and `Unit`,
+  `Permissions::connect` and `Selected::units`.
+- multiverse: `Manifest::start_order` and `Manifest::selection` fail with
+  `UnknownUnit`, whose `name` is the name as the caller gave it, in place of a
+  `String`. `Manifest::units_in_order` returns every unit in start order and
+  cannot fail.
+- multiverse: `Manifest::renamed` is gone. `Joined::add_prefixed` adds the
+  names of a checkout's manifest with the prefix of its folder.
+- multiverse: `Workspace::manifest` of a workspace with several checkouts
+  fails with `ManifestProblem::Unrunnable` when a merged name of a unit is one
+  that phase cannot run, such as `_web-api` of a checkout in the folder
+  `_web`. mxv makes no such folder, and `mxv up` refused the name before.
 
 ### Fixed
 

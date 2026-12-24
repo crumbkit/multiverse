@@ -9,7 +9,9 @@
 //! selects every service app, because the provisioning depends on every
 //! backend.
 
-use super::Manifest;
+use phase::AppName;
+
+use super::{Manifest, UnknownUnit};
 use crate::service::PROVISION_APP;
 
 #[cfg(test)]
@@ -20,7 +22,7 @@ mod tests;
 pub struct Selected {
     /// The processes and containers, in the order they start, with their
     /// dependencies. Empty means no unit.
-    pub units: Vec<String>,
+    pub units: Vec<AppName>,
     /// Whether the apps of the manifest's services are selected. It is
     /// false for a manifest without services.
     pub services: bool,
@@ -60,11 +62,11 @@ impl Manifest {
     ///
     /// Returns the first name that is no process, container, service app
     /// or service of the manifest.
-    pub fn selection(&self, names: &[String]) -> Result<Selected, String> {
+    pub fn selection(&self, names: &[String]) -> Result<Selected, UnknownUnit> {
         let apps = self.service_apps();
         if names.is_empty() {
             return Ok(Selected {
-                units: self.start_order(&[])?,
+                units: self.units_in_order(),
                 services: !apps.is_empty(),
             });
         }
@@ -76,7 +78,7 @@ impl Manifest {
             } else if apps.contains(name) || self.services.contains_key(name) {
                 services = true;
             } else {
-                return Err(name.clone());
+                return Err(UnknownUnit::new(name));
             }
         }
         let units = if units.is_empty() {

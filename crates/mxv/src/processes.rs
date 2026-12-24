@@ -818,7 +818,7 @@ pub(crate) fn restart(
     if let Err(unknown) = manifest.start_order(&context.processes) {
         return Err(RunFailure::UnknownProcess {
             workspace: context.workspace.name.to_string(),
-            process: unknown,
+            process: unknown.into_name(),
         }
         .into());
     }

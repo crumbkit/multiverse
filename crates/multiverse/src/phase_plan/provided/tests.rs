@@ -625,7 +625,7 @@ fn the_permissions_check_refuses_a_wrong_bind_with_no_ports_given() {
         origins: Vec::new(),
         native: Default::default(),
     };
-    let failure = permissions(&inputs, &["shelf-web".to_owned()]).unwrap_err();
+    let failure = permissions(&inputs, &["shelf-web".parse().unwrap()]).unwrap_err();
     assert!(
         matches!(&failure.kind, UnrunnableKind::ProvidedUnknown(binds) if unit_and_port(binds.first()).0 == "catalogue/search"),
         "{failure:?}"
@@ -914,7 +914,7 @@ fn the_permissions_check_admits_an_optional_bind_to_a_missing_checkout_with_no_p
         origins: Vec::new(),
         native: Default::default(),
     };
-    let granted = permissions(&inputs, &["shelf-web".to_owned()]);
+    let granted = permissions(&inputs, &["shelf-web".parse().unwrap()]);
     assert!(granted.is_ok(), "{:?}", granted.err());
 }
 
@@ -996,7 +996,7 @@ fn permissions_failure(spec: &str) -> Unrunnable {
         origins: Vec::new(),
         native: Default::default(),
     };
-    match permissions(&inputs, &["shelf-web".to_owned()]) {
+    match permissions(&inputs, &["shelf-web".parse().unwrap()]) {
         Ok(_) => panic!("the permissions check passed"),
         Err(unrunnable) => unrunnable,
     }
@@ -1152,7 +1152,7 @@ fn permissions_of(
         origins: Vec::new(),
         native: Default::default(),
     };
-    let units: Vec<String> = units.iter().map(|unit| (*unit).to_owned()).collect();
+    let units: Vec<phase::AppName> = units.iter().map(|unit| unit.parse().unwrap()).collect();
     permissions(&inputs, &units)
 }
 
@@ -1325,7 +1325,7 @@ fn with_needs(
     };
     (
         build(&inputs(&ports)),
-        permissions(&inputs(&none), &["shelf-web".to_owned()]),
+        permissions(&inputs(&none), &["shelf-web".parse().unwrap()]),
     )
 }
 
@@ -1638,7 +1638,7 @@ fn plan_of_unit(
     };
     (
         build(&inputs(ports)),
-        permissions(&inputs(&none), &[unit.to_owned()]),
+        permissions(&inputs(&none), &[unit.parse().unwrap()]),
     )
 }
 
@@ -1908,7 +1908,7 @@ fn with_deployed(
     };
     (
         build(&inputs(&ports)),
-        permissions(&inputs(&none), &["shelf-web".to_owned()]),
+        permissions(&inputs(&none), &["shelf-web".parse().unwrap()]),
     )
 }
 

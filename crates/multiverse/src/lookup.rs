@@ -51,13 +51,15 @@ use crate::manifest::{
 use crate::name::MOST_NAME_BYTES;
 use crate::needs::Holder;
 use crate::record::{Checkout, Workspace};
-use crate::service::native::postgres::most_service_bytes;
-use crate::service::{Service, ServiceKind};
+use crate::service::Service;
 
 mod mysql;
 mod other_units;
+mod own_file;
 #[cfg(test)]
 mod tests;
+
+use own_file::OwnFile;
 
 /// Which file a workspace's manifest comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,29 +235,28 @@ struct Declared {
 }
 
 impl Declared {
-    /// Adds the names of `manifest`, read from `path`, or fails on the
-    /// first name that another file declares or that is longer than a
+    /// Adds the names of `manifest`, read from `path`, as `merged` gives
+    /// them for the merged manifest, or fails on the first name that
+    /// another file declares or that is longer than a
     /// manifest name may be. Containers of one file may share a volume.
-    fn add(&mut self, manifest: &Manifest, path: &Path) -> Result<(), ManifestError> {
+    fn add(
+        &mut self,
+        manifest: &Manifest,
+        merged: &dyn Fn(&str) -> String,
+        path: &Path,
+    ) -> Result<(), ManifestError> {
         let units = manifest.processes.keys().chain(manifest.containers.keys());
+        let units = units.map(|unit| merged(unit.as_str()));
         declare(&mut self.units, units, path, &self.unit_prefix)?;
-        declare(
-            &mut self.ports,
-            manifest.ports.iter(),
-            path,
-            &self.unit_prefix,
-        )?;
+        let ports = manifest.ports.iter().map(|port| merged(port));
+        declare(&mut self.ports, ports, path, &self.unit_prefix)?;
         let volumes: BTreeSet<&String> = manifest
             .containers
             .values()
             .flat_map(|container| container.volumes.keys())
             .collect();
-        declare(
-            &mut self.volumes,
-            volumes.into_iter(),
-            path,
-            &self.unit_prefix,
-        )?;
+        let volumes = volumes.into_iter().map(|volume| merged(volume));
+        declare(&mut self.volumes, volumes, path, &self.unit_prefix)?;
         self.add_hosts(manifest, path)?;
         self.add_services(manifest, path)
     }
@@ -335,9 +336,9 @@ impl Declared {
 /// Adds each of `added`, declared by the file `path`, to `names`, or fails
 /// on the first name that `names` already holds or that is longer than a
 /// manifest name may be.
-fn declare<'a>(
+fn declare(
     names: &mut BTreeMap<String, PathBuf>,
-    added: impl Iterator<Item = &'a String>,
+    added: impl Iterator<Item = String>,
     path: &Path,
     unit_prefix: &str,
 ) -> Result<(), ManifestError> {
@@ -356,21 +357,19 @@ fn declare<'a>(
         }
         // A checkout folder named `mxv`, or the host's name, would prefix
         // its names with a reserved prefix.
-        if let Some(prefix) = crate::manifest::reserved_prefix(name, unit_prefix) {
+        if let Some(prefix) = crate::manifest::reserved_prefix(&name, unit_prefix) {
             return Err(failure(ManifestProblem::Invalid {
                 message: format!(
                     "the merged name {}, so give its checkout another folder name with `--as`",
-                    crate::manifest::reserved_message(name, prefix)
+                    crate::manifest::reserved_message(&name, prefix)
                 ),
             }));
         }
-        if let Some(other) = names.get(name) {
-            return Err(failure(ManifestProblem::NameClash {
-                name: name.clone(),
-                other: other.clone(),
-            }));
+        if let Some(other) = names.get(&name) {
+            let other = other.clone();
+            return Err(failure(ManifestProblem::NameClash { name, other }));
         }
-        names.insert(name.clone(), path.to_path_buf());
+        names.insert(name, path.to_path_buf());
     }
     Ok(())
 }
@@ -589,7 +588,9 @@ impl Workspace {
                     checkouts: &BTreeMap::new(),
                     deployed: manifest.deployed.keys().cloned().collect(),
                 };
-                other_units::resolve(&mut manifest, path, None, &others).map(|()| manifest)
+                other_units::check(&manifest, path, &others)?;
+                other_units::resolve(&mut manifest, &others);
+                Ok(manifest)
             })
             .transpose()?;
         self.check_deployed(manifest)
@@ -658,7 +659,9 @@ impl Workspace {
             let prefix = checkout_prefix(&checkout.name);
             // A task's needs name its checkout's postgres services by their
             // merged names, as the processes' do.
-            let tasks = manifest.renamed(&|name| prefixed(&prefix, name)).tasks;
+            let tasks = manifest
+                .services_renamed(&|name| prefixed(&prefix, name))
+                .tasks;
             homes.push(TaskHome {
                 checkout: Some(checkout.name.clone()),
                 root: checkout.path.clone(),
@@ -788,66 +791,41 @@ impl Workspace {
             // A checkout's file that does not parse fails this read with
             // its own error, as it fails the merged manifest, so both reads
             // check the workspace manifest against the same names.
-            for read in self.renamed_checkout_manifests() {
-                let (_, renamed) = read?;
-                joined.add(&renamed);
+            for read in self.own_files() {
+                let own = read?;
+                joined.add_merged(&own.manifest, &|name| own.merged(name));
             }
             self.join_checkouts(&mut joined);
         }
         Manifest::read_file_as(&path, self.manifest_root(), &joined, &self.names)
     }
 
-    /// Returns each checkout's own `mxv.toml` that exists, with its names
-    /// prefixed, and the checkout, in the record's order, or the error of
-    /// a file that cannot be read or whose prefixed postgres service is
-    /// too long.
-    fn renamed_checkout_manifests(&self) -> Vec<Result<(&Checkout, Manifest), ManifestError>> {
+    /// Returns each checkout's own `mxv.toml` that exists, in the record's
+    /// order, or the error of a file that cannot be read or whose prefixed
+    /// postgres or mysql service is too long.
+    fn own_files(&self) -> Vec<Result<OwnFile<'_>, ManifestError>> {
         self.checkouts
             .iter()
             .filter_map(
                 |checkout| match Manifest::read_as(&checkout.path, &self.names) {
                     Ok(Some(own)) => {
                         let prefix = checkout_prefix(&checkout.name);
-                        let renamed = own.renamed(&|name| prefixed(&prefix, name));
-                        let file = checkout.path.join(&*self.names.file);
-                        Some(self.check_postgres_names(checkout, renamed).and_then(
-                            |(checkout, renamed)| {
-                                let renamed =
-                                    mysql::renamed(renamed, &checkout.name, &prefix, &file)?;
-                                Ok((checkout, renamed))
-                            },
-                        ))
+                        let path = checkout.path.join(&*self.names.file);
+                        let renamed = own.services_renamed(&|name| prefixed(&prefix, name));
+                        let checked = own_file::check_postgres_names(checkout, &path, &renamed)
+                            .and_then(|()| mysql::renamed(renamed, &checkout.name, &prefix, &path));
+                        Some(checked.map(|manifest| OwnFile {
+                            checkout,
+                            path,
+                            prefix,
+                            manifest,
+                        }))
                     }
                     Ok(None) => None,
                     Err(error) => Some(Err(error)),
                 },
             )
             .collect()
-    }
-
-    /// Returns `renamed`, the renamed manifest of `checkout`, or the error
-    /// of its first postgres service whose merged name is longer than
-    /// [`most_service_bytes`], so its group role would pass PostgreSQL's
-    /// limit.
-    fn check_postgres_names<'a>(
-        &self,
-        checkout: &'a Checkout,
-        renamed: Manifest,
-    ) -> Result<(&'a Checkout, Manifest), ManifestError> {
-        let long = renamed.services.iter().find(|(name, service)| {
-            service.kind == ServiceKind::Postgres && name.len() > most_service_bytes()
-        });
-        match long {
-            Some((service, _)) => Err(ManifestError {
-                path: checkout.path.join(&*self.names.file),
-                line: None,
-                problem: ManifestProblem::PostgresNameTooLong {
-                    checkout: checkout.name.clone(),
-                    service: service.clone(),
-                },
-            }),
-            None => Ok((checkout, renamed)),
-        }
     }
 
     /// Returns the merged manifest of a workspace with several checkouts,
@@ -889,10 +867,10 @@ impl Workspace {
     fn merged_from(&self, text: Option<&str>) -> Result<Option<Manifest>, ManifestError> {
         let mut checkouts = Vec::new();
         let mut joined = Joined::default();
-        for read in self.renamed_checkout_manifests() {
-            let (checkout, renamed) = read?;
-            joined.add(&renamed);
-            checkouts.push((checkout.path.join(&*self.names.file), checkout, renamed));
+        for read in self.own_files() {
+            let own = read?;
+            joined.add_merged(&own.manifest, &|name| own.merged(name));
+            checkouts.push(own);
         }
         self.join_checkouts(&mut joined);
         let own_units = other_units::own_units(&joined.checkouts, &checkouts);
@@ -923,7 +901,8 @@ impl Workspace {
                 .collect(),
         };
         if let Some((path, manifest)) = &mut shared {
-            other_units::resolve(manifest, path, None, &others)?;
+            other_units::check(manifest, path, &others)?;
+            other_units::resolve(manifest, &others);
         }
         let mut declared = Declared {
             unit_prefix: self.names.unit_prefix.clone().into_owned(),
@@ -934,7 +913,7 @@ impl Workspace {
         // former databases follow.
         let mut own_services: Vec<(String, String, BTreeMap<String, Service>)> = Vec::new();
         if let Some((path, manifest)) = shared {
-            declared.add(&manifest, &path)?;
+            declared.add(&manifest, &str::to_owned, &path)?;
             let into = merged.insert(emptied(&manifest));
             // The workspace manifest's own globs stay, relative to the
             // workspace's directory.
@@ -942,16 +921,14 @@ impl Workspace {
             into.clone_on_new.clone_from(&manifest.clone_on_new);
             absorb(into, manifest.held_by(Holder::Workspace), &self.path);
         }
-        for (path, checkout, mut renamed) in checkouts {
-            let own = checkout_prefix(&checkout.name);
-            other_units::resolve(&mut renamed, &path, Some(&own), &others)?;
-            declared.add(&renamed, &path)?;
+        for own in checkouts {
+            other_units::check(&own.manifest, &own.path, &others)?;
+            declared.add(&own.manifest, &|name| own.merged(name), &own.path)?;
+            let mut renamed = own.units_merged()?;
+            other_units::resolve(&mut renamed, &others);
             let into = merged.get_or_insert_with(|| emptied(&renamed));
-            own_services.push((
-                checkout.name.clone(),
-                checkout_prefix(&checkout.name),
-                renamed.services.clone(),
-            ));
+            let checkout = own.checkout;
+            own_services.push((checkout.name.clone(), own.prefix, renamed.services.clone()));
             absorb(into, renamed.held_by(holder_of(checkout)), &checkout.path);
         }
         if let Some(merged) = &mut merged {

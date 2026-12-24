@@ -597,11 +597,8 @@ impl Runs {
     /// only phase's rows name, in name order.
     fn phase_known(manifest: Option<&Manifest>, rows: &BTreeMap<String, StatusRow>) -> Vec<String> {
         let mut names = manifest.map(Manifest::service_apps).unwrap_or_default();
-        names.extend(
-            manifest
-                .and_then(|manifest| manifest.start_order(&[]).ok())
-                .unwrap_or_default(),
-        );
+        let units = manifest.map(Manifest::units_in_order).unwrap_or_default();
+        names.extend(units.into_iter().map(String::from));
         for name in rows.keys() {
             if !names.contains(name) {
                 names.push(name.clone());
@@ -805,7 +802,7 @@ impl Runs {
         let mut withheld = withheld;
         let selected = match manifest.selection(names) {
             Ok(selected) => selected,
-            Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown)),
+            Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown.into_name())),
         };
         let order = &selected.units;
         let alone = selected.services_alone();
@@ -827,17 +824,18 @@ impl Runs {
             unread,
         } = self.read_secrets(workspace, &id, manifest, order, &left_alone, &mut withheld);
         let blocked = build::blocked(manifest, order, &withheld);
-        let left_out = |name: &String| {
-            blocked.contains_key(name) || withheld.iter().any(|failure| &failure.unit == name)
+        let left_out = |name: &AppName| {
+            blocked.contains_key(name)
+                || withheld.iter().any(|failure| failure.unit == name.as_str())
         };
-        let starting: Vec<String> = order
+        let starting: Vec<AppName> = order
             .iter()
             .filter(|name| !left_out(name))
             .cloned()
             .collect();
         // A command line that names no unit, or names a service, starts
         // mxv's own apps too, as `Selection::All` would.
-        let mut chosen = starting.clone();
+        let mut chosen: Vec<String> = starting.iter().map(ToString::to_string).collect();
         if selected.services {
             chosen.extend(manifest.service_apps());
         }
@@ -873,7 +871,7 @@ impl Runs {
         }
         let ready_wait: Duration = starting
             .iter()
-            .filter_map(|name| manifest.unit(name).and_then(Unit::ready))
+            .filter_map(|name| manifest.unit(name.as_str()).and_then(Unit::ready))
             .map(|ready| ready.timeout)
             .sum();
         let backends = u32::try_from(manifest.backends().len()).unwrap_or(u32::MAX);
@@ -895,7 +893,7 @@ impl Runs {
         let mut planned: BTreeMap<String, Vec<ProcessNote>> = built
             .notes
             .iter()
-            .filter(|(name, _)| starting.contains(name))
+            .filter(|(name, _)| starting.iter().any(|unit| unit.as_str() == *name))
             .map(|(name, notes)| (name.clone(), notes.clone()))
             .collect();
         for (name, notes) in fell_back {
@@ -924,7 +922,7 @@ impl Runs {
             .into_iter()
             .filter(|name| reached.contains(name.as_str()))
             .collect();
-        shown.extend(starting);
+        shown.extend(starting.into_iter().map(String::from));
         let mut statuses: Vec<ProcessStatus> = shown
             .iter()
             .map(|name| {
@@ -949,14 +947,15 @@ impl Runs {
     fn blocked_statuses(
         workspace: &Workspace,
         manifest: &Manifest,
-        order: &[String],
-        blocked: &BTreeMap<String, String>,
+        order: &[AppName],
+        blocked: &BTreeMap<AppName, AppName>,
         rows: &BTreeMap<String, StatusRow>,
     ) -> Vec<ProcessStatus> {
         order
             .iter()
             .filter_map(|name| {
                 let needs = blocked.get(name)?;
+                let name = name.as_str();
                 let row = rows.get(name);
                 let mut status = Self::phase_unit_status(workspace, Some(manifest), name, row);
                 // A unit that already ran is left as it was, and keeps
@@ -971,7 +970,7 @@ impl Runs {
                     )
                 };
                 status.notes.push(ProcessNote::NotStarted {
-                    needs: needs.clone(),
+                    needs: needs.to_string(),
                     message,
                 });
                 Some(status)

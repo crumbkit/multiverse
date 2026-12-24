@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::manifest::{Manifest, ManifestError, ManifestProblem, OtherUnit};
+use crate::testing::{merged, texts};
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let result = Manifest::parse(text, Path::new("/repo/mxv.toml"));
@@ -32,7 +33,7 @@ fn a_unit_of_another_checkout_in_depends_on_is_kept_apart_from_the_files_own_uni
     )
     .unwrap();
     let web = &manifest.processes["web"];
-    assert_eq!(web.depends_on, ["db"]);
+    assert_eq!(texts(&web.depends_on), ["db"]);
     assert_eq!(web.other_units, [other("auth", "api", false, 6)]);
     assert_eq!(web.other_units[0].reference(), "auth/api");
 }
@@ -145,7 +146,7 @@ fn renaming_a_manifest_keeps_the_units_of_other_checkouts_and_the_oneshot_key() 
     let manifest =
         parse("[processes.seed]\nargv = [\"true\"]\noneshot = true\ndepends_on = [\"auth/api\"]\n")
             .unwrap();
-    let renamed = manifest.renamed(&|name| format!("web-{name}"));
+    let renamed = merged(&manifest, "web");
     let seed = &renamed.processes["web-seed"];
     assert!(seed.oneshot);
     assert_eq!(seed.other_units, [other("auth", "api", false, 4)]);
