@@ -123,10 +123,7 @@ const HELP: Help = Help::new()
             .effects(Effects::read_only())
             .document(SHOW),
         Leaf::new(&["cd"])
-            .examples(&[Example::new(
-                &["reading-list"],
-                "Print the directory of the workspace reading-list",
-            )])
+            .examples(&[Example::new(&["reading-list"], "Print the directory of the workspace reading-list")])
             .effects(Effects::read_only())
             .document(CD),
         Leaf::new(&["needs"])
@@ -422,7 +419,9 @@ pub(crate) enum Verb {
     List(ListArgs),
     /// Show workspaces by name, in the order given.
     Show(ShowArgs),
-    /// Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it.
+    /// Print the directory of a workspace or of one of its checkouts.
+    ///
+    /// Enter a workspace with `mxv cd NAME && cd "$(mxv cd NAME)"`, and join the next command with `&&` too, because a failed `mxv cd` leaves the shell where it was.
     Cd(CdArgs),
     /// Check that each secret the manifest declares works, and list every sign-in that is needed.
     ///

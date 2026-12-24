@@ -1,4 +1,4 @@
-Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
+Print the directory of a workspace or of one of its checkouts
 
 Usage: mxv cd [OPTIONS] <NAME> [CHECKOUT]
 

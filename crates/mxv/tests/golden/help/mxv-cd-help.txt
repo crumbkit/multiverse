@@ -1,4 +1,6 @@
-Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
+Print the directory of a workspace or of one of its checkouts.
+
+Enter a workspace with `mxv cd NAME && cd "$(mxv cd NAME)"`, and join the next command with `&&` too, because a failed `mxv cd` leaves the shell where it was.
 
 Usage: mxv cd [OPTIONS] <NAME> [CHECKOUT]
 

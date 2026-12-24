@@ -75,6 +75,21 @@ workspace may need to act on.
   multiverse's `ExecEnd::Exited` and `TaskEnd::Exited` hold a
   `ChildStatus`.
 
+### Fixed
+
+- The line that mxv teaches for entering a workspace is now `mxv cd NAME && cd
+  "$(mxv cd NAME)"`. The line that it taught before stayed in the current
+  directory and succeeded when `mxv cd` failed, so the next command ran in the
+  wrong directory. `mxv cd` itself does not change.
+  - The new line stands in `mxv cd --help`, the mxv skill, the README and the
+    `AGENTS.md` that mxv writes into a workspace. The `AGENTS.md` of an existing
+    workspace keeps the old line until `mxv add` writes the file again. `mxv
+    archive` keeps that file as one that you edited, and `mxv restore` puts it
+    back as it was.
+  - The help and the skill say to join the next command with `&&` too.
+  - The summary of `mxv cd` and the description of `mxv/cd/v1` say what the
+    command prints, and show no shell line.
+
 ## [0.17.0] - 2026-12-24
 
 ### Added

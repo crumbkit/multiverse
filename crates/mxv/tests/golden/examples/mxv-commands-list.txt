@@ -4,7 +4,7 @@ mxv new         Create a workspace with its own clone of each repository, on a n
 mxv add         Add a clone of a repository to a workspace, on the workspace's branch
 mxv list        List the workspaces
 mxv show        Show workspaces by name, in the order given
-mxv cd          Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
+mxv cd          Print the directory of a workspace or of one of its checkouts
 mxv preflight   Check that each secret the manifest declares works, and list every sign-in that is needed
 mxv needs       Print what each checkout needs from other repositories, and what it provides to them
 mxv definition  Print the service definition of one checkout: what its repository needs, provides and runs
