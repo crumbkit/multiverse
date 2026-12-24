@@ -1344,13 +1344,15 @@ sandbox and stream setup, and the rule that picks the scope:
 | --- | --- | --- |
 | Sandboxed host command | `Scope::Session` | the launcher, and after its `setsid` the group of the session it leads |
 | Copied output | `Scope::Group` | the group that the command leads |
-| Inherited streams, none a terminal | `Scope::Group` | the group that the command leads |
+| Inherited streams, no terminal | `Scope::Group` | the group that the command leads |
 | Inherited streams with a terminal | `Scope::Child` | the command alone |
 
-A command that inherits a terminal stays in the host program's process
-group, because in a group of its own it would be in the terminal's
-background and its first read of the terminal would stop it with
-`SIGTTIN`. `Phase::exec` reports how the command ended (`ExecOutcome`:
+A command inherits a terminal when one of the host program's standard
+streams is a terminal or when the host program's session has a controlling
+terminal, which a command reaches through `/dev/tty`. Such a command stays
+in the host program's process group, because in a group of its own it would
+be in the terminal's background, and its first read of the terminal, or its
+first change to it, would stop it with `SIGTTIN` or `SIGTTOU`. `Phase::exec` reports how the command ended (`ExecOutcome`:
 ended, timed out or cancelled), crumbkit-process's `Status`, and whether
 processes of its group or session still ran when it ended by itself,
 which the run then stopped.

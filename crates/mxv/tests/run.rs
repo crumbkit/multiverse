@@ -812,6 +812,13 @@ fn sigterm_to_mxv_exec_with_no_unit_ends_the_command_then_mxv_and_writes_an_inte
 fn sigterm_to_mxv_ends_the_task_and_every_process_it_started() {
     use std::os::unix::process::ExitStatusExt as _;
 
+    // mxv inherits this test's session. With a controlling terminal, as
+    // under a person's shell, phase keeps the task in mxv's process group so
+    // the terminal cannot stop it, and signals the task alone, so the case
+    // runs only without one, as in CI.
+    if fs::File::open("/dev/tty").is_ok() {
+        return;
+    }
     let setup = Setup::new();
     let script = format!("sleep 60 & echo $! > child; {}", waits_for_finish(""));
     let checkout = setup.workspace("triage", Some(&task("check", &script)));

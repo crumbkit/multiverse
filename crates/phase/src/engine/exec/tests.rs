@@ -1278,14 +1278,19 @@ fn a_cancel_kills_a_group_member_that_ignores_term_after_the_leader_exits() {
     }
 }
 
-/// Waits until `output` holds a whole line, and returns the process id
-/// that its first line names.
+/// Waits until `output` holds a line that is a number, and returns the
+/// process id that the first such line names.
 fn first_pid(output: &Output) -> rustix::process::Pid {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
+        // A sandboxed command's launcher is this test binary, whose test
+        // harness prints lines of its own first.
         let text = output.text();
-        if let Some((line, _)) = text.split_once('\n') {
-            return rustix::process::Pid::from_raw(line.trim().parse().unwrap()).unwrap();
+        let pid = text
+            .lines()
+            .find_map(|line| line.trim().parse::<i32>().ok());
+        if let Some(pid) = pid {
+            return rustix::process::Pid::from_raw(pid).unwrap();
         }
         assert!(Instant::now() < deadline, "the command printed no pid");
         crate::clock::pause(Duration::from_millis(20));

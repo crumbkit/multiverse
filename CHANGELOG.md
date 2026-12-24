@@ -9,12 +9,13 @@ workspace may need to act on.
 
 - A background process that a command of `mxv exec` or a task of `mxv
   run` starts no longer outlives the command when mxv's standard input,
-  output and error are not terminals, such as under a script, a pipe or
-  an agent. Such a command now runs in a process group of its own, and
+  output and error are not terminals and mxv has no controlling terminal,
+  such as under an agent, a service or a CI job. Such a command now runs in a process group of its own, and
   mxv stops what is left of that group when the command exits, when a
   `SIGTERM` reaches mxv, and on a cancel. A process that must keep running
-  belongs in `mxv.toml` as a process. A command with a terminal still
-  shares mxv's process group, so the terminal's Ctrl-C reaches it, and its
+  belongs in `mxv.toml` as a process. A command with a terminal, as a
+  standard stream or as mxv's controlling terminal, still shares mxv's
+  process group, so the terminal's Ctrl-C reaches it, and its
   background processes still outlive it.
 - A build of `mxv up` or `mxv restart` that leaves a process in its
   process group, such as a compiler's daemon, now has that process

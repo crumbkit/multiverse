@@ -125,7 +125,8 @@ pub enum ExecIo {
     ///
     /// An unsandboxed host command, and the `docker exec` of a container
     /// command, run in the caller's process group when any of the caller's
-    /// standard streams is a terminal, or when `terminal` holds. When the
+    /// standard streams is a terminal, when `terminal` holds, or when the
+    /// caller's session has a controlling terminal. When the
     /// caller runs in the foreground of that terminal, the command does
     /// too, so the terminal sends Ctrl-C and Ctrl-Z to the caller and the
     /// command alike, and the command may read the terminal. A container's
@@ -136,9 +137,10 @@ pub enum ExecIo {
     /// deadline then stops only the command's own process, so processes
     /// that it started may survive it.
     ///
-    /// When none of the caller's standard streams is a terminal, such as a
-    /// command whose caller runs from a script or a pipe, the command runs
-    /// in a process group of its own. A cancel or the deadline then ends
+    /// When none of the caller's standard streams is a terminal and the
+    /// caller has no controlling terminal, such as a command whose caller
+    /// runs under a service, an agent or a CI job, the command runs in a
+    /// process group of its own. A cancel or the deadline then ends
     /// the whole group, and so does the command's own exit: a process that
     /// it left running in its group is stopped when it exits, and
     /// [`ExecFinished::survivors`] reports that one was.
@@ -463,6 +465,21 @@ fn caller_has_terminal() -> bool {
     streams.0.is_terminal() || streams.1.is_terminal() || streams.2.is_terminal()
 }
 
+/// Reports whether the caller's session has a controlling terminal, which a
+/// command that it starts can reach through `/dev/tty` even when none of
+/// its standard streams is a terminal. Opening `/dev/tty` fails with
+/// `ENXIO` in a session without one. The open neither reads nor writes the
+/// terminal, and the descriptor closes at once.
+fn caller_has_controlling_terminal() -> bool {
+    use rustix::fs::{Mode, OFlags};
+    rustix::fs::open(
+        "/dev/tty",
+        OFlags::RDONLY | OFlags::NOCTTY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .is_ok()
+}
+
 /// Reports whether `exec` runs a command in the context of `process` of
 /// `app` in `plan` under the sandbox, in a session of its own.
 ///
@@ -677,14 +694,17 @@ pub(crate) struct Stop<'a> {
 ///
 /// A command that starts its own session, as the sandbox's launcher does,
 /// gets [`Scope::Session`], because a process that leads a group cannot
-/// start a session. A command that inherits a terminal gets
-/// [`Scope::Child`]: in a group of its own it would be in the terminal's
-/// background, and its first read of the terminal would stop it with
-/// `SIGTTIN`. Every other command gets [`Scope::Group`].
+/// start a session. A command that inherits a terminal, as a standard
+/// stream or as the caller's controlling terminal, gets [`Scope::Child`]:
+/// in a group of its own it would be in the terminal's background, and its
+/// first read of the terminal, or its first change to it, would stop it
+/// with `SIGTTIN` or `SIGTTOU`. Every other command gets [`Scope::Group`].
 fn scope(session: Session, io: &ExecIo) -> Scope {
     match (session, io) {
         (Session::Own, _) => Scope::Session,
-        (Session::Caller, ExecIo::Inherit { terminal }) if *terminal || caller_has_terminal() => {
+        (Session::Caller, ExecIo::Inherit { terminal })
+            if *terminal || caller_has_terminal() || caller_has_controlling_terminal() =>
+        {
             Scope::Child
         }
         (Session::Caller, ExecIo::Inherit { .. } | ExecIo::Copied { .. }) => Scope::Group,
