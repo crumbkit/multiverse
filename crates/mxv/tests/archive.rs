@@ -552,7 +552,7 @@ fn an_ignored_file_over_the_limit_refuses_the_archive_and_names_itself() {
     assert_eq!(document["code"], "mxv::archive::unkeepable", "{document}");
     assert!(
         document.to_string().contains(
-            "app: the ignored file .env is 9 bytes, over archive_max_file (4 bytes). Move it out of the workspace or delete it."
+            "app: the ignored file .env is 9 bytes, over archive_max_file (4 bytes). Move it out of the workspace. Only a person decides to delete it."
         ),
         "{document}"
     );
@@ -1645,6 +1645,22 @@ fn removing_an_archive_with_delete_volumes_refuses_while_a_live_workspace_has_it
         document["code"], "mxv::archive::volumes_in_use",
         "{document}"
     );
+    // The caller's `--yes` was about the volumes too, so a person confirms
+    // the deletion of the archive alone.
+    assert_eq!(
+        document["recovery"]["call"], "mxv remove --archived triage --dry-run",
+        "{document}"
+    );
+    let step = &document["alternatives"][0]["then"];
+    assert_eq!(
+        *step,
+        serde_json::json!({"kind": "terminal", "call": "mxv remove --archived triage"})
+    );
+    let args = ["remove", "--archived", "triage"];
+    let answered = Prompted::of(&setup, &args).answer("y");
+    assert!(answered.contains("\"done\""), "{answered}");
+    assert!(!path.exists());
+    assert!(setup.checkout().is_dir());
 }
 
 #[test]
@@ -1681,11 +1697,9 @@ fn a_restore_without_its_mirror_refuses_and_from_origin_rebuilds_it() {
         document["code"], "mxv::restore::mirror_missing",
         "{document}"
     );
-    assert!(
-        document["recovery"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("--from-origin"),
+    assert_eq!(
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv restore triage --from-origin"}),
         "{document}"
     );
     assert!(!Path::new(&mirror).exists(), "the refusal made a mirror");
@@ -1798,9 +1812,9 @@ fn run_call(setup: &Setup, call: &Value) -> (i32, Value) {
 }
 
 /// Refuses `mxv archive -w triage --yes` for the declared test results,
-/// checks that the refusal keeps its code and offers the steps in order,
-/// runs the read-only first step, then the step that deletes the declared
-/// paths, and checks what each deleted.
+/// checks that the refusal keeps its code and offers the steps in order, runs
+/// the step that deletes the declared paths, and checks what it deleted.
+/// tests/archive_steps.rs takes the other steps.
 fn clean_as_the_refusal_names(setup: &Setup) {
     let checkout = setup.checkout();
     let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
@@ -1813,46 +1827,21 @@ fn clean_as_the_refusal_names(setup: &Setup) {
         document["fields"]["paths"][0], "app: web/test-results/",
         "{document}"
     );
-    let mut steps = vec![document["recovery"].clone()];
-    steps.extend(document["alternatives"].as_array().unwrap().iter().cloned());
+    // tests/archive_steps.rs takes each step, and this one checks the clean
+    // that a person confirms, with the `--yes` that answers it.
+    let step = &document["alternatives"][0]["then"];
     assert_eq!(
-        steps,
-        vec![
-            serde_json::json!({
-                "kind": "run",
-                "call": "mxv clean triage --disposable --idle 0s --dry-run",
-            }),
-            serde_json::json!({
-                "kind": "after",
-                "repair": "check that the paths that this error lists hold nothing you want to keep",
-                "then": {
-                    "kind": "run",
-                    "call": "mxv clean triage --disposable --idle 0s --yes",
-                },
-            }),
-            serde_json::json!({"kind": "terminal", "call": "mxv archive --workspace triage"}),
-            serde_json::json!({
-                "kind": "run",
-                "call": "mxv archive --workspace triage --force --yes",
-            }),
-        ],
-        "{document}"
+        *step,
+        serde_json::json!({
+            "kind": "terminal",
+            "call": "mxv clean triage --disposable --idle 0s",
+        })
     );
-    let dry_run = words(&document["recovery"]["call"]);
-    let output = setup
-        .command(&setup.root())
-        .args(&dry_run)
-        .output()
-        .unwrap();
-    let printed = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{printed}");
-    // The dry run as the refusal prints it shows the workspace's row, and
-    // the row's paths are long fields that the text leaves out; the
-    // refusal's own message is what lists the paths.
-    assert!(printed.contains("triage"), "{printed}");
-    assert!(!printed.contains("test-results"), "{printed}");
     assert!(checkout.join("web/test-results/report.html").exists());
-    let (exit, cleaned) = run_call(setup, &document["alternatives"][0]["then"]["call"]);
+    let (exit, cleaned) = run_call(
+        setup,
+        &Value::from(format!("{} --yes", step["call"].as_str().unwrap())),
+    );
     assert_eq!(exit, 0, "{cleaned}");
     assert!(!checkout.join("web/test-results").exists(), "{cleaned}");
 }
@@ -2933,7 +2922,7 @@ fn the_unfinished_refusals_of_a_retired_archive_whose_workspace_was_removed_name
         assert_eq!(exit, 1, "{args:?}: {document}");
         assert_eq!(document["code"], code, "{document}");
         let text = recovery(&document);
-        assert!(text.contains("mxv archive -w triage"), "{text}");
+        assert!(text.contains("mxv archive --workspace triage"), "{text}");
         assert!(!text.contains("mxv repair"), "{text}");
     }
 }
@@ -2950,8 +2939,8 @@ fn a_retiring_archive_beside_a_newer_workspace_names_repair_that_moves_it_aside(
     assert_eq!(document["code"], "mxv::archive::name_taken");
     let text = recovery(&document);
     assert!(text.contains("mxv repair triage"), "{text}");
-    assert!(text.contains("moves the earlier archive aside"), "{text}");
-    assert!(!text.contains("dated name"), "{text}");
+    let message = document["message"].as_str().unwrap();
+    assert!(message.ends_with("a repair moves it aside"), "{message}");
 }
 
 #[test]
@@ -2966,7 +2955,11 @@ fn a_retired_archive_beside_a_newer_workspace_names_repair_that_finishes_it_unde
     assert_eq!(document["code"], "mxv::archive::name_taken");
     let text = recovery(&document);
     assert!(text.contains("mxv repair triage"), "{text}");
-    assert!(text.contains("under a dated name"), "{text}");
+    let message = document["message"].as_str().unwrap();
+    assert!(
+        message.contains("a repair finishes it under a dated name"),
+        "{message}"
+    );
 }
 
 /// Takes the `state` key out of the record of `triage`, as an older mxv
@@ -3047,8 +3040,19 @@ fn remove_archived_reports_archive_changed_when_the_archive_was_replaced() {
 
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::changed", "{document}");
-    let text = recovery(&document);
-    assert!(text.contains("mxv remove --archived triage"), "{text}");
+    assert_eq!(
+        document["recovery"]["then"],
+        serde_json::json!({"kind": "run", "call": "mxv remove --archived triage --delete-volumes --dry-run"}),
+        "{document}"
+    );
+    let step = &document["alternatives"][0];
+    assert_eq!(
+        step["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv remove --archived triage --delete-volumes"}),
+        "{document}"
+    );
+    let check = step["repair"].as_str().unwrap();
+    assert!(check.contains("docker volumes"), "{check}");
     let kept: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
     assert_eq!(kept["state"], "archived", "{kept}");
     assert_eq!(kept["id"], replaced_id.as_str(), "{kept}");
@@ -3057,6 +3061,16 @@ fn remove_archived_reports_archive_changed_when_the_archive_was_replaced() {
         "{}",
         docker.logged()
     );
+    let again = [
+        "remove",
+        "--archived",
+        "triage",
+        "--delete-volumes",
+        "--yes",
+    ];
+    let (exit, document) = setup.run_with_docker(&docker, &again);
+    assert_eq!(exit, 0, "{document}");
+    assert!(!record.exists());
 }
 
 /// The fake docker of a test of an archive's volumes. It lists the volumes
@@ -3368,8 +3382,19 @@ fn an_archive_refuses_a_volume_that_the_question_did_not_name() {
 
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::changed", "{document}");
-    let text = recovery(&document);
-    assert!(text.contains("mxv archive -w triage"), "{text}");
+    assert_eq!(
+        document["recovery"]["then"],
+        serde_json::json!({"kind": "run", "call": "mxv archive --workspace triage --delete-volumes --dry-run"}),
+        "{document}"
+    );
+    let step = &document["alternatives"][0];
+    assert_eq!(
+        step["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv archive --workspace triage --delete-volumes"}),
+        "{document}"
+    );
+    let check = step["repair"].as_str().unwrap();
+    assert!(check.contains("docker volumes"), "{check}");
     assert!(
         !docker.logged().contains("volume rm"),
         "{}",
@@ -3378,6 +3403,9 @@ fn an_archive_refuses_a_volume_that_the_question_did_not_name() {
     assert!(setup.checkout().is_dir());
     assert!(state.join("workspaces/triage.json").exists());
     assert!(!state.join("archives/triage").exists());
+    let again = ["archive", "-w", "triage", "--delete-volumes", "--yes"];
+    let (exit, document) = setup.run_with_docker(&docker, &again);
+    assert_eq!(exit, 0, "{document}");
 }
 
 #[test]
@@ -3420,6 +3448,15 @@ fn an_archive_refuses_a_unit_that_started_after_the_question_and_mxv_up_runs_mea
     let (exit, document) = archived;
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::changed", "{document}");
+    // The caller's `--delete-volumes` can lose data, so a person runs it.
+    assert_eq!(
+        document["alternatives"][0]["then"],
+        serde_json::json!({
+            "kind": "terminal",
+            "call": "mxv archive --workspace triage --delete-volumes",
+        }),
+        "{document}"
+    );
     assert_eq!(status["data"][0]["state"], "running", "{status}");
     assert!(
         !docker.logged().contains("volume rm"),
@@ -3427,6 +3464,30 @@ fn an_archive_refuses_a_unit_that_started_after_the_question_and_mxv_up_runs_mea
         docker.logged()
     );
     assert!(setup.checkout().is_dir());
+    setup.archive();
+}
+
+#[test]
+fn a_plain_archive_whose_workspace_changed_while_it_asked_can_run_again() {
+    let setup = Setup::new();
+    let prompted = Prompted::start(&setup, &[]);
+    let (exit, document) = setup.run(&["remove", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.run(&["new", "triage", "--repo", "app"]);
+    assert_eq!(exit, 0, "{document}");
+
+    let shown = prompted.answer("y");
+
+    assert!(shown.contains("mxv::archive::changed"), "{shown}");
+    // The caller gave no flag that can lose work, so the step is the command.
+    assert!(
+        shown.contains(
+            "\"repair\":\"look at the workspace as it now stands\",\"then\":{\"kind\":\"retry\"}"
+        ),
+        "{shown}"
+    );
+    assert!(!shown.contains("alternatives"), "{shown}");
+    setup.archive();
 }
 
 impl Setup {
@@ -3567,7 +3628,7 @@ fn a_restore_of_an_archive_whose_origin_has_a_query_refuses_before_any_clone() {
         (
             "https://gitea.b\u{fc}cher.example/acme/s3cret",
             "records an origin whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so restore made nothing",
-            "make the workspace again with `mxv new`, or change the origin in the archive's record for the clone app to a URL with its host in ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone",
+            "to a URL with its host in ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone",
         ),
         (
             "https://example.invalid:99999/acme/s3cret",

@@ -358,7 +358,12 @@ fn a_removal_that_cannot_delete_the_run_files_is_unfinished_and_its_recovery_del
     assert_eq!(document["code"], "mxv::remove::unfinished", "{document}");
     assert_eq!(
         document["recovery"],
-        serde_json::json!({"kind": "run", "call": "mxv repair --orphans"}),
+        serde_json::json!({"kind": "run", "call": "mxv repair --orphans --dry-run"}),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv repair --orphans"}),
         "{document}"
     );
     assert!(!workspace.exists());
@@ -559,23 +564,20 @@ esac
         write_text(&self.archive_record(), &archive.to_string());
     }
 
-    /// Checks that `failure` says, before the first command that it says to
-    /// run, that the commands of an archive can delete the directory of
+    /// Checks that `failure` says in its message, which prints before the
+    /// first step, that the commands of an archive can delete the directory of
     /// `triage`, where it is, and to move files out of it.
     fn assert_names_directory(&self, failure: &Value, case: &str) {
         let message = failure["message"].as_str().unwrap();
         let directory = self.setup.workspace("triage");
         let warning = format!(
-            " `mxv remove --archived triage` and `mxv restore triage` can also delete the workspace's directory {}, so first move the files that you want to keep out of it. ",
+            " `mxv remove --archived triage` and `mxv restore triage` can also delete the workspace's directory {}, so first move the files that you want to keep out of it",
             directory.display()
         );
         let (_, after) = message
             .split_once(&warning)
             .unwrap_or_else(|| panic!("{case}: the failure has no warning: {message}"));
-        assert!(
-            after.starts_with("To delete what remains, run "),
-            "{case}: {message}"
-        );
+        assert!(!after.contains("mxv "), "{case}: {message}");
     }
 
     /// Writes the pin of the first checkout of `archive` when `there`, and
@@ -692,43 +694,39 @@ fn volume_hash(text: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// Returns the commands that `failure` says to run to delete everything,
-/// and checks that the first is its recovery.
+/// Returns the command lines of the steps of `failure`, in order.
 fn in_order(failure: &Value) -> Vec<String> {
-    let message = failure["message"].as_str().unwrap();
-    let (_, steps) = message
-        .split_once("To delete what remains, run ")
-        .unwrap_or_else(|| panic!("the failure names no commands in order: {message}"));
-    let steps = steps.split(". ").next().unwrap();
-    let commands: Vec<String> = steps
-        .split('`')
-        .filter(|text| text.starts_with("mxv ") && !text.starts_with("mxv restore"))
-        .map(ToOwned::to_owned)
-        .collect();
-    assert_eq!(
-        failure["recovery"],
-        serde_json::json!({"kind": "run", "call": commands[0]}),
-        "{failure}"
-    );
-    commands
+    let others = failure["alternatives"].as_array().into_iter().flatten();
+    std::iter::once(&failure["recovery"])
+        .chain(others)
+        .map(|step| {
+            let step = if step["kind"] == "after" {
+                &step["then"]
+            } else {
+                step
+            };
+            step["call"].as_str().unwrap().to_owned()
+        })
+        .collect()
 }
 
 #[test]
 fn an_unfinished_removal_beside_its_stopped_archive_names_the_commands_that_delete_everything() {
-    for (state, expected) in [
-        (
-            "retiring",
-            &[
-                "mxv repair triage",
-                "mxv repair --orphans --delete-aside",
-                "mxv repair --orphans --delete-volumes",
-            ][..],
-        ),
+    let aside = &[
+        "mxv repair triage",
+        "mxv repair --orphans --delete-aside",
+        "mxv repair --orphans --delete-volumes",
+    ][..];
+    for (state, pinned, expected) in [
+        ("retiring", true, aside),
+        ("retired", false, aside),
         (
             "retired",
+            true,
             &[
                 "mxv archive --workspace triage",
                 "mxv remove --archived triage --delete-volumes",
+                "mxv repair --orphans --delete-volumes",
             ][..],
         ),
     ] {
@@ -736,10 +734,11 @@ fn an_unfinished_removal_beside_its_stopped_archive_names_the_commands_that_dele
             let leftover = Leftover::new();
             let id = leftover.id();
             leftover.stopped_archive(state, true);
+            leftover.pin(&read_json(&leftover.archive_record()), pinned);
 
             let failure = leftover.unfinished(blocked);
 
-            let case = format!("{state}, {blocked:?}");
+            let case = format!("{state}, pinned: {pinned}, {blocked:?}");
             let message = failure["message"].as_str().unwrap();
             assert!(message.contains("archive of triage"), "{case}: {message}");
             leftover.assert_names_directory(&failure, &case);
@@ -765,16 +764,21 @@ fn an_unfinished_removal_beside_its_finished_archive_names_the_commands_that_del
     // says that containers had run, and it never deletes run files.
     let archived = "mxv remove --archived triage";
     let archived_volumes = "mxv remove --archived triage --delete-volumes";
+    let kept = "mxv restore triage --dry-run";
     let orphans = "mxv repair --orphans";
     let orphan_volumes = "mxv repair --orphans --delete-volumes";
     for (blocked, containers_ran, expected) in [
-        (Blocked::RunFiles, true, &[archived_volumes, orphans][..]),
-        (Blocked::Logs, true, &[archived_volumes, orphans]),
-        (Blocked::Volumes, true, &[archived_volumes]),
-        (Blocked::ServiceData, true, &[archived]),
-        (Blocked::RunFiles, false, &[archived, orphan_volumes]),
-        (Blocked::Volumes, false, &[archived, orphan_volumes]),
-        (Blocked::ServiceData, false, &[archived]),
+        (
+            Blocked::RunFiles,
+            true,
+            &[kept, archived_volumes, orphans][..],
+        ),
+        (Blocked::Logs, true, &[kept, archived_volumes, orphans]),
+        (Blocked::Volumes, true, &[kept, archived_volumes]),
+        (Blocked::ServiceData, true, &[kept, archived]),
+        (Blocked::RunFiles, false, &[kept, archived, orphan_volumes]),
+        (Blocked::Volumes, false, &[kept, archived, orphan_volumes]),
+        (Blocked::ServiceData, false, &[kept, archived]),
     ] {
         let case = format!("{blocked:?}, containers ran: {containers_ran}");
         let leftover = Leftover::new();
@@ -784,11 +788,8 @@ fn an_unfinished_removal_beside_its_finished_archive_names_the_commands_that_del
         let failure = leftover.unfinished(blocked);
 
         assert_eq!(in_order(&failure), expected, "{case}");
+        assert_eq!(failure["alternatives"][0]["then"]["kind"], "terminal");
         let message = failure["message"].as_str().unwrap();
-        assert!(
-            message.contains("which after you confirm deletes the archive"),
-            "{case}: {message}"
-        );
         assert!(
             !message.contains("until a repair deletes"),
             "{case}: {message}"
@@ -829,14 +830,29 @@ fn an_unfinished_removal_beside_the_archive_of_a_killed_restore_names_the_direct
         let commands = in_order(&failure);
         assert_eq!(
             commands,
-            ["mxv remove --archived triage --delete-volumes"],
+            [
+                "mxv restore triage --dry-run",
+                "mxv remove --archived triage --delete-volumes"
+            ],
             "{case}"
         );
+        // The note is the person's when no restore marked the directory as
+        // its own, so the directory is in the way of a restore.
+        let check = failure["recovery"]["repair"].as_str().unwrap();
+        let in_the_way = check.starts_with("move the workspace's directory out of the way, ");
+        assert_eq!(in_the_way, !marked, "{case}: {check}");
+        if in_the_way {
+            let aside = leftover.setup.root().join("aside");
+            fs::rename(note.parent().unwrap(), &aside).unwrap();
+            leftover.run_each(&commands[..1]);
+            fs::rename(&aside, note.parent().unwrap()).unwrap();
+        }
+        let commands = &commands[usize::from(in_the_way)..];
         if command == "restore" {
             leftover.run_each(&["mxv restore triage".to_owned()]);
             assert_eq!(fs::read_to_string(&note).unwrap(), "archived\n", "{case}");
         } else {
-            leftover.run_each(&commands);
+            leftover.run_each(commands);
             assert_eq!(note.exists(), !marked, "{case}");
         }
     }
@@ -854,20 +870,15 @@ fn an_unfinished_removal_beside_a_retired_archive_names_the_repair_for_volumes_t
 
     let failure = leftover.unfinished(Blocked::Volumes);
 
-    leftover.run_each(&in_order(&failure));
+    let commands = in_order(&failure);
+    let (last, first) = commands.split_last().unwrap();
+    leftover.run_each(first);
     let volume = leftover
         .volumes
         .join(format!("phase-{}.data", volume_hash(&id)));
     assert!(volume.exists());
-    let message = failure["message"].as_str().unwrap();
-    let repair = "mxv repair --orphans --delete-volumes";
-    assert!(
-        message.contains(&format!(
-            ". If the archive was made before any container ran, (2) keeps the docker volumes, and `{repair}` then deletes them. That repair lists everything that no record names, "
-        )),
-        "{message}"
-    );
-    leftover.run_each(&[repair.to_owned()]);
+    assert_eq!(last, "mxv repair --orphans --delete-volumes");
+    leftover.run_each(std::slice::from_ref(last));
     leftover.assert_gone(&id, "retired, no container ran");
     leftover.assert_no_orphans("retired, no container ran");
 }
@@ -912,10 +923,11 @@ fn an_unfinished_removal_without_an_archive_names_only_the_repair_that_deletes_e
             "{case}: {message}"
         );
         assert_eq!(
-            failure["recovery"],
-            serde_json::json!({"kind": "run", "call": command}),
+            in_order(&failure),
+            [&format!("{command} --dry-run"), command],
             "{case}: {failure}"
         );
+        assert_eq!(failure["alternatives"][0]["then"]["kind"], "terminal");
         leftover.run_each(&[command.to_owned()]);
         leftover.assert_gone(&id, &case);
         leftover.assert_no_orphans(&case);
@@ -936,10 +948,11 @@ fn an_unfinished_removal_that_left_only_its_run_directory_keeps_the_finished_arc
 
     let command = "mxv repair --orphans";
     assert_eq!(
-        failure["recovery"],
-        serde_json::json!({"kind": "run", "call": command}),
+        in_order(&failure),
+        [&format!("{command} --dry-run"), command],
         "{failure}"
     );
+    assert_eq!(failure["alternatives"][0]["then"]["kind"], "terminal");
     let message = failure["message"].as_str().unwrap();
     assert!(
         message.contains(". Its run files remain until a repair deletes them. "),
@@ -965,7 +978,11 @@ fn an_unfinished_removal_whose_finished_archive_holds_only_the_logs_names_the_ar
     let commands = in_order(&failure);
     assert_eq!(
         commands,
-        ["mxv remove --archived triage", "mxv repair --orphans"]
+        [
+            "mxv restore triage --dry-run",
+            "mxv remove --archived triage",
+            "mxv repair --orphans"
+        ]
     );
     leftover.run_each(&commands);
     leftover.assert_gone(&id, "the logs");
@@ -979,10 +996,14 @@ fn the_finished_archive_that_an_unfinished_removal_names_can_be_kept_and_a_dry_r
         let id = leftover.id();
         leftover.finished_archive(true);
         let failure = leftover.unfinished(Blocked::Volumes);
-        let message = failure["message"].as_str().unwrap();
-        assert!(
-            message.contains("If you keep the archive, the docker volumes and the service data stay, and `mxv restore triage --dry-run` checks whether the commits that a restore needs are still there"),
-            "{message}"
+        assert_eq!(
+            failure["recovery"],
+            serde_json::json!({
+                "kind": "after",
+                "repair": "keep the archive, with which the docker volumes and the service data stay, and check that the commits that a restore needs are still there",
+                "then": {"kind": "run", "call": "mxv restore triage --dry-run"},
+            }),
+            "{failure}"
         );
         // A restore deletes the pins before the record, so it may have
         // stopped between them.
@@ -1025,12 +1046,10 @@ fn an_unfinished_removal_whose_run_files_an_older_stopped_archive_holds_names_th
         );
         leftover.run_each(&commands);
         leftover.assert_gone(&newer, state);
-        let message = failure["message"].as_str().unwrap();
+        let check = failure["alternatives"][0]["repair"].as_str().unwrap();
         assert!(
-            message.contains(
-                "it keeps each archive that a repair moved aside and what that archive holds"
-            ),
-            "{state}: {message}"
+            check.ends_with(", and keeps each archive that a repair moved aside"),
+            "{state}: {check}"
         );
         // The first command moved a `retiring` archive aside.
         let kept = leftover.text(&["repair", "--orphans", "--dry-run"]);
@@ -1062,10 +1081,11 @@ fn an_unfinished_removal_that_no_stopped_archive_holds_back_runs_repair_orphans(
 
         let command = "mxv repair --orphans --delete-volumes";
         assert_eq!(
-            failure["recovery"],
-            serde_json::json!({"kind": "run", "call": command}),
+            in_order(&failure),
+            [&format!("{command} --dry-run"), command],
             "{failure}"
         );
+        assert_eq!(failure["alternatives"][0]["then"]["kind"], "terminal");
         let message = failure["message"].as_str().unwrap();
         assert!(!message.contains("archive of triage"), "{message}");
         leftover.run_each(&[command.to_owned()]);
@@ -1103,7 +1123,7 @@ fn the_dry_run_that_an_unfinished_removal_names_lists_what_other_removed_workspa
         "{message}"
     );
     let call = failure["recovery"]["call"].as_str().unwrap();
-    let args: Vec<&str> = call.split(' ').skip(1).chain(["--dry-run"]).collect();
+    let args: Vec<&str> = call.split(' ').skip(1).collect();
     let listed = leftover.text(&args);
     for name in volumes
         .iter()
@@ -1133,8 +1153,12 @@ fn the_repair_without_delete_volumes_that_an_unfinished_removal_names_keeps_dock
         message.contains("That repair keeps docker data volumes, lists everything else that no record names, including what other removed workspaces left"),
         "{message}"
     );
-    let call = failure["recovery"]["call"].as_str().unwrap();
-    assert_eq!(call, "mxv repair --orphans", "{failure}");
+    let calls = in_order(&failure);
+    assert_eq!(
+        calls,
+        ["mxv repair --orphans --dry-run", "mxv repair --orphans"],
+        "{failure}"
+    );
     let (exit, document) = leftover.json(&["repair", "--orphans", "--dry-run"]);
     assert_eq!(exit, 0, "{document}");
     let listed = document.to_string();
@@ -1144,7 +1168,7 @@ fn the_repair_without_delete_volumes_that_an_unfinished_removal_names_keeps_dock
         "{document}"
     );
     assert!(!listed.contains(&volume), "{document}");
-    leftover.run_each(&[call.to_owned()]);
+    leftover.run_each(&calls[1..]);
     assert!(!services.exists());
     assert!(leftover.volumes.join(&volume).exists());
 }

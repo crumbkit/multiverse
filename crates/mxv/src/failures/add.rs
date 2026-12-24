@@ -11,7 +11,7 @@ use super::MxvFailure;
 use crate::cli::AddArgs;
 
 /// The clap id of `--dry-run`, which `crumbkit::DryRun` gives it.
-const DRY_RUN: &str = "crumbkit_dry_run";
+pub(super) const DRY_RUN: &str = "crumbkit_dry_run";
 
 /// What the caller gave to `mxv add`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -123,7 +123,7 @@ fn add_to(workspace: &str) -> Call {
 /// Returns `call` with `path` as the value of the argument `id`, or with
 /// the argument's placeholder when `path` is not UTF-8, because no call
 /// holds such a path as the caller typed it.
-fn path_value(call: Call, id: &'static str, path: &Path) -> Call {
+pub(crate) fn path_value(call: Call, id: &'static str, path: &Path) -> Call {
     match path.to_str() {
         Some(path) => call.value(id, path),
         None => call.arg(id),

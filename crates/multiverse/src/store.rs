@@ -71,7 +71,7 @@ pub enum Created {
 }
 
 /// The records that [`Store::list`] found.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Records {
     /// Each record that the store could read, in name order.

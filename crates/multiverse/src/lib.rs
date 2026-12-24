@@ -67,7 +67,7 @@ pub use crate::archive::{
     OLDER_ARCHIVE_VERSION, OtherFiles, PortChange, PutBack, RestoreMark, RestoreOptions,
     RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, RootEntry, RootKind,
     StoppedBranch, StoppedRestore, Uncommitted, Unkeepable, Unkept, UnkeptKind, Unrestored,
-    WIP_MESSAGE,
+    UnusableReason, WIP_MESSAGE, path_is_free,
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames,

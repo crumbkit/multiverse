@@ -13,7 +13,7 @@ use crumbkit::{Age, Run};
 use multiverse::{ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState, Workspaces};
 
 use super::{Candidate, CleanRow, CleanState, busy};
-use crate::archive::failure::admitted;
+use crate::archive::failure::{Asked, Given};
 use crate::archive::{self, ArchiveArgs};
 use crate::clock;
 use crate::config::ArchiveIdle;
@@ -189,7 +189,7 @@ pub(super) const fn after(setting: Option<ArchiveIdle>) -> Option<Duration> {
 
 /// Returns why the archive of the workspace of `candidate` for `why`
 /// refuses, from the dry-run plan and the refusals of
-/// [`archive::failure::admitted`] that its real run makes, or `None` when
+/// [`Asked::admitted`] that its real run makes, or `None` when
 /// the archive would go ahead.
 fn refusal(
     environment: &Environment,
@@ -205,7 +205,8 @@ fn refusal(
         let planned = workspaces
             .plan_archive(&records, name, options, Mode::DryRun)
             .map_err(MxvFailure::from)?;
-        admitted(name, planned, &args)
+        let given = Given::archive(&args, true);
+        Asked::new(environment, name, given).admitted(planned, &args)
     })();
     refused.err().map(|error| error.to_string())
 }

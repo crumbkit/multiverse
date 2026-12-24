@@ -69,27 +69,37 @@ fn a_submodule_with_a_paused_merge_is_one_word_of_each_git_command() {
     }
 }
 
+/// Returns the refusal of a restore of `triage` whose branch `branch` of
+/// `/r/app` moved.
+fn moved(branch: &str) -> ArchiveFailure {
+    ArchiveFailure::BranchMoved {
+        name: "triage".to_owned(),
+        folder: "app".to_owned(),
+        branch: branch.to_owned(),
+        pinned: "0123abc".to_owned(),
+        tip: "4567def".to_owned(),
+        repository: "/r/app".into(),
+        given: crate::archive::failure::Given::default(),
+    }
+}
+
+/// Checks that the step of `moved(branch)` reads the branch back as one word.
+fn check_moved(branch: &str) {
+    let failure = moved(branch);
+    check_read_back(
+        &advice(&failure.recovery()),
+        &[words(&["git", "-C", "/r/app", "branch", "-m", branch])],
+    );
+}
+
 #[test]
 fn a_branch_that_moved_before_a_restore_is_one_word_of_the_git_command() {
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let text = advice(
-            &ArchiveFailure::BranchMoved {
-                name: "triage".to_owned(),
-                folder: "app".to_owned(),
-                branch: value.to_owned(),
-                pinned: "0123abc".to_owned(),
-                tip: "4567def".to_owned(),
-            }
-            .recovery(),
-        );
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "git", value), "{text}");
-            continue;
-        }
-        check_read_back(
-            &text,
-            &[words(&["git", "branch", "--force", value, "0123abc"])],
-        );
+    for value in VALUES {
+        check_moved(value);
+    }
+    for value in UNPRINTABLE {
+        let text = advice(&moved(value).recovery());
+        assert!(leaves_out(&text, "git", value), "{text}");
     }
 }
 
@@ -558,17 +568,7 @@ fn a_punctuated_value_is_one_word_of_each_command_line_that_mxv_prints() {
                 words(&["git", "-C", &at, "merge", "--abort"]),
             ],
         );
-        let moved = ArchiveFailure::BranchMoved {
-            name: "triage".to_owned(),
-            folder: "app".to_owned(),
-            branch: value.to_owned(),
-            pinned: "0123abc".to_owned(),
-            tip: "4567def".to_owned(),
-        };
-        check_read_back(
-            &advice(&moved.recovery()),
-            &[words(&["git", "branch", "--force", value, "0123abc"])],
-        );
+        check_moved(value);
         let repository = format!("/r/{value}");
         for (failure, expected) in removal_refusals(&repository, &dir) {
             check_read_back(&advice(&failure.recovery()), &expected);
@@ -635,6 +635,6 @@ fn a_submodule_path_with_a_backtick_prints_the_backtick_as_an_escape() {
     let text = remedy::paused(Path::new("/w/app"), value, Operation::Merge);
     assert_eq!(
         text,
-        "Finish or abort it in /w/app/x\\u{60} echo two;echo '."
+        "Finish it in /w/app/x\\u{60} echo two;echo '. Only a person decides to abort it, which drops the conflict resolutions and every other change made since it paused."
     );
 }

@@ -38,7 +38,7 @@ use crate::verbs::{configured, parse_name};
 pub(crate) mod failure;
 mod stopped;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod text;
 
 pub(crate) use failure::ArchiveFailure;
@@ -51,7 +51,7 @@ pub use failure::{
     RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
     RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
 };
-use failure::{Finisher, admitted, refused, restore_refusal};
+use failure::{Asked, Given};
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
@@ -845,11 +845,12 @@ fn finish_question(name: &WorkspaceName, volumes: &[String]) -> String {
 }
 
 /// Returns the failure when a process outside phase uses `workspace`.
-fn refuse_outsider(workspace: &Workspace) -> Result<(), crumbkit::Error> {
+fn refuse_outsider(workspace: &Workspace, given: Given) -> Result<(), crumbkit::Error> {
     match outside_user(workspace)? {
         Some(reason) => Err(ArchiveFailure::InUse {
             name: workspace.name.to_string(),
             reason,
+            given,
         }
         .into()),
         None => Ok(()),
@@ -868,8 +869,10 @@ pub(crate) fn archive(
     let records = archives(environment)?;
     let runs = environment.runs()?;
     let options = options(environment, &name, args.force)?;
+    let given = Given::archive(args, output.is_dry_run());
+    let refused = Asked::new(environment, &name, given);
     if output.is_dry_run() {
-        return dry_run(environment, &workspaces, &records, &name, options);
+        return dry_run(environment, &workspaces, &records, &refused, options);
     }
     let lifecycle = Lifecycle::new(&workspaces, &records, &runs).with_in_use(outside_reason);
     // The plan holds the workspace's lock while it plans, and no lock is
@@ -877,20 +880,20 @@ pub(crate) fn archive(
     let planned = lifecycle
         .plan_archive(&name, options)
         .map_err(MxvFailure::from)?;
-    let plan = match admitted(&name, planned, args)? {
+    let plan = match refused.admitted(planned, args)? {
         ArchivePlanned::Ready(plan) => *plan,
         ArchivePlanned::Unchanged(archive) => {
             return archived_already(environment, &archive, served);
         }
-        ArchivePlanned::Refused(refusal) => return Err(refused(&name, refusal)),
+        ArchivePlanned::Refused(refusal) => return Err(refused.refused(refusal)),
         ArchivePlanned::Finish(archive) => {
-            return finish_stopped(output, environment, args, &lifecycle, &archive, served);
+            return finish_stopped(output, &refused, args, &lifecycle, &archive, served);
         }
     };
     let workspace = plan.removal.workspace.clone();
     let running = processes::running(environment, &workspace)?;
     if running.is_empty() {
-        refuse_outsider(&workspace)?;
+        refuse_outsider(&workspace, given)?;
     }
     let cd = cd_target(environment, &workspace.path);
     let volumes = if args.delete_volumes {
@@ -914,12 +917,13 @@ pub(crate) fn archive(
         Archived::Done(done) => *done,
         Archived::Finished(done) => return finished(environment, &name, *done, served),
         Archived::Unchanged(archive) => return archived_already(environment, &archive, served),
-        Archived::Refused(refusal) => return Err(refused(&name, refusal)),
-        Archived::Changed => return Err(changed(&name).into()),
+        Archived::Refused(refusal) => return Err(refused.refused(refusal)),
+        Archived::Changed => return Err(changed(&name, given).into()),
         Archived::InUse(reason) => {
             return Err(ArchiveFailure::InUse {
                 name: name.to_string(),
                 reason,
+                given,
             }
             .into());
         }
@@ -955,8 +959,9 @@ pub(crate) fn archive(
 /// Returns the failure of an archive of the workspace `name` that changed
 /// after the question: a unit started, or docker gained a volume, which the
 /// question did not name.
-fn changed(name: &WorkspaceName) -> ArchiveFailure {
+fn changed(name: &WorkspaceName, given: Given) -> ArchiveFailure {
     ArchiveFailure::WorkspaceChanged {
+        given,
         name: name.to_string(),
     }
 }
@@ -967,12 +972,13 @@ fn changed(name: &WorkspaceName) -> ArchiveFailure {
 /// nothing that a person made.
 fn finish_stopped(
     output: &mut Run,
-    environment: &Environment,
+    asked: &Asked<'_>,
     args: &ArchiveArgs,
     lifecycle: &Lifecycle<'_, Git>,
     archive: &Archive,
     served: &mut crate::proxy::Served,
 ) -> Result<Prose<ArchiveResult>, crumbkit::Error> {
+    let environment = asked.environment();
     let volumes = stale_volumes(environment, archive, args.delete_volumes)?;
     if !volumes.is_empty() {
         args.confirm(output, &finish_question(&archive.name, &volumes))?;
@@ -983,8 +989,8 @@ fn finish_stopped(
     {
         Finished::Done(done) => finished(environment, &archive.name, *done, served),
         Finished::Unchanged(archive) => archived_already(environment, &archive, served),
-        Finished::Changed => Err(changed(&archive.name).into()),
-        Finished::Refused(refusal) => Err(refused(&archive.name, refusal)),
+        Finished::Changed => Err(changed(&archive.name, asked.given()).into()),
+        Finished::Refused(refusal) => Err(asked.refused(refusal)),
     }
 }
 
@@ -1037,22 +1043,22 @@ fn sync_after_archive(
     Ok(())
 }
 
-/// Returns what an archive of the workspace `name` would do, and changes
+/// Returns what the archive of the workspace of `asked` would do, and changes
 /// nothing, so it takes no lock.
 fn dry_run(
     environment: &Environment,
     workspaces: &Workspaces<Git>,
     records: &Archives,
-    name: &WorkspaceName,
+    asked: &Asked<'_>,
     options: ArchiveOptions,
 ) -> Result<Prose<ArchiveResult>, crumbkit::Error> {
     let plan = match workspaces
-        .plan_archive(records, name, options, Mode::DryRun)
+        .plan_archive(records, asked.name(), options, Mode::DryRun)
         .map_err(MxvFailure::from)?
     {
         ArchivePlanned::Ready(plan) => *plan,
         ArchivePlanned::Unchanged(archive) => return Ok(Prose::new(unchanged(&archive, true))),
-        ArchivePlanned::Refused(refusal) => return Err(refused(name, refusal)),
+        ArchivePlanned::Refused(refusal) => return Err(asked.refused(refusal)),
         ArchivePlanned::Finish(archive) => {
             let done = Done {
                 cd: cd_target(environment, &archive.path),
@@ -1064,7 +1070,7 @@ fn dry_run(
     let workspace = &plan.removal.workspace;
     let running = processes::running(environment, workspace)?;
     if running.is_empty() {
-        refuse_outsider(workspace)?;
+        refuse_outsider(workspace, asked.given())?;
     }
     let cd = cd_target(environment, &workspace.path);
     Ok(Prose::new(dry_result(&plan, running, cd)))
@@ -1130,6 +1136,8 @@ fn restored_already(
         .find(name)
         .map_err(MxvFailure::from)?
         .map_or_else(|| PathBuf::from(name.as_str()), |workspace| workspace.path);
+    let given = Given::restore(args, output.is_dry_run());
+    let refused = Asked::new(environment, name, given);
     let mut stale_pins = None;
     let mut warnings = Vec::new();
     if let Some(confirmed) = stale {
@@ -1169,9 +1177,7 @@ fn restored_already(
                 // Another run deleted the archive after the question.
                 RestorePlanned::Unchanged { stale: None } => None,
                 RestorePlanned::Refused(refusal) => {
-                    return Err(
-                        restore_refusal(name, refusal, || finisher(environment, name)).into(),
-                    );
+                    return Err(refused.restore_refusal(refusal).into());
                 }
                 RestorePlanned::Unchanged { .. } | RestorePlanned::Ready(_) => {
                     return Err(MxvFailure::RestoreChanged {
@@ -1256,6 +1262,8 @@ pub(crate) fn restore(
     served: &mut crate::proxy::Served,
 ) -> Result<Prose<RestoreResult>, crumbkit::Error> {
     let name = parse_name(&args.name)?;
+    let given = Given::restore(args, output.is_dry_run());
+    let refused = Asked::new(environment, &name, given);
     let workspaces = configured(environment)?;
     let records = archives(environment)?;
     let runs = environment
@@ -1279,7 +1287,7 @@ pub(crate) fn restore(
             return synced_rerun(output, environment, &name, result, served);
         }
         RestorePlanned::Refused(refusal) => {
-            return Err(restore_refusal(&name, refusal, || finisher(environment, &name)).into());
+            return Err(refused.restore_refusal(refusal).into());
         }
     };
     let store = multiverse::Store::new(environment.records()?);
@@ -1316,7 +1324,6 @@ pub(crate) fn restore(
     // nobody, plans again under it and holds it to the last write.
     let archive = plan.archive.clone();
     let missing_mirrors = plan.missing_mirrors.clone();
-    let fix = || finisher(environment, &name);
     let restored = match Lifecycle::new(&workspaces, &records, &runs)
         .restore(&plan)
         .map_err(MxvFailure::from)?
@@ -1342,9 +1349,9 @@ pub(crate) fn restore(
             }
             .into());
         }
-        Restoration::Refused(refusal) => return Err(restore_refusal(&name, refusal, fix).into()),
+        Restoration::Refused(refusal) => return Err(refused.restore_refusal(refusal).into()),
         Restoration::Unrestored { stopped, why } => {
-            return Err(stopped::unrestored(&name, &stopped, *why, fix));
+            return Err(stopped::unrestored(&refused, &stopped, *why));
         }
     };
     let failed = |failure| stopped::after_deletion(&restored.stopped, failure);
@@ -1495,30 +1502,6 @@ pub(crate) fn list(
     ))
 }
 
-/// Returns the command that finishes the unfinished archive `name`: `mxv
-/// repair` when `mxv list --archived` names it as the archive's repair,
-/// such as for an archive whose workspace was removed before it retired
-/// every checkout, and `mxv archive -w` otherwise. A record that cannot
-/// be read while it decides gives `mxv archive -w`, which then names what
-/// is wrong with it.
-fn finisher(environment: &Environment, name: &WorkspaceName) -> Finisher {
-    let health = || -> Result<_, MxvFailure> {
-        let records = archives(environment)?.list()?;
-        let live = multiverse::Store::new(environment.records()?).list()?;
-        Ok(health::classify(&Git, &live, &records).archives)
-    };
-    let repair = health().ok().and_then(|broken| {
-        broken
-            .into_iter()
-            .find(|broken| broken.name == name.as_str())
-            .and_then(|broken| broken.repair)
-    });
-    match repair {
-        Some(health::Repair::Repair(_)) => Finisher::Repair,
-        _ => Finisher::Archive,
-    }
-}
-
 /// Deletes the archive that `args` names.
 pub(crate) fn remove(
     output: &mut Run,
@@ -1526,6 +1509,8 @@ pub(crate) fn remove(
     args: &RemoveArgs,
 ) -> Result<Prose<RemovalResult>, crumbkit::Error> {
     let name = parse_name(&args.name)?;
+    let given = Given::remove(args, output.is_dry_run());
+    let asked = Asked::new(environment, &name, given);
     let workspaces = configured(environment)?;
     let records = archives(environment)?;
     let Some(archive) = records.read(&name).map_err(MxvFailure::from)? else {
@@ -1540,7 +1525,8 @@ pub(crate) fn remove(
     if archive.state != ArchiveState::Archived {
         return Err(ArchiveFailure::Unfinished {
             name: name.to_string(),
-            finisher: finisher(environment, &name),
+            finisher: asked.finisher(),
+            lost: asked.lost(),
         }
         .into());
     }
@@ -1555,7 +1541,7 @@ pub(crate) fn remove(
         .stopped_restore(&archive)
         .map_err(MxvFailure::from)?;
     if args.delete_volumes {
-        refuse_live_volumes(&lifecycle, &archive)?;
+        refuse_live_volumes(&lifecycle, &archive, given)?;
     }
     let (volumes, mut warnings) = archive_volumes(environment, &archive, args.delete_volumes)?;
     let names = volumes
@@ -1614,9 +1600,11 @@ pub(crate) fn remove(
         ArchiveDeleted::VolumesInUse(workspace) => Err(ArchiveFailure::VolumesInUse {
             name: name.to_string(),
             workspace: workspace.to_string(),
+            given,
         }
         .into()),
         ArchiveDeleted::Changed => Err(ArchiveFailure::Changed {
+            given,
             name: name.to_string(),
         }
         .into()),
@@ -1628,6 +1616,7 @@ pub(crate) fn remove(
 fn refuse_live_volumes<B: multiverse::Backend>(
     lifecycle: &Lifecycle<'_, B>,
     archive: &Archive,
+    given: Given,
 ) -> Result<(), crumbkit::Error> {
     match lifecycle
         .volumes_in_use(archive)
@@ -1636,6 +1625,7 @@ fn refuse_live_volumes<B: multiverse::Backend>(
         Some(workspace) => Err(ArchiveFailure::VolumesInUse {
             name: archive.name.to_string(),
             workspace: workspace.to_string(),
+            given,
         }
         .into()),
         None => Ok(()),

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::archive::ignored::IGNORED_TAR;
 use crate::archive::{Archive, Archives, MANIFEST_COPY, ROOT_DIR, quarantine};
 use crate::error::Error;
 use crate::host::Host;
@@ -440,6 +441,29 @@ pub(super) fn delete_entries(entries: &[RootEntry], root: &Path) -> Result<(), E
     Ok(())
 }
 
+impl Archives {
+    /// Returns where `archive` keeps the tar of its ignored files, whether or
+    /// not the tar is there.
+    #[must_use]
+    pub fn tar_of(&self, archive: &Archive) -> PathBuf {
+        self.data_of(&archive.id).join(IGNORED_TAR)
+    }
+
+    /// Returns where `archive` keeps its copy of the file `path`, which is
+    /// relative to the workspace's directory, as
+    /// [`RestoreRefusal::RootFileChanged`](crate::RestoreRefusal::RootFileChanged)
+    /// names it. The restore compares the file at this path with its digest.
+    #[must_use]
+    pub fn copy_of(&self, archive: &Archive, path: &str) -> PathBuf {
+        let dir = self.dir_of(&archive.name);
+        if archive.manifest.is_some() && path == self.host().manifest_file() {
+            dir.join(MANIFEST_COPY)
+        } else {
+            dir.join(ROOT_DIR).join(path)
+        }
+    }
+}
+
 /// Returns the path of the first file of `archive` whose bytes in the
 /// archive's directory differ from its recorded digest, or `None` when each
 /// one matches.
@@ -447,7 +471,6 @@ pub(super) fn first_changed(
     archives: &Archives,
     archive: &Archive,
 ) -> Result<Option<String>, Error> {
-    let dir = archives.dir_of(&archive.name);
     let same = |path: &Path, digest: &str| -> Result<bool, Error> {
         match store::file_digest(path) {
             Ok(found) => Ok(found == digest),
@@ -460,13 +483,16 @@ pub(super) fn first_changed(
         }
     };
     if let Some(digest) = &archive.manifest
-        && !same(&dir.join(MANIFEST_COPY), digest)?
+        && !same(
+            &archives.copy_of(archive, archives.host().manifest_file()),
+            digest,
+        )?
     {
         return Ok(Some(archives.host().manifest_file().to_owned()));
     }
     for entry in &archive.root {
         if let RootKind::File { digest, .. } = &entry.kind
-            && !same(&dir.join(ROOT_DIR).join(&entry.path), digest)?
+            && !same(&archives.copy_of(archive, &entry.path), digest)?
         {
             return Ok(Some(entry.path.clone()));
         }

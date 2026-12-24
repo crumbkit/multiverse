@@ -4,9 +4,9 @@
 use std::fmt;
 
 use crumbkit::{Code, Failure, Field, Recovery};
-use multiverse::{Archive, StoppedRestore, Unrestored, WorkspaceName, printable};
+use multiverse::{Archive, StoppedRestore, Unrestored, printable};
 
-use super::failure::{Finisher, restore_refusal};
+use super::failure::Asked;
 use crate::failures::MxvFailure;
 use crate::rows::{deleted_branches, left_directory};
 
@@ -113,16 +113,15 @@ pub(super) fn after_deletion(
     }
 }
 
-/// Returns the failure of a restore of `name` that deleted what `stopped`
+/// Returns the failure of the restore that `asked` is, which deleted what `stopped`
 /// names and then ended without the workspace because of `why`.
 pub(super) fn unrestored(
-    name: &WorkspaceName,
+    asked: &Asked<'_>,
     stopped: &StoppedRestore,
     why: Unrestored,
-    finisher: impl FnOnce() -> Finisher,
 ) -> crumbkit::Error {
     let failure = match why {
-        Unrestored::Refused(refusal) => restore_refusal(name, refusal, finisher).into(),
+        Unrestored::Refused(refusal) => asked.restore_refusal(refusal).into(),
         Unrestored::Failed(error) => MxvFailure::from(error).into(),
     };
     after_deletion(stopped, failure)

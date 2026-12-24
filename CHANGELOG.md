@@ -63,6 +63,69 @@ workspace may need to act on.
   - `mxv::git::timed_out` gives `mxv list` in place of a forced removal of a
     workspace that it could not name. `mxv::phase::failed` gives `mxv status
     --workspace <WORKSPACE>`, which also runs outside the workspace.
+- The refusals of `mxv archive`, `mxv restore` and `mxv remove --archived`
+  give their next steps in the same form, and so does
+  `mxv::remove::unfinished`. The codes, exit codes and fields do not change.
+  - A command that can lose work comes after a step that loses nothing, says
+    what goes, and is a `terminal` step for a person without `--yes`, also
+    when the refused command had `--yes`; only its dry run is a step to run.
+    Those are the commands with `--force`, `--from-origin`, `--archived` or
+    `--delete-volumes`, a restore that only deletes an archive, `mxv clean`,
+    `mxv remove`, `mxv repair --orphans`, and the `mxv repair NAME` that
+    abandons an archive. Any other `mxv repair NAME` moves an archive aside
+    or finishes it, and stays a step to run.
+  - `mxv::archive::name_taken` gives the commands that free the name. For the
+    finished archive of an older workspace they are `mxv remove --archived
+    NAME`, with `--dry-run` first. It gave `mxv restore NAME`, which fails
+    while another workspace has the name.
+  - `mxv::archive::manifest_disposable` first says to move the paths out of
+    the workspace and to run the archive again. It gave a dry run of `mxv
+    clean`, which reports that it frees nothing while a unit or the caller's
+    shell is in the workspace.
+  - `mxv::archive::unkeepable` names in its message the paths that only a
+    repository's `mxv.toml` declares disposable, because an archive with
+    `--force` deletes them too. Its first step and the line of each item say
+    what keeps the item. They name what drops it, such as `git merge
+    --abort`, as a person's choice, with what goes.
+  - `mxv::archive::unfinished` and `mxv::restore::unfinished` say when the
+    repair abandons the archive, which deletes its pins and its copies of
+    ignored files.
+  - `mxv::archive::checkout_unusable` says what is wrong and what to put
+    back. It names a command only where mxv has read that the command works:
+    the `mxv add` that finishes a checkout, `git worktree unlock` while the
+    worktree's directory is there, and `git worktree repair` for a worktree
+    that its repository lists.
+  - `mxv::archive::mirror_missing` and `mxv::restore::mirror_missing` first
+    say to put the mirror back. The first then gives `mxv new <NAME> --repo`
+    with the repository, or with the clone's origin, and `--no-sweep`.
+  - `mxv::archive::pins_gone` and the unfinished refusals say to put a
+    repository or a mirror back that is not there, before the repair moves
+    the archive aside.
+  - `mxv::restore::branch_moved` gives the branch another name, which keeps
+    its commits. `mxv::restore::commit_missing` first gives the `git fetch`
+    that brings the commit back, and `mxv::restore::ignored_damaged` the
+    archive's tar to put back.
+  - `mxv::archive::origin_refused` names the record's file, whose origin the
+    person changes, before `mxv new`.
+  - `mxv::archive::changed` gives a dry run, and then the command for a
+    person, because the caller had answered about another state. After an
+    archive without `--force` and `--delete-volumes`, which loses nothing, it
+    gives the same command again.
+  - A step that repeats the refused command with another flag keeps the
+    caller's `--force`, `--from-origin`, `--delete-volumes` and `--dry-run`.
+    The step after `mxv::archive::volumes_in_use` leaves out
+    `--delete-volumes`.
+  - `mxv::remove::unfinished` gives each command as a step, in order, where
+    its message listed them. The first is `mxv repair --orphans --dry-run`,
+    or, beside a finished archive, `mxv restore NAME --dry-run`. Beside a
+    stopped archive whose pins are gone it is `mxv repair NAME`, where
+    `mxv archive` failed.
+- multiverse: `ArchiveRefusal::Unusable` holds its reason as an
+  `UnusableReason`, which prints the text that the field held as a `String`.
+  This breaks a caller that reads the field as a `String`. `Unkeepable` has
+  the new field `manifest`, `Records` implements `Default`, and
+  `path_is_free`, `Archives::copy_of`, `Archives::tar_of` and
+  `Workspaces::repo_of_mirror` are new.
 - mxv builds on crumbkit 0.7.1.
 
 ## [0.16.0] - 2026-12-23

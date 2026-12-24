@@ -5,6 +5,7 @@ use crumbkit::{Call, DryRun, Failure as _, Recovery, Run, Sink, ViewFlags};
 use multiverse::{Error, Leftovers, RemovalStep};
 
 use super::{HoldingArchive, REMOVE_UNFINISHED, RemoveUnfinished, StoppedArchive};
+use crate::archive::failure::Finisher;
 use crate::cli::{Cli, TOOL};
 
 /// Where the fixture's service data is.
@@ -50,6 +51,47 @@ fn unwritable(step: RemovalStep, left: Leftovers) -> RemoveUnfinished {
         },
         archive: None,
     }
+}
+
+/// Returns a removal that did not finish for each archive that can hold back
+/// what remains, without docker volumes and run files, with each and with
+/// both.
+pub(crate) fn cases() -> Vec<RemoveUnfinished> {
+    let mut archives = vec![None];
+    for finisher in [Finisher::Archive, Finisher::Repair] {
+        for same in [false, true] {
+            archives.push(Some(HoldingArchive::Stopped(StoppedArchive {
+                finisher,
+                same,
+            })));
+        }
+    }
+    for containers_ran in [false, true] {
+        for in_the_way in [false, true] {
+            archives.push(Some(HoldingArchive::Finished {
+                containers_ran,
+                in_the_way,
+            }));
+        }
+    }
+    let mut cases = Vec::new();
+    for archive in archives {
+        for volumes in [Vec::new(), vec!["mxv-7f3c-db".to_owned()]] {
+            for run_files in [None, Some(PathBuf::from("/state/runs/reading-list"))] {
+                let failed = volumes_in_use();
+                cases.push(RemoveUnfinished {
+                    archive: archive.and_then(holding),
+                    left: Leftovers {
+                        run_files,
+                        volumes: volumes.clone(),
+                        ..failed.left
+                    },
+                    ..failed
+                });
+            }
+        }
+    }
+    cases
 }
 
 /// Returns what mxv prints on standard error for `failure`, or on either
@@ -99,7 +141,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
     );
     assert_eq!(
         failure.recovery(),
-        Recovery::Run(Call::new(&["repair"]).flag("orphans"))
+        Recovery::Run(Call::new(&["repair"]).flag("orphans").flag(super::DRY_RUN))
     );
 }
 
@@ -117,6 +159,7 @@ fn an_unfinished_removal_whose_volumes_remain_adds_delete_volumes() {
                 Call::new(&["repair"])
                     .flag("orphans")
                     .flag("delete_volumes")
+                    .flag(super::DRY_RUN)
             ),
             "{step:?}"
         );
@@ -137,7 +180,7 @@ fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
 
     assert_eq!(
         failure.recovery(),
-        Recovery::Run(Call::new(&["repair"]).flag("orphans"))
+        Recovery::Run(Call::new(&["repair"]).flag("orphans").flag(super::DRY_RUN))
     );
     let text = failure.to_string();
     assert!(
@@ -188,59 +231,63 @@ fn a_cause_that_ends_its_own_sentence_gets_no_second_full_stop() {
 }
 
 #[test]
-fn a_stopped_archive_whose_removal_left_no_volumes_gets_no_delete_volumes() {
-    for retired in [false, true] {
-        for same in [false, true] {
-            let failure = RemoveUnfinished {
-                archive: holding(HoldingArchive::Stopped(StoppedArchive { retired, same })),
-                ..unwritable(
-                    RemovalStep::RunFiles,
-                    Leftovers {
-                        run_files: Some("/state/runs/reading-list".into()),
-                        phase: Vec::new(),
-                        volumes: Vec::new(),
-                        services: Some(SERVICES.into()),
-                    },
-                )
-            };
+fn a_removal_that_left_no_volumes_gets_no_delete_volumes() {
+    for failure in cases() {
+        let mut steps = failure.alternatives();
+        steps.push(failure.recovery());
+        let text = format!("{failure}{steps:?}");
+        assert_eq!(
+            text.contains("delete_volumes"),
+            !failure.left.volumes.is_empty(),
+            "{text}"
+        );
+    }
+}
 
-            let text = failure.to_string();
-            assert!(text.contains(" run in order: (1) `mxv "), "{text}");
-            assert!(!text.contains("lists everything that"), "{text}");
-            assert!(!text.contains("--delete-volumes"), "{text}");
-        }
+#[test]
+fn the_first_step_beside_an_archive_deletes_nothing_that_a_person_made() {
+    for failure in cases() {
+        let deletes = format!("{:?}", failure.recovery()).contains("remove");
+        assert!(!deletes, "{failure:?}");
+        let Some((HoldingArchive::Finished { .. }, _)) = &failure.archive else {
+            continue;
+        };
+        assert!(
+            format!("{:?}", failure.recovery()).contains("--dry-run"),
+            "{failure:?}"
+        );
     }
 }
 
 #[test]
 fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order() {
-    let beside = |retired, same| RemoveUnfinished {
-        archive: holding(HoldingArchive::Stopped(StoppedArchive { retired, same })),
+    let beside = |finisher, same| RemoveUnfinished {
+        archive: holding(HoldingArchive::Stopped(StoppedArchive { finisher, same })),
         ..volumes_in_use()
     };
     snapbox::assert_data_eq!(
-        printed(&beside(false, true), false),
+        printed(&beside(Finisher::Repair, true), false),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished-retiring.txt": Text].raw()
     );
     snapbox::assert_data_eq!(
-        printed(&beside(true, true), false),
+        printed(&beside(Finisher::Archive, true), false),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished-retired.txt": Text].raw()
     );
-    let older = |retired| RemoveUnfinished {
+    let older = |finisher| RemoveUnfinished {
         step: RemovalStep::RunFiles,
         left: Leftovers {
             run_files: Some("/state/runs/reading-list".into()),
             ..volumes_in_use().left
         },
-        ..beside(retired, false)
+        ..beside(finisher, false)
     };
     snapbox::assert_data_eq!(
-        printed(&older(false), false),
+        printed(&older(Finisher::Repair), false),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished-older-retiring.txt": Text]
             .raw()
     );
     snapbox::assert_data_eq!(
-        printed(&older(true), false),
+        printed(&older(Finisher::Archive), false),
         snapbox::file!["../../../tests/golden/failures/remove-unfinished-older-retired.txt": Text]
             .raw()
     );
@@ -249,7 +296,10 @@ fn an_unfinished_removal_beside_a_stopped_archive_prints_the_commands_in_order()
 #[test]
 fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_archive() {
     let beside = |containers_ran| RemoveUnfinished {
-        archive: holding(HoldingArchive::Finished { containers_ran }),
+        archive: holding(HoldingArchive::Finished {
+            containers_ran,
+            in_the_way: false,
+        }),
         ..volumes_in_use()
     };
     snapbox::assert_data_eq!(
@@ -278,21 +328,20 @@ fn an_unfinished_removal_beside_a_finished_archive_prints_the_removal_of_that_ar
 
 #[test]
 fn the_commands_for_a_retiring_archive_say_that_the_second_keeps_docker_data_volumes() {
-    let text = RemoveUnfinished {
+    let failure = RemoveUnfinished {
         archive: holding(HoldingArchive::Stopped(StoppedArchive {
-            retired: false,
+            finisher: Finisher::Repair,
             same: true,
         })),
         ..volumes_in_use()
-    }
-    .to_string();
+    };
+    let steps = failure.alternatives();
 
-    assert!(
-        text.contains(
-            "(3) `mxv repair --orphans --delete-volumes`. Except that (2) keeps docker data volumes, each `--orphans` repair lists everything that no record names, including"
-        ),
-        "{text}"
-    );
+    let text = format!("{:?}", steps[0]);
+    assert!(text.contains("keeps docker data volumes"), "{text}");
+    let text = format!("{:?}", steps[1]);
+    assert!(text.contains("delete_volumes"), "{text}");
+    assert!(!text.contains("keeps docker data volumes"), "{text}");
 }
 
 #[test]
