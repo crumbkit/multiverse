@@ -41,12 +41,8 @@
 //! repository's, `mxv new` fails, because the person meant it for the
 //! repository. Otherwise mxv skips it and returns a warning that names it.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-use serde::Deserialize;
-use serde::de::IgnoredAny;
 
 use crate::error::Error;
 use crate::manifest::{MOST_MANIFEST_BYTES, Manifest};
@@ -103,16 +99,6 @@ struct Fault {
     /// The normalised origins that the template lists, when they can be
     /// read in spite of the fault.
     keys: Option<Vec<PathBuf>>,
-}
-
-/// The `[template]` table of a template.
-#[derive(Deserialize)]
-struct Listing {
-    /// Each origin as the person wrote it.
-    origins: Vec<String>,
-    /// Every other key, of which a valid table has none.
-    #[serde(flatten)]
-    others: BTreeMap<String, IgnoredAny>,
 }
 
 /// A `[template]` table that mxv cannot use.
@@ -324,18 +310,26 @@ fn listed(text: &str, dir: &Path) -> Result<Vec<PathBuf>, Unlisted> {
         message: SHAPE.to_owned(),
         keys,
     };
-    let Some(listing) = table
-        .remove(TEMPLATE_TABLE)
-        .and_then(|table| table.try_into::<Listing>().ok())
-    else {
+    let Some(toml::Value::Table(mut template)) = table.remove(TEMPLATE_TABLE) else {
         return Err(unshaped(None));
     };
-    let origins: Vec<&str> = listing.origins.iter().map(|origin| origin.trim()).collect();
+    let Some(toml::Value::Array(listed)) = template.remove("origins") else {
+        return Err(unshaped(None));
+    };
+    // serde would read a date without quotation marks as text, so each
+    // item is asked whether it is a string.
+    let origins: Option<Vec<&str>> = listed
+        .iter()
+        .map(|item| item.as_str().map(str::trim))
+        .collect();
+    let Some(origins) = origins else {
+        return Err(unshaped(None));
+    };
     let keys: Result<Vec<PathBuf>, &str> = origins
         .iter()
         .map(|written| crate::mirror::key(&as_url(written), dir).ok_or(*written))
         .collect();
-    if !listing.others.is_empty() || origins.is_empty() || origins.contains(&"") {
+    if !template.is_empty() || origins.is_empty() || origins.contains(&"") {
         return Err(unshaped(keys.ok()));
     }
     keys.map_err(|written| Unlisted {

@@ -229,6 +229,15 @@ fn a_template_table_of_another_shape_says_the_shape_and_fails_only_when_its_orig
         ("[template]\norigins = \"github.com/acme/app\"", false),
         ("[template]\norigins = [\"github.com/acme/app\", 7]", false),
         (
+            "[template]\norigins = [\"github.com/acme/app\", 2026-12-24T10:00:00Z]",
+            false,
+        ),
+        (
+            "[template]\norigins = [\"github.com/acme/app\", 2026-12-24]",
+            false,
+        ),
+        ("[template]\norigins = [2026-12-24T10:00:00Z]", false),
+        (
             "[template]\norigins = [\"github.com/acme/app\", \" \"]",
             false,
         ),
