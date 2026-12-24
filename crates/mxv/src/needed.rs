@@ -301,12 +301,12 @@ fn add_each(
 fn consumers(workspace: &Workspace) -> Result<Vec<Consumer>, crumbkit::Error> {
     let mut found = Vec::new();
     for checkout in &workspace.checkouts {
-        let Some(manifest) = Manifest::read(&checkout.path).map_err(RunFailure::Manifest)? else {
+        let Some(manifest) = Manifest::read(&checkout.path).map_err(RunFailure::manifest)? else {
             found.push(Consumer::new(checkout.name.clone(), Vec::new()));
             continue;
         };
         let text = Manifest::read_text(&checkout.path.join(MANIFEST_FILE))
-            .map_err(RunFailure::Manifest)?
+            .map_err(RunFailure::manifest)?
             .unwrap_or_default();
         let parsed = needs::parse(&text, &|unit| manifest.unit(unit).is_some());
         let bound = needs::need_variables(&manifest, &checkout.path).map_err(|unrunnable| {

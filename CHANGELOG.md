@@ -150,6 +150,44 @@ workspace may need to act on.
     the login keychain.
   - The `mxv new` of a step has `--no-sweep`, so it archives no merged
     workspace.
+- The failures of `mxv up`, `restart`, `run`, `exec`, `preflight`, `grant`
+  and `mxv proxy`, and of every manifest, give their next steps in the same
+  form. The codes, exit codes and fields do not change.
+  - Where the refused command itself is the step, it is a `retry`, so it
+    keeps the workspace, the units, the task's words and `restart`. It was
+    `mxv up` of one unit, or of the whole workspace.
+  - What only a person can give is a `terminal` step that says what that
+    person allows, and for which unit and workspace: a grant, a sign-in to a
+    secret store, a value saved in the login Keychain, trust in the proxy's
+    certificate authority and the forwarder that sudo installs. A script that
+    reads `kind` `terminal` in the recovery of `mxv::permissions::not_granted`
+    or a `needs_person` code reads `after`, and `terminal` in its `then`.
+    The step after `mxv::secret::unavailable` was a command to run.
+  - `mxv::permissions::not_granted` keeps the units that the caller named,
+    and gives `mxv restart` after an `mxv restart`.
+  - `mxv::process::exited` and `mxv::process::not_ready` first give `mxv
+    logs --workspace NAME UNIT`. For a container they name no log, because
+    mxv removes a container that did not start, and docker deletes its log.
+  - `mxv::manifest::no_checkout` names the workspace, so its `mxv add` also
+    runs outside it.
+  - `mxv::manifest::provided_unknown` gives `mxv add --workspace NAME
+    --needed` when several repositories are missing. It gave one `mxv add`
+    for each.
+  - `mxv::postgres::cluster_version`, `mxv::postgres::cluster_unreadable` and
+    `mxv::mysql::data_unreadable` say to move the data away in place of
+    deleting it, and leave that and the removal of the workspace to a person.
+  - `mxv::volume::renamed` gives the docker commands that copy the data, and
+    leaves the deletion of the old volumes to a person.
+  - `mxv::exec::sandboxed_terminal` no longer names a unit without a
+    permissions table.
+  - `mxv::proxy::port_denied` says to choose a port from 1024 up. It said to
+    stop the process that holds the address.
+  - A step that installs or stops a program for the proxy, or changes where
+    it listens, is for a person. `mxv proxy start` alone stays a command to
+    run.
+  - `mxv proxy trust` with no running proxy fails with the same code, and
+    names `mxv proxy start` as its step and not in its message.
+  - `mxv::workspace::busy` of `mxv preflight` names the workspace.
 - multiverse: `ArchiveRefusal::Unusable` holds its reason as an
   `UnusableReason`, which prints the text that the field held as a `String`.
   This breaks a caller that reads the field as a `String`. `Unkeepable` has

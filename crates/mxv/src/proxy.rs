@@ -11,8 +11,7 @@ use std::fmt;
 use std::process::ExitCode;
 
 use crumbkit::{
-    Call, Children, Code, Document, Failure, Field, Listing, Prose, Recovery, Row, Run, Spelling,
-    Yes,
+    Children, Code, Document, Failure, Field, Listing, Prose, Recovery, Row, Run, Spelling, Yes,
 };
 use multiverse::{
     Error, ForwardVerb, ProcessStatus, Proxy, ProxyError, ProxyStatus, Route, Store, SyncMode,
@@ -29,12 +28,14 @@ use crate::rows::ProcessRow;
 mod check;
 mod command;
 mod forward;
+mod recovery;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use check::{CheckLine, finish_check};
 pub(crate) use command::{ForwardCommand, ProxyCommand};
 pub(crate) use forward::{FORWARD_INSTALL, FORWARD_REMOVE};
+use recovery::steps;
 
 /// The code of a proxy that cannot listen, because another process holds
 /// the address.
@@ -145,6 +146,8 @@ pub(crate) const INSTALL: Document<Prose<InstallResult>> = Document::new(
 pub(crate) enum ProxyFailure {
     /// The library could not start Caddy or load the routes.
     Library(ProxyError),
+    /// `mxv proxy trust` found no running Caddy, whose authority it trusts.
+    NotRunning,
     /// `mxv proxy trust` or `mxv proxy install` ran without a terminal,
     /// with `--no-input` or by a coding agent. It holds the words of the
     /// command that the person runs.
@@ -166,12 +169,14 @@ pub(crate) enum ProxyFailure {
     ForwardNeedsPerson(&'static [&'static str]),
     /// `mxv proxy forward` ran on a system other than macOS.
     ForwardUnsupported,
-    /// `mxv-forward` is not beside `mxv`.
-    ForwardHelperMissing,
+    /// `mxv-forward` is not beside `mxv`. It holds the words of the command.
+    ForwardHelperMissing(&'static [&'static str]),
     /// sudo or `mxv-forward` ended with a failure.
     ForwardFailed {
         /// How it ended, in a phrase.
         ended: String,
+        /// The words of the command.
+        words: &'static [&'static str],
     },
 }
 
@@ -210,55 +215,23 @@ impl Failure for ProxyFailure {
     fn code(&self) -> Code<'_> {
         match self {
             Self::Library(error) => code_of(error),
+            Self::NotRunning => PROXY_START_FAILED,
             Self::TrustNeedsPerson(_) => PROXY_TRUST_NEEDS_PERSON,
             Self::CheckFailed { .. } => PROXY_CHECK_FAILED,
             Self::TrustFailed { .. } => PROXY_TRUST_FAILED,
             Self::ForwardNeedsPerson(_) => PROXY_FORWARD_NEEDS_PERSON,
             Self::ForwardUnsupported => PROXY_FORWARD_UNSUPPORTED,
-            Self::ForwardHelperMissing => PROXY_FORWARD_HELPER_MISSING,
+            Self::ForwardHelperMissing(_) => PROXY_FORWARD_HELPER_MISSING,
             Self::ForwardFailed { .. } => PROXY_FORWARD_FAILED,
         }
     }
 
     fn recovery(&self) -> Recovery {
-        match self {
-            Self::Library(
-                ProxyError::PortHeld { config, .. } | ProxyError::PortDenied { config, .. },
-            ) => Recovery::hint(format!(
-                "stop the process that holds the address, or set `proxy_http` or `proxy_https` in {} to another loopback address, and run `mxv proxy start`",
-                crate::question::seen(config)
-            )),
-            Self::Library(
-                ProxyError::CaddyMissing { config, .. } | ProxyError::CaddyTooOld { config, .. },
-            ) => Recovery::hint(format!(
-                "install Caddy 2.8 or later, for example `brew install caddy`, or set `caddy` in {} to its path, and run `mxv proxy start`",
-                crate::question::seen(config)
-            )),
-            Self::Library(ProxyError::SocketPathTooLong { .. }) => Recovery::hint(
-                "set XDG_STATE_HOME to a shorter directory, and run `mxv proxy start`",
-            ),
-            Self::Library(ProxyError::LoadFailed { .. }) => Recovery::hint(
-                "fix the route that the message names in the workspace's mxv.toml, and run `mxv proxy start`",
-            ),
-            Self::Library(_) => Recovery::hint(
-                "fix the cause that the message names, and run `mxv proxy start` again; `mxv proxy status` shows what runs",
-            ),
-            Self::TrustNeedsPerson(words) => Recovery::Terminal(Call::new(words)),
-            Self::CheckFailed { .. } => Recovery::hint(
-                "fix each row marked missing or failed, and run `mxv proxy check` again; `mxv proxy install` sets up Caddy and the certificate authority",
-            ),
-            Self::TrustFailed { .. } => Recovery::Terminal(Call::new(&["proxy", "trust"])),
-            Self::ForwardNeedsPerson(words) => Recovery::Terminal(Call::new(words)),
-            Self::ForwardUnsupported => Recovery::hint(
-                "use the HTTPS port that `mxv proxy status` shows in each URL; the forwarder exists only on macOS",
-            ),
-            Self::ForwardHelperMissing => Recovery::hint(
-                "install mxv again so that mxv-forward lies beside it, and run the command again",
-            ),
-            Self::ForwardFailed { .. } => Recovery::hint(
-                "fix the cause that mxv-forward printed above, and run the command again; `mxv proxy check` shows the forwarder's state",
-            ),
-        }
+        steps(self).recovery
+    }
+
+    fn alternatives(&self) -> Vec<Recovery> {
+        steps(self).alternatives
     }
 
     fn fields(&self) -> Vec<Field<'_>> {
@@ -273,11 +246,12 @@ impl Failure for ProxyFailure {
                 Field::new("version", found),
             ],
             Self::Library(_)
+            | Self::NotRunning
             | Self::TrustNeedsPerson(_)
             | Self::ForwardNeedsPerson(_)
             | Self::ForwardUnsupported
-            | Self::ForwardHelperMissing => Vec::new(),
-            Self::ForwardFailed { ended } => vec![Field::new("ended", ended)],
+            | Self::ForwardHelperMissing(_) => Vec::new(),
+            Self::ForwardFailed { ended, .. } => vec![Field::new("ended", ended)],
             Self::CheckFailed { failing, total } => vec![
                 Field::new("failing", failing.to_string()),
                 Field::new("total", total.to_string()),
@@ -291,6 +265,9 @@ impl fmt::Display for ProxyFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Library(error) => write!(formatter, "mxv could not run the proxy: {error}"),
+            Self::NotRunning => formatter.write_str(
+                "the proxy does not run, so it has no authority to trust",
+            ),
             Self::TrustNeedsPerson(_) => formatter.write_str(
                 "mxv refuses to trust the certificate authority unless a person runs it at a terminal, because the system asks that person for a password",
             ),
@@ -306,10 +283,10 @@ impl fmt::Display for ProxyFailure {
             Self::ForwardUnsupported => formatter.write_str(
                 "the forwarder runs only on macOS, where launchd binds ports 80 and 443 for it",
             ),
-            Self::ForwardHelperMissing => formatter.write_str(
+            Self::ForwardHelperMissing(_) => formatter.write_str(
                 "mxv found no mxv-forward program beside itself, which the forwarder needs",
             ),
-            Self::ForwardFailed { ended } => {
+            Self::ForwardFailed { ended, .. } => {
                 write!(formatter, "sudo and mxv-forward ended with {ended}, so mxv left the proxy as it was")
             }
         }
@@ -868,10 +845,7 @@ pub(crate) fn trust(
 /// proxy and returns the authority's name.
 fn ask_and_trust(output: &mut Run, proxy: &Proxy) -> Result<String, crumbkit::Error> {
     let Some(authority) = proxy.authority_name() else {
-        return Err(fail(ProxyError::StartFailed {
-            message: "the proxy does not run, so it has no authority to trust; `mxv proxy start` starts it"
-                .to_owned(),
-        }));
+        return Err(ProxyFailure::NotRunning.into());
     };
     let key = proxy
         .settings()

@@ -11,6 +11,7 @@
 )]
 
 #[path = "support/driver.rs"]
+#[expect(dead_code, reason = "the driver also serves the tests of other verbs")]
 mod driver;
 #[path = "support/grants.rs"]
 mod grants;
@@ -653,6 +654,7 @@ fn a_lost_mirror_comes_back_with_a_new_workspace_of_the_repository() {
 fn a_mirror_that_the_repository_no_longer_names_is_made_from_the_clones_own_origin() {
     let setup = Setup {
         dir: tempfile::tempdir().unwrap(),
+        path: PATH.to_owned(),
     };
     let source = repository(&setup.root());
     let origin = format!("file://{}", setup.root().join("origin.git").display());

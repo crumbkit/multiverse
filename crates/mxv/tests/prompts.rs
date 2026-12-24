@@ -479,9 +479,11 @@ fn refused_for_a_person(args: &[&str], how: &str, (exit, document): (i32, Value)
     assert_eq!(exit, 1, "{args:?} {how}: {document}");
     assert_eq!(document["code"], code, "{args:?} {how}: {document}");
     assert_eq!(
-        document["recovery"]["kind"], "terminal",
+        document["recovery"]["then"]["kind"], "terminal",
         "{args:?} {how}: {document}"
     );
+    let text = document["recovery"]["repair"].as_str().unwrap();
+    assert!(text.starts_with("let a person"), "{text}");
 }
 
 #[test]

@@ -999,7 +999,7 @@ fn a_service_named_after_a_mysql_schema_is_refused_with_a_rename() {
     assert_eq!(document["code"], "mxv::manifest::invalid", "{document}");
     let message = document["message"].as_str().unwrap();
     assert!(message.contains("one of MySQL's own schemas"), "{document}");
-    let hint = document["recovery"]["text"].as_str().unwrap();
+    let hint = document["recovery"]["repair"].as_str().unwrap();
     assert!(
         hint.starts_with("rename the mysql service `sys` in "),
         "{document}"

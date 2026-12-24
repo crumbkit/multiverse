@@ -45,6 +45,7 @@ mod phase_plan;
 mod ports;
 mod preflight;
 mod printable;
+mod printed;
 mod process;
 mod provision;
 mod proxy;

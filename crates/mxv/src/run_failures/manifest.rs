@@ -1,111 +1,121 @@
-//! The recovery and fields of a manifest that cannot be used.
+//! The next steps and fields of a manifest that cannot be used.
 
 use crumbkit::{Call, Field, Recovery};
-use multiverse::{ManifestError, ManifestProblem};
+use multiverse::{ManifestError, ManifestProblem, MysqlDatabaseProblem};
 
 use crate::failures::shown;
+use crate::failures::steps::{Steps, retry_after};
 use crate::question::seen;
 
 /// The hint for a database or role name that the checkout's folder makes
-/// too long.
-const SHORTER_FOLDER: &str = "give the checkout a shorter folder name with `--as`";
+/// too long. Only the command that adds a checkout gives it a folder.
+const SHORTER_FOLDER: &str =
+    "give the checkout a shorter folder name with `--as` where a command adds it to a workspace";
 
-/// Returns the recovery of a manifest that cannot be used.
-pub(super) fn manifest_recovery(error: &ManifestError) -> Recovery {
+/// Returns the next steps of a manifest that cannot be used, which the
+/// workspace `workspace` reads, or no workspace yet.
+pub(super) fn manifest_steps(error: &ManifestError, workspace: Option<&str>) -> Steps {
+    let path = seen(&error.path);
     match &error.problem {
-        ManifestProblem::UnknownKey { key } => Recovery::hint(match key {
-            Some(key) => format!(
-                "remove or rename `{key}` in {}, because the manifest schema does not declare it",
-                seen(&error.path)
-            ),
-            // A key that is not a plain name can be a secret, so the hint
-            // names its line in place of the key.
-            None => format!(
-                "remove or rename the unknown key on the line that the error names in {}, because the manifest schema does not declare it",
-                seen(&error.path)
-            ),
-        }),
+        ManifestProblem::UnknownKey { key } => {
+            // A key that is not a plain name can be a secret, so the steps
+            // name its line in place of the key.
+            let key = key.as_ref().map_or_else(
+                || "the unknown key on the line that the error names".to_owned(),
+                |key| format!("`{key}`"),
+            );
+            let why = "because the manifest schema does not declare it";
+            Steps::from(retry_after(format!("rename {key} in {path}, {why}")))
+                .or(retry_after(format!("take {key} out of {path}, {why}")))
+        }
         ManifestProblem::Newer { .. } => {
-            Recovery::hint("upgrade mxv to a version that reads this manifest version")
+            Recovery::hint("upgrade mxv to a version that reads this manifest version").into()
         }
-        ManifestProblem::Reserved { section } => Recovery::hint(format!(
-            "remove the section `{section}` from {}, because this version of mxv does not run it",
-            seen(&error.path)
-        )),
-        ManifestProblem::Unreadable { .. } => {
-            Recovery::hint(format!("make {} readable", seen(&error.path)))
-        }
-        ManifestProblem::UnitName { name } => Recovery::hint(format!(
-            "rename the unit {} in {} to 1 to 64 lowercase letters, digits, `-` and `_`, starting with a letter or a digit",
+        ManifestProblem::Reserved { section } => retry_after(format!(
+            "take the section `{section}` out of {path}, because this version of mxv does not run it"
+        ))
+        .into(),
+        ManifestProblem::Unreadable { .. } => retry_after(format!("make {path} readable")).into(),
+        ManifestProblem::UnitName { name } => retry_after(format!(
+            "rename the unit {} in {path} to 1 to 64 lowercase letters, digits, `-` and `_`, starting with a letter or a digit",
+            multiverse::quoted(name)
+        ))
+        .into(),
+        ManifestProblem::NameClash { name, other } => Steps::from(retry_after(format!(
+            "rename {} in {path} or in {}",
             multiverse::quoted(name),
-            seen(&error.path)
-        )),
-        ManifestProblem::NameClash { name, other } => Recovery::hint(format!(
-            "rename {} in {} or in {}, or give one of the checkouts another folder, whose name prefixes its names, with `--as`",
-            multiverse::quoted(name),
-            seen(&error.path),
             seen(other)
+        )))
+        .or(Recovery::hint(
+            "give one of the checkouts another folder, whose name prefixes its names, with `--as` where a command adds it to a workspace",
         )),
-        ManifestProblem::ServiceClash { name, .. } => Recovery::hint(format!(
-            "declare `{name}` the same way in every service of the workspace, or rename it in one of them, in {}",
-            seen(&error.path)
-        )),
+        ManifestProblem::ServiceClash { name, .. } => Steps::from(retry_after(format!(
+            "declare `{name}` the same way in every service of the workspace, in {path}"
+        )))
+        .or(retry_after(format!(
+            "rename `{name}` in one of the services, in {path}"
+        ))),
         // The file's path is relative to the directory that the manifest's
         // paths start from, which is the workspace directory for the
-        // workspace manifest of several checkouts, so the hint names that
+        // workspace manifest of several checkouts, so the step names that
         // directory and never the checkout.
-        ManifestProblem::StarmapFile { unit, file, .. } => Recovery::hint(format!(
-            "create the regular file {} below the directory that the paths of {} are relative to, or change or remove the `starmap` key of {} in that manifest",
-            multiverse::quoted_path(file),
-            seen(&error.path),
+        ManifestProblem::StarmapFile { unit, file, .. } => Steps::from(retry_after(format!(
+            "create the regular file {} below the directory that the paths of {path} are relative to",
+            multiverse::quoted_path(file)
+        )))
+        .or(retry_after(format!(
+            "change the `starmap` key of {} in {path}, or take it out",
             multiverse::quoted(unit)
-        )),
-        ManifestProblem::PostgresNameTooLong { .. } => Recovery::hint(SHORTER_FOLDER),
+        ))),
+        ManifestProblem::PostgresNameTooLong { .. } => Recovery::hint(SHORTER_FOLDER).into(),
         ManifestProblem::MysqlDatabase {
-            checkout: Some(_),
+            checkout,
+            service,
             problem,
-            ..
-        } if matches!(**problem, multiverse::MysqlDatabaseProblem::TooLong { .. }) => {
-            Recovery::hint(SHORTER_FOLDER)
-        }
-        ManifestProblem::MysqlDatabase { problem, .. }
-            if matches!(
-                **problem,
-                multiverse::MysqlDatabaseProblem::AccountClash { .. }
-            ) =>
-        {
-            Recovery::hint(
+        } => match (&**problem, checkout) {
+            (MysqlDatabaseProblem::TooLong { .. }, Some(_)) => {
+                Recovery::hint(SHORTER_FOLDER).into()
+            }
+            (MysqlDatabaseProblem::AccountClash { .. }, _) => retry_after(
                 "rename one of these units or mysql services in the mxv.toml that declares it",
             )
+            .into(),
+            _ => retry_after(format!(
+                "rename the mysql service {} in {path}",
+                multiverse::quoted(service)
+            ))
+            .into(),
+        },
+        ManifestProblem::NoCheckout { checkout, .. } => no_checkout(checkout, workspace).into(),
+        _ if error.line.is_some() => {
+            retry_after(format!("fix the line of {path} that the message names")).into()
         }
-        ManifestProblem::MysqlDatabase { service, .. } => Recovery::hint(format!(
-            "rename the mysql service {} in {}",
-            multiverse::quoted(service),
-            seen(&error.path)
-        )),
-        // The repository is the one the owner of the file meant, which
-        // mxv cannot know, so the call leaves it for the caller to fill.
-        // A folder that the message would not quote stays a placeholder.
-        ManifestProblem::NoCheckout { checkout, .. } => {
-            let add = Call::new(&["add"]).arg("repo");
-            Recovery::Run(if multiverse::is_quotable(checkout) {
-                add.value("folder", checkout)
-            } else {
-                add.arg("folder")
-            })
+        ManifestProblem::Invalid { .. } | ManifestProblem::Unrunnable { .. } | _ => {
+            retry_after(format!("fix what the message names in {path}")).into()
         }
-        _ if error.line.is_some() => Recovery::hint(format!(
-            "fix the line of {} that the message names",
-            seen(&error.path)
-        )),
-        ManifestProblem::Invalid { .. } | ManifestProblem::Unrunnable { .. } => Recovery::hint(
-            format!("fix what the message names in {}", seen(&error.path)),
-        ),
-        _ => Recovery::hint(format!(
-            "fix what the message names in {}",
-            seen(&error.path)
-        )),
     }
+}
+
+/// Returns the step that adds the checkout in the folder `checkout`, which a
+/// unit names, to `workspace`. The repository is the one that the owner of
+/// the file meant, which mxv cannot know, so the caller fills it in. A
+/// folder that the message would not quote stays a placeholder. With no
+/// workspace yet, the caller names the repository in the refused command.
+fn no_checkout(checkout: &str, workspace: Option<&str>) -> Recovery {
+    let folder = multiverse::is_quotable(checkout).then_some(checkout);
+    let Some(workspace) = workspace else {
+        return Recovery::hint(format!(
+            "give the command the repository of that checkout too, with `--repo <PATH|ORIGIN> --as {}`",
+            folder.unwrap_or("<FOLDER>")
+        ));
+    };
+    let add = Call::new(&["add"])
+        .value("workspace", workspace)
+        .arg("repo");
+    Recovery::Run(match folder {
+        Some(folder) => add.value("folder", folder),
+        None => add.arg("folder"),
+    })
 }
 
 /// Returns the values at fault in a manifest that cannot be used.

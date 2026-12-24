@@ -9,7 +9,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crumbkit::{Code, Document, Failure, Field, Prose, Recovery, Run};
+use crumbkit::{Call, Code, Document, Failure, Field, Prose, Recovery, Run, Then};
 use multiverse::{Approvals, CHECK_TIMEOUT, HostSource, Outcome, Preflight, Secret, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -306,14 +306,16 @@ fn approve_first(
         return Ok(());
     }
     let approvals = Approvals::in_state(&environment.state()?, &workspace.approval_scope());
-    ask_and_approve(&approvals, secrets, |text| crate::ask(output, text))?;
+    let name = workspace.name.as_str();
+    ask_and_approve(&approvals, name, secrets, |text| crate::ask(output, text))?;
     Ok(())
 }
 
-/// Lists the secrets of `secrets` whose check and `sign_in` `approvals`
+/// Lists the secrets of `secrets`, which `workspace` declares, whose check and `sign_in` `approvals`
 /// does not cover, puts the question to `ask`, and records a yes.
 fn ask_and_approve(
     approvals: &Approvals,
+    workspace: &str,
     secrets: &[Checkable],
     ask: impl FnOnce(&str) -> bool,
 ) -> Result<(), crumbkit::Error> {
@@ -344,15 +346,20 @@ fn ask_and_approve(
             .iter()
             .map(|(name, secret, _)| (name.as_str(), secret))
             .collect();
-        approvals.approve(&listed).map_err(approval_failure)?;
+        approvals
+            .approve(&listed)
+            .map_err(|error| approval_failure(error, workspace))?;
     }
     Ok(())
 }
 
 /// Returns the failure of a yes whose approvals `approve` could not write.
-fn approval_failure(error: multiverse::Error) -> crumbkit::Error {
+fn approval_failure(error: multiverse::Error, workspace: &str) -> crumbkit::Error {
     if let multiverse::Error::Busy { path } = &error {
-        return crumbkit::Error::from(ApprovalsBusy { path: path.clone() });
+        return crumbkit::Error::from(ApprovalsBusy {
+            path: path.clone(),
+            workspace: workspace.to_owned(),
+        });
     }
     crumbkit::Error::from(MxvFailure::from(error))
 }
@@ -366,6 +373,8 @@ fn approval_failure(error: multiverse::Error) -> crumbkit::Error {
 pub(crate) struct ApprovalsBusy {
     /// The approvals file's lock file.
     pub(crate) path: PathBuf,
+    /// The workspace whose checks the person approved.
+    pub(crate) workspace: String,
 }
 
 impl Failure for ApprovalsBusy {
@@ -374,8 +383,12 @@ impl Failure for ApprovalsBusy {
     }
 
     fn recovery(&self) -> Recovery {
-        Recovery::hint(
-            "another `mxv preflight` answer, possibly in another workspace, is writing approvals; run `mxv preflight` again and answer the question again",
+        Recovery::after(
+            format!(
+                "once the other answer is written, let a person at a terminal read and answer the question, because the command asks that person to approve each check and each sign_in that the workspace {} declares",
+                self.workspace
+            ),
+            Then::Terminal(Call::new(&["preflight"]).value("workspace", &self.workspace)),
         )
     }
 
@@ -441,14 +454,12 @@ pub(crate) fn preflight(
     args: &PreflightArgs,
 ) -> Result<Prose<PreflightResult>, crumbkit::Error> {
     let context = processes::context(environment, args.workspace.as_ref(), &[])?;
-    let secrets = context
-        .workspace
-        .secrets()
-        .map_err(|error| crumbkit::Error::from(RunFailure::Manifest(error)))?;
-    let sources = context
-        .workspace
-        .secret_sources()
-        .map_err(|error| crumbkit::Error::from(RunFailure::Manifest(error)))?;
+    let secrets = context.workspace.secrets().map_err(|error| {
+        crumbkit::Error::from(RunFailure::manifest_of(&context.workspace)(error))
+    })?;
+    let sources = context.workspace.secret_sources().map_err(|error| {
+        crumbkit::Error::from(RunFailure::manifest_of(&context.workspace)(error))
+    })?;
     approve_first(output, environment, &context.workspace, &secrets)?;
     let report = check(environment, &context.workspace, &secrets, &sources);
     Ok(Prose::new(PreflightResult::from((

@@ -127,11 +127,9 @@ fn a_sandboxed_command_on_a_terminal_fails_with_sandboxed_terminal_and_says_how_
     let Recovery::Hint(hint) = failure.recovery() else {
         panic!("{failure:?} offers no hint");
     };
-    assert!(
-        hint.contains("mxv exec -w triage writer -- COMMAND </dev/null 2>&1 | cat"),
-        "{hint}"
-    );
-    assert!(hint.contains("no permissions table"), "{hint}");
+    assert!(hint.contains("`</dev/null 2>&1 | cat` after it"), "{hint}");
+    // No step says how to leave the sandbox.
+    assert!(!hint.contains("permissions"), "{hint}");
 }
 
 #[test]
@@ -338,23 +336,22 @@ fn a_current_directory_that_cannot_be_read_counts_as_outside_the_workspace() {
     assert_eq!(place_of(&homes, &workspace, None).root, workspace);
 }
 
-/// What each case of the test below gave when `ExecFailure` had a
-/// hand-written `Failure` impl, recorded from that impl.
+/// What each case of the test below gives.
 const EXEC_FAILURES: &str = r#"mxv::process::not_running exits 1
   recovery Run(Call { target: Command { path: ["up"], args: [Value { id: "workspace", value: "triage" }, Value { id: "processes", value: "web" }] }, slot: None, root: [] })
   field workspace = Text("triage")
   field process = Text("web")
 mxv::exec::unstartable exits 1
-  recovery Hint("check that the command's program exists on the PATH of web, or give its full path, and run the command again")
+  recovery After { repair: "check that the command's program exists on the PATH of web, such as by installing it", then: Retry }
   field workspace = Text("triage")
   field process = Text("web")
   field reason = Text("no such file or directory")
 mxv::exec::unstartable exits 1
-  recovery Hint("check that the command's program exists on the PATH that mxv gives it, or give its full path, and run the command again")
+  recovery After { repair: "check that the command's program exists on the PATH that mxv gives it, such as by installing it", then: Retry }
   field workspace = Text("triage")
   field reason = Text("no such file or directory")
 mxv::exec::sandboxed_terminal exits 1
-  recovery Hint("run the command with no terminal on its standard input, output and error, such as `mxv exec -w triage web -- COMMAND </dev/null 2>&1 | cat`, or run it in the context of a process whose manifest gives it no permissions table")
+  recovery Hint("run the command with no terminal on its standard input, output and error, such as with `</dev/null 2>&1 | cat` after it")
   field workspace = Text("triage")
   field process = Text("web")
 crumbkit::cli::usage exits 2
@@ -363,7 +360,7 @@ crumbkit::cli::usage exits 2
 "#;
 
 #[test]
-fn exec_failures_give_the_code_exit_recovery_and_fields_recorded_from_their_hand_written_impl() {
+fn exec_failures_give_their_code_exit_recovery_and_fields() {
     let cases = [
         ExecFailure::NotRunning {
             workspace: "triage".to_owned(),

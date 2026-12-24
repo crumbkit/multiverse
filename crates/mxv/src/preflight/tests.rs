@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use multiverse::{Approvals, Checked, Manifest, Outcome, Preflight};
 
-use crumbkit::Recovery;
+use crumbkit::{Call, Recovery, Then};
 
 use super::{
     APPROVAL_WARNING, Checkable, PreflightResult, approval_failure, approval_prompt,
@@ -125,7 +125,10 @@ fn a_yes_at_the_prompt_approves_the_listed_secret_and_keeps_another_secret_of_th
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &list, |text| reply(text, "y\n", &mut shown)).unwrap();
+    ask_and_approve(&approvals, "shop", &list, |text| {
+        reply(text, "y\n", &mut shown)
+    })
+    .unwrap();
 
     assert!(shown.contains("  op\n"), "{shown}");
     assert!(!shown.contains("  aws\n"), "{shown}");
@@ -143,7 +146,10 @@ fn a_no_at_the_prompt_approves_nothing_and_keeps_the_earlier_approvals() {
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &list, |text| reply(text, "n\n", &mut shown)).unwrap();
+    ask_and_approve(&approvals, "shop", &list, |text| {
+        reply(text, "n\n", &mut shown)
+    })
+    .unwrap();
 
     assert!(shown.contains("  op\n"), "{shown}");
     assert!(covered(&approvals, &list, 0));
@@ -173,7 +179,7 @@ fn a_yes_keeps_a_replacement_that_another_workspace_approved_while_the_prompt_wa
     let other = Approvals::in_state(state.path(), "/repo");
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &first, |text| {
+    ask_and_approve(&approvals, "shop", &first, |text| {
         // A person answers yes in the other workspace while this prompt
         // waits.
         other
@@ -199,17 +205,23 @@ fn a_yes_with_no_other_yes_meanwhile_keeps_the_earlier_approval_and_adds_the_new
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, &first, |text| reply(text, "y\n", &mut shown)).unwrap();
+    ask_and_approve(&approvals, "shop", &first, |text| {
+        reply(text, "y\n", &mut shown)
+    })
+    .unwrap();
 
     assert!(covered(&approvals, &first, 0));
     assert!(covered(&approvals, &first, 1));
 }
 
 #[test]
-fn a_yes_that_meets_the_held_approvals_lock_says_to_run_mxv_preflight_again() {
-    let error = approval_failure(multiverse::Error::Busy {
-        path: PathBuf::from("/state/mxv/preflight-approved.lock"),
-    });
+fn a_yes_that_meets_the_held_approvals_lock_is_answered_again_by_a_person_for_that_workspace() {
+    let error = approval_failure(
+        multiverse::Error::Busy {
+            path: PathBuf::from("/state/mxv/preflight-approved.lock"),
+        },
+        "shop",
+    );
     let failure = error.failure();
 
     assert_eq!(failure.code().as_str(), "mxv::workspace::busy");
@@ -217,22 +229,29 @@ fn a_yes_that_meets_the_held_approvals_lock_says_to_run_mxv_preflight_again() {
         failure.to_string(),
         "another `mxv preflight` holds the lock /state/mxv/preflight-approved.lock on the file of approved checks, so mxv recorded no approval"
     );
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{error:?} offers no hint");
+    let Recovery::After {
+        repair,
+        then: Then::Terminal(call),
+    } = failure.recovery()
+    else {
+        panic!("{error:?} leaves a person no step");
     };
-    assert_eq!(
-        hint,
-        "another `mxv preflight` answer, possibly in another workspace, is writing approvals; run `mxv preflight` again and answer the question again"
+    assert_eq!(call, Call::new(&["preflight"]).value("workspace", "shop"));
+    assert!(
+        repair.contains("approve each check and each sign_in that the workspace shop declares"),
+        "{repair}"
     );
-    assert!(!hint.contains("mxv up"), "{hint}");
 }
 
 #[test]
 fn a_yes_that_cannot_write_the_approvals_keeps_the_library_failure_and_its_recovery() {
-    let error = approval_failure(multiverse::Error::Unwritable {
-        path: PathBuf::from("/state/mxv/preflight-approved"),
-        source: std::io::Error::other("disk full"),
-    });
+    let error = approval_failure(
+        multiverse::Error::Unwritable {
+            path: PathBuf::from("/state/mxv/preflight-approved"),
+            source: std::io::Error::other("disk full"),
+        },
+        "shop",
+    );
     let failure = error.failure();
 
     assert_eq!(failure.code().as_str(), "mxv::file::unwritable");

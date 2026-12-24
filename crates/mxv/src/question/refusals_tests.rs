@@ -20,7 +20,7 @@ use crumbkit::{Failure, Recovery};
 use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
 use multiverse::{HostName, RepoUrlError, UnrunnableKind, Waited};
 
-use super::steps_tests::library;
+use super::steps_tests::{cases, library};
 use crate::archive::failure::{ArchiveFailure, Finisher, Holder, Occupant, PinHolder};
 use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
@@ -83,8 +83,9 @@ fn none<T: Default>() -> T {
 
 /// Builds one failure of each struct and each variant, with [`unusual`] in
 /// each field that has no type and no value here. A variant after a `;`
-/// holds a value that only the library can build, so it is named and not
-/// built. The library or phase writes the message of `Unrunnable`.
+/// holds a value of the library that changes its steps, so
+/// steps_tests.rs builds each of those values, and this list names it. The
+/// library or phase writes the message of `Unrunnable`.
 macro_rules! refusals {
     (structs { $($record:ident { $($part:ident $(: $by:ty)? $(= $given:expr)?),* })* } $($type:ident {
         $($variant:ident { $($field:tt $(: $name:ty)? $(= $value:expr)?),* })*
@@ -112,7 +113,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
     refusals! {
         structs {
             Unreachable { origin, consumer, need, reason, given = given(&["--needed"]) }
-            SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path }
+            SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
             SharedTask { workspace: WorkspaceName, task, words = vec![unusual()], checkouts = vec![unusual()] }
         }
         MxvFailure {
@@ -152,10 +153,10 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
             Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned() }
-            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], asks = vec![unusual()], declined = false }
+            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], asks = vec![unusual()], declined = false, units = vec![checked::<AppName>()], restart = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
-            Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { 0 }
-            ; VolumeRenamed { workspace, volumes } ; Secret { workspace, failure }
+            Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { error, workspace }
+            ; VolumeRenamed { workspace, volumes, given } ; Secret { workspace, failure }
         }
         ArchiveFailure {
             NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(unusual()) }
@@ -202,9 +203,10 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         }
         ProxyFailure {
             TrustNeedsPerson { 0 = &["proxy", "trust"] } CheckFailed { failing = 1, total = 2 }
-            TrustFailed { ended = made("the exit status of caddy") }
+            TrustFailed { ended = made("the exit status of caddy") } NotRunning {}
             ForwardNeedsPerson { 0 = &["proxy", "forward", "install"] } ForwardUnsupported {}
-            ForwardHelperMissing {} ForwardFailed { ended = made("the exit status of sudo") }
+            ForwardHelperMissing { 0 = &["proxy", "forward", "install"] }
+            ForwardFailed { ended = made("the exit status of sudo"), words = &["proxy", "forward", "install"] }
             ; Library { 0 }
         }
     }
@@ -215,7 +217,8 @@ fn no_refusal_shows_a_text_that_a_repository_controls_without_its_escapes() {
     let mut raw = Vec::new();
     // Other tests read the messages of the library's own failures, so this
     // one reads only the steps that mxv gives them.
-    let library = library().into_iter().map(|failure| (failure, false));
+    let library = library().into_iter().chain(cases());
+    let library = library.map(|failure| (failure, false));
     for (failure, message) in refusals()
         .0
         .into_iter()

@@ -315,9 +315,9 @@ fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_no
 
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::permissions::not_granted");
-    assert_eq!(document["recovery"]["kind"], "terminal", "{document}");
     assert_eq!(
-        document["recovery"]["call"], "mxv grant --all",
+        document["recovery"]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv grant --all"}),
         "{document}"
     );
     let message = document["message"].as_str().unwrap();

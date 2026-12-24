@@ -305,7 +305,7 @@ fn homes(context: &Context, repo: Option<&String>) -> Result<Vec<Home>, crumbkit
     let tasks = context
         .workspace
         .task_homes()
-        .map_err(RunFailure::Manifest)?;
+        .map_err(RunFailure::manifest_of(&context.workspace))?;
     let homes: Vec<Home> = narrowed(&context.workspace, tasks, repo)?
         .into_iter()
         .map(|tasks| {
@@ -521,7 +521,7 @@ pub(crate) fn run_start(
     let manifest = context
         .workspace
         .manifest()
-        .map_err(RunFailure::Manifest)?
+        .map_err(RunFailure::manifest_of(&context.workspace))?
         .unwrap_or_default();
     let store = Store::new(environment.records()?);
     let runs = &context.runs;

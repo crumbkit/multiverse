@@ -438,6 +438,47 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
     assert!(setup.workspace().join("ledger").is_dir());
 }
 
+#[test]
+fn a_start_that_lacks_several_repositories_adds_them_all_with_one_step() {
+    let setup = Setup::new();
+    let inbox = app(
+        "web",
+        "http",
+        &(need("auth", "auth", "api") + &need("ledger", "ledger", "api")),
+    );
+    let spec = bound("AUTH_URL", "auth", false) + &bound("LEDGER_URL", "ledger", false);
+    setup.origin("inbox", &[("mxv.toml", &inbox), ("starmap.toml", &spec)]);
+    for name in ["auth", "ledger"] {
+        setup.origin(name, &[("mxv.toml", &app("server", "api", ""))]);
+    }
+    let (exit, document, stderr) =
+        setup.json(&["new", "triage", "--repo", "github.com/acme/inbox"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+
+    let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}{stderr}");
+    assert_eq!(
+        document["code"], "mxv::manifest::provided_unknown",
+        "{document}"
+    );
+    let step = "mxv add --workspace triage --needed";
+    assert_eq!(
+        document["recovery"],
+        serde_json::json!({"kind": "run", "call": step}),
+        "{document}"
+    );
+    // The printed step runs from outside the workspace, and then the start.
+    let words: Vec<&str> = step.split(' ').skip(1).collect();
+    let (exit, document, stderr) = setup.json(&words);
+    assert_eq!(exit, 0, "{document}{stderr}");
+    for name in ["auth", "ledger"] {
+        assert!(setup.workspace().join(name).is_dir(), "{name}");
+    }
+    let (exit, document, stderr) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{document}{stderr}");
+}
+
 /// Returns a directory whose `git` kills the mxv that runs it when mxv
 /// starts a clone, and runs git otherwise.
 fn git_that_stops_a_clone(root: &Path) -> PathBuf {

@@ -21,7 +21,7 @@ use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
 use multiverse::{FileStatus, Operation, UnkeptKind};
 
-use super::steps_tests::{UNTYPED, code_of, every, split};
+use super::steps_tests::{code_of, every, split};
 use crate::archive::ArchiveFailure;
 use crate::archive::failure::{Given, remedy};
 use crate::archive::tests::{archive_cases, cases, restore_cases};
@@ -280,6 +280,23 @@ const SAFE: &[Safe] = &[
         "git commit --allow-empty -m Start && git push -u origin HEAD:main",
         "it adds an empty commit to a repository whose origin has no commit",
     ),
+    safe(
+        WORDS,
+        "docker volume create ...",
+        "docker leaves a volume of the name as it is",
+    ),
+    safe(
+        WORDS,
+        "docker run --rm -v * -v * * cp -a /from/. /to/",
+        "it reads the old volume and writes the one that the container has not mounted yet",
+    ),
+    safe(WORDS, "ps -g *", "it only reads"),
+    safe(WORDS, "ps -p *", "it only reads"),
+    safe(
+        WORDS,
+        "deadband run",
+        "the words name the program under which a person runs the build",
+    ),
     safe(WORDS, "docker network ls", "it only reads"),
     safe(
         WORDS,
@@ -324,22 +341,15 @@ const SAFE: &[Safe] = &[
     ),
 ];
 
-/// The codes whose steps for a person do not say yet what that person allows.
-/// A change that says it takes the code off the list.
-const LATER: &[&str] = &[
-    "mxv::grants::busy",
-    "mxv::permissions::not_granted",
-    "mxv::proxy::forward_needs_person",
-    "mxv::proxy::trust_failed",
-    "mxv::proxy::trust_needs_person",
-];
-
 /// Every command that asks a person for what no agent can give, such as a
 /// grant or a password. It can be the first step, because no other step
 /// comes before that answer.
 const ASKS: &[&str] = &[
     "mxv grant ...",
     "mxv up --workspace * ...",
+    "mxv restart --workspace * ...",
+    "mxv preflight --workspace *",
+    "mxv proxy start",
     "mxv proxy trust",
     "mxv proxy install",
     "mxv proxy forward install",
@@ -400,7 +410,18 @@ const PERSON: &[&str] = &[
 ];
 
 /// What only a person does. An agent's step says so, or does not name it.
-const PERSON_ONLY: &[&str] = &["keychain", "password", "sign in", "sudo", "certificate"];
+const PERSON_ONLY: &[&str] = &[
+    "/etc/hosts",
+    "authority",
+    "brew ",
+    "certificate",
+    "gh auth",
+    "keychain",
+    "password",
+    "sign in",
+    "sso login",
+    "sudo",
+];
 
 /// Reports whether `line` is the command `pattern`.
 fn matches(pattern: &str, line: &str) -> bool {
@@ -458,6 +479,24 @@ fn safe_in_words(words: &[String]) -> bool {
     })
 }
 
+/// Returns the sentences and clauses of `text`, each of which ends at `. ` or
+/// `; ` outside a command between backticks.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    let ends = [". ", "; "].map(|end| text.match_indices(end));
+    let mut ends: Vec<usize> = ends.into_iter().flatten().map(|(at, _)| at).collect();
+    ends.sort_unstable();
+    for at in ends {
+        if text[..at].matches('`').count().is_multiple_of(2) {
+            sentences.push(&text[start..at]);
+            start = at + 2;
+        }
+    }
+    sentences.push(&text[start..]);
+    sentences
+}
+
 /// Returns each fault of `text`, the words that an agent follows: a command
 /// that is not in [`SAFE`], between backticks or not, and a sentence that
 /// says to lose something and leaves the choice to nobody.
@@ -468,7 +507,7 @@ fn faults(text: &str) -> Vec<String> {
 /// Returns what [`faults`] returns for a text that the walk reads first.
 fn faults_of(text: &str) -> Vec<String> {
     let mut faults = Vec::new();
-    for sentence in text.split(". ").flat_map(|part| part.split("; ")) {
+    for sentence in sentences(text) {
         let lower = sentence.to_lowercase();
         if PERSON.iter().any(|person| lower.contains(person)) {
             continue;
@@ -788,9 +827,6 @@ fn an_agent_can_run_only_the_commands_that_lose_nothing() {
             found.extend(step_faults(&case, steps_of(&case), &refused));
         }
     }
-    let untyped: Vec<&str> = (UNTYPED.iter())
-        .flat_map(|(_, codes)| codes.iter().copied())
-        .collect();
     let callers: Vec<(String, Caller)> = callers()
         .into_iter()
         .flat_map(|line| {
@@ -805,10 +841,7 @@ fn an_agent_can_run_only_the_commands_that_lose_nothing() {
         .collect();
     for failure in every() {
         let code = code_of(&*failure);
-        if untyped.contains(&code.as_str())
-            || LATER.contains(&code.as_str())
-            || code.starts_with("mxv::archive::")
-        {
+        if code.starts_with("mxv::archive::") {
             continue;
         }
         let steps = steps_of(&*failure);

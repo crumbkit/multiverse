@@ -578,10 +578,20 @@ fn a_container_that_exits_before_it_is_ready_fails_up_with_its_exit_code() {
     assert_eq!(document["code"], "mxv::process::exited");
     assert_eq!(document["fields"]["process"], "web");
     assert_eq!(document["fields"]["code"], 3);
-    // A failed up removes what it started, so the container is stopped.
+    // A failed up removes what it started, so the container is stopped, and
+    // no step names a log that is gone.
     let (_, status) = setup.json(&["status", "-w", "mxvtest-exits"]);
     assert_eq!(row(&status, "web")["state"], "stopped");
     assert!(setup.containers().is_empty());
+    assert_eq!(document["recovery"]["then"]["kind"], "retry", "{document}");
+    assert!(
+        document["recovery"]["repair"]
+            .as_str()
+            .unwrap()
+            .contains("its log went with it"),
+        "{document}"
+    );
+    assert!(document["alternatives"].is_null(), "{document}");
 }
 
 #[test]
@@ -600,10 +610,17 @@ fn remove_refuses_a_workspace_with_volumes_until_delete_volumes_allows_deleting_
     assert_eq!(document["code"], "mxv::workspace::volumes");
     assert_eq!(document["fields"]["volumes"][0], setup.volume_name("srv"));
     assert_eq!(setup.volumes(), [setup.volume_name("srv")]);
-    let hint = document["recovery"]["text"].as_str().unwrap();
-    assert!(
-        hint.contains("mxv remove mxvtest-volumes --force --delete-volumes --yes"),
-        "the recovery keeps --force: {hint}"
+    // The steps keep --force, and a person takes the one that deletes.
+    let step = "mxv remove mxvtest-volumes --force --delete-volumes";
+    assert_eq!(
+        document["recovery"]["call"],
+        format!("{step} --dry-run"),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": step}),
+        "{document}"
     );
 
     let (exit, document) = setup.json(&[
@@ -1727,7 +1744,7 @@ fn up_labels_containers_and_volumes_with_the_stable_id_that_the_record_holds() {
 impl Setup {}
 
 #[test]
-fn add_refuses_while_a_volume_holds_data_under_its_old_name_and_its_hint_moves_the_data() {
+fn add_refuses_while_a_volume_holds_data_under_its_old_name_and_its_steps_move_the_data() {
     if !docker_runs("add_refuses_while_a_volume_holds_data") {
         return;
     }
@@ -1772,12 +1789,22 @@ fn add_refuses_while_a_volume_holds_data_under_its_old_name_and_its_hint_moves_t
             .exists()
     );
 
-    // The hint names the copy and the deletion of the old volume as its
-    // first three commands, in backticks.
-    let hint = document["recovery"]["text"].as_str().unwrap();
-    let commands: Vec<&str> = hint.split('`').skip(1).step_by(2).take(3).collect();
-    assert!(commands[0].starts_with("docker volume create"), "{hint}");
-    assert!(commands[2].starts_with("docker volume rm"), "{hint}");
+    // The first step copies the data, and the second names the deletion of
+    // the old volume, each command between backticks.
+    let steps = [
+        document["recovery"]["text"].as_str().unwrap(),
+        document["alternatives"][0]["repair"].as_str().unwrap(),
+    ];
+    let commands: Vec<&str> = steps
+        .iter()
+        .flat_map(|text| text.split('`').skip(1).step_by(2))
+        .collect();
+    assert_eq!(commands.len(), 3, "{document}");
+    assert!(
+        commands[0].starts_with("docker volume create"),
+        "{document}"
+    );
+    assert!(commands[2].starts_with("docker volume rm"), "{document}");
     for command in commands {
         let output = Command::new("sh")
             .args(["-c", command])

@@ -30,6 +30,8 @@ pub(crate) fn read_json(path: &Path) -> Value {
 /// workspace `triage` of it.
 pub(crate) struct Setup {
     pub(crate) dir: TempDir,
+    /// The `PATH` of each run.
+    pub(crate) path: String,
 }
 
 /// How a workspace's checkout is made.
@@ -49,6 +51,7 @@ impl Setup {
     pub(crate) fn of(kind: Kind) -> Self {
         let setup = Self {
             dir: tempfile::tempdir().unwrap(),
+            path: PATH.to_owned(),
         };
         let source = repository(&setup.root());
         match kind {
@@ -159,7 +162,7 @@ impl Setup {
     /// Runs `mxv` with `args` and `--json` at the root, which is outside the
     /// workspace, and returns the exit code and the document.
     pub(crate) fn run(&self, args: &[&str]) -> (i32, Value) {
-        self.run_with(args, PATH)
+        self.run_with(args, &self.path)
     }
 
     pub(crate) fn run_with(&self, args: &[&str], path: &str) -> (i32, Value) {
@@ -171,6 +174,22 @@ impl Setup {
         let document = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|error| panic!("{args:?}: {error}: {output:?}"));
         (output.status.code().unwrap(), document)
+    }
+
+    /// Runs `mxv` with `args` at the root, without `--json` and without the
+    /// grants that a person would give, and returns what it printed.
+    pub(crate) fn output(&self, args: &[&str]) -> std::process::Output {
+        let command = Command::new(env!("CARGO_BIN_EXE_mxv")).args(args);
+        self.with_variables(command, &self.path).output().unwrap()
+    }
+
+    /// Runs `mxv` with `args` as [`Setup::output`] does, with the grants, and
+    /// returns the exit code and standard error.
+    pub(crate) fn run_text(&self, args: &[&str]) -> (i32, String) {
+        grants::before(&self.root().join("state/mxv"), args);
+        let output = self.output(args);
+        let text = String::from_utf8(output.stderr).unwrap();
+        (output.status.code().unwrap(), text)
     }
 
     /// Runs `mxv` with `args`, which finishes.
@@ -200,7 +219,7 @@ impl Setup {
             .args(script_args(&words))
             .current_dir(self.root())
             .env_clear()
-            .envs(self.variables(PATH))
+            .envs(self.variables(&self.path))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

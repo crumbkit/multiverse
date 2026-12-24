@@ -224,7 +224,7 @@ fn up_names_the_two_mysql_accounts_and_the_fix_in_the_owner_signed_words() {
         "{document}"
     );
     assert_eq!(
-        document["recovery"]["text"],
+        document["recovery"]["repair"],
         "rename one of these units or mysql services in the mxv.toml that declares it",
         "{document}"
     );

@@ -467,11 +467,11 @@ fn row(dir: &Path) -> Result<NeedsRow, crumbkit::Error> {
         provides: Vec::new(),
         warnings: Vec::new(),
     };
-    let Some(manifest) = Manifest::read(&root).map_err(RunFailure::Manifest)? else {
+    let Some(manifest) = Manifest::read(&root).map_err(RunFailure::manifest)? else {
         return Ok(row);
     };
     let text = Manifest::read_text(&root.join(MANIFEST_FILE))
-        .map_err(RunFailure::Manifest)?
+        .map_err(RunFailure::manifest)?
         .unwrap_or_default();
     let parsed = needs::parse(&text, &|unit| manifest.unit(unit).is_some());
     let bound = needs::need_variables(&manifest, &root)

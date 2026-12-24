@@ -197,7 +197,7 @@ fn copied(
         } else {
             Manifest::read_named(&from)
         }
-        .map_err(RunFailure::Manifest)?;
+        .map_err(RunFailure::manifest)?;
         workspaces
             .check_manifest_source(&from, root)
             .map_err(MxvFailure::from)?;
@@ -313,7 +313,7 @@ pub(crate) fn new(
         NewOutcome::BadFolder { folder, reason, .. } => {
             Err(MxvFailure::BadFolder { folder, reason }.into())
         }
-        NewOutcome::ManifestRefused(error) => Err(RunFailure::Manifest(error).into()),
+        NewOutcome::ManifestRefused(error) => Err(RunFailure::manifest(error).into()),
     }
 }
 
@@ -376,7 +376,7 @@ pub(crate) fn add(
                 Some(dir) if file.is_relative() => dir.join(file),
                 _ => file.clone(),
             };
-            let text = Manifest::read_named_unchecked(&from).map_err(RunFailure::Manifest)?;
+            let text = Manifest::read_named_unchecked(&from).map_err(RunFailure::manifest)?;
             workspaces
                 .check_manifest_source(&from, &root.path)
                 .map_err(MxvFailure::from)?;
@@ -406,6 +406,7 @@ pub(crate) fn add(
         return Err(RunFailure::VolumeRenamed {
             workspace: name.to_string(),
             volumes,
+            given: Box::new(Given::new(args, name.as_str(), output.is_dry_run())),
         }
         .into());
     }
@@ -447,7 +448,9 @@ pub(crate) fn add(
             let given = Given::new(args, name.as_str(), output.is_dry_run());
             return Err(given.needs_manifest(manifest, folder).into());
         }
-        AddOutcome::ManifestRefused(error) => return Err(RunFailure::Manifest(error).into()),
+        AddOutcome::ManifestRefused(error) => {
+            return Err(RunFailure::manifest_of(&workspace)(error).into());
+        }
         AddOutcome::Incomplete { workspace, .. } => {
             match unfinished(&workspace, Some(&environment.mirrors()?)) {
                 Some(failure) => return Err(failure.into()),

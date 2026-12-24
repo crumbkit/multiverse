@@ -23,75 +23,68 @@ pub(crate) struct Withheld {
 }
 
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
-/// workspace `workspace`. Only a person at a terminal can grant a
-/// reference, because `up` asks there. A store that could not give the
-/// value, when a `[secrets.*]` table is named after the variable, is signed
-/// in to with the table's `sign_in` when a person approved it, and
-/// otherwise the way the person normally does, or as the repository's
-/// owner says. A secret without a bind is saved in the login Keychain with
-/// the `security` command that names its service and account, which asks
-/// for the value. A `[secrets.*]` table's source that gave no value is
-/// fixed with mxv's own words for that source, such as its sign-in.
+/// workspace `workspace`. Only a person gives mxv a secret: at a terminal,
+/// where `up` asks for the grant of a reference, by a sign-in to the store,
+/// or by saving the value in the login Keychain. A store that could not give
+/// the value, when a `[secrets.*]` table is named after the variable, is
+/// signed in to with the table's `sign_in` when a person approved it, and
+/// otherwise the way that person normally does, or as the repository's owner
+/// says. A `[secrets.*]` table's source that gave no value is fixed with
+/// mxv's own words for that source, such as its sign-in.
 pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery {
     let failure = &withheld.failure;
+    let (unit, variable) = (&failure.unit, &failure.variable);
+    let store = printable(failure.source.store());
     let up = Call::new(&["up"])
         .value("workspace", workspace)
-        .value("processes", &failure.unit);
-    match (&failure.problem, &failure.sign_in_table) {
-        (SecretProblem::NotGranted, _) => Recovery::Terminal(up),
-        (SecretProblem::Source(kind), _) => Recovery::after(
-            if let SecretSource::Host(host) = &failure.source {
-                printable(&kind.remedy(host, &failure.variable))
-            } else {
-                format!("make the source of {} give its value", failure.variable)
-            },
-            Then::Run(up),
-        ),
-        (SecretProblem::SetInManifest, _) => Recovery::after(
-            format!(
-                "remove {} from the env of the process {} in mxv.toml, so mxv reads it from {}",
-                failure.variable,
-                failure.unit,
-                failure.source.store()
-            ),
-            Then::Run(up),
-        ),
-        (_, Some(table)) => Recovery::after(
-            match &withheld.sign_in {
-                Some(sign_in) => format!(
-                    "sign in with `{}`, the sign_in of `[secrets.{table}]` that you approved",
-                    printable(sign_in)
-                ),
-                None => format!(
-                    "sign in to {}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how",
-                    failure.source.store()
-                ),
-            },
-            Then::Run(up),
-        ),
-        (_, None) if failure.keychain.is_some() => {
-            let save = failure
-                .keychain
-                .as_ref()
-                .map(multiverse::KeychainItem::save_command)
-                .unwrap_or_default();
-            Recovery::after(
+        .value("processes", unit);
+    let gives = match (&failure.problem, &failure.sign_in_table, &failure.keychain) {
+        // The manifest is a file that an agent can change, and `up` then
+        // asks a person for the grant.
+        (SecretProblem::SetInManifest, ..) => {
+            return Recovery::after(
                 format!(
-                    "save the value of {} in the login Keychain with `{save}`, which asks for it, and allow mxv to read it if the Keychain asks",
-                    failure.variable
+                    "take {variable} out of the env of the process {unit} in mxv.toml, so mxv reads it from {store}"
                 ),
                 Then::Run(up),
-            )
+            );
         }
-        (_, None) => Recovery::after(
-            format!(
-                "make {} give the value of {}",
-                failure.source.store(),
-                failure.variable
+        (SecretProblem::NotGranted, ..) => {
+            return Recovery::after(
+                format!(
+                    "let a person at a terminal read and answer it, because the command asks that person to let mxv read {variable} from {store} for the unit {unit} of the workspace {workspace}"
+                ),
+                Then::Terminal(up),
+            );
+        }
+        (SecretProblem::Source(kind), ..) => {
+            if let SecretSource::Host(host) = &failure.source {
+                printable(&kind.remedy(host, variable))
+            } else {
+                format!("make the source of {variable} give its value")
+            }
+        }
+        (_, Some(table), _) => match &withheld.sign_in {
+            Some(sign_in) => format!(
+                "sign in with `{}`, the sign_in of `[secrets.{table}]` that you approved",
+                printable(sign_in)
             ),
-            Then::Run(up),
+            None => format!(
+                "sign in to {store}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how"
+            ),
+        },
+        (_, None, Some(item)) => format!(
+            "save the value of {variable} in the login Keychain with `{}`, which asks for it, and allow mxv to read it if the Keychain asks",
+            item.save_command()
         ),
-    }
+        (_, None, None) => format!("make {store} give the value of {variable}"),
+    };
+    Recovery::after(
+        format!(
+            "let a person do this: {gives}, because the command then reads {variable} for the unit {unit} of the workspace {workspace}"
+        ),
+        Then::Terminal(up),
+    )
 }
 
 /// Returns the fields of [`RunFailure::Secret`]: the workspace, the unit,

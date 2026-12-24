@@ -567,6 +567,14 @@ fn install_without_caddy_refuses_with_the_missing_caddy_code() {
         document.to_string().contains("mxv::proxy::caddy_missing"),
         "{document}"
     );
+    // Only a person installs a program or says where the proxy's is.
+    for step in [&document["recovery"], &document["alternatives"][0]] {
+        assert_eq!(
+            step["then"],
+            serde_json::json!({"kind": "terminal", "call": "mxv proxy start"}),
+            "{document}"
+        );
+    }
 }
 
 #[test]

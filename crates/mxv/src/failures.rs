@@ -277,9 +277,7 @@ pub(crate) enum MxvFailure {
         name: String,
     },
     /// Another workspace took the name while the command waited for the
-    /// workspace's lock, such as through `mxv archive` and then
-    /// `mxv restore` or `mxv new`, so the workspace that the command found
-    /// is gone.
+    /// lock, such as through `mxv archive` and then `mxv new`.
     Replaced {
         /// The name.
         name: String,
@@ -376,8 +374,7 @@ pub(crate) enum MxvFailure {
         name: String,
         /// The checkout's directory.
         path: PathBuf,
-        /// Whether the directory is not there, so that only git's entry of
-        /// the worktree names the commits.
+        /// Whether the directory is not there.
         gone: bool,
         /// The number of commits that removing the checkout would lose.
         commits: u32,
@@ -419,8 +416,7 @@ pub(crate) enum MxvFailure {
         repository: PathBuf,
         /// The checkout's directory.
         path: PathBuf,
-        /// Whether the directory is not there, such as on a disk that is
-        /// not mounted. The lock then keeps git from dropping its entry.
+        /// Whether the directory is not there.
         gone: bool,
         /// The lock's reason.
         reason: String,

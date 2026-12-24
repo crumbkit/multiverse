@@ -281,6 +281,10 @@ codes that no start provokes:
   mxv::checkout::resume_blocked: Only `mxv add` that resumes an unfinished clone whose directory holds work provokes it, and the fixture's workspace holds a git worktree; the library's tests provoke it.
   mxv::manifest::unreadable: Only an mxv.toml without read permission provokes it, in a live checkout that the fixture cannot hold.
   mxv::process::not_found: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.
+  mxv::process::not_running: Only `mxv exec` for a unit of a live checkout that does not run provokes it; tests/run_steps.rs provokes it and follows its step.
+  mxv::cli::usage: Only `mxv exec --json` and `mxv run --json` with a task provoke mxv's own use of crumbkit's code, and without `--json` each prints what its command prints and no document, so it has no twin; src/exec/tests.rs and src/run/tests.rs check its step.
+  mxv::exec::unstartable: Only `mxv exec` or `mxv run` of a live workspace with a program that is not there provokes it; tests/run_steps.rs provokes it and follows its step.
+  mxv::exec::sandboxed_terminal: Only `mxv exec` for a sandboxed unit that runs, with a terminal on its streams, provokes it, and the check's runs have no terminal; src/exec/tests.rs checks its step.
   mxv::process::exited: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.
   mxv::build::failed: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.
   mxv::build::unstartable: Only a live checkout with an mxv.toml provokes it, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs provokes it.

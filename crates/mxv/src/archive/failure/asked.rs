@@ -317,6 +317,16 @@ impl<'a> Asked<'a> {
         }
     }
 
+    /// Returns the failure of a restore whose records changed after its
+    /// question.
+    pub(crate) fn restore_changed(&self) -> crumbkit::Error {
+        MxvFailure::RestoreChanged {
+            name: self.name.to_string(),
+            given: self.given,
+        }
+        .into()
+    }
+
     /// Returns the failure of a restore that `error` ends. The archive names
     /// the repository of a worktree, so the caller cannot give another.
     pub(crate) fn restore_error(&self, error: multiverse::Error) -> crumbkit::Error {

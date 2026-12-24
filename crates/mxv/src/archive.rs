@@ -1167,11 +1167,7 @@ fn restored_already(
                         }
                         ArchiveDeleted::Unchanged => None,
                         ArchiveDeleted::Changed | ArchiveDeleted::VolumesInUse(_) => {
-                            return Err(MxvFailure::RestoreChanged {
-                                name: name.to_string(),
-                                given: refused.given(),
-                            }
-                            .into());
+                            return Err(refused.restore_changed());
                         }
                     }
                 }
@@ -1181,11 +1177,7 @@ fn restored_already(
                     return Err(refused.restore_refusal(refusal).into());
                 }
                 RestorePlanned::Unchanged { .. } | RestorePlanned::Ready(_) => {
-                    return Err(MxvFailure::RestoreChanged {
-                        name: name.to_string(),
-                        given: refused.given(),
-                    }
-                    .into());
+                    return Err(refused.restore_changed());
                 }
             };
             drop(lock);
@@ -1346,11 +1338,7 @@ pub(crate) fn restore(
             return synced_rerun(output, environment, &name, result, served);
         }
         Restoration::Changed => {
-            return Err(MxvFailure::RestoreChanged {
-                name: name.to_string(),
-                given: refused.given(),
-            }
-            .into());
+            return Err(refused.restore_changed());
         }
         Restoration::Refused(refusal) => return Err(refused.restore_refusal(refusal).into()),
         Restoration::Unrestored { stopped, why } => {

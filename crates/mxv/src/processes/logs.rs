@@ -42,7 +42,7 @@ pub(crate) fn logs(output: Run, environment: &Environment, args: &LogsArgs) -> E
             .keep_touched(&context.workspace.name, TOUCH_EVERY)
     });
     let (manifest, manifest_error) = manifest_or_error(&context.workspace);
-    let manifest_error = manifest_error.map(RunFailure::Manifest);
+    let manifest_error = manifest_error.map(RunFailure::manifest_of(&context.workspace));
     // A unit that the run record does not hold fails with this error below,
     // so the warning would only say it twice.
     let absent = || {

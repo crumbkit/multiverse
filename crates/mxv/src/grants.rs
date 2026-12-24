@@ -21,8 +21,8 @@ use clap::{ArgGroup, Args};
 use crumbkit::{Document, Prose, Run, Yes};
 use multiverse::phase::Growth;
 use multiverse::{
-    Error, GrantRepository, Granting, PermissionAsk, Runs, Store, Workspace, WorkspaceName,
-    WorkspaceState,
+    AskedSecret, Error, GrantRepository, Granting, PermissionAsk, Runs, SecretAsk, Store,
+    Workspace, WorkspaceName, WorkspaceState,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -448,6 +448,40 @@ pub(crate) fn finish_revoke(
 ) -> ExitCode {
     let result = revoke(&mut output, environment, args);
     crumbkit::finish(output, REVOKE, result)
+}
+
+/// Returns the question, which names no value, that asks a person to let mxv
+/// read the secrets that `ask` names: the repository, then each secret's unit,
+/// variable, source and file, then `Grant them?`, to which [`crate::ask`]
+/// adds ` [y/N] `. [`printable`] escapes all but the unit and the variable,
+/// which are validated names.
+pub(crate) fn secret_question(ask: &SecretAsk) -> String {
+    let paths: Vec<String> = ask
+        .paths()
+        .iter()
+        .map(|path| printable(&shown(path)))
+        .collect();
+    let mut text = format!(
+        "Repository {} ({}) asks mxv to read these secrets:\n",
+        printable(ask.repository()),
+        paths.join(", ")
+    );
+    for AskedSecret {
+        unit,
+        variable,
+        source,
+        file,
+        ..
+    } in ask.secrets()
+    {
+        text.push_str(&format!(
+            "  {unit} reads {variable} from {}, as {} says\n",
+            printable(&source.granted_words()),
+            printable(&shown(file))
+        ));
+    }
+    text.push_str("Grant them?");
+    text
 }
 
 /// Grants what the workspaces of `selected` wait on, passing its question

@@ -316,16 +316,97 @@ fn a_running_workspace_that_lost_a_name_is_told_to_restart_and_a_stopped_one_is_
     assert!(displaced_lines(&name("alpha"), &[], &mut |_| true).is_empty());
 }
 
+/// Returns a failure of the proxy for each state that changes its steps,
+/// with `text` in each value that a file or another program gives.
+pub(crate) fn cases(text: &str) -> Vec<super::ProxyFailure> {
+    use super::ProxyFailure;
+    let owned = || text.to_owned();
+    let address = || "127.0.0.1:80".parse().unwrap();
+    let mut cases: Vec<ProxyFailure> = [
+        ProxyError::PortHeld {
+            address: address(),
+            key: "proxy_http",
+            config: text.into(),
+        },
+        ProxyError::PortDenied {
+            address: address(),
+            key: "proxy_http",
+            config: text.into(),
+        },
+        ProxyError::CaddyMissing {
+            named: None,
+            reason: owned(),
+            config: text.into(),
+        },
+        ProxyError::CaddyMissing {
+            named: Some(text.into()),
+            reason: owned(),
+            config: text.into(),
+        },
+        ProxyError::CaddyTooOld {
+            path: text.into(),
+            found: "2.7".to_owned(),
+            config: text.into(),
+        },
+        ProxyError::StartFailed { message: owned() },
+        ProxyError::LoadFailed { message: owned() },
+        ProxyError::SocketPathTooLong {
+            path: text.into(),
+            bytes: 200,
+        },
+    ]
+    .map(ProxyFailure::Library)
+    .into();
+    for words in [
+        &["proxy", "forward", "install"],
+        &["proxy", "forward", "remove"],
+    ] {
+        cases.extend([
+            ProxyFailure::ForwardNeedsPerson(words),
+            ProxyFailure::ForwardHelperMissing(words),
+            ProxyFailure::ForwardFailed {
+                ended: "exit status: 1".to_owned(),
+                words,
+            },
+        ]);
+    }
+    cases.push(ProxyFailure::TrustNeedsPerson(&["proxy", "install"]));
+    cases
+}
+
 #[test]
-fn the_recovery_of_a_held_address_names_the_config_file_the_error_carries() {
+fn a_change_of_this_machine_or_of_where_the_proxy_listens_is_for_a_person() {
+    use crumbkit::{Failure as _, Recovery, Then};
+    for failure in cases("/srv/xdg/mxv/config.toml") {
+        let starts = matches!(
+            failure,
+            super::ProxyFailure::Library(
+                ProxyError::StartFailed { .. } | ProxyError::LoadFailed { .. }
+            )
+        );
+        let mut steps = failure.alternatives();
+        steps.push(failure.recovery());
+        for step in steps {
+            let person = matches!(
+                &step,
+                Recovery::After { repair, then: Then::Terminal(_) } if repair.contains("let a person")
+            );
+            // `mxv proxy check` and `status` only read.
+            let reads = matches!(step, Recovery::Run(_));
+            assert!(person || starts || reads, "{failure:?}: {step:?}");
+        }
+    }
+}
+
+#[test]
+fn the_step_of_a_held_address_names_the_key_and_the_config_file_that_the_error_carries() {
     use crumbkit::Failure as _;
-    let failure = super::ProxyFailure::Library(ProxyError::PortHeld {
-        address: "127.0.0.1:80".parse().unwrap(),
-        key: "proxy_http",
-        config: "/srv/xdg/mxv/config.toml".into(),
-    });
+    let failure = &cases("/srv/xdg/mxv/config.toml")[0];
     let text = format!("{:?}", failure.recovery());
-    assert!(text.contains("/srv/xdg/mxv/config.toml"), "{text}");
+    assert!(
+        text.contains("set `proxy_http` in /srv/xdg/mxv/config.toml"),
+        "{text}"
+    );
     assert!(!text.contains("~/.config"), "{text}");
 }
 

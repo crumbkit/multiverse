@@ -1108,10 +1108,11 @@ the failure lists one bind its message names the unit and the port; when it
 lists several, its message says how many, and the text output prints one
 `cause:` line for each bind. When some binds name needs whose
 repositories the workspace has no checkout of, the recovery runs
-`mxv add -w <workspace> --repo <origin>` once for each origin, the last one
-as the command to run and the others in the step before it. That step
-also says to change the binds that are wrong for another reason. With no
-such origin the recovery says how to change the binds. No origin in the
+`mxv add --workspace <workspace> --repo <origin>` for one origin, and
+`mxv add --workspace <workspace> --needed` for several, which adds the
+repository of each need that a variable requires. The step before it says
+to change the binds that are wrong for another reason. With no such origin
+the recovery says how to change the binds. No origin in the
 `repo` field, the reason, the note or the recovery holds a password,
 because a need whose `repo` holds one is refused. An SSH URL keeps its
 user name, such as `git@`, which selects the account on the host and is no
@@ -1159,7 +1160,7 @@ it in `depends_on`.
 
 A bind that names a unit and port of the manifest that the workspace holds
 no host port for yet, as before its first `up`, fails a required variable
-with `mxv::manifest::unrunnable`, whose hint runs `mxv up`. A
+with `mxv::manifest::unrunnable`, whose recovery runs `mxv up`. A
 `<cwd>/starmap.toml` that the process reads without a `starmap` key gets
 the checks of a file that the key names: a symbolic link, a file that is
 not a regular file, or one that reaches outside the checkout fails with
@@ -1262,14 +1263,15 @@ affects only its unit:
   file and, as `sign_in_table`, the name of the manifest's `[secrets.*]`
   table whose name is the variable's, in any case. mxv matches the table
   by its name only, so a table of another variable never gives this one
-  its sign-in. The recovery of `not_granted` is `mxv up` at a terminal.
-  The recovery of `unavailable` quotes the table's `sign_in` when a person
-  approved it with the table's current check, adds it to the fields as
-  `sign_in`, and then runs `mxv up`. Otherwise it asks the reader to sign
-  in to the secret store of that table the way they normally do, or to ask
-  the repository's owner how, and quotes no `sign_in`, because a
-  repository can write a `sign_in` that prints a secret. When the
-  1Password CLI fails, the message says so in mxv's own words and does not
+  its sign-in. The recovery of `not_granted` is `mxv up` for a person at a
+  terminal, and says what that person lets mxv read. The recovery of
+  `unavailable` quotes the
+  table's `sign_in` when a person approved it with the table's current check,
+  adds it to the fields as `sign_in`, and leaves the sign-in and `mxv up` to a
+  person. Otherwise it asks that person to sign in to the secret store of that
+  table the way they normally do, or to ask the repository's owner how, and
+  quotes no `sign_in`, because a repository can write a `sign_in` that prints
+  a secret. When the 1Password CLI fails, the message says so in mxv's own words and does not
   quote what `op` printed, which can name another variable's reference.
   An `op` that is not on PATH, an `op` that cannot start, and output that
   is not UTF-8 text, is over 64 KiB or cannot be split into one value for
@@ -1763,10 +1765,11 @@ the manifest declares, `mxv-provision` fails, and its log says to run
 which creates the table as declared.
 
 When the provisioning fails, `up` fails with `mxv::process::exited`, whose
-`log` field names the provisioning's log. The hint says to read it with
-`mxv logs -w <workspace> mxv-provision`, fix what it names, and run
-`mxv up -w <workspace>` again. A backend that refuses a resource fails the
-provisioning, and the log names the resource and the backend's error.
+`log` field names the provisioning's log. The first step prints it with `mxv
+logs --workspace <workspace> mxv-provision`, and the second says to fix what
+it names and to run the same command again. A backend that refuses a resource
+fails the provisioning, and the log names the resource and the backend's
+error.
 
 The backends keep their data in memory. `mxv down` stops them, and the
 next `up` starts them empty and provisions every resource again.
@@ -2617,9 +2620,10 @@ reports `merged`, with every file it read in `manifest_paths`.
   `data`. So that no data is left behind in the old volume, `add` refuses
   with `mxv::volume::renamed` while such an old volume exists, before it
   clones anything. It checks only when the workspace reads the first
-  repository's `mxv.toml`; a workspace manifest keeps its volume names. Its hint gives the commands that copy each old
-  volume's data into the new one and delete the old one; deleting the old
-  volume alone drops its data.
+  repository's `mxv.toml`; a workspace manifest keeps its volume names. Its
+  first step gives the docker commands that copy each old volume's data into
+  the new one. A person then deletes the old volumes and runs the add again;
+  deleting an old volume without the copy drops its data.
 - The workspace manifest keeps its names as written, and its units may
   depend on the checkouts' prefixed names and use their prefixed ports.
   Its paths, such as a process's `cwd` or a `disposable` glob, are
@@ -2649,7 +2653,7 @@ reports `merged`, with every file it read in `manifest_paths`.
   A folder that the workspace has no checkout of, and that the workspace
   manifest does not mark deployed, fails `up` with
   `mxv::manifest::no_checkout` before anything starts, and its recovery is
-  the `mxv add` that adds the repository under that folder. A workspace
+  the `mxv add` that adds the repository under that folder to the workspace. A workspace
   with one checkout refuses every such name the same way. The folder
   comes from the file, so a checkout added under another folder with
   `--as` does not meet the name, and a checkout that `--as` gives that

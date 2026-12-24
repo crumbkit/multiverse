@@ -878,8 +878,7 @@ fn up_refuses_need_binds_to_missing_repositories_and_adds_them_with_mxv_add() {
         .find(|line| line.trim_start().starts_with("help:"))
         .unwrap_or_else(|| panic!("no help line: {stderr}"));
     assert!(
-        help.contains("mxv add -w drive --repo github.com/acme/agent")
-            && help.contains("mxv add -w drive --repo github.com/acme/dispatcher"),
+        help.contains("`mxv add --workspace drive --needed`"),
         "{stderr}"
     );
 }
@@ -991,7 +990,7 @@ fn a_needs_repository_ssh_url_keeps_its_user_name_in_the_recovery() {
     let (exit, stderr) = setup.text(&["up", "-w", "drive"]);
     assert_ne!(exit, 0, "{stderr}");
     assert!(
-        stderr.contains("mxv add -w drive --repo ssh://git@github.com/acme/ledger"),
+        stderr.contains("`mxv add --workspace drive --repo ssh://git@github.com/acme/ledger`"),
         "{stderr}"
     );
 }
@@ -1229,7 +1228,7 @@ fn up_refuses_a_unit_that_depends_on_a_checkout_the_workspace_lacks_and_names_mx
     assert!(
         failure["recovery"]
             .to_string()
-            .contains("mxv add --repo <PATH|ORIGIN> --as ledger"),
+            .contains("mxv add --workspace triage --repo <PATH|ORIGIN> --as ledger"),
         "{failure}"
     );
     let (exit, status) = setup.json(&["status", "-w", "triage"]);

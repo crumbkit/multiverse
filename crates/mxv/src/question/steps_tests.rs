@@ -20,8 +20,11 @@ use multiverse::{Error, HostName, OtherFiles, RepoUrl, RepoUrlError, SshRefusal}
 use super::refusals_tests::{UNUSUAL, refusals};
 use crate::archive::tests::cases as archive_cases;
 use crate::cli::Cli;
+use crate::failures::unfinished::REMOVE_UNFINISHED;
 use crate::failures::unfinished::tests::cases as unfinished_cases;
 use crate::failures::{CODES, MxvFailure};
+use crate::proxy::tests::cases as proxy_cases;
+use crate::run_failures::tests::cases as run_cases;
 
 /// A hint that stays a hint, because no command takes the step.
 struct Hint {
@@ -127,49 +130,39 @@ const HINTS: &[Hint] = &[
         "a person reports a defect",
     ),
     hint(
+        &["mxv::manifest::newer"],
+        "upgrade mxv",
+        "no command of mxv upgrades it",
+    ),
+    hint(
+        &["mxv::manifest::invalid"],
+        "give the checkout a shorter folder name",
+        "only the caller knows the folder",
+    ),
+    hint(
+        &["mxv::manifest::name_clash"],
+        "give one of the checkouts another folder",
+        "only the caller knows the folder",
+    ),
+    hint(
+        &["mxv::manifest::no_checkout"],
+        "give the command the repository of that checkout",
+        "no workspace is there yet, and only the caller knows the repository",
+    ),
+    hint(
+        &["mxv::volume::renamed"],
+        "keep the data of each old volume",
+        "docker copies the data, and mxv refuses the add until the old volume is gone",
+    ),
+    hint(
+        &["mxv::exec::sandboxed_terminal"],
+        "run the command with no terminal",
+        "a call holds no redirection",
+    ),
+    hint(
         &["crumbkit::cli::usage"],
         "run the command without --json",
         "the failure does not hold the caller's words",
-    ),
-];
-
-/// The codes whose steps are still to be typed, by the commands that fail
-/// with them. A change that types the steps of a code takes it off the
-/// list: the test fails while the list names a code whose steps all pass.
-///
-/// The list of [`refusals`] builds one kind of `Unrunnable` and leaves out
-/// the variants that only the library can build, so a change that types
-/// their steps adds them there first.
-pub(super) const UNTYPED: &[(&str, &[&str])] = &[
-    (
-        "up, run and exec",
-        &[
-            "mxv::build::failed",
-            "mxv::build::timed_out",
-            "mxv::build::unstartable",
-            "mxv::exec::sandboxed_terminal",
-            "mxv::exec::unstartable",
-            "mxv::manifest::not_found",
-            "mxv::manifest::unrunnable",
-            "mxv::process::detached_listener",
-            "mxv::process::exited",
-            "mxv::process::foreign_listener",
-            "mxv::process::not_ready",
-            "mxv::process::unstoppable",
-        ],
-    ),
-    (
-        "preflight, whose lock shares its code with the workspace's",
-        &["mxv::workspace::busy"],
-    ),
-    (
-        "proxy",
-        &[
-            "mxv::proxy::check_failed",
-            "mxv::proxy::forward_failed",
-            "mxv::proxy::forward_helper_missing",
-            "mxv::proxy::forward_unsupported",
-        ],
     ),
 ];
 
@@ -538,15 +531,25 @@ impl Found {
     }
 }
 
+/// Returns a failure for each state that changes the steps of a process verb
+/// or of the proxy, with [`UNUSUAL`] in each value that a file, docker or
+/// another program gives.
+pub(super) fn cases() -> impl Iterator<Item = Box<dyn Failure>> {
+    let run = run_cases(UNUSUAL).into_iter();
+    let run = run.map(|failure| Box::new(failure) as Box<dyn Failure>);
+    let proxy = proxy_cases(UNUSUAL).into_iter();
+    run.chain(proxy.map(|failure| Box::new(failure) as Box<dyn Failure>))
+}
+
 /// Returns each failure whose steps the tests below read: one of each
-/// variant, and one for each case that changes the steps of a failure of an
-/// archive, a restore or a removal that did not finish.
+/// variant, and one for each case that changes the steps of a failure.
 pub(super) fn every() -> impl Iterator<Item = Box<dyn Failure>> {
     let boxed = |failure| Box::new(failure) as Box<dyn Failure>;
     refusals()
         .0
         .into_iter()
         .chain(library())
+        .chain(cases())
         .chain(archive_cases().into_iter().map(boxed))
         .chain(
             unfinished_cases()
@@ -569,15 +572,11 @@ fn found() -> BTreeMap<String, Found> {
 
 #[test]
 fn every_step_of_every_refusal_is_a_command_that_mxv_takes_or_a_listed_hint() {
-    let untyped: BTreeSet<&str> = UNTYPED
-        .iter()
-        .flat_map(|(_, codes)| codes.iter().copied())
-        .collect();
     let listed: BTreeSet<(&str, &str)> = HINTS
         .iter()
         .flat_map(|hint| hint.codes.iter().map(|code| (*code, hint.starts)))
         .collect();
-    let (mut problems, mut late, mut used) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
+    let (mut problems, mut used) = (Vec::new(), BTreeSet::new());
     for (code, found) in found() {
         let mut wrong = found.faults;
         for text in found.hints {
@@ -591,16 +590,9 @@ fn every_step_of_every_refusal_is_a_command_that_mxv_takes_or_a_listed_hint() {
                 None => wrong.push(format!("the hint {text:?} is not in HINTS")),
             }
         }
-        match untyped.get(code.as_str()) {
-            Some(code) if !wrong.is_empty() => {
-                late.insert(*code);
-            }
-            _ => problems.extend(wrong.into_iter().map(|wrong| format!("{code}: {wrong}"))),
-        }
+        problems.extend(wrong.into_iter().map(|wrong| format!("{code}: {wrong}")));
     }
     assert!(problems.is_empty(), "{problems:#?}");
-    let typed: Vec<_> = untyped.difference(&late).collect();
-    assert!(typed.is_empty(), "take {typed:?} off UNTYPED");
     let unused: Vec<_> = listed.difference(&used).collect();
     assert!(unused.is_empty(), "take {unused:?} off HINTS");
 }
@@ -616,13 +608,24 @@ fn only_a_failure_that_clears_by_itself_offers_the_same_command_with_no_repair()
 }
 
 #[test]
-fn the_check_reads_a_step_of_every_code_of_the_workspace_verbs() {
+fn the_check_reads_a_step_of_every_code_of_mxv() {
     let read = found();
-    let missing: Vec<String> = CODES
-        .iter()
-        .map(|code| format!("{}::{}::{}", code.component(), code.area(), code.reason()))
-        .filter(|code| !read.contains_key(code))
-        .collect();
+    let missing: Vec<String> = [
+        CODES,
+        crate::ARCHIVE_CODES,
+        crate::RUN_CODES,
+        crate::EXEC_CODES,
+        crate::PROXY_CODES,
+        crate::NEEDS_CODES,
+        crate::NEEDED_CODES,
+        crate::DEFINITION_CODES,
+        &[REMOVE_UNFINISHED],
+    ]
+    .into_iter()
+    .flatten()
+    .map(|code| format!("{}::{}::{}", code.component(), code.area(), code.reason()))
+    .filter(|code| !read.contains_key(code))
+    .collect();
     assert!(
         missing.is_empty(),
         "add a failure of each code: {missing:?}"

@@ -1,9 +1,335 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crumbkit::{Call, Failure, Recovery, Then};
-use multiverse::Waited;
+use multiverse::host_binary::BinaryRefusalCode;
+use multiverse::needs::{Check, CheckFailure, CheckFailures};
+use multiverse::{
+    AwsField, BindTarget, HostSource, KeychainItem, ManifestError, ManifestProblem, MissingRepo,
+    MysqlDatabaseProblem, NeedTarget, ProvidedBind, RefusedBind, RefusedBinds, RenamedVolume,
+    RepoOrigin, SecretFailure, SecretProblem, SecretSource, SourceFailure, StarmapFound,
+    UnrunnableKind, Waited,
+};
 
-use super::{RunFailure, binds_recovery, change_binds, joined};
+use super::secrets::Withheld;
+use super::{RunFailure, binds_steps, change_binds, joined, steps};
+use crate::failures::steps::Steps;
+
+/// Returns `text` as an owned string.
+fn owned(text: &str) -> String {
+    text.to_owned()
+}
+
+/// Returns the failure of each manifest problem, on a line and on none, for
+/// a workspace and for none, with `text` in each value of the file.
+fn manifests(text: &str) -> Vec<RunFailure> {
+    let problems = || {
+        let mysql = |checkout: Option<&str>, problem| ManifestProblem::MysqlDatabase {
+            checkout: checkout.map(owned),
+            service: owned(text),
+            problem: Box::new(problem),
+        };
+        let name = || owned(text);
+        vec![
+            ManifestProblem::UnknownKey {
+                key: Some(owned("prots")),
+            },
+            ManifestProblem::UnknownKey { key: None },
+            ManifestProblem::Newer { version: 9 },
+            ManifestProblem::Reserved {
+                section: owned("jobs"),
+            },
+            ManifestProblem::Invalid { message: name() },
+            ManifestProblem::Unreadable { message: name() },
+            ManifestProblem::UnitName { name: name() },
+            ManifestProblem::Unrunnable { message: name() },
+            ManifestProblem::NameClash {
+                name: name(),
+                other: "/w/web/mxv.toml".into(),
+            },
+            ManifestProblem::ServiceClash {
+                name: owned("jobs"),
+                message: name(),
+            },
+            ManifestProblem::StarmapFile {
+                unit: name(),
+                file: text.into(),
+                found: StarmapFound::Missing,
+            },
+            ManifestProblem::PostgresNameTooLong {
+                checkout: name(),
+                service: owned("db"),
+            },
+            mysql(Some("app"), MysqlDatabaseProblem::TooLong { name: name() }),
+            mysql(None, MysqlDatabaseProblem::TooLong { name: name() }),
+            mysql(None, MysqlDatabaseProblem::System { name: name() }),
+            mysql(
+                None,
+                MysqlDatabaseProblem::AccountClash {
+                    name: name(),
+                    other: name(),
+                    account: name(),
+                },
+            ),
+            ManifestProblem::NoCheckout {
+                unit: name(),
+                checkout: name(),
+                name: name(),
+            },
+            ManifestProblem::NoCheckout {
+                unit: owned("web"),
+                checkout: owned("auth"),
+                name: owned("api"),
+            },
+        ]
+    };
+    let mut cases = Vec::new();
+    for workspace in [None, Some(owned("triage"))] {
+        for line in [None, Some(4)] {
+            cases.extend(problems().into_iter().map(|problem| RunFailure::Manifest {
+                error: Box::new(ManifestError::new("/w/app/mxv.toml".into(), line, problem)),
+                workspace: workspace.clone(),
+            }));
+        }
+    }
+    cases
+}
+
+/// Returns a plan of each kind that phase cannot run, with `text` in each
+/// value of a file.
+fn unrunnable(text: &str) -> Vec<RunFailure> {
+    let bind = |variable: &str, origin: Option<&str>| RefusedBind {
+        unit: owned("web"),
+        variable: owned(variable),
+        target: origin.map_or(BindTarget::Unread, |origin| {
+            BindTarget::Need(Box::new(NeedTarget {
+                name: owned("auth"),
+                file: "/w/app/mxv.toml".into(),
+                missing_repo: Some(MissingRepo {
+                    origin: RepoOrigin::parse(origin).unwrap(),
+                }),
+                deployed: None,
+            }))
+        }),
+        reason: owned(text),
+        message: owned(text),
+    };
+    let binds =
+        |binds| UnrunnableKind::ProvidedUnknown(Box::new(RefusedBinds::sorted(binds).unwrap()));
+    let (auth, ledger) = ("github.com/acme/auth", "github.com/acme/ledger");
+    let mut kinds = vec![
+        UnrunnableKind::Plan,
+        binds(vec![bind("AUTH_URL", None)]),
+        binds(vec![bind("AUTH_URL", Some(auth))]),
+        binds(vec![
+            bind("AUTH_URL", Some(auth)),
+            bind("LEDGER_URL", Some(ledger)),
+        ]),
+        binds(vec![bind("AUTH_URL", Some(auth)), bind("SHELF_URL", None)]),
+        UnrunnableKind::ProvidedUnassigned(Box::new(ProvidedBind {
+            variable: owned("API_URL"),
+            app: owned("api"),
+            port: owned("http"),
+        })),
+        UnrunnableKind::StarmapInvalid {
+            file: Some(text.into()),
+        },
+        UnrunnableKind::StarmapInvalid { file: None },
+        UnrunnableKind::Check(Box::new(
+            CheckFailures::of(vec![CheckFailure::new(
+                Check::RequiredMet,
+                owned("web"),
+                Some(owned("API_URL")),
+                owned("is unset"),
+            )])
+            .unwrap(),
+        )),
+        UnrunnableKind::ClusterVersion,
+        UnrunnableKind::ClusterUnreadable,
+        UnrunnableKind::MysqlSocketPath,
+        UnrunnableKind::MysqlDataUnreadable,
+    ];
+    kinds.extend(
+        [
+            BinaryRefusalCode::Missing,
+            BinaryRefusalCode::TooOld,
+            BinaryRefusalCode::WrongServer,
+        ]
+        .map(|code| UnrunnableKind::HostBinary {
+            code,
+            program: "mysqld",
+        }),
+    );
+    kinds
+        .into_iter()
+        .map(|kind| RunFailure::Unrunnable {
+            kind: Box::new(kind),
+            workspace: owned("triage"),
+            unit: Some(owned("web")),
+            message: owned("the library"),
+        })
+        .collect()
+}
+
+/// Returns a unit that did not start for each reason that a secret has no
+/// value, with `text` in each value that a repository gives.
+fn secrets(text: &str) -> Vec<RunFailure> {
+    let reference = || SecretSource::Reference {
+        store: owned(text),
+        reference: owned(text),
+    };
+    let unavailable = || SecretProblem::Unavailable {
+        reason: owned(text),
+    };
+    let failure = |source, problem| {
+        let mut failure = SecretFailure::new(owned("web"), owned("API_TOKEN"), source, problem);
+        failure.file = PathBuf::from(text);
+        failure
+    };
+    let github = || {
+        SecretSource::Host(HostSource::GithubLogin {
+            host: owned("github.com"),
+        })
+    };
+    let aws = SecretSource::Host(HostSource::AwsProfile {
+        profile: owned("deploy"),
+        field: AwsField::SessionToken,
+    });
+    let env = SecretSource::Host(HostSource::Env {
+        variable: owned("NPM_TOKEN"),
+    });
+    let mut table = failure(reference(), unavailable());
+    table.sign_in_table = Some(owned("api_token"));
+    let mut saved = failure(SecretSource::Saved, unavailable());
+    saved.keychain = Some(KeychainItem::new(
+        owned("starmap.mxv-1f"),
+        owned("web/API_TOKEN"),
+    ));
+    let mut cases: Vec<(SecretFailure, Option<String>)> = vec![
+        (table.clone(), None),
+        (table, Some(owned("op signin"))),
+        (saved, None),
+        (
+            failure(
+                aws,
+                SecretProblem::Source(SourceFailure::NoField(AwsField::SessionToken)),
+            ),
+            None,
+        ),
+        (
+            failure(env, SecretProblem::Source(SourceFailure::Unset)),
+            None,
+        ),
+        (failure(SecretSource::Generated, unavailable()), None),
+        (failure(reference(), unavailable()), None),
+    ];
+    cases.extend(
+        [SecretProblem::NotGranted, SecretProblem::SetInManifest]
+            .map(|problem| (failure(reference(), problem), None)),
+    );
+    cases.extend(
+        [
+            SourceFailure::NotInstalled,
+            SourceFailure::Failed,
+            SourceFailure::TimedOut,
+            SourceFailure::TimedOutBefore,
+            SourceFailure::Unreadable,
+        ]
+        .map(|problem| (failure(github(), SecretProblem::Source(problem)), None)),
+    );
+    cases
+        .into_iter()
+        .map(|(failure, sign_in)| RunFailure::Secret {
+            workspace: owned("triage"),
+            failure: Box::new(Withheld { failure, sign_in }),
+        })
+        .collect()
+}
+
+/// Returns a failure for each state that changes the steps of a
+/// [`RunFailure`], with `text` in each value that a repository, docker or
+/// another program gives.
+pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
+    let log = || Some(Path::new("/state/logs/web.main.log").into());
+    let mut cases = manifests(text);
+    cases.extend(unrunnable(text));
+    cases.extend(secrets(text));
+    for log in [log(), None] {
+        cases.extend([
+            RunFailure::Exited {
+                workspace: owned("triage"),
+                process: owned("web"),
+                code: Some(4),
+                signal: None,
+                log: log.clone(),
+            },
+            RunFailure::NotReady {
+                workspace: owned("triage"),
+                process: owned("web"),
+                waited: Box::new(Waited::Exit),
+                seconds: 60,
+                log,
+            },
+        ]);
+    }
+    for pid in [None, Some(42)] {
+        cases.push(RunFailure::ForeignListener {
+            workspace: owned("triage"),
+            process: owned("web"),
+            port: owned("http"),
+            number: 4000,
+            pid,
+            log: log(),
+        });
+    }
+    for (unverified, not_started) in [
+        (false, vec![]),
+        (false, vec![owned("web")]),
+        (true, vec![]),
+        (true, vec![owned("web")]),
+    ] {
+        cases.push(RunFailure::Unstoppable {
+            process: owned("web"),
+            pid: 42,
+            unverified,
+            not_started,
+        });
+    }
+    cases.push(RunFailure::PortTaken {
+        workspace: owned("triage"),
+        process: owned("web"),
+        port: owned("http"),
+        number: 4000,
+        holders: Vec::new(),
+    });
+    for (units, restart) in [
+        (vec![], false),
+        (vec![owned("web")], false),
+        (vec![owned("web")], true),
+    ] {
+        cases.push(RunFailure::PermissionsNotGranted {
+            workspace: owned("triage"),
+            repository: owned(text),
+            paths: vec![text.into()],
+            asks: vec![owned(text)],
+            declined: restart,
+            units,
+            restart,
+        });
+    }
+    for words in [&["--repo", "app"][..], &["--repo", "app", "--dry-run"]] {
+        cases.push(RunFailure::VolumeRenamed {
+            workspace: owned("triage"),
+            volumes: vec![RenamedVolume::new(
+                owned("data"),
+                owned("mxv-1f-data"),
+                owned("mxv-1f-app-data"),
+                vec![owned("com.docker.compose.volume=app-data")],
+            )],
+            given: Box::new(crate::command::testing::given(words)),
+        });
+    }
+    cases
+}
 
 #[test]
 fn joined_lists_one_two_and_three_names_as_a_person_writes_them() {
@@ -47,284 +373,161 @@ fn the_recovery_names_a_variable_that_several_processes_bind_once() {
     );
 }
 
-/// Returns the words of `mxv add -w drive --repo <origin>`.
-fn add(origin: &str) -> Call {
-    Call::typed(
-        ["add", "-w", "drive", "--repo", origin]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>(),
-    )
+/// Returns `mxv add --workspace drive`.
+fn add() -> Call {
+    Call::new(&["add"]).value("workspace", "drive")
 }
 
+/// Returns the one step of `steps`.
+fn only(steps: Steps) -> Recovery {
+    assert!(steps.alternatives.is_empty(), "{steps:?}");
+    steps.recovery
+}
+
+const AUTH: &str = "github.com/acme/auth";
+const LEDGER: &str = "github.com/acme/ledger";
+
 #[test]
-fn binds_with_no_repository_keep_the_hint() {
-    let Recovery::Hint(hint) = binds_recovery("drive", &[("AUTH_URL", None)]) else {
-        panic!("not a hint");
+fn binds_with_no_repository_are_changed_and_two_commands_show_what_they_can_name() {
+    let steps = binds_steps("drive", &[("AUTH_URL", None)]);
+    let Recovery::After {
+        repair,
+        then: Then::Retry,
+    } = &steps.recovery
+    else {
+        panic!("{steps:?}");
     };
     assert!(
-        hint.starts_with("change the bind of AUTH_URL in the starmap file"),
-        "{hint}"
+        repair.starts_with("change the bind of AUTH_URL in the starmap file"),
+        "{repair}"
+    );
+    assert_eq!(
+        steps.alternatives,
+        [
+            Recovery::Run(Call::new(&["status"]).value("workspace", "drive")),
+            Recovery::Run(Call::new(&["show"]).value("names", "drive")),
+        ]
     );
 }
 
 #[test]
-fn one_missing_repository_is_added_with_mxv_add() {
-    assert_eq!(
-        binds_recovery(
-            "drive",
-            &[(
-                "DISPATCHER_URL",
-                Some("github.com/acme/dispatcher".to_owned())
-            )]
+fn one_missing_repository_is_added_by_its_origin_and_several_by_their_needs() {
+    let auth = || Some(owned(AUTH));
+    for (binds, step) in [
+        (vec![("AUTH_URL", auth())], add().value("repo", AUTH)),
+        (
+            vec![("AUTH_URL", auth()), ("AUTH_PORT", auth())],
+            add().value("repo", AUTH),
         ),
-        Recovery::Run(add("github.com/acme/dispatcher"))
-    );
-}
-
-#[test]
-fn two_binds_that_name_one_repository_add_it_once() {
-    assert_eq!(
-        binds_recovery(
-            "drive",
-            &[
-                (
-                    "DISPATCHER_URL",
-                    Some("github.com/acme/dispatcher".to_owned())
-                ),
-                (
-                    "DISPATCHER_PORT",
-                    Some("github.com/acme/dispatcher".to_owned())
-                ),
-            ]
+        (
+            vec![("AUTH_URL", auth()), ("LEDGER_URL", Some(owned(LEDGER)))],
+            add().flag("needed"),
         ),
-        Recovery::Run(add("github.com/acme/dispatcher"))
-    );
-}
-
-#[test]
-fn two_missing_repositories_are_added_one_after_the_other() {
-    assert_eq!(
-        binds_recovery(
-            "drive",
-            &[
-                (
-                    "DISPATCHER_URL",
-                    Some("github.com/acme/dispatcher".to_owned())
-                ),
-                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
-            ]
-        ),
-        Recovery::after(
-            "run `mxv add -w drive --repo github.com/acme/dispatcher`",
-            Then::Run(add("github.com/acme/agent"))
-        )
-    );
+    ] {
+        assert_eq!(only(binds_steps("drive", &binds)), Recovery::Run(step));
+    }
 }
 
 #[test]
 fn a_bind_wrong_for_another_reason_keeps_its_change_beside_mxv_add() {
+    let binds = [("SHELF_URL", None), ("AUTH_URL", Some(owned(AUTH)))];
     assert_eq!(
-        binds_recovery(
-            "drive",
-            &[
-                ("CATALOGUE_URL", None),
-                (
-                    "DISPATCHER_URL",
-                    Some("github.com/acme/dispatcher".to_owned())
-                ),
-            ]
-        ),
+        only(binds_steps("drive", &binds)),
         Recovery::after(
-            "change the bind of CATALOGUE_URL in the starmap file, as each cause names",
-            Then::Run(add("github.com/acme/dispatcher"))
+            "change the bind of SHELF_URL in the starmap file, as each cause names",
+            Then::Run(add().value("repo", AUTH))
         )
     );
 }
 
 #[test]
-fn an_https_origin_is_added_with_mxv_add_and_no_repair_about_a_password() {
-    assert_eq!(
-        binds_recovery(
-            "drive",
-            &[(
-                "LEDGER_URL",
-                Some("https://github.com/acme/ledger".to_owned())
-            )]
-        ),
-        Recovery::Run(add("https://github.com/acme/ledger"))
-    );
-}
-
-#[test]
-fn the_recovery_of_a_cluster_of_another_major_names_remove_and_the_directory_to_delete() {
-    let Recovery::Hint(hint) =
-        super::unrunnable_recovery(&multiverse::UnrunnableKind::ClusterVersion, "drive")
-    else {
-        panic!("not a hint");
-    };
-    assert!(hint.contains("mxv remove drive"), "{hint}");
-    assert!(hint.contains("mxv down -w drive"), "{hint}");
-    assert!(hint.contains("delete the cluster's directory"), "{hint}");
-}
-
-#[test]
-fn the_recovery_of_an_unreadable_cluster_names_pg_version_and_the_directory_to_delete() {
-    let Recovery::Hint(hint) =
-        super::unrunnable_recovery(&multiverse::UnrunnableKind::ClusterUnreadable, "drive")
-    else {
-        panic!("not a hint");
-    };
-    assert!(hint.contains("PG_VERSION"), "{hint}");
-    assert!(hint.contains("mxv down -w drive"), "{hint}");
-    assert!(hint.contains("delete the cluster's directory"), "{hint}");
-    assert_eq!(
-        super::unrunnable_code(&multiverse::UnrunnableKind::ClusterUnreadable),
-        crate::POSTGRES_CLUSTER_UNREADABLE
-    );
-}
-
-#[test]
-fn a_mariadb_mysqld_has_the_wrong_server_code_and_the_install_hint() {
-    let kind = multiverse::UnrunnableKind::HostBinary {
-        code: multiverse::host_binary::BinaryRefusalCode::WrongServer,
-        program: "mysqld",
-    };
-    assert_eq!(
-        super::unrunnable_code(&kind),
-        crate::SERVICE_BINARY_WRONG_SERVER
-    );
-    let Recovery::Hint(hint) = super::unrunnable_recovery(&kind, "shop") else {
-        panic!("not a hint");
-    };
-    assert!(hint.contains("install mysqld"), "{hint}");
-}
-
-#[test]
-fn a_long_mysql_socket_path_is_recovered_with_a_shorter_data_home() {
-    let kind = multiverse::UnrunnableKind::MysqlSocketPath;
-    assert_eq!(super::unrunnable_code(&kind), crate::MYSQL_SOCKET_PATH);
-    let Recovery::Hint(hint) = super::unrunnable_recovery(&kind, "shop") else {
-        panic!("not a hint");
-    };
-    assert!(hint.contains("XDG_DATA_HOME"), "{hint}");
-}
-
-#[test]
-fn an_unreadable_mysql_data_directory_names_down_and_the_directory_to_delete() {
-    let kind = multiverse::UnrunnableKind::MysqlDataUnreadable;
-    assert_eq!(super::unrunnable_code(&kind), crate::MYSQL_DATA_UNREADABLE);
-    let Recovery::Hint(hint) = super::unrunnable_recovery(&kind, "shop") else {
-        panic!("not a hint");
-    };
-    assert!(hint.contains("mxv down -w shop"), "{hint}");
-    assert!(hint.contains("loses the workspace's MySQL data"), "{hint}");
-}
-
-#[test]
-fn each_origin_but_the_last_is_one_word_of_its_mxv_add() {
-    use crate::command::testing::{
-        UNPRINTABLE, VALUES, advice, check_read_back, leaves_out, words,
-    };
-    for value in VALUES.into_iter().chain(UNPRINTABLE) {
-        let recovery = binds_recovery(
-            "drive",
-            &[
-                ("DISPATCHER_URL", Some(value.to_owned())),
-                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
-            ],
-        );
-        let text = advice(&recovery);
-        if UNPRINTABLE.contains(&value) {
-            assert!(leaves_out(&text, "mxv", value), "{text}");
-            continue;
-        }
+fn an_origin_is_one_word_of_its_mxv_add_and_one_that_no_line_prints_is_added_by_its_need() {
+    use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, run_line, words};
+    // A value that starts with `-` stands after `--repo=`.
+    for value in VALUES.into_iter().filter(|value| !value.starts_with('-')) {
+        let step = only(binds_steps("drive", &[("AUTH_URL", Some(owned(value)))]));
         check_read_back(
-            &text,
-            &[words(&["mxv", "add", "-w", "drive", "--repo", value])],
+            &run_line(&step),
+            &[words(&[
+                "mxv",
+                "add",
+                "--workspace",
+                "drive",
+                "--repo",
+                value,
+            ])],
         );
     }
-}
-
-#[test]
-fn an_origin_that_no_command_line_prints_is_named_in_words_and_never_run() {
-    use crate::command::testing::{UNPRINTABLE, leaves_out};
     for value in UNPRINTABLE {
-        let origin = Some(value.to_owned());
-        let instead = "run mxv add with the origin a\\u{";
-        for binds in [
-            vec![("DISPATCHER_URL", origin.clone())],
-            vec![("LEDGER_URL", None), ("DISPATCHER_URL", origin.clone())],
-        ] {
-            let recovery = binds_recovery("drive", &binds);
-            let Recovery::Hint(text) = &recovery else {
-                panic!("{recovery:?} runs a command");
-            };
-            assert!(leaves_out(text, "mxv", value), "{text}");
-            assert!(text.contains(instead), "{text}");
-        }
-        let recovery = binds_recovery(
-            "drive",
-            &[
-                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
-                ("DISPATCHER_URL", origin.clone()),
-            ],
-        );
-        let Recovery::After { repair, then } = &recovery else {
-            panic!("{recovery:?} runs no mxv add of the agent");
-        };
-        assert!(leaves_out(repair, "mxv", value), "{repair}");
-        assert!(repair.starts_with(instead), "{repair}");
-        assert_eq!(*then, Then::Run(add("github.com/acme/agent")));
+        let step = only(binds_steps("drive", &[("AUTH_URL", Some(owned(value)))]));
+        assert_eq!(step, Recovery::Run(add().flag("needed")));
     }
 }
 
 #[test]
-fn a_punctuated_origin_is_one_word_of_mxv_add() {
-    use crate::command::testing::{advice, check_read_back, words};
-    for value in ["a;echo two", "a\\';echo two;#"] {
-        let recovery = binds_recovery(
-            "drive",
-            &[
-                ("DISPATCHER_URL", Some(value.to_owned())),
-                ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
-            ],
-        );
-        check_read_back(
-            &advice(&recovery),
-            &[words(&["mxv", "add", "-w", "drive", "--repo", value])],
-        );
-    }
-}
-
-/// An origin with a backtick and more words after it.
-const B: &str = "github.com/acme/a` echo two;echo '";
-
-#[test]
-fn an_origin_with_a_backtick_gets_no_mxv_add_and_prints_the_backtick_as_an_escape() {
-    for binds in [
-        vec![("DISPATCHER_URL", Some(B.to_owned()))],
-        vec![
-            ("DISPATCHER_URL", Some(B.to_owned())),
-            ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
-        ],
-        vec![
-            ("AGENT_PORT", Some("github.com/acme/agent".to_owned())),
-            ("DISPATCHER_URL", Some(B.to_owned())),
-        ],
+fn databases_that_no_server_opens_stay_until_a_person_moves_them_away() {
+    for (kind, first, servers) in [
+        (
+            UnrunnableKind::ClusterVersion,
+            "put the PostgreSQL",
+            "PostgreSQL",
+        ),
+        (
+            UnrunnableKind::ClusterUnreadable,
+            "make the cluster's PG_VERSION",
+            "PostgreSQL",
+        ),
+        (
+            UnrunnableKind::MysqlDataUnreadable,
+            "make the directory",
+            "MySQL",
+        ),
     ] {
-        let recovery = binds_recovery("drive", &binds);
-        let text = if let Recovery::Hint(text) = &recovery {
-            text.clone()
-        } else if let Recovery::After { repair, then } = &recovery {
-            assert_eq!(*then, Then::Run(add("github.com/acme/agent")));
-            repair.clone()
-        } else {
-            panic!("{recovery:?} gives a command for the origin")
+        let removes = kind == UnrunnableKind::ClusterVersion;
+        let steps = super::unrunnable::unrunnable_steps(&kind, "drive");
+        assert!(
+            matches!(&steps.recovery, Recovery::After { repair, then: Then::Retry } if repair.starts_with(first)),
+            "{steps:?}"
+        );
+        let Recovery::After {
+            repair,
+            then: Then::Terminal(call),
+        } = &steps.alternatives[0]
+        else {
+            panic!("{steps:?}");
         };
-        assert!(!text.contains("a` echo two"), "{text}");
-        assert!(text.contains("a\\u{60} echo two;echo '"), "{text}");
+        assert!(repair.contains(&format!("without the workspace's {servers} databases")));
+        assert_eq!(*call, Call::new(&["up"]).value("workspace", "drive"));
+        assert_eq!(steps.alternatives.len(), if removes { 2 } else { 1 });
     }
+}
+
+#[test]
+fn a_container_that_mxv_removed_offers_no_log() {
+    let failed = |log: Option<&str>| RunFailure::Exited {
+        workspace: owned("drive"),
+        process: owned("web"),
+        code: Some(3),
+        signal: None,
+        log: log.map(|log| Path::new(log).into()),
+    };
+    let logs = Call::new(&["logs"])
+        .value("workspace", "drive")
+        .value("process", "web");
+    let host = steps(&failed(Some("/state/web.log")));
+    assert_eq!(host.recovery, Recovery::Run(logs));
+    assert_eq!(
+        host.alternatives,
+        [Recovery::after(
+            "fix the cause that the log names",
+            Then::Retry
+        )]
+    );
+    let container = only(steps(&failed(None)));
+    assert!(
+        matches!(&container, Recovery::After { repair, then: Then::Retry } if repair.contains("its log went with it")),
+        "{container:?}"
+    );
 }
 
 #[test]
@@ -344,11 +547,8 @@ fn a_oneshot_past_its_limit_is_named_with_the_limit_and_its_log_and_no_port() {
     );
     let fields: Vec<&str> = failure.fields().iter().map(|field| field.name()).collect();
     assert_eq!(fields, ["workspace", "process", "timeout_seconds", "log"]);
-    let Recovery::Hint(hint) = failure.recovery() else {
-        panic!("{failure:?} offers no advice");
-    };
-    assert!(
-        hint.contains("`mxv logs -w drive app-seed` prints the log"),
-        "{hint}"
+    assert_eq!(
+        crate::command::testing::run_line(&failure.recovery()),
+        "`mxv logs --workspace drive app-seed`"
     );
 }

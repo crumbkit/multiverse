@@ -5,33 +5,35 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
+use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
 use multiverse::{
     MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem, UnrunnableKind,
-    Waited, printable,
+    Waited, Workspace, printable,
 };
 
-use crate::failures::{RemoveFlags, shown, volumes_kept};
+use crate::failures::add::Given;
+use crate::failures::{RemoveFlags, shown};
 use crate::question::{listed, seen};
 use binds::{check_failure, refused_bind, unit_port};
 use grants::fmt_not_granted;
-pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure};
-use hints::{binds_recovery, volumes_renamed};
+pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure, Start};
 #[cfg(test)]
-use hints::{change_binds, joined};
-use manifest::{manifest_fields, manifest_recovery};
+use hints::{binds_steps, change_binds, joined};
+use manifest::manifest_fields;
 use ready::fmt_not_ready;
-use secrets::{Withheld, fmt_secret, secret_fields, secret_recovery};
-use unrunnable::{unrunnable_causes, unrunnable_code, unrunnable_recovery};
+use recovery::steps;
+use secrets::{Withheld, fmt_secret, secret_fields};
+use unrunnable::{unrunnable_causes, unrunnable_code};
 
 mod binds;
 mod grants;
 pub(crate) mod hints;
 mod manifest;
 mod ready;
+mod recovery;
 pub(crate) mod secrets;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod unrunnable;
 
 /// The code of a process verb that names no workspace, run outside every
@@ -201,7 +203,13 @@ pub(crate) enum RunFailure {
         workspace: PathBuf,
     },
     /// The manifest cannot be read or understood.
-    Manifest(ManifestError),
+    Manifest {
+        /// What is wrong with it.
+        error: Box<ManifestError>,
+        /// The name of the workspace whose manifest it is, or `None` when
+        /// the command names no workspace that is there, as `mxv new`.
+        workspace: Option<String>,
+    },
     /// The workspace knows no process with the name.
     UnknownProcess {
         /// The workspace's name.
@@ -350,6 +358,8 @@ pub(crate) enum RunFailure {
         workspace: String,
         /// The volumes, each with its old and new docker name.
         volumes: Vec<multiverse::RenamedVolume>,
+        /// The `mxv add` that the caller ran.
+        given: Box<Given>,
     },
     /// The workspace's plan cannot be run by phase.
     Unrunnable {
@@ -378,6 +388,10 @@ pub(crate) enum RunFailure {
         /// Whether a person at a terminal answered something other than
         /// yes, rather than no person being able to answer.
         declined: bool,
+        /// The units that the caller named, or none for all of them.
+        units: Vec<String>,
+        /// Whether the caller ran `mxv restart`.
+        restart: bool,
     },
     /// `mxv down` kept a named unit running, because running units that it
     /// does not stop depend on it.
@@ -412,9 +426,6 @@ pub(crate) enum RunFailure {
         flags: RemoveFlags,
     },
 }
-
-/// The image whose `cp` copies a volume's data into another, pinned by tag.
-const COPY_IMAGE: &str = "busybox:1.37.0";
 
 /// Writes the message of [`RunFailure::Unstoppable`] for the process group
 /// `pid` of `process`. `not_started` names the units that an `up` which
@@ -453,22 +464,6 @@ fn fmt_unstoppable(
     }
 }
 
-/// Returns the recovery of the process `process` of `workspace`, which
-/// exited or was not ready. mxv starts its own apps, such as
-/// mxv-provision, with the workspace, and `up` takes no name of one, so
-/// their hint runs `up` for the whole workspace.
-fn start_failed(workspace: &str, process: &str) -> Recovery {
-    if process.starts_with(multiverse::RESERVED_PREFIX) {
-        Recovery::hint(format!(
-            "run `mxv logs -w {workspace} {process}` to read what failed, fix it, and run `mxv up -w {workspace}` again"
-        ))
-    } else {
-        Recovery::hint(format!(
-            "fix the cause that the log names, and run `mxv up -w {workspace} {process}` again; `mxv logs -w {workspace} {process}` prints the log"
-        ))
-    }
-}
-
 impl Failure for RunFailure {
     fn code(&self) -> Code<'_> {
         match self {
@@ -478,7 +473,7 @@ impl Failure for RunFailure {
             Self::VolumeRenamed { .. } => VOLUME_RENAMED,
             Self::Unrunnable { kind, .. } => unrunnable_code(kind),
             Self::ManifestMissing { .. } => MANIFEST_NOT_FOUND,
-            Self::Manifest(error) => match error.problem {
+            Self::Manifest { error, .. } => match error.problem {
                 ManifestProblem::UnknownKey { .. } => MANIFEST_UNKNOWN_KEY,
                 ManifestProblem::Newer { .. } => MANIFEST_NEWER,
                 ManifestProblem::Reserved { .. } => MANIFEST_RESERVED,
@@ -522,13 +517,7 @@ impl Failure for RunFailure {
     }
 
     fn alternatives(&self) -> Vec<Recovery> {
-        if let Self::Volumes {
-            workspace, flags, ..
-        } = self
-        {
-            return volumes_kept(workspace, *flags).alternatives;
-        }
-        grants::alternatives(self)
+        steps(self).alternatives
     }
 
     fn causes(&self) -> Vec<String> {
@@ -540,111 +529,7 @@ impl Failure for RunFailure {
     }
 
     fn recovery(&self) -> Recovery {
-        match self {
-            Self::NotCurrent => Recovery::Run(Call::new(&["list"])),
-            Self::Running { workspace, .. } => {
-                Recovery::Run(Call::new(&["down"]).value("workspace", workspace))
-            }
-            Self::VolumeRenamed { volumes, .. } => Recovery::hint(volumes_renamed(
-                &volumes
-                    .iter()
-                    .map(|volume| (&*volume.old, &*volume.new, &*volume.labels))
-                    .collect::<Vec<_>>(),
-            )),
-            Self::Unrunnable {
-                kind, workspace, ..
-            } => unrunnable_recovery(kind, workspace),
-            Self::BuildFailed { .. } => Recovery::hint(
-                "read the build's output above and fix the build, then run the command again; every running unit is still running",
-            ),
-            Self::BuildUnstartable { process, .. } => Recovery::hint(format!(
-                "check the `build` of {process} in the manifest, such as that its program exists on the PATH, and run the command again"
-            )),
-            Self::BuildTimedOut { process, .. } => Recovery::hint(format!(
-                "find out why the `build` of {process} takes so long, or run it by hand under `deadband run`, and then run the command again"
-            )),
-            Self::Volumes {
-                workspace, flags, ..
-            } => volumes_kept(workspace, *flags).recovery,
-            Self::ManifestMissing {
-                checkout,
-                workspace,
-            } => Recovery::hint(format!(
-                "write a workspace manifest at {} or an {MANIFEST_FILE} at the root of {} that declares the app's units",
-                seen(workspace),
-                seen(checkout)
-            )),
-            Self::Manifest(error) => manifest_recovery(error),
-            Self::UnknownProcess { workspace, .. } => {
-                Recovery::Run(Call::new(&["status"]).value("workspace", workspace))
-            }
-            Self::Exited {
-                workspace, process, ..
-            }
-            | Self::NotReady {
-                workspace, process, ..
-            } => start_failed(workspace, process),
-            Self::ForeignListener {
-                workspace,
-                process,
-                number,
-                pid: Some(pid),
-                ..
-            } => Recovery::hint(format!(
-                "stop the process {pid}, which listens on port {number}, or make {process} listen on the port it receives, and run `mxv up -w {workspace} {process}` again"
-            )),
-            Self::ForeignListener {
-                workspace,
-                process,
-                number,
-                pid: None,
-                ..
-            } => Recovery::hint(format!(
-                "stop the program of another user that listens on port {number}, or make {process} listen on the port it receives, and run `mxv up -w {workspace} {process}` again"
-            )),
-            Self::DetachedListener {
-                workspace, process, ..
-            } => Recovery::hint(format!(
-                "make {process} keep the program that listens in its own process group, such as by running the program in the foreground without detaching it, and run `mxv up -w {workspace} {process}` again"
-            )),
-            Self::Unstoppable {
-                pid, not_started, ..
-            } => Recovery::hint(if not_started.is_empty() {
-                format!("find the process group {pid} with `ps -g {pid}` and stop it by hand")
-            } else {
-                format!(
-                    "find the process group {pid} with `ps -g {pid}` and stop it by hand, then run `mxv up` again"
-                )
-            }),
-            Self::PortTaken {
-                workspace, holders, ..
-            } if !holders.is_empty() => Recovery::Run(holders.iter().fold(
-                Call::new(&["down"]).value("workspace", workspace),
-                |call, holder| call.value("processes", holder),
-            )),
-            Self::PortTaken {
-                workspace, port, ..
-            } => Recovery::Run(
-                Call::new(&["ports", "reset"])
-                    .value("workspace", workspace)
-                    .value("ports", port),
-            ),
-            Self::UnknownPort { workspace, .. } => {
-                Recovery::Run(Call::new(&["show"]).value("names", workspace))
-            }
-            // Only a person at a terminal can grant, because `up` asks there
-            // and no flag or variable approves a grant.
-            Self::PermissionsNotGranted { workspace, .. } => {
-                Recovery::Terminal(Call::new(&["up"]).value("workspace", workspace))
-            }
-            Self::StillNeeded {
-                workspace,
-                unit,
-                by,
-                ..
-            } => down_all(workspace, unit, by),
-            Self::Secret { workspace, failure } => secret_recovery(workspace, failure),
-        }
+        steps(self).recovery
     }
 
     fn fields(&self) -> Vec<Field<'_>> {
@@ -675,7 +560,7 @@ impl Failure for RunFailure {
                 Field::new("path", shown(&checkout.join(MANIFEST_FILE))),
                 Field::new("workspace_path", shown(workspace)),
             ],
-            Self::Manifest(error) => manifest_fields(error),
+            Self::Manifest { error, .. } => manifest_fields(error),
             Self::UnknownProcess { workspace, process } => vec![
                 Field::new("workspace", workspace),
                 Field::new("process", process),
@@ -792,6 +677,24 @@ impl Failure for RunFailure {
 }
 
 impl RunFailure {
+    /// Returns the failure of `error` in a manifest that no workspace reads
+    /// yet.
+    pub(crate) fn manifest(error: ManifestError) -> Self {
+        Self::Manifest {
+            error: Box::new(error),
+            workspace: None,
+        }
+    }
+
+    /// Returns the failure of an error in the manifest of `workspace`.
+    pub(crate) fn manifest_of(workspace: &Workspace) -> impl FnOnce(ManifestError) -> Self {
+        let workspace = Some(workspace.name.to_string());
+        |error| Self::Manifest {
+            error: Box::new(error),
+            workspace,
+        }
+    }
+
     /// Returns the fields of [`RunFailure::PermissionsNotGranted`] and
     /// [`RunFailure::StillNeeded`], and none for any other failure.
     fn grant_fields(&self) -> Vec<Field<'_>> {
@@ -802,6 +705,7 @@ impl RunFailure {
                 paths,
                 asks,
                 declined,
+                ..
             } => vec![
                 Field::new("workspace", workspace),
                 Field::new("repository", repository),
@@ -830,7 +734,7 @@ impl RunFailure {
             }
             Self::NotCurrent
             | Self::ManifestMissing { .. }
-            | Self::Manifest(_)
+            | Self::Manifest { .. }
             | Self::UnknownProcess { .. }
             | Self::BuildFailed { .. }
             | Self::BuildUnstartable { .. }
@@ -951,7 +855,7 @@ impl fmt::Display for RunFailure {
                 seen(workspace),
                 seen(&checkout.join(MANIFEST_FILE))
             ),
-            Self::Manifest(error) => error.fmt(formatter),
+            Self::Manifest { error, .. } => error.fmt(formatter),
             Self::UnknownProcess { workspace, process } => write!(
                 formatter,
                 "the workspace {workspace} has no unit named {}",
@@ -1060,21 +964,6 @@ impl fmt::Display for RunFailure {
     }
 }
 
-/// Returns the recovery of [`RunFailure::StillNeeded`]: the `mxv down` of
-/// the workspace `workspace` that stops `unit` with the units `by` that
-/// need it.
-fn down_all(workspace: &str, unit: &str, by: &[String]) -> Recovery {
-    Recovery::Run(
-        by.iter()
-            .map(String::as_str)
-            .chain(std::iter::once(unit))
-            .fold(
-                Call::new(&["down"]).value("workspace", workspace),
-                |call, name| call.value("processes", name),
-            ),
-    )
-}
-
 /// Writes the message of [`RunFailure::StillNeeded`].
 fn fmt_still_needed(
     formatter: &mut fmt::Formatter<'_>,
@@ -1103,7 +992,9 @@ impl RunFailure {
     /// workspace's apps added.
     fn transition_fields(&self) -> Vec<Field<'_>> {
         match self {
-            Self::VolumeRenamed { workspace, volumes } => vec![
+            Self::VolumeRenamed {
+                workspace, volumes, ..
+            } => vec![
                 Field::new("workspace", workspace),
                 Field::new(
                     "volumes",
@@ -1162,7 +1053,7 @@ impl RunFailure {
             ],
             Self::NotCurrent
             | Self::ManifestMissing { .. }
-            | Self::Manifest(_)
+            | Self::Manifest { .. }
             | Self::UnknownProcess { .. }
             | Self::PortTaken { .. }
             | Self::UnknownPort { .. }
@@ -1183,7 +1074,9 @@ impl RunFailure {
     /// workspace's apps added.
     fn fmt_transition(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::VolumeRenamed { workspace, volumes } => write!(
+            Self::VolumeRenamed {
+                workspace, volumes, ..
+            } => write!(
                 formatter,
                 "adding a checkout to the workspace {workspace} prefixes the names of its containers' volumes, and these hold data under the old names: {}; the containers would start on empty volumes",
                 volumes
@@ -1246,7 +1139,7 @@ impl RunFailure {
             ),
             Self::NotCurrent
             | Self::ManifestMissing { .. }
-            | Self::Manifest(_)
+            | Self::Manifest { .. }
             | Self::UnknownProcess { .. }
             | Self::PortTaken { .. }
             | Self::UnknownPort { .. }

@@ -149,11 +149,11 @@ pub(crate) struct Read {
 /// required as its starmap file says in `mode`, which the failures of a
 /// starmap file name as `shown`.
 fn read_checkout(root: &Path, shown: &str, mode: Mode) -> Result<Read, crumbkit::Error> {
-    let Some(manifest) = Manifest::read(root).map_err(RunFailure::Manifest)? else {
+    let Some(manifest) = Manifest::read(root).map_err(RunFailure::manifest)? else {
         return Ok(Read::default());
     };
     let text = Manifest::read_text(&root.join(MANIFEST_FILE))
-        .map_err(RunFailure::Manifest)?
+        .map_err(RunFailure::manifest)?
         .unwrap_or_default();
     let parsed = needs::parse(&text, &|unit| manifest.unit(unit).is_some());
     let units = unit_variables(&manifest, root, mode.starmap())
