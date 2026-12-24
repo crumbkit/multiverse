@@ -28,8 +28,8 @@ pub use starmap::Mode;
 
 use crate::canonical::sha256;
 use crate::manifest::{Manifest, Process, StarmapFound, Unit};
+use crate::paths::lexical;
 use crate::phase_plan::Unrunnable;
-use crate::phase_plan::lexical;
 use crate::phase_plan::provided::{
     NEED, PORT_KIND, URL_KIND, found_reason, not_parsed, starmap_file, starmap_invalid, unit_ports,
 };

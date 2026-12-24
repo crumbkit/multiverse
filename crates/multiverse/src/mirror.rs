@@ -13,8 +13,9 @@
 //! or `git prune` in it, and never deletes it.
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+use crate::paths::lexical;
 use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError, scp_like};
 
 #[cfg(test)]
@@ -366,24 +367,6 @@ pub(crate) fn directory(component: &str) -> String {
         }
     }
     text
-}
-
-/// Returns `path` with each `.` and `..` component resolved by its text,
-/// as git resolves a relative origin path against the repository.
-fn lexical(path: &Path) -> PathBuf {
-    let mut resolved = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                resolved.pop();
-            }
-            Component::CurDir => {}
-            other @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
-                resolved.push(other)
-            }
-        }
-    }
-    resolved
 }
 
 /// Returns `component` as one safe path component: each byte other than an

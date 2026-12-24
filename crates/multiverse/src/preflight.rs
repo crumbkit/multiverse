@@ -31,7 +31,8 @@ use std::time::Duration;
 use crate::clock;
 use crate::host_binary::find_program;
 use crate::manifest::{HostSource, Secret};
-use crate::phase_plan::{CallerEnvironment, lexical};
+use crate::paths::lexical;
+use crate::phase_plan::CallerEnvironment;
 use crate::process::{Printed, Ran, read_printed, run_command};
 
 mod approvals;
