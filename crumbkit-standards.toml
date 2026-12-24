@@ -76,7 +76,7 @@ note = "multiverse releases one binary, `mxv`, whose main starts crumbkit-usage'
 
 [[binding]]
 rule = "KIT-9"
-owners = ["crates/multiverse/src/process.rs", "crates/multiverse/src/git.rs", "crates/multiverse/src/git/detached.rs", "crates/multiverse/src/proxy/process.rs", "crates/multiverse/src/runs/phased/task.rs", "crates/phase/src/engine/exec.rs", "crates/phase/src/engine/probe/command.rs", "crates/phase/src/engine/container/command.rs", "crates/phase/src/engine/container/command/stream.rs", "crates/phase/src/engine/keeper/spawn.rs", "crates/phase/src/engine/keeper/supervise.rs"]
+owners = ["crates/multiverse/src/process.rs", "crates/multiverse/src/git.rs", "crates/multiverse/src/git/detached.rs", "crates/multiverse/src/proxy/process.rs", "crates/multiverse/src/runs/phased/task/listing.rs", "crates/phase/src/engine/exec.rs", "crates/phase/src/engine/probe/command.rs", "crates/phase/src/engine/container/command.rs", "crates/phase/src/engine/container/command/stream.rs", "crates/phase/src/engine/keeper/spawn.rs", "crates/phase/src/engine/keeper/supervise.rs"]
 checks = [
   "check_process_starts, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs, which reads crates/mxv/src",
   "check_process_starts on crates/multiverse, crates/phase and crates/services, in crates/mxv/tests/standards.rs, because conventions! reads only the package that calls it",
