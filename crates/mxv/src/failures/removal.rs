@@ -31,10 +31,11 @@ pub(super) fn removal_words(name: &str, allow: Allow) -> Vec<String> {
 /// 0s` for the workspace `name`, followed by `last`, which deletes the
 /// workspace's whole disposable set, the paths that only a repository's
 /// own `mxv.toml` declares included, and no file outside that set.
-pub(crate) fn clean_words(name: &str, last: &str) -> Vec<String> {
-    ["clean", name, "--disposable", "--idle", "0s", last]
-        .into_iter()
-        .map(str::to_owned)
+pub(crate) fn clean_words(name: &str, last: &[&str]) -> Vec<String> {
+    ["clean", name, "--disposable", "--idle", "0s"]
+        .iter()
+        .chain(last)
+        .map(|word| (*word).to_owned())
         .collect()
 }
 
@@ -44,7 +45,7 @@ pub(crate) fn clean_words(name: &str, last: &str) -> Vec<String> {
 /// shows what the clean would free and changes nothing. The refusal's own
 /// message lists the paths.
 pub(super) fn clean_disposable_dry_run(name: &str) -> Recovery {
-    Recovery::Run(Call::typed(clean_words(name, "--dry-run")))
+    Recovery::Run(Call::typed(clean_words(name, &["--dry-run"])))
 }
 
 /// Returns the step after [`clean_disposable_dry_run`]: once the reader
@@ -55,7 +56,7 @@ pub(super) fn clean_disposable_dry_run(name: &str) -> Recovery {
 pub(super) fn clean_disposable(name: &str) -> Recovery {
     Recovery::after(
         "check that the paths that this error lists hold nothing you want to keep",
-        Then::Run(Call::typed(clean_words(name, "--yes"))),
+        Then::Run(Call::typed(clean_words(name, &["--yes"]))),
     )
 }
 

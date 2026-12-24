@@ -15,6 +15,8 @@ use crate::failures::add::Resume;
 use crate::question::seen;
 
 mod asked;
+#[cfg(test)]
+pub(crate) use asked::tests::texts as repair_texts;
 mod document;
 pub(crate) mod remedy;
 mod steps;
@@ -104,8 +106,8 @@ pub(crate) enum Holder {
     /// The archive retired every checkout and did not finish, or an older
     /// mxv left it retiring, so beside a newer workspace `mxv repair`
     /// finishes it under a dated name, or moves it aside when a pin is
-    /// gone.
-    Retired,
+    /// gone. These repositories and mirrors held a pin and are not there.
+    Retired(Vec<PathBuf>),
     /// The archive stopped before it retired every checkout, so beside a
     /// newer workspace `mxv repair` moves it aside.
     Retiring,
@@ -201,6 +203,8 @@ pub(crate) enum ArchiveFailure {
         folder: String,
         /// What differs.
         differences: Vec<String>,
+        /// What the caller gave.
+        given: Given,
     },
     /// The mirrors of an archive's clones are gone, and the restore may not
     /// fetch.
@@ -221,6 +225,10 @@ pub(crate) enum ArchiveFailure {
         /// The repository or origin whose `mxv new` makes the mirror again, or
         /// `None` when mxv does not know it.
         repo: Option<PathBuf>,
+        /// What the caller gave.
+        given: Given,
+        /// The workspace's name.
+        name: String,
     },
     /// The workspace holds work that the archive cannot keep.
     Unkeepable {
@@ -230,6 +238,9 @@ pub(crate) enum ArchiveFailure {
         items: Vec<Unkept>,
         /// What the caller gave.
         given: Given,
+        /// Each path that only a repository's `mxv.toml` declares disposable,
+        /// which `--force` deletes too.
+        manifest: Vec<String>,
     },
     /// A process outside phase works in the workspace.
     InUse {
@@ -237,6 +248,8 @@ pub(crate) enum ArchiveFailure {
         name: String,
         /// Which process, in a clause.
         reason: String,
+        /// What the caller gave.
+        given: Given,
     },
     /// A checkout cannot be read.
     Unusable {
@@ -248,6 +261,8 @@ pub(crate) enum ArchiveFailure {
         name: String,
         /// The repairs, the one that loses nothing first.
         repairs: Vec<Repair>,
+        /// What the caller gave.
+        given: Given,
     },
     /// The archive has not finished.
     Unfinished {
@@ -255,12 +270,18 @@ pub(crate) enum ArchiveFailure {
         name: String,
         /// The command that finishes the archive.
         finisher: Finisher,
+        /// Each repository and mirror that held a pin and is not there.
+        lost: Vec<PathBuf>,
     },
     /// The archive has not finished, and the pin of no checkout names its
     /// commit any more.
     PinsGone {
         /// The name.
         name: String,
+        /// What the caller gave.
+        given: Given,
+        /// Each repository and mirror that held a pin and is not there.
+        lost: Vec<PathBuf>,
     },
     /// The archive stopped before it retired every checkout, and its
     /// workspace was removed.
@@ -294,6 +315,8 @@ pub(crate) enum ArchiveFailure {
         bytes: u64,
         /// The largest record, in bytes.
         most: u64,
+        /// What the caller gave.
+        given: Given,
     },
     /// A live workspace has the stable id of the archive's volumes.
     VolumesInUse {
@@ -308,12 +331,16 @@ pub(crate) enum ArchiveFailure {
     Changed {
         /// The archive's name.
         name: String,
+        /// What the caller gave.
+        given: Given,
     },
     /// The workspace or its archive is not what the question of `mxv
     /// archive` was about.
     WorkspaceChanged {
         /// The workspace's name.
         name: String,
+        /// What the caller gave.
+        given: Given,
     },
     /// No archive has the name.
     RestoreNotFound {
@@ -326,6 +353,8 @@ pub(crate) enum ArchiveFailure {
         name: String,
         /// The command that finishes the archive.
         finisher: Finisher,
+        /// Each repository and mirror that held a pin and is not there.
+        lost: Vec<PathBuf>,
     },
     /// Something holds the name or the directory.
     RestoreNameTaken {
@@ -335,6 +364,8 @@ pub(crate) enum ArchiveFailure {
         path: String,
         /// What holds the name or the directory.
         occupant: Occupant,
+        /// What the caller gave.
+        given: Given,
     },
     /// A worktree's branch moved.
     BranchMoved {
@@ -350,6 +381,8 @@ pub(crate) enum ArchiveFailure {
         tip: String,
         /// The repository that holds the branch.
         repository: PathBuf,
+        /// What the caller gave.
+        given: Given,
     },
     /// The archived commit is gone.
     CommitMissing {
@@ -361,6 +394,8 @@ pub(crate) enum ArchiveFailure {
         commit: String,
         /// What held the commit.
         holder: PinHolder,
+        /// What the caller gave.
+        given: Given,
     },
     /// A file of the archive changed.
     RootFileChanged {
@@ -370,6 +405,8 @@ pub(crate) enum ArchiveFailure {
         path: String,
         /// The archive's copy of the file.
         copy: PathBuf,
+        /// What the caller gave.
+        given: Given,
     },
     /// The archive's copy of an ignored file is missing or differs from
     /// its digest.
@@ -380,6 +417,8 @@ pub(crate) enum ArchiveFailure {
         paths: Vec<String>,
         /// What the caller gave.
         given: Given,
+        /// The archive's tar of the ignored files.
+        tar: PathBuf,
     },
     /// The rebuilt workspace already holds something at an ignored file's
     /// path.
@@ -388,6 +427,8 @@ pub(crate) enum ArchiveFailure {
         name: String,
         /// Each archived path, such as `app/.env`.
         paths: Vec<String>,
+        /// What the caller gave.
+        given: Given,
     },
     /// The archive holds files that another program's archive hook kept.
     HostHookMissing {
@@ -408,6 +449,8 @@ pub(crate) enum ArchiveFailure {
         refusal: RepoUrlError,
         /// The file of the archive's record.
         record: PathBuf,
+        /// What the caller gave.
+        given: Given,
     },
 }
 
@@ -458,6 +501,33 @@ fn fmt_mirrors_missing(
     Ok(())
 }
 
+/// Writes the message of [`ArchiveFailure::Unkeepable`] for the workspace
+/// `name`, which holds `items` and the declared paths `manifest`.
+fn fmt_unkeepable(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    items: &[Unkept],
+    manifest: &[String],
+) -> fmt::Result {
+    write!(
+        formatter,
+        "mxv cannot archive {name}, because it holds work an archive cannot keep:"
+    )?;
+    for item in items {
+        write!(formatter, "\n- {}", printable(&item_line(item)))?;
+    }
+    if !manifest.is_empty() {
+        write!(
+            formatter,
+            "\nAn archive with --force also deletes {}, which only the repository's mxv.toml declares disposable",
+            crate::question::listed(manifest)
+        )?;
+    }
+    formatter.write_str(
+        "\nEach archive deletes the build output that mxv knows, such as target/, and this one would keep everything else",
+    )
+}
+
 /// Writes the message of [`ArchiveFailure::NameTaken`] for the name `name`,
 /// which the archive that `holder` describes holds.
 fn fmt_name_taken(formatter: &mut fmt::Formatter<'_>, name: &str, holder: &Holder) -> fmt::Result {
@@ -469,7 +539,7 @@ fn fmt_name_taken(formatter: &mut fmt::Formatter<'_>, name: &str, holder: &Holde
         Holder::Partly(_) => {
             "a restore rebuilt the workspace from it, and part of the workspace is gone since, so the archive may hold the only copies of its files"
         }
-        Holder::Retired => {
+        Holder::Retired(_) => {
             "it is of an older workspace and has not finished; a repair finishes it under a dated name, or moves it aside when one of its pins is gone"
         }
         Holder::Retiring => {
@@ -503,17 +573,13 @@ impl fmt::Display for ArchiveFailure {
                 printable(mirror),
                 printable(folder)
             ),
-            Self::Unkeepable { name, items, .. } => {
-                write!(
-                    formatter,
-                    "mxv cannot archive {name}, because it holds work an archive cannot keep:"
-                )?;
-                for item in items {
-                    write!(formatter, "\n- {}", printable(&item_line(item)))?;
-                }
-                formatter.write_str("\nThe archive would keep everything else in the workspace")
-            }
-            Self::InUse { name, reason } => {
+            Self::Unkeepable {
+                name,
+                items,
+                manifest,
+                ..
+            } => fmt_unkeepable(formatter, name, items, manifest),
+            Self::InUse { name, reason, .. } => {
                 let reason = printable(reason);
                 write!(formatter, "the workspace {name} is in use: {reason}")
             }
@@ -525,7 +591,8 @@ impl fmt::Display for ArchiveFailure {
                     printable(reason)
                 )
             }
-            Self::Unfinished { name, finisher } | Self::RestoreUnfinished { name, finisher } => {
+            Self::Unfinished { name, finisher, .. }
+            | Self::RestoreUnfinished { name, finisher, .. } => {
                 write!(formatter, "the archive of {name} stopped partway")?;
                 match finisher {
                     Finisher::Archive => Ok(()),
@@ -538,20 +605,22 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "a repair stopped while it moved the archive {name}, so the record {other} holds the same archive and its files are split between the two; a repair finishes the move and then the archive"
             ),
-            Self::PinsGone { name } => write!(
+            Self::PinsGone { name, .. } => write!(
                 formatter,
-                "the archive of {name} stopped partway, and the pins that keep its commits are gone, so mxv cannot finish it; a repair moves it aside and deletes nothing"
+                "the archive of {name} stopped partway, and the pins that keep its commits are gone, so mxv cannot finish it; a repair moves it aside and deletes nothing, and no restore then brings it back"
             ),
             Self::WorkspaceRemoved { name } => write!(
                 formatter,
-                "the archive of {name} stopped before it finished, and its workspace was removed, so mxv cannot finish it; a repair moves it aside and deletes nothing"
+                "the archive of {name} stopped before it finished, and its workspace was removed, so mxv cannot finish it; a repair moves it aside and deletes nothing, and no restore then brings it back"
             ),
             Self::ManifestDisposable { name, paths, .. } => write!(
                 formatter,
                 "archiving {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
                 crate::question::listed(paths)
             ),
-            Self::RecordTooLarge { name, bytes, most } => write!(
+            Self::RecordTooLarge {
+                name, bytes, most, ..
+            } => write!(
                 formatter,
                 "the archive of {name} would need a record of {bytes} bytes, and a record holds at most {most} bytes"
             ),
@@ -561,11 +630,11 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the docker volumes of the archive {name} belong to the live workspace {workspace}"
             ),
-            Self::Changed { name } => write!(
+            Self::Changed { name, .. } => write!(
                 formatter,
                 "the archive of {name} changed after mxv asked, so mxv deleted nothing"
             ),
-            Self::WorkspaceChanged { name } => write!(
+            Self::WorkspaceChanged { name, .. } => write!(
                 formatter,
                 "the workspace or archive {name} changed, so mxv changed nothing"
             ),
@@ -574,6 +643,7 @@ impl fmt::Display for ArchiveFailure {
                 name,
                 path,
                 occupant,
+                ..
             } => {
                 if *occupant != Occupant::Directory {
                     write!(formatter, "a workspace already holds the name {name}")

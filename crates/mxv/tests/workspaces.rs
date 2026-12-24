@@ -358,7 +358,12 @@ fn a_removal_that_cannot_delete_the_run_files_is_unfinished_and_its_recovery_del
     assert_eq!(document["code"], "mxv::remove::unfinished", "{document}");
     assert_eq!(
         document["recovery"],
-        serde_json::json!({"kind": "run", "call": "mxv repair --orphans"}),
+        serde_json::json!({"kind": "run", "call": "mxv repair --orphans --dry-run"}),
+        "{document}"
+    );
+    assert_eq!(
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv repair --orphans"}),
         "{document}"
     );
     assert!(!workspace.exists());
@@ -918,10 +923,11 @@ fn an_unfinished_removal_without_an_archive_names_only_the_repair_that_deletes_e
             "{case}: {message}"
         );
         assert_eq!(
-            failure["recovery"],
-            serde_json::json!({"kind": "run", "call": command}),
+            in_order(&failure),
+            [&format!("{command} --dry-run"), command],
             "{case}: {failure}"
         );
+        assert_eq!(failure["alternatives"][0]["then"]["kind"], "terminal");
         leftover.run_each(&[command.to_owned()]);
         leftover.assert_gone(&id, &case);
         leftover.assert_no_orphans(&case);
@@ -942,10 +948,11 @@ fn an_unfinished_removal_that_left_only_its_run_directory_keeps_the_finished_arc
 
     let command = "mxv repair --orphans";
     assert_eq!(
-        failure["recovery"],
-        serde_json::json!({"kind": "run", "call": command}),
+        in_order(&failure),
+        [&format!("{command} --dry-run"), command],
         "{failure}"
     );
+    assert_eq!(failure["alternatives"][0]["then"]["kind"], "terminal");
     let message = failure["message"].as_str().unwrap();
     assert!(
         message.contains(". Its run files remain until a repair deletes them. "),
@@ -1074,10 +1081,11 @@ fn an_unfinished_removal_that_no_stopped_archive_holds_back_runs_repair_orphans(
 
         let command = "mxv repair --orphans --delete-volumes";
         assert_eq!(
-            failure["recovery"],
-            serde_json::json!({"kind": "run", "call": command}),
+            in_order(&failure),
+            [&format!("{command} --dry-run"), command],
             "{failure}"
         );
+        assert_eq!(failure["alternatives"][0]["then"]["kind"], "terminal");
         let message = failure["message"].as_str().unwrap();
         assert!(!message.contains("archive of triage"), "{message}");
         leftover.run_each(&[command.to_owned()]);
@@ -1115,7 +1123,7 @@ fn the_dry_run_that_an_unfinished_removal_names_lists_what_other_removed_workspa
         "{message}"
     );
     let call = failure["recovery"]["call"].as_str().unwrap();
-    let args: Vec<&str> = call.split(' ').skip(1).chain(["--dry-run"]).collect();
+    let args: Vec<&str> = call.split(' ').skip(1).collect();
     let listed = leftover.text(&args);
     for name in volumes
         .iter()
@@ -1145,8 +1153,12 @@ fn the_repair_without_delete_volumes_that_an_unfinished_removal_names_keeps_dock
         message.contains("That repair keeps docker data volumes, lists everything else that no record names, including what other removed workspaces left"),
         "{message}"
     );
-    let call = failure["recovery"]["call"].as_str().unwrap();
-    assert_eq!(call, "mxv repair --orphans", "{failure}");
+    let calls = in_order(&failure);
+    assert_eq!(
+        calls,
+        ["mxv repair --orphans --dry-run", "mxv repair --orphans"],
+        "{failure}"
+    );
     let (exit, document) = leftover.json(&["repair", "--orphans", "--dry-run"]);
     assert_eq!(exit, 0, "{document}");
     let listed = document.to_string();
@@ -1156,7 +1168,7 @@ fn the_repair_without_delete_volumes_that_an_unfinished_removal_names_keeps_dock
         "{document}"
     );
     assert!(!listed.contains(&volume), "{document}");
-    leftover.run_each(&[call.to_owned()]);
+    leftover.run_each(&calls[1..]);
     assert!(!services.exists());
     assert!(leftover.volumes.join(&volume).exists());
 }

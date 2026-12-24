@@ -5,24 +5,24 @@
 
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Call, Yes};
+use crumbkit::{Call, Then, Yes};
 use multiverse::health::{self, Rebuilt};
 use multiverse::{
     Archive, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState, Checkout, Records,
-    RestoreRefusal, UnusableReason, Workspace, WorkspaceName,
+    RestoreRefusal, UnusableReason, Workspace, WorkspaceName, printable,
 };
 
 use super::super::{ArchiveArgs, RestoreArgs, archives};
 use super::{ArchiveFailure, Finisher, Holder, Occupant, PinHolder, Repair};
 use crate::cli::RemoveArgs;
-use crate::command::{Word, git_in, line};
+use crate::command::git_in;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, add};
 use crate::question::seen;
 use crate::verbs::configured;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The flags that the caller gave.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,6 +44,37 @@ pub(crate) struct Given {
 }
 
 impl Given {
+    /// Returns every flag, with `--dry-run` when `dry_run`.
+    #[cfg(test)]
+    pub(crate) const fn all(dry_run: bool) -> Self {
+        Self::of_bits(if dry_run { 31 } else { 15 })
+    }
+
+    /// Returns these flags without those that `verb` does not take: `archive`,
+    /// `restore` or `remove`.
+    #[cfg(test)]
+    pub(crate) fn for_verb(self, verb: &str) -> Self {
+        Self {
+            force: self.force && verb != "remove",
+            from_origin: self.from_origin && verb == "restore",
+            delete_volumes: self.delete_volumes && verb != "restore",
+            ..self
+        }
+    }
+
+    /// Returns the flags whose bits are set in `bits`, `--dry-run` the last
+    /// of the five.
+    #[cfg(test)]
+    pub(crate) const fn of_bits(bits: u8) -> Self {
+        Self {
+            force: bits & 1 != 0,
+            from_origin: bits & 2 != 0,
+            delete_volumes: bits & 4 != 0,
+            yes: bits & 8 != 0,
+            dry_run: bits & 16 != 0,
+        }
+    }
+
     /// Returns the flags of `args`, in a run that is a dry run when
     /// `dry_run`. A caller of `mxv sweep` or `mxv clean` gave none of the
     /// flags with which those archive a workspace.
@@ -81,6 +112,35 @@ impl Given {
             delete_volumes: args.delete_volumes,
             yes: args.yes != Yes::default(),
             dry_run,
+        }
+    }
+
+    /// Reports whether the refused command itself can lose work: it leaves
+    /// out what an archive or a restore cannot keep, or deletes docker
+    /// volumes. A dry run loses nothing.
+    pub(crate) const fn loses(self) -> bool {
+        (self.force || self.from_origin || self.delete_volumes) && !self.dry_run
+    }
+
+    /// Returns these flags for a dry run, which asks nothing.
+    pub(super) const fn checking(self) -> Self {
+        Self {
+            yes: false,
+            dry_run: true,
+            ..self
+        }
+    }
+
+    /// Returns `mxv` with `words` and these flags, for a step that can lose
+    /// work. A person runs it in a terminal and answers its question, because
+    /// the caller's `--yes` answered another one. After a dry run it is a dry
+    /// run too, which loses nothing.
+    pub(super) fn lossy(self, words: &[&str]) -> Then {
+        let call = Self { yes: false, ..self }.call(words);
+        if self.dry_run {
+            Then::Run(call)
+        } else {
+            Then::Terminal(call)
         }
     }
 
@@ -126,6 +186,11 @@ impl<'a> Asked<'a> {
     /// Returns the environment of the run.
     pub(crate) const fn environment(&self) -> &'a Environment {
         self.environment
+    }
+
+    /// Returns the flags that the caller gave.
+    pub(crate) const fn given(&self) -> Given {
+        self.given
     }
 
     /// Returns the name that the command is about.
@@ -178,12 +243,17 @@ impl<'a> Asked<'a> {
     /// Returns the failure of `refusal`.
     fn archive_refusal(&self, refusal: ArchiveRefusal) -> ArchiveFailure {
         let name = self.name.to_string();
+        let given = self.given;
         match refusal {
             ArchiveRefusal::NameTaken(archive) => ArchiveFailure::NameTaken {
                 name,
                 holder: holder(&archive, self.live().as_ref()),
             },
-            ArchiveRefusal::PinsGone(_) => ArchiveFailure::PinsGone { name },
+            ArchiveRefusal::PinsGone(archive) => ArchiveFailure::PinsGone {
+                name,
+                lost: lost(&archive),
+                given,
+            },
             ArchiveRefusal::WorkspaceRemoved(_) => ArchiveFailure::WorkspaceRemoved { name },
             ArchiveRefusal::RenameUnfinished(other) => ArchiveFailure::RenameUnfinished {
                 name,
@@ -193,17 +263,21 @@ impl<'a> Asked<'a> {
                 repo: self.repo_of_mirror(&folder),
                 folder,
                 mirror: mirror.display().to_string(),
+                name,
+                given,
             },
             ArchiveRefusal::Unusable { folder, reason } => ArchiveFailure::Unusable {
                 name,
                 repairs: self.repairs(&folder, &reason),
                 folder,
                 reason: reason.to_string(),
+                given,
             },
             ArchiveRefusal::Unkeepable(found) => ArchiveFailure::Unkeepable {
                 name,
                 items: found.items,
-                given: self.given,
+                manifest: found.manifest,
+                given,
             },
             ArchiveRefusal::SourceChanged {
                 folder,
@@ -212,10 +286,14 @@ impl<'a> Asked<'a> {
                 name,
                 folder,
                 differences,
+                given,
             },
-            ArchiveRefusal::RecordTooLarge { bytes, most } => {
-                ArchiveFailure::RecordTooLarge { name, bytes, most }
-            }
+            ArchiveRefusal::RecordTooLarge { bytes, most } => ArchiveFailure::RecordTooLarge {
+                name,
+                bytes,
+                most,
+                given,
+            },
             ArchiveRefusal::NotFound | ArchiveRefusal::Creating => {
                 ArchiveFailure::NotFound { name }
             }
@@ -236,10 +314,12 @@ impl<'a> Asked<'a> {
             RestoreRefusal::Unfinished(_) => ArchiveFailure::RestoreUnfinished {
                 name,
                 finisher: self.finisher(),
+                lost: self.lost(),
             },
             RestoreRefusal::NameTaken { path, record } => ArchiveFailure::RestoreNameTaken {
                 name,
                 path: path.display().to_string(),
+                given,
                 occupant: if record {
                     self.occupant()
                 } else {
@@ -260,22 +340,30 @@ impl<'a> Asked<'a> {
                 branch,
                 pinned,
                 tip,
+                given,
             },
             RestoreRefusal::CommitMissing { folder, commit } => ArchiveFailure::CommitMissing {
                 name,
                 holder: self.pin_holder(&folder),
                 folder,
                 commit,
+                given,
             },
             RestoreRefusal::RootFileChanged { path } => ArchiveFailure::RootFileChanged {
                 name,
                 copy: self.copy_of(&path),
                 path,
+                given,
             },
-            RestoreRefusal::IgnoredDamaged { paths } => {
-                ArchiveFailure::IgnoredDamaged { name, paths, given }
+            RestoreRefusal::IgnoredDamaged { paths } => ArchiveFailure::IgnoredDamaged {
+                name,
+                paths,
+                given,
+                tar: self.tar(),
+            },
+            RestoreRefusal::IgnoredTaken { paths } => {
+                ArchiveFailure::IgnoredTaken { name, paths, given }
             }
-            RestoreRefusal::IgnoredTaken { paths } => ArchiveFailure::IgnoredTaken { name, paths },
             RestoreRefusal::HostHookMissing { owner } => ArchiveFailure::HostHookMissing {
                 name,
                 owner: owner.map_or_else(|| "unknown".to_owned(), |owner| owner.to_string()),
@@ -290,12 +378,28 @@ impl<'a> Asked<'a> {
                     .unwrap_or_default()
                     .join(self.name.as_str())
                     .join("archive.json"),
+                given,
             },
             RestoreRefusal::NotFound
             | RestoreRefusal::HostFilesDamaged { .. }
             | RestoreRefusal::HostCheckFailed { .. } => ArchiveFailure::RestoreNotFound { name },
             _ => ArchiveFailure::RestoreNotFound { name },
         }
+    }
+
+    /// Returns each repository and mirror that held a pin of the archive and
+    /// is not there.
+    pub(crate) fn lost(&self) -> Vec<PathBuf> {
+        self.archived().as_ref().map(lost).unwrap_or_default()
+    }
+
+    /// Returns the archive's tar of the ignored files.
+    fn tar(&self) -> PathBuf {
+        archives(self.environment)
+            .ok()
+            .zip(self.archived())
+            .map(|(archives, archive)| archives.tar_of(&archive))
+            .unwrap_or_default()
     }
 
     /// Returns the command that finishes the unfinished archive of the name.
@@ -384,20 +488,36 @@ impl<'a> Asked<'a> {
         {
             return vec![Repair::Resume(resume)];
         }
-        let texts = match self.checkout(folder) {
-            _ if of_directory(reason) => vec![at_no_checkout(folder, reason)],
-            Some(checkout) => by_hand(&checkout, mirrors.as_deref(), reason),
-            None => vec![at_no_checkout(folder, reason)],
-        };
-        texts.into_iter().map(Repair::Hand).collect()
+        let path = self
+            .checkout(folder)
+            .map_or_else(|| PathBuf::from(folder), |checkout| checkout.path);
+        let source = self.checkout(folder).map(|checkout| checkout.source);
+        vec![Repair::Hand(by_hand(
+            &path,
+            source.as_deref().unwrap_or(&path),
+            reason,
+        ))]
     }
+}
+
+/// Returns each repository and mirror that held a pin of `archive` and is
+/// not there, so putting it back brings the pins back.
+fn lost(archive: &Archive) -> Vec<PathBuf> {
+    let mut lost: Vec<PathBuf> = archive
+        .checkouts
+        .iter()
+        .map(|checkout| checkout.pin_repository().to_path_buf())
+        .filter(|holder| !holder.is_dir())
+        .collect();
+    lost.dedup();
+    lost
 }
 
 /// Returns what `archive`, which holds the name of `live`, is to it.
 fn holder(archive: &Archive, live: Option<&Workspace>) -> Holder {
     if archive.state != ArchiveState::Archived {
         return if archive.counts_as_retired() {
-            Holder::Retired
+            Holder::Retired(lost(archive))
         } else {
             Holder::Retiring
         };
@@ -430,12 +550,52 @@ fn gone(workspace: &Workspace) -> PathBuf {
         .clone()
 }
 
-/// Returns the repair of what an archive cannot read for `reason` when no
-/// checkout of the record is `folder`, as for an entry of the
-/// workspace's own directory.
-fn at_no_checkout(folder: &str, reason: &UnusableReason) -> String {
+/// Returns the repair by hand of the checkout at `path`, whose repository is
+/// `source` when it is a worktree, and which an archive cannot read for
+/// `reason`. It holds a git command only where mxv read what makes the command
+/// work and lose nothing: `UnusableReason::GitFileLost` and
+/// `UnusableReason::Locked` both say that the repository lists the worktree.
+/// Otherwise it says what is wrong and what to put back.
+fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
+    let (at, repository) = (seen(path), seen(source));
     match reason {
-        UnusableReason::Link(path) => unlinked(path),
+        UnusableReason::RepositoryGone => format!(
+            "put the repository {repository} back, because the checkout {at} is a worktree of it"
+        ),
+        UnusableReason::GitFileLost => format!(
+            "write the .git file of the worktree {at} with {}",
+            git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
+        ),
+        UnusableReason::Locked(_) => format!(
+            "when nothing else uses the checkout, unlock it with {}",
+            git_in(
+                source,
+                &[&"worktree", &"unlock", &path],
+                "",
+                "worktree unlock"
+            )
+        ),
+        UnusableReason::DirectoryGone => format!("put the directory {at} back"),
+        UnusableReason::GitGone | UnusableReason::RemovalStopped => {
+            format!("put the .git of the checkout {at} back, which is gone")
+        }
+        UnusableReason::GitUnreadable => format!(
+            "put the .git of the checkout {at} back as it was, because it is there and git cannot read a repository through it"
+        ),
+        UnusableReason::NotListedHead | UnusableReason::NotListed => format!(
+            "make the checkout {at} one that git knows, because git does not list it as a checkout of {repository}: put back what git kept about it, and keep a copy of its files before you change it"
+        ),
+        UnusableReason::NoCommit => format!(
+            "give the checkout {at} a commit, because its HEAD names none: commit to its branch, or save its files and switch it to a branch that holds a commit"
+        ),
+        UnusableReason::Submodule(submodule) => format!(
+            "push the commits of the submodule {} in {at}, copy its ignored files somewhere else, and then deinitialise it with git, which deletes every file in it",
+            printable(submodule)
+        ),
+        UnusableReason::Link(link) => format!(
+            "put the directory that the symbolic link {} points to in the link's place",
+            seen(link)
+        ),
         UnusableReason::Blocked(entries) => format!(
             "give yourself read and write access to {} in the workspace's directory",
             crate::question::listed(entries)
@@ -444,122 +604,8 @@ fn at_no_checkout(folder: &str, reason: &UnusableReason) -> String {
             "put a copy of the workspace manifest {} in its place, which has no other link",
             seen(manifest)
         ),
-        UnusableReason::AddUnfinished
-        | UnusableReason::DirectoryGone
-        | UnusableReason::RepositoryGone
-        | UnusableReason::GitGone
-        | UnusableReason::GitUnreadable
-        | UnusableReason::RemovalStopped
-        | UnusableReason::NoCommit
-        | UnusableReason::Locked(_)
-        | UnusableReason::NotListed
-        | UnusableReason::Submodule(_)
-        | UnusableReason::Unexpected(_)
-        | _ => format!("repair {} with git", multiverse::printable(folder)),
-    }
-}
-
-/// Reports whether `reason` is about the workspace's own directory, which
-/// a refusal names `root`, as a checkout's folder may read too.
-const fn of_directory(reason: &UnusableReason) -> bool {
-    matches!(
-        reason,
-        UnusableReason::Blocked(_) | UnusableReason::ManifestLinked(_)
-    )
-}
-
-/// Returns the repair of a symbolic link at `path`.
-fn unlinked(path: &Path) -> String {
-    format!(
-        "put the directory that the symbolic link {} points to in the link's place",
-        seen(path)
-    )
-}
-
-/// Returns the repairs by hand of `checkout`, which an archive cannot read
-/// for `reason`, the one that loses nothing first. `mirrors` is the directory
-/// of the mirrors.
-fn by_hand(checkout: &Checkout, mirrors: Option<&Path>, reason: &UnusableReason) -> Vec<String> {
-    let (path, source) = (checkout.path.as_path(), checkout.source.as_path());
-    let at = seen(path);
-    let worktree = checkout.made.is_worktree();
-    // git makes a worktree again at its branch, which the repository keeps.
-    let made_again = |options: &[&str]| {
-        let options = options.iter().map(|option| option as &dyn Word);
-        let words: Vec<&dyn Word> = [&"worktree" as &dyn Word, &"add"]
-            .into_iter()
-            .chain(options)
-            .chain([&path as &dyn Word, &checkout.branch])
-            .collect();
-        git_in(source, &words, "", "worktree add")
-    };
-    match reason {
-        UnusableReason::RepositoryGone => vec![format!(
-            "put the repository {} back, because the checkout {at} is a worktree of it",
-            seen(source)
-        )],
-        UnusableReason::DirectoryGone if worktree => vec![
-            format!("put the directory {at} back"),
-            format!(
-                "make the worktree with {}, which has the commits of its branch and no uncommitted work",
-                made_again(&["--force"])
-            ),
-        ],
-        UnusableReason::DirectoryGone => {
-            let mut repairs = vec![format!("put the directory {at} back")];
-            let origin = checkout
-                .mirror()
-                .zip(mirrors)
-                .and_then(|(mirror, mirrors)| add::recorded_origin(mirror, mirrors));
-            if let Some(clone) = origin.and_then(|origin| line("git", &[&"clone", &origin, &path]))
-            {
-                repairs.push(format!(
-                    "make a new clone with `{clone}`, which has only what origin holds"
-                ));
-            }
-            repairs
+        UnusableReason::AddUnfinished | UnusableReason::Unexpected(_) | _ => {
+            format!("repair the checkout {at} with git")
         }
-        UnusableReason::GitGone | UnusableReason::RemovalStopped if worktree => vec![format!(
-            "write the .git file of {at} with {}",
-            git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
-        )],
-        UnusableReason::GitUnreadable | UnusableReason::NotListed if worktree => vec![format!(
-            "move {at} aside, make the worktree with {}, and copy the files that you changed into it",
-            made_again(&[])
-        )],
-        UnusableReason::GitGone
-        | UnusableReason::RemovalStopped
-        | UnusableReason::GitUnreadable
-        | UnusableReason::NotListed => {
-            vec![format!("put the .git directory of the clone {at} back")]
-        }
-        UnusableReason::NoCommit => vec![format!(
-            "commit to the branch of {at}, or switch to one that holds a commit with {}",
-            git_in(path, &[&"switch"], "<BRANCH>", "switch")
-        )],
-        UnusableReason::Locked(_) => vec![format!(
-            "when nothing else uses the checkout, unlock it with {}",
-            git_in(
-                source,
-                &[&"worktree", &"unlock", &path],
-                "",
-                "worktree unlock"
-            )
-        )],
-        UnusableReason::Link(link) => vec![unlinked(link)],
-        UnusableReason::Submodule(submodule) => vec![format!(
-            "push the work of the submodule that you want to keep, and clear its files from the checkout with {}",
-            git_in(
-                path,
-                &[&"submodule", &"deinit", &"--", submodule],
-                "",
-                "submodule deinit"
-            )
-        )],
-        UnusableReason::AddUnfinished
-        | UnusableReason::Blocked(_)
-        | UnusableReason::ManifestLinked(_)
-        | UnusableReason::Unexpected(_)
-        | _ => vec![format!("repair the checkout {at} with git")],
     }
 }

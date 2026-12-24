@@ -1645,14 +1645,20 @@ fn removing_an_archive_with_delete_volumes_refuses_while_a_live_workspace_has_it
         document["code"], "mxv::archive::volumes_in_use",
         "{document}"
     );
-    // The step keeps the caller's `--yes`, and only leaves out the volumes.
-    let step = &document["recovery"]["then"];
+    // The caller's `--yes` was about the volumes too, so a person confirms
+    // the deletion of the archive alone.
+    assert_eq!(
+        document["recovery"]["call"], "mxv remove --archived triage --dry-run",
+        "{document}"
+    );
+    let step = &document["alternatives"][0]["then"];
     assert_eq!(
         *step,
-        serde_json::json!({"kind": "run", "call": "mxv remove --archived triage --yes"})
+        serde_json::json!({"kind": "terminal", "call": "mxv remove --archived triage"})
     );
-    let (exit, document) = run_call(&setup, &step["call"]);
-    assert_eq!(exit, 0, "{document}");
+    let args = ["remove", "--archived", "triage"];
+    let answered = Prompted::of(&setup, &args).answer("y");
+    assert!(answered.contains("\"done\""), "{answered}");
     assert!(!path.exists());
     assert!(setup.checkout().is_dir());
 }
@@ -1692,8 +1698,8 @@ fn a_restore_without_its_mirror_refuses_and_from_origin_rebuilds_it() {
         "{document}"
     );
     assert_eq!(
-        document["recovery"],
-        serde_json::json!({"kind": "run", "call": "mxv restore triage --from-origin --yes"}),
+        document["alternatives"][0]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv restore triage --from-origin"}),
         "{document}"
     );
     assert!(!Path::new(&mirror).exists(), "the refusal made a mirror");
@@ -1821,38 +1827,21 @@ fn clean_as_the_refusal_names(setup: &Setup) {
         document["fields"]["paths"][0], "app: web/test-results/",
         "{document}"
     );
-    let mut steps = vec![document["recovery"].clone()];
-    steps.extend(document["alternatives"].as_array().unwrap().iter().cloned());
+    // tests/archive_steps.rs takes each step, and this one checks the clean
+    // that a person confirms, with the `--yes` that answers it.
+    let step = &document["alternatives"][0]["then"];
     assert_eq!(
-        steps,
-        vec![
-            serde_json::json!({
-                "kind": "after",
-                "repair": "move the paths that this error lists out of the workspace, to a directory that you keep",
-                "then": {"kind": "retry"},
-            }),
-            serde_json::json!({
-                "kind": "after",
-                "repair": "check that the paths that this error lists hold nothing you want to keep, stop the workspace's units and leave its directory, because the command deletes the paths and skips a workspace in use",
-                "then": {
-                    "kind": "run",
-                    "call": "mxv clean triage --disposable --idle 0s --yes",
-                },
-            }),
-            serde_json::json!({"kind": "terminal", "call": "mxv archive --workspace triage"}),
-            serde_json::json!({
-                "kind": "after",
-                "repair": "check that you need neither the paths that this error lists nor anything else that an archive cannot keep, because the archive loses them",
-                "then": {
-                    "kind": "run",
-                    "call": "mxv archive --workspace triage --force --yes",
-                },
-            }),
-        ],
-        "{document}"
+        *step,
+        serde_json::json!({
+            "kind": "terminal",
+            "call": "mxv clean triage --disposable --idle 0s",
+        })
     );
     assert!(checkout.join("web/test-results/report.html").exists());
-    let (exit, cleaned) = run_call(setup, &document["alternatives"][0]["then"]["call"]);
+    let (exit, cleaned) = run_call(
+        setup,
+        &Value::from(format!("{} --yes", step["call"].as_str().unwrap())),
+    );
     assert_eq!(exit, 0, "{cleaned}");
     assert!(!checkout.join("web/test-results").exists(), "{cleaned}");
 }
@@ -3052,13 +3041,18 @@ fn remove_archived_reports_archive_changed_when_the_archive_was_replaced() {
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::changed", "{document}");
     assert_eq!(
-        document["recovery"],
-        serde_json::json!({
-            "kind": "after",
-            "repair": "look at the archive that has the name now, because the command deletes it",
-            "then": {"kind": "retry"},
-        })
+        document["recovery"]["then"],
+        serde_json::json!({"kind": "run", "call": "mxv remove --archived triage --delete-volumes --dry-run"}),
+        "{document}"
     );
+    let step = &document["alternatives"][0];
+    assert_eq!(
+        step["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv remove --archived triage --delete-volumes"}),
+        "{document}"
+    );
+    let check = step["repair"].as_str().unwrap();
+    assert!(check.contains("docker volumes"), "{check}");
     let kept: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
     assert_eq!(kept["state"], "archived", "{kept}");
     assert_eq!(kept["id"], replaced_id.as_str(), "{kept}");
@@ -3389,13 +3383,18 @@ fn an_archive_refuses_a_volume_that_the_question_did_not_name() {
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::changed", "{document}");
     assert_eq!(
-        document["recovery"],
-        serde_json::json!({
-            "kind": "after",
-            "repair": "look at the workspace as it now stands",
-            "then": {"kind": "retry"},
-        })
+        document["recovery"]["then"],
+        serde_json::json!({"kind": "run", "call": "mxv archive --workspace triage --delete-volumes --dry-run"}),
+        "{document}"
     );
+    let step = &document["alternatives"][0];
+    assert_eq!(
+        step["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv archive --workspace triage --delete-volumes"}),
+        "{document}"
+    );
+    let check = step["repair"].as_str().unwrap();
+    assert!(check.contains("docker volumes"), "{check}");
     assert!(
         !docker.logged().contains("volume rm"),
         "{}",

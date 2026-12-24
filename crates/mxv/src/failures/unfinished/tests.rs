@@ -141,7 +141,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
     );
     assert_eq!(
         failure.recovery(),
-        Recovery::Run(Call::new(&["repair"]).flag("orphans"))
+        Recovery::Run(Call::new(&["repair"]).flag("orphans").flag(super::DRY_RUN))
     );
 }
 
@@ -159,6 +159,7 @@ fn an_unfinished_removal_whose_volumes_remain_adds_delete_volumes() {
                 Call::new(&["repair"])
                     .flag("orphans")
                     .flag("delete_volumes")
+                    .flag(super::DRY_RUN)
             ),
             "{step:?}"
         );
@@ -179,7 +180,7 @@ fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
 
     assert_eq!(
         failure.recovery(),
-        Recovery::Run(Call::new(&["repair"]).flag("orphans"))
+        Recovery::Run(Call::new(&["repair"]).flag("orphans").flag(super::DRY_RUN))
     );
     let text = failure.to_string();
     assert!(

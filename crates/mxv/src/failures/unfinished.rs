@@ -11,6 +11,7 @@ use multiverse::{
     UnfinishedRemoval, Workspace, path_is_free,
 };
 
+use super::add::DRY_RUN;
 use super::shown;
 use super::steps::Steps;
 use crate::archive::failure::Finisher;
@@ -172,6 +173,18 @@ impl RemoveUnfinished {
         }
     }
 
+    /// Returns the dry run of [`RemoveUnfinished::sweep`], which lists what
+    /// that would delete.
+    fn listing(&self) -> Recovery {
+        Recovery::Run(self.sweep().flag(DRY_RUN))
+    }
+
+    /// Returns the sweep for a person, after `check`, because it deletes
+    /// what other removed workspaces left too.
+    fn swept(&self, check: String) -> Recovery {
+        Recovery::after(check, Then::Terminal(self.sweep()))
+    }
+
     /// Returns `mxv remove --archived` of the name, with `--delete-volumes`
     /// when `volumes`.
     fn remove_archive(&self, volumes: bool) -> Then {
@@ -194,7 +207,11 @@ impl RemoveUnfinished {
                 containers_ran,
                 in_the_way,
             }) => self.finished_steps(containers_ran, in_the_way),
-            None => Recovery::Run(self.sweep()).into(),
+            None => Steps::from(self.listing()).or(self.swept(check_rest(
+                "after the dry run",
+                !self.left.volumes.is_empty(),
+                true,
+            ))),
         }
     }
 
@@ -251,7 +268,7 @@ impl RemoveUnfinished {
         let sweep = Call::new(&["repair"]).flag("orphans");
         steps.or(Recovery::after(
             check_rest("once the archive is deleted", swept, true),
-            Then::Run(if swept {
+            Then::Terminal(if swept {
                 sweep.flag("delete_volumes")
             } else {
                 sweep
@@ -269,7 +286,7 @@ impl RemoveUnfinished {
             Finisher::Repair => Call::new(&["repair"]).value("name", name),
         });
         let first = Steps::from(first);
-        let sweep = |repair: String| Recovery::after(repair, Then::Run(self.sweep()));
+        let sweep = |check: String| self.swept(check);
         match archive {
             StoppedArchive {
                 same: true,
@@ -300,7 +317,7 @@ impl RemoveUnfinished {
                 finisher: Finisher::Repair,
             } => first
                 .or(Recovery::after(
-                    "once the archive is aside, check that you need no archive that a repair moved aside and nothing else that no record names, because the command deletes each such archive with the only copies of its files, and all else that no record names, including what other removed workspaces left, and keeps docker data volumes",
+                    "once the archive is aside, check that you need no archive that a repair moved aside and nothing else that no record names, because the command deletes each such archive with the only copies of its files, and all else that no record names, service data and what other removed workspaces left included, and keeps docker data volumes",
                     Then::Terminal(
                         Call::new(&["repair"])
                             .flag("orphans")
@@ -353,7 +370,7 @@ const KEEPS_ASIDE: &str =
     ", except that it keeps each archive that a repair moved aside and what that archive holds";
 
 /// Returns the check, `when` it is time for it, before a run of `mxv repair
-/// --orphans`, which says what the run deletes: the docker volumes that hold
+/// --orphans`, which says what the run deletes, service data included: the docker volumes that hold
 /// the data of a workspace too when `volumes`, and the archives that a repair
 /// moved aside unless `keeps_aside`.
 fn check_rest(when: &str, volumes: bool, keeps_aside: bool) -> String {
@@ -366,7 +383,7 @@ fn check_rest(when: &str, volumes: bool, keeps_aside: bool) -> String {
         (true, false) => "",
     };
     format!(
-        "{when}, check that you need nothing that no record names, because the command deletes all of it, including what other removed workspaces left{kept}"
+        "{when}, check that you need nothing that no record names, because the command deletes all of it, service data and what other removed workspaces left included{kept}"
     )
 }
 

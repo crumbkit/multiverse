@@ -845,11 +845,12 @@ fn finish_question(name: &WorkspaceName, volumes: &[String]) -> String {
 }
 
 /// Returns the failure when a process outside phase uses `workspace`.
-fn refuse_outsider(workspace: &Workspace) -> Result<(), crumbkit::Error> {
+fn refuse_outsider(workspace: &Workspace, given: Given) -> Result<(), crumbkit::Error> {
     match outside_user(workspace)? {
         Some(reason) => Err(ArchiveFailure::InUse {
             name: workspace.name.to_string(),
             reason,
+            given,
         }
         .into()),
         None => Ok(()),
@@ -892,7 +893,7 @@ pub(crate) fn archive(
     let workspace = plan.removal.workspace.clone();
     let running = processes::running(environment, &workspace)?;
     if running.is_empty() {
-        refuse_outsider(&workspace)?;
+        refuse_outsider(&workspace, given)?;
     }
     let cd = cd_target(environment, &workspace.path);
     let volumes = if args.delete_volumes {
@@ -917,11 +918,12 @@ pub(crate) fn archive(
         Archived::Finished(done) => return finished(environment, &name, *done, served),
         Archived::Unchanged(archive) => return archived_already(environment, &archive, served),
         Archived::Refused(refusal) => return Err(refused.refused(refusal)),
-        Archived::Changed => return Err(changed(&name).into()),
+        Archived::Changed => return Err(changed(&name, given).into()),
         Archived::InUse(reason) => {
             return Err(ArchiveFailure::InUse {
                 name: name.to_string(),
                 reason,
+                given,
             }
             .into());
         }
@@ -957,8 +959,9 @@ pub(crate) fn archive(
 /// Returns the failure of an archive of the workspace `name` that changed
 /// after the question: a unit started, or docker gained a volume, which the
 /// question did not name.
-fn changed(name: &WorkspaceName) -> ArchiveFailure {
+fn changed(name: &WorkspaceName, given: Given) -> ArchiveFailure {
     ArchiveFailure::WorkspaceChanged {
+        given,
         name: name.to_string(),
     }
 }
@@ -986,7 +989,7 @@ fn finish_stopped(
     {
         Finished::Done(done) => finished(environment, &archive.name, *done, served),
         Finished::Unchanged(archive) => archived_already(environment, &archive, served),
-        Finished::Changed => Err(changed(&archive.name).into()),
+        Finished::Changed => Err(changed(&archive.name, asked.given()).into()),
         Finished::Refused(refusal) => Err(asked.refused(refusal)),
     }
 }
@@ -1067,7 +1070,7 @@ fn dry_run(
     let workspace = &plan.removal.workspace;
     let running = processes::running(environment, workspace)?;
     if running.is_empty() {
-        refuse_outsider(workspace)?;
+        refuse_outsider(workspace, asked.given())?;
     }
     let cd = cd_target(environment, &workspace.path);
     Ok(Prose::new(dry_result(&plan, running, cd)))
@@ -1523,6 +1526,7 @@ pub(crate) fn remove(
         return Err(ArchiveFailure::Unfinished {
             name: name.to_string(),
             finisher: asked.finisher(),
+            lost: asked.lost(),
         }
         .into());
     }
@@ -1600,6 +1604,7 @@ pub(crate) fn remove(
         }
         .into()),
         ArchiveDeleted::Changed => Err(ArchiveFailure::Changed {
+            given,
             name: name.to_string(),
         }
         .into()),

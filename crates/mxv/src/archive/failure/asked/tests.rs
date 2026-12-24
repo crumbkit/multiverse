@@ -1,26 +1,8 @@
 use std::path::Path;
 
-use multiverse::{Checkout, UnusableReason};
+use multiverse::UnusableReason;
 
-use super::{Given, at_no_checkout, by_hand};
-
-/// Returns the checkout at `path` on the branch `branch` of the repository
-/// `source`, a clone with a mirror or a worktree.
-fn checkout(path: &str, source: &str, branch: &str, mirror: Option<&str>) -> Checkout {
-    let mut record = serde_json::json!({
-        "name": "app",
-        "backend": "git",
-        "source": source,
-        "path": path,
-        "branch": branch,
-        "base": "refs/remotes/origin/main",
-        "commit": "0123abc",
-    });
-    if let Some(mirror) = mirror {
-        record["mirror"] = mirror.into();
-    }
-    serde_json::from_value(record).unwrap()
-}
+use super::{Given, by_hand};
 
 /// Returns each reason, with `text` as the text that git or the file system
 /// gave.
@@ -30,6 +12,8 @@ fn reasons(text: &str) -> Vec<UnusableReason> {
         UnusableReason::DirectoryGone,
         UnusableReason::RepositoryGone,
         UnusableReason::GitGone,
+        UnusableReason::GitFileLost,
+        UnusableReason::NotListedHead,
         UnusableReason::GitUnreadable,
         UnusableReason::RemovalStopped,
         UnusableReason::NoCommit,
@@ -43,41 +27,38 @@ fn reasons(text: &str) -> Vec<UnusableReason> {
     ]
 }
 
+/// Returns the repair of each reason, for a checkout at `text`, whose
+/// repository is there too.
+pub(crate) fn texts(text: &str) -> Vec<String> {
+    let path = Path::new(text);
+    let texts = reasons(text).into_iter();
+    texts.map(|reason| by_hand(path, path, &reason)).collect()
+}
+
 #[test]
 fn every_repair_prints_a_path_with_a_line_feed_on_one_line() {
-    let text = "/w/a\nb";
-    for mirror in [None, Some("/m/a\nb")] {
-        let checkout = checkout(text, text, text, mirror);
-        for reason in reasons(text) {
-            let mut repairs = by_hand(&checkout, Some(Path::new("/m")), &reason);
-            repairs.push(at_no_checkout(text, &reason));
-            for repair in repairs {
-                assert!(!repair.contains('\n'), "{reason:?}: {repair}");
-            }
-        }
+    for text in texts("/w/a\nb") {
+        assert!(!text.contains('\n'), "{text}");
     }
 }
 
 #[test]
-fn a_git_command_of_a_repair_quotes_a_path_with_a_space() {
-    let checkout = checkout("/w/my app", "/r/my app", "triage", None);
-    let first = |reason| by_hand(&checkout, None, &reason).remove(0);
-    for (repair, command) in [
-        (
-            first(UnusableReason::GitGone),
-            "`git -C '/r/my app' worktree repair`",
-        ),
-        (
-            first(UnusableReason::NotListed),
-            "`git -C '/r/my app' worktree add '/w/my app' triage`",
-        ),
-        (
-            first(UnusableReason::Submodule("a b".to_owned())),
-            "`git -C '/w/my app' submodule deinit -- 'a b'`",
-        ),
-    ] {
-        assert!(repair.contains(command), "{repair}");
-    }
+fn only_a_worktree_that_its_repository_lists_gets_a_git_command() {
+    let (path, source) = (Path::new("/w/my app"), Path::new("/r/my app"));
+    let commands: Vec<String> = reasons("a b")
+        .iter()
+        .filter_map(|reason| {
+            let text = by_hand(path, source, reason);
+            text.split('`').nth(1).map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "git -C '/r/my app' worktree repair",
+            "git -C '/r/my app' worktree unlock '/w/my app'",
+        ]
+    );
 }
 
 #[test]

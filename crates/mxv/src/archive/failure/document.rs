@@ -92,16 +92,17 @@ impl Failure for ArchiveFailure {
             Self::NotFound { name: of }
             | Self::NameTaken { name: of, .. }
             | Self::Unfinished { name: of, .. }
-            | Self::PinsGone { name: of }
+            | Self::PinsGone { name: of, .. }
             | Self::WorkspaceRemoved { name: of }
-            | Self::Changed { name: of }
-            | Self::WorkspaceChanged { name: of }
+            | Self::Changed { name: of, .. }
+            | Self::WorkspaceChanged { name: of, .. }
             | Self::RestoreNotFound { name: of }
             | Self::RestoreUnfinished { name: of, .. } => vec![name(of)],
             Self::SourceChanged {
                 name: of,
                 folder,
                 differences,
+                ..
             } => vec![
                 name(of),
                 Field::new("folder", folder),
@@ -125,7 +126,9 @@ impl Failure for ArchiveFailure {
                 name(of),
                 Field::new("items", FieldValue::list(items.iter().map(item_line))),
             ],
-            Self::InUse { name: of, reason } => vec![name(of), Field::new("reason", reason)],
+            Self::InUse {
+                name: of, reason, ..
+            } => vec![name(of), Field::new("reason", reason)],
             Self::Unusable { folder, reason, .. } => {
                 vec![Field::new("folder", folder), Field::new("reason", reason)]
             }
@@ -138,7 +141,9 @@ impl Failure for ArchiveFailure {
             | Self::IgnoredDamaged {
                 name: of, paths, ..
             }
-            | Self::IgnoredTaken { name: of, paths } => {
+            | Self::IgnoredTaken {
+                name: of, paths, ..
+            } => {
                 vec![
                     name(of),
                     Field::new("paths", FieldValue::list(paths.iter())),
@@ -148,6 +153,7 @@ impl Failure for ArchiveFailure {
                 name: of,
                 bytes,
                 most,
+                ..
             } => vec![
                 name(of),
                 Field::new("bytes", bytes.to_string()),

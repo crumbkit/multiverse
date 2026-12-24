@@ -158,24 +158,24 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         }
         ArchiveFailure {
             NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(hostile()) }
-            SourceChanged { name: WorkspaceName, folder, differences = vec![hostile()] }
-            RestoreMirrorMissing { name: WorkspaceName, checkouts = none(), given = none() } MirrorMissing { folder, mirror, repo = Some(hostile()) }
-            Unkeepable { name: WorkspaceName, items = none(), given = none() } InUse { name: WorkspaceName, reason }
-            Unusable { folder, reason, name: WorkspaceName, repairs = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair }
-            PinsGone { name: WorkspaceName } WorkspaceRemoved { name: WorkspaceName }
+            SourceChanged { name: WorkspaceName, folder, differences = vec![hostile()], given = none() }
+            RestoreMirrorMissing { name: WorkspaceName, checkouts = none(), given = none() } MirrorMissing { folder, mirror, repo = Some(hostile()), name: WorkspaceName, given = none() }
+            Unkeepable { name: WorkspaceName, items = none(), manifest = vec![hostile()], given = none() } InUse { name: WorkspaceName, reason, given = none() }
+            Unusable { folder, reason, name: WorkspaceName, repairs = none(), given = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair, lost = vec![hostile()] }
+            PinsGone { name: WorkspaceName, lost = vec![hostile()], given = none() } WorkspaceRemoved { name: WorkspaceName }
             RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
             ManifestDisposable { name: WorkspaceName, paths = vec![hostile()], given = none() }
-            RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1 }
-            VolumesInUse { name: WorkspaceName, workspace: WorkspaceName, given = none() } Changed { name: WorkspaceName }
-            WorkspaceChanged { name: WorkspaceName } RestoreNotFound { name: WorkspaceName }
-            RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive }
-            RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(hostile()) }
-            BranchMoved { name: WorkspaceName, folder, branch, pinned = made("git's commit id"), tip = made("git's commit id"), repository }
-            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(hostile()) }
-            RootFileChanged { name: WorkspaceName, path, copy } IgnoredDamaged { name: WorkspaceName, paths = vec![hostile()], given = none() }
-            IgnoredTaken { name: WorkspaceName, paths = vec![hostile()] }
+            RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, given = none() }
+            VolumesInUse { name: WorkspaceName, workspace: WorkspaceName, given = none() } Changed { name: WorkspaceName, given = none() }
+            WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
+            RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }
+            RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(hostile()), given = none() }
+            BranchMoved { name: WorkspaceName, folder, branch, pinned = made("git's commit id"), tip = made("git's commit id"), repository, given = none() }
+            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(hostile()), given = none() }
+            RootFileChanged { name: WorkspaceName, path, copy, given = none() } IgnoredDamaged { name: WorkspaceName, paths = vec![hostile()], tar, given = none() }
+            IgnoredTaken { name: WorkspaceName, paths = vec![hostile()], given = none() }
             HostHookMissing { name: WorkspaceName, owner: HostName }
-            OriginRefused { name: WorkspaceName, folder, refusal = url, record }
+            OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
         }
         GrantFailure {
             NeedsPerson { repositories = vec![hostile()], call = GrantCall::All }

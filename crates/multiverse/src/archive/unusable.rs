@@ -3,10 +3,13 @@
 //! look at the checkout again.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::backend::Head;
+use crate::backend::{Backend, Head, Listed, RefHolder};
+use crate::error::Error;
 use crate::record::Checkout;
+use crate::store;
+use crate::workspaces::Workspaces;
 
 /// Why an archive cannot read a checkout.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,13 +19,19 @@ pub enum UnusableReason {
     AddUnfinished,
     /// The checkout's directory is gone.
     DirectoryGone,
-    /// The checkout is a worktree, and its repository is not where the
-    /// record says.
+    /// The checkout is a worktree, and no repository is where the record
+    /// says that its repository is.
     RepositoryGone,
-    /// The checkout has no `.git`.
+    /// The checkout is a worktree whose `.git` file is gone or names another
+    /// place, and its repository lists the worktree at a commit, so `git
+    /// worktree repair` writes the file again.
+    GitFileLost,
+    /// The checkout is a worktree that git cannot read, and its repository
+    /// does not list it.
+    NotListedHead,
+    /// The checkout has no `.git`, and mxv knows no command that makes it.
     GitGone,
-    /// The checkout has a `.git`, and git finds no repository through it,
-    /// as when a worktree's repository no longer lists the worktree.
+    /// The checkout has a `.git`, and git finds no repository through it.
     GitUnreadable,
     /// The worktree has no `.git`, because an earlier removal stopped
     /// partway, and git reads another repository there.
@@ -54,20 +63,6 @@ pub enum UnusableReason {
 }
 
 impl UnusableReason {
-    /// Returns why the `HEAD` of `checkout`, which git reads as `head`,
-    /// names no commit.
-    pub(super) fn of_head(checkout: &Checkout, head: &Head) -> Self {
-        if checkout.made.is_worktree() && !checkout.source.is_dir() {
-            Self::RepositoryGone
-        } else if checkout.path.join(".git").symlink_metadata().is_err() {
-            Self::GitGone
-        } else if head.toplevel.is_none() {
-            Self::GitUnreadable
-        } else {
-            Self::NoCommit
-        }
-    }
-
     /// Returns why the removal's plan does not own what is at `path`.
     pub(super) fn of_unowned(path: PathBuf) -> Self {
         if path.is_symlink() {
@@ -83,9 +78,12 @@ impl fmt::Display for UnusableReason {
         match self {
             Self::AddUnfinished => formatter.write_str("an earlier `mxv add` did not finish it"),
             Self::DirectoryGone => formatter.write_str("its directory is gone"),
-            Self::RepositoryGone | Self::GitGone | Self::GitUnreadable | Self::NoCommit => {
-                formatter.write_str("its HEAD names no commit")
-            }
+            Self::RepositoryGone
+            | Self::GitFileLost
+            | Self::GitGone
+            | Self::NotListedHead
+            | Self::GitUnreadable
+            | Self::NoCommit => formatter.write_str("its HEAD names no commit"),
             Self::RemovalStopped => {
                 formatter.write_str("it has no .git, because an earlier removal stopped partway")
             }
@@ -115,4 +113,61 @@ impl fmt::Display for UnusableReason {
             }
         }
     }
+}
+
+impl<B: Backend> Workspaces<B> {
+    /// Returns why the `HEAD` of `checkout`, which git reads as `head`,
+    /// names no commit.
+    pub(super) fn why_no_commit(&self, checkout: &Checkout, head: &Head) -> UnusableReason {
+        let git = checkout.path.join(".git").symlink_metadata();
+        let unread = if git.is_err() {
+            UnusableReason::GitGone
+        } else if head.toplevel.is_none() {
+            UnusableReason::GitUnreadable
+        } else {
+            return UnusableReason::NoCommit;
+        };
+        if !checkout.made.is_worktree() {
+            return unread;
+        }
+        if matches!(
+            self.backend.repository(&checkout.source),
+            Err(Error::RepositoryNotFound { .. })
+        ) {
+            return UnusableReason::RepositoryGone;
+        }
+        let (source, path) = (&checkout.source, &checkout.path);
+        match self.backend.listed_checkout(source, path) {
+            Ok(None) => UnusableReason::NotListedHead,
+            // A repair helps only a worktree whose entry is whole.
+            Ok(Some(listed)) if git_file_is_lost(path) && self.holds(source, &listed) => {
+                UnusableReason::GitFileLost
+            }
+            Ok(Some(_)) | Err(_) => unread,
+        }
+    }
+
+    /// Reports whether `repository` holds the commit that `listed` names,
+    /// which git prints as zeros for an entry without one.
+    fn holds(&self, repository: &Path, listed: &Listed) -> bool {
+        listed.head.as_deref().is_some_and(|head| {
+            let holder = RefHolder::Repository(repository);
+            matches!(self.backend.resolve_commit(holder, head), Ok(Some(_)))
+        })
+    }
+}
+
+/// Reports whether the worktree at `path` has no `.git`, or a `.git` file
+/// that names no directory. `git worktree repair` writes such a file, and
+/// leaves a directory and a file that names one as they are.
+fn git_file_is_lost(path: &Path) -> bool {
+    let git = path.join(".git");
+    let Ok(found) = git.symlink_metadata() else {
+        return true;
+    };
+    found.is_file()
+        && store::read_to_string(&git).is_ok_and(|text| {
+            text.strip_prefix("gitdir: ")
+                .is_none_or(|named| !path.join(named.trim_end()).is_dir())
+        })
 }

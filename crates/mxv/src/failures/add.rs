@@ -11,7 +11,7 @@ use super::MxvFailure;
 use crate::cli::AddArgs;
 
 /// The clap id of `--dry-run`, which `crumbkit::DryRun` gives it.
-const DRY_RUN: &str = "crumbkit_dry_run";
+pub(super) const DRY_RUN: &str = "crumbkit_dry_run";
 
 /// What the caller gave to `mxv add`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -204,7 +204,7 @@ pub(crate) fn unfinished(workspace: &Workspace, mirrors: Option<&Path>) -> Optio
 /// `--repo`, because a mirror has no working tree. It returns `None` when
 /// the mirror records no URL, one that `--repo` refuses, or one whose own
 /// mirror is another.
-pub(crate) fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
+fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
     let recorded = Git.mirror_origin(mirror).ok()??;
     let origin = RepoOrigin::parse(&recorded).ok()?;
     (origin.mirror_in(mirrors) == mirror).then(|| PathBuf::from(origin.to_string()))

@@ -79,35 +79,27 @@ fn moved(branch: &str) -> ArchiveFailure {
         pinned: "0123abc".to_owned(),
         tip: "4567def".to_owned(),
         repository: "/r/app".into(),
+        given: crate::archive::failure::Given::default(),
     }
 }
 
-/// Checks that the steps of `moved(branch)` read the branch back as one word.
+/// Checks that the step of `moved(branch)` reads the branch back as one word.
 fn check_moved(branch: &str) {
     let failure = moved(branch);
     check_read_back(
         &advice(&failure.recovery()),
         &[words(&["git", "-C", "/r/app", "branch", "-m", branch])],
     );
-    check_read_back(
-        &advice(&failure.alternatives()[0]),
-        &[words(&[
-            "git", "-C", "/r/app", "branch", "--force", branch, "0123abc",
-        ])],
-    );
 }
 
 #[test]
-fn a_branch_that_moved_before_a_restore_is_one_word_of_each_git_command() {
+fn a_branch_that_moved_before_a_restore_is_one_word_of_the_git_command() {
     for value in VALUES {
         check_moved(value);
     }
     for value in UNPRINTABLE {
-        let failure = moved(value);
-        for step in [failure.recovery(), failure.alternatives().remove(0)] {
-            let text = advice(&step);
-            assert!(leaves_out(&text, "git", value), "{text}");
-        }
+        let text = advice(&moved(value).recovery());
+        assert!(leaves_out(&text, "git", value), "{text}");
     }
 }
 

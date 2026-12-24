@@ -216,6 +216,9 @@ impl fmt::Display for Unkept {
 pub struct Unkeepable {
     /// Each thing, in the order of the checkouts.
     pub items: Vec<Unkept>,
+    /// Each path that only a repository's own `mxv.toml` declares
+    /// disposable, with its folder in front, which `--force` deletes too.
+    pub manifest: Vec<String>,
 }
 
 impl Unkeepable {
@@ -693,7 +696,7 @@ impl<B: Backend> Workspaces<B> {
             }
             let head = self.backend.head(path)?;
             let Some(commit) = head.commit.clone() else {
-                let reason = UnusableReason::of_head(&planned.checkout, &head);
+                let reason = self.why_no_commit(&planned.checkout, &head);
                 return Ok(unusable(folder, reason));
             };
             let concealed = self.backend.concealed(path, &self.host)?;
@@ -737,6 +740,7 @@ impl<B: Backend> Workspaces<B> {
             );
         }
         if !options.force && !unkeepable.is_empty() {
+            unkeepable.manifest.clone_from(&removal.manifest);
             return Ok(ArchivePlanned::Refused(ArchiveRefusal::Unkeepable(
                 Box::new(unkeepable),
             )));
@@ -946,7 +950,7 @@ impl<B: Backend> Workspaces<B> {
             .find_map(|checkout| {
                 let head = self.backend.head(&checkout.path).ok()?;
                 (head.commit.is_none())
-                    .then(|| unusable(&checkout.name, UnusableReason::of_head(checkout, &head)))
+                    .then(|| unusable(&checkout.name, self.why_no_commit(checkout, &head)))
             })
     }
 

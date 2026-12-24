@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::archive::ignored::IGNORED_TAR;
 use crate::archive::{Archive, Archives, MANIFEST_COPY, ROOT_DIR, quarantine};
 use crate::error::Error;
 use crate::host::Host;
@@ -441,6 +442,13 @@ pub(super) fn delete_entries(entries: &[RootEntry], root: &Path) -> Result<(), E
 }
 
 impl Archives {
+    /// Returns where `archive` keeps the tar of its ignored files, whether or
+    /// not the tar is there.
+    #[must_use]
+    pub fn tar_of(&self, archive: &Archive) -> PathBuf {
+        self.data_of(&archive.id).join(IGNORED_TAR)
+    }
+
     /// Returns where `archive` keeps its copy of the file `path`, which is
     /// relative to the workspace's directory, as
     /// [`RestoreRefusal::RootFileChanged`](crate::RestoreRefusal::RootFileChanged)
