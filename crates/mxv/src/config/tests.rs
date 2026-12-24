@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{ArchiveIdle, Config, parse};
@@ -272,4 +273,56 @@ fn the_same_address_for_proxy_http_and_proxy_https_is_refused_on_the_second_line
         invalid("proxy_http = \"127.0.0.1:8080\"\nproxy_https = \"127.0.0.1:8080\"\n");
     assert_eq!(line, Some(2));
     assert!(reason.contains("cannot share"), "{reason}");
+}
+
+/// Returns the JSON Schema of the config file.
+fn schema() -> serde_json::Value {
+    use schemars::JsonSchema as _;
+    super::ConfigFile::json_schema(&mut schemars::SchemaGenerator::default()).to_value()
+}
+
+#[test]
+fn the_keys_of_the_config_schema_are_the_ones_that_the_parser_reads() {
+    let schema = schema();
+    let keys: BTreeSet<&str> = schema["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let settings: BTreeSet<&str> = super::SETTINGS.iter().copied().collect();
+    assert_eq!(keys, settings);
+    assert_eq!(schema["additionalProperties"], false);
+    // No setting is a table, so the parser refuses this value of each key,
+    // and says so of the value and not of the key.
+    for key in keys {
+        match parsed(&format!("{key} = {{}}\n")) {
+            Err(MxvFailure::BadConfig { unknown_key, .. }) => assert!(!unknown_key, "{key}"),
+            other => panic!("{key}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn each_key_of_the_config_schema_has_a_description() {
+    for (name, property) in schema()["properties"].as_object().unwrap() {
+        assert!(property["description"].is_string(), "{name}");
+        assert!(!property.to_string().contains("null"), "{property}");
+    }
+}
+
+#[test]
+fn only_a_key_that_is_no_setting_is_refused_as_an_unknown_key() {
+    for (text, unknown) in [
+        ("roots = 1\n", true),
+        ("root = 1\n", false),
+        ("root =\n", false),
+    ] {
+        match parsed(text) {
+            Err(MxvFailure::BadConfig { unknown_key, .. }) => {
+                assert_eq!(unknown_key, unknown, "{text}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }

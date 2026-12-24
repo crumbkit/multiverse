@@ -6,7 +6,9 @@ use crate::mirror::RepoOrigin;
 use crate::needs::Holder;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
-    Manifest::parse(text, Path::new("/work/triage/mxv.toml"))
+    let result = Manifest::parse(text, Path::new("/work/triage/mxv.toml"));
+    crate::manifest::raw::tests::agrees(text, &result);
+    result
 }
 
 /// Returns the message and line of the manifest error of `text`.

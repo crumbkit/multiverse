@@ -205,6 +205,8 @@ stop_idle = "2h"                    # the idle age that `mxv reclaim` waits for 
 archive_max_file = "100MiB"         # the largest uncommitted file that `mxv archive` keeps
 ```
 
+`mxv schemas show mxv/config/v1` prints the JSON Schema of this file.
+
 `root` is a string that holds an absolute path, or a path that starts with
 `~/`, which starts at the home directory. mxv reads `root` only when
 `MXV_ROOT` is unset or empty.
@@ -408,6 +410,7 @@ depends_on = ["api"]
 starmap = "web/starmap.toml"                 # optional, relative to the repository root
 ```
 
+`mxv schemas show mxv/manifest/v1` prints the JSON Schema of this file.
 The schema has these keys, and any other key fails with
 `mxv::manifest::unknown_key`, which names the key and its line:
 

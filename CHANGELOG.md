@@ -5,6 +5,19 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- `mxv schemas show mxv/manifest/v1` prints the JSON Schema of `mxv.toml`, and
+  `mxv schemas show mxv/config/v1` that of the config file
+  `$XDG_CONFIG_HOME/mxv/config.toml`. `mxv schemas list` lists both with the
+  kind `file`. Each schema refuses the keys that mxv refuses, and the
+  descriptions state the rules of the values, which mxv alone checks.
+  - `mxv::manifest::unknown_key`, and `mxv::config::invalid` for a key that is
+    no setting, give that command as one more step, after the steps that they
+    gave before.
+  - The library has `ManifestFile`, the type of the schema of `mxv.toml`, and
+    `file_schema`, which gives the schema of a file.
+
 ### Changed
 
 - Eight refusals give their next step as a command in place of a sentence,

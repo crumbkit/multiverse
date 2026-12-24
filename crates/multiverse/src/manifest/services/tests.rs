@@ -5,7 +5,9 @@ use crate::manifest::{Joined, Manifest, ManifestError, ManifestProblem};
 use crate::service::{Backend, Placeholder, ServiceKind};
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
-    Manifest::parse(text, Path::new("/repo/mxv.toml"))
+    let result = Manifest::parse(text, Path::new("/repo/mxv.toml"));
+    crate::manifest::raw::tests::agrees(text, &result);
+    result
 }
 
 /// Returns the line and the message of an invalid manifest.

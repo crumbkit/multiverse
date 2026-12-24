@@ -56,8 +56,12 @@ serde = { version = "1.0.229", default-features = false, features = ["std", "der
 # the JSON documents that the `mxv` binary prints.
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 
+# jsonschema checks a manifest and a config file against the JSON Schemas
+# that mxv serves, in the tests alone. nono's build links it already.
+jsonschema = { version = "0.61.2", default-features = false }
+
 # schemars describes the JSON documents that mxv prints, which crumbkit's
-# `Row` and `Document` need. Only mxv uses it.
+# `Row` and `Document` need, and the files `mxv.toml` and `config.toml`.
 schemars = { version = "1.2.3", default-features = false, features = ["std", "derive"] }
 
 # wait-timeout gives a deadline (BASE-34) to the children that

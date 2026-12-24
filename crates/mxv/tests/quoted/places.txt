@@ -924,13 +924,13 @@ mxv/src/clean/repair.rs | name | 1 | self.finish.join(", ")
 mxv/src/command.rs | number | 3 | line
 mxv/src/command.rs | name | 1 | placeholder
 mxv/src/command.rs | words | 1 | what
-mxv/src/config.rs | words | 1 | SETTINGS.join(", ")
 mxv/src/config.rs | name | 1 | address
 mxv/src/config.rs | number | 2 | first
 mxv/src/config.rs | words | 7 | key
 mxv/src/config.rs | words | 2 | last
-mxv/src/config.rs | name | 1 | name
+mxv/src/config.rs | words | 2 | name
 mxv/src/config.rs | words | 2 | reason
+mxv/src/config.rs | words | 1 | settings().join(", ")
 mxv/src/definition.rs | value | 1 | repo
 mxv/src/definition/build.rs | name | 1 | key.name
 mxv/src/definition/build.rs | words | 1 | kind
@@ -1005,7 +1005,7 @@ mxv/src/failures/steps.rs | words | 1 | git_in( repository, &[&"branch", &"-m", 
 mxv/src/failures/steps.rs | words | 1 | last
 mxv/src/failures/steps.rs | number | 1 | line
 mxv/src/failures/steps.rs | words | 1 | move_away(path)
-mxv/src/failures/steps.rs | words | 1 | rest.join(", ")
+mxv/src/failures/steps.rs | words | 1 | names.join(", ")
 mxv/src/failures/steps.rs | words | 2 | settings()
 mxv/src/failures/texts.rs | number | 1 | age
 mxv/src/failures/texts.rs | number | 1 | commits

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mxv/config/v1",
+  "description": "The person's settings file, $XDG_CONFIG_HOME/mxv/config.toml, which names the workspace root, the host ports that mxv up allocates from, and how mxv cleans, archives, reclaims and proxies workspaces.",
+  "type": "object",
+  "properties": {
+    "root": {
+      "description": "The directory that holds the workspaces: an absolute path, or one that starts with \"~/\". The variable MXV_ROOT wins over it. The default is \"~/.local/share/mxv/workspaces\".",
+      "type": "string"
+    },
+    "ports_range": {
+      "description": "The first and the last host port that `mxv up` gives to workspaces, the first no greater than the last. The default is [20000, 29999].",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "maximum": 32767,
+        "minimum": 1024
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "disposable": {
+      "description": "Globs of paths that a build makes again, such as \"coverage/\", which mxv may delete in every workspace when git ignores them. Each is relative to the repository, without '..' or \".git\".",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "clone_on_new": {
+      "description": "Globs of the ignored directories that `mxv new` clones from the repository. It replaces the default, [\"node_modules/\"]. Each is relative to the repository, ends with '/', has no '..' and no wildcard in its last name, and is not named `target`.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "clean_idle": {
+      "description": "How long a checkout goes unmodified before `mxv clean` cleans it: a whole number and w, d, h, m or s, such as \"7d\", the default.",
+      "type": "string"
+    },
+    "max_disposable": {
+      "description": "The size that `mxv clean --over-limit` keeps all disposable directories under: a whole number and B, KiB, MiB, GiB, TiB, KB, MB, GB or TB, such as \"50GiB\". It has no default.",
+      "type": "string"
+    },
+    "archive_idle": {
+      "description": "How long a workspace goes unmodified before `mxv clean --all` archives it, in the form of `clean_idle`. The default is \"14d\", and \"0\" turns it off.",
+      "type": "string"
+    },
+    "stop_idle": {
+      "description": "How long a running workspace goes unused before `mxv reclaim` may stop it, in the form of `clean_idle`. The default is \"2h\".",
+      "type": "string"
+    },
+    "archive_max_file": {
+      "description": "The largest uncommitted file that `mxv archive` keeps, in the form of `max_disposable`. A larger one refuses the archive. The default is \"100MiB\".",
+      "type": "string"
+    },
+    "proxy_http": {
+      "description": "The loopback address and port where the proxy serves HTTP. The default is \"127.0.0.1:80\".",
+      "type": "string"
+    },
+    "proxy_https": {
+      "description": "The loopback address and port where the proxy serves HTTPS, not the one of `proxy_http`. The default is \"127.0.0.1:443\".",
+      "type": "string"
+    },
+    "caddy": {
+      "description": "The `caddy` program: an absolute path, or one that starts with \"~/\". The default is the first `caddy` on PATH.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

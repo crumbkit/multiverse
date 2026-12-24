@@ -103,6 +103,9 @@ rustix = { workspace = true, features = ["termios"] }
 
 [dev-dependencies]
 crumbkit-test = { workspace = true }
+# jsonschema checks files that a person writes against the schemas that
+# `mxv schemas show` prints.
+jsonschema = { workspace = true }
 # `cmd` runs the built `mxv` binary in the end-to-end tests.
 snapbox = { workspace = true, features = ["cmd"] }
 # `std` reads the JSON documents and usage log lines that the binary writes.

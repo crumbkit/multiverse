@@ -50,6 +50,7 @@ use crate::repo_url::RepoUrlError;
 mod binds;
 mod check;
 pub mod follow;
+mod format;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,7 @@ mod tests;
 pub(crate) use binds::need_variables_read;
 pub use binds::{NeedVariable, need_variables};
 pub use check::{Check, CheckFailure, CheckFailures, check};
+pub(crate) use format::{NeedTable, ProvideTable};
 pub use plan::{Known, Met, Plan, ProvidedVariable, SecretKind, SecretVariable, UnitPlan};
 
 /// Why a table of `[needs.*]`, `[provides.*]`, `[wants]` or `[offers]` was
@@ -193,13 +195,13 @@ pub struct Parsed {
 }
 
 /// The keys of a need.
-const NEED_KEYS: &[&str] = &["repo", "contract", "from"];
+pub(crate) const NEED_KEYS: &[&str] = &["repo", "contract", "from"];
 
 /// The keys that a need held before the starmap entry took them.
 const MOVED_KEYS: &[&str] = &["as", "optional"];
 
 /// The keys of a provide.
-const PROVIDE_KEYS: &[&str] = &["kind", "unit", "path"];
+pub(crate) const PROVIDE_KEYS: &[&str] = &["kind", "unit", "path"];
 
 /// The most bytes of a need's, provide's or contract's name.
 const MOST_NAME_BYTES: usize = 64;

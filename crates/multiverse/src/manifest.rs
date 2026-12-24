@@ -109,8 +109,6 @@ use std::time::Duration;
 
 use phase::BadLogPattern;
 pub use phase::LogPattern;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
 use toml::Spanned;
 
 pub use self::ignored::{IgnoredTable, ignored_tables};
@@ -134,6 +132,7 @@ mod held;
 mod ignored;
 mod not_parsed;
 mod other_units;
+pub(crate) mod raw;
 mod renamed;
 mod secret_source;
 mod selection;
@@ -145,8 +144,10 @@ use command::CommandKey;
 pub use command::{BadCommand, Command};
 pub use env_value::EnvValue;
 pub use other_units::OtherUnit;
+pub use raw::ManifestFile;
+use raw::{RawContainer, RawManifest, RawPermissions, RawProcess, RawReady, RawTask};
+use secret_source::check_secrets;
 pub use secret_source::{AWS_PROFILE, AwsField, ENV, GITHUB_LOGIN, HostSource, Secret};
-use secret_source::{RawSecret, check_secrets};
 pub use selection::Selected;
 pub use task_name::TaskName;
 #[cfg(test)]
@@ -737,160 +738,6 @@ const OWN_KEYS: &[&str] = &[
     "provides",
     deployed::KEY,
 ];
-
-/// The manifest as TOML holds it, with the spans that errors cite. It
-/// declares no `deny_unknown_fields`, because another tool's top-level
-/// table may share the file; [`check_top_level`] refuses every other
-/// unknown top-level key.
-#[derive(Deserialize)]
-struct RawManifest {
-    /// The manifest's version.
-    version: Option<Spanned<u64>>,
-    /// The named ports.
-    #[serde(default)]
-    ports: Vec<Spanned<String>>,
-    /// The ports that the proxy serves.
-    #[serde(default)]
-    routes: Vec<Spanned<String>>,
-    /// The processes.
-    #[serde(default)]
-    processes: BTreeMap<Spanned<String>, RawProcess>,
-    /// The containers.
-    #[serde(default)]
-    containers: BTreeMap<Spanned<String>, RawContainer>,
-    /// The globs of the repository's disposable paths.
-    #[serde(default)]
-    disposable: Vec<Spanned<String>>,
-    /// The globs of the ignored directories that a new workspace clones.
-    #[serde(default)]
-    clone_on_new: Vec<Spanned<String>>,
-    /// The local AWS services.
-    #[serde(default)]
-    service: BTreeMap<Spanned<String>, services::RawService>,
-    /// The tasks.
-    #[serde(default)]
-    tasks: BTreeMap<Spanned<String>, RawTask>,
-    /// The credentials the work needs.
-    #[serde(default)]
-    secrets: BTreeMap<Spanned<String>, RawSecret>,
-    /// Reserved for actions.
-    actions: Option<Spanned<IgnoredAny>>,
-    /// The providers that the workspace marks as deployed.
-    #[serde(default)]
-    deployed: BTreeMap<Spanned<String>, deployed::RawDeployed>,
-}
-
-/// One task as TOML holds it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawTask {
-    /// The directory it runs in.
-    dir: Option<Spanned<String>>,
-    /// The program and its arguments.
-    argv: Spanned<Vec<String>>,
-    /// The services it uses.
-    #[serde(default)]
-    needs: Vec<Spanned<String>>,
-    /// Whether it takes a place from the machine's job limiter.
-    gate: Option<bool>,
-}
-
-/// One process as TOML holds it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawProcess {
-    /// The program and its arguments.
-    argv: Spanned<Vec<String>>,
-    /// The command that builds the process.
-    build: Option<Spanned<Vec<String>>>,
-    /// The starting directory.
-    cwd: Option<Spanned<String>>,
-    /// The extra variables.
-    #[serde(default)]
-    env: BTreeMap<Spanned<String>, Spanned<String>>,
-    /// The port variables.
-    #[serde(default)]
-    ports: BTreeMap<Spanned<String>, Spanned<String>>,
-    /// The port that the process listens on.
-    listen: Option<Spanned<String>>,
-    /// The readiness check.
-    ready: Option<Spanned<RawReady>>,
-    /// The dependencies.
-    #[serde(default)]
-    depends_on: Vec<Spanned<String>>,
-    /// The services the process uses.
-    #[serde(default)]
-    needs: Vec<Spanned<String>>,
-    /// The sandbox's permissions.
-    permissions: Option<Spanned<RawPermissions>>,
-    /// The extra host names of the route.
-    #[serde(default)]
-    hosts: Vec<Spanned<String>>,
-    /// The starmap file that declares the variables the process reads.
-    starmap: Option<Spanned<String>>,
-    /// Whether the process runs to completion.
-    oneshot: Option<Spanned<bool>>,
-}
-
-/// The permissions of a process as TOML holds them. A key that is not one
-/// of these, such as phase's `secrets`, fails as unknown.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawPermissions {
-    /// The paths that the process may write.
-    #[serde(default)]
-    write: Vec<Spanned<String>>,
-    /// The ports that the process may listen on.
-    #[serde(default)]
-    listen: Vec<Spanned<String>>,
-    /// The units that the process may connect to.
-    #[serde(default)]
-    connect: Vec<Spanned<String>>,
-}
-
-/// One container as TOML holds it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawContainer {
-    /// The image.
-    image: Spanned<String>,
-    /// The arguments that replace the image's command.
-    command: Option<Vec<String>>,
-    /// The variables.
-    #[serde(default)]
-    env: BTreeMap<Spanned<String>, String>,
-    /// The published ports, from container port to port name.
-    #[serde(default)]
-    ports: BTreeMap<Spanned<String>, Spanned<String>>,
-    /// The volumes, from volume name to mount path.
-    #[serde(default)]
-    volumes: BTreeMap<Spanned<String>, Spanned<String>>,
-    /// The owner of the volumes' root directories.
-    owner: Option<Spanned<String>>,
-    /// The readiness check.
-    ready: Option<RawReady>,
-    /// The dependencies.
-    #[serde(default)]
-    depends_on: Vec<Spanned<String>>,
-    /// Permissions, which a container cannot take, so it fails with a
-    /// sentence that says so.
-    permissions: Option<Spanned<IgnoredAny>>,
-    /// The extra host names of the route.
-    #[serde(default)]
-    hosts: Vec<Spanned<String>>,
-}
-
-/// A readiness check as TOML holds it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawReady {
-    /// The port to connect to, which defaults to the listen port.
-    port: Option<Spanned<String>>,
-    /// The pattern of the log line to wait for.
-    log: Option<Spanned<String>>,
-    /// The timeout in seconds.
-    timeout_seconds: Option<Spanned<u64>>,
-}
 
 /// Builds the errors of one manifest's text, with the line of each span.
 struct Errors<'a> {

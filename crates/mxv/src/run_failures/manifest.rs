@@ -5,6 +5,7 @@ use multiverse::{ManifestError, ManifestProblem, MysqlDatabaseProblem};
 
 use crate::failures::shown;
 use crate::failures::steps::{Steps, retry_after};
+use crate::formats;
 use crate::question::seen;
 
 /// The hint for a database or role name that the checkout's folder makes
@@ -27,6 +28,7 @@ pub(super) fn manifest_steps(error: &ManifestError, workspace: Option<&str>) -> 
             let why = "because the manifest schema does not declare it";
             Steps::from(retry_after(format!("rename {key} in {path}, {why}")))
                 .or(retry_after(format!("take {key} out of {path}, {why}")))
+                .or(Recovery::Run(formats::show_manifest()))
         }
         ManifestProblem::Newer { .. } => {
             Recovery::hint("upgrade mxv to a version that reads this manifest version").into()

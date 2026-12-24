@@ -267,7 +267,17 @@ fn a_manifest_that_cannot_be_used_is_fixed_as_its_step_says() {
     ] {
         let units = Units::new(&broken);
 
-        let steps = units.refused(UP, code);
+        let mut steps = units.refused(UP, code);
+        // The keys of the file are a question only when one is unknown, and
+        // mxv prints them while the file is still broken.
+        if code == "mxv::manifest::unknown_key" {
+            let schema = steps.pop().unwrap();
+            assert_eq!(line(&schema), "mxv schemas show mxv/manifest/v1");
+            let (exit, shown) = units.take(&schema, UP, &[]);
+            assert_eq!(exit, 0, "{shown}");
+            let keys = &shown["data"][0]["schema"]["properties"]["processes"];
+            assert!(keys["additionalProperties"]["properties"]["argv"].is_object());
+        }
 
         assert!(repair(&steps[0]).contains(says), "{code}: {steps:?}");
         assert!(steps.iter().all(|step| line(step) == "retry"), "{steps:?}");
