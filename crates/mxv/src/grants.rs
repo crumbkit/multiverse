@@ -281,7 +281,7 @@ fn ask_of(
     workspace: &Workspace,
     save_ids: bool,
 ) -> Result<Result<Option<PermissionAsk>, String>, MxvFailure> {
-    if let Err(unfinished) = refuse_unfinished(workspace) {
+    if let Err(unfinished) = refuse_unfinished(workspace, runs.mirrors()) {
         return Ok(Err(unfinished.to_string()));
     }
     let manifest = match workspace.manifest() {

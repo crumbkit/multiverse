@@ -348,19 +348,23 @@ fn refuse_creating(workspace: &Workspace) -> Result<(), MxvFailure> {
 /// whose record names a checkout that an `add` stopped before it finished,
 /// for the commands that act on the manifest. Its manifest may count the
 /// unfinished checkout, which never ran, so they refuse until the `add`
-/// resumes.
-pub(crate) fn refuse_unfinished(workspace: &Workspace) -> Result<(), MxvFailure> {
+/// resumes. `mirrors` is the directory of the mirrors.
+pub(crate) fn refuse_unfinished(
+    workspace: &Workspace,
+    mirrors: Option<&Path>,
+) -> Result<(), MxvFailure> {
     refuse_creating(workspace)?;
-    match crate::failures::add::unfinished(workspace) {
+    match crate::failures::add::unfinished(workspace, mirrors) {
         Some(failure) => Err(failure),
         None => Ok(()),
     }
 }
 
-/// Returns the workspace's manifest, or the failure of a workspace with an
-/// unfinished checkout or of a checkout without a manifest.
-pub(crate) fn required_manifest(workspace: &Workspace) -> Result<Manifest, crumbkit::Error> {
-    refuse_unfinished(workspace)?;
+/// Returns the manifest of the workspace of `context`, or the failure of a
+/// workspace with an unfinished checkout or of a checkout without a manifest.
+pub(crate) fn required_manifest(context: &Context) -> Result<Manifest, crumbkit::Error> {
+    let workspace = &context.workspace;
+    refuse_unfinished(workspace, context.runs.mirrors())?;
     Ok(
         manifest(workspace)?.ok_or_else(|| RunFailure::ManifestMissing {
             checkout: checkout(workspace).to_path_buf(),
@@ -439,7 +443,7 @@ fn ask_person(
     units: impl FnOnce(&Manifest) -> Vec<String>,
 ) -> Result<(), crumbkit::Error> {
     // A manifest that cannot be read fails under the lock, as before.
-    let Ok(manifest) = required_manifest(&context.workspace) else {
+    let Ok(manifest) = required_manifest(context) else {
         return Ok(());
     };
     let id = match &context.workspace.id {
@@ -529,7 +533,7 @@ pub(crate) fn up(
     crate::preflight::announce(environment, &context.workspace);
     let lock = context.lock_live()?;
     context.mark(&lock)?;
-    let manifest = required_manifest(&context.workspace)?;
+    let manifest = required_manifest(&context)?;
     context.processes = selection(&context.workspace, &manifest, &context.processes);
     let mut building = Building::new(environment);
     let passed = match building.build(&mut context, &lock, &manifest)? {
@@ -816,7 +820,7 @@ pub(crate) fn restart(
     served: &mut Served,
 ) -> Result<Result<Started, Interrupted>, crumbkit::Error> {
     let mut context = context(environment, args.workspace.as_ref(), &args.processes)?;
-    let manifest = required_manifest(&context.workspace)?;
+    let manifest = required_manifest(&context)?;
     if let Err(unknown) = manifest.start_order(&context.processes) {
         return Err(RunFailure::UnknownProcess {
             workspace: context.workspace.name.to_string(),
@@ -889,7 +893,7 @@ pub(crate) fn ports_reset(
     served: &mut Served,
 ) -> Result<Vec<PortRow>, crumbkit::Error> {
     let mut context = context(environment, args.workspace.as_ref(), &[])?;
-    let manifest = required_manifest(&context.workspace)?;
+    let manifest = required_manifest(&context)?;
     let lock = context.lock_live()?;
     let running = context
         .runs

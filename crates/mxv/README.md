@@ -2711,8 +2711,12 @@ when the directory holds work: a stash, a commit that origin lacks, an
 uncommitted change or untracked path, or an ignored path outside its
 disposable set, such as `.env`. Any other `mxv add` to that workspace,
 and `up`, `restart`, `ports reset` and `clean`, fail with
-`mxv::checkout::incomplete`, whose hint gives the command that resumes
-the unfinished checkout. `status`, `show`, `down`, `logs` and `remove`
+`mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
+the unfinished checkout. When the workspace has one other checkout and a
+workspace manifest, that `mxv add` needs `--manifest <FILE>` again, and the
+step says so. mxv does not record the `--manifest` or the `--no-clone` of a
+run that stopped, so in every other case the step leaves them out, and a
+workspace manifest that is there stays. `status`, `show`, `down`, `logs` and `remove`
 keep working. When a resumed `add` fails, it restores the workspace's
 earlier record and deletes the new clone, unless the clone finished and
 holds work; then it keeps both and fails with

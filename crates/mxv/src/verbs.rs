@@ -17,7 +17,7 @@ use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::failures::add::{Given, repo_that_resumes};
+use crate::failures::add::{Given, unfinished};
 use crate::failures::unfinished::RemoveUnfinished;
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
@@ -449,18 +449,11 @@ pub(crate) fn add(
             return Err(given.needs_manifest(manifest, folder).into());
         }
         AddOutcome::ManifestRefused(error) => return Err(RunFailure::Manifest(error).into()),
-        AddOutcome::Incomplete {
-            workspace,
-            folder,
-            repository,
-        } => {
-            return Err(MxvFailure::Incomplete {
-                name: name.to_string(),
-                folder,
-                repository,
-                repo: repo_that_resumes(&workspace),
+        AddOutcome::Incomplete { workspace, .. } => {
+            match unfinished(&workspace, Some(&environment.mirrors()?)) {
+                Some(failure) => return Err(failure.into()),
+                None => workspace,
             }
-            .into());
         }
         AddOutcome::ExistingFolderInvalid { folder, reason, .. } => {
             return Err(MxvFailure::ExistingFolderInvalid {

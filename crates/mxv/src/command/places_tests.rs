@@ -15,7 +15,7 @@ use super::testing::{
 use crate::archive::failure::ArchiveFailure;
 use crate::archive::failure::remedy;
 use crate::failures::MxvFailure;
-use crate::failures::add::Given;
+use crate::failures::add::{Given, Resume};
 use crate::failures::origin::repository_origin_recovery;
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::{origin_missing, origin_not_hosted};
@@ -169,6 +169,14 @@ fn two_providers_of_one_folder_name_the_second_as_one_word_of_mxv_add() {
     }
 }
 
+/// Returns what resumes a checkout of the person's repository `repo`.
+fn resumed(repo: PathBuf) -> Box<Resume> {
+    Box::new(Resume {
+        repo: Some(repo),
+        ..Resume::default()
+    })
+}
+
 #[test]
 fn an_unfinished_checkout_is_one_word_of_mxv_add() {
     // crumbkit leaves a call with one of `UNPRINTABLE` out of the text.
@@ -178,7 +186,7 @@ fn an_unfinished_checkout_is_one_word_of_mxv_add() {
             name: "triage".to_owned(),
             folder: "app".to_owned(),
             repository: PathBuf::from(&repository),
-            repo: Some(PathBuf::from(&repository)),
+            resume: resumed(PathBuf::from(&repository)),
         };
         check_read_back(
             &run_line(&failure.recovery()),
@@ -256,7 +264,7 @@ fn a_path_that_is_not_utf8_leaves_the_placeholder_of_its_argument() {
         name: "triage".to_owned(),
         folder: "app".to_owned(),
         repository: PathBuf::from(OsStr::from_bytes(b"/r/\xff")),
-        repo: Some(PathBuf::from(OsStr::from_bytes(b"/r/\xff"))),
+        resume: resumed(PathBuf::from(OsStr::from_bytes(b"/r/\xff"))),
     };
     assert_eq!(
         run_line(&failure.recovery()),

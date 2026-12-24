@@ -129,7 +129,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
             FolderTaken { repository, folder } BadFolder { folder, reason } OriginRefused { refusal = url }
             CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![hostile()] }
-            ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", HOSTILE])) } Incomplete { name: WorkspaceName, folder, repository, repo = Some(hostile()) }
+            ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", HOSTILE])) } Incomplete { name: WorkspaceName, folder, repository, resume = none() }
             ExistingFolderInvalid { name: WorkspaceName, folder, reason } ResumeBlocked { name: WorkspaceName, path, reason }
             NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason } NoLimit { path, idle = none(), disposable = none() }
             ConfigUnreadable { path, source = std::io::Error::other("own") }

@@ -273,7 +273,7 @@ fn run_in_workspace(
     args: &ExecArgs,
 ) -> Result<(ExitStatus, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
-    processes::refuse_unfinished(&context.workspace)?;
+    processes::refuse_unfinished(&context.workspace, context.runs.mirrors())?;
     let homes = context
         .workspace
         .task_homes()
@@ -319,7 +319,7 @@ fn run_in_process(
     let lock = context.lock_live()?;
     context.mark(&lock)?;
     drop(lock);
-    let manifest = processes::required_manifest(&context.workspace)?;
+    let manifest = processes::required_manifest(&context)?;
     let workspace = context.workspace.name.to_string();
     let target = context
         .runs

@@ -499,9 +499,8 @@ pub(crate) enum MxvFailure {
         /// The repository of the unfinished checkout, or the mirror of a
         /// checkout made from an origin.
         repository: PathBuf,
-        /// The `--repo` that resumes the checkout, or `None` when mxv does
-        /// not know it, as [`add::repo_that_resumes`] says.
-        repo: Option<PathBuf>,
+        /// The `mxv add` that resumes the checkout.
+        resume: Box<add::Resume>,
     },
     /// `mxv add` would prefix the names of the workspace's one checkout
     /// with its folder, which is not a folder name.

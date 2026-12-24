@@ -597,3 +597,27 @@ fn an_add_to_a_workspace_of_git_worktrees_offers_a_new_workspace() {
         "`mxv new <NAME> --repo <PATH|ORIGIN>`"
     );
 }
+
+#[test]
+fn a_checkout_that_needs_its_repository_and_a_manifest_asks_for_both_before_one_command() {
+    let failure = MxvFailure::Incomplete {
+        name: "triage".to_owned(),
+        folder: "web".to_owned(),
+        repository: "/r/web".into(),
+        resume: Box::new(super::add::Resume {
+            repo: Some("/r/web".into()),
+            gone: Some("/r/web".into()),
+            manifest: Some(("/w/triage/mxv.toml".into(), "api".to_owned())),
+        }),
+    };
+
+    let repair = crate::command::testing::advice(&failure.recovery());
+    assert!(
+        repair.starts_with("put the repository /r/web back, because mxv resumes the checkout only from there; write the workspace manifest"),
+        "{repair}"
+    );
+    assert_eq!(
+        run_line(&failure.recovery()),
+        "`mxv add --workspace triage --repo /r/web --as web --manifest <FILE>`"
+    );
+}

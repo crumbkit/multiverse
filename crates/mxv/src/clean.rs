@@ -502,7 +502,7 @@ fn measure(
     now: SystemTime,
     idle: Duration,
 ) -> Result<Candidate, MxvFailure> {
-    processes::refuse_unfinished(&workspace)?;
+    processes::refuse_unfinished(&workspace, Some(&environment.mirrors()?))?;
     let usage = workspaces.disk_usage(&workspace)?;
     let running = processes::running(environment, &workspace)?;
     // No phase pids: `busy` checks `running` first, so a workspace with

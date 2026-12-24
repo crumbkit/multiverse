@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crumbkit::Call;
-use multiverse::{Backend as _, Git, RepoOrigin, Workspace};
+use multiverse::{Backend as _, Checkout, Error, Git, RepoOrigin, Workspace};
 
 use super::MxvFailure;
 use crate::cli::AddArgs;
@@ -130,47 +130,82 @@ fn path_value(call: Call, id: &'static str, path: &Path) -> Call {
     }
 }
 
+/// The `mxv add` that resumes an unfinished checkout, and what it needs
+/// first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Resume {
+    /// The value of `--repo`, or `None` when mxv does not know the origin,
+    /// so the caller gives it.
+    pub(crate) repo: Option<PathBuf>,
+    /// The person's repository when it is not at `repo` any more.
+    pub(crate) gone: Option<PathBuf>,
+    /// The workspace manifest and the folder of the one other checkout,
+    /// when the call needs `--manifest`.
+    pub(crate) manifest: Option<(PathBuf, String)>,
+}
+
+impl Resume {
+    /// Returns what resumes the unfinished checkout of `workspace`, whose
+    /// mirror lies below `mirrors`. The record holds neither the
+    /// `--manifest` nor the `--no-clone` of the stopped `mxv add`, so the
+    /// call has a `--manifest` only when mxv refuses the call without one.
+    fn of(workspace: &Workspace, checkout: &Checkout, mirrors: Option<&Path>) -> Self {
+        let source = checkout.working_source();
+        Self {
+            repo: source.map_or_else(
+                || recorded_origin(&checkout.source, mirrors?),
+                |source| Some(source.to_path_buf()),
+            ),
+            gone: source
+                .filter(|source| {
+                    matches!(
+                        Git.repository(source),
+                        Err(Error::RepositoryNotFound { .. })
+                    )
+                })
+                .map(Path::to_path_buf),
+            manifest: workspace
+                .resume_needs_manifest()
+                .map(|other| (workspace.manifest_file(), other.name)),
+        }
+    }
+
+    /// Returns the call that resumes the checkout in the folder `folder` of
+    /// the workspace `workspace`.
+    pub(super) fn call(&self, workspace: &str, folder: &str) -> Call {
+        let call = add_to(workspace);
+        let call = match &self.repo {
+            Some(repo) => path_value(call, "repo", repo),
+            None => call.arg("repo"),
+        }
+        .value("folder", folder);
+        match self.manifest {
+            Some(_) => call.arg("manifest"),
+            None => call,
+        }
+    }
+}
+
 /// Returns the failure of a command that needs every checkout of
-/// `workspace`, or `None` when no `mxv add` left one unfinished.
-pub(crate) fn unfinished(workspace: &Workspace) -> Option<MxvFailure> {
+/// `workspace`, or `None` when no `mxv add` left one unfinished. `mirrors`
+/// is the directory of the mirrors.
+pub(crate) fn unfinished(workspace: &Workspace, mirrors: Option<&Path>) -> Option<MxvFailure> {
     let checkout = workspace.unfinished_checkout()?;
     Some(MxvFailure::Incomplete {
         name: workspace.name.to_string(),
         folder: checkout.name.clone(),
         repository: checkout.source.clone(),
-        repo: repo_that_resumes(workspace),
+        resume: Box::new(Resume::of(workspace, checkout, mirrors)),
     })
 }
 
-/// Returns the `--repo` that resumes the unfinished checkout of
-/// `workspace`: the repository that it was made from, or, for a checkout
-/// made from an origin, the URL that its mirror records from its last
-/// fetch, which holds no password. mxv takes no mirror's directory as
-/// `--repo`, because a mirror has no working tree.
-///
-/// It returns `None` when the mirror records no URL, or one that `--repo`
-/// refuses or that names another mirror, so the caller gives the origin.
-pub(crate) fn repo_that_resumes(workspace: &Workspace) -> Option<PathBuf> {
-    let checkout = workspace.unfinished_checkout()?;
-    if let Some(repository) = checkout.working_source() {
-        return Some(repository.to_path_buf());
-    }
-    let recorded = Git.mirror_origin(&checkout.source).ok()??;
+/// Returns the URL that `mirror`, a mirror below `mirrors`, records from its
+/// last fetch, which holds no password. mxv takes no mirror's directory as
+/// `--repo`, because a mirror has no working tree. It returns `None` when
+/// the mirror records no URL, one that `--repo` refuses, or one whose own
+/// mirror is another.
+fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
+    let recorded = Git.mirror_origin(mirror).ok()??;
     let origin = RepoOrigin::parse(&recorded).ok()?;
-    let elsewhere = origin
-        .origin_key()
-        .is_some_and(|key| !checkout.source.ends_with(format!("{key}.git")));
-    (!elsewhere).then(|| PathBuf::from(origin.to_string()))
-}
-
-/// Returns the call that resumes the unfinished checkout in the folder
-/// `folder` of the workspace `workspace` with the `--repo` that
-/// [`repo_that_resumes`] gives.
-pub(super) fn resume(workspace: &str, repo: Option<&Path>, folder: &str) -> Call {
-    let call = add_to(workspace);
-    match repo {
-        Some(repo) => path_value(call, "repo", repo),
-        None => call.arg("repo"),
-    }
-    .value("folder", folder)
+    (origin.mirror_in(mirrors) == mirror).then(|| PathBuf::from(origin.to_string()))
 }

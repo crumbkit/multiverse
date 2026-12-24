@@ -11,6 +11,8 @@ use std::path::Path;
 use crumbkit::{Call, Recovery, Then};
 use multiverse::{Allow, printable};
 
+use super::MxvFailure;
+use super::add::Resume;
 use super::origin::origin_recovery;
 use super::recovery::{
     library_steps, locked_recovery, stashed_recovery, stray_recovery, unpushed_recovery,
@@ -19,7 +21,6 @@ use super::removal::{
     clean_disposable, clean_disposable_dry_run, forced, removal_after, removal_words, remove_words,
     run_removal, unmerged,
 };
-use super::{MxvFailure, add};
 use crate::question::seen;
 
 /// What the caller of a failed command can do next.
@@ -161,8 +162,11 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         } => Recovery::after(next_manifest(manifest, folder), Then::Run(given.with_manifest()))
             .into(),
         MxvFailure::Incomplete {
-            name, folder, repo, ..
-        } => Recovery::Run(add::resume(name, repo.as_deref(), folder)).into(),
+            name,
+            folder,
+            resume,
+            ..
+        } => resume_step(name, folder, resume).into(),
         MxvFailure::ExistingFolderInvalid { .. } => {
             Recovery::Run(Call::new(&["new"]).arg("name").arg("repo").arg("as")).into()
         }
@@ -238,6 +242,28 @@ fn clean_all_dry_run(idle: Option<std::time::Duration>, disposable: bool) -> Cal
 /// flags of `allow`, which loses the work that `first` keeps.
 fn or_removal(first: Recovery, name: &str, allow: Allow) -> Steps {
     Steps::from(first).or(run_removal(name, allow))
+}
+
+/// Returns the step that resumes the unfinished checkout in the folder
+/// `folder` of the workspace `name`: the `mxv add` of `resume`, after what
+/// that call needs.
+fn resume_step(name: &str, folder: &str, resume: &Resume) -> Recovery {
+    let mut repairs = Vec::new();
+    if let Some(repository) = &resume.gone {
+        repairs.push(format!(
+            "put the repository {} back, because mxv resumes the checkout only from there",
+            seen(repository)
+        ));
+    }
+    if let Some((manifest, other)) = &resume.manifest {
+        repairs.push(next_manifest(manifest, other));
+    }
+    let call = resume.call(name, folder);
+    if repairs.is_empty() {
+        Recovery::Run(call)
+    } else {
+        Recovery::after(repairs.join("; "), Then::Run(call))
+    }
 }
 
 /// Returns how to write the workspace manifest that replaces `manifest`

@@ -38,6 +38,9 @@ workspace may need to act on.
     `mxv::checkout::incomplete` gives the origin as `--repo` for a
     checkout that was added from an origin, where it gave the directory of
     the origin's mirror. It gives `<PATH|ORIGIN>` when mxv knows no origin.
+    When the workspace has one other checkout and a workspace manifest, the
+    step has the `--manifest <FILE>` that `mxv add` then needs. When the
+    person's repository is gone, the step says to put it back first.
   - The steps of `mxv::manifest::needed` and of `mxv add --needed` keep the
     `--no-clone`, `--manifest` and `--dry-run` that the caller gave.
   - `mxv::remove::in_use`, `mxv::repair::changed`,
