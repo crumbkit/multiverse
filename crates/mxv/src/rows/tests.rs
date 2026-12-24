@@ -8,6 +8,8 @@ use super::{
     text_of_problem,
 };
 
+use crate::question::results_tests::check_text;
+
 fn row(notes: &[ProcessNote]) -> ProcessRow {
     ProcessRow {
         name: "db".to_owned(),
@@ -101,7 +103,7 @@ fn the_port_row_keeps_only_its_name_uncut() {
 
 /// Returns one value of each [`Problem`]. The `match` fails to compile when
 /// a problem is added, until this list holds it.
-fn every_problem() -> Vec<Problem> {
+pub(crate) fn every_problem() -> Vec<Problem> {
     let _ = |problem: &Problem| match problem {
         Problem::Unreadable { .. }
         | Problem::ArchiveUnfinished
@@ -130,6 +132,28 @@ fn every_problem() -> Vec<Problem> {
         Problem::CheckoutsGone,
         Problem::CreateUnfinished,
     ]
+}
+
+#[test]
+fn the_problem_and_the_repair_of_a_row_name_commands_that_the_parser_takes() {
+    for problem in every_problem() {
+        check_text(&text_of_problem(&problem, "own"));
+    }
+    let name = || "own".parse().unwrap();
+    let cells = [
+        Repair::Archive(name()),
+        Repair::Remove(name()),
+        Repair::Repair(name()),
+    ]
+    .map(|repair| repair_text(&repair));
+    assert_eq!(
+        cells,
+        [
+            "mxv archive --workspace own",
+            "mxv remove own",
+            "mxv repair own"
+        ]
+    );
 }
 
 #[test]

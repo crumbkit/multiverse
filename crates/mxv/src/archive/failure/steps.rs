@@ -408,7 +408,7 @@ fn finish_restore(name: &str, gone: Option<&PathBuf>) -> Steps {
 
 /// Returns the repair that puts `lost`, the repositories and mirrors that
 /// held pins, back.
-fn put_back(lost: &[PathBuf]) -> String {
+pub(crate) fn put_back(lost: &[PathBuf]) -> String {
     let lost: Vec<String> = lost.iter().map(|path| seen(path)).collect();
     format!(
         "put {} back, because the pins of the archive's commits were there",
@@ -419,7 +419,7 @@ fn put_back(lost: &[PathBuf]) -> String {
 /// Returns the steps that abandon the archive `name`, which stopped before it
 /// deleted a checkout. The archive can hold the only copy of work that the
 /// workspace has lost since, so a person abandons it.
-fn abandoned(name: &str) -> Steps {
+pub(crate) fn abandoned(name: &str) -> Steps {
     let check = Call::typed(vec![
         "repair".to_owned(),
         name.to_owned(),
@@ -433,7 +433,7 @@ fn abandoned(name: &str) -> Steps {
 
 /// Returns the repair of the unfinished archive `name`, after `lost`, which
 /// held its pins, is back.
-fn repaired(name: &str, lost: &[PathBuf]) -> Recovery {
+pub(crate) fn repaired(name: &str, lost: &[PathBuf]) -> Recovery {
     if lost.is_empty() {
         return Recovery::Run(repair(name));
     }

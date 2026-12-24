@@ -186,16 +186,6 @@ impl Caller {
     /// Returns the caller of the repair that `args` name.
     fn repair(args: &RepairArgs) -> Self {
         let Some(name) = &args.name else {
-            let volumes = if args.delete_volumes {
-                ", docker data volumes included"
-            } else {
-                ""
-            };
-            let aside = if args.delete_aside {
-                ", and each archive that a repair moved aside, with the only copies of its files"
-            } else {
-                ""
-            };
             return Self::Deletes {
                 words: chosen(&[
                     (true, "repair"),
@@ -203,9 +193,7 @@ impl Caller {
                     (args.delete_aside, "--delete-aside"),
                     (args.delete_volumes, "--delete-volumes"),
                 ]),
-                goes: format!(
-                    "everything that no record names, service data and what other removed workspaces left included{volumes}{aside}"
-                ),
+                goes: orphans_goes(args.delete_aside, args.delete_volumes),
                 loses: true,
                 always: None,
             };
@@ -415,6 +403,24 @@ pub(crate) const FORWARD_ALLOWS: &str = "the command asks that person for the pa
 /// What a person allows with `mxv proxy forward remove`.
 pub(crate) const UNFORWARD_ALLOWS: &str = "the command asks that person for the password of sudo and removes mxv-forward, which passes ports 80 and 443 of this machine to mxv's proxy";
 
+/// Returns what `mxv repair --orphans` deletes, with `--delete-aside` when
+/// `aside` and with `--delete-volumes` when `volumes`.
+pub(crate) fn orphans_goes(aside: bool, volumes: bool) -> String {
+    let volumes = if volumes {
+        ", docker data volumes included"
+    } else {
+        ""
+    };
+    let aside = if aside {
+        ", and each archive that a repair moved aside, with the only copies of its files"
+    } else {
+        ""
+    };
+    format!(
+        "everything that no record names, service data and what other removed workspaces left included{volumes}{aside}"
+    )
+}
+
 /// Returns what a clean deletes, with the paths that only a repository
 /// declares disposable when `disposable`.
 fn disposable_goes(disposable: bool) -> String {
@@ -430,7 +436,11 @@ fn disposable_goes(disposable: bool) -> String {
 
 /// Adds `--idle` with `idle` and `--disposable` to `words` when the caller
 /// gave them.
-fn add_age(words: &mut Vec<String>, idle: Option<std::time::Duration>, disposable: bool) {
+pub(crate) fn add_age(
+    words: &mut Vec<String>,
+    idle: Option<std::time::Duration>,
+    disposable: bool,
+) {
     if let Some(idle) = idle {
         words.extend(["--idle".to_owned(), format!("{}s", idle.as_secs())]);
     }

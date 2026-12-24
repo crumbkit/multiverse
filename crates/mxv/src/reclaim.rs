@@ -814,7 +814,7 @@ fn disk(
             names: &[],
             limit: Limit::Free(need),
             idle: args.idle,
-            hold: (!args.disposable).then_some(Holder::Reclaim),
+            hold: (!args.disposable).then_some(Holder::Reclaim(need, args.idle)),
             ask: None,
             repair: true,
             archive: Archiving::Idle,

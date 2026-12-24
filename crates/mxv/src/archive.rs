@@ -11,21 +11,21 @@ use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
 use clap::Args;
-use crumbkit::{Document, DryRun, Listing, Prose, Run, Yes};
-use multiverse::health::{self, Broken, Problem};
+use crumbkit::{Document, DryRun, Prose, Run, Yes};
+use multiverse::health::{Broken, Problem};
 use multiverse::phase::host::TableEntry;
 use multiverse::{
     ARCHIVE_MAX_FILE, Archive, ArchiveDeleted, ArchiveOptions, ArchivePlan, ArchivePlanned,
-    ArchiveRecords, ArchiveState, Archived, ArchivedCheckout, Archives, DisposablePath, FinishDone,
-    Finished, Git, IgnoredEntry, IgnoredKind, KEPT_NAMESPACE, Lifecycle, Mode, PutBack,
-    Restoration, RestorePlanned, Uncommitted, Volumes, VolumesAsked, Workspace, WorkspaceName,
-    Workspaces,
+    ArchiveState, Archived, ArchivedCheckout, Archives, DisposablePath, FinishDone, Finished, Git,
+    IgnoredEntry, IgnoredKind, KEPT_NAMESPACE, Lifecycle, Mode, PutBack, Restoration,
+    RestorePlanned, Uncommitted, Volumes, VolumesAsked, Workspace, WorkspaceName, Workspaces,
 };
 use multiverse::{Host, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::cli::{ListArgs, RemoveArgs};
+use crate::calls;
+use crate::cli::RemoveArgs;
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -36,6 +36,7 @@ use crate::run_failures::RunFailure;
 use crate::verbs::{configured, parse_name};
 
 pub(crate) mod failure;
+mod listing;
 mod stopped;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -52,6 +53,7 @@ pub use failure::{
     RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
 };
 use failure::{Asked, Given};
+pub(crate) use listing::list;
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
@@ -390,6 +392,10 @@ pub(crate) struct ArchiveResult {
     /// Whether the result reports a dry run, which changed nothing.
     #[serde(skip)]
     planned: bool,
+    /// Whether the archive holds the mark of a restore that stopped, so the
+    /// next restore first deletes what that one made.
+    #[serde(skip)]
+    marked: bool,
 }
 
 impl ArchiveResult {
@@ -724,9 +730,10 @@ fn result_of(
             .collect(),
         volumes: done.volumes,
         warnings: done.warnings,
-        restore: format!("mxv restore {}", archive.name),
+        restore: calls::line(&calls::restore(archive.name.as_str())),
         cd: done.cd,
         planned,
+        marked: archive.restoring.is_some(),
     }
 }
 
@@ -786,9 +793,10 @@ fn dry_result(plan: &ArchivePlan, running: Vec<String>, cd: Option<String>) -> A
         root_files: plan.root.clone(),
         volumes: Vec::new(),
         warnings: plan.warnings.clone(),
-        restore: format!("mxv restore {}", workspace.name),
+        restore: calls::line(&calls::restore(workspace.name.as_str())),
         cd,
         planned: true,
+        marked: false,
     }
 }
 
@@ -1468,35 +1476,6 @@ fn broken_row(broken: &Broken, found: &[Archive]) -> WorkspaceRow {
         || WorkspaceRow::broken(broken),
         |archive| row(archive).with_broken(broken),
     )
-}
-
-/// Returns each archive as a row, the broken ones first with their repair.
-pub(crate) fn list(
-    environment: &Environment,
-    args: &ListArgs,
-) -> Result<Listing<WorkspaceRow>, MxvFailure> {
-    let records: ArchiveRecords = archives(environment)?.list()?;
-    let live = multiverse::Store::new(environment.records()?).list()?;
-    let broken = health::classify(&Git, &live, &records).archives;
-    let mut rows: Vec<WorkspaceRow> = broken
-        .iter()
-        .map(|broken| broken_row(broken, &records.archives))
-        .collect();
-    rows.extend(
-        records
-            .archives
-            .iter()
-            .filter(|archive| {
-                !broken
-                    .iter()
-                    .any(|found| found.name == archive.name.as_str())
-            })
-            .map(row),
-    );
-    Ok(args.page.first_of(rows).described("archives").step(
-        crumbkit::Step::new("Rebuild an archived workspace.")
-            .call(crumbkit::Call::new(&["restore"]).arg("name")),
-    ))
 }
 
 /// Deletes the archive that `args` names.

@@ -4,12 +4,16 @@
 use std::fmt;
 use std::path::Path;
 
-use crate::command;
+use crumbkit::Call;
 use multiverse::{Removal, WorkspaceName, in_quotes, printable};
+
+use crate::calls;
+use crate::command;
+use crate::failures::RemoveFlags;
 
 use super::{
     Allow, BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult, commits,
-    remove_line, stashes, unmerged,
+    stashes, unmerged,
 };
 
 #[cfg(test)]
@@ -110,20 +114,14 @@ impl fmt::Display for RemovalResult {
                 BranchState::Deleted => writeln!(formatter, "mxv {deletes} the branch {branch}.")?,
                 BranchState::KeptUnmerged => writeln!(
                     formatter,
-                    "mxv {keeps} the branch {branch}, because {}. {} deletes it.",
+                    "mxv {keeps} the branch {branch}, because {}. {}.",
                     unmerged(checkout.unmerged_commits),
                     self.deletion(checkout)
                 )?,
                 BranchState::KeptMoved => writeln!(
                     formatter,
                     "mxv {keeps} the branch {branch}, because it moved after mxv planned the removal, so it may hold work that mxv did not show. {} shows its commits.",
-                    command::pasted(
-                        command::line(
-                            "git",
-                            &[&"-C", &checkout.repository, &"log", &checkout.branch]
-                        ),
-                        &format!("git log in {}", in_quotes(&checkout.repository))
-                    )
+                    log(checkout)
                 )?,
                 BranchState::DeletedUnmerged => writeln!(
                     formatter,
@@ -170,31 +168,55 @@ impl fmt::Display for RemovalResult {
     }
 }
 
+/// Returns the git command that shows the commits of the branch of `checkout`,
+/// between backticks, or its name alone when the branch or the repository
+/// holds a character that no command line prints.
+fn log(checkout: &CheckoutRemovalRow) -> String {
+    let words: [&dyn command::Word; 4] = [&"-C", &checkout.repository, &"log", &checkout.branch];
+    let instead = format!("git log in {}", in_quotes(&checkout.repository));
+    command::pasted(command::line("git", &words), &instead)
+}
+
 impl RemovalResult {
-    /// Returns the command line that deletes the branch of `checkout`,
-    /// which the removal keeps because it holds unmerged commits, between
-    /// backticks. Before the removal, it is the same removal with
+    /// Returns the sentences that leave the deletion of the branch of
+    /// `checkout`, which the removal keeps because it holds unmerged commits,
+    /// to a person. Before the removal, the command is the same removal with
     /// `--delete-unmerged`. After it, the record is gone, so it is the git
-    /// command that deletes the branch, or its name alone when the branch
-    /// or the repository holds a character that no command line prints.
+    /// command that deletes the branch, after the one that shows its
+    /// commits.
     fn deletion(&self, checkout: &CheckoutRemovalRow) -> String {
         if self.planned {
-            let allow = Allow {
-                discard_changes: self.force,
-                delete_unmerged: true,
+            // mxv refuses a removal of a workspace with docker volumes
+            // unless the caller gave the flag, so volumes say that it did.
+            let flags = RemoveFlags {
+                allow: Allow {
+                    discard_changes: self.force,
+                    delete_unmerged: true,
+                },
+                delete_volumes: !self.volumes.is_empty(),
+                dry_run: false,
             };
-            format!("`{}`", remove_line(&self.name, allow))
-        } else {
-            let words: [&dyn command::Word; 5] = [
-                &"-C",
-                &checkout.repository,
-                &"branch",
-                &"-D",
-                &checkout.branch,
-            ];
-            let instead = format!("git branch -D in {}", in_quotes(&checkout.repository));
-            command::pasted(command::line("git", &words), &instead)
+            return format!(
+                "To delete it too, {}",
+                calls::left_to_person(
+                    &Call::typed(flags.words(&self.name)),
+                    "the commits that only that branch holds, with all that this dry run lists"
+                )
+            );
         }
+        let words: [&dyn command::Word; 5] = [
+            &"-C",
+            &checkout.repository,
+            &"branch",
+            &"-D",
+            &checkout.branch,
+        ];
+        let instead = format!("git branch -D in {}", in_quotes(&checkout.repository));
+        format!(
+            "{} shows its commits. To delete it, let a person run {}, because the command deletes the commits that only that branch holds",
+            log(checkout),
+            command::pasted(command::line("git", &words), &instead)
+        )
     }
 }
 

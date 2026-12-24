@@ -19,7 +19,7 @@ pub(crate) mod unfinished;
 
 use crate::question::seen;
 pub(crate) use recovery::GIT;
-pub(crate) use removal::{RemoveFlags, clean_words, remove_line, volumes_kept};
+pub(crate) use removal::{RemoveFlags, clean_words, volumes_kept};
 use steps::steps;
 use texts::{bad_config, unpushed_text};
 

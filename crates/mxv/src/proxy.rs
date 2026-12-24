@@ -11,7 +11,7 @@ use std::fmt;
 use std::process::ExitCode;
 
 use crumbkit::{
-    Children, Code, Document, Failure, Field, Listing, Prose, Recovery, Row, Run, Spelling, Yes,
+    Call, Children, Code, Document, Failure, Field, Listing, Prose, Recovery, Row, Run, Yes,
 };
 use multiverse::{
     Error, ForwardVerb, ProcessStatus, Proxy, ProxyError, ProxyStatus, Route, Store, SyncMode,
@@ -20,14 +20,17 @@ use multiverse::{
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::caller::Caller;
+use crate::caller::{Caller, TRUST_ALLOWS};
+use crate::calls;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::next::{self, Next};
 use crate::rows::ProcessRow;
 
 mod check;
 mod command;
 mod forward;
+mod lines;
 mod recovery;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -35,6 +38,7 @@ pub(crate) mod tests;
 use check::{CheckLine, finish_check};
 pub(crate) use command::{ForwardCommand, ProxyCommand};
 pub(crate) use forward::{FORWARD_INSTALL, FORWARD_REMOVE};
+use lines::{displaced_lines, stale_line, warning};
 use recovery::steps;
 
 /// The code of a proxy that cannot listen, because another process holds
@@ -377,14 +381,6 @@ pub(crate) fn sync(
     }
 }
 
-/// Returns the warning that the installed forwarder relay is out of date,
-/// when a sync found it so.
-fn stale_line(synced: &multiverse::Synced) -> Option<String> {
-    synced.forwarder_stale.then(|| {
-        "warning: the installed mxv-forward differs from the one this mxv ships; run `mxv proxy forward install` to replace it, with one password.".to_owned()
-    })
-}
-
 /// Returns the lines about a workspace's extra host names: where the proxy
 /// serves them, and for each name that does not resolve to this machine the
 /// line to add to `/etc/hosts`. `urls` holds each route and URL as
@@ -410,84 +406,6 @@ fn extra_lines(
             }),
     );
     lines
-}
-
-/// Returns the lines that tell the person which running workspaces keep the
-/// old URL in their variables because `workspace` took a name from them.
-/// `running` says whether a workspace has a unit that runs. Each line names
-/// the command that gives the workspace its variables again. mxv keeps no
-/// memory of who held a name before, so a workspace that started while the
-/// name was already shadowed gets the line too.
-fn displaced_lines(
-    workspace: &WorkspaceName,
-    displaced: &[WorkspaceName],
-    running: &mut dyn FnMut(&WorkspaceName) -> bool,
-) -> Vec<String> {
-    displaced
-        .iter()
-        .filter(|other| running(other))
-        .map(|other| {
-            format!(
-                "note: {workspace} now serves a name that {other} also declares, and {other} runs with the URL it was given when it started; run `mxv restart -w {other}` to give it the current variables."
-            )
-        })
-        .collect()
-}
-
-/// Returns the lines of the warning for a sync of the routes of `name` that
-/// `error` stopped.
-fn warning(name: &WorkspaceName, mode: SyncMode, error: ProxyError) -> Vec<String> {
-    let code = match &error {
-        ProxyError::Store(_) => None,
-        ProxyError::PortHeld { .. }
-        | ProxyError::PortDenied { .. }
-        | ProxyError::CaddyMissing { .. }
-        | ProxyError::CaddyTooOld { .. }
-        | ProxyError::StartFailed { .. }
-        | ProxyError::LoadFailed { .. }
-        | ProxyError::SocketPathTooLong { .. } => Some(Spelling::COLONS.spell(code_of(&error))),
-        _ => Some(Spelling::COLONS.spell(code_of(&error))),
-    };
-    let what = match mode {
-        SyncMode::Start => "serve",
-        SyncMode::IfRunning => "update",
-    };
-    let repair = recovery::repair(&error);
-    let reason = match error {
-        ProxyError::Store(inner) => {
-            let failure = MxvFailure::from(inner);
-            let spelled = Spelling::COLONS.spell(Failure::code(&failure));
-            return vec![
-                format!("warning: mxv could not {what} the routes of {name}, because {failure}."),
-                format!("{}error code: {spelled}", still_run(mode)),
-            ];
-        }
-        ProxyError::PortHeld { .. }
-        | ProxyError::PortDenied { .. }
-        | ProxyError::CaddyMissing { .. }
-        | ProxyError::CaddyTooOld { .. }
-        | ProxyError::StartFailed { .. }
-        | ProxyError::LoadFailed { .. }
-        | ProxyError::SocketPathTooLong { .. } => error.to_string(),
-        _ => error.to_string(),
-    };
-    vec![
-        format!("warning: mxv could not {what} the routes of {name}, because {reason}."),
-        format!(
-            "{repair}. Then run `mxv proxy start`. {}error code: {}",
-            still_run(mode),
-            code.unwrap_or_default()
-        ),
-    ]
-}
-
-/// Returns the sentence that says the units still run after a verb that
-/// starts them, and nothing after a verb that stops or removes them.
-fn still_run(mode: SyncMode) -> &'static str {
-    match mode {
-        SyncMode::Start => "The units still run. ",
-        SyncMode::IfRunning => "",
-    }
 }
 
 /// Joins `items` as a sentence does: `a`, `a and b`, `a, b and c`.
@@ -594,13 +512,15 @@ impl fmt::Display for ProxySummary {
                 self.http, self.https
             )?;
         } else if self.routes == 0 {
-            formatter.write_str(
-                "proxy: not running; no workspace declares a route, and `mxv up` starts it when one does",
+            write!(
+                formatter,
+                "proxy: not running; no workspace declares a route, and {} starts it when one does",
+                calls::ticked(&Call::new(&["up"]))
             )?;
         } else {
             write!(
                 formatter,
-                "proxy: not running, although {} {} exist{}; `mxv proxy start` starts it",
+                "proxy: not running, although {} {} exist{}",
                 self.routes,
                 if self.routes == 1 { "route" } else { "routes" },
                 if self.routes == 1 { "s" } else { "" },
@@ -611,8 +531,16 @@ impl fmt::Display for ProxySummary {
             AuthorityState::Trusted => {
                 formatter.write_str("\ncertificate authority: created, trusted by this machine")?;
             }
-            AuthorityState::Untrusted => formatter.write_str(
-                "\ncertificate authority: created, not trusted by this machine; a person runs `mxv proxy trust`",
+            // `mxv proxy trust` asks a proxy that runs, and `mxv proxy
+            // install` starts one first.
+            AuthorityState::Untrusted => write!(
+                formatter,
+                "\ncertificate authority: created, not trusted by this machine; let a person at a terminal run {}, because {TRUST_ALLOWS}",
+                calls::ticked(&Call::new(if self.running {
+                    &["proxy", "trust"]
+                } else {
+                    &["proxy", "install"]
+                }))
             )?,
             AuthorityState::Unknown => formatter.write_str(
                 "\ncertificate authority: created; mxv cannot tell whether this machine trusts it",
@@ -702,7 +630,20 @@ fn listing(
         }
     }
     let summary = summary(&status);
-    Ok(Listing::from_all(rows, None).summary(summary))
+    let steps = start_step(&summary).into_iter().collect();
+    let listing = Listing::from_all(rows, None).summary(summary);
+    Ok(next::with(listing, steps))
+}
+
+/// Returns the step that starts the proxy, when it does not run although
+/// `summary` counts a route.
+fn start_step(summary: &ProxySummary) -> Option<Next> {
+    (!summary.running && summary.routes > 0).then(|| {
+        Next::new(
+            "Start the proxy, which serves the routes",
+            Recovery::Run(Call::new(&["proxy", "start"])),
+        )
+    })
 }
 
 /// Returns the summary of `status`.

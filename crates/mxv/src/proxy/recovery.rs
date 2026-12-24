@@ -13,6 +13,7 @@ use multiverse::ProxyError;
 
 use super::ProxyFailure;
 use crate::caller::{FORWARD_ALLOWS, TRUST_ALLOWS, UNFORWARD_ALLOWS};
+use crate::calls;
 use crate::failures::steps::{Steps, retry_after};
 use crate::question::seen;
 
@@ -50,19 +51,20 @@ pub(super) fn steps(failure: &ProxyFailure) -> Steps {
     }
 }
 
-/// Returns the first repair of `error`, as the start of a sentence, for the
-/// warning of a lifecycle verb.
+/// Returns the first repair of `error` and the command that then starts the
+/// proxy, as a sentence without its full stop, for the warning of a lifecycle
+/// verb. When a person makes the repair, that person runs the command too.
 pub(super) fn repair(error: &ProxyError) -> String {
     let step = library_steps(error, &["proxy", "start"]).recovery;
-    let text = if let Recovery::After { repair, .. } = step {
-        repair
-    } else {
-        String::new()
+    let Recovery::After { repair, .. } = step else {
+        return String::new();
     };
-    let text = text
-        .split(", because the command")
-        .next()
-        .unwrap_or_default();
+    let start = calls::ticked(&Call::new(&["proxy", "start"]));
+    let because = ", because the command";
+    let text = match repair.split_once(because) {
+        Some((first, why)) => format!("{first} and then run {start}{because}{why}"),
+        None => format!("{repair}, and then run {start}"),
+    };
     let mut letters = text.chars();
     letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(letters).collect()

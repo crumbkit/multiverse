@@ -20,9 +20,9 @@ pub(crate) use asked::tests::texts as repair_texts;
 mod document;
 pub(crate) mod remedy;
 mod steps;
-pub(crate) use steps::{ARCHIVE_GOES, goes, restore_changed};
+pub(crate) use steps::{ARCHIVE_GOES, abandoned, goes, put_back, repaired, restore_changed};
 
-pub(crate) use asked::{Asked, Given};
+pub(crate) use asked::{Asked, Given, lost as lost_holders};
 
 /// The code of a name that no workspace or archive has.
 pub const ARCHIVE_NOT_FOUND: Code = Code::from_spelling("mxv::archive::not_found");

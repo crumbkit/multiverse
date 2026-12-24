@@ -3,9 +3,11 @@ use std::net::SocketAddr;
 use multiverse::{ProxyError, SyncMode, WorkspaceName};
 
 use super::{
-    AuthorityState, InstallSteps, Installed, ProxySummary, Served, displaced_lines, extra_lines,
-    install_with, join, ran_line, warning,
+    AuthorityState, InstallSteps, Installed, ProxyFailure, ProxySummary, Served, displaced_lines,
+    extra_lines, install_with, join, ran_line, start_step, warning,
 };
+
+use crate::question::results_tests::{check_steps, check_text};
 
 fn name(text: &str) -> WorkspaceName {
     text.parse().unwrap()
@@ -74,7 +76,7 @@ fn a_missing_caddy_warns_with_its_code_and_how_to_install_it() {
         },
     );
     assert!(
-        lines[1].starts_with("Let a person install Caddy 2.8 or later, for example with `brew install caddy`. Then run"),
+        lines[1].starts_with("Let a person install Caddy 2.8 or later, for example with `brew install caddy` and then run `mxv proxy start`, because the command then"),
         "{lines:?}"
     );
     assert!(
@@ -107,7 +109,7 @@ fn a_running_proxy_shows_its_version_pid_and_addresses() {
     let text = summary(true, 2, AuthorityState::Untrusted).to_string();
     assert_eq!(
         text,
-        "proxy: running (caddy \"2.10.0\", pid 48213), http 127.0.0.1:80, https 127.0.0.1:443\ncertificate authority: created, not trusted by this machine; a person runs `mxv proxy trust`"
+        "proxy: running (caddy \"2.10.0\", pid 48213), http 127.0.0.1:80, https 127.0.0.1:443\ncertificate authority: created, not trusted by this machine; let a person at a terminal run `mxv proxy trust`, because the command asks that person to let this machine trust the certificate authority of mxv's proxy, for every app"
     );
 }
 
@@ -119,11 +121,11 @@ fn a_stopped_proxy_says_whether_routes_wait_for_it() {
     );
     assert_eq!(
         summary(false, 2, AuthorityState::None).to_string(),
-        "proxy: not running, although 2 routes exist; `mxv proxy start` starts it"
+        "proxy: not running, although 2 routes exist"
     );
     assert_eq!(
         summary(false, 1, AuthorityState::None).to_string(),
-        "proxy: not running, although 1 route exists; `mxv proxy start` starts it"
+        "proxy: not running, although 1 route exists"
     );
 }
 
@@ -316,7 +318,7 @@ fn a_running_workspace_that_lost_a_name_is_told_to_restart_and_a_stopped_one_is_
     });
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].contains("run `mxv restart -w triage`"),
+        lines[0].contains("`mxv restart --workspace triage` gives it the current variables"),
         "{lines:?}"
     );
     assert!(displaced_lines(&name("alpha"), &[], &mut |_| true).is_empty());
@@ -509,4 +511,43 @@ fn an_install_says_whether_it_started_caddy_or_loaded_the_routes_into_the_one_th
         ran_line(false, 0, http, https),
         "Caddy already runs on 127.0.0.1:80 and 127.0.0.1:443."
     );
+}
+
+#[test]
+fn an_agent_can_run_each_command_that_the_proxy_names_or_leaves_it_to_a_person() {
+    for running in [false, true] {
+        for routes in [0, 1] {
+            for authority in [
+                AuthorityState::None,
+                AuthorityState::Trusted,
+                AuthorityState::Untrusted,
+                AuthorityState::Unknown,
+            ] {
+                let summary = summary(running, routes, authority);
+                check_text(&summary.to_string());
+                let step = start_step(&summary);
+                assert_eq!(step.is_some(), !running && routes > 0);
+                check_steps(step.as_slice());
+            }
+        }
+    }
+    let lines = displaced_lines(&name("own"), &[name("triage")], &mut |_| true);
+    for line in &lines {
+        check_text(line);
+    }
+    for case in cases("own") {
+        if let ProxyFailure::Library(error, _) = case {
+            let [_, line] = warning(&name("own"), SyncMode::Start, error)
+                .try_into()
+                .unwrap();
+            assert_eq!(line.matches("`mxv proxy start`").count(), 1, "{line}");
+            check_text(&line);
+        }
+    }
+}
+
+#[test]
+fn an_untrusted_authority_of_a_proxy_that_does_not_run_is_trusted_by_the_install() {
+    let text = summary(false, 1, AuthorityState::Untrusted).to_string();
+    assert!(text.contains("run `mxv proxy install`, because"), "{text}");
 }

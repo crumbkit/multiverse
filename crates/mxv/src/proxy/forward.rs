@@ -10,13 +10,14 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crumbkit::{Document, Prose, Run};
+use crumbkit::{Call, Document, Prose, Run};
 use multiverse::forward::Forwarder;
 use multiverse::{ForwardVerb, Proxy, Store, SyncMode};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::{ProxyFailure, fail};
+use crate::calls;
 use crate::environment::Environment;
 
 #[cfg(test)]
@@ -59,17 +60,24 @@ impl fmt::Display for ForwardResult {
             ),
             ("install", state) => write!(
                 formatter,
-                "mxv-forward install finished, and launchd reports the forwarder as {state}; `mxv proxy check` says what is missing."
+                "mxv-forward install finished, and launchd reports the forwarder as {state}; {} says what is missing.",
+                check()
             ),
             (_, "absent") => formatter.write_str(
                 "mxv removed the forwarder. Each route's URL carries the HTTPS port again.",
             ),
             (_, state) => write!(
                 formatter,
-                "mxv-forward uninstall finished, and launchd still reports the forwarder as {state}; `mxv proxy check` says what is left."
+                "mxv-forward uninstall finished, and launchd still reports the forwarder as {state}; {} says what is left.",
+                check()
             ),
         }
     }
+}
+
+/// Returns the command that says what the forwarder lacks or left.
+fn check() -> String {
+    calls::ticked(&Call::new(&["proxy", "check"]))
 }
 
 /// Returns the word that the result gives for `state`.

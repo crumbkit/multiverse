@@ -155,3 +155,13 @@ fn the_install_explains_what_runs_as_root_and_the_background_item_notice() {
     assert!(lines.contains("/state/mxv/proxy"), "{lines}");
     assert!(lines.contains("background item"), "{lines}");
 }
+
+#[test]
+fn a_forwarder_that_is_not_whole_names_the_check() {
+    for command in ["install", "remove"] {
+        for forwarder in ["absent", "part-installed", "serving"] {
+            let text = super::ForwardResult { command, forwarder }.to_string();
+            crate::question::results_tests::check_text(&text);
+        }
+    }
+}

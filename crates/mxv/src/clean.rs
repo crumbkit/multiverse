@@ -24,14 +24,15 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use crumbkit::{Age, Batch, Document, Row, Run};
+use crumbkit::{Age, Batch, Call, Document, Row, Run};
 use multiverse::in_quotes;
 use multiverse::phase::host::TableEntry;
 use multiverse::{DisposablePath, DisposableSource, Error, Git, KeptPath, Workspace, Workspaces};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::caller::Caller;
+use crate::caller::{Caller, add_age};
+use crate::calls;
 use crate::cli::CleanArgs;
 use crate::clock;
 use crate::environment::Environment;
@@ -206,22 +207,23 @@ impl Candidate {
     /// Keeps each path that only the repository's own `mxv.toml` makes
     /// disposable, because `--yes` without `--disposable`, or
     /// `reclaim --need disk` without `--disposable`, gave no person a
-    /// chance to confirm it. The reason of each kept path names the repair
-    /// that `holder`, the command that kept it, offers.
+    /// chance to confirm it. The reason of each kept path names the command
+    /// with which a person deletes it, as `holder`, the command that kept it,
+    /// says.
     fn hold_manifest_paths(&mut self, holder: Holder) {
         let (held, paths): (Vec<DisposablePath>, Vec<DisposablePath>) = self
             .paths
             .drain(..)
             .partition(|found| found.source == DisposableSource::Manifest);
         self.paths = paths;
+        let repair = holder.repair(self.workspace.name.as_str());
         for found in held {
             self.disposable = self.disposable.saturating_sub(found.bytes);
             self.kept.push(KeptPath::new(
                 found.checkout,
                 found.path,
                 format!(
-                    "only the repository's mxv.toml declares it disposable, and no person confirmed it; {}",
-                    holder.repair()
+                    "only the repository's mxv.toml declares it disposable, and no person confirmed it; {repair}"
                 ),
             ));
         }
@@ -632,21 +634,39 @@ pub(crate) enum Limit {
 /// path's reason names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Holder {
-    /// `mxv clean --yes` without `--disposable`.
-    Clean,
-    /// `mxv reclaim --need disk=<SIZE>` without `--disposable`.
-    Reclaim,
+    /// `mxv clean --yes` without `--disposable`, with the `--idle` that the
+    /// caller gave.
+    Clean(Option<Duration>),
+    /// `mxv reclaim --need disk=<SIZE>` without `--disposable`, with the bytes
+    /// and the `--idle` that the caller gave.
+    Reclaim(u64, Option<Duration>),
 }
 
 impl Holder {
-    /// Returns how a person deletes a path that this command kept.
-    const fn repair(self) -> &'static str {
-        match self {
-            Self::Clean => {
-                "answer the prompt of mxv clean, or run mxv clean <NAME> --yes --disposable"
+    /// Returns how a person deletes a path of the workspace `name` that this
+    /// command kept: the dry run that names it with everything else that goes,
+    /// and then the command. `mxv clean` without `--yes` asks about the path,
+    /// and `mxv reclaim` asks nothing.
+    fn repair(self, name: &str) -> String {
+        let (mut words, idle) = match self {
+            Self::Clean(idle) => (vec!["clean".to_owned(), name.to_owned()], idle),
+            Self::Reclaim(need, idle) => {
+                let need = format!("disk={need}B");
+                (vec!["reclaim".to_owned(), "--need".to_owned(), need], idle)
             }
-            Self::Reclaim => "rerun mxv reclaim --need disk=<SIZE> with --disposable",
-        }
+        };
+        add_age(&mut words, idle, matches!(self, Self::Reclaim(..)));
+        let goes = match self {
+            Self::Clean(_) => "all of it",
+            Self::Reclaim(..) => "all of it without a question",
+        };
+        let mut look = words.clone();
+        look.push("--dry-run".to_owned());
+        format!(
+            "{} names what goes, this path included; {}",
+            calls::ticked(&Call::typed(look)),
+            calls::left_to_person(&Call::typed(words), goes)
+        )
     }
 }
 
@@ -720,7 +740,7 @@ pub(crate) fn clean(
             idle: args.idle,
             // `Yes` hides its flag, and only its default holds no `--yes`.
             hold: (args.yes != crumbkit::Yes::default() && !args.disposable)
-                .then_some(Holder::Clean),
+                .then_some(Holder::Clean(args.idle)),
             ask: Some(args.yes),
             repair: args.all,
             archive,
@@ -731,7 +751,7 @@ pub(crate) fn clean(
     for result in cleaned.results {
         batch.push(caller.told(result));
     }
-    Ok(batch.note(cleaned.summary))
+    Ok(batch.note(crate::question::lines(&cleaned.summary)))
 }
 
 /// Runs the passes that `plan` selects, or reports what they would do on a

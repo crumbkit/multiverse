@@ -1,14 +1,14 @@
 //! The workspace verbs `new`, `list`, `show`, `cd` and `remove`, and the
 //! documents they print. `clean` lives in its own module.
 
-use crumbkit::{Batch, Call, Document, Listing, Prose, Run};
+use crumbkit::{Batch, Call, Document, Listing, Prose, Recovery, Run};
 use std::path::PathBuf;
 
 use multiverse::health::{self, Problem};
 use multiverse::{
-    AddOutcome, ArchiveState, Checkout, Cloned, Git, Joined, Lifecycle, Manifest, ManifestProblem,
-    Mode, NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo, RepoSource, Store,
-    Workspace, WorkspaceName, WorkspaceState, Workspaces, checkout_prefix, prefixed,
+    AddOutcome, Checkout, Cloned, Git, Joined, Lifecycle, Manifest, ManifestProblem, Mode,
+    NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo, RepoSource, Store, Workspace,
+    WorkspaceName, WorkspaceState, Workspaces, checkout_prefix, prefixed,
 };
 use multiverse::{Host, printable};
 
@@ -18,6 +18,7 @@ use crate::environment::Environment;
 use crate::failures::add::{Given, unfinished};
 use crate::failures::unfinished::RemoveUnfinished;
 use crate::failures::{MxvFailure, RemoveFlags};
+use crate::next::{self, Next};
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 use crate::run_failures::RunFailure;
@@ -25,12 +26,14 @@ use crate::run_failures::RunFailure;
 mod ignored;
 mod password_note;
 mod services;
+mod stopped;
 #[cfg(test)]
 mod tests;
 use ignored::clone_into;
 pub use password_note::password_note;
 use password_note::password_notes;
 pub(crate) use services::{service_dir, services_clause};
+use stopped::stopped_archive;
 
 /// The document that `mxv new` prints.
 pub(crate) const NEW: Document<NewRow> = Document::new(
@@ -55,7 +58,7 @@ pub(crate) const LIST: Document<Listing<WorkspaceRow>> = Document::new(
     1,
     "One page of the workspaces, in name order, and the number of workspaces.",
 )
-.when_empty("no workspace exists yet, and `mxv new <NAME> --repo <PATH>` creates one");
+.when_empty("no workspace exists yet");
 
 /// The document that `mxv show` prints.
 pub(crate) const SHOW: Document<Batch<ShowRow, MxvFailure>> = Document::new(
@@ -556,6 +559,20 @@ pub(crate) fn list(
             })
             .map(|workspace| (Some(workspace), WorkspaceRow::from(workspace))),
     );
+    let shown = shown.min(listed.len());
+    let mut steps: Vec<Next> = broken
+        .iter()
+        .take(shown)
+        .flat_map(|broken| next::of_broken(broken, &archived.archives))
+        .collect();
+    if listed.is_empty() {
+        steps.push(next::of_empty());
+    } else if shown > broken.len() {
+        steps.push(Next::new(
+            "Show up to 100 workspaces by name in one call",
+            Recovery::Run(Call::new(&["show"]).arg("names")),
+        ));
+    }
     let rows = listed
         .into_iter()
         .enumerate()
@@ -573,10 +590,8 @@ pub(crate) fn list(
             _ => row,
         })
         .collect();
-    Ok(args.page.first_of(rows).described("workspaces").step(
-        crumbkit::Step::new("Show up to 100 workspaces by name in one call.")
-            .call(Call::new(&["show"]).arg("names")),
-    ))
+    let listing = args.page.first_of(rows).described("workspaces");
+    Ok(next::with(listing, steps))
 }
 
 /// Returns the workspaces that `args` names, in the order given, with a
@@ -879,38 +894,6 @@ pub(crate) fn remove(
         }
         .into()),
     }
-}
-
-/// Returns the warning of a removal of `workspace`, which an archive had
-/// started to retire, about the archive record of its name that stays: a
-/// retiring one can no longer be resumed, and a retired one, or a retiring
-/// one that an older mxv wrote, is still finished by `mxv archive -w`. The
-/// archive is the workspace's when `health::same_workspace` says so: the
-/// workspace is retiring into it, or the two records hold the same stable
-/// id, which covers a record whose state an older mxv dropped. Any other
-/// workspace, or an archive record that does not exist or cannot be read,
-/// has no warning, and `mxv list --archived` names a record that cannot
-/// be read.
-fn stopped_archive(
-    environment: &Environment,
-    workspace: &Workspace,
-) -> Result<Vec<String>, crumbkit::Error> {
-    let name = &workspace.name;
-    let Ok(Some(archive)) = crate::archive::archives(environment)?.read(name) else {
-        return Ok(Vec::new());
-    };
-    if archive.state == ArchiveState::Archived || !health::same_workspace(&archive, workspace) {
-        return Ok(Vec::new());
-    }
-    Ok(if archive.counts_as_retired() {
-        vec![format!(
-            "the archive of {name} retired every checkout and did not finish; `mxv archive -w {name}` finishes it"
-        )]
-    } else {
-        vec![format!(
-            "the archive of {name} stopped before it retired every checkout, so it can no longer be resumed; `mxv repair {name}` moves it aside"
-        )]
-    })
 }
 
 /// Returns the failure of a removal of the workspace `name` that `plan`

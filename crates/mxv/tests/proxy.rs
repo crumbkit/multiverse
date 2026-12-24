@@ -344,9 +344,37 @@ fn status_lists_the_route_of_a_stopped_workspace_with_its_unit_state() {
     assert_eq!(routes[0]["state"], "stopped");
     let (_, text, _) = setup.text(&["proxy", "status"]);
     assert!(
-        text.contains("proxy: not running, although 1 route exists; `mxv proxy start` starts it"),
+        text.contains("proxy: not running, although 1 route exists\n"),
         "{text}"
     );
+    let (_, status) = setup.json(&["proxy", "status"]);
+    assert_eq!(start_step(&status), "mxv proxy start");
+}
+
+/// Returns the command line of the next step of `document`, or nothing.
+fn start_step(document: &Value) -> &str {
+    document["next"][0]["commands"][0]["call"]
+        .as_str()
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_real_caddy_is_started_by_the_step_of_the_status_that_finds_it_stopped() {
+    let Some(real) = real() else { return };
+    let setup = Setup::new();
+    real.configure(&setup);
+    setup.served_and_stopped(&real, "reading-list");
+    let (exit, document) = setup.json(&["proxy", "stop"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(start_step(&document), "mxv proxy start", "{document}");
+    let (_, status) = setup.json(&["proxy", "status"]);
+    let words: Vec<&str> = start_step(&status).split(' ').skip(1).collect();
+    let (exit, document) = setup.json(&words);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["summary"]["running"], true, "{document}");
+    assert_eq!(start_step(&document), "", "{document}");
+    real.wait_for("https", "web.reading-list.mxv.localhost", "502");
+    setup.json(&["proxy", "stop"]);
 }
 
 #[test]

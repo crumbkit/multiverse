@@ -1766,7 +1766,7 @@ fn quoted<'a>(text: &'a str, start: &str) -> &'a str {
 }
 
 #[test]
-fn a_dry_run_names_the_removal_that_deletes_an_unmerged_branch_and_it_runs_as_written() {
+fn a_dry_run_leaves_the_removal_that_deletes_an_unmerged_branch_to_a_person_and_it_runs() {
     let setup = Setup::new();
     let workspace = worktrees(&setup, "reading-list");
     git(
@@ -1776,8 +1776,10 @@ fn a_dry_run_names_the_removal_that_deletes_an_unmerged_branch_and_it_runs_as_wr
     let (exit, text) = setup.text(&["remove", "reading-list", "--dry-run"]);
     assert_eq!(exit, 0, "{text}");
     let line = quoted(&text, "mxv");
-    assert_eq!(line, "mxv remove reading-list --delete-unmerged --yes");
-    let (exit, result) = setup.json(&words(line));
+    assert_eq!(line, "mxv remove reading-list --delete-unmerged");
+    assert!(text.contains("let a person run"), "{text}");
+    // A person answers the question at a terminal, and the test with `--yes`.
+    let (exit, result) = setup.json(&[&words(line)[..], &["--yes"]].concat());
     assert_eq!(exit, 0, "{result}");
     assert_eq!(
         result["data"]["checkouts"][0]["branch_fate"],
@@ -1796,7 +1798,8 @@ fn a_removal_that_keeps_an_unmerged_branch_names_the_git_command_that_deletes_it
     );
     let (exit, text) = setup.text(&["remove", "reading-list", "--yes"]);
     assert_eq!(exit, 0, "{text}");
-    let line = quoted(&text, "git");
+    let start = format!("git -C {} branch", setup.clone.display());
+    let line = quoted(&text, &start);
     assert_eq!(
         line,
         format!("git -C {} branch -D reading-list", setup.clone.display())

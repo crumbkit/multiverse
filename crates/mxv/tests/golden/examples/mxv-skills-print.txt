@@ -41,9 +41,9 @@ after they sign in. Only a person approves checks, at a terminal.
 - `mxv list` names the workspaces, and `cd "$(mxv cd NAME)"` resumes one.
   `mxv cd NAME FOLDER` prints the directory of one checkout.
 - `mxv list --json --fields name,id` lists each id.
-- When `mxv list` shows a row with a `problem`, run the command in its
-  `repair` column, such as `mxv repair NAME`; `--dry-run` first shows what
-  it would change.
+- When `mxv list` or `mxv status` finds a broken record, take the steps that
+  it prints as `Next:`, or that `--json` holds in `next`. Leave a step that
+  says `let a person at a terminal` to the person, and quote what it deletes.
 - `mxv status` reports each unit's state and the ports it receives or
   publishes. `mxv show NAME` reports the host port for each named port.
 - `mxv logs UNIT` prints a unit's last 50 log lines, and

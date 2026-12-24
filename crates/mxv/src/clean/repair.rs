@@ -8,16 +8,21 @@
 //! names `mxv repair NAME` for, and the summary names their space and the
 //! command that frees it.
 
+use crumbkit::Call;
+use multiverse::each_in_quotes;
 use multiverse::health::{self, Orphan, OrphanKind, Repair, Swept};
-use multiverse::in_quotes;
 use multiverse::{Git, Workspaces};
 
 use super::{CleanRow, CleanState};
 use crate::archive::{self, ArchiveArgs};
+use crate::calls;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::proxy::Served;
 use crate::units::Size;
+
+#[cfg(test)]
+mod tests;
 
 /// What the repair pass plans.
 #[derive(Default)]
@@ -29,8 +34,8 @@ pub(crate) struct Repairs {
     derived: Vec<Orphan>,
     /// The leftovers that only a person may delete.
     person: Vec<Orphan>,
-    /// The command that repairs each other broken record, such as
-    /// `mxv repair docs`.
+    /// The name of each other broken record, whose next steps `mxv list` or
+    /// `mxv list --archived` gives.
     broken: Vec<String>,
 }
 
@@ -118,16 +123,20 @@ impl Repairs {
             })
             .collect();
             lines.push(format!(
-                "mxv repair --orphans lists {} more that only a person can approve deleting: {}.",
+                "{} lists {} more that only a person can approve deleting: {}.",
+                calls::ticked(&calls::dry_run(Call::new(&["repair"]).flag("orphans"))),
                 Size(bytes),
                 archive::and_list(&parts)
             ));
         }
         if !self.broken.is_empty() {
+            let list = Call::new(&["list"]);
             lines.push(format!(
-                "mxv list names {} that mxv clean leaves to a person: run {}.",
+                "mxv clean leaves {} to a person: {}. {} and {} give the next steps of each.",
                 archive::counted(self.broken.len(), "broken record", "broken records"),
-                archive::and_list(&self.broken)
+                each_in_quotes(&self.broken, ", "),
+                calls::ticked(&list),
+                calls::ticked(&list.clone().flag("archived"))
             ));
         }
         lines
@@ -154,20 +163,9 @@ pub(super) fn plan(
                     repairs.finish.push(name);
                 }
             }
-            repair => {
-                let command = match repair {
-                    Some(Repair::Remove(name)) => format!("`mxv remove {name}`"),
-                    Some(Repair::Repair(name)) => format!("`mxv repair {name}`"),
-                    Some(Repair::MoveAside(path)) => {
-                        format!(
-                            "nothing, and move {} aside by hand",
-                            in_quotes(&path.display())
-                        )
-                    }
-                    Some(Repair::Archive(_)) | None => format!("`mxv repair {}`", broken.name),
-                };
-                if !repairs.broken.contains(&command) {
-                    repairs.broken.push(command);
+            Some(Repair::Remove(_) | Repair::Repair(_) | Repair::MoveAside(_)) | None => {
+                if !repairs.broken.contains(&broken.name) {
+                    repairs.broken.push(broken.name.clone());
                 }
             }
         }
@@ -231,7 +229,8 @@ pub(super) fn run(
                 name,
                 CleanState::WouldFinish,
                 format!(
-                    "the archive stopped before it finished; mxv archive -w {name} finishes it"
+                    "the archive stopped before it finished; {} finishes it",
+                    calls::ticked(&calls::archive(name))
                 ),
             ))
         } else {
@@ -240,7 +239,8 @@ pub(super) fn run(
                     name,
                     CleanState::Finished,
                     format!(
-                        "the archive had stopped before it finished, and mxv finished it as mxv archive -w {name} does"
+                        "the archive had stopped before it finished, and mxv finished it as {} does",
+                        calls::ticked(&calls::archive(name))
                     ),
                 )
             })

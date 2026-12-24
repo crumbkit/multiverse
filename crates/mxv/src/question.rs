@@ -19,6 +19,8 @@ pub(crate) mod ending;
 #[cfg(test)]
 mod refusals_tests;
 #[cfg(test)]
+pub(crate) mod results_tests;
+#[cfg(test)]
 mod safe_tests;
 #[cfg(test)]
 mod steps_tests;

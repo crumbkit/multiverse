@@ -185,7 +185,7 @@
           "type": "string"
         },
         "repair": {
-          "description": "The command that repairs the problem, such as\n`mxv archive -w old-api` or `mxv repair old-api`, what the person\ndoes by hand when no command can, or empty when no repair is known.",
+          "description": "The command that repairs the problem, such as\n`mxv archive --workspace old-api` or `mxv repair old-api`, what the person\ndoes by hand when no command can, or empty when no repair is known.",
           "type": "string"
         },
         "ports": {

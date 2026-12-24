@@ -1,5 +1,6 @@
 //! The check that an agent can run each step of every failure of mxv
-//! without losing work.
+//! without losing work. results_tests.rs reads the results of commands with
+//! the same rules.
 //!
 //! [`SAFE`] lists the commands that lose nothing, and the check fails on any
 //! other: in a step to run, in the refused command that a `retry` repeats
@@ -68,7 +69,7 @@ fn printed(call: &Call) -> String {
 
 /// Where a command stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
+pub(super) enum Place {
     /// A step to run.
     Step,
     /// The refused command, which a `retry` repeats.
@@ -333,6 +334,32 @@ const SAFE: &[Safe] = &[
         "mxv up",
         "the message names the command that knows more",
     ),
+    Safe {
+        places: STEP,
+        line: "mxv restore *",
+        beside: &[
+            "brings it back",
+            "puts it back",
+            "brings the workspace back",
+            "that has no problem in its row",
+        ],
+        never: &["stopped before it finished"],
+        _why: "mxv says so only of an archive that finished and that no stopped restore marked, so the restore makes the workspace under a free name, or refuses a name that is taken, and deletes the archive only once the workspace holds all of it",
+    },
+    Safe {
+        places: STEP,
+        line: "mxv restart --workspace *",
+        beside: &["gives it the current variables"],
+        never: &[],
+        _why: CONTAINERS,
+    },
+    safe(
+        STEP,
+        "mxv definition [--repo] [*] [--unit] [*] [--mode] [*] --json",
+        "it only reads",
+    ),
+    safe(STEP, "mxv schemas show *", "it only reads"),
+    safe(WORDS, "git -C * log *", "it only reads"),
     safe(WORDS, "mxv down", "the message names the command that ran"),
     safe(
         WORDS,
@@ -395,7 +422,7 @@ const SAFE: &[Safe] = &[
 /// Every command that asks a person for what no agent can give, such as a
 /// grant or a password. It can be the first step, because no other step
 /// comes before that answer.
-const ASKS: &[&str] = &[
+pub(super) const ASKS: &[&str] = &[
     "mxv grant [--all] ...",
     "mxv up --workspace * ...",
     "mxv restart --workspace * ...",
@@ -506,7 +533,7 @@ const PERSON_ONLY: &[&str] = &[
 ];
 
 /// Reports whether `line` is the command `pattern`.
-fn matches(pattern: &str, line: &str) -> bool {
+pub(super) fn matches(pattern: &str, line: &str) -> bool {
     let line = split(line);
     let mut words = line.iter().peekable();
     for part in pattern.split(' ') {
@@ -530,7 +557,7 @@ fn matches(pattern: &str, line: &str) -> bool {
 
 /// Returns why `line`, which stands at `place` beside `text`, is no command
 /// that loses nothing, or `None` when it is one.
-fn unsafe_line(place: Place, line: &str, text: &str) -> Option<String> {
+pub(super) fn unsafe_line(place: Place, line: &str, text: &str) -> Option<String> {
     let dry = is_dry(line);
     let listed = SAFE.iter().any(|safe| {
         safe.places.contains(&place)
@@ -543,7 +570,7 @@ fn unsafe_line(place: Place, line: &str, text: &str) -> Option<String> {
 
 /// Reports whether `line` is a dry run of mxv. A `--dry-run` after `--` is a
 /// word of the command that mxv runs.
-fn is_dry(line: &str) -> bool {
+pub(super) fn is_dry(line: &str) -> bool {
     let mut own = split(line).into_iter().take_while(|word| word != "--");
     line.starts_with("mxv ") && own.any(|word| word == "--dry-run")
 }
@@ -552,7 +579,7 @@ fn is_dry(line: &str) -> bool {
 /// command of the list: it holds a space and [`QUOTED`] does not name it, or
 /// it is one word that the text says to run, that names a file to run, or that
 /// says to lose something.
-fn is_command(before: &str, part: &str) -> bool {
+pub(super) fn is_command(before: &str, part: &str) -> bool {
     if part.contains(' ') {
         return !QUOTED.iter().any(|pattern| matches(pattern, part));
     }
@@ -562,7 +589,7 @@ fn is_command(before: &str, part: &str) -> bool {
 
 /// Returns each text in quotation marks of `text`, outside backticks, that is
 /// a command.
-fn quoted_commands(text: &str) -> Vec<String> {
+pub(super) fn quoted_commands(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut parts = text.split('"');
     let mut before = parts.next().unwrap_or_default();
@@ -580,7 +607,7 @@ fn quoted_commands(text: &str) -> Vec<String> {
 /// Returns `text` without the names and paths that stand in quotation marks,
 /// as `multiverse::in_quotes` writes them, because their words are not mxv's. A
 /// quotation mark between backticks belongs to the text there.
-fn without_values(text: &str) -> String {
+pub(super) fn without_values(text: &str) -> String {
     let (mut rest, mut inside) = (String::new(), false);
     let mut characters = text.chars();
     while let Some(character) = characters.next() {
@@ -623,7 +650,7 @@ fn safe_in_words(words: &[String]) -> bool {
 
 /// Returns the sentences and clauses of `text`, each of which ends at `. ` or
 /// `; ` outside a command between backticks.
-fn sentences(text: &str) -> Vec<&str> {
+pub(super) fn sentences(text: &str) -> Vec<&str> {
     let mut sentences = Vec::new();
     let mut start = 0;
     let ends = [". ", "; "].map(|end| text.match_indices(end));
@@ -647,7 +674,7 @@ fn faults(text: &str) -> Vec<String> {
 }
 
 /// Returns `clause` up to the words that give the rest of it to a person.
-fn own(clause: &str) -> &str {
+pub(super) fn own(clause: &str) -> &str {
     let lower = clause.to_ascii_lowercase();
     let ends = PERSON.iter().filter_map(|person| lower.find(person));
     &clause[..ends.min().unwrap_or(clause.len())]
@@ -655,7 +682,7 @@ fn own(clause: &str) -> &str {
 
 /// Returns each command that `clause` of `text` names and that is not known
 /// to lose nothing, and the words of `clause` outside backticks.
-fn commands(clause: &str, text: &str) -> (Vec<String>, Vec<String>) {
+pub(super) fn commands(clause: &str, text: &str) -> (Vec<String>, Vec<String>) {
     let mut faults = Vec::new();
     let mut prose = String::new();
     for (index, part) in clause.split('`').enumerate() {
@@ -761,19 +788,27 @@ fn message_faults(text: &str) -> Vec<String> {
                     })
         };
         faults.extend(commands.into_iter().filter(told));
-        // `delete it`, `or delete it` and `and then delete it` are said to the
-        // reader. After any other word, such as `would`, the verb has a subject.
-        let said = |at: usize| at == 0 || BEFORE_ORDERS.contains(&words[at - 1].as_str());
-        faults.extend(words.iter().enumerate().filter_map(|(at, word)| {
-            let told = ORDERS.contains(&word.as_str()) && said(at);
-            told.then(|| format!("the message says to `{word}`: {}", clause.trim()))
-        }));
-        // `x`, y and `delete z`: a list of orders goes on after a comma.
-        for part in own.split(", ").skip(1) {
-            let first = part.split(' ').next().unwrap_or_default();
-            if ORDERS.contains(&first) {
-                faults.push(format!("the message says to `{first}`: {}", clause.trim()));
-            }
+        faults.extend(orders(own, &words));
+    }
+    faults
+}
+
+/// Returns each order of `own`, the words of a clause that no person is named
+/// for, to lose something. `words` holds the same words outside backticks.
+pub(super) fn orders(own: &str, words: &[String]) -> Vec<String> {
+    let mut faults = Vec::new();
+    // `delete it`, `or delete it` and `and then delete it` are said to the
+    // reader. After any other word, such as `would`, the verb has a subject.
+    let said = |at: usize| at == 0 || BEFORE_ORDERS.contains(&words[at - 1].as_str());
+    faults.extend(words.iter().enumerate().filter_map(|(at, word)| {
+        let told = ORDERS.contains(&word.as_str()) && said(at);
+        told.then(|| format!("the message says to `{word}`: {}", own.trim()))
+    }));
+    // `x`, y and `delete z`: a list of orders goes on after a comma.
+    for part in own.split(", ").skip(1) {
+        let first = part.split(' ').next().unwrap_or_default();
+        if ORDERS.contains(&first) {
+            faults.push(format!("the message says to `{first}`: {}", own.trim()));
         }
     }
     faults
@@ -841,8 +876,49 @@ fn steps_of(failure: &dyn Failure) -> Vec<Recovery> {
 /// Returns each fault of `steps`, those of `failure`, where a `retry` runs
 /// `refused`.
 fn step_faults(failure: &dyn Failure, steps: Vec<Recovery>, refused: &str) -> Vec<String> {
-    let message = failure.to_string();
-    let (mut faults, mut lines) = (message_faults(&message), Vec::new());
+    let code = failure.code();
+    faults_of_steps(&failure.to_string(), steps, refused)
+        .into_iter()
+        .map(|fault| format!("{}::{}: {fault}", code.area(), code.reason()))
+        .collect()
+}
+
+/// Returns each thing that `text`, which stands beside the command `line` and
+/// after `message`, leaves out of what the command loses or allows.
+pub(super) fn unsaid(line: &str, message: &str, text: &str) -> Vec<String> {
+    let of = |verbs: &[&str]| verbs.iter().any(|verb| line.starts_with(verb));
+    let dry = is_dry(line);
+    let removal = of(&["mxv remove "]) && !of(&["mxv remove --archived "]);
+    let checks = [
+        (
+            of(&["mxv up ", "mxv down ", "mxv restart "]),
+            CONTAINER_GOES,
+        ),
+        // An unfinished workspace never ran, and its step says so.
+        (
+            removal && !message.contains("did not finish the workspace"),
+            REMOVED_TOO,
+        ),
+        // A removal that stopped after the record had deleted them.
+        (
+            of(&["mxv remove --archived "]) && !message.contains("then could not delete its"),
+            "login Keychain",
+        ),
+        (
+            of(&["mxv grant "]) && !line.ends_with("--list"),
+            "every workspace of its repository",
+        ),
+    ];
+    let checks = checks.into_iter();
+    let left = checks.filter(|(is, says)| *is && !dry && !text.contains(says));
+    left.map(|(_, says)| format!("`{line}` does not say {says:?}"))
+        .collect::<Vec<_>>()
+}
+
+/// Returns each fault of `steps`, which stand after `message`, where a `retry`
+/// runs `refused`.
+pub(super) fn faults_of_steps(message: &str, steps: Vec<Recovery>, refused: &str) -> Vec<String> {
+    let (mut faults, mut lines) = (message_faults(message), Vec::new());
     for (index, step) in steps.into_iter().enumerate() {
         let (text, then) = match step {
             Recovery::After { repair, then } => (repair, Some(then)),
@@ -858,36 +934,7 @@ fn step_faults(failure: &dyn Failure, steps: Vec<Recovery>, refused: &str) -> Ve
             }
         };
         let beside = format!("{message}\n{text}");
-        let names = |line: &str| {
-            let of = |verbs: &[&str]| verbs.iter().any(|verb| line.starts_with(verb));
-            let dry = is_dry(line);
-            let removal = of(&["mxv remove "]) && !of(&["mxv remove --archived "]);
-            let checks = [
-                (
-                    of(&["mxv up ", "mxv down ", "mxv restart "]),
-                    CONTAINER_GOES,
-                ),
-                // An unfinished workspace never ran, and its step says so.
-                (
-                    removal && !message.contains("did not finish the workspace"),
-                    REMOVED_TOO,
-                ),
-                // A removal that stopped after the record had deleted them.
-                (
-                    of(&["mxv remove --archived "])
-                        && !message.contains("then could not delete its"),
-                    "login Keychain",
-                ),
-                (
-                    of(&["mxv grant "]) && !line.ends_with("--list"),
-                    "every workspace of its repository",
-                ),
-            ];
-            let checks = checks.into_iter();
-            let left = checks.filter(|(is, says)| *is && !dry && !text.contains(says));
-            left.map(|(_, says)| format!("`{line}` does not say {says:?}"))
-                .collect::<Vec<_>>()
-        };
+        let names = |line: &str| unsaid(line, message, &text);
         let line = match &then {
             Some(Then::Terminal(call)) => {
                 let line = printed(call);
@@ -937,11 +984,7 @@ fn step_faults(failure: &dyn Failure, steps: Vec<Recovery>, refused: &str) -> Ve
         }
         lines.push((line, text));
     }
-    let code = failure.code();
     faults
-        .into_iter()
-        .map(|fault| format!("{}::{}: {fault}", code.area(), code.reason()))
-        .collect()
 }
 
 /// The start of each command whose retry says what the command deletes, with

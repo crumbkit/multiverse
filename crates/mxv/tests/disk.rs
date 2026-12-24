@@ -887,7 +887,7 @@ fn clean_with_yes_keeps_a_manifest_only_disposable_path_and_deletes_it_with_disp
     let skipped = row["skipped"][0].as_str().unwrap();
     assert!(skipped.contains("\"app\": \"data/\""), "{skipped}");
     assert!(
-        skipped.contains("clean <NAME> --yes --disposable"),
+        skipped.contains("let a person run `mxv clean reading-list --idle 0s`"),
         "{skipped}"
     );
     assert!(checkout.join("data/pg.db").exists());
