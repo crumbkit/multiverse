@@ -16,7 +16,9 @@ use crate::engine::keeper::{BeforeGo, Failed, Kept, Launch};
 use crate::engine::probe::LogLines;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
-use crate::record::docker::{Docker, DockerError, DockerKind, DockerObject, SeenContainer};
+use crate::record::docker::{
+    Docker, DockerError, DockerId, DockerKind, DockerObject, SeenContainer,
+};
 use crate::record::process::{self, Identity, Processes, Start, System};
 use crate::record::run::{HostProcess, PlanHash, RunRecord};
 
@@ -362,8 +364,7 @@ pub(crate) struct FakeObject {
     /// The value of phase's run-record label, or `None` for an object
     /// that matches any run record.
     pub(crate) run_record: Option<String>,
-    /// The state of a container, which is running unless a test says
-    /// otherwise.
+    /// The state of a container, running unless a test says otherwise.
     pub(crate) state: ContainerState,
     /// When Docker last started a container, as Docker prints it, which
     /// is a fixed time unless a test says otherwise. `None` stands for a
@@ -452,11 +453,8 @@ impl FakeDocker {
     fn failure() -> DockerError {
         DockerError::unavailable("Cannot connect to the Docker daemon".to_owned())
     }
-}
 
-impl FakeDocker {
-    /// Returns the object that `object` names, as [`Docker::find`] matches
-    /// it.
+    /// Returns the object that [`Docker::find`] matches `object` with.
     fn matching(&self, object: &DockerObject<'_>) -> Result<Option<FakeObject>, DockerError> {
         if self.down {
             return Err(Self::failure());
@@ -476,7 +474,7 @@ impl FakeDocker {
                     && object.id.map_or(
                         found.name == object.name.as_str()
                             && found.workspace.as_deref() == Some(label),
-                        |id| found.id == id,
+                        |id| found.id == id.as_str(),
                     )
             })
             .cloned())
@@ -484,8 +482,9 @@ impl FakeDocker {
 }
 
 impl Docker for FakeDocker {
-    fn find(&self, object: &DockerObject<'_>) -> Result<Option<String>, DockerError> {
-        Ok(self.matching(object)?.map(|found| found.id))
+    fn find(&self, object: &DockerObject<'_>) -> Result<Option<DockerId>, DockerError> {
+        let found = self.matching(object)?;
+        Ok(found.map(|found| DockerId::printed(found.kind, &found.id)))
     }
 
     fn container_seen(
@@ -497,18 +496,19 @@ impl Docker for FakeDocker {
             .map(|found| SeenContainer::new(found.state, Some(0), found.started_at.clone())))
     }
 
-    fn remove(&self, kind: DockerKind, id: &str, _wait: Duration) -> Result<(), DockerError> {
+    fn remove(&self, id: &DockerId, _wait: Duration) -> Result<(), DockerError> {
+        let text = id.as_str();
         if self.down {
             return Err(Self::failure());
         }
         if self.refuses {
-            return Err(DockerError::refused(format!("container {id} is in use")));
+            return Err(DockerError::refused(format!("container {text} is in use")));
         }
-        self.removed.borrow_mut().push(id.to_owned());
+        self.removed.borrow_mut().push(text.to_owned());
         if !self.stubborn {
             self.objects
                 .borrow_mut()
-                .retain(|found| !(found.kind == kind && found.id == id));
+                .retain(|found| DockerId::printed(found.kind, &found.id) != *id);
         }
         Ok(())
     }
@@ -538,7 +538,7 @@ impl Unreachable {
 }
 
 impl Docker for Unreachable {
-    fn find(&self, _object: &DockerObject<'_>) -> Result<Option<String>, DockerError> {
+    fn find(&self, _object: &DockerObject<'_>) -> Result<Option<DockerId>, DockerError> {
         Err(Self::failure())
     }
 
@@ -549,7 +549,7 @@ impl Docker for Unreachable {
         Err(Self::failure())
     }
 
-    fn remove(&self, _kind: DockerKind, _id: &str, _wait: Duration) -> Result<(), DockerError> {
+    fn remove(&self, _id: &DockerId, _wait: Duration) -> Result<(), DockerError> {
         Err(Self::failure())
     }
 

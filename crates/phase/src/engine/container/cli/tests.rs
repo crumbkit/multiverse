@@ -23,8 +23,10 @@ use crate::engine::container::cli::DockerCli;
 use crate::engine::container::{ContainerError, ContainerState};
 use crate::record::DockerName;
 use crate::record::docker::{
-    Docker, DockerCause, DockerFailure, DockerKind, DockerObject, SeenContainer,
+    Docker, DockerCause, DockerFailure, DockerId, DockerKind, DockerObject, SeenContainer,
 };
+
+mod odd_ids;
 
 /// The fake `docker` program. It appends each call's arguments to
 /// `calls`. While the file `down` exists it fails every call as docker does
@@ -219,7 +221,7 @@ fn object<'a>(
     workspace: &'a Identity,
     kind: DockerKind,
     name: &'a DockerName,
-    id: Option<&'a str>,
+    id: Option<&'a DockerId>,
 ) -> DockerObject<'a> {
     DockerObject {
         identity: workspace,
@@ -227,6 +229,21 @@ fn object<'a>(
         name,
         id,
     }
+}
+
+/// Returns the id of the container that docker prints as `id`.
+fn typed_container(id: &str) -> DockerId {
+    DockerId::printed(DockerKind::Container, id)
+}
+
+/// Returns the id of the network that docker prints as `id`.
+fn typed_network(id: &str) -> DockerId {
+    DockerId::printed(DockerKind::Network, id)
+}
+
+/// Returns the id of the volume that docker names `name`.
+fn typed_volume(name: &str) -> DockerId {
+    DockerId::printed(DockerKind::Volume, name)
 }
 
 #[test]
@@ -238,9 +255,14 @@ fn a_container_with_a_recorded_id_is_found_by_that_id_when_it_carries_this_works
     let name = name("mxv-fedcba98-reading.db");
     let found = fake
         .docker()
-        .find(&object(&workspace, DockerKind::Container, &name, Some(&id)))
+        .find(&object(
+            &workspace,
+            DockerKind::Container,
+            &name,
+            Some(&typed_container(&id)),
+        ))
         .unwrap();
-    assert_eq!(found, Some(id.clone()));
+    assert_eq!(found, Some(typed_container(&id)));
     assert!(fake.calls().contains("container inspect --format"));
     assert!(fake.calls().trim_end().ends_with(&format!("-- {id}")));
 }
@@ -262,7 +284,7 @@ fn a_container_found_by_its_name_is_matched_only_by_this_workspaces_id_label() {
         docker
             .find(&object(&workspace, DockerKind::Container, &ours_name, None))
             .unwrap(),
-        Some(ours)
+        Some(typed_container(&ours))
     );
     assert_eq!(
         docker
@@ -291,7 +313,7 @@ fn an_object_without_an_mxv_label_is_never_matched_even_by_a_recorded_id() {
                 &workspace,
                 DockerKind::Container,
                 &plain,
-                Some(&id)
+                Some(&typed_container(&id))
             ))
             .unwrap(),
         None
@@ -318,13 +340,13 @@ fn a_network_and_a_volume_are_found_through_their_own_inspect_commands() {
         docker
             .find(&object(&workspace, DockerKind::Network, &net, None))
             .unwrap(),
-        Some(network_id)
+        Some(typed_network(&network_id))
     );
     assert_eq!(
         docker
             .find(&object(&workspace, DockerKind::Volume, &data, None))
             .unwrap(),
-        Some("data".to_owned())
+        Some(typed_volume("data"))
     );
     let calls = fake.calls();
     assert!(calls.contains("network inspect --format"), "{calls}");
@@ -358,7 +380,7 @@ fn a_container_found_by_its_name_is_not_matched_when_its_run_record_label_names_
         docker
             .find(&object(&workspace, DockerKind::Container, &own_name, None))
             .unwrap(),
-        Some(own)
+        Some(typed_container(&own))
     );
 }
 
@@ -379,12 +401,17 @@ fn a_container_with_a_recorded_id_is_not_matched_when_its_run_record_label_is_mi
     let docker = fake.docker();
     let find = |id: &str| {
         docker
-            .find(&object(&workspace, DockerKind::Container, &db, Some(id)))
+            .find(&object(
+                &workspace,
+                DockerKind::Container,
+                &db,
+                Some(&typed_container(id)),
+            ))
             .unwrap()
     };
     assert_eq!(find(&other), None);
     assert_eq!(find(&missing), None);
-    assert_eq!(find(&own), Some(own.clone()));
+    assert_eq!(find(&own), Some(typed_container(&own)));
 }
 
 #[test]
@@ -405,10 +432,13 @@ fn a_network_and_a_volume_are_not_found_without_this_state_directorys_run_record
     };
     assert_eq!(find(DockerKind::Network, "net"), None);
     assert_eq!(find(DockerKind::Volume, "data"), None);
-    assert_eq!(find(DockerKind::Network, "own-net"), Some(network_id));
+    assert_eq!(
+        find(DockerKind::Network, "own-net"),
+        Some(typed_network(&network_id))
+    );
     assert_eq!(
         find(DockerKind::Volume, "own-data"),
-        Some("own-data".to_owned())
+        Some(typed_volume("own-data"))
     );
 }
 
@@ -427,7 +457,12 @@ fn the_state_of_a_container_of_another_state_directory_is_not_seen() {
     let db = name("db");
     let state = |id: &str| {
         fake.docker()
-            .container_seen(&object(&workspace, DockerKind::Container, &db, Some(id)))
+            .container_seen(&object(
+                &workspace,
+                DockerKind::Container,
+                &db,
+                Some(&typed_container(id)),
+            ))
             .unwrap()
             .map(|seen| seen.state)
     };
@@ -481,7 +516,7 @@ fn removing_a_container_stops_it_within_the_wait_and_then_removes_it() {
     let id = container_id('2');
     fake.object(&[&id], [&id, WORKSPACE_ID]);
     fake.docker()
-        .remove(DockerKind::Container, &id, Duration::from_secs(7))
+        .remove(&typed_container(&id), Duration::from_secs(7))
         .unwrap();
     assert!(!fake.has(&id));
     let calls = fake.calls();
@@ -498,7 +533,7 @@ fn removing_a_container_turns_off_its_restart_policy_before_it_stops_it() {
     let id = container_id('2');
     fake.object(&[&id], [&id, WORKSPACE_ID]);
     fake.docker()
-        .remove(DockerKind::Container, &id, Duration::from_secs(7))
+        .remove(&typed_container(&id), Duration::from_secs(7))
         .unwrap();
     let calls = fake.calls();
     let update = calls.find(&format!("update --restart no -- {id}"));
@@ -513,7 +548,7 @@ fn removing_a_container_that_docker_is_restarting_removes_it_without_a_stop() {
     fake.object(&[&id], [&id, WORKSPACE_ID]);
     fake.state(&id, "restarting 1");
     fake.docker()
-        .remove(DockerKind::Container, &id, Duration::from_secs(7))
+        .remove(&typed_container(&id), Duration::from_secs(7))
         .unwrap();
     assert!(!fake.has(&id));
     let calls = fake.calls();
@@ -532,7 +567,7 @@ fn removing_a_stopped_container_whose_update_docker_refuses_still_removes_it() {
     fake.state(&id, "exited 1");
     fake.mark("noupdate");
     fake.docker()
-        .remove(DockerKind::Container, &id, Duration::from_secs(7))
+        .remove(&typed_container(&id), Duration::from_secs(7))
         .unwrap();
     assert!(!fake.has(&id));
     assert!(!fake.calls().contains("stop "), "{}", fake.calls());
@@ -546,7 +581,7 @@ fn removing_a_running_container_whose_update_docker_refuses_fails_as_refused() {
     fake.mark("noupdate");
     let removed = fake
         .docker()
-        .remove(DockerKind::Container, &id, Duration::from_secs(7));
+        .remove(&typed_container(&id), Duration::from_secs(7));
     assert!(
         matches!(&removed, Err(error) if error.kind() == DockerFailure::Refused && error.message().contains("cannot update")),
         "{removed:?}"
@@ -562,10 +597,10 @@ fn removing_a_network_or_a_volume_runs_their_own_remove_commands() {
     fake.object(&["data"], ["data", WORKSPACE_ID]);
     let docker = fake.docker();
     docker
-        .remove(DockerKind::Network, &network_id, Duration::ZERO)
+        .remove(&typed_network(&network_id), Duration::ZERO)
         .unwrap();
     docker
-        .remove(DockerKind::Volume, "data", Duration::ZERO)
+        .remove(&typed_volume("data"), Duration::ZERO)
         .unwrap();
     let calls = fake.calls();
     assert!(
@@ -580,10 +615,10 @@ fn removing_a_network_or_a_volume_runs_their_own_remove_commands() {
 fn removing_an_object_that_is_already_gone_succeeds() {
     let fake = Fake::new();
     fake.docker()
-        .remove(DockerKind::Container, &container_id('4'), Duration::ZERO)
+        .remove(&typed_container(&container_id('4')), Duration::ZERO)
         .unwrap();
     fake.docker()
-        .remove(DockerKind::Volume, "gone", Duration::ZERO)
+        .remove(&typed_volume("gone"), Duration::ZERO)
         .unwrap();
 }
 
@@ -592,9 +627,7 @@ fn a_removal_that_docker_answers_and_refuses_fails_as_refused() {
     let fake = Fake::new();
     fake.object(&["data"], ["data", WORKSPACE_ID]);
     fake.mark("refuse");
-    let removed = fake
-        .docker()
-        .remove(DockerKind::Volume, "data", Duration::ZERO);
+    let removed = fake.docker().remove(&typed_volume("data"), Duration::ZERO);
     assert!(
         matches!(&removed, Err(error) if error.kind() == DockerFailure::Refused && error.message().contains("in use")),
         "{removed:?}"
@@ -605,9 +638,7 @@ fn a_removal_that_docker_answers_and_refuses_fails_as_refused() {
 fn a_removal_while_docker_does_not_answer_fails_as_unavailable() {
     let fake = Fake::new();
     fake.mark("down");
-    let removed = fake
-        .docker()
-        .remove(DockerKind::Volume, "data", Duration::ZERO);
+    let removed = fake.docker().remove(&typed_volume("data"), Duration::ZERO);
     assert!(
         matches!(&removed, Err(error) if error.kind() == DockerFailure::Unavailable),
         "{removed:?}"
@@ -622,16 +653,13 @@ fn the_failures_of_sweeps_docker_carry_the_cause_of_what_failed() {
         .find(&object(&workspace, DockerKind::Container, &db, None))
         .unwrap_err();
     assert_eq!(missing.cause(), DockerCause::DockerMissing);
-    assert!(
-        missing.kind() == DockerFailure::Unavailable,
-        "{missing:?}"
-    );
+    assert!(missing.kind() == DockerFailure::Unavailable, "{missing:?}");
 
     let fake = Fake::new();
     fake.mark("down");
     let down = fake
         .docker()
-        .remove(DockerKind::Volume, "data", Duration::ZERO)
+        .remove(&typed_volume("data"), Duration::ZERO)
         .unwrap_err();
     assert_eq!(down.cause(), DockerCause::DaemonUnavailable);
 
@@ -640,7 +668,7 @@ fn the_failures_of_sweeps_docker_carry_the_cause_of_what_failed() {
     fake.mark("refuse");
     let refused = fake
         .docker()
-        .remove(DockerKind::Volume, "data", Duration::ZERO)
+        .remove(&typed_volume("data"), Duration::ZERO)
         .unwrap_err();
     assert_eq!(refused.cause(), DockerCause::Refused);
 }
@@ -697,11 +725,11 @@ fn a_real_daemon_finds_and_removes_a_volume_and_a_container_by_this_workspaces_i
     let volume = object(&workspace, DockerKind::Volume, &ours_name, None);
     let found = docker.find(&volume);
     let foreign = docker.find(&object(&workspace, DockerKind::Volume, &theirs_name, None));
-    let removed = docker.remove(DockerKind::Volume, &ours, Duration::ZERO);
+    let removed = docker.remove(&typed_volume(&ours), Duration::ZERO);
     let after = docker.find(&volume);
     let _ = real_docker(&["volume", "rm", "--", &ours]);
     let _ = real_docker(&["volume", "rm", "--", &theirs]);
-    assert_eq!(found.unwrap(), Some(ours.clone()));
+    assert_eq!(found.unwrap(), Some(typed_volume(&ours)));
     assert_eq!(foreign.unwrap(), None);
     removed.unwrap();
     assert_eq!(after.unwrap(), None);
@@ -731,11 +759,11 @@ fn a_real_daemon_finds_and_removes_a_volume_and_a_container_by_this_workspaces_i
         .as_ref()
         .ok()
         .and_then(Option::as_ref)
-        .map(|found| docker.remove(DockerKind::Container, found, Duration::ZERO));
+        .map(|found| docker.remove(found, Duration::ZERO));
     let after = docker.find(&wanted);
     let _ = real_docker(&["rm", "--force", "--", &container]);
     let found = found.unwrap().unwrap();
-    assert_eq!(found.len(), 64, "{found}");
+    assert!(matches!(found, DockerId::Container(_)), "{found:?}");
     removed.unwrap().unwrap();
     assert_eq!(after.unwrap(), None);
 }
@@ -804,13 +832,13 @@ fn a_real_daemon_neither_finds_nor_removes_a_volume_or_a_container_of_another_st
         &ours,
         DockerKind::Container,
         &container_name,
-        Some(&recorded),
+        Some(&typed_container(&recorded)),
     ));
     let seen = docker.container_seen(&object(
         &ours,
         DockerKind::Container,
         &container_name,
-        Some(&recorded),
+        Some(&typed_container(&recorded)),
     ));
     let kept = real_docker(&["container", "inspect", "--", &container]);
     let _ = real_docker(&["rm", "--force", "--", &container]);
@@ -861,7 +889,7 @@ fn a_real_daemon_removes_a_containers_anonymous_volume_with_it_and_keeps_its_nam
     ])
     .unwrap_or_default();
 
-    let removed = DockerCli::new().remove(DockerKind::Container, &container, Duration::ZERO);
+    let removed = DockerCli::new().remove(&typed_container(&container), Duration::ZERO);
 
     let anonymous_left =
         !anonymous.is_empty() && real_docker(&["volume", "inspect", "--", &anonymous]);
@@ -933,12 +961,17 @@ fn an_unknown_docker_context_fails_a_find_and_a_removal_and_never_reports_an_obj
         DockerKind::Volume,
     ] {
         let db = name("db");
-        let found = docker.find(&object(&workspace, kind, &db, Some(&id)));
+        let found = docker.find(&object(
+            &workspace,
+            kind,
+            &db,
+            Some(&DockerId::printed(kind, &id)),
+        ));
         assert!(
             matches!(&found, Err(error) if error.kind() == DockerFailure::Unavailable && error.message().contains("context not found")),
             "{kind:?}: {found:?}"
         );
-        let removed = docker.remove(kind, &id, Duration::ZERO);
+        let removed = docker.remove(&DockerId::printed(kind, &id), Duration::ZERO);
         assert!(
             matches!(&removed, Err(error) if error.kind() == DockerFailure::Unavailable),
             "{kind:?}: {removed:?}"
@@ -956,7 +989,9 @@ fn a_removal_of_every_kind_while_docker_does_not_answer_fails_as_unavailable() {
         DockerKind::Network,
         DockerKind::Volume,
     ] {
-        let removed = fake.docker().remove(kind, "data", Duration::ZERO);
+        let removed = fake
+            .docker()
+            .remove(&DockerId::printed(kind, "data"), Duration::ZERO);
         assert!(
             matches!(&removed, Err(error) if error.kind() == DockerFailure::Unavailable),
             "{kind:?}: {removed:?}"
@@ -998,7 +1033,7 @@ fn a_missing_network_or_volume_is_not_found_from_the_daemons_own_answer() {
         );
     }
     fake.docker()
-        .remove(DockerKind::Network, "gone", Duration::ZERO)
+        .remove(&typed_network("gone"), Duration::ZERO)
         .unwrap();
 }
 
@@ -1013,9 +1048,7 @@ fn a_container_removal_waits_at_least_a_second_and_rounds_a_part_second_up() {
     ] {
         let fake = Fake::new();
         fake.object(&[&id], [&id, WORKSPACE_ID]);
-        fake.docker()
-            .remove(DockerKind::Container, &id, wait)
-            .unwrap();
+        fake.docker().remove(&typed_container(&id), wait).unwrap();
         assert!(
             fake.calls()
                 .contains(&format!("stop --time {seconds} -- {id}")),
@@ -1042,7 +1075,12 @@ fn a_running_container_with_secret_files_that_docker_restarted_is_not_running() 
     let db = name("db");
     let state = |id: &str| {
         fake.docker()
-            .container_seen(&object(&workspace, DockerKind::Container, &db, Some(id)))
+            .container_seen(&object(
+                &workspace,
+                DockerKind::Container,
+                &db,
+                Some(&typed_container(id)),
+            ))
             .unwrap()
             .map(|seen| seen.state)
     };
@@ -1082,7 +1120,12 @@ fn a_containers_restarts_and_start_time_come_from_its_inspection_with_its_state(
     let db = name("db");
     let seen = |id: &str| {
         fake.docker()
-            .container_seen(&object(&workspace, DockerKind::Container, &db, Some(id)))
+            .container_seen(&object(
+                &workspace,
+                DockerKind::Container,
+                &db,
+                Some(&typed_container(id)),
+            ))
             .unwrap()
             .unwrap()
     };
@@ -1132,7 +1175,12 @@ running 0"#,
     let db = name("db");
     let state = |id: &str| {
         fake.docker()
-            .container_seen(&object(&workspace, DockerKind::Container, &db, Some(id)))
+            .container_seen(&object(
+                &workspace,
+                DockerKind::Container,
+                &db,
+                Some(&typed_container(id)),
+            ))
             .unwrap()
             .map(|seen| seen.state)
     };
@@ -1153,7 +1201,7 @@ running 0"#,
             &workspace,
             DockerKind::Container,
             &db,
-            Some(&running),
+            Some(&typed_container(&running)),
         ))
         .unwrap_err();
     assert_eq!(error.kind(), DockerFailure::Unavailable);
@@ -1168,7 +1216,7 @@ fn a_refused_removal_names_the_operation_and_the_containers_id_and_no_service() 
 
     let error = fake
         .docker()
-        .remove(DockerKind::Container, &id, Duration::from_secs(7))
+        .remove(&typed_container(&id), Duration::from_secs(7))
         .unwrap_err();
 
     assert_eq!(error.operation(), Some("update"));
@@ -1190,7 +1238,7 @@ fn a_find_that_docker_fails_names_the_inspect_command_of_the_objects_kind() {
             &workspace,
             DockerKind::Container,
             &name("phase-db"),
-            Some(&id),
+            Some(&typed_container(&id)),
         ))
         .unwrap_err();
     let volume = fake

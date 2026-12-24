@@ -25,7 +25,9 @@ use crate::engine::container::names::{Identity, Label};
 use crate::engine::container::objects::{rm_args, stop_seconds};
 use crate::engine::container::volume_owner;
 use crate::engine::container::{ContainerError, ContainerState};
-use crate::record::docker::{Docker, DockerError, DockerKind, DockerObject, SeenContainer};
+use crate::record::docker::{
+    Docker, DockerError, DockerId, DockerKind, DockerObject, SeenContainer,
+};
 
 #[cfg(test)]
 mod tests;
@@ -71,7 +73,9 @@ impl DockerCli {
     ) -> Result<Option<(String, String)>, DockerError> {
         let (noun, _, _) = inspect_of(object.kind);
         let operation = inspect_operation(object.kind);
-        let target = object.id.unwrap_or_else(|| object.name.as_str());
+        let target = object
+            .id
+            .map_or_else(|| object.name.as_str(), DockerId::as_str);
         let finished = quick_with(
             self.program(),
             [noun, "inspect", "--format", format, "--", target],
@@ -82,7 +86,10 @@ impl DockerCli {
             return Ok(None);
         }
         if !finished.status.success() {
-            let id = object.id.filter(|_| object.kind == DockerKind::Container);
+            let id = object
+                .id
+                .filter(|_| object.kind == DockerKind::Container)
+                .map(DockerId::as_str);
             return Err(
                 DockerError::unavailable(message(&finished.stderr)).during_on_id(operation, id)
             );
@@ -294,11 +301,11 @@ fn labels(printed: &str) -> Option<BTreeMap<String, String>> {
 }
 
 impl Docker for DockerCli {
-    fn find(&self, object: &DockerObject<'_>) -> Result<Option<String>, DockerError> {
+    fn find(&self, object: &DockerObject<'_>) -> Result<Option<DockerId>, DockerError> {
         unknown_kind(object.kind)?;
         Ok(self
             .inspect(object, &format(object.kind))?
-            .map(|(id, _)| id))
+            .map(|(id, _)| DockerId::printed(object.kind, &id)))
     }
 
     fn container_seen(
@@ -319,7 +326,8 @@ impl Docker for DockerCli {
             .map(|(_, rest)| status_state(&rest)))
     }
 
-    fn remove(&self, kind: DockerKind, id: &str, wait: Duration) -> Result<(), DockerError> {
+    fn remove(&self, id: &DockerId, wait: Duration) -> Result<(), DockerError> {
+        let (kind, id) = (id.kind(), id.as_str());
         unknown_kind(kind)?;
         let removed = match kind {
             DockerKind::Container | DockerKind::Unknown => return self.remove_container(id, wait),

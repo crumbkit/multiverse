@@ -23,15 +23,13 @@ use crate::engine::container::Identity as WorkspaceIdentity;
 use crate::engine::host::{HostRunner, HostStop, HostStopped};
 use crate::error::PhaseError;
 use crate::name::WorkspaceId;
-use crate::record::docker::{Docker, DockerFailure, DockerKind, DockerObject};
+use crate::record::docker::{Docker, DockerFailure, DockerId, DockerKind, DockerObject};
 use crate::record::process::{self, Identity, Processes, vouched};
 use crate::record::run::{
     Ended, EntryState, HostEntry, HostProcess, ObjectKey, RunRecord, VolumeLifetime,
 };
 use crate::record::store::{Journal, RunStore};
-use crate::record::{
-    ContainerId, Handle, ObjectKind, Role, SweepOutcome, Swept, SweptItem, SweptObject,
-};
+use crate::record::{Handle, ObjectKind, Role, SweepOutcome, Swept, SweptItem, SweptObject};
 
 #[cfg(test)]
 mod tests;
@@ -137,17 +135,18 @@ impl Sweeper<'_, '_, '_> {
         swept.items.extend(processes);
         for entry in &record.containers {
             let key = ObjectKey::Container(entry.app.clone(), entry.process.clone());
+            let id = entry.id.clone().map(DockerId::Container);
             let object = DockerObject {
                 identity: self.identity,
                 kind: DockerKind::Container,
                 name: &entry.name,
-                id: entry.id.as_ref().map(ContainerId::as_str),
+                id: id.as_ref(),
             };
             let (outcome, found) = self.docker_object(&key, entry.state, object)?;
             let handle = entry
                 .id
                 .clone()
-                .or_else(|| found.and_then(|id| ContainerId::try_from(id).ok()))
+                .or_else(|| found.and_then(DockerId::into_container))
                 .map(Handle::container);
             swept.items.push(SweptItem::new(
                 entry.app.clone(),
@@ -181,11 +180,12 @@ impl Sweeper<'_, '_, '_> {
         }
         for entry in &record.networks {
             let key = ObjectKey::Network(entry.name.clone());
+            let id = entry.id.clone().map(DockerId::Network);
             let object = DockerObject {
                 identity: self.identity,
                 kind: DockerKind::Network,
                 name: &entry.name,
-                id: entry.id.as_ref().map(|id| id.as_str()),
+                id: id.as_ref(),
             };
             let (outcome, _) = self.docker_object(&key, entry.state, object)?;
             swept.objects.push(SweptObject::new(
@@ -359,7 +359,7 @@ impl Sweeper<'_, '_, '_> {
         key: &ObjectKey,
         state: EntryState,
         object: DockerObject<'_>,
-    ) -> Result<(SweepOutcome, Option<String>), PhaseError> {
+    ) -> Result<(SweepOutcome, Option<DockerId>), PhaseError> {
         if state == EntryState::Stopped {
             return Ok((SweepOutcome::Gone, None));
         }
@@ -373,9 +373,7 @@ impl Sweeper<'_, '_, '_> {
             return Ok((SweepOutcome::WouldStop, Some(id)));
         }
         self.journal_step(|journal| journal.stopping(key))?;
-        docker
-            .remove(object.kind, &id, self.waits.kill)
-            .map_err(docker_error)?;
+        docker.remove(&id, self.waits.kill).map_err(docker_error)?;
         let removed = DockerObject {
             id: Some(&id),
             ..object

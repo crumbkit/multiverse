@@ -12,8 +12,10 @@ use crate::printable::in_quotes;
 use crate::record::DockerName;
 
 mod failure;
+mod id;
 
 pub use failure::DockerFailure;
+pub(crate) use id::DockerId;
 
 /// A kind of Docker object that the run record names, and that a
 /// [`DockerError`] about a foreign object names. In JSON a kind is its name
@@ -51,7 +53,7 @@ pub(crate) struct DockerObject<'r> {
     pub(crate) name: &'r DockerName,
     /// The object's recorded id. A volume has none, because its name
     /// identifies it.
-    pub(crate) id: Option<&'r str>,
+    pub(crate) id: Option<&'r DockerId>,
 }
 
 /// The Docker calls of `sweep`. Each call fails with
@@ -78,7 +80,7 @@ pub(crate) trait Docker {
     ///
     /// Returns [`DockerFailure::Unavailable`] when Docker does not answer,
     /// including when its context is unknown or its program is missing.
-    fn find(&self, object: &DockerObject<'_>) -> Result<Option<String>, DockerError>;
+    fn find(&self, object: &DockerObject<'_>) -> Result<Option<DockerId>, DockerError>;
 
     /// Returns the state of the container `object` and how many times
     /// Docker has restarted it, matched as [`Docker::find`] matches it, or
@@ -95,7 +97,7 @@ pub(crate) trait Docker {
         object: &DockerObject<'_>,
     ) -> Result<Option<SeenContainer>, DockerError>;
 
-    /// Removes the object of `kind` whose id is `id`. A running container
+    /// Removes the object whose id is `id`. A running container
     /// is stopped first, and is killed when it has not stopped after
     /// `wait`. An object that the daemon answers it does not have counts
     /// as removed.
@@ -105,7 +107,7 @@ pub(crate) trait Docker {
     /// Returns [`DockerFailure::Unavailable`] when Docker does not answer,
     /// including when its context is unknown or its program is missing,
     /// and [`DockerFailure::Refused`] when it answers and refuses.
-    fn remove(&self, kind: DockerKind, id: &str, wait: Duration) -> Result<(), DockerError>;
+    fn remove(&self, id: &DockerId, wait: Duration) -> Result<(), DockerError>;
 
     /// Removes every volume-owner helper of the workspace `identity`: a
     /// short-lived container that phase labels with the workspace, its run

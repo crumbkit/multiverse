@@ -338,7 +338,10 @@ fn a_docker_error_keeps_whether_docker_answered_and_its_message_through_every_ch
             DockerError::unavailable("no".to_owned()),
             DockerFailure::Unavailable,
         ),
-        (DockerError::refused("no".to_owned()), DockerFailure::Refused),
+        (
+            DockerError::refused("no".to_owned()),
+            DockerFailure::Refused,
+        ),
     ] {
         let changed = error
             .with_cause(DockerCause::TimedOut)
@@ -352,7 +355,10 @@ fn a_docker_error_keeps_whether_docker_answered_and_its_message_through_every_ch
         assert_eq!(changed.operation(), Some("rm"));
         assert_eq!(changed.service(), Some("server"));
         assert_eq!(changed.container_id(), Some("c0"));
-        assert_eq!(changed.docker_line(), Some("Error response from daemon: no"));
+        assert_eq!(
+            changed.docker_line(),
+            Some("Error response from daemon: no")
+        );
         assert!(changed.foreign().is_some());
     }
 }

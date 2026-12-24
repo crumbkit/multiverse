@@ -12,7 +12,7 @@ use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::restart::Restart;
 use crate::plan::{AppPlan, Plan, ProcessPlan, RunnerKind};
 use crate::record::Handle;
-use crate::record::docker::{Docker, DockerKind, DockerObject, SeenContainer};
+use crate::record::docker::{Docker, DockerId, DockerKind, DockerObject, SeenContainer};
 use crate::record::process::{self, Identity, Processes, vouched};
 use crate::record::run::{ContainerEntry, Ended, EntryState, Exit, HostEntry, RunRecord};
 use crate::record::store::RunStore;
@@ -392,7 +392,7 @@ fn container_row(
             identity,
             kind: DockerKind::Container,
             name: &entry.name,
-            id: entry.id.as_ref().map(crate::record::ContainerId::as_str),
+            id: entry.id.clone().map(DockerId::Container).as_ref(),
         })
     };
     let planned = entry.state == EntryState::Planned;
