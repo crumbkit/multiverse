@@ -44,7 +44,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io;
 use std::num::NonZeroU16;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -57,6 +57,7 @@ use phase::{
 use crate::manifest::{Container, Manifest, Process, ReadyCheck, Unit};
 use crate::name::WorkspaceName;
 use crate::needs::{self, CheckFailures};
+use crate::paths::lexical;
 use crate::printable::in_quotes;
 use crate::record::Workspace;
 use crate::redacted::{ExposeSecret, Redacted};
@@ -464,25 +465,6 @@ pub(crate) fn placed(
                 crate::printable::path_in_quotes(&process.cwd)
             ),
         })
-}
-
-/// Returns `path` with each `.` dropped and each `..` removing the name
-/// before it, without reading the file system. A `..` at the root stays at
-/// the root.
-pub(crate) fn lexical(path: &Path) -> PathBuf {
-    let mut resolved = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                resolved.pop();
-            }
-            other @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
-                resolved.push(other)
-            }
-        }
-    }
-    resolved
 }
 
 /// Returns the plan of every process and container of `inputs.manifest`,

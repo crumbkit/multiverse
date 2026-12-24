@@ -546,10 +546,10 @@ pub(crate) fn warn_unknown_consumers(manifest: &mut Manifest, checkouts: &[(Stri
 /// lies in one of `checkouts`, and otherwise `name`.
 fn consumer_key(name: &str, process: &Process, checkouts: &[(String, PathBuf)]) -> String {
     let own = if process.cwd.is_absolute() {
-        let cwd = crate::phase_plan::lexical(&process.cwd);
+        let cwd = crate::paths::lexical(&process.cwd);
         checkouts
             .iter()
-            .find(|(_, path)| cwd.starts_with(crate::phase_plan::lexical(path)))
+            .find(|(_, path)| cwd.starts_with(crate::paths::lexical(path)))
     } else {
         checkouts.first()
     };

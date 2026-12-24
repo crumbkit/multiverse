@@ -42,6 +42,7 @@ mod merged;
 mod mirror;
 mod name;
 pub mod needs;
+mod paths;
 mod phase_plan;
 mod ports;
 mod preflight;

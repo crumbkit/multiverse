@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use starmap::{Mode, Source, Spec, Unset};
 
 use crate::manifest::{Manifest, StarmapFound};
+use crate::paths::lexical;
 use crate::phase_plan::Unrunnable;
-use crate::phase_plan::lexical;
 use crate::phase_plan::provided::{
     NEED, PORT_KIND, URL_KIND, found_reason, read_spec, starmap_file, starmap_invalid,
 };
