@@ -5,10 +5,10 @@
 //! by [`RepoUrl::parse`], which refuses a URL that can carry a credential.
 //! The origin of the person's own repository is read from git by
 //! [`RepoUrl::from_remote`], which removes a password, because git already
-//! keeps that URL in the repository's config. Both refuse a path that has
-//! a component of the form `user:password@host`, such as a URL written
-//! without its scheme. No [`RepoUrl`] holds a password, a query or a
-//! fragment, so printing one never shows a credential.
+//! keeps that URL in the repository's config. Both refuse a path that has a component
+//! of the form `user:password@host`, such as a URL written without its scheme. No
+//! [`RepoUrl`] read from a URL or the scp-like form holds a password, a query or a
+//! fragment, so printing one shows no credential. A path is kept and printed as given.
 //!
 //! This module depends on the standard library only.
 
