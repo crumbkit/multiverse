@@ -16,10 +16,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crumbkit::{Call, Code, Failure, Recovery, Run, Sink, Then};
-use multiverse::phase::{Cancel, ChildStatus};
+use multiverse::phase::Cancel;
 use multiverse::{
-    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, in_quotes,
-    printable,
+    AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart,
+    in_quotes, printable,
 };
 
 use crate::caller::CONTAINER_GOES;
@@ -32,8 +32,11 @@ use crate::run::{narrowed, run_start};
 use crate::run_failures::{RunFailure, Start};
 use crate::signals::{Cancelling, Kind};
 
+mod end;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use end::finish;
 
 /// The code of a command for a process or container that does not run.
 pub const PROCESS_NOT_RUNNING: Code = Code::from_spelling("mxv::process::not_running");
@@ -154,25 +157,17 @@ impl fmt::Display for ExecFailure {
 
 impl std::error::Error for ExecFailure {}
 
-/// Returns the exit number that mxv ends with after a command that ended
-/// with `status`: 128 plus the number of the signal that ended it, as a
-/// shell reports it, and otherwise its exit code. A number that does not
-/// fit an exit code, which no Unix status gives, is 1.
-pub(crate) fn exit_number(status: ChildStatus) -> u8 {
-    u8::try_from(status.shell_code()).unwrap_or(1)
-}
-
 /// Returns the failure of a command whose run in the context of `process`
-/// of `workspace` ended with `end` without an exit status, or the status.
+/// of `workspace` ended with `end` without an exit status, or how it ended.
 pub(crate) fn ended(
     workspace: &str,
     process: &str,
     end: ExecEnd,
-) -> Result<ChildStatus, ExecFailure> {
+) -> Result<CommandEnd, ExecFailure> {
     let workspace = workspace.to_owned();
     let process = process.to_owned();
     match end {
-        ExecEnd::Exited(status) => Ok(status),
+        ExecEnd::Exited(end) => Ok(end),
         ExecEnd::NotRunning => Err(ExecFailure::NotRunning { workspace, process }),
         ExecEnd::Unstartable { reason } => Err(ExecFailure::Unstartable {
             workspace,
@@ -246,21 +241,14 @@ pub(crate) fn exec(mut output: Run, environment: &Environment, args: &ExecArgs) 
         return code;
     }
     match run(environment, args) {
-        Ok((status, caught)) => {
-            // Only a signal that mxv caught counts as an interruption, so a
-            // command that crashed with a signal of its own does not.
-            if caught {
-                crumbkit::events::interrupted();
-            }
-            crumbkit::events::ended(exit_number(status), None)
-        }
+        Ok((end, caught)) => finish("command", end, caught),
         Err(error) => output.fail(&mut sink, error.failure()),
     }
 }
 
-/// Runs the command that `args` names, and returns the command's exit
-/// status and whether a signal reached mxv while it ran.
-fn run(environment: &Environment, args: &ExecArgs) -> Result<(ChildStatus, bool), crumbkit::Error> {
+/// Runs the command that `args` names, and returns how it ended and whether
+/// a signal reached mxv while it ran.
+fn run(environment: &Environment, args: &ExecArgs) -> Result<(CommandEnd, bool), crumbkit::Error> {
     match &args.process {
         Some(process) => run_in_process(environment, args, process),
         None => run_in_workspace(environment, args),
@@ -272,7 +260,7 @@ fn run(environment: &Environment, args: &ExecArgs) -> Result<(ChildStatus, bool)
 fn run_in_workspace(
     environment: &Environment,
     args: &ExecArgs,
-) -> Result<(ChildStatus, bool), crumbkit::Error> {
+) -> Result<(CommandEnd, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
     processes::refuse_unfinished(&context.workspace, context.runs.mirrors())?;
     let homes = context
@@ -297,7 +285,7 @@ fn run_in_workspace(
         !args.no_gate,
         Kind::Command,
     )? {
-        (TaskEnd::Exited(status), caught) => Ok((status, caught)),
+        (TaskEnd::Exited(end), caught) => Ok((end, caught)),
         (TaskEnd::Unstartable { reason }, _) => {
             Err(ExecFailure::UnstartableInWorkspace { workspace, reason }.into())
         }
@@ -305,13 +293,13 @@ fn run_in_workspace(
 }
 
 /// Finds the process `process` and runs the command that `args` names in
-/// its context, and returns the command's exit status and whether a signal
+/// its context, and returns how the command ended and whether a signal
 /// reached mxv while it ran.
 fn run_in_process(
     environment: &Environment,
     args: &ExecArgs,
     process: &str,
-) -> Result<(ChildStatus, bool), crumbkit::Error> {
+) -> Result<(CommandEnd, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
     // `up`, `down` and `restart` hold mxv's lock for their whole run. exec
     // takes it and lets it go at once, so it waits for them here, where

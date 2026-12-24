@@ -64,7 +64,7 @@ mod task;
 mod tests;
 
 pub use build::{Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Place, SecretAsk};
-pub use exec::{AgentMarker, Exec, ExecEnd, ExecTarget};
+pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 use grants::grant_scope;
 pub use grants::{GrantRepository, Granting, PermissionAsk};
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};

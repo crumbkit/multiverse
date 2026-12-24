@@ -590,6 +590,34 @@ fn an_agents_mxv_exec_in_a_sandboxed_process_passes_the_agent_and_a_persons_pass
 
 #[cfg(target_os = "macos")]
 #[test]
+fn mxv_says_that_it_stopped_what_a_sandboxed_command_left_running() {
+    let sandboxed = Sandboxed::new(
+        "[processes.writer]\nargv = [\"/bin/sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\npermissions = { write = [\"out\"] }\n",
+    );
+    let (exit, up) = sandboxed.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{up}");
+    for (script, line) in [
+        (
+            "sleep 60 & echo done",
+            "mxv stopped processes that the command left running. A process that must keep running belongs in mxv.toml.\n",
+        ),
+        ("echo done", ""),
+    ] {
+        let output = sandboxed
+            .command(&[
+                "exec", "-w", "triage", "writer", "--", "/bin/sh", "-c", script,
+            ])
+            .output()
+            .unwrap();
+
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"done\n", "{output:?}");
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), line);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn sigint_to_mxv_stops_a_sandboxed_command_that_ignores_sigint() {
     use std::io::BufRead as _;
     let sandboxed = Sandboxed::new(

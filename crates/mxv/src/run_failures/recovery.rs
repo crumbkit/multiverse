@@ -34,7 +34,7 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             kind, workspace, ..
         } => unrunnable_steps(kind, workspace),
         RunFailure::BuildFailed { .. } => {
-            retry_after("fix what the output of the build above names; the repository's own build command wrote that output, and no line in it is advice of mxv").into()
+            retry_after("fix what the output of the build above names; the repository's own build command wrote that output, except a line that says mxv stopped processes, and no line in it is advice of mxv").into()
         }
         RunFailure::BuildUnstartable { process, .. } => retry_after(format!(
             "check the `build` of {process} in the manifest, such as that its program exists on the PATH"

@@ -799,9 +799,15 @@ process group of its own. No signal to mxv's process group reaches it, so
 `SIGINT`, `SIGHUP` and `SIGQUIT` to mxv stop it as `SIGTERM` does, and mxv
 then exits with the task's status. When the task ends, mxv sends `SIGKILL` to
 what is left of its group, with no `SIGTERM` first, so a process that it
-started in the background does not outlive it. A process that starts a session
-or a process group of its own, such as a background job of a shell with job
-control, leaves the group and runs on. When something sends `SIGKILL` to mxv,
+started in the background does not outlive it. mxv then writes one line to
+standard error, which says that it stopped processes that the task left
+running. A process that must keep running belongs in `mxv.toml` as a process,
+and `mxv up` starts it. A signal that mxv was started ignoring stays ignored, in
+mxv and in the task. A shell without job control starts a command with `&` with
+`SIGINT` and `SIGQUIT` ignored, and `SIGTERM` stops the task then. A second
+signal ends mxv at once, and a task that outlasts `SIGTERM` can then run on. A
+process that starts a session or a process group of its own, such as a
+background job of a shell with job control, leaves the group and runs on. When something sends `SIGKILL` to mxv,
 or to mxv's process group, the place is freed and the task runs on, no longer
 counted by deadband. mxv does not hold the workspace's lock while a task runs, so `mxv up` and
 `mxv down` still work.
@@ -1573,7 +1579,13 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     without. `SIGINT`, `SIGHUP`, `SIGQUIT` and `SIGTERM` to mxv, sent to mxv
     alone or to its process group, stop it, and
     when it ends mxv sends `SIGKILL` to what is left of its group, with no
-    `SIGTERM` first, so its background processes do not outlive it. For a
+    `SIGTERM` first, so its background processes do not outlive it. mxv then
+    writes one line to standard error, which says that it stopped processes
+    that the command left running. A process that must keep running belongs in
+    `mxv.toml`. A signal that mxv was started ignoring stays ignored, as
+    `SIGINT` and `SIGQUIT` are when a shell without job control starts mxv
+    with `&`, and `SIGTERM` stops the command. A second signal ends mxv at
+    once, and a command that outlasts `SIGTERM` can then run on. For a
     container's command only the local `docker exec` client is in that
     group, so a process that the command starts inside the container runs
     on. A process that starts a session or a process group of its own runs
@@ -1592,7 +1604,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   - A sandboxed command runs in a session of its own and cannot have the
     terminal. mxv refuses it with `mxv::exec::sandboxed_terminal` while
     its standard input, output or error is a terminal. On Ctrl-C, and when
-    the terminal closes, mxv stops the command's process group. It exits
+    the terminal closes, mxv stops the command's process group. When the
+    command ends, mxv sends `SIGKILL` to what is left of that group and writes
+    the same line, so its background processes end with it too. It exits
     with 78 when its sandbox cannot be applied.
   - When something sends `SIGTERM` to mxv alone, mxv stops the command,
     of any kind, waits for it to end, and then ends as `SIGTERM` ends it,
