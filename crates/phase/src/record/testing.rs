@@ -63,7 +63,7 @@ pub(crate) struct Spawned {
     /// The child.
     #[expect(
         clippy::disallowed_types,
-        reason = "the test holds the child it started and kills it when it drops"
+        reason = "own limit: dropping the value kills the child that the test started"
     )]
     child: std::process::Child,
     /// The lines that the script printed before the test went on.
@@ -93,7 +93,7 @@ impl Spawned {
             .stderr(Stdio::null());
         #[expect(
             clippy::disallowed_methods,
-            reason = "the test starts a real process for sweep to stop"
+            reason = "own limit: the test starts a real process for sweep to stop, and dropping the value kills it"
         )]
         let mut child = command.spawn().unwrap();
         let mut reader = BufReader::new(child.stdout.take().unwrap());

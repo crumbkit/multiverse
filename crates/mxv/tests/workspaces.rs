@@ -1689,9 +1689,8 @@ fn remove_refuses_a_checkout_locked_for_another_reason_and_names_git_worktree_un
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::checkout::locked");
     assert_eq!(document["fields"]["reason"], "in use");
-    let hint =
-        document["hint"].as_str().unwrap_or_default().to_owned() + document.to_string().as_str();
-    assert!(hint.contains("worktree unlock"), "{document}");
+    let repair = document["recovery"]["repair"].as_str().unwrap();
+    assert!(repair.contains("worktree unlock"), "{document}");
     assert!(checkout.exists());
 }
 
@@ -1733,6 +1732,14 @@ fn quoted<'a>(text: &'a str, start: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no `{start}...` in {text}"))
 }
 
+/// Returns the command line that the failure `document` runs after its
+/// repair.
+fn repaired_call(document: &Value) -> &str {
+    assert_eq!(document["recovery"]["kind"], "after", "{document}");
+    assert_eq!(document["recovery"]["then"]["kind"], "run", "{document}");
+    document["recovery"]["then"]["call"].as_str().unwrap()
+}
+
 /// Runs the first alternative of the failure `document`, as written and
 /// without a terminal, and fails the test unless it exits with code 0.
 fn run_alternative(setup: &Setup, document: &Value) {
@@ -1751,8 +1758,7 @@ fn the_steps_that_a_dirty_workspace_suggests_run_as_written_without_a_terminal()
     let (exit, document) = setup.json(&["remove", "reading-list"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::workspace::dirty");
-    let hint = document["recovery"]["text"].as_str().unwrap();
-    assert_eq!(quoted(hint, "mxv"), "mxv remove reading-list --yes");
+    assert_eq!(repaired_call(&document), "mxv remove reading-list --yes");
     assert_eq!(
         document["alternatives"][0]["call"],
         "mxv remove reading-list --force --yes"
@@ -1770,8 +1776,7 @@ fn the_steps_that_an_ignored_file_suggests_run_as_written_without_a_terminal() {
     let (exit, document) = setup.json(&["remove", "reading-list"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::workspace::ignored_files");
-    let hint = document["recovery"]["text"].as_str().unwrap();
-    assert_eq!(quoted(hint, "mxv"), "mxv remove reading-list --yes");
+    assert_eq!(repaired_call(&document), "mxv remove reading-list --yes");
     assert_eq!(
         document["alternatives"][0]["call"],
         "mxv remove reading-list --force --yes"
@@ -1794,8 +1799,10 @@ fn the_steps_that_unreachable_commits_suggest_keep_the_flags_given_and_run_as_wr
     let (exit, document) = setup.json(&["remove", "reading-list", "--force"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::checkout::unreachable_commits");
-    let hint = document["recovery"]["text"].as_str().unwrap();
-    assert_eq!(quoted(hint, "mxv"), "mxv remove reading-list --force --yes");
+    assert_eq!(
+        repaired_call(&document),
+        "mxv remove reading-list --force --yes"
+    );
     assert_eq!(
         document["alternatives"][0]["call"],
         "mxv remove reading-list --force --delete-unmerged --yes"
@@ -1821,12 +1828,11 @@ fn the_step_that_a_locked_checkout_suggests_after_unlocking_has_yes() {
     );
     let (exit, document) = setup.json(&["remove", "reading-list"]);
     assert_eq!(exit, 1, "{document}");
-    let hint = document["recovery"]["text"].as_str().unwrap();
     git(
         &setup.clone,
         &["worktree", "unlock", checkout.to_str().unwrap()],
     );
-    let line = quoted(hint, "mxv");
+    let line = repaired_call(&document);
     assert_eq!(line, "mxv remove reading-list --yes");
     let (exit, result) = setup.json(&words(line));
     assert_eq!(exit, 0, "{result}");

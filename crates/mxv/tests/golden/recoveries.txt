@@ -112,45 +112,56 @@ mxv cd reading-list missing
 
 mxv add -w reading-list --repo app --dry-run
   fails with mxv::workspace::worktree_kind
-  hint
+  run mxv new <NAME> --repo <PATH|ORIGIN> as mxv new triage --repo '<PATH|ORIGIN>'
+    fails with mxv::repository::not_found
+    hint
 
 mxv remove changed --dry-run
   fails with mxv::workspace::dirty
-  hint
+  after a repair, run mxv remove changed --yes
+    fails with mxv::workspace::dirty, as before the repair
   run mxv remove changed --force --yes
     exits 0
 
 mxv remove secret --dry-run
   fails with mxv::workspace::ignored_files
-  hint
+  after a repair, run mxv remove secret --yes
+    fails with mxv::workspace::ignored_files, as before the repair
   run mxv remove secret --force --yes
     exits 0
 
 mxv remove detached --dry-run
   fails with mxv::checkout::unreachable_commits
-  hint
+  after a repair, run mxv remove detached --yes
+    fails with mxv::checkout::unreachable_commits, as before the repair
   run mxv remove detached --delete-unmerged --yes
     exits 0
 
 mxv remove locked --dry-run
   fails with mxv::checkout::locked
-  hint
+  after a repair, run mxv remove locked --yes
+    fails with mxv::checkout::locked, as before the repair
 
 mxv remove unpushed --dry-run
   fails with mxv::checkout::unpushed_commits
-  hint
+  after a repair, run mxv remove unpushed --yes
+    fails with mxv::checkout::unpushed_commits, as before the repair
   run mxv remove unpushed --delete-unmerged --yes
     exits 0
 
 mxv remove stashed --dry-run
   fails with mxv::checkout::stashes
-  hint
+  after a repair, run mxv remove stashed --yes
+    fails with mxv::checkout::stashes, as before the repair
   run mxv remove stashed --force --yes
     exits 0
 
 mxv run --json -w both check
   fails with mxv::task::ambiguous
-  hint
+  run mxv run --workspace both --repo app check
+    exits 0
+  run mxv run --workspace both --repo second check
+    exits 0
 
 codes that no start provokes:
   mxv::origin::no_default_branch: Only an origin without a default branch provokes it, and an example can name a local origin only by a file:// URL with the absolute path of its fresh directory, which changes on every run; tests/workspaces.rs provokes it with such a URL.

@@ -5,6 +5,26 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- Eight refusals give their next step as a command in place of a sentence,
+  so `--json` carries it as a step to run. The codes, exit codes and fields
+  do not change. A script that reads the `text` of one of these hints reads
+  `repair` and `call` in its place.
+  - `mxv::workspace::dirty`, `mxv::workspace::ignored_files`,
+    `mxv::checkout::unreachable_commits`, `mxv::checkout::locked`,
+    `mxv::checkout::unpushed_commits` and `mxv::checkout::stashes` give an
+    `after` step: what to repair first, then `mxv remove NAME --yes` with
+    the flags that the refused run gave.
+  - `mxv::workspace::worktree_kind` gives `mxv new <NAME> --repo
+    <PATH|ORIGIN>`, and its message says to create the new workspace with
+    every repository.
+  - `mxv::task::ambiguous` gives one `mxv run` for each checkout that holds
+    the task, the first as the recovery and the others as alternatives.
+    Each keeps the words that the caller gave after the task's name.
+    Before, it named only the first.
+- mxv builds on crumbkit 0.7.1.
+
 ## [0.16.0] - 2026-12-23
 
 ### Breaking

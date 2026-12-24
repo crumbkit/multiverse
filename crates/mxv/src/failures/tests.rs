@@ -1,5 +1,5 @@
-use crumbkit::{Call, Failure as _, Recovery};
-use multiverse::SshRefusal;
+use crumbkit::{Call, Failure as _, Recovery, Then};
+use multiverse::{Allow, SshRefusal};
 
 use super::{
     MxvFailure, RESTORE_CHANGED, RESTORE_STOPPED_HOLDS_OTHER_FILES, SSH_AUTHENTICATION_FAILED,
@@ -396,4 +396,108 @@ fn shown_writes_bytes_of_a_path_that_are_not_utf_8_as_the_replacement_character(
 
     let path = Path::new(OsStr::from_bytes(b"/srv/\xffws"));
     assert_eq!(super::shown(path), "/srv/\u{fffd}ws");
+}
+
+/// Returns each refusal of a removal of `triage` with the flags of `allow`
+/// whose cause the person repairs first, with the text of that repair.
+fn repairable_refusals(allow: Allow) -> [(MxvFailure, &'static str); 6] {
+    let name = || "triage".to_owned();
+    [
+        (
+            MxvFailure::Dirty {
+                name: name(),
+                changes: vec!["notes.md".to_owned()],
+                allow,
+            },
+            "commit, stash or delete the changes",
+        ),
+        (
+            MxvFailure::IgnoredFiles {
+                name: name(),
+                paths: vec![".env".to_owned()],
+                warnings: Vec::new(),
+                allow,
+            },
+            "move the ignored files you want to keep out of the checkout",
+        ),
+        (
+            MxvFailure::StrayCommits {
+                name: name(),
+                path: "/w/app".into(),
+                commits: 1,
+                allow,
+            },
+            "keep the commits on a branch with `git -C /w/app switch -c <BRANCH>`",
+        ),
+        (
+            MxvFailure::Locked {
+                name: name(),
+                repository: "/r/app".into(),
+                path: "/w/app".into(),
+                reason: "in use".to_owned(),
+                allow,
+            },
+            "when nothing else uses the checkout, unlock it with `git -C /r/app worktree unlock /w/app`",
+        ),
+        (
+            MxvFailure::Unpushed {
+                name: name(),
+                path: "/w/app".into(),
+                commits: 1,
+                fetched_ago: None,
+                allow,
+            },
+            "push the branches with `git -C /w/app push origin HEAD`; a tag is cleared only by a later workspace of the repository, and a note never",
+        ),
+        (
+            MxvFailure::Stashed {
+                name: name(),
+                path: "/w/app".into(),
+                stashes: 1,
+                allow,
+            },
+            "apply or drop the stash entries with `git -C /w/app stash pop` or `git -C /w/app stash drop`",
+        ),
+    ]
+}
+
+#[test]
+fn a_refused_removal_runs_again_after_its_repair_with_the_flags_given_and_yes() {
+    let forced = Allow {
+        discard_changes: true,
+        ..Allow::default()
+    };
+    for (allow, flags) in [
+        (Allow::default(), &["--yes"][..]),
+        (forced, &["--force", "--yes"][..]),
+    ] {
+        for (failure, repair) in repairable_refusals(allow) {
+            let words: Vec<String> = ["remove", "triage"]
+                .iter()
+                .chain(flags)
+                .map(|&word| word.to_owned())
+                .collect();
+            assert_eq!(
+                failure.recovery(),
+                Recovery::after(repair, Then::Run(Call::typed(words))),
+                "{failure:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_add_to_a_workspace_of_git_worktrees_offers_a_new_workspace() {
+    let failure = MxvFailure::Worktrees {
+        name: "triage".to_owned(),
+    };
+
+    assert_eq!(
+        failure.to_string(),
+        "the workspace triage holds git worktrees, and mxv adds checkouts only to a workspace of clones, so create one with every repository"
+    );
+    assert_eq!(
+        crate::command::testing::run_line(&failure.recovery()),
+        "`mxv new <NAME> --repo <PATH|ORIGIN>`"
+    );
 }

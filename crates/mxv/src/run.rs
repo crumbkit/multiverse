@@ -10,7 +10,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::process::{ExitCode, ExitStatus};
 
-use crumbkit::{Call, Document, Failure, FieldValue, Recovery, Row, Run, Sink};
+use crumbkit::{Call, Code, Document, Failure, Field, FieldValue, Recovery, Row, Run, Sink};
 use multiverse::{MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices};
 use multiverse::{Store, TaskStart, Workspace, printable};
 use schemars::JsonSchema;
@@ -63,36 +63,8 @@ pub(crate) enum TaskFailure {
         mise_unasked: bool,
     },
     /// Several checkouts hold a task with the name.
-    #[failure(
-        code = TASK_AMBIGUOUS,
-        recovery = Recovery::hint(format!(
-            "choose a checkout with --repo, such as {}",
-            crate::command::pasted(
-                crate::command::line("mxv", &[
-                    &"run", &"-w", workspace, &"--repo",
-                    &checkouts.first().map_or("CHECKOUT", String::as_str), task
-                ]),
-                &format!(
-                    "mxv run of {} with --repo {}",
-                    crate::command::named(task),
-                    crate::command::named(checkouts.first().map_or("CHECKOUT", String::as_str))
-                )
-            )
-        )),
-        field(
-            workspace = workspace,
-            task = task,
-            checkouts = FieldValue::list(checkouts.iter())
-        )
-    )]
-    Ambiguous {
-        /// The workspace's name.
-        workspace: String,
-        /// The name that the command line gave.
-        task: String,
-        /// The folders of the checkouts that hold it.
-        checkouts: Vec<String>,
-    },
+    #[failure(forward)]
+    Ambiguous(SharedTask),
     /// The caller passed `--json`, and a task's output is the task's own.
     #[failure(
         code = crumbkit::codes::CLI_USAGE,
@@ -128,14 +100,7 @@ impl fmt::Display for TaskFailure {
                 }
                 Ok(())
             }
-            Self::Ambiguous {
-                task, checkouts, ..
-            } => write!(
-                formatter,
-                "the task {} is in several checkouts: {}",
-                printable(task),
-                listed(checkouts)
-            ),
+            Self::Ambiguous(shared) => write!(formatter, "{shared}"),
             Self::JsonRefused => formatter.write_str(
                 "--json is not available, because mxv run hands the terminal to the task",
             ),
@@ -144,6 +109,80 @@ impl fmt::Display for TaskFailure {
 }
 
 impl std::error::Error for TaskFailure {}
+
+/// A name of a task that several checkouts of a workspace hold. It offers
+/// one run for each checkout, which `#[derive(Failure)]` cannot count, so
+/// the impl is written by hand.
+#[derive(Debug)]
+pub(crate) struct SharedTask {
+    /// The workspace's name.
+    pub(crate) workspace: String,
+    /// The name that the command line gave.
+    pub(crate) task: String,
+    /// The words after the name, which belong to the task, so a step that
+    /// left them out would run it otherwise than the caller asked.
+    pub(crate) words: Vec<String>,
+    /// The folders of the checkouts that hold it.
+    pub(crate) checkouts: Vec<String>,
+}
+
+impl SharedTask {
+    /// Returns the step that runs the task in the folder `checkout`, or with
+    /// the placeholder of `--repo` when there is no folder.
+    fn run_in(&self, checkout: Option<&String>) -> Recovery {
+        let run = Call::new(&["run"]).value("workspace", &self.workspace);
+        let run = match checkout {
+            Some(checkout) => run.value("repo", checkout),
+            None => run.arg("repo"),
+        };
+        Recovery::Run(
+            self.words
+                .iter()
+                .fold(run.value("words", &self.task), |run, word| {
+                    run.value("words", word)
+                }),
+        )
+    }
+}
+
+impl fmt::Display for SharedTask {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the task {} is in several checkouts: {}",
+            printable(&self.task),
+            listed(&self.checkouts)
+        )
+    }
+}
+
+impl std::error::Error for SharedTask {}
+
+impl Failure for SharedTask {
+    fn code(&self) -> Code<'_> {
+        TASK_AMBIGUOUS
+    }
+
+    fn recovery(&self) -> Recovery {
+        self.run_in(self.checkouts.first())
+    }
+
+    fn alternatives(&self) -> Vec<Recovery> {
+        self.checkouts
+            .iter()
+            .skip(1)
+            .map(|checkout| self.run_in(Some(checkout)))
+            .collect()
+    }
+
+    fn fields(&self) -> Vec<Field<'_>> {
+        vec![
+            Field::new("workspace", &self.workspace),
+            Field::new("task", &self.task),
+            Field::new("checkouts", FieldValue::list(self.checkouts.iter())),
+        ]
+    }
+}
 
 /// Why `--fields` is refused for a task.
 const TEXT_ONLY: &str = "mxv run hands the terminal to the task";
@@ -321,13 +360,19 @@ struct Found<'a> {
     note: Option<String>,
 }
 
-/// Returns the task of `homes` that `name` refers to.
+/// Returns the task of `homes` that `name` refers to. A refusal's steps keep
+/// `words`, the words that the caller gave after the name.
 ///
 /// In one place a declared task wins a clash with a mise task, with a note.
 /// The workspace manifest of a workspace with several checkouts holds tasks
 /// for the whole workspace, so one of its tasks wins over a checkout's,
 /// with a note. A name that several checkouts hold is refused.
-fn resolve<'a>(workspace: &str, homes: &'a [Home], name: &str) -> Result<Found<'a>, TaskFailure> {
+fn resolve<'a>(
+    workspace: &str,
+    homes: &'a [Home],
+    name: &str,
+    words: &[String],
+) -> Result<Found<'a>, TaskFailure> {
     let hits: Vec<(&Home, TaskRef<'a>, bool)> = homes
         .iter()
         .filter_map(|home| home.find(name).map(|(found, both)| (home, found, both)))
@@ -347,14 +392,15 @@ fn resolve<'a>(workspace: &str, homes: &'a [Home], name: &str) -> Result<Found<'
             });
         }
         (None, several) => {
-            return Err(TaskFailure::Ambiguous {
+            return Err(TaskFailure::Ambiguous(SharedTask {
                 workspace: workspace.to_owned(),
                 task: name.to_owned(),
+                words: words.to_vec(),
                 checkouts: several
                     .iter()
                     .filter_map(|(home, ..)| home.tasks.checkout.clone())
                     .collect(),
-            });
+            }));
         }
     };
     let (home, reference, both) = chosen;
@@ -439,7 +485,7 @@ fn run_task(
     processes::refuse_unfinished(&context.workspace)?;
     let workspace = context.workspace.name.to_string();
     let homes = homes(&context, args.repo.as_ref())?;
-    let found = resolve(&workspace, &homes, name)?;
+    let found = resolve(&workspace, &homes, name, args.task_words())?;
     if output.is_json() {
         return Err(TaskFailure::JsonRefused.into());
     }

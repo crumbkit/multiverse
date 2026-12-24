@@ -22,7 +22,7 @@ pub(crate) struct Fixture {
 pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     #[expect(
         clippy::disallowed_methods,
-        reason = "the test fixture runs git to build repositories"
+        reason = "no limit: the test fixture runs git on local repositories that it builds, and a git that hangs holds up only the test"
     )]
     let output = Command::new("git")
         .arg("-C")

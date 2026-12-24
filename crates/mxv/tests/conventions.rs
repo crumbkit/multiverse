@@ -461,11 +461,13 @@ const CD_MISSING_CHECKOUT: Failing<'static> =
     Failing::new(CHECKOUT_NOT_FOUND, &["cd", "reading-list", "missing"]);
 
 /// `add` to the fixture's workspace, whose record of version 1 holds a git
-/// worktree.
+/// worktree. The name that its recovery asks for is one that no workspace
+/// has, because the failure's own `name` is taken.
 const ADD_TO_WORKTREES: Failing<'static> = Failing::new(
     WORKSPACE_WORKTREE_KIND,
     &["add", "-w", "reading-list", "--repo", "app", "--dry-run"],
-);
+)
+.values(&[("NAME", "triage")]);
 
 /// The words of `new` that the fixture accepts, which each `new` line above
 /// differs from in one word.

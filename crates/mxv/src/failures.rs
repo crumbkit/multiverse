@@ -25,7 +25,7 @@ use recovery::{
 pub(crate) use removal::{
     clean_disposable, clean_disposable_dry_run, remove_line, remove_volumes_line,
 };
-use removal::{forced, removal_words, remove_words, run_removal, unmerged};
+use removal::{forced, removal_after, removal_words, remove_words, run_removal, unmerged};
 use texts::{bad_config, unpushed_text};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
@@ -846,14 +846,14 @@ impl Failure for MxvFailure {
             Self::BadName { .. } => Recovery::hint(
                 "use 1 to 64 letters, digits, '-', '_' and '.', starting with a letter or a digit",
             ),
-            Self::Dirty { name, allow, .. } => Recovery::hint(format!(
-                "commit, stash or delete the changes and run `{}` again; `--force` discards them with the workspace and keeps a branch with unmerged commits",
-                remove_line(name, *allow)
-            )),
-            Self::IgnoredFiles { name, allow, .. } => Recovery::hint(format!(
-                "move the ignored files you want to keep out of the checkout and run `{}` again; `--force` deletes them with the workspace",
-                remove_line(name, *allow)
-            )),
+            Self::Dirty { name, allow, .. } => {
+                removal_after("commit, stash or delete the changes", name, *allow)
+            }
+            Self::IgnoredFiles { name, allow, .. } => removal_after(
+                "move the ignored files you want to keep out of the checkout",
+                name,
+                *allow,
+            ),
             Self::ManifestDisposable { name, .. } => clean_disposable_dry_run(name),
             Self::Changed { name, allow } => {
                 Recovery::Run(Call::typed(remove_words(name, *allow, "--dry-run")))
@@ -908,9 +908,7 @@ impl Failure for MxvFailure {
             Self::CheckoutNotFound { name, .. } => {
                 Recovery::Run(Call::new(&["show"]).value("names", name))
             }
-            Self::Worktrees { name } => Recovery::hint(format!(
-                "create a new workspace with every repository, such as `mxv new <NAME> --repo <A> --repo <B>`, because the workspace {name} holds git worktrees, which mxv made before clones, and mxv adds no checkout to it"
-            )),
+            Self::Worktrees { .. } => Recovery::Run(Call::new(&["new"]).arg("name").arg("repo")),
             Self::ManifestNeeded {
                 name,
                 manifest,
@@ -1631,7 +1629,7 @@ impl fmt::Display for MxvFailure {
             ),
             Self::Worktrees { name } => write!(
                 formatter,
-                "the workspace {name} holds git worktrees, and mxv adds checkouts only to a workspace of clones"
+                "the workspace {name} holds git worktrees, and mxv adds checkouts only to a workspace of clones, so create one with every repository"
             ),
             Self::ManifestNeeded { .. }
             | Self::Incomplete { .. }

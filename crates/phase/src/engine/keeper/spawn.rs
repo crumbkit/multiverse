@@ -81,7 +81,7 @@ pub(crate) struct Kept {
     /// runner made up has none.
     #[expect(
         clippy::disallowed_types,
-        reason = "crates/phase/src/engine/keeper/spawn.rs holds the keeper it started (PROC-1)"
+        reason = "no limit: the keeper runs for as long as it supervises its app, and crates/phase/src/engine/keeper/spawn.rs holds the keeper it started (PROC-1)"
     )]
     child: Option<std::process::Child>,
     /// The reader of the keeper's end line.
@@ -318,7 +318,7 @@ pub(crate) fn spawn(launch: &Launch<'_>, before_go: BeforeGo<'_>) -> Result<Kept
     let mut command = keeper_command(launch, stderr.into());
     #[expect(
         clippy::disallowed_methods,
-        reason = "crates/phase/src/engine/keeper/spawn.rs starts keepers (PROC-1)"
+        reason = "no limit: the keeper runs for as long as it supervises its app, and crates/phase/src/engine/keeper/spawn.rs starts keepers and waits for a handshake only until the launch's deadline (PROC-1)"
     )]
     let spawned = command.spawn();
     let mut child =
@@ -488,7 +488,7 @@ fn keeper_command(launch: &Launch<'_>, stderr: Stdio) -> Command {
 /// an app when the keeper reported it, so the engine stops it.
 #[expect(
     clippy::disallowed_types,
-    reason = "crates/phase/src/engine/keeper/spawn.rs holds the keeper it started (PROC-1)"
+    reason = "own limit: this waits for the app's grace and kill wait and then kills the keeper, which crates/phase/src/engine/keeper/spawn.rs started (PROC-1)"
 )]
 fn end(child: &mut std::process::Child, spec: &KeeperSpec) {
     if let Some(keeper) = i32::try_from(child.id())
@@ -512,7 +512,7 @@ fn end(child: &mut std::process::Child, spec: &KeeperSpec) {
 /// still belongs to the engine's group, so it is signalled alone too.
 #[expect(
     clippy::disallowed_types,
-    reason = "crates/phase/src/engine/keeper/spawn.rs holds the keeper it started (PROC-1)"
+    reason = "own limit: this sends KILL to the keeper, which crates/phase/src/engine/keeper/spawn.rs started, before it waits for it (PROC-1)"
 )]
 fn kill(child: &mut std::process::Child) -> String {
     if let Some(keeper) = i32::try_from(child.id())

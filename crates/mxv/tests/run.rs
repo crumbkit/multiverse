@@ -381,9 +381,16 @@ fn a_name_in_several_checkouts_is_refused_and_repo_chooses() {
     assert_eq!(document["code"], "mxv::task::ambiguous");
     let text = document.to_string();
     assert!(text.contains("app") && text.contains("second"), "{text}");
+    assert_eq!(
+        document["recovery"]["call"], "mxv run --workspace multi --repo app check",
+        "{document}"
+    );
+    let call = document["alternatives"][0]["call"].as_str().unwrap();
+    assert_eq!(call, "mxv run --workspace multi --repo second check");
     assert!(!first.join("first").exists());
 
-    let (exit, _, stderr) = setup.run(&["run", "-w", "multi", "--repo", "second", "check"]);
+    let words: Vec<&str> = call.split(' ').skip(1).collect();
+    let (exit, _, stderr) = setup.run(&words);
     assert_eq!(exit, 0, "{stderr}");
     assert!(second.join("second").exists());
     assert!(!first.join("first").exists());

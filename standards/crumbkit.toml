@@ -6,7 +6,7 @@
 schema = "trew/index/v3"
 standard = "crumbkit"
 source = "crumbkit/crumbkit"
-commit = "d315ebc5d47eac841cf827c58ae503764b9c4d93"
+commit = "5c121d5a11b5c73074773f4fd4a8b9b3c924a0fa"
 groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 
 [groups]
@@ -32,3 +32,4 @@ groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 "KIT-6" = { group = "testing", profile = "crumbkit" }
 "KIT-7" = { group = "dependencies", profile = "crumbkit" }
 "KIT-8" = { group = "interface", profile = "crumbkit" }
+"KIT-9" = { group = "concurrency", profile = "crumbkit" }
