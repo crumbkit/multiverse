@@ -97,7 +97,11 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         }
         MxvFailure::RemoveInUse { name, allow, .. } => {
             let repair = "stop that process or move it out of the workspace";
-            or_removal(removal_after(repair, name, *allow), name, forced(*allow))
+            // mxv refuses before it looks at the checkouts, so the refusal
+            // lists nothing of what the forced removal deletes.
+            let check = "check that the workspace holds no uncommitted change, stash or ignored file that you want to keep, because the command deletes them";
+            Steps::from(removal_after(repair, name, *allow))
+                .or(removal_after(check, name, forced(*allow)))
         }
         MxvFailure::StrayCommits {
             name, path, allow, ..
@@ -157,10 +161,8 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         } => Recovery::after(next_manifest(manifest, folder), Then::Run(given.with_manifest()))
             .into(),
         MxvFailure::Incomplete {
-            name,
-            folder,
-            repository,
-        } => Recovery::Run(add::resume(name, repository, folder)).into(),
+            name, folder, repo, ..
+        } => Recovery::Run(add::resume(name, repo.as_deref(), folder)).into(),
         MxvFailure::ExistingFolderInvalid { .. } => {
             Recovery::Run(Call::new(&["new"]).arg("name").arg("repo").arg("as")).into()
         }

@@ -1183,7 +1183,11 @@ fn remove_refuses_a_workspace_that_a_process_outside_phase_works_in_and_names_it
     );
     assert_eq!(
         document["alternatives"],
-        serde_json::json!([{"kind": "run", "call": "mxv remove reading-list --force --yes"}]),
+        serde_json::json!([{
+            "kind": "after",
+            "repair": "check that the workspace holds no uncommitted change, stash or ignored file that you want to keep, because the command deletes them",
+            "then": {"kind": "run", "call": "mxv remove reading-list --force --yes"},
+        }]),
         "{document}"
     );
 }

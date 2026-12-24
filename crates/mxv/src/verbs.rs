@@ -17,7 +17,7 @@ use crate::cli::{AddArgs, CdArgs, ListArgs, NewArgs, RemoveArgs, ShowArgs};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
-use crate::failures::add::Given;
+use crate::failures::add::{Given, repo_that_resumes};
 use crate::failures::unfinished::RemoveUnfinished;
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
@@ -450,12 +450,15 @@ pub(crate) fn add(
         }
         AddOutcome::ManifestRefused(error) => return Err(RunFailure::Manifest(error).into()),
         AddOutcome::Incomplete {
-            folder, repository, ..
+            workspace,
+            folder,
+            repository,
         } => {
             return Err(MxvFailure::Incomplete {
                 name: name.to_string(),
                 folder,
                 repository,
+                repo: repo_that_resumes(&workspace),
             }
             .into());
         }

@@ -178,6 +178,7 @@ fn an_unfinished_checkout_is_one_word_of_mxv_add() {
             name: "triage".to_owned(),
             folder: "app".to_owned(),
             repository: PathBuf::from(&repository),
+            repo: Some(PathBuf::from(&repository)),
         };
         check_read_back(
             &run_line(&failure.recovery()),
@@ -255,6 +256,7 @@ fn a_path_that_is_not_utf8_leaves_the_placeholder_of_its_argument() {
         name: "triage".to_owned(),
         folder: "app".to_owned(),
         repository: PathBuf::from(OsStr::from_bytes(b"/r/\xff")),
+        repo: Some(PathBuf::from(OsStr::from_bytes(b"/r/\xff"))),
     };
     assert_eq!(
         run_line(&failure.recovery()),

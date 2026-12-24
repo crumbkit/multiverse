@@ -336,6 +336,10 @@ fn a_removal_of_a_workspace_in_use_stops_the_process_first_and_forces_last() {
     );
     let [forced] = failure.alternatives().try_into().unwrap();
     assert_eq!(
+        crate::command::testing::advice(&forced),
+        "check that the workspace holds no uncommitted change, stash or ignored file that you want to keep, because the command deletes them"
+    );
+    assert_eq!(
         run_line(&forced),
         "`mxv remove triage --force --delete-unmerged --yes`"
     );

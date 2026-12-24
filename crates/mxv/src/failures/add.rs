@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crumbkit::Call;
+use multiverse::{Backend as _, Git, RepoOrigin, Workspace};
 
 use super::MxvFailure;
 use crate::cli::AddArgs;
@@ -129,8 +130,47 @@ fn path_value(call: Call, id: &'static str, path: &Path) -> Call {
     }
 }
 
-/// Returns the call that resumes the unfinished checkout of `repository` in
-/// the folder `folder` of the workspace `workspace`.
-pub(super) fn resume(workspace: &str, repository: &Path, folder: &str) -> Call {
-    path_value(add_to(workspace), "repo", repository).value("folder", folder)
+/// Returns the failure of a command that needs every checkout of
+/// `workspace`, or `None` when no `mxv add` left one unfinished.
+pub(crate) fn unfinished(workspace: &Workspace) -> Option<MxvFailure> {
+    let checkout = workspace.unfinished_checkout()?;
+    Some(MxvFailure::Incomplete {
+        name: workspace.name.to_string(),
+        folder: checkout.name.clone(),
+        repository: checkout.source.clone(),
+        repo: repo_that_resumes(workspace),
+    })
+}
+
+/// Returns the `--repo` that resumes the unfinished checkout of
+/// `workspace`: the repository that it was made from, or, for a checkout
+/// made from an origin, the URL that its mirror records from its last
+/// fetch, which holds no password. mxv takes no mirror's directory as
+/// `--repo`, because a mirror has no working tree.
+///
+/// It returns `None` when the mirror records no URL, or one that `--repo`
+/// refuses or that names another mirror, so the caller gives the origin.
+pub(crate) fn repo_that_resumes(workspace: &Workspace) -> Option<PathBuf> {
+    let checkout = workspace.unfinished_checkout()?;
+    if let Some(repository) = checkout.working_source() {
+        return Some(repository.to_path_buf());
+    }
+    let recorded = Git.mirror_origin(&checkout.source).ok()??;
+    let origin = RepoOrigin::parse(&recorded).ok()?;
+    let elsewhere = origin
+        .origin_key()
+        .is_some_and(|key| !checkout.source.ends_with(format!("{key}.git")));
+    (!elsewhere).then(|| PathBuf::from(origin.to_string()))
+}
+
+/// Returns the call that resumes the unfinished checkout in the folder
+/// `folder` of the workspace `workspace` with the `--repo` that
+/// [`repo_that_resumes`] gives.
+pub(super) fn resume(workspace: &str, repo: Option<&Path>, folder: &str) -> Call {
+    let call = add_to(workspace);
+    match repo {
+        Some(repo) => path_value(call, "repo", repo),
+        None => call.arg("repo"),
+    }
+    .value("folder", folder)
 }

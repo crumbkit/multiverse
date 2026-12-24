@@ -35,8 +35,11 @@ workspace may need to act on.
     NAME`, where it gave `mxv archive NAME`. `mxv::needs::unreachable` and
     the `mxv::checkout::name_taken` of two providers name the workspace, so
     their `mxv add` also runs outside it.
-  - The steps of these refusals of `mxv add` keep the `--no-clone`,
-    `--manifest` and `--dry-run` that the caller gave.
+    `mxv::checkout::incomplete` gives the origin as `--repo` for a
+    checkout that was added from an origin, where it gave the directory of
+    the origin's mirror. It gives `<PATH|ORIGIN>` when mxv knows no origin.
+  - The steps of `mxv::manifest::needed` and of `mxv add --needed` keep the
+    `--no-clone`, `--manifest` and `--dry-run` that the caller gave.
   - `mxv::remove::in_use`, `mxv::repair::changed`,
     `mxv::repair::names_taken`, `mxv::checkout::incomplete`,
     `mxv::checkout::invalid_name` of a workspace's one checkout and
@@ -49,6 +52,8 @@ workspace may need to act on.
     or `after` with what to repair first. `mxv::workspace::state_changed`,
     `mxv::grants::busy`, `mxv::mirror::locked` and, outside `mxv
     preflight`, `mxv::workspace::busy` give `retry`.
+  - `mxv::remove::in_use` says that its removal with `--force` deletes
+    uncommitted changes, stashes and ignored files.
   - A failure with several repairs gives one step for each. The first loses
     nothing, and one that deletes data comes last, as in
     `mxv::record::corrupt`.

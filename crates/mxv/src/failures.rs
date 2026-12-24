@@ -496,8 +496,12 @@ pub(crate) enum MxvFailure {
         name: String,
         /// The folder of the unfinished checkout.
         folder: String,
-        /// The repository of the unfinished checkout.
+        /// The repository of the unfinished checkout, or the mirror of a
+        /// checkout made from an origin.
         repository: PathBuf,
+        /// The `--repo` that resumes the checkout, or `None` when mxv does
+        /// not know it, as [`add::repo_that_resumes`] says.
+        repo: Option<PathBuf>,
     },
     /// `mxv add` would prefix the names of the workspace's one checkout
     /// with its folder, which is not a folder name.
@@ -1178,6 +1182,7 @@ fn add_fields(failure: &MxvFailure) -> Vec<Field<'_>> {
             name,
             folder,
             repository,
+            ..
         } => vec![
             Field::new("name", name),
             Field::new("folder", folder),
@@ -1250,6 +1255,7 @@ fn add_message(failure: &MxvFailure) -> String {
             name,
             folder,
             repository,
+            ..
         } => format!(
             "an earlier `mxv add` to the workspace {name} stopped before it finished the checkout {} of {}",
             printable(folder),

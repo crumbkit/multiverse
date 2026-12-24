@@ -351,12 +351,8 @@ fn refuse_creating(workspace: &Workspace) -> Result<(), MxvFailure> {
 /// resumes.
 pub(crate) fn refuse_unfinished(workspace: &Workspace) -> Result<(), MxvFailure> {
     refuse_creating(workspace)?;
-    match workspace.unfinished_checkout() {
-        Some(checkout) => Err(MxvFailure::Incomplete {
-            name: workspace.name.to_string(),
-            folder: checkout.name.clone(),
-            repository: checkout.source.clone(),
-        }),
+    match crate::failures::add::unfinished(workspace) {
+        Some(failure) => Err(failure),
         None => Ok(()),
     }
 }

@@ -117,6 +117,9 @@ const HINTS: &[Hint] = &[
             "mxv::workspace::mismatched_checkout",
             "mxv::workspace::wrong_lock",
             "mxv::workspace::host_mismatch",
+            // The failures of another program's archive hook share the code
+            // of a file that mxv cannot write.
+            "mxv::file::unwritable",
         ],
         "this is a defect of mxv",
         "a person reports a defect",
@@ -224,12 +227,53 @@ fn denied() -> io::Error {
 /// Returns each technical failure of the library as mxv prints it, with
 /// [`HOSTILE`] in its text fields.
 pub(super) fn library() -> Vec<Box<dyn Failure>> {
-    let mut errors = sources();
-    errors.extend(machine());
-    errors
+    errors()
         .into_iter()
         .map(|error| Box::new(MxvFailure::from(error)) as Box<dyn Failure>)
         .collect()
+}
+
+/// Returns an error of each variant of the library's `Error`, and one for
+/// each value that changes its steps.
+fn errors() -> Vec<Error> {
+    let mut errors = sources();
+    errors.extend(machine());
+    errors.extend(hosted());
+    errors
+}
+
+/// Returns each error of the values and files that a host keeps, which mxv
+/// never reaches, because it keeps none.
+fn hosted() -> Vec<Error> {
+    let name = || "own".parse().unwrap();
+    vec![
+        Error::HostDataTooLarge {
+            name: name(),
+            values: 1,
+            bytes: 1,
+        },
+        Error::HostHookFailed {
+            name: name(),
+            message: text(),
+        },
+        Error::HostFileUnkeepable {
+            name: name(),
+            path: text(),
+        },
+        Error::HostFilesTooMany {
+            name: name(),
+            count: 1,
+        },
+        Error::HostFileTooLarge {
+            name: name(),
+            path: text(),
+            bytes: 1,
+        },
+        Error::HostFilesTooLarge {
+            name: name(),
+            bytes: 1,
+        },
+    ]
 }
 
 /// Returns each error of a repository, an origin, a template or docker.
@@ -346,6 +390,7 @@ fn machine() -> Vec<Error> {
             path: text(),
             name: text(),
         },
+        Error::RecordMissing { name: name() },
         Error::StateChanged { name: name() },
         Error::TransitionRefused {
             name: name(),
@@ -506,7 +551,11 @@ impl Found {
             Recovery::After { repair, then } => (Some(repair), Some(then)),
             Recovery::Run(call) => (None, Some(Then::Run(call))),
             Recovery::Terminal(call) => (None, Some(Then::Terminal(call))),
-            Recovery::Program { .. } | Recovery::Retry | Recovery::None { .. } | _ => (None, None),
+            Recovery::Program { .. } | Recovery::Retry => (None, None),
+            other @ (Recovery::None { .. } | _) => {
+                self.faults.push(format!("{other:?} gives no step"));
+                (None, None)
+            }
         };
         self.faults.extend(text.as_deref().and_then(untyped));
         if let Some(Then::Run(call) | Then::Terminal(call)) = then {
@@ -593,6 +642,62 @@ fn the_check_reads_a_step_of_every_code_of_the_workspace_verbs() {
         missing.is_empty(),
         "add a failure of each code: {missing:?}"
     );
+}
+
+/// Returns the names of the variants of the enum `Error` that `source`
+/// declares, each at the start of a line inside its braces.
+fn variants(source: &str) -> BTreeSet<String> {
+    let (_, body) = source.split_once("\npub enum Error {\n").unwrap();
+    let (body, _) = body.split_once("\n}\n").unwrap();
+    body.lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| line.starts_with(|first: char| first.is_ascii_uppercase()))
+        .map(|line| {
+            line.split(|character: char| !character.is_alphanumeric())
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// `Error` is non-exhaustive outside the library, so a match on it here
+/// needs a wildcard arm and compiles without a new variant. The test reads
+/// the declaration in its place, which rustfmt lays out with each variant
+/// on a line of its own.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads the library's source"
+)]
+fn the_check_reads_an_error_of_every_variant_of_the_library() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../multiverse/src/error.rs"
+    ))
+    .unwrap();
+    let read: BTreeSet<String> = errors()
+        .iter()
+        .map(|error| {
+            let shown = format!("{error:?}");
+            shown.split(' ').next().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(variants(&source), read, "list each variant in `errors`");
+}
+
+#[test]
+fn a_variant_that_the_list_lacks_is_found_in_the_source() {
+    let source = "\npub enum Error {\n    /// A.\n    One {\n        /// B.\n        path: u8,\n    },\n    Two(u8),\n    #[doc(hidden)]\n    Three,\n}\n";
+    let names: Vec<String> = variants(source).into_iter().collect();
+    assert_eq!(names, ["One", "Three", "Two"]);
+}
+
+#[test]
+fn a_recovery_that_gives_no_step_is_a_fault() {
+    let mut found = Found::default();
+    found.read(Recovery::none("own"));
+    assert_eq!(found.faults.len(), 1, "{found:?}");
 }
 
 #[test]
