@@ -12,7 +12,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv add`](#mxv-add): Add a clone of a repository to a workspace, on the workspace's branch
 - [`mxv list`](#mxv-list): List the workspaces
 - [`mxv show`](#mxv-show): Show workspaces by name, in the order given
-- [`mxv cd`](#mxv-cd): Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
+- [`mxv cd`](#mxv-cd): Print the directory of a workspace or of one of its checkouts
 - [`mxv preflight`](#mxv-preflight): Check that each secret the manifest declares works, and list every sign-in that is needed
 - [`mxv needs`](#mxv-needs): Print what each checkout needs from other repositories, and what it provides to them
 - [`mxv definition`](#mxv-definition): Print the service definition of one checkout: what its repository needs, provides and runs
@@ -248,7 +248,9 @@ Effects: read-only, closed-world.
 
 ## `mxv cd`
 
-Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
+Print the directory of a workspace or of one of its checkouts.
+
+Enter a workspace with `mxv cd NAME && cd "$(mxv cd NAME)"`, and join the next command with `&&` too, because a failed `mxv cd` leaves the shell where it was.
 
 ### Arguments
 

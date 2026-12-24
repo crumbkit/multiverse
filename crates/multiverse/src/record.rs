@@ -809,7 +809,7 @@ pub fn agents_text(workspace: &Workspace, origins: &[String]) -> String {
          \n\
          - `mxv show {name}` prints this workspace's record.\n\
          - `mxv list` lists every workspace.\n\
-         - `cd \"$(mxv cd {name})\"` returns to this directory.\n\
+         - `mxv cd {name} && cd \"$(mxv cd {name})\"` returns to this directory.\n\
          - `mxv up` starts the processes that the checkout's `mxv.toml` declares,\n\
          \x20 `mxv status` reports them, and `mxv down` stops them. Run here, they\n\
          \x20 work on this workspace; elsewhere, `-w {name}` names it.\n\

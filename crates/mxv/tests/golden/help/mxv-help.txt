@@ -7,7 +7,7 @@ Work in a workspace
   add         Add a clone of a repository to a workspace, on the workspace's branch
   list        List the workspaces
   show        Show workspaces by name, in the order given
-  cd          Print the directory of a workspace or of one of its checkouts, so `cd "$(mxv cd NAME)"` resumes it
+  cd          Print the directory of a workspace or of one of its checkouts
   preflight   Check that each secret the manifest declares works, and list every sign-in that is needed
   needs       Print what each checkout needs from other repositories, and what it provides to them
   definition  Print the service definition of one checkout: what its repository needs, provides and runs

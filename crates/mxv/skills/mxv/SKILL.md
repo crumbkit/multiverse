@@ -14,7 +14,7 @@ session may also be running. A task that only reads a repository can use the
 existing checkout.
 
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
-repository. Each repository becomes a folder inside the workspace directory.
+repository. Each is a folder in the workspace.
 `mxv add -w NAME --repo PATH` adds a repository to an existing workspace.
 
 `mxv up`, `mxv run`, `mxv exec`, `mxv status` and `mxv logs` act on the
@@ -38,8 +38,9 @@ after they sign in. Only a person approves checks, at a terminal.
 
 ## Resume a workspace and read its state
 
-- `mxv list` names the workspaces, and `cd "$(mxv cd NAME)"` resumes one.
-  `mxv cd NAME FOLDER` prints the directory of one checkout.
+- `mxv list` names the workspaces. `mxv cd NAME && cd "$(mxv cd NAME)"` resumes
+  one. A failed `mxv cd` leaves the shell where it was, so join the next command
+  with `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
 - `mxv list --json --fields name,id` lists each id.
 - When `mxv list` or `mxv status` finds a broken record, take the steps that
   it prints as `Next:`, or that `--json` holds in `next`. Leave a step that
@@ -47,7 +48,7 @@ after they sign in. Only a person approves checks, at a terminal.
 - `mxv status` reports each unit's state and the ports it receives or
   publishes. `mxv show NAME` reports the host port for each named port.
 - `mxv logs UNIT` prints a unit's last 50 log lines, and
-  `mxv logs UNIT --follow` keeps printing new ones.
+  `--follow` keeps printing new ones.
 
 ## Finish with a workspace
 
@@ -84,9 +85,9 @@ depends on UNIT; name the dependants too to stop them all.
 
 ## Keep this skill current
 
-mxv embeds this skill. `mxv skills install` writes it into each agent skills
-directory that exists, and `mxv skills check` exits with 1 when a copy is
-missing or differs from this mxv's. `mxv skills print` prints it.
+`mxv skills install` writes this skill into each agent skills directory that
+exists, and `mxv skills check` exits with 1 when a copy is missing or differs
+from this mxv's.
 
 ## Reach the workspace's other services
 

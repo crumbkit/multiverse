@@ -217,11 +217,6 @@ const WRITTEN: &[Prose] = &[
     prose("run_failures.rs", "`mxv up` stopped", FAILS),
     prose("sweep.rs", "`mxv new` names it", TELLS),
     prose("verbs.rs", "`mxv up` fails with", TELLS),
-    prose(
-        "verbs.rs",
-        "$(mxv cd <NAME>)",
-        "it is the description of a document",
-    ),
 ];
 
 /// Returns each source of the crate below `dir` that is no test.

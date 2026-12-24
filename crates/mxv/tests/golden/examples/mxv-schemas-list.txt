@@ -4,7 +4,7 @@ mxv/new/v1                    output  document  The workspace that the run creat
 mxv/add/v1                    output  document  The workspace with the checkout that the run added, or would add on a dry run, and the ignored directories that it cloned into the new checkout.
 mxv/list/v1                   output  document  One page of the workspaces, in name order, and the number of workspaces.
 mxv/show/v1                   output  document  The workspaces with the given names and their sizes on disk, and a failure for each name that no workspace has.
-mxv/cd/v1                     output  document  The directory of the workspace or of one of its checkouts, for `cd "$(mxv cd <NAME>)"`.
+mxv/cd/v1                     output  document  The directory of the workspace or of one of its checkouts.
 mxv/needs/v1                  output  document  Each checkout's origin key, its needs with the starmap variables that bind each one, what a need's from can name in it, and each table that the parser refused, and a failure for each directory that mxv cannot read.
 mxv/definition/v1             output  document  One checkout's service definition: the service's origin key, its commit, the kinds of service and the needs it uses, its sockets, each process and container with its variables, its tasks, the tables that mxv ignores, and a digest of the definition.
 mxv/preflight/v3              output  document  Each secret that the workspace's manifest declares by its `[secrets.*]` table, whether its check command worked, why when it did not, and the approved `sign_in` of a check that did not work. A table with a source names it and the host, profile or variable it reads, and its check and sign-in are mxv's own.

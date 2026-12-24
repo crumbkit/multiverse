@@ -73,7 +73,7 @@ pub(crate) const CD: Document<Prose<String>> = Document::new(
     "mxv",
     "cd",
     1,
-    "The directory of the workspace or of one of its checkouts, for `cd \"$(mxv cd <NAME>)\"`.",
+    "The directory of the workspace or of one of its checkouts.",
 );
 
 /// The document that `mxv remove` prints.
