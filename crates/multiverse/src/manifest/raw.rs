@@ -151,7 +151,8 @@ pub(super) struct RawManifest {
     /// The credentials that the work needs, by name, under the name rule of
     /// `service`. A table holds no secret value. It has `check` and
     /// `sign_in`, or it has `source` and is named after the variable that
-    /// receives the secret.
+    /// receives the secret. A process receives it only when its starmap.toml
+    /// declares that variable with `source = "secret"`.
     #[serde(default)]
     #[schemars(with = "BTreeMap<String, RawSecret>")]
     pub(super) secrets: BTreeMap<Spanned<String>, RawSecret>,
@@ -226,9 +227,9 @@ pub(super) struct RawProcess {
     pub(super) cwd: Option<Spanned<String>>,
     /// Variables that it receives. `{port.<name>}` in a value is the host
     /// port of a name in `ports`, and a literal brace is written twice, `{{`
-    /// or `}}`. It may not set PATH or HOME, and with `needs`, no variable
-    /// that starts with AWS_ or that a service sets, nor with a postgres
-    /// service one that starts with PG.
+    /// or `}}`. It may not set PATH, HOME or a variable that starts with LD_
+    /// or DYLD_, and with `needs`, no variable that starts with AWS_ or that
+    /// a service sets, nor with a postgres service one that starts with PG.
     #[serde(default)]
     #[schemars(with = "BTreeMap<String, String>")]
     pub(super) env: BTreeMap<Spanned<String>, Spanned<String>>,
@@ -255,7 +256,8 @@ pub(super) struct RawProcess {
     #[schemars(with = "Vec<String>")]
     pub(super) depends_on: Vec<Spanned<String>>,
     /// The names in `service` that it uses, each once. `mxv up` starts them
-    /// first and gives it their variables.
+    /// first and gives it their variables. Two of them may not set one
+    /// variable to different values, such as DATABASE_URL.
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(super) needs: Vec<Spanned<String>>,
@@ -294,12 +296,14 @@ pub(super) struct RawPermissions {
     #[schemars(with = "Vec<String>")]
     pub(super) write: Vec<Spanned<String>>,
     /// The names in the top-level `ports` that it may listen on, each one
-    /// that it receives. It must hold the process's own `listen`.
+    /// that it receives and no other unit listens on or publishes. It must
+    /// hold the process's own `listen`.
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(super) listen: Vec<Spanned<String>>,
     /// The processes and containers that it may connect to, each also in its
-    /// `depends_on`. It reaches no other host.
+    /// `depends_on`. It also reaches the services in its `needs`, which do
+    /// not stand here, and no other host.
     #[serde(default)]
     #[schemars(with = "Vec<String>")]
     pub(super) connect: Vec<Spanned<String>>,

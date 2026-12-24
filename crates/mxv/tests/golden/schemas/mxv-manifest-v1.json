@@ -51,7 +51,7 @@
             "type": "string"
           },
           "env": {
-            "description": "Variables that it receives. `{port.<name>}` in a value is the host port of a name in `ports`, and a literal brace is written twice, `{{` or `}}`. It may not set PATH or HOME, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG.",
+            "description": "Variables that it receives. `{port.<name>}` in a value is the host port of a name in `ports`, and a literal brace is written twice, `{{` or `}}`. It may not set PATH, HOME or a variable that starts with LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG.",
             "type": "object",
             "additionalProperties": {
               "type": "string"
@@ -97,7 +97,7 @@
             }
           },
           "needs": {
-            "description": "The names in `service` that it uses, each once. `mxv up` starts them first and gives it their variables.",
+            "description": "The names in `service` that it uses, each once. `mxv up` starts them first and gives it their variables. Two of them may not set one variable to different values, such as DATABASE_URL.",
             "type": "array",
             "items": {
               "type": "string"
@@ -115,14 +115,14 @@
                 }
               },
               "listen": {
-                "description": "The names in the top-level `ports` that it may listen on, each one that it receives. It must hold the process's own `listen`.",
+                "description": "The names in the top-level `ports` that it may listen on, each one that it receives and no other unit listens on or publishes. It must hold the process's own `listen`.",
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
               },
               "connect": {
-                "description": "The processes and containers that it may connect to, each also in its `depends_on`. It reaches no other host.",
+                "description": "The processes and containers that it may connect to, each also in its `depends_on`. It also reaches the services in its `needs`, which do not stand here, and no other host.",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -407,7 +407,7 @@
       }
     },
     "secrets": {
-      "description": "The credentials that the work needs, by name, under the name rule of `service`. A table holds no secret value. It has `check` and `sign_in`, or it has `source` and is named after the variable that receives the secret.",
+      "description": "The credentials that the work needs, by name, under the name rule of `service`. A table holds no secret value. It has `check` and `sign_in`, or it has `source` and is named after the variable that receives the secret. A process receives it only when its starmap.toml declares that variable with `source = \"secret\"`.",
       "type": "object",
       "additionalProperties": {
         "type": "object",

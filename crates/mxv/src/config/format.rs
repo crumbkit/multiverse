@@ -35,7 +35,8 @@ impl JsonSchema for ConfigFile {
 struct Keys {
     /// The directory that holds the workspaces: an absolute path, or one that
     /// starts with "~/". The variable MXV_ROOT wins over it. The default is
-    /// "~/.local/share/mxv/workspaces".
+    /// "$XDG_DATA_HOME/mxv/workspaces", where XDG_DATA_HOME is
+    /// "~/.local/share" when it is not set.
     root: Option<String>,
     /// The first and the last host port that `mxv up` gives to workspaces,
     /// the first no greater than the last. The default is [20000, 29999].
