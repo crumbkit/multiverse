@@ -672,7 +672,7 @@ impl World {
     fn lose_helper_image(&mut self) {
         self.phase = Phase::new(self.state.path().to_path_buf())
             .with_start_grace(std::time::Duration::from_millis(500))
-            .with_volume_helper_image(UNPULLABLE.to_owned());
+            .with_volume_helper_image(UNPULLABLE.parse().unwrap());
     }
 
     /// Reports whether no file of the state directory holds `text`.

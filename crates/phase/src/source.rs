@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::container::volume_owner::HELPER_IMAGE;
 use crate::name::text::{TextFault, only, starts_alphanumeric, within};
 
 #[cfg(test)]
@@ -374,3 +375,11 @@ impl TryFrom<String> for ImageReference {
 }
 
 text_type!(ImageReference);
+
+impl ImageReference {
+    /// Returns the image of phase's volume-owner helper,
+    /// [`HELPER_IMAGE`], which a test holds to the rules of this type.
+    pub(crate) fn of_volume_helper() -> Self {
+        Self(HELPER_IMAGE.to_owned())
+    }
+}

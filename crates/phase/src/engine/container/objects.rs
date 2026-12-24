@@ -26,6 +26,7 @@ use crate::engine::container::names::{
 use crate::engine::container::secrets::{IMAGE_CONFIG_FORMAT, ImageConfig};
 use crate::net;
 use crate::printable::in_quotes;
+use crate::source::ImageReference;
 
 /// How long a readiness probe waits for a published port to close a
 /// connection, which tells a port that nothing inside the container
@@ -396,7 +397,12 @@ pub(crate) fn stop_until(
 ///
 /// Returns the errors of `docker version` and [`Error::Failed`] when the
 /// pull fails or misses its deadline.
-pub(crate) fn ensure_image(image: &str, deadline: Duration, cancel: &Cancel) -> Result<(), Error> {
+pub(crate) fn ensure_image(
+    image: &ImageReference,
+    deadline: Duration,
+    cancel: &Cancel,
+) -> Result<(), Error> {
+    let image = image.as_str();
     let found = quick(
         ["image", "inspect", "--format", "{{.Id}}", "--", image],
         "image inspect",

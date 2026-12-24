@@ -55,7 +55,7 @@ pub struct Phase {
     start_grace: Duration,
     /// The image that replaces the volume-owner helper's image in a test.
     #[cfg(test)]
-    volume_helper_image: Option<String>,
+    volume_helper_image: Option<crate::source::ImageReference>,
     /// How long phase waits after `KILL`.
     kill_wait: Duration,
     /// The program that runs keepers, or `None` until the builder names
@@ -209,7 +209,7 @@ impl Phase {
     /// that step fail.
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn with_volume_helper_image(mut self, image: String) -> Self {
+    pub(crate) fn with_volume_helper_image(mut self, image: crate::source::ImageReference) -> Self {
         self.volume_helper_image = Some(image);
         self
     }
