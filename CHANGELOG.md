@@ -11,7 +11,7 @@ workspace may need to act on.
   `mxv schemas show mxv/config/v1` that of the config file
   `$XDG_CONFIG_HOME/mxv/config.toml`. `mxv schemas list --all` lists both with
   the kind `file`. Each schema refuses the keys that mxv refuses, and the
-  descriptions state the rules of the values, which mxv alone checks.
+  descriptions state the main rules of the values, which mxv alone checks.
   - `mxv::manifest::unknown_key`, and `mxv::config::invalid` for a key that is
     no setting, give that command as one more step, after the steps that they
     gave before.

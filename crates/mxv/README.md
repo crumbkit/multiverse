@@ -411,9 +411,11 @@ starmap = "web/starmap.toml"                 # optional, relative to the reposit
 ```
 
 `mxv schemas show mxv/manifest/v1` prints the JSON Schema of this file.
-A key that the schema lacks fails with `mxv::manifest::unknown_key`, which
-names the key and its line. The table explains the main keys, and the
-sections below explain the others:
+An unknown key fails with `mxv::manifest::unknown_key`, which names the key
+and its line. Two cases differ: mxv ignores a top-level table of another
+tool, and it leaves out a `[needs.*]` or `[provides.*]` table with an unknown
+key and warns. The table explains the main keys, and the sections below
+explain the others:
 
 | Key | Meaning |
 | --- | --- |
