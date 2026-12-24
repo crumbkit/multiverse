@@ -11,7 +11,7 @@ use super::MxvFailure;
 use crate::cli::AddArgs;
 
 /// The clap id of `--dry-run`, which `crumbkit::DryRun` gives it.
-pub(super) const DRY_RUN: &str = "crumbkit_dry_run";
+pub(crate) const DRY_RUN: &str = "crumbkit_dry_run";
 
 /// What the caller gave to `mxv add`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

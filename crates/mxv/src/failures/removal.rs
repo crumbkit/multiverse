@@ -180,10 +180,3 @@ pub(crate) fn volumes_kept(name: &str, flags: RemoveFlags) -> Steps {
         "copy any data that you need out of the volumes that this error lists",
     ))
 }
-
-/// Returns the command line of a removal of the workspace `name` that
-/// allows what `allow` allows and runs without asking, such as
-/// `mxv remove notes --force --yes`, for the text of a result.
-pub(crate) fn remove_line(name: &str, allow: Allow) -> String {
-    format!("mxv {} --yes", removal_words(name, allow).join(" "))
-}

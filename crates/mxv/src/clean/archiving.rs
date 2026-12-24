@@ -15,6 +15,7 @@ use multiverse::{ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState, Wor
 use super::{Candidate, CleanRow, CleanState, busy};
 use crate::archive::failure::{Asked, Given};
 use crate::archive::{self, ArchiveArgs};
+use crate::calls;
 use crate::clock;
 use crate::config::ArchiveIdle;
 use crate::environment::Environment;
@@ -215,9 +216,11 @@ fn refusal(
 /// archive for `why` but keeps, because its archive refuses with `error`.
 fn refuses(why: &Why, candidate: &Candidate, error: &str) -> String {
     format!(
-        "{}, but the archive refuses: {error}; `mxv archive -w {}` names what saves it",
+        "{}, but the archive refuses: {error}; {} says what an archive of it does, or what stops it",
         why.short(),
-        candidate.workspace.name
+        calls::ticked(&calls::dry_run(calls::archive(
+            candidate.workspace.name.as_str()
+        )))
     )
 }
 

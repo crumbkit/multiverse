@@ -7,11 +7,10 @@
 //! proved the change merged, measures the space that the archive freed, and
 //! prints one row for each workspace that it considered.
 
-use std::fmt;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crumbkit::{Document, DryRun, Listing, Row, Run, Yes};
+use crumbkit::{Call, Document, DryRun, Listing, Recovery, Row, Run, Yes};
 use multiverse::{
     GitHub, Verdict, Workspace, WorkspaceState, each_in_quotes, in_quotes, update_board_mount,
 };
@@ -20,13 +19,18 @@ use serde::Serialize;
 
 use crate::archive::{self, ArchiveArgs};
 use crate::caller::Caller;
+use crate::calls;
 use crate::cli::{NewArgs, SweepArgs};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::next::{self, Next};
 use crate::proxy::{self, Served};
 use crate::units::Size;
 use crate::verbs::{self, configured};
+
+#[cfg(test)]
+mod tests;
 
 /// The document that `mxv sweep` prints.
 pub(crate) const SWEEP: Document<Listing<SweepRow>> = Document::new(
@@ -164,22 +168,24 @@ pub(crate) struct Summary {
     /// Whether the run is a dry run.
     planned: bool,
     /// The name and bytes of each workspace that the run archived whole,
-    /// which the note names with the command that restores it. A dry run
+    /// which the note names. A dry run
     /// and an archive that failed after it deleted the directory add none.
     restorable: Vec<(String, u64)>,
 }
 
 impl Summary {
     /// Returns the note's lines: one for each workspace in `restorable`,
-    /// then the total.
+    /// then the total. Each line names the command that brings the workspace
+    /// back.
     fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
             .restorable
             .iter()
             .map(|(name, bytes)| {
                 format!(
-                    "mxv archived the workspace {name} and freed {}; `mxv restore {name}` brings it back.",
-                    Size(*bytes)
+                    "mxv archived the workspace {name} and freed {}; {} brings it back.",
+                    Size(*bytes),
+                    calls::ticked(&calls::restore(name))
                 )
             })
             .collect();
@@ -203,10 +209,35 @@ impl Summary {
     }
 }
 
-impl fmt::Display for Summary {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.lines().join("\n"))
-    }
+/// The most rows of a sweep that have a next step each.
+const MOST_STEPS: usize = 10;
+
+/// Returns the next steps of a sweep that printed `rows`: the command that
+/// finishes each archive that failed after it deleted the directory, at most
+/// [`MOST_STEPS`], and the list of the archives when more failed. A workspace
+/// that is archived needs nothing more, so it has no step: an agent takes each
+/// step, and a restore would undo the sweep. The note names the restore.
+fn steps(rows: &[SweepRow]) -> Vec<Next> {
+    let all: Vec<Next> = rows
+        .iter()
+        .filter(|row| row.state == SweepState::Archived && row.reason.is_some())
+        .map(|row| {
+            let about = format!(
+                "The archive of {} deleted the workspace's directory and then failed, and the command finishes it",
+                row.name
+            );
+            Next::new(about, Recovery::Run(calls::archive(&row.name)))
+        })
+        .collect();
+    let more = all.len() > MOST_STEPS;
+    let list = Next::new(
+        "List every archive, those of this sweep that have no step here included",
+        Recovery::Run(Call::new(&["list"]).flag("archived")),
+    );
+    all.into_iter()
+        .take(MOST_STEPS)
+        .chain(more.then_some(list))
+        .collect()
 }
 
 /// Runs `mxv new`, which archives the merged workspaces first unless
@@ -275,7 +306,9 @@ pub(crate) fn sweep(
         )?;
     }
     let (rows, summary) = archive_merged(output, environment, verdicts, planned, served)?;
-    Ok(Listing::from_all(rows, None).note(crumbkit::Lines::new(summary.lines())))
+    let steps = steps(&rows);
+    let listing = Listing::from_all(rows, None).note(crumbkit::Lines::new(summary.lines()));
+    Ok(next::with(listing, steps))
 }
 
 /// Archives each merged workspace without a question, as `mxv new` does
@@ -341,7 +374,7 @@ fn verdicts(
         if budget.is_some_and(|budget| started.elapsed() > budget) {
             found.push((
                 workspace,
-                Verdict::Kept("mxv ran out of time to check it; run `mxv sweep`".to_owned()),
+                Verdict::Kept("mxv ran out of time to check it".to_owned()),
             ));
             continue;
         }
@@ -446,7 +479,8 @@ pub(crate) fn archive_one(
         Err(error) if workspace.path.exists() => return Err(error),
         Err(error) => SweepRow {
             reason: Some(format!(
-                "the archive deleted the directory and then failed: {error}; run `mxv archive -w {name}` to finish it"
+                "the archive deleted the directory and then failed: {error}; {} finishes it",
+                calls::ticked(&calls::archive(name))
             )),
             ..SweepRow::new(workspace, SweepState::Archived, bytes)
         },
@@ -459,8 +493,9 @@ pub(crate) fn archive_one(
     notes.extend(row.reason.clone().map(|reason| format!("{name}: {reason}")));
     if !row.uncommitted.is_empty() {
         notes.push(format!(
-            "the archive of {name} kept uncommitted work of {} as work-in-progress commits; `mxv restore {name}` puts it back",
-            each_in_quotes(&row.uncommitted, ", ")
+            "the archive of {name} kept uncommitted work of {} as work-in-progress commits; {} puts it back",
+            each_in_quotes(&row.uncommitted, ", "),
+            calls::ticked(&calls::restore(name))
         ));
     }
     crate::warn(&notes);

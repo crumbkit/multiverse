@@ -277,6 +277,55 @@ workspace may need to act on.
   the new field `manifest`, `Records` implements `Default`, and
   `path_is_free`, `Archives::copy_of`, `Archives::tar_of` and
   `Workspaces::repo_of_mirror` are new.
+- The results of commands give their next steps as commands. Each command is
+  rendered from mxv's command tree, so its form is `mxv archive --workspace
+  NAME` where it was `mxv archive -w NAME`. The fields keep their names, types
+  and meaning.
+  - `mxv list` and `mxv list --archived` print a `Next:` step for each broken
+    row on the page, and `--json` holds it in `next`. A command that can delete
+    something comes after its dry run, and its step says that a person takes it
+    and what goes. A step says to put a repository or a mirror that held the
+    archive's pins back first when it is gone. For an archive that stopped
+    before it deleted a checkout, the first step finishes the archive. The
+    `repair` field stays, and names one of these commands.
+  - `mxv list` without a workspace gives `mxv new <NAME> --repo <PATH|ORIGIN>
+    --no-sweep` as a step. The step of `mxv show` or `mxv restore` stands only
+    when a row that has no problem is on the page.
+  - `mxv status` gives the steps of `mxv list` for its workspace when a record
+    of it is broken, and `mxv up` after `mxv reclaim` stopped its units.
+  - `mxv sweep` gives a step for each archive that failed after it deleted the
+    directory, which finishes it, at most ten, and then `mxv list --archived`.
+    The line about each other archived workspace names its `mxv restore NAME`,
+    as before. It is no step, because it would undo the sweep.
+  - `mxv proxy status`, `start` and `stop` give `mxv proxy start` as a step when
+    routes exist and the proxy does not run. The line about an authority that
+    this machine does not trust says what a person allows, and names `mxv proxy
+    install` when the proxy does not run, because `mxv proxy trust` needs one
+    that does.
+  - No result names a command with `--yes` that can lose work. The dry run of
+    `mxv remove` named `mxv remove NAME --delete-unmerged --yes`, and a removal
+    that kept a branch named `git branch -D`. Each is a person's now, with what
+    goes, and the dry run keeps the caller's `--delete-volumes`. The removal
+    first names the `git log` that shows the commits. So is the command that
+    deletes an archive that `mxv repair` moved aside.
+  - For a path that only a repository's `mxv.toml` declares disposable, `mxv
+    clean` and `mxv reclaim` name `mxv clean NAME --dry-run --long`, which lists
+    the path, and leave `mxv clean NAME`, which names it again and asks, to a
+    person.
+  - `mxv clean --all` names each broken record that it leaves, and `mxv list`
+    and `mxv list --archived`, which give the steps. It named the repairs. Its
+    note stands on several lines, where it printed `\n` between them.
+  - A workspace whose archive refuses in `mxv clean` names the dry run of the
+    archive. It named the archive itself.
+  - `mxv archive` of an archived workspace whose restore had stopped says what
+    the next restore first deletes.
+  - `mxv remove` of a workspace whose stopped archive lost its pins names `mxv
+    repair NAME`. It named an `mxv archive` that refuses.
+  - The note of `mxv definition` keeps the caller's `--repo`, `--unit` and
+    `--mode`.
+  - The warnings of `mxv up` about the proxy leave what installs, stops or moves
+    something to a person, with the `mxv proxy start` after it, and say what an
+    `mxv restart` of another workspace loses.
 - mxv builds on crumbkit 0.7.1.
 
 ## [0.16.0] - 2026-12-23

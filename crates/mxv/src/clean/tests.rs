@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use super::{CleanSummary, DEFAULT_IDLE, busy, over_limit, within_limit_reason};
+use super::{CleanSummary, DEFAULT_IDLE, Holder, busy, over_limit, within_limit_reason};
+use crate::question::results_tests::check_text;
 use crate::units::Size;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -108,4 +109,26 @@ fn a_dry_run_within_the_limit_says_that_mxv_would_delete_nothing() {
 #[test]
 fn the_clean_row_keeps_only_its_name_uncut() {
     assert_eq!(<super::CleanRow as crumbkit::Row>::UNCUT_COLUMNS, &["name"]);
+}
+
+#[test]
+fn a_path_that_no_person_confirmed_names_the_look_and_the_persons_command_with_the_age_given() {
+    let hour = Some(Duration::from_secs(3600));
+    for (holder, command) in [
+        (Holder(None), "mxv clean own"),
+        (Holder(hour), "mxv clean own --idle 3600s"),
+    ] {
+        let text = holder.repair("own");
+        check_text(&text);
+        assert!(
+            text.starts_with(&format!("`{command} --dry-run --long` names")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "let a person run `{command}`, because the command"
+            )),
+            "{text}"
+        );
+    }
 }

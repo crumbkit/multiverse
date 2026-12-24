@@ -8,14 +8,13 @@ use multiverse::health::{Broken, Problem, Repair};
 use multiverse::{
     Allow, Backend, BranchFate, Checkout, CheckoutRemoval, ConsumerValue, Deployed, DiskUsage,
     DisposableSource, Fate, IgnoredEntry, Kind, Manifest, ManifestSource, ProcessNote,
-    ProcessState, ProcessStatus, Workspace, WorkspaceKind,
+    ProcessState, ProcessStatus, Workspace, WorkspaceKind, each_in_quotes, in_quotes,
 };
-use multiverse::{each_in_quotes, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::calls;
 use crate::environment::{Root, RootSource};
-use crate::failures::remove_line;
 use crate::run_failures::RunFailure;
 use crate::units::Size;
 
@@ -23,7 +22,7 @@ mod archived;
 mod new;
 mod removal;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use archived::DeletedBranchRow;
 pub(crate) use archived::{deleted_branches, left_directory};
@@ -85,7 +84,7 @@ pub(crate) struct WorkspaceRow {
     /// its directory, and leaves the other fields empty.
     problem: String,
     /// The command that repairs the problem, such as
-    /// `mxv archive -w old-api` or `mxv repair old-api`, what the person
+    /// `mxv archive --workspace old-api` or `mxv repair old-api`, what the person
     /// does by hand when no command can, or empty when no repair is known.
     repair: String,
     /// The host port that the workspace holds for each named port of its
@@ -313,7 +312,8 @@ fn text_of_problem(problem: &Problem, name: &str) -> String {
         Problem::Unreadable { reason } => reason.clone(),
         Problem::ArchiveUnfinished => "the archive stopped before it finished".to_owned(),
         Problem::ArchiveNotStarted => format!(
-            "the archive stopped before it deleted any checkout; `mxv archive -w {name}` carries it on instead"
+            "the archive stopped before it deleted any checkout; {} carries it on instead",
+            calls::ticked(&calls::archive(name))
         ),
         Problem::ArchiveWorkspaceRemoved => {
             "the archive stopped before it finished, and its workspace was removed".to_owned()
@@ -341,9 +341,9 @@ fn text_of_problem(problem: &Problem, name: &str) -> String {
 /// Returns the command of `repair`, or what the person does by hand.
 pub(crate) fn repair_text(repair: &Repair) -> String {
     match repair {
-        Repair::Archive(name) => format!("mxv archive -w {name}"),
-        Repair::Remove(name) => format!("mxv remove {name}"),
-        Repair::Repair(name) => format!("mxv repair {name}"),
+        Repair::Archive(name) => calls::line(&calls::archive(name.as_str())),
+        Repair::Remove(name) => calls::line(&calls::remove(name.as_str())),
+        Repair::Repair(name) => calls::line(&calls::repair(name.as_str())),
         Repair::MoveAside(path) => format!(
             "move {} aside by hand; mxv never deletes a record it cannot read",
             in_quotes(&path.display())
@@ -1487,7 +1487,7 @@ impl fmt::Display for StatusSummary {
         if let Some(reclaimed) = &self.reclaimed {
             write!(
                 formatter,
-                "\nmxv reclaim stopped {} to free memory, and mxv up starts them again.",
+                "\nmxv reclaim stopped {} to free memory.",
                 reclaimed.processes.join(", ")
             )?;
         }

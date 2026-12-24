@@ -263,14 +263,26 @@ fn reclaim_stops_the_idle_workspace_and_marks_it_and_up_starts_it_again() {
         status["summary"]["reclaimed"]["processes"][0], "sleeper",
         "{status}"
     );
+    let status_of_idle = status;
     assert_eq!(setup.state("active"), "running");
     let (_, status) = setup.json(&["status", "-w", "active"]);
     assert_eq!(status["summary"]["reclaimed"], Value::Null, "{status}");
-    let (exit, document) = setup.json(&["up", "-w", "idle"]);
+    assert_eq!(status["next"], Value::Null, "{status}");
+    let step = &status_of_idle["next"][0];
+    let text = step["text"].as_str().unwrap();
+    assert!(
+        text.contains("a container that the command stops or starts loses"),
+        "{step}"
+    );
+    let line = step["commands"][0]["call"].as_str().unwrap();
+    assert_eq!(line, "mxv up --workspace idle");
+    let words: Vec<&str> = line.split(' ').skip(1).collect();
+    let (exit, document) = setup.json(&words);
     assert_eq!(exit, 0, "{document}");
     let (_, status) = setup.json(&["status", "-w", "idle"]);
     assert_eq!(status["data"][0]["state"], "running", "{status}");
     assert_eq!(status["summary"]["reclaimed"], Value::Null, "{status}");
+    assert_eq!(status["next"], Value::Null, "{status}");
 }
 
 #[test]
@@ -412,7 +424,7 @@ fn a_disk_need_keeps_the_build_output_of_a_workspace_that_a_process_works_in() {
 }
 
 #[test]
-fn a_disk_need_keeps_a_manifest_only_path_and_names_the_reclaim_that_deletes_it() {
+fn a_disk_need_keeps_a_manifest_only_path_and_names_the_clean_that_asks_about_it() {
     let setup = Setup::new();
     setup.idle_age("0s");
     let checkout = setup.workspace("built");
@@ -430,7 +442,8 @@ fn a_disk_need_keeps_a_manifest_only_path_and_names_the_reclaim_that_deletes_it(
     assert!(checkout.join("data/pg.db").exists());
     let reason = row(&document, "built")["reason"].as_str().unwrap();
     assert!(
-        reason.contains("rerun mxv reclaim --need disk=<SIZE> with --disposable"),
+        reason.contains("`mxv clean built --dry-run --long` names")
+            && reason.contains("let a person run `mxv clean built`, because"),
         "{reason}"
     );
 }
@@ -501,7 +514,10 @@ fn a_reclaim_keeps_a_running_workspace_whose_record_says_mxv_new_did_not_finish(
     let triage = row(&document, "triage");
     assert_eq!(triage["state"], "kept", "{document}");
     let reason = triage["reason"].as_str().unwrap();
-    assert!(reason.contains("mxv new"), "{reason}");
+    assert_eq!(
+        reason,
+        "mxv new did not finish the workspace; `mxv remove triage` removes it"
+    );
     assert_eq!(setup.state("triage"), "running");
 }
 

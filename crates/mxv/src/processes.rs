@@ -10,29 +10,32 @@ use std::path::{Path, PathBuf};
 
 use crumbkit::{Batch, Document, Listing, Run, Stream};
 use multiverse::{
-    Approvals, BuildsPassed, DownOutcome, DownResult, Error, Git, Granting, Manifest,
-    ManifestError, Marker, Needed, Reclaimed, Runs, Store, SyncMode, UpOutcome, Volumes, Workspace,
-    WorkspaceLock, WorkspaceName, WorkspaceState, in_quotes,
+    Approvals, BuildsPassed, DownOutcome, DownResult, Error, Granting, Manifest, ManifestError,
+    Marker, Needed, Reclaimed, Runs, Store, SyncMode, UpOutcome, Volumes, Workspace, WorkspaceLock,
+    WorkspaceName, WorkspaceState, in_quotes,
 };
 use std::time::Duration;
 
+use crate::calls;
 use crate::cli::{PortsResetArgs, ProcessesArgs, StatusArgs};
-use crate::endpoints::{self, StatusRow};
+use crate::endpoints::StatusRow;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::grants::{question, secret_question};
 use crate::proxy::{self, Served};
-use crate::rows::{CheckoutStateRow, LogLine, PortRow, ProcessRow, StatusSummary};
+use crate::rows::{LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::{RunFailure, Start};
 use crate::verbs;
 use building::Building;
 pub(crate) use building::{Interrupted, finish_interruptible};
 pub(crate) use logs::logs;
 use started::{not_started, started};
+pub(crate) use status::status;
 
 mod building;
 mod logs;
 mod started;
+mod status;
 #[cfg(test)]
 mod tests;
 
@@ -850,32 +853,6 @@ fn replace(
     start(context, passed, manifest, named, &["restart"])
 }
 
-/// Returns each process of the workspace that `args` names and its state.
-pub(crate) fn status(
-    environment: &Environment,
-    args: &StatusArgs,
-) -> Result<Listing<StatusRow, StatusSummary>, crumbkit::Error> {
-    let context = context(environment, args.workspace.as_ref(), &[])?;
-    let (manifest, error) = manifest_or_error(&context.workspace);
-    let statuses = context
-        .runs
-        .status(&context.workspace, manifest.as_ref())
-        .map_err(MxvFailure::from)?;
-    let rows = endpoints::rows(environment, &context.workspace, &statuses);
-    let checkouts = context
-        .workspace
-        .checkouts
-        .iter()
-        .map(|checkout| CheckoutStateRow::read(&Git, checkout))
-        .collect();
-    Ok(Listing::from_all(rows, None).summary(StatusSummary::new(
-        &context.workspace,
-        manifest.as_ref(),
-        error.map(RunFailure::manifest).as_ref(),
-        checkouts,
-    )))
-}
-
 /// Gives the workspace that `args` names new host ports for the ports that
 /// it names, or for every port, while none of its processes runs.
 pub(crate) fn ports_reset(
@@ -1064,9 +1041,10 @@ pub(crate) fn reclaim_stop(
         Err(failure) => return Err(failure.into()),
     };
     if context.workspace.state() == WorkspaceState::Creating {
-        return Ok(Err(
-            "mxv new did not finish the workspace; mxv remove removes it".to_owned(),
-        ));
+        return Ok(Err(format!(
+            "mxv new did not finish the workspace; {} removes it",
+            calls::ticked(&calls::remove(workspace.name.as_str()))
+        )));
     }
     let running = context
         .runs

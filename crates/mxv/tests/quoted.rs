@@ -30,7 +30,10 @@ use std::path::{Path, PathBuf};
 
 /// The functions whose result holds a value between quotation marks. The two
 /// of names, `quoted` and `quoted_path`, leave out a value that is no name or
-/// path, and `brief` and `consumer_shown` pass on to another one.
+/// path, and `brief` and `consumer_shown` pass on to another one. The two of
+/// mxv's own commands, `ticked` and `left_to_person`, put a command line between
+/// backticks, which quotes each value for a shell and leaves out one that holds
+/// a backtick or a character that no terminal shows.
 const HELPERS: &[&str] = &[
     "in_quotes",
     "each_in_quotes",
@@ -43,6 +46,8 @@ const HELPERS: &[&str] = &[
     "quoted",
     "quoted_path",
     "consumer_shown",
+    "ticked",
+    "left_to_person",
 ];
 
 /// The macros that interpolate, each with whether it writes to its first

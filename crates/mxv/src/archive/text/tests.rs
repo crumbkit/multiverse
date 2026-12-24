@@ -5,6 +5,7 @@ use super::super::{
     RestoreResult, RestoredCheckout,
 };
 use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, leaves_out, words};
+use crate::question::results_tests::check_text;
 use crate::rows::LifecycleState;
 
 /// A name with a line separator, a format character, an escape sequence and
@@ -66,12 +67,53 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
         restore: "mxv restore triage".to_owned(),
         cd: Some(NAME.to_owned()),
         planned: true,
+        marked: false,
     };
 
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
     assert_eq!(text.lines().count(), 20, "{text}");
+}
+
+#[test]
+fn an_archive_names_the_restore_as_a_persons_only_where_it_first_deletes_something() {
+    for state in [
+        LifecycleState::Unchanged,
+        LifecycleState::Planned,
+        LifecycleState::Done,
+    ] {
+        for marked in [false, true] {
+            let result = ArchiveResult {
+                state,
+                name: "own".to_owned(),
+                path: "/w/own".to_owned(),
+                pins: Vec::new(),
+                local_only: Vec::new(),
+                kept: Vec::new(),
+                ignored: Vec::new(),
+                lost: Vec::new(),
+                stopped: Vec::new(),
+                disposable: Vec::new(),
+                late: Vec::new(),
+                root_files: Vec::new(),
+                volumes: Vec::new(),
+                warnings: Vec::new(),
+                restore: "mxv restore own".to_owned(),
+                cd: None,
+                planned: state == LifecycleState::Planned,
+                marked,
+            };
+            let text = result.to_string();
+            check_text(&text);
+            let person = marked && state == LifecycleState::Unchanged;
+            assert_eq!(
+                text.contains("let a person run `mxv restore own`"),
+                person,
+                "{text}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -20,12 +20,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Args;
-use crumbkit::{Document, Prose, Run};
+use crumbkit::{Call, Document, Prose, Run};
 use multiverse::needs::{self, Refusal};
 use multiverse::unit_variables::{UnitVariables, unit_variables};
 use multiverse::{Backend as _, Git, MANIFEST_FILE, Manifest, canonical};
 use serde::Serialize;
 
+use crate::calls;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::needs::{
@@ -55,9 +56,33 @@ pub(crate) const DEFINITION: Document<Prose<Definition>> = Document::new(
     "One checkout's service definition: the service's origin key, its commit, the kinds of service and the needs it uses, its sockets, each process and container with its variables, its tasks, the tables that mxv ignores, and a digest of the definition.",
 );
 
-/// The line that the text form prints on standard error after the
-/// definition.
-const NOTE: &str = "`mxv definition --json` prints every field, and `mxv schemas show mxv/definition/v1` prints the schema.";
+/// Returns the line that the text form of the definition that `args` ask for
+/// prints on standard error after it. Its first command keeps what the caller
+/// gave, so it prints the same definition.
+fn note(args: &DefinitionArgs) -> String {
+    let mut words = vec!["definition".to_owned()];
+    if let Some(repo) = &args.repo {
+        // The form that a value with a leading `-` needs.
+        if repo.starts_with('-') {
+            words.push(format!("--repo={repo}"));
+        } else {
+            words.extend(["--repo".to_owned(), repo.clone()]);
+        }
+    }
+    if !args.units.is_empty() {
+        words.extend(["--unit".to_owned(), args.units.join(",")]);
+    }
+    if args.mode != Mode::Production {
+        words.extend(["--mode".to_owned(), args.mode.as_str().to_owned()]);
+    }
+    words.push("--json".to_owned());
+    let schema = Call::new(&["schemas", "show"]).value("ids", "mxv/definition/v1");
+    format!(
+        "{} prints every field, and {} prints the schema.",
+        calls::ticked(&Call::typed(words)),
+        calls::ticked(&schema)
+    )
+}
 
 /// The arguments of `mxv definition`.
 #[derive(Debug, Args)]
@@ -127,7 +152,7 @@ pub(crate) fn definition(
         .map_err(MxvFailure::from)?
         .changed
         .is_empty();
-    Ok(Prose::new(definition).note(NOTE))
+    Ok(Prose::new(definition).note(note(args)))
 }
 
 /// What `mxv definition` reads from a checkout's files.

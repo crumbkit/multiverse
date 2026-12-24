@@ -428,7 +428,10 @@ fn clean_all_keeps_a_workspace_whose_archive_refuses_and_names_the_command() {
     let why = reason(&document, "spike");
     assert!(why.contains("archive refuses"), "{why}");
     assert!(why.contains("over archive_max_file"), "{why}");
-    assert!(why.contains("mxv archive -w spike"), "{why}");
+    assert!(
+        why.contains("`mxv archive --workspace spike --dry-run`"),
+        "{why}"
+    );
     assert!(checkout.join(".env").is_file());
     assert_eq!(setup.live(), ["spike"]);
 }
@@ -449,7 +452,10 @@ fn clean_all_finishes_a_retiring_archive_and_leaves_service_data_of_removed_work
     assert_eq!(setup.archived(), ["old-api"]);
     assert!(!run_files.exists(), "{printed}");
     assert!(services.join("postgres/PG_VERSION").is_file(), "{printed}");
-    assert!(printed.contains("mxv repair --orphans lists"), "{printed}");
+    assert!(
+        printed.contains("`mxv repair --orphans --dry-run` lists"),
+        "{printed}"
+    );
     assert!(
         printed.contains("service data of 1 removed workspace"),
         "{printed}"
@@ -475,7 +481,7 @@ fn clean_all_dry_run_changes_nothing_and_lists_every_pass() {
     assert_eq!(document["dry_run"], true);
     assert_eq!(row(&document, "old-api")["state"], "would_finish");
     assert!(
-        reason(&document, "old-api").contains("mxv archive -w old-api"),
+        reason(&document, "old-api").contains("`mxv archive --workspace old-api` finishes it"),
         "{document}"
     );
     assert_eq!(row(&document, "reading-list")["state"], "would_clean");
@@ -703,7 +709,10 @@ fn a_workspace_whose_archive_refuses_and_that_the_disposable_pass_cleans_names_t
     );
     let why = reason(&document, "spike");
     assert!(why.contains("archive refuses"), "{why}");
-    assert!(why.contains("mxv archive -w spike"), "{why}");
+    assert!(
+        why.contains("`mxv archive --workspace spike --dry-run`"),
+        "{why}"
+    );
 
     let (exit, document) = setup.json(&["clean", "--all", "--idle", "0s", "--yes"]);
 
@@ -711,7 +720,10 @@ fn a_workspace_whose_archive_refuses_and_that_the_disposable_pass_cleans_names_t
     assert_eq!(row(&document, "spike")["state"], "cleaned", "{document}");
     let why = reason(&document, "spike");
     assert!(why.contains("archive refuses"), "{why}");
-    assert!(why.contains("mxv archive -w spike"), "{why}");
+    assert!(
+        why.contains("`mxv archive --workspace spike --dry-run`"),
+        "{why}"
+    );
     assert!(!checkout.join("target").exists());
     assert_eq!(setup.live(), ["spike"]);
 }

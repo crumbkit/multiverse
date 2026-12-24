@@ -266,7 +266,7 @@ row names the record without `.json` and says what is wrong in `problem`.
 unless the directory that holds the workspace is gone too, as on a disk that
 is not mounted, and an archive that stopped before it finished. Each broken row comes
 first, and its `repair` column names the command that fixes it, such as
-`mxv remove NAME` or `mxv archive -w NAME`. A record that mxv cannot read
+`mxv remove NAME` or `mxv archive --workspace NAME`. A record that mxv cannot read
 has no command, because mxv never deletes what it cannot read, so its
 `repair` says to move the file aside by hand. When any row has a problem,
 the run exits with 1.
@@ -335,16 +335,21 @@ stopped restore made.
 
 `mxv list` and `mxv list --archived` show a record that a stopped command
 left in the middle of the diagram as a row with a `problem` and a `repair`.
-Run the command in the `repair` column. `mxv repair NAME --dry-run` says
-what a repair would do before it does it.
+Under the rows, a `Next:` line for each of them gives the command to run, and
+`--json` holds the same steps in `next`. `mxv status` gives the steps of its
+workspace. The command of the `repair` column is one of them. Where that
+command can delete something that a person may need, a step with `--dry-run`
+comes first, and the step after it says that a person takes it and what the
+command deletes. A step says to put a repository or a mirror back first when the
+pins of the archive were there and it is gone.
 
 | `problem` | `repair` | What the repair does |
 | --- | --- | --- |
 | The error of a record that mxv cannot read, which names the file | `move "PATH" aside by hand; mxv never deletes a record it cannot read` | Nothing in mxv. Move the file aside by hand, or read the record with the newer mxv that wrote it. |
 | mxv new did not finish it | `mxv remove NAME` | Deletes what `mxv new` made and the record. |
 | every checkout directory is gone | `mxv remove NAME` | Deletes the record and what is left of the workspace. |
-| the archive stopped before it finished | `mxv archive -w NAME` | Carries the archive on from where it stopped, and finishes it. |
-| the archive stopped before it deleted any checkout; `mxv archive -w NAME` carries it on instead | `mxv repair NAME` | Abandons the archive: deletes its record, its pins and its tar of ignored files, and moves the workspace back to `live` with every checkout as it was. |
+| the archive stopped before it finished | `mxv archive --workspace NAME` | Carries the archive on from where it stopped, and finishes it. |
+| the archive stopped before it deleted any checkout; `mxv archive --workspace NAME` carries it on instead | `mxv repair NAME` | Abandons the archive: deletes its record, its pins and its tar of ignored files, and moves the workspace back to `live` with every checkout as it was. |
 | the archive stopped before it finished, and its workspace was removed | `mxv repair NAME` | Moves the archive aside to `.NAME.<ID>`, because nothing says that every checkout was retired. `mxv repair --orphans --delete-aside` deletes it later. |
 | the archive stopped before it finished, and its pins are gone | `mxv repair NAME` | Moves the archive aside, because a restore could not bring back the commits. |
 | an older archive beside a newer workspace NAME | `mxv repair NAME` | Moves the older archive to the name `NAME-YYYY-MM-DD` and finishes it, or moves it aside when it had not retired every checkout or its pins are gone. |
@@ -2116,7 +2121,8 @@ For a workspace `reading-list`, the route `web` is served at
 `https://web.reading-list.mxv.localhost`, and also at the same name over
 plain HTTP. Every name in `routes` must appear in `ports`. A unit that
 declares `listen` for that port is the upstream; when no unit listens on it,
-`mxv proxy status` says so.
+`mxv proxy status` says so. When routes exist and the proxy does not run, its
+next step is `mxv proxy start`.
 
 mxv runs one Caddy for all workspaces. `mxv up` and `mxv restart` start it
 when the workspace declares a route, and `mxv down`, `mxv remove`,
@@ -3019,8 +3025,9 @@ command's dry run, and a person at a terminal runs the command itself. The
 refusals that a flag overrides then offer the removal with that flag, such as
 `mxv remove <name> --force`, also for a person. Such a step has no `--yes` and
 says everything that the removal deletes. After a removal that kept an unmerged branch, the record is gone,
-so the result names the `git branch -D` command that deletes the branch; a
-dry run names the `mxv remove` command with `--delete-unmerged` instead.
+so the result names the `git log` command that shows the branch's commits, and
+leaves the `git branch -D` command that deletes it to a person. A dry run leaves
+the same removal with `--delete-unmerged` to a person instead.
 
 A process outside phase whose working directory is in the workspace, such as
 a command from `mxv exec` or `mxv run`, an agent session or a test run,
@@ -3475,7 +3482,13 @@ did:
   workspace, and the row's reason names the failure.
 - An archive that fails after it deleted the workspace's directory counts as
   archived. The sweep still updates the board mounts, and the row's reason
-  names the failure. `mxv archive -w NAME` finishes the archive.
+  names the failure. The next step, `mxv archive --workspace NAME`, finishes
+  the archive.
+
+The sweep prints at most ten such steps, and when more archives failed, a last
+step gives `mxv list --archived`. `--json` holds the steps in `next`. A
+workspace that the sweep archived needs nothing more, so it has no step, and
+the line about it names the `mxv restore NAME` that brings it back.
 
 A kill or a failed write leaves these states, and each has a recovery:
 
@@ -3581,7 +3594,8 @@ it the source `manifest`, the prompts of `clean` and `remove` name it and
 say that it comes from the repository's `mxv.toml`, `remove --yes`
 refuses it without `--force`, and `clean --yes` keeps it without `--disposable`
 and lists it in `skipped`, and `reclaim --need disk` keeps it without
-`--disposable`. Any glob that is empty, starts
+`--disposable`. The reason of a kept path names the dry run that lists it, and
+leaves the command that deletes it to a person. Any glob that is empty, starts
 with `/`, holds a `..`, `.` or empty component, or names `.git` in any
 case, as in `**/.git/`, fails, with
 `mxv::manifest::invalid` in `mxv.toml` or `mxv::config::invalid` in the
@@ -3601,8 +3615,9 @@ why in `warnings`.
    that no workspace has, and phase's run record and logs of a workspace id
    that no record holds. It leaves the service data of removed workspaces,
    archives moved aside and the broken records that `mxv list` names
-   `mxv repair NAME` for, and the note after the rows names the space that
-   `mxv repair --orphans` lists and the commands that free it.
+   `mxv repair NAME` for. The note after the rows names the space that
+   `mxv repair --orphans --dry-run` lists, and the broken records, whose next
+   steps `mxv list` and `mxv list --archived` give.
 2. The disposable pass deletes the disposable paths of idle workspaces, as
    [Cleaning idle workspaces](#cleaning-idle-workspaces) describes.
 3. The archive pass archives each merged workspace as `mxv sweep` archives
@@ -3616,8 +3631,8 @@ why in `warnings`.
    it. A workspace that the archive pass archives skips the disposable pass,
    because the archive deletes its disposable paths. A workspace whose
    archive refuses stays and gets the disposable pass, and its row's
-   `reason` names the refusal and `mxv archive -w NAME`, which names what
-   saves it.
+   `reason` names the refusal and `mxv archive --workspace NAME --dry-run`,
+   which says what an archive of it does or what stops it.
 
 `mxv clean <workspace>...` runs the disposable and archive passes for the
 named workspaces, and `mxv clean --over-limit` runs only the disposable
@@ -3631,7 +3646,7 @@ dry run leaves out the columns `disposable`, `modified` and `warnings`:
 ```
 $ mxv clean --all --dry-run
 NAME          STATE          FREED    REASON
-old-api       would_finish   0 B      the archive stopped before it finished; mxv archive -w old-api finishes it
+old-api       would_finish   0 B      the archive stopped before it finished; `mxv archive --workspace old-api` finishes it
 reading-list  would_clean    2.7 GiB
 fix-login     would_archive  1.4 GiB  its branch merged into main; volumes are deleted, as mxv sweep does
 triage        would_archive  1.1 GiB  idle for 21d, longer than archive_idle (2w); volumes are kept
@@ -3793,8 +3808,9 @@ outside phase started working in it, its checkouts changed, or its
 processes stopped since mxv measured it.
 
 mxv marks each workspace that it stops with the units
-that ran, before it stops them, so a stop that fails leaves the mark. `mxv status` reports the mark in `reclaimed`, and `mxv up` without
-names starts those units again and removes the mark.
+that ran, before it stops them, so a stop that fails leaves the mark. `mxv status` reports the mark in `reclaimed` and gives `mxv up` as the
+next step, and `mxv up` without names starts those units again and removes the
+mark.
 `mxv up` with names, `mxv restart` and `mxv down` remove only the names
 that they start or stop, or the whole mark when they name none.
 `mxv down` removes it too. `--dry-run` reports the choice and stops
@@ -3820,10 +3836,10 @@ the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,
 and idle age, and keeps each path that only a repository's own
 `mxv.toml` declares disposable, because no person confirms it. The row's
-`reason` names each kept path and says to rerun `reclaim` with
-`--disposable`, which deletes those paths too, as `mxv clean --yes
---disposable` does. Its rows read `finished`, `cleaned`, `archived`, or on
-a dry run `would_finish`, `would_clean` or `would_archive`.
+`reason` names each kept path, `mxv clean NAME --dry-run --long`, which lists
+those paths too, and for a person `mxv clean NAME`, which names them again and
+asks before it deletes them. Its rows read `finished`, `cleaned`, `archived`,
+or on a dry run `would_finish`, `would_clean` or `would_archive`.
 
 `mxv pin -w <workspace>` keeps `reclaim` from stopping a workspace, and
 `mxv unpin -w <workspace>` lets it stop the workspace again. The pin and the

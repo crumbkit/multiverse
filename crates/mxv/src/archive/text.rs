@@ -11,6 +11,7 @@ use super::{
     ArchiveResult, DisposableRow, IgnoredRow, KeptRow, LifecycleState, PutBackRow, RestoreResult,
     and_list, counted,
 };
+use crate::calls;
 use crate::command;
 use crate::rows::left_directory;
 use crate::units::Size;
@@ -147,12 +148,25 @@ impl DisposableRow {
 impl fmt::Display for ArchiveResult {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.state == LifecycleState::Unchanged {
-            return writeln!(
+            let restore = calls::restore(&self.name);
+            write!(
                 formatter,
-                "The workspace {} is already archived, so there is nothing to do. `{}` brings it back.",
-                printable(&self.name),
-                printable(&self.restore)
-            );
+                "The workspace {} is already archived, so there is nothing to do. ",
+                printable(&self.name)
+            )?;
+            return if self.marked {
+                writeln!(
+                    formatter,
+                    "A restore of it stopped, and {} names what the next one first deletes of what that one made; to bring the workspace back, {}.",
+                    calls::ticked(&calls::dry_run(restore.clone())),
+                    calls::left_to_person(
+                        &restore,
+                        "that, with files that you changed there since, and then the archive once the workspace is back"
+                    )
+                )
+            } else {
+                writeln!(formatter, "{} brings it back.", calls::ticked(&restore))
+            };
         }
         for warning in self.warnings.iter().map(|warning| printable(warning)) {
             writeln!(formatter, "Warning: {warning}.")?;
@@ -216,7 +230,8 @@ impl fmt::Display for ArchiveResult {
             "mxv {archived} the workspace {}.",
             printable(&self.name)
         )?;
-        writeln!(formatter, "`{}` brings it back.", printable(&self.restore))?;
+        let restore = calls::ticked(&calls::restore(&self.name));
+        writeln!(formatter, "{restore} brings it back.")?;
         if let Some(dir) = self.cd.as_deref().map(in_quotes) {
             write!(
                 formatter,

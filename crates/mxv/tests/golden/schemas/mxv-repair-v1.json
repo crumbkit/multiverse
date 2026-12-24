@@ -668,7 +668,7 @@
           }
         },
         "repair": {
-          "description": "The command that repairs what is broken when `mxv repair` does not,\nsuch as `mxv archive -w docs`, or null.",
+          "description": "The command that repairs what is broken when `mxv repair` does not,\nsuch as `mxv archive --workspace docs`, or null.",
           "type": [
             "string",
             "null"

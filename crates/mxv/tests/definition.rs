@@ -245,7 +245,7 @@ fn the_definition_of_a_checkout_prints_its_service_needs_units_and_tasks_in_text
     assert_eq!(stdout, expected);
     assert_eq!(
         stderr,
-        "`mxv definition --json` prints every field, and `mxv schemas show mxv/definition/v1` prints the schema.\n"
+        "`mxv definition --repo app --json` prints every field, and `mxv schemas show mxv/definition/v1` prints the schema.\n"
     );
 }
 

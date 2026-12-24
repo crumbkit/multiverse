@@ -236,6 +236,7 @@ fn a_dry_run_names_the_merged_workspace_and_keeps_the_unmerged_one() {
     setup.workspace("merged", true, &[]);
     setup.workspace("open", false, &[]);
     let document = setup.json(&["sweep", "--dry-run"]);
+    assert_eq!(document["next"], Value::Null, "{document}");
     assert_eq!(row(&document, "merged")["state"], "would_archive");
     assert_eq!(row(&document, "open")["state"], "kept");
     assert_eq!(
@@ -287,30 +288,45 @@ fn sweep_with_a_failing_gh_says_gh_pr_list_exited_with_an_error() {
 }
 
 /// Returns the line of `printed` that says mxv archived the workspace
-/// `name`, after checking that it names the restore command.
-fn archived_line<'a>(printed: &'a str, name: &str) -> &'a str {
+/// `name`, after checking that it ends with `end`.
+fn archived_line<'a>(printed: &'a str, name: &str, end: &str) -> &'a str {
     let start = format!("mxv archived the workspace {name} and freed ");
-    let end = format!("; `mxv restore {name}` brings it back.");
     let line = printed
         .lines()
         .find(|line| line.starts_with(&start))
         .unwrap_or_else(|| panic!("no line for {name}: {printed}"));
-    assert!(line.ends_with(&end), "{line}");
+    assert!(line.ends_with(end), "{line}");
     line
 }
 
 #[test]
-fn sweep_names_each_archived_workspace_with_the_restore_command() {
+fn sweep_names_the_restore_of_each_archived_workspace_and_gives_no_step_that_undoes_it() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
     let (exit, stdout, stderr) = setup.text(&["sweep", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     let printed = format!("{stdout}{stderr}");
-    archived_line(&printed, "merged");
+    archived_line(&printed, "merged", "; `mxv restore merged` brings it back.");
+    assert!(!printed.contains("Next:"), "{printed}");
     assert!(
         printed.contains("mxv archived 1 workspace and freed"),
         "{printed}"
     );
+    // The command asks, and its refusal without a terminal names `--yes`.
+    let (exit, _, stderr) = setup.text(&["restore", "merged", "--yes"]);
+    assert_eq!(exit, 0, "{stderr}");
+    assert_eq!(setup.live(), ["merged"]);
+    assert!(setup.checkout("merged").join("merged.md").is_file());
+}
+
+#[test]
+fn the_json_of_a_sweep_that_archived_a_workspace_holds_no_step() {
+    let setup = Setup::new();
+    setup.workspace("merged", true, &[]);
+    let document = setup.json(&["sweep", "--yes"]);
+    assert_eq!(row(&document, "merged")["state"], "archived");
+    let steps = document["next"].as_array().map_or(0, Vec::len);
+    assert_eq!(steps, 0, "{document}");
 }
 
 #[test]
@@ -320,8 +336,10 @@ fn mxv_new_names_each_workspace_it_archives_with_the_space_and_the_restore_comma
     setup.workspace("second", true, &[]);
     let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app"]);
     assert_eq!(exit, 0, "{stderr}");
-    archived_line(&stderr, "first");
-    archived_line(&stderr, "second");
+    for name in ["first", "second"] {
+        let end = format!("; `mxv restore {name}` brings it back.");
+        archived_line(&stderr, name, &end);
+    }
     assert!(
         stderr.lines().any(
             |line| line.starts_with("mxv archived 2 workspaces and freed ")

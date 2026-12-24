@@ -14,16 +14,18 @@
 use std::fmt;
 
 use clap::Args;
-use crumbkit::{Document, DryRun, Prose, Run, Yes};
-use multiverse::health::{Orphan, OrphanKind, Repaired, Swept, UNRECORDED};
+use crumbkit::{Call, Document, DryRun, Prose, Run, Yes};
+use multiverse::health::{Orphan, OrphanKind, Repair, Repaired, Swept, UNRECORDED};
 use multiverse::{Lifecycle, Mode, Repairing, WorkspaceName};
 use multiverse::{each_in_quotes, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::archive::{and_list, archives, counted};
+use crate::caller::orphans_goes;
+use crate::calls;
 use crate::environment::Environment;
-use crate::failures::MxvFailure;
+use crate::failures::{MxvFailure, RemoveFlags};
 use crate::processes;
 use crate::rows::repair_text;
 use crate::units::Size;
@@ -128,8 +130,11 @@ pub(crate) struct RepairResult {
     /// moved aside.
     kept: Vec<String>,
     /// The command that repairs what is broken when `mxv repair` does not,
-    /// such as `mxv archive -w docs`, or null.
+    /// such as `mxv archive --workspace docs`, or null.
     repair: Option<String>,
+    /// The repair of `repair`, for the text.
+    #[serde(skip)]
+    other: Option<Repair>,
     /// The workspace's directory that undoing a stopped restore deleted, or
     /// would delete, or null when it deletes no directory.
     directory: Option<String>,
@@ -168,6 +173,7 @@ impl RepairResult {
             archive: None,
             kept: Vec::new(),
             repair: None,
+            other: None,
             directory: None,
             pins: Vec::new(),
             orphans: Vec::new(),
@@ -379,11 +385,11 @@ impl fmt::Display for RepairResult {
         let name = printable(self.name.as_deref().unwrap_or_default());
         let name = name.as_str();
         match self.state {
-            RepairState::Unchanged if self.name.is_some() => match &self.repair {
+            RepairState::Unchanged if self.name.is_some() => match &self.other {
                 Some(repair) => write!(
                     formatter,
-                    "mxv repair changed nothing, because `{}` repairs the records of {name}.",
-                    printable(repair)
+                    "mxv repair changed nothing, because another command repairs the records of {name}. {}.",
+                    another(repair)
                 ),
                 None => write!(
                     formatter,
@@ -415,10 +421,7 @@ impl fmt::Display for RepairResult {
                 if let Some(tar) = self.kept.get(1).map(in_quotes) {
                     writeln!(formatter, "Its ignored files stay in {tar}.")?;
                 }
-                write!(
-                    formatter,
-                    "Nothing is deleted. `mxv repair --orphans --delete-aside` deletes these paths once you no longer need them."
-                )
+                write!(formatter, "Nothing is deleted. {}.", aside_deletion())
             }
             RepairState::Finished | RepairState::WouldFinish => {
                 let dated = printable(self.archive.as_deref().unwrap_or_default());
@@ -429,7 +432,8 @@ impl fmt::Display for RepairResult {
                 if self.state == RepairState::Finished {
                     write!(
                         formatter,
-                        "mxv finished the older archive of {name} as {dated}. `mxv restore {dated}` brings it back."
+                        "mxv finished the older archive of {name} as {dated}. {} brings it back.",
+                        calls::ticked(&calls::restore(&dated))
                     )
                 } else {
                     write!(
@@ -456,14 +460,15 @@ impl fmt::Display for RepairResult {
                         )
                     },
                 );
-                let done = if self.state == RepairState::Undone {
-                    "undid"
+                let (undid, deleted, brings) = if self.state == RepairState::Undone {
+                    ("undid", "deleted", "brings")
                 } else {
-                    "would undo"
+                    ("would undo", "would delete", "then brings")
                 };
                 write!(
                     formatter,
-                    "mxv {done} the restore of {name} that stopped: it deleted {made}. The archive stays whole, and `mxv restore {name}` brings the workspace back."
+                    "mxv {undid} the restore of {name} that stopped: it {deleted} {made}. The archive stays whole, and {} {brings} the workspace back.",
+                    calls::ticked(&calls::restore(name))
                 )
             }
             RepairState::Abandoned => write!(
@@ -476,6 +481,43 @@ impl fmt::Display for RepairResult {
             ),
         }
     }
+}
+
+/// Returns the sentence that names `repair`, which `mxv repair` leaves to
+/// another command. A removal deletes the workspace, so a person runs it once
+/// its dry run has named what goes.
+fn another(repair: &Repair) -> String {
+    match repair {
+        Repair::Archive(name) => format!(
+            "{} finishes the archive",
+            calls::ticked(&calls::archive(name.as_str()))
+        ),
+        Repair::Remove(name) => {
+            let remove = calls::remove(name.as_str());
+            format!(
+                "{} names what a removal deletes; {}",
+                calls::ticked(&calls::dry_run(remove.clone())),
+                calls::left_to_person(&remove, &RemoveFlags::default().goes())
+            )
+        }
+        Repair::Repair(name) => format!(
+            "{} names what a repair of them does",
+            calls::ticked(&calls::dry_run(calls::repair(name.as_str())))
+        ),
+        Repair::MoveAside(_) => repair_text(repair),
+    }
+}
+
+/// Returns the sentences about the deletion of each archive that a repair
+/// moved aside. The command deletes everything else that no record names too,
+/// so a person runs it.
+fn aside_deletion() -> String {
+    let call = Call::new(&["repair"]).flag("orphans").flag("delete_aside");
+    format!(
+        "{} lists these paths, with everything else that no record names. Once nobody needs any of it, {}",
+        calls::ticked(&calls::dry_run(call.clone())),
+        calls::left_to_person(&call, &orphans_goes(true, false))
+    )
 }
 
 /// Returns the question that the repair `planned` of `name` asks, or
@@ -554,6 +596,7 @@ pub(crate) fn repair(
     let result = match repaired {
         Repaired::Unchanged { repair } => RepairResult {
             repair: repair.as_ref().map(repair_text),
+            other: repair,
             ..RepairResult::new(&name, RepairState::Unchanged)
         },
         Repaired::MovedAside { kept, ignored, .. } => RepairResult {

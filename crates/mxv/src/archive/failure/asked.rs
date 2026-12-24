@@ -549,7 +549,7 @@ impl<'a> Asked<'a> {
 
 /// Returns each repository and mirror that held a pin of `archive` and is
 /// not there, so putting it back brings the pins back.
-fn lost(archive: &Archive) -> Vec<PathBuf> {
+pub(crate) fn lost(archive: &Archive) -> Vec<PathBuf> {
     let mut lost: Vec<PathBuf> = archive
         .checkouts
         .iter()

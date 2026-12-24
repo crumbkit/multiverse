@@ -55,3 +55,35 @@ fn a_table_pads_each_column_but_the_last_to_its_widest_cell_with_two_spaces_betw
     );
     assert!(super::text::table(&["name"], Vec::new()).is_empty());
 }
+
+#[test]
+fn the_note_of_a_definition_repeats_what_the_caller_gave_beside_json() {
+    use clap::Parser as _;
+
+    use crate::cli::{Cli, Verb};
+
+    for (given, printed) in [
+        (&[][..], ""),
+        (&["--repo", "a b"], " --repo 'a b'"),
+        (&["--repo=-n"], " --repo=-n"),
+        (
+            &["--unit", "web,api", "--mode", "local"],
+            " --unit web,api --mode local",
+        ),
+        (&["--mode", "production"], ""),
+    ] {
+        let line = ["mxv", "definition"].iter().chain(given);
+        let Verb::Definition(args) = Cli::try_parse_from(line).unwrap().verb else {
+            panic!("{given:?}");
+        };
+        let note = super::note(&args);
+        assert_eq!(
+            note,
+            format!(
+                "`mxv definition{printed} --json` prints every field, and `mxv schemas show mxv/definition/v1` prints the schema."
+            )
+        );
+        // The check knows the flag with its value in a word of its own.
+        crate::question::results_tests::check_text(&note.replace("--repo=-n", "--repo n"));
+    }
+}

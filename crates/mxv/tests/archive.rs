@@ -1015,7 +1015,7 @@ fn an_unfinished_archive_is_a_degraded_row_that_names_the_command_that_finishes_
         let row = &document["data"][0];
         assert_eq!(row["name"], "triage");
         assert_eq!(row["problem"], "the archive stopped before it finished");
-        assert_eq!(row["repair"], "mxv archive -w triage");
+        assert_eq!(row["repair"], "mxv archive --workspace triage");
     }
     let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
     assert_eq!(exit, 1, "{document}");
@@ -1050,7 +1050,10 @@ fn an_archive_stopped_after_it_deleted_the_checkout_names_archive_and_not_remove
         document["data"][0]["path"],
         setup.workspace().display().to_string()
     );
-    assert_eq!(document["data"][0]["repair"], "mxv archive -w triage");
+    assert_eq!(
+        document["data"][0]["repair"],
+        "mxv archive --workspace triage"
+    );
     let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     let (exit, document) = setup.run(&["list"]);
@@ -1494,7 +1497,7 @@ fn repair_of_an_unfinished_archive_names_the_command_that_finishes_it() {
     let (exit, document) = setup.run(&["repair", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     assert_eq!(document["data"]["state"], "unchanged", "{document}");
-    assert_eq!(document["data"]["repair"], "mxv archive -w triage");
+    assert_eq!(document["data"]["repair"], "mxv archive --workspace triage");
     assert!(setup.archive_record("triage").exists());
 }
 
@@ -2823,7 +2826,10 @@ fn a_workspace_removed_after_its_archive_retired_every_checkout_leaves_an_archiv
     let (exit, document) = setup.run(&["remove", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     let warned = warnings(&document);
-    assert!(warned.contains("mxv archive -w triage"), "{warned}");
+    assert!(
+        warned.contains("mxv archive --workspace triage"),
+        "{warned}"
+    );
     let (exit, document) = setup.run(&["archive", "-w", "triage", "--yes"]);
     assert_eq!(exit, 0, "{document}");
     let (exit, document) = setup.run(&["restore", "triage", "--yes"]);
@@ -2898,7 +2904,7 @@ fn the_unfinished_refusals_of_an_archive_whose_workspace_was_removed_name_mxv_re
         assert_eq!(document["code"], code, "{document}");
         let text = recovery(&document);
         assert!(text.contains("mxv repair triage"), "{text}");
-        assert!(!text.contains("mxv archive -w"), "{text}");
+        assert!(!text.contains("mxv archive --workspace"), "{text}");
     }
 }
 
@@ -3524,7 +3530,7 @@ fn an_archive_that_deleted_no_checkout_is_listed_with_repair_and_abandoned_by_it
         assert_eq!(row["name"], "triage", "{args:?}");
         assert_eq!(
             row["problem"],
-            "the archive stopped before it deleted any checkout; `mxv archive -w triage` carries it on instead",
+            "the archive stopped before it deleted any checkout; `mxv archive --workspace triage` carries it on instead",
             "{args:?}"
         );
         assert_eq!(row["repair"], "mxv repair triage", "{args:?}");
@@ -3565,7 +3571,10 @@ fn restore_and_remove_archived_name_repair_for_an_archive_that_deleted_no_checko
         assert_eq!(exit, 1, "{args:?}: {document}");
         let text = recovery(&document);
         assert!(text.contains("mxv repair triage"), "{args:?}: {text}");
-        assert!(!text.contains("mxv archive -w"), "{args:?}: {text}");
+        assert!(
+            !text.contains("mxv archive --workspace"),
+            "{args:?}: {text}"
+        );
     }
     assert!(setup.archive_record("triage").exists());
 }
