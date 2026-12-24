@@ -96,9 +96,10 @@ workspace may need to act on.
 ### Fixed
 
 - The line that mxv teaches for entering a workspace is now `mxv cd NAME && cd
-  "$(mxv cd NAME)"`. The line that it taught before stayed in the current
-  directory and succeeded when `mxv cd` failed, so the next command ran in the
-  wrong directory. `mxv cd` itself does not change.
+  "$(mxv cd NAME)"`. In sh, bash and zsh, the line that it taught before stayed
+  in the current directory and succeeded when `mxv cd` failed, so the next
+  command ran in the wrong directory. fish refuses `cd ""`, so the line failed
+  there. `mxv cd` itself does not change.
   - The new line stands in `mxv cd --help`, the mxv skill, the README and the
     `AGENTS.md` that mxv writes into a workspace. The `AGENTS.md` of an existing
     workspace keeps the old line until `mxv add` writes the file again. `mxv

@@ -3332,7 +3332,9 @@ An archive record holds at most 1 MiB. A workspace whose record would be
 larger refuses with `mxv::archive::record_too_large` before anything changes,
 so move or delete some of its extra files. An `AGENTS.md` that you edited is
 kept and restored as you left it. mxv writes a new one only in place of a file
-that still holds what mxv generated.
+that still holds what this version of mxv generates. A file that an older mxv
+generated can differ from that, and mxv then keeps and restores it as if you
+had edited it.
 
 A clone's remotes other than `origin` do not come back. Neither do its hooks,
 the keys of its local git configuration that a new clone does not write, and
