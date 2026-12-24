@@ -1388,7 +1388,19 @@ would not get the terminal it expects.
 A command that the cancel kills may leave the terminal in raw mode.
 
 These are the known limits of the scopes. A descendant that starts its own
-session leaves the group and survives. A terminal command's descendants
+session, or that calls `setpgid` to start a process group of its own, such as
+a background job of a shell with job control (`sh -m`), leaves the group and
+survives the cancel, the deadline and the command's exit. For a sandboxed
+command, phase signals only the group that the session's leader leads, so
+another group inside that session survives too, still under the sandbox.
+Once the command has exited, by itself or after a stop, phase kills what is
+left of its group or session group with `KILL` at once, with no `TERM` first
+and no kill wait, because crumbkit-process gives no grace after the leader's
+exit, so such a process cannot clean up. A command without a terminal runs
+in a group of its own, which no signal to the host program's group reaches,
+so a host program that a supervisor stops by signalling its group sets the
+cancel flag on `SIGINT`, `SIGHUP` and `SIGQUIT` as well as `SIGTERM`, and a
+`SIGKILL` of that group leaves the command running. A terminal command's descendants
 survive a `SIGTERM` to the host program, though the terminal's Ctrl-C
 reaches them. A `SIGKILL` of the host program leaves the command running,
 because macOS has no parent-death signal.

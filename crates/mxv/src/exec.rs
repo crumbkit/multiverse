@@ -370,14 +370,16 @@ pub(crate) fn agent_marker() -> Option<AgentMarker> {
 /// streams, and opens the command's work in [`crate::signals`] while it
 /// runs.
 ///
-/// An unsandboxed command with a terminal shares mxv's process group, so
-/// the terminal's signals reach it directly. One without a terminal runs in
-/// a process group of its own, which phase ends when the command exits or
-/// is cancelled. For either, a `SIGINT`, `SIGHUP` or `SIGQUIT` that
-/// reaches mxv leaves mxv waiting for the command, and only a `SIGTERM` to
-/// mxv sets the cancel flag. A
-/// sandboxed command runs in a session of its own, which the terminal's
-/// signals do not reach, so each of the four signals sets the cancel flag.
+/// An unsandboxed command with a terminal, as a standard stream or as
+/// mxv's controlling terminal, shares mxv's process group, so the
+/// terminal's signals reach it directly. A `SIGINT`, `SIGHUP` or `SIGQUIT`
+/// that reaches mxv then leaves mxv waiting for the command, and only a
+/// `SIGTERM` to mxv sets the cancel flag. One without a terminal runs in a
+/// process group of its own, which phase ends when the command exits or is
+/// cancelled, and which no signal to mxv's group reaches, so each of the
+/// four signals sets the cancel flag. A sandboxed command runs in a session
+/// of its own, which the terminal's signals do not reach, so each of the
+/// four signals sets the cancel flag.
 /// phase then stops the command, and its process group when it has one of
 /// its own. A signal that mxv started out ignoring stays ignored in the
 /// command, and a signal that mxv takes resets to its default action in
@@ -392,13 +394,13 @@ pub(crate) fn agent_marker() -> Option<AgentMarker> {
 /// ran.
 fn hand_over(exec: Exec<'_>, command: Vec<String>) -> Result<(ExecEnd, bool), multiverse::Error> {
     let cancel = Cancel::new();
+    let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
     let kind = if exec.sandboxed() {
         Kind::SandboxedCommand
     } else {
-        Kind::Command
+        Kind::Command.in_own_group(multiverse::phase::exec_runs_in_own_group(terminal))
     };
     let cancelling = Cancelling::open(kind, &cancel);
-    let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
     let end = exec.run(command, terminal, agent_marker(), &cancel);
     let heard = cancelling.end().heard;
     Ok((end?, heard))

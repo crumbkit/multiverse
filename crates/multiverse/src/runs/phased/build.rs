@@ -29,16 +29,30 @@
 //! - A build that survives a `SIGKILL` of mxv runs on, uncounted, because
 //!   macOS has no parent-death signal. A small supervising process that holds
 //!   the place and outlives mxv would replace this.
-//! - A build runs in a process group of its own, and phase stops what is
-//!   left of that group when the build exits, so a compiler's daemon that
+//! - A build runs in a process group of its own, and phase kills what is
+//!   left of that group with `KILL`, with no `TERM` first, when the build
+//!   exits, so a compiler's daemon that
 //!   stays in the group ends with the build, and mxv writes a line that
 //!   says so to the build's output. A process that starts a session of its
 //!   own leaves the group and runs on. When it keeps the build's output
-//!   open, phase reads that output for at most one second
-//!   (`crumbkit_process::DRAIN_GRACE`) after the build exits. After that
+//!   open, phase reads that output for at most two seconds after the build
+//!   exits: up to one second (`crumbkit_process::REAP_GRACE`) while the
+//!   build's group empties, and one more (`crumbkit_process::DRAIN_GRACE`). After that
 //!   the pipe has no reader, so the process's next write fails, and by
 //!   default it dies of `SIGPIPE`. Giving each build a log file of its own,
 //!   which needs no copying, would replace this.
+//! - A build's output reaches the admission's stream through a queue of at
+//!   most [`MOST_QUEUED`](output::MOST_QUEUED) bytes and a thread of its own, so a stream that
+//!   stops accepting writes, such as a pipe whose reader has paused, does
+//!   not hold the build past its deadline or a cancel. While the queue is
+//!   full, phase's reader of the build's output waits for room until the
+//!   deadline passes or the build is cancelled, and then drops what the
+//!   build writes, so a build that writes while the stream is stuck waits
+//!   until its deadline. Once phase returns, mxv waits at most
+//!   [`OUTPUT_GRACE`](output::OUTPUT_GRACE) for the queue to reach the stream, and leaves the
+//!   rest to the thread, which writes it if the stream accepts writes
+//!   again before mxv exits. Writing each build's output to a log file of
+//!   its own would replace this.
 //! - A sandboxed build that itself exits with the launcher's status 78 is
 //!   reported as unable to start. A status that only the launcher can give
 //!   would replace this.
@@ -46,7 +60,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use phase::keeper::SANDBOX_REFUSED;
@@ -71,8 +85,11 @@ use crate::runs::{ProcessNote, Runs, WorkspaceLock};
 use crate::service::Backend;
 use crate::store::Store;
 
+mod output;
 #[cfg(test)]
 mod tests;
+
+use output::BuildOutput;
 
 /// What [`Admission::admit`] asks for: one place for all of a command's
 /// builds.
@@ -258,7 +275,11 @@ impl Builds<'_> {
                 reason: "the process's name is not one that phase can run".to_owned(),
             }));
         };
-        let output = Arc::new(Mutex::new(self.admission.output()));
+        let Ok(output) = BuildOutput::start(self.admission.output()) else {
+            return Ok(Some(BuildStop::Unstartable {
+                reason: "mxv could not start the thread that copies the build's output".to_owned(),
+            }));
+        };
         let sandboxed = self
             .runs
             .phase
@@ -268,7 +289,7 @@ impl Builds<'_> {
             app,
             process,
             step.command.words().to_vec(),
-            copied_to(&output),
+            self.copied_to(&output),
         )
         .with_variables(self.variables.to_vec())
         .with_deadline(self.deadline);
@@ -279,20 +300,18 @@ impl Builds<'_> {
             clock::now() + EXEC_WAIT,
             self.cancel,
         );
+        if let Ok(finished) = &ended
+            && finished.survivors()
+        {
+            let line = format!(
+                "mxv stopped processes that the build of {} left running.\n",
+                step.process
+            );
+            output.add(line.into_bytes(), self.deadline, self.cancel);
+        }
+        output.finish();
         match ended {
-            Ok(finished) => {
-                if finished.survivors() {
-                    write_to(
-                        &output,
-                        format!(
-                            "mxv stopped processes that the build of {} left running.\n",
-                            step.process
-                        )
-                        .as_bytes(),
-                    );
-                }
-                Ok(self.ended(&finished, sandboxed))
-            }
+            Ok(finished) => Ok(self.ended(&finished, sandboxed)),
             Err(PhaseError::ExecUnstartable { reason, .. }) => {
                 Ok(Some(BuildStop::Unstartable { reason }))
             }
@@ -348,23 +367,18 @@ impl Builds<'_> {
     }
 }
 
-/// Returns the streams of a build: empty standard input, and both output
-/// streams copied as whole lines to `output`. They are
-/// [`ExecIo::Copied`], so the build runs in a process group of its own,
-/// which phase ends on a cancel, at the deadline and when the build exits.
-fn copied_to(output: &Arc<Mutex<Box<dyn Write + Send>>>) -> ExecIo {
-    let output = Arc::clone(output);
-    ExecIo::copied(move |bytes| write_to(&output, bytes))
-}
-
-/// Writes `bytes` to `output`. A write that fails is ignored, so a closed
-/// standard error does not end the build.
-fn write_to(output: &Mutex<Box<dyn Write + Send>>, bytes: &[u8]) {
-    // BASE-50: a holder only writes bytes to the stream, so a panic while it
-    // held the lock leaves nothing half changed.
-    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
-    drop(output.write_all(bytes));
-    drop(output.flush());
+impl Builds<'_> {
+    /// Returns the streams of a build: empty standard input, and both
+    /// output streams copied as whole lines to `output`. They are
+    /// [`ExecIo::Copied`], so the build runs in a process group of its own,
+    /// which phase ends on a cancel, at the deadline and when the build
+    /// exits.
+    fn copied_to(&self, output: &Arc<BuildOutput>) -> ExecIo {
+        let output = Arc::clone(output);
+        let deadline = self.deadline;
+        let cancel = self.cancel.clone();
+        ExecIo::copied(move |bytes| output.add(bytes.to_vec(), deadline, &cancel))
+    }
 }
 
 impl Runs {

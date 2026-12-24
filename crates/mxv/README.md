@@ -478,9 +478,13 @@ output, and a build never holds the terminal. A build runs in a process group
 of its own, and mxv stops a process that the build left in that group when the
 build exits, and writes `mxv stopped processes that the build of <process> left
 running.` to the build's output. A process that starts its own session runs on.
-When it keeps the build's pipe open, mxv reads the pipe for at most one second
-after the build exits. After that a write to the pipe fails, and by default the
-process dies of `SIGPIPE`.
+When it keeps the build's pipe open, mxv reads the pipe for at most two seconds
+after the build exits: up to one second while it waits for the build's process
+group to empty, and one more. After that a write to the pipe fails, and by
+default the process dies of `SIGPIPE`. A process that the build left in its
+group gets `SIGKILL` with no `SIGTERM` first. When mxv's standard error stops
+accepting writes, up to 1 MiB of a build's output waits for it; past that the
+build waits for room until its deadline, and mxv then drops its output.
 
 A build that fails stops the command before it has stopped, started or replaced
 anything, so running units keep running:
@@ -767,18 +771,28 @@ treats any command typed in a terminal that an agent opened as run by that
 agent, even when a person types it. `mxv up` does not pass `AI_AGENT` to the
 units it starts.
 
-A Ctrl-C at a terminal reaches the task directly, because the task shares
-mxv's process group. mxv sends the task nothing more, waits for it to end, and
-exits with its exit code, as `mxv exec` does. `SIGINT`, `SIGHUP` and `SIGQUIT`
-sent to mxv alone do not stop the task, and mxv waits for it. When something
+A Ctrl-C at a terminal reaches the task directly, because a task with a
+terminal, as a standard stream or as mxv's controlling terminal, shares mxv's
+process group. mxv sends the task nothing more, waits for it to end, and exits
+with its exit code, as `mxv exec` does. `SIGINT`, `SIGHUP` and `SIGQUIT` sent
+to mxv alone do not stop such a task, and mxv waits for it. When something
 sends `SIGTERM` to mxv alone, mxv sends the task `SIGTERM`, sends it `SIGKILL`
 when it still runs 5 seconds later, ends its deadband place once the task has
 ended, and then ends as `SIGTERM` ends it, which a shell reports as 143. A
 process that a task with a terminal started can outlive it, because mxv signals
-that task alone. A task whose standard input, output and error are not
-terminals runs in a process group of its own, and mxv stops that whole group
-when the task ends or `SIGTERM` reaches mxv. When something sends `SIGKILL` to mxv, the place is freed and the task
-runs on, no longer counted by deadband. mxv does not hold the workspace's lock while a task runs, so `mxv up` and
+that task alone.
+
+When none of mxv's standard input, output and error is a terminal and mxv has
+no controlling terminal, as under an agent or a CI job, the task runs in a
+process group of its own. No signal to mxv's process group reaches it, so
+`SIGINT`, `SIGHUP` and `SIGQUIT` to mxv stop it as `SIGTERM` does, and mxv
+then exits with the task's status. When the task ends, mxv sends `SIGKILL` to
+what is left of its group, with no `SIGTERM` first, so a process that it
+started in the background does not outlive it. A process that starts a session
+or a process group of its own, such as a background job of a shell with job
+control, leaves the group and runs on. When something sends `SIGKILL` to mxv,
+or to mxv's process group, the place is freed and the task runs on, no longer
+counted by deadband. mxv does not hold the workspace's lock while a task runs, so `mxv up` and
 `mxv down` still work.
 
 ### Containers
@@ -1529,7 +1543,17 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     `deadband run -- mxv exec -- cargo test` holds one place while cargo uses
     every core. Write `mxv exec -- cargo test` and let it take the place.
   - A Ctrl-C at a terminal reaches a command with no UNIT directly, and mxv
-    waits for it to end. mxv holds the workspace's lock only until the
+    waits for it to end.
+  - When none of mxv's standard input, output and error is a terminal and
+    mxv has no controlling terminal, as under an agent or a CI job, an
+    unsandboxed command runs in a process group of its own, with a UNIT or
+    without. `SIGINT`, `SIGHUP`, `SIGQUIT` and `SIGTERM` to mxv stop it, and
+    when it ends mxv sends `SIGKILL` to what is left of its group, with no
+    `SIGTERM` first, so its background processes do not outlive it. For a
+    container's command only the local `docker exec` client is in that
+    group, so a process that the command starts inside the container runs
+    on. A process that starts a session or a process group of its own runs
+    on too. mxv holds the workspace's lock only until the
     command starts, so `mxv up` and `mxv down` still work, and `mxv down`
     does not stop the command. `mxv remove` and `mxv archive` do not wait
     for the command and take its directory away, so end it before you run

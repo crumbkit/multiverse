@@ -1344,10 +1344,8 @@ fn a_cancelled_command_with_copied_output_leaves_no_process_of_its_group() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn a_cancelled_sandboxed_command_leaves_no_process_of_its_session() {
-    use crate::sandbox::{Platform, platform};
-
-    if !matches!(platform(), Platform::Available(_)) {
+fn a_cancelled_sandboxed_command_leaves_no_process_of_its_group() {
+    if !sandbox_runs("a_cancelled_sandboxed_command_leaves_no_process_of_its_group") {
         return;
     }
     let (phase, plan, _root) = workspace(true);
@@ -1389,6 +1387,152 @@ fn a_cancelled_sandboxed_command_leaves_no_process_of_its_session() {
         output.text()
     );
     assert_ends(child, "the sandboxed command's child survived the cancel");
+}
+
+/// Reports whether this machine can apply the sandbox, so that the test
+/// `test` can run. On CI, where `CI` is set and the sandbox must be
+/// available, a missing sandbox fails the test, so a passing CI run ran it.
+/// Elsewhere the test prints that it skipped, and returns.
+#[cfg(target_os = "macos")]
+fn sandbox_runs(test: &str) -> bool {
+    use crate::sandbox::{Platform, platform};
+
+    runs_when(
+        matches!(platform(), Platform::Available(_)),
+        test,
+        "the sandbox is unavailable",
+    )
+}
+
+/// Reports whether `holds`, the precondition of the test `test`, which
+/// `missing` describes when it fails, lets the test run. On CI, where `CI`
+/// is set, a missing precondition fails the test. Elsewhere the test prints
+/// a line that says it skipped, which `cargo nextest run --no-capture`
+/// shows.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "a test that skips says so on standard output"
+)]
+fn runs_when(holds: bool, test: &str, missing: &str) -> bool {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test reads CI to learn whether a missing precondition fails it"
+    )]
+    let on_ci = std::env::var_os("CI").is_some_and(|value| !value.is_empty());
+    assert!(holds || !on_ci, "{test} cannot run on CI: {missing}");
+    if !holds {
+        println!("skipped: {test}: {missing}");
+    }
+    holds
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_command_that_exits_leaves_no_background_process_of_its_group() {
+    if !sandbox_runs("a_sandboxed_command_that_exits_leaves_no_background_process_of_its_group") {
+        return;
+    }
+    let (phase, plan, _root) = workspace(true);
+    let (io, output) = copied();
+    let request = ExecRequest::new(
+        "api".parse().unwrap(),
+        "server".parse().unwrap(),
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "/bin/sleep 30 & echo $!".into(),
+        ],
+        io,
+    );
+
+    let finished = phase
+        .exec(
+            &plan,
+            request,
+            &greeting(),
+            Instant::now() + Duration::from_secs(10),
+            &Cancel::new(),
+        )
+        .unwrap();
+
+    assert_eq!(finished.outcome(), ExecOutcome::Ended, "{}", output.text());
+    assert!(finished.survivors(), "{}", output.text());
+    assert_ends(
+        first_pid(&output),
+        "the sandboxed command's background process outlived it",
+    );
+}
+
+#[test]
+fn an_output_function_that_panics_makes_the_command_unstartable_and_is_not_called_again() {
+    let state = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir().unwrap();
+    let (phase, plan) = world(state.path(), checkout.path(), None);
+    let calls = Arc::new(Mutex::new(0_u32));
+    let counted = Arc::clone(&calls);
+    let io = ExecIo::copied(move |_| {
+        *counted.lock().unwrap() += 1;
+        panic!("the output function fails");
+    });
+    // The first line reaches the function, and the end of standard error,
+    // which has no line end, is left for after the command ends.
+    let request = ExecRequest::new(
+        "api".parse().unwrap(),
+        "server".parse().unwrap(),
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "echo a-line; printf no-line-end >&2".into(),
+        ],
+        io,
+    );
+
+    let ended = phase.exec(
+        &plan,
+        request,
+        &greeting(),
+        Instant::now() + Duration::from_secs(10),
+        &Cancel::new(),
+    );
+
+    assert_eq!(ended.unwrap_err().code(), "phase::exec::unstartable");
+    assert_eq!(*calls.lock().unwrap(), 1);
+}
+
+#[test]
+fn the_scope_of_a_command_follows_its_session_its_streams_and_the_callers_terminal() {
+    use crumbkit_process::Scope;
+
+    use super::{Terminals, scope};
+
+    let none = Terminals {
+        stream: false,
+        controlling: false,
+    };
+    let controlling = Terminals {
+        stream: false,
+        controlling: true,
+    };
+    let stream = Terminals {
+        stream: true,
+        controlling: true,
+    };
+    let inherit = |terminal| ExecIo::Inherit { terminal };
+    let rows = [
+        (Session::Caller, inherit(false), none, Scope::Group),
+        (Session::Caller, inherit(false), controlling, Scope::Child),
+        (Session::Caller, inherit(false), stream, Scope::Child),
+        (Session::Caller, inherit(true), none, Scope::Child),
+        (Session::Caller, dropped(), stream, Scope::Group),
+        (Session::Own, inherit(false), none, Scope::Session),
+        (Session::Own, inherit(false), controlling, Scope::Session),
+        (Session::Own, dropped(), stream, Scope::Session),
+    ];
+
+    for (session, io, terminals, expected) in rows {
+        let found = scope(session, &io, || terminals);
+        assert_eq!(found, expected, "{session:?} {io:?} {terminals:?}");
+    }
 }
 
 #[test]

@@ -507,7 +507,9 @@ fn run_task(
 /// through deadband when `gate` is true, and returns how it ended and
 /// whether a signal reached mxv while it ran. `kind` says which signals to
 /// mxv cancel it: a `SIGTERM` cancels a task of `mxv run` and a command of
-/// `mxv exec` alike.
+/// `mxv exec` alike, and when phase runs it in a process group of its own,
+/// because it has no terminal, `SIGINT`, `SIGHUP` and `SIGQUIT` cancel it
+/// too.
 pub(crate) fn run_start(
     context: &mut Context,
     environment: &Environment,
@@ -554,8 +556,9 @@ pub(crate) fn run_start(
     // A person who runs a task in a workspace is using it, so mxv touches
     // it while the task runs.
     let _toucher = runs.keep_touched(&record.name, processes::TOUCH_EVERY);
-    let mut admission = Deadband::for_task(environment, gate, kind);
     let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
+    let kind = kind.in_own_group(multiverse::phase::exec_runs_in_own_group(terminal));
+    let mut admission = Deadband::for_task(environment, gate, kind);
     let ended = prepared
         .run(&mut admission, terminal, agent_marker())
         .map_err(MxvFailure::from)?;

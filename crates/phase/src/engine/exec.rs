@@ -32,7 +32,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Command, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -140,17 +142,21 @@ pub enum ExecIo {
     /// When none of the caller's standard streams is a terminal and the
     /// caller has no controlling terminal, such as a command whose caller
     /// runs under a service, an agent or a CI job, the command runs in a
-    /// process group of its own. A cancel or the deadline then ends
-    /// the whole group, and so does the command's own exit: a process that
-    /// it left running in its group is stopped when it exits, and
-    /// [`ExecFinished::survivors`] reports that one was.
+    /// process group of its own, which [`exec_runs_in_own_group`] reports.
+    /// A cancel or the deadline then ends the whole group, and so does the
+    /// command's own exit: a process that it left running in its group is
+    /// killed with `KILL` when it exits, with no `TERM` first, and
+    /// [`ExecFinished::survivors`] reports that one was. No signal to the
+    /// caller's process group reaches such a command, so the caller should
+    /// set the cancel flag on `SIGINT`, `SIGHUP` and `SIGQUIT` as well as
+    /// on `SIGTERM`.
     ///
     /// A sandboxed host command runs in a session of its own, which its
     /// launcher starts before it applies the sandbox, so the command has no
     /// controlling terminal and cannot push input into the caller's shell.
     /// The terminal's Ctrl-C then reaches only the caller, so the caller
-    /// should set the cancel flag on `SIGINT`, and `exec` ends the
-    /// command's whole session group. [`Phase::exec_sandboxed`] tells the
+    /// should set the cancel flag on `SIGINT`, and `exec` ends the process
+    /// group that the session's leader leads. [`Phase::exec_sandboxed`] tells the
     /// caller which case applies. `exec` refuses a sandboxed host command
     /// with [`PhaseError::ExecNeedsTerminal`] when `terminal` holds, or
     /// when any of the caller's standard input, output and error is a
@@ -689,8 +695,29 @@ pub(crate) struct Stop<'a> {
     pub(crate) deadline: Option<Instant>,
 }
 
+/// What [`scope`] needs to know of the caller's terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Terminals {
+    /// Whether any of the caller's standard input, output and error is a
+    /// terminal.
+    pub(crate) stream: bool,
+    /// Whether the caller's session has a controlling terminal.
+    pub(crate) controlling: bool,
+}
+
+impl Terminals {
+    /// Returns what the caller's own streams and session hold.
+    fn caller() -> Self {
+        Self {
+            stream: caller_has_terminal(),
+            controlling: caller_has_controlling_terminal(),
+        }
+    }
+}
+
 /// Returns the processes that [`run`] holds and signals for a command
-/// whose session is `session` and whose streams are `io`.
+/// whose session is `session` and whose streams are `io`. `terminals`
+/// reports the caller's terminal, and is asked only for inherited streams.
 ///
 /// A command that starts its own session, as the sandbox's launcher does,
 /// gets [`Scope::Session`], because a process that leads a group cannot
@@ -699,16 +726,41 @@ pub(crate) struct Stop<'a> {
 /// in a group of its own it would be in the terminal's background, and its
 /// first read of the terminal, or its first change to it, would stop it
 /// with `SIGTTIN` or `SIGTTOU`. Every other command gets [`Scope::Group`].
-fn scope(session: Session, io: &ExecIo) -> Scope {
+pub(crate) fn scope(session: Session, io: &ExecIo, terminals: impl FnOnce() -> Terminals) -> Scope {
     match (session, io) {
         (Session::Own, _) => Scope::Session,
-        (Session::Caller, ExecIo::Inherit { terminal })
-            if *terminal || caller_has_terminal() || caller_has_controlling_terminal() =>
-        {
-            Scope::Child
+        (Session::Caller, ExecIo::Inherit { terminal }) => {
+            let found = terminals();
+            if *terminal || found.stream || found.controlling {
+                Scope::Child
+            } else {
+                Scope::Group
+            }
         }
-        (Session::Caller, ExecIo::Inherit { .. } | ExecIo::Copied { .. }) => Scope::Group,
+        (Session::Caller, ExecIo::Copied { .. }) => Scope::Group,
     }
+}
+
+/// Reports whether an unsandboxed command, or a container's `docker exec`,
+/// that [`Phase::exec`](crate::Phase::exec) runs with
+/// [`ExecIo::Inherit`] and `terminal` runs in a process group of its own.
+/// It does when `terminal` is false, none of the caller's standard input,
+/// output and error is a terminal, and the caller's session has no
+/// controlling terminal, as under a service, an agent or a CI job.
+///
+/// No terminal signals such a group, so a signal that reaches the caller's
+/// process group, such as a `SIGINT` that a supervisor sends to the
+/// caller's group, does not reach the command. The caller should then set
+/// the cancel flag on `SIGINT`, `SIGHUP` and `SIGQUIT` as well as on
+/// `SIGTERM`. A sandboxed command always runs in a session of its own,
+/// which [`Phase::exec_sandboxed`](crate::Phase::exec_sandboxed) reports.
+#[must_use]
+pub fn exec_runs_in_own_group(terminal: bool) -> bool {
+    scope(
+        Session::Caller,
+        &ExecIo::Inherit { terminal },
+        Terminals::caller,
+    ) == Scope::Group
 }
 
 /// Runs `command` through `crumbkit_process::run` with `io` as its streams
@@ -718,8 +770,8 @@ fn scope(session: Session, io: &ExecIo) -> Scope {
 /// sends `TERM` to the processes of its scope, waits up to the kill wait
 /// for the command to exit, and then sends `KILL`. Once the command has
 /// exited, by itself or not, the run kills what is left of its group or
-/// session group and waits for it, for at most one second
-/// (`crumbkit_process::REAP_GRACE`). A command in the caller's process
+/// session group with `KILL`, with no `TERM` first, and waits for it, for
+/// at most one second (`crumbkit_process::REAP_GRACE`). A command in the caller's process
 /// group receives the signals alone, so processes that it started may
 /// survive it. When the cancel flag is already set, `run` starts nothing,
 /// and returns [`never_started`]'s end.
@@ -744,7 +796,7 @@ pub(crate) fn run(
     let mut options = RunOptions::new()
         .cancel(stop.cancel.runs())
         .escalation(Escalation::default().step(Signal::Terminate, stop.kill_wait))
-        .scope(scope(session, &io))
+        .scope(scope(session, &io, Terminals::caller))
         .report_survivors();
     if let Some(deadline) = stop.deadline {
         options = options.deadline(deadline);
@@ -773,12 +825,17 @@ pub(crate) fn run(
         clippy::disallowed_methods,
         reason = "no limit: the caller's command runs until it ends or `cancel` stops it, and crates/phase/src/engine/exec.rs starts the command of Phase::exec and waits for it (PROC-1)"
     )]
-    let ran = crumbkit_process::run(command, &options);
+    let ran = crumbkit_process::run(command, &options)?;
     // Every thread of the run has ended, so no chunk arrives after this.
     if let Some(joiner) = joiner {
         joiner.finish();
+        if joiner.panicked() {
+            return Err(RunError::Run(std::io::Error::other(
+                "the function that receives the command's output panicked",
+            )));
+        }
     }
-    Ok(finished(&ran?))
+    Ok(finished(&ran))
 }
 
 /// Returns phase's report of a run that `crumbkit_process::run` followed to
@@ -814,9 +871,15 @@ enum Stream {
 
 /// Joins the chunks of a command's two output streams into whole lines,
 /// and gives them to one output function, one call at a time.
+///
+/// A call of the output function that panics is caught, and the joiner
+/// calls the function no more, so the command runs to its end with its
+/// output dropped, and [`run`] reports the panic once it has been reaped.
 struct Joiner {
     /// The output function, which the lock lets one thread call at a time.
     output: Mutex<ExecOutput>,
+    /// Whether a call of the output function panicked.
+    panicked: AtomicBool,
     /// The bytes of standard output after its last line end.
     out: Mutex<Vec<u8>>,
     /// The bytes of standard error after its last line end.
@@ -828,6 +891,7 @@ impl Joiner {
     fn new(output: ExecOutput) -> Self {
         Self {
             output: Mutex::new(output),
+            panicked: AtomicBool::new(false),
             out: Mutex::new(Vec::new()),
             err: Mutex::new(Vec::new()),
         }
@@ -877,11 +941,25 @@ impl Joiner {
         pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Calls the output function with `bytes`, while no other thread does.
+    /// Reports whether a call of the output function panicked.
+    fn panicked(&self) -> bool {
+        self.panicked.load(Ordering::SeqCst)
+    }
+
+    /// Calls the output function with `bytes`, while no other thread does,
+    /// unless an earlier call panicked. A call that panics is caught and
+    /// recorded.
     fn give(&self, bytes: &[u8]) {
         // BASE-50: the lock guards no data, only the order of the calls, so
         // a call that panicked leaves nothing to repair.
         let output = self.output.lock().unwrap_or_else(PoisonError::into_inner);
-        output(bytes);
+        if self.panicked() {
+            return;
+        }
+        // The function is not called again after a panic, so no state that
+        // the panic left half-changed is seen again.
+        if catch_unwind(AssertUnwindSafe(|| output(bytes))).is_err() {
+            self.panicked.store(true, Ordering::SeqCst);
+        }
     }
 }

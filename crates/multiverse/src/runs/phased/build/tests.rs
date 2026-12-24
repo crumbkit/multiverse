@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use phase::{Cancel, VariableName, WorkspaceId};
@@ -49,6 +49,8 @@ struct Recording {
     interrupt_at_end: bool,
     /// What the builds wrote.
     written: Arc<Mutex<Vec<u8>>>,
+    /// Whether writing a build's output blocks until the test releases it.
+    stuck: Option<Arc<Mutex<mpsc::Receiver<()>>>>,
 }
 
 /// A stream that keeps what it is given.
@@ -57,6 +59,21 @@ struct Kept(Arc<Mutex<Vec<u8>>>);
 impl Write for Kept {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A stream whose first write blocks until the sender of its receiver
+/// closes.
+struct Stuck(Arc<Mutex<mpsc::Receiver<()>>>);
+
+impl Write for Stuck {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let _ = self.0.lock().unwrap().recv();
         Ok(bytes.len())
     }
 
@@ -103,7 +120,10 @@ impl Admission for Recording {
     }
 
     fn output(&self) -> Box<dyn Write + Send> {
-        Box::new(Kept(Arc::clone(&self.written)))
+        match &self.stuck {
+            Some(receiver) => Box::new(Stuck(Arc::clone(receiver))),
+            None => Box::new(Kept(Arc::clone(&self.written))),
+        }
     }
 }
 
@@ -475,6 +495,38 @@ fn a_build_past_its_deadline_stops_timed_out() {
     let took = started.elapsed();
     assert_eq!(ended, BuildEnded::TimedOut("api".to_owned()));
     assert!(took < Duration::from_secs(20), "{took:?}");
+    assert_eq!(admission.log.borrow().ended, [None]);
+}
+
+#[test]
+fn the_deadline_ends_a_build_whose_output_nobody_reads() {
+    let mut world = World::new();
+    let (keep, receiver) = mpsc::channel::<()>();
+    let mut admission = Recording {
+        stuck: Some(Arc::new(Mutex::new(receiver))),
+        ..Recording::default()
+    };
+    // The stream is released once the build returns, or after 15 seconds,
+    // so a build that waits for it fails this test rather than hanging it.
+    let (returned, wait) = mpsc::channel::<()>();
+    let release = std::thread::spawn(move || {
+        let _ = wait.recv_timeout(Duration::from_secs(15));
+        drop(keep);
+    });
+    let runs = world.runs().with_build_wait(Duration::from_millis(300));
+    let script = "while :; do echo the-pipe-fills; done";
+    let started = Instant::now();
+
+    let ended = world.build(&runs, &process("api", script, ""), &mut admission);
+
+    let took = started.elapsed();
+    drop(returned);
+    release.join().unwrap();
+    assert_eq!(ended, BuildEnded::TimedOut("api".to_owned()));
+    assert!(
+        took < Duration::from_secs(10),
+        "the 300 ms deadline took {took:?}"
+    );
     assert_eq!(admission.log.borrow().ended, [None]);
 }
 

@@ -418,59 +418,21 @@ fn json_is_refused_for_a_task_because_the_task_owns_the_output() {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test starts mxv as a child so that it can signal it"
-)]
-fn sigint_to_mxv_alone_leaves_the_task_running_and_mxv_ends_with_its_exit_code() {
+fn sigint_to_mxv_alone_stops_a_task_without_a_terminal_and_mxv_ends_with_its_status() {
+    // mxv runs in a session of its own with no terminal, so the task runs in
+    // a process group of its own, which no signal to mxv's group reaches,
+    // and mxv cancels it on SIGINT. A task with a terminal shares mxv's
+    // group, the terminal signals it, and mxv leaves the cancel flag alone,
+    // which the signals module's tests cover.
     let setup = Setup::new();
-    let checkout = setup.workspace(
-        "triage",
-        Some(&task(
-            "check",
-            "touch started; while [ ! -e finish ]; do sleep 0.05; done; exit 3",
-        )),
-    );
-    let root = setup.root();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_mxv"))
-        .args(["run", "-w", "triage", "check"])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", PATH)
-        .envs(GIT_ENV.iter().copied())
-        .env("HOME", &root)
-        .env("XDG_CONFIG_HOME", root.join("config"))
-        .env("XDG_STATE_HOME", root.join("state"))
-        .env("MXV_ROOT", root.join("workspaces"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let started = Instant::now();
-    while !checkout.join("started").exists() {
-        assert!(started.elapsed() < MOST_WAIT, "the task never started");
-        std::thread::yield_now();
-    }
-    let killed = std::process::Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
-    std::thread::sleep(SIGNAL_SETTLES);
-    assert!(
-        child.try_wait().unwrap().is_none(),
-        "mxv ended on SIGINT before the task did"
-    );
-    write_file(checkout.join("finish"), "").unwrap();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(started.elapsed() < MOST_WAIT, "mxv never ended");
-        std::thread::yield_now();
-    };
-    assert_eq!(status.code(), Some(3));
+    let checkout = setup.workspace("triage", Some(&task("check", &waits_for_finish(""))));
+    let mut started = Started::in_session(&setup, checkout, &["run", "-w", "triage", "check"]);
+
+    started.signal("-INT");
+    let status = started.ended();
+
+    assert_eq!(status.code(), Some(128 + SIGTERM), "{status:?}");
+    assert!(!started.script_runs(), "the task outlived mxv");
 }
 
 /// How long phase waits after it sends a cancelled task `TERM` before it
@@ -479,6 +441,11 @@ const KILL_WAIT: Duration = Duration::from_secs(5);
 
 /// The number of `SIGTERM`.
 const SIGTERM: i32 = 15;
+
+/// The program that starts mxv in a session of its own. Perl's `setsid`
+/// is on every machine that the tests run on, and macOS has no `setsid`
+/// program.
+const SETSID_PROGRAM: &str = "/usr/bin/perl";
 
 /// The number of `SIGKILL`.
 const SIGKILL: i32 = 9;
@@ -510,17 +477,57 @@ impl Started {
         started
     }
 
+    /// Starts `mxv` as [`Started::new`] does, in a session of its own, so
+    /// it leads its own process group and has no controlling terminal
+    /// whatever terminal the test runs under, and waits until the script
+    /// has written `started`.
+    fn in_session(setup: &Setup, checkout: PathBuf, args: &[&str]) -> Self {
+        let mut words = vec![
+            "-MPOSIX",
+            "-e",
+            "POSIX::setsid() or die qq(setsid: $!); exec { $ARGV[0] } @ARGV or die qq(exec: $!)",
+            env!("CARGO_BIN_EXE_mxv"),
+        ];
+        words.extend_from_slice(args);
+        let started = Self::spawn_program(
+            setup,
+            checkout,
+            Path::new(SETSID_PROGRAM),
+            &words,
+            args,
+            Path::new(MISSING_SOCKET),
+        );
+        started.wait_for("the script never started", || {
+            started.checkout.join("started").exists()
+        });
+        started
+    }
+
     /// Starts `mxv` as [`Started::new`] does, with the deadband daemon at
     /// `socket`, and does not wait for the script.
+    fn spawn(setup: &Setup, checkout: PathBuf, args: &[&str], socket: &Path) -> Self {
+        let mxv = Path::new(env!("CARGO_BIN_EXE_mxv"));
+        Self::spawn_program(setup, checkout, mxv, args, args, socket)
+    }
+
+    /// Starts `program` with `words`, which runs mxv with `args`, as
+    /// [`Started::spawn`] does.
     #[expect(
         clippy::disallowed_methods,
         reason = "the test starts mxv as a child so that it can signal it"
     )]
-    fn spawn(setup: &Setup, checkout: PathBuf, args: &[&str], socket: &Path) -> Self {
+    fn spawn_program(
+        setup: &Setup,
+        checkout: PathBuf,
+        program: &Path,
+        words: &[&str],
+        args: &[&str],
+        socket: &Path,
+    ) -> Self {
         let root = setup.root();
         grants::before(&root.join("state/mxv"), args);
-        let child = std::process::Command::new(env!("CARGO_BIN_EXE_mxv"))
-            .args(args)
+        let child = std::process::Command::new(program)
+            .args(words)
             .current_dir(&root)
             .env_clear()
             .env("PATH", PATH)
@@ -548,6 +555,21 @@ impl Started {
             assert!(self.begun.elapsed() < MOST_WAIT, "{what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Sends `signal`, such as `-INT`, to every process of mxv's process
+    /// group, which mxv leads when [`Started::in_session`] started it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test runs kill to signal mxv's process group"
+    )]
+    fn signal_group(&self, signal: &str) {
+        let group = format!("-{}", self.child.id());
+        let killed = std::process::Command::new("kill")
+            .args([signal, "--", &group])
+            .status()
+            .unwrap();
+        assert!(killed.success());
     }
 
     /// Sends `signal`, such as `-TERM`, to mxv alone.
@@ -812,17 +834,13 @@ fn sigterm_to_mxv_exec_with_no_unit_ends_the_command_then_mxv_and_writes_an_inte
 fn sigterm_to_mxv_ends_the_task_and_every_process_it_started() {
     use std::os::unix::process::ExitStatusExt as _;
 
-    // mxv inherits this test's session. With a controlling terminal, as
-    // under a person's shell, phase keeps the task in mxv's process group so
-    // the terminal cannot stop it, and signals the task alone, so the case
-    // runs only without one, as in CI.
-    if fs::File::open("/dev/tty").is_ok() {
-        return;
-    }
+    // mxv runs in a session of its own, so it has no controlling terminal
+    // even under a person's shell, as in CI.
     let setup = Setup::new();
     let script = format!("sleep 60 & echo $! > child; {}", waits_for_finish(""));
     let checkout = setup.workspace("triage", Some(&task("check", &script)));
-    let mut started = Started::new(&setup, checkout.clone(), &["run", "-w", "triage", "check"]);
+    let mut started =
+        Started::in_session(&setup, checkout.clone(), &["run", "-w", "triage", "check"]);
     let child = read(&checkout.join("child"));
 
     started.signal("-TERM");
@@ -841,6 +859,23 @@ fn sigterm_to_mxv_ends_the_task_and_every_process_it_started() {
         kill_process(&child);
     }
     assert!(!outlived, "the task's background process outlived mxv");
+}
+
+#[test]
+fn sigint_to_the_process_group_of_mxv_without_a_terminal_ends_the_task_and_mxv() {
+    let setup = Setup::new();
+    let checkout = setup.workspace("triage", Some(&task("check", &waits_for_finish(""))));
+    let mut started = Started::in_session(&setup, checkout, &["run", "-w", "triage", "check"]);
+
+    started.signal_group("-INT");
+    let status = started.ended();
+
+    assert!(!started.script_runs(), "the task outlived mxv");
+    assert!(
+        started.begun.elapsed() < Duration::from_secs(30),
+        "mxv took {:?} to end, {status:?}",
+        started.begun.elapsed()
+    );
 }
 
 /// Sends `SIGKILL` to the process `pid`, so a failed test leaves nothing

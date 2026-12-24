@@ -32,10 +32,13 @@
 //!   and then `KILL`, and the place ends once the task has. A task with a
 //!   terminal shares mxv's process group, and phase signals the task alone,
 //!   so a process that the task started can outlive it. A group of its own
-//!   would take the terminal from it. A task without a terminal runs in a
-//!   process group of its own, so phase ends the whole group on a cancel
-//!   and when the task exits, and a process that it started in the
-//!   background does not outlive it.
+//!   would take the terminal from it. A task without a terminal, whose
+//!   caller also has no controlling terminal, runs in a process group of
+//!   its own, so phase ends the whole group on a cancel and when the task
+//!   exits, and a process that it started in the background does not
+//!   outlive it. No signal to the caller's process group reaches such a
+//!   task, so mxv cancels it on `SIGINT`, `SIGHUP` and `SIGQUIT` too, and
+//!   a `SIGKILL` of mxv's group leaves it running.
 //! - A process that a mise config starts in the background and that keeps
 //!   mise's pipes open outlives the listing. mxv reads mise's pipes for at
 //!   most one second (`crumbkit_process::DRAIN_GRACE`) after mise exits,
