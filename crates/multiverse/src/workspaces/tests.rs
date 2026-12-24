@@ -4,6 +4,7 @@
 )]
 
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
@@ -109,6 +110,47 @@ fn a_new_workspace_checks_out_the_latest_origin_main_below_the_workspace_directo
         git(&checkout.path, &["branch", "--show-current"]).trim(),
         "reading-list"
     );
+}
+
+/// Returns the workspace `text`, which no store holds, as a caller of
+/// `claim` plans it.
+fn planned(setup: &Setup, text: &str) -> Workspace {
+    let path = setup.root.join(text);
+    Workspace::new(name(text), path, Vec::new()).of_worktrees()
+}
+
+#[test]
+fn claiming_a_name_in_a_dry_run_returns_the_plan_and_writes_no_record() {
+    let setup = setup();
+    let claimed = setup
+        .workspaces
+        .claim(planned(&setup, "reading-list"), Mode::DryRun)
+        .unwrap();
+    let ControlFlow::Break(NewOutcome::Planned(workspace)) = claimed else {
+        panic!("{claimed:?}");
+    };
+    assert_eq!(workspace.name, name("reading-list"));
+    assert_eq!(setup.workspaces.find(&name("reading-list")).unwrap(), None);
+}
+
+#[test]
+fn claiming_a_name_that_a_record_took_meanwhile_returns_the_workspace_that_holds_it() {
+    let setup = setup();
+    let first = setup
+        .workspaces
+        .claim(planned(&setup, "reading-list"), Mode::Change)
+        .unwrap();
+    let ControlFlow::Continue(first) = first else {
+        panic!("{first:?}");
+    };
+    let second = setup
+        .workspaces
+        .claim(planned(&setup, "reading-list"), Mode::Change)
+        .unwrap();
+    let ControlFlow::Break(NewOutcome::NameTaken(holder)) = second else {
+        panic!("{second:?}");
+    };
+    assert_eq!(holder.id, first.id);
 }
 
 #[test]

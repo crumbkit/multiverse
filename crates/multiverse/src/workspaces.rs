@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -20,13 +21,15 @@ use crate::name::WorkspaceName;
 use crate::printable::{each_in_quotes, in_quotes};
 use crate::record::{self, Checkout, HostData, Workspace, WorkspaceKind, WorkspaceState};
 use crate::repo_url::GitRemote;
-use crate::store::{self, Created, Records, Store};
+use crate::store::{self, Records, Store};
 use crate::template::Found as FoundTemplate;
 
+use create::make_root;
 pub use source::RepoSource;
 
 #[cfg(test)]
 mod clone_tests;
+mod create;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
@@ -1624,15 +1627,10 @@ impl<B: Backend> Workspaces<B> {
             .with_host(&self.host);
         workspace.host = host;
         workspace.raise_version();
-        if mode == Mode::DryRun {
-            return Ok(NewOutcome::Planned(workspace));
-        }
-        if self.store.create(&mut workspace)? == Created::Taken {
-            return Ok(self.store.read(name)?.map_or(
-                NewOutcome::PathTaken(workspace.path.clone()),
-                NewOutcome::NameTaken,
-            ));
-        }
+        let mut workspace = match self.claim(workspace, mode)? {
+            ControlFlow::Continue(workspace) => workspace,
+            ControlFlow::Break(outcome) => return Ok(outcome),
+        };
         let mut made = MadeSoFar::default();
         match self.make(root, &mut workspace, manifest, &mut made) {
             Ok(Making::Done) => Ok(NewOutcome::Created(workspace)),
@@ -1758,15 +1756,10 @@ impl<B: Backend> Workspaces<B> {
         let mut workspace = Workspace::new(name.clone(), path, checkouts).with_host(&self.host);
         workspace.host = host;
         workspace.raise_version();
-        if mode == Mode::DryRun {
-            return Ok(NewOutcome::Planned(workspace));
-        }
-        if self.store.create(&mut workspace)? == Created::Taken {
-            return Ok(self.store.read(name)?.map_or(
-                NewOutcome::PathTaken(workspace.path.clone()),
-                NewOutcome::NameTaken,
-            ));
-        }
+        let mut workspace = match self.claim(workspace, mode)? {
+            ControlFlow::Continue(workspace) => workspace,
+            ControlFlow::Break(outcome) => return Ok(outcome),
+        };
         let mut made = MadeSoFar::default();
         match self.make_clones(root, &mut workspace, &urls, manifest, &mut made) {
             Ok(Ok(())) => Ok(NewOutcome::Created(workspace)),
@@ -2163,13 +2156,7 @@ impl<B: Backend> Workspaces<B> {
         manifest: Option<&str>,
         made: &mut MadeSoFar,
     ) -> Result<Result<(), ManifestError>, Error> {
-        let unwritable = |path: &Path| {
-            let path = path.to_path_buf();
-            move |source| Error::Unwritable { path, source }
-        };
-        fs::create_dir_all(root).map_err(unwritable(root))?;
-        fs::create_dir(&workspace.path).map_err(unwritable(&workspace.path))?;
-        made.directory = true;
+        make_root(root, workspace, made)?;
         for (checkout, url) in workspace.checkouts.iter_mut().zip(urls) {
             self.make_clone(checkout, url, &mut made.clones)?;
         }
@@ -2435,13 +2422,7 @@ impl<B: Backend> Workspaces<B> {
         manifest: Option<&str>,
         made: &mut MadeSoFar,
     ) -> Result<Making, Error> {
-        let unwritable = |path: &Path| {
-            let path = path.to_path_buf();
-            move |source| Error::Unwritable { path, source }
-        };
-        fs::create_dir_all(root).map_err(unwritable(root))?;
-        fs::create_dir(&workspace.path).map_err(unwritable(&workspace.path))?;
-        made.directory = true;
+        make_root(root, workspace, made)?;
         for checkout in &mut workspace.checkouts {
             let Some(start) =
                 self.backend
