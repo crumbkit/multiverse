@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::cancel::Cancel;
 use crate::engine::container::{ComposeRunner, DockerCli, LabelPrefix};
-use crate::engine::exec::{ExecFinished, ExecRequest, ExecSettings};
+use crate::engine::exec::{ExecRequest, ExecSettings};
 use crate::engine::keeper::KeeperCommand;
 use crate::engine::run::{Engine, Settings};
 use crate::env::EnvironmentSource;
@@ -666,10 +667,9 @@ impl Phase {
     /// host app that declares permissions on a machine that offers a
     /// sandbox. Such a command runs in a session of its own, which the
     /// terminal's Ctrl-C does not reach, so the host program sets the
-    /// exec's cancel flag on `SIGINT`. Otherwise a command with a terminal
-    /// shares the host program's process group, and the host program
-    /// leaves the flag alone on `SIGINT`, and a command without one runs in
-    /// a process group of its own.
+    /// exec's cancel flag on `SIGINT`. Otherwise the command shares the
+    /// host program's process group, and the host program leaves the flag
+    /// alone on `SIGINT`.
     ///
     /// # Errors
     ///
@@ -686,10 +686,8 @@ impl Phase {
 
     /// Runs `request.run`, as separate values that no shell reads, in the
     /// context of `request.process` of `request.app` in `plan`, such as a
-    /// delivery script or a test run, and returns how it ended: by itself,
-    /// at its deadline or by a cancel, its status, which is its code or the
-    /// signal that ended it, and whether processes of its group outlived
-    /// it.
+    /// delivery script or a test run, and returns its exit status: its
+    /// code, or the signal that ended it.
     ///
     /// For a host process, the command runs in the process's directory
     /// with the inherited `PATH` and `HOME` and the process's environment,
@@ -725,21 +723,15 @@ impl Phase {
     /// command, so a host command outlives a `down` of its app.
     ///
     /// [`ExecIo::Inherit`](crate::ExecIo::Inherit) says how the command
-    /// shares the caller's terminal: an unsandboxed command with a terminal
-    /// shares the caller's process group, so Ctrl-C at the terminal reaches
-    /// it, and a sandboxed one does not, so the caller sets `cancel` on
-    /// `SIGINT`. [`Phase::exec_sandboxed`] says which applies. A command
-    /// without a terminal, and one whose output
-    /// [`ExecIo::Copied`](crate::ExecIo::Copied) copies, runs in a process
-    /// group of its own. When `cancel` is set or
-    /// [`ExecRequest::deadline`](crate::ExecRequest::deadline) passes,
-    /// `exec` stops the command, and its process group or session when it
-    /// has one of its own, with `TERM`, and with `KILL` after the kill
-    /// wait. When such a command exits, `exec` stops what is left of its
-    /// group too. When `cancel` is set before the command starts, such as
-    /// while `exec` waits for an operation in progress, `exec` stops
-    /// waiting, starts nothing, and returns a cancelled end with the status
-    /// of a command that `TERM` ended.
+    /// shares the caller's terminal: an unsandboxed command shares the
+    /// caller's process group, so Ctrl-C at the terminal reaches it, and a
+    /// sandboxed one does not, so the caller sets `cancel` on `SIGINT`.
+    /// [`Phase::exec_sandboxed`] says which applies. When `cancel` is set,
+    /// `exec` stops the command, and its process group when it has one of
+    /// its own, with `TERM`, and with `KILL` after the kill wait. When
+    /// `cancel` is set before the command starts, such as while `exec` waits
+    /// for an operation in progress, `exec` stops waiting, starts nothing,
+    /// and returns the status of a command that `TERM` ended.
     ///
     /// A sandboxed command whose sandbox the launcher cannot apply exits
     /// with [`SANDBOX_REFUSED`](crate::keeper::SANDBOX_REFUSED) after it
@@ -750,7 +742,8 @@ impl Phase {
     /// Returns [`PhaseError::UnknownTarget`] when the plan lacks the app
     /// or the process, [`PhaseError::ExecNeedsTerminal`] for a sandboxed
     /// host command when `terminal` holds, when any of the caller's
-    /// standard streams that it inherits is a terminal,
+    /// standard streams that it inherits is a terminal, or when any stream
+    /// given through [`ExecIo::Streams`](crate::ExecIo::Streams) is one,
     /// [`PhaseError::Busy`] when an operation holds the
     /// lock until `deadline`, [`PhaseError::NotRunnable`] for a host app
     /// whose program comes from a release or a build,
@@ -758,9 +751,8 @@ impl Phase {
     /// required variable is missing, [`PhaseError::NotRunning`] when the
     /// process's container is not running, [`PhaseError::Docker`] when
     /// Docker fails or the container belongs to another workspace or app,
-    /// and [`PhaseError::ExecUnstartable`] when the sandbox cannot be built,
-    /// the command cannot start, phase cannot wait for it or read its
-    /// output, or the output function panics.
+    /// and [`PhaseError::ExecUnstartable`] when the sandbox cannot be built
+    /// or the command cannot start.
     pub fn exec(
         &self,
         plan: &Plan,
@@ -768,7 +760,7 @@ impl Phase {
         env: &dyn EnvironmentSource,
         deadline: Instant,
         cancel: &Cancel,
-    ) -> Result<ExecFinished, PhaseError> {
+    ) -> Result<ExitStatus, PhaseError> {
         let containers = self.containers();
         let engine = self.engine(&containers);
         crate::engine::exec::exec(

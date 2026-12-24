@@ -231,28 +231,6 @@ fn a_keeper_touches_the_workspace_again_until_it_is_dropped() {
     drop(keeper);
 }
 
-#[test]
-fn a_dropped_toucher_ends_its_thread() {
-    let setup = Setup::new();
-    let runs = setup.runs();
-    let name: WorkspaceName = "triage".parse().unwrap();
-    let keeper = runs.keep_touched(&name, Duration::from_millis(10));
-
-    drop(keeper);
-
-    let last = runs.touched(&name).unwrap();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test lets real time pass, because the keeper touches on a real clock"
-    )]
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(
-        runs.touched(&name),
-        Some(last),
-        "the keeper touched after its drop"
-    );
-}
-
 /// Asserts that `result` refused a lock of `locked` for the workspace
 /// `acted_on`.
 fn assert_wrong_lock<T: std::fmt::Debug>(

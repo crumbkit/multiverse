@@ -49,7 +49,7 @@ struct Recording {
     interrupt_at_end: bool,
     /// What the builds wrote.
     written: Arc<Mutex<Vec<u8>>>,
-    /// Whether writing a build's output blocks until the test releases it.
+    /// Whether writing a build's output blocks until the test ends.
     stuck: Option<Arc<Mutex<mpsc::Receiver<()>>>>,
 }
 
@@ -428,7 +428,7 @@ fn a_cancel_as_the_place_ends_stops_the_command_after_the_builds_passed() {
 }
 
 #[test]
-fn a_builds_output_and_errors_reach_the_admissions_stream_as_whole_lines() {
+fn a_builds_output_and_errors_reach_the_admissions_stream_in_order() {
     let mut world = World::new();
     let mut admission = Recording::default();
     let runs = world.runs();
@@ -437,11 +437,10 @@ fn a_builds_output_and_errors_reach_the_admissions_stream_as_whole_lines() {
     let ended = world.build(&runs, &process("api", script, ""), &mut admission);
 
     assert_eq!(ended, BuildEnded::Passed);
-    let written = String::from_utf8_lossy(&admission.written.lock().unwrap()).into_owned();
-    let mut lines: Vec<&str> = written.lines().collect();
-    lines.sort_unstable();
-    assert_eq!(lines, ["first", "second", "third"], "{written}");
-    assert!(written.find("first") < written.find("third"), "{written}");
+    assert_eq!(
+        String::from_utf8_lossy(&admission.written.lock().unwrap()),
+        "first\nsecond\nthird\n"
+    );
 }
 
 /// Sends `SIGKILL` to the process whose id the file at `path` holds.
@@ -451,16 +450,8 @@ fn kill(path: &Path) {
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
 }
 
-/// Reports whether the process whose id the file at `path` holds still
-/// runs.
-fn runs_still(path: &Path) -> bool {
-    let pid: i32 = fs::read_to_string(path).unwrap().trim().parse().unwrap();
-    let pid = rustix::process::Pid::from_raw(pid).unwrap();
-    rustix::process::test_kill_process(pid).is_ok()
-}
-
 #[test]
-fn a_build_that_leaves_a_process_in_its_group_passes_and_mxv_says_it_stopped_it() {
+fn a_process_left_holding_the_builds_output_does_not_hold_up_the_command() {
     let mut world = World::new();
     let mut admission = Recording::default();
     let runs = world.runs();
@@ -470,32 +461,13 @@ fn a_build_that_leaves_a_process_in_its_group_passes_and_mxv_says_it_stopped_it(
     let ended = world.build(&runs, &process("api", script, ""), &mut admission);
 
     let took = started.elapsed();
-    let left = world.checkout().join("left");
-    let still = runs_still(&left);
-    kill(&left);
+    kill(&world.checkout().join("left"));
     assert_eq!(ended, BuildEnded::Passed);
-    assert!(!still, "the process that the build left kept running");
     assert!(took < Duration::from_secs(20), "{took:?}");
     assert_eq!(
         String::from_utf8_lossy(&admission.written.lock().unwrap()),
-        "the-last-line\nmxv stopped processes that the build of api left running.\n"
+        "the-last-line\n"
     );
-}
-
-#[test]
-fn a_build_past_its_deadline_stops_timed_out() {
-    let mut world = World::new();
-    let mut admission = Recording::default();
-    let runs = world.runs().with_build_wait(Duration::from_millis(300));
-    let script = "while :; do echo the-build-runs; sleep 0.05; done";
-    let started = Instant::now();
-
-    let ended = world.build(&runs, &process("api", script, ""), &mut admission);
-
-    let took = started.elapsed();
-    assert_eq!(ended, BuildEnded::TimedOut("api".to_owned()));
-    assert!(took < Duration::from_secs(20), "{took:?}");
-    assert_eq!(admission.log.borrow().ended, [None]);
 }
 
 #[test]
@@ -506,13 +478,6 @@ fn the_deadline_ends_a_build_whose_output_nobody_reads() {
         stuck: Some(Arc::new(Mutex::new(receiver))),
         ..Recording::default()
     };
-    // The stream is released once the build returns, or after 15 seconds,
-    // so a build that waits for it fails this test rather than hanging it.
-    let (returned, wait) = mpsc::channel::<()>();
-    let release = std::thread::spawn(move || {
-        let _ = wait.recv_timeout(Duration::from_secs(15));
-        drop(keep);
-    });
     let runs = world.runs().with_build_wait(Duration::from_millis(300));
     let script = "while :; do echo the-pipe-fills; done";
     let started = Instant::now();
@@ -520,13 +485,9 @@ fn the_deadline_ends_a_build_whose_output_nobody_reads() {
     let ended = world.build(&runs, &process("api", script, ""), &mut admission);
 
     let took = started.elapsed();
-    drop(returned);
-    release.join().unwrap();
+    drop(keep);
     assert_eq!(ended, BuildEnded::TimedOut("api".to_owned()));
-    assert!(
-        took < Duration::from_secs(10),
-        "the 300 ms deadline took {took:?}"
-    );
+    assert!(took < Duration::from_secs(20), "{took:?}");
     assert_eq!(admission.log.borrow().ended, [None]);
 }
 

@@ -60,6 +60,12 @@ serde_json = { version = "1.0.154", default-features = false, features = ["std"]
 # `Row` and `Document` need. Only mxv uses it.
 schemars = { version = "1.2.3", default-features = false, features = ["std", "derive"] }
 
+# wait-timeout gives a deadline (BASE-34) to the children that
+# crumbkit-process does not run: phase's `mxv exec` and `mxv run` in
+# crates/phase/src/engine/exec.rs. It waits for the child with a timeout
+# without polling with a sleep (BASE-11).
+wait-timeout = "0.2.1"
+
 # crumbkit-process runs every one-shot child that multiverse and phase start
 # and wait for: it reads each output stream within a byte limit, stops the
 # child at a deadline or on a cancel, reaps it, and stops reading the pipes
@@ -71,9 +77,7 @@ schemars = { version = "1.2.3", default-features = false, features = ["std", "de
 # group of its own, such as `docker logs`, watches the cancel that the
 # signal module sets. 0.6.17 is the first release whose readers, at the
 # drain deadline, take what each pipe still holds, which phase's bounded
-# queue for `docker logs` relies on. phase runs a sandboxed command of
-# `mxv exec` and each sandboxed build with `Scope::Session`, which 0.6.15
-# added, because the sandbox's launcher starts a session of its own.
+# queue for `docker logs` relies on.
 crumbkit-process = "0.7.1"
 
 # etcetera finds the XDG base directories of mxv, as crumbkit does. It has
