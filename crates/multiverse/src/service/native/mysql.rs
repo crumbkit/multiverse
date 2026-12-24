@@ -247,12 +247,19 @@ impl Need {
 /// manifest's [`Manifest::mysql_prefix`], and then the tasks' account of
 /// each database.
 pub(crate) fn needs(manifest: &Manifest) -> Vec<Need> {
+    let prefix = manifest.mysql_prefix.as_deref();
+    needs_of_units(manifest, &|unit| database(prefix, unit))
+}
+
+/// Returns the accounts as [`needs`] does, where each unit has the name
+/// that `named` gives it.
+pub(crate) fn needs_of_units(manifest: &Manifest, named: &dyn Fn(&str) -> String) -> Vec<Need> {
     let prefixed = |name: &str| database(manifest.mysql_prefix.as_deref(), name);
     let processes = manifest.processes.iter().flat_map(|(unit, process)| {
         manifest
             .needed(process)
             .filter(|(_, service)| service.kind == ServiceKind::Mysql)
-            .map(move |(service, _)| Need::of(&prefixed(unit), service, prefixed(service)))
+            .map(move |(service, _)| Need::of(&named(unit.as_str()), service, prefixed(service)))
     });
     let tasks = manifest
         .services

@@ -125,9 +125,9 @@ fn folders(workspace: &Workspace) -> BTreeMap<String, String> {
         };
         for unit in manifest.processes.keys().chain(manifest.containers.keys()) {
             let merged = if several {
-                prefixed(&checkout_prefix(&checkout.name), unit)
+                prefixed(&checkout_prefix(&checkout.name), unit.as_str())
             } else {
-                unit.clone()
+                unit.to_string()
             };
             folders.insert(merged, checkout.name.clone());
         }

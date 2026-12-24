@@ -334,6 +334,30 @@ fn sweep_finds_a_container_that_started_before_its_id_was_recorded_by_its_name()
 }
 
 #[test]
+fn sweep_removes_a_container_whose_printed_id_is_no_container_id_and_reports_no_handle() {
+    let state = tempfile::tempdir().unwrap();
+    let store = RunStore::new(state.path());
+    let planned = empty_record().container(
+        &app("db"),
+        &process("server"),
+        name("mxv-0b9f3c8e-db-server-1"),
+    );
+    record(&store, planned, Vec::new());
+    let docker = FakeDocker::default().with(
+        DockerKind::Container,
+        "mxv-0b9f3c8e-db-server-1",
+        "sha256:c0ffee",
+    );
+
+    let swept = run(&store, false, &docker);
+
+    assert_eq!(*docker.removed.borrow(), ["sha256:c0ffee"]);
+    assert_eq!(swept.items[0].outcome, SweepOutcome::Stopped);
+    assert_eq!(swept.items[0].handle, None);
+    assert_eq!(store.read(&workspace()).unwrap(), None);
+}
+
+#[test]
 fn sweep_fails_when_docker_does_not_answer_and_keeps_the_record() {
     let state = tempfile::tempdir().unwrap();
     let store = RunStore::new(state.path());

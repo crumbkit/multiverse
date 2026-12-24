@@ -115,6 +115,20 @@ pub(super) fn service_depends(
         .collect()
 }
 
+/// Returns the names of the apps of `manifest`'s services, as
+/// [`Manifest::service_apps`] lists them.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] as [`service_depends`] does.
+pub(crate) fn service_app_names(manifest: &Manifest) -> Result<Vec<AppName>, Unrunnable> {
+    manifest
+        .service_apps()
+        .iter()
+        .map(|name| app_name(name))
+        .collect()
+}
+
 /// Returns the backend apps of the services that `process` needs, which a
 /// sandboxed process may connect to. phase's sandbox lets an app connect
 /// only to the ports of the apps in its permissions' `connect` set, so

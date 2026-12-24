@@ -89,6 +89,7 @@ pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 use permissions::app_permissions;
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
+pub(crate) use services::service_app_names;
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT, build_services};
 use services::{service_apps, service_connects, service_depends, service_inputs};
 pub(crate) use urls::ProxyUrls;
@@ -629,26 +630,26 @@ fn assemble(
         values.insert(plan.name.clone(), vars);
         apps.push(plan);
     }
-    for name in inputs.manifest.start_order(&[]).unwrap_or_default() {
-        let app = app_name(&name)?;
+    for app in inputs.manifest.units_in_order() {
+        let name = app.to_string();
         let (plan, vars) = match inputs.manifest.unit(&name) {
             Some(Unit::Process(process)) => {
-                let host = host_app(inputs, &name, &app, process)?;
+                let host = host_app(inputs, &app, process)?;
                 if !host.notes.is_empty() {
                     notes.insert(name.clone(), host.notes);
                 }
-                dependencies.units.insert(name.clone(), host.needs);
+                dependencies.units.insert(name, host.needs);
                 (host.plan, host.vars)
             }
             Some(Unit::Container(container)) => {
                 dependencies.units.insert(
-                    name.clone(),
+                    name,
                     needs::UnitPlan {
-                        after: container.depends_on.clone(),
+                        after: texts(&container.depends_on),
                         ..needs::UnitPlan::default()
                     },
                 );
-                container_app(inputs, &name, &app, container)?
+                container_app(inputs, &app, container)?
             }
             None => continue,
         };
@@ -689,7 +690,7 @@ fn assemble(
 /// check stopped at the first unit with one.
 pub(crate) fn permissions(
     inputs: &Inputs<'_>,
-    units: &[String],
+    units: &[AppName],
 ) -> Result<BTreeMap<AppName, phase::Grant>, Unrunnable> {
     let mut requested = BTreeMap::new();
     let mut refused = Vec::new();
@@ -727,20 +728,21 @@ enum Held {
     Unrunnable(Unrunnable),
 }
 
-/// Returns the app name and grant of the process `name`, after adding the
+/// Returns the app name and grant of the process `app`, after adding the
 /// wrong binds of its starmap file to `refused`.
 ///
 /// # Errors
 ///
 /// Returns [`Held::Invalid`] for a starmap file that cannot be read or
-/// does not parse, and [`Held::Unrunnable`] for a name, `cwd` or
-/// permissions that phase cannot run.
+/// does not parse, and [`Held::Unrunnable`] for a `cwd` or permissions
+/// that phase cannot run.
 fn permission(
     inputs: &Inputs<'_>,
-    name: &str,
+    app: &AppName,
     process: &Process,
     refused: &mut Vec<RefusedBind>,
 ) -> Result<(AppName, phase::Grant), Held> {
+    let name = app.as_str();
     let (source, _) = placed(inputs, name, process).map_err(Held::Unrunnable)?;
     refused.extend(provided::check(inputs, name, process).map_err(|failure| {
         if matches!(failure.kind, UnrunnableKind::StarmapInvalid { .. }) {
@@ -769,10 +771,7 @@ fn permission(
         })
         .transpose()
         .map_err(Held::Unrunnable)?;
-    Ok((
-        app_name(name).map_err(Held::Unrunnable)?,
-        phase::Grant::of(permissions.as_ref()),
-    ))
+    Ok((app.clone(), phase::Grant::of(permissions.as_ref())))
 }
 
 /// Returns the process name [`MAIN`].
@@ -810,9 +809,9 @@ fn app_ports<'n>(
     Ok(ports)
 }
 
-/// Returns the apps that the unit `name` depends on.
-fn depends(depends_on: &[String]) -> Result<Vec<AppName>, Unrunnable> {
-    depends_on.iter().map(|name| app_name(name)).collect()
+/// Returns the names `units` as text, which the dependency plan holds.
+fn texts(units: &[AppName]) -> Vec<String> {
+    units.iter().map(ToString::to_string).collect()
 }
 
 /// The plan of a host process, the values of its variables, and what the
@@ -828,15 +827,11 @@ struct HostApp {
     needs: needs::UnitPlan,
 }
 
-/// Returns the plan of the host process `process`, named `name`, the
+/// Returns the plan of the host process `process`, named `app`, the
 /// values of its variables, and one note for each provided variable that
 /// the plan leaves unset.
-fn host_app(
-    inputs: &Inputs<'_>,
-    name: &str,
-    app: &AppName,
-    process: &Process,
-) -> Result<HostApp, Unrunnable> {
+fn host_app(inputs: &Inputs<'_>, app: &AppName, process: &Process) -> Result<HostApp, Unrunnable> {
+    let name = app.as_str();
     if let Some(variable) = process
         .env
         .keys()
@@ -937,7 +932,7 @@ fn host_app(
         Source::checkout(source.clone(), None),
     );
     plan.ports = app_ports(inputs, name, used)?;
-    plan.depends = depends(&process.depends_on)?;
+    plan.depends.clone_from(&process.depends_on);
     plan.depends
         .extend(service_depends(inputs.manifest, process)?);
     let mut main = ProcessPlan::new(main_process()?, process.argv.words().to_vec());
@@ -984,19 +979,19 @@ fn host_app(
             provided: met,
             secrets: planned.received,
             declared_secrets: planned.declared,
-            after: process.depends_on.clone(),
+            after: texts(&process.depends_on),
         },
     })
 }
 
-/// Returns the plan of the container `container`, named `name`, and the
+/// Returns the plan of the container `container`, named `app`, and the
 /// values of its variables.
 fn container_app(
     inputs: &Inputs<'_>,
-    name: &str,
     app: &AppName,
     container: &Container,
 ) -> Result<(AppPlan, Vec<(String, Redacted)>), Unrunnable> {
+    let name = app.as_str();
     let image = ImageReference::try_from(container.image.clone()).map_err(|error| Unrunnable {
         kind: UnrunnableKind::Plan,
         unit: Some(name.to_owned()),
@@ -1013,7 +1008,7 @@ fn container_app(
             .iter()
             .map(|published| published.port.as_str()),
     )?;
-    plan.depends = depends(&container.depends_on)?;
+    plan.depends.clone_from(&container.depends_on);
     plan.container.owner.clone_from(&container.owner);
     let mut main = ProcessPlan::new(
         main_process()?,

@@ -8,7 +8,7 @@ use multiverse::health::{self, Problem};
 use multiverse::{
     AddOutcome, Checkout, Cloned, Git, Joined, Lifecycle, Manifest, ManifestProblem, Mode,
     NewOutcome, Removal, RemovalPlan, RemoveAsked, Removed, Repo, RepoSource, Store, Workspace,
-    WorkspaceName, WorkspaceState, Workspaces, checkout_prefix, prefixed,
+    WorkspaceName, WorkspaceState, Workspaces, checkout_prefix,
 };
 use multiverse::{Host, printable};
 
@@ -158,8 +158,7 @@ fn joined_names(workspaces: &Workspaces<Git>, repos: &[Repo]) -> Result<Joined, 
         let (source, folder) = workspaces.resolve(repo)?;
         joined.add_checkout(&folder);
         if let Ok(Some(own)) = Manifest::read(&source) {
-            let prefix = checkout_prefix(&folder);
-            joined.add(&own.renamed(&|name| prefixed(&prefix, name)));
+            joined.add_prefixed(&own, &checkout_prefix(&folder));
         }
     }
     Ok(joined)

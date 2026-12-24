@@ -305,7 +305,7 @@ fn a_sandboxed_process_names_each_secret_variable_in_its_permissions() {
     assert!(secrets.contains("CLIENT_SECRET"));
     assert!(secrets.contains("SIGNING_KEY"));
     let requested = with_inputs(&dispatcher_spec(), |inputs| {
-        permissions(inputs, &["dispatcher".to_owned()]).unwrap()
+        permissions(inputs, &["dispatcher".parse().unwrap()]).unwrap()
     });
     let grant = requested
         .get(&AppName::try_from("dispatcher".to_owned()).unwrap())

@@ -371,11 +371,8 @@ pub(super) fn known(inputs: &Inputs<'_>) -> Known {
             .keys()
             .chain(manifest.containers.keys())
             .filter_map(|name| {
-                let ports = unit_ports(manifest.unit(name)?)
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect();
-                Some((name.clone(), ports))
+                let ports = unit_ports(manifest.unit(name.as_str())?).into_iter();
+                Some((name.to_string(), ports.map(str::to_owned).collect()))
             })
             .collect(),
         deployed: manifest.deployed.keys().cloned().collect(),
@@ -873,11 +870,12 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
     };
     let from = need.from.as_str();
     let wanted = place.merged(Some(checkout), from);
-    let units: Vec<(&String, Unit<'_>)> = manifest
+    let units: Vec<(&str, Unit<'_>)> = manifest
         .processes
         .keys()
         .chain(manifest.containers.keys())
-        .filter(|unit| place.merged(Some(checkout), place.own_name(Some(checkout), unit)) == **unit)
+        .map(phase::AppName::as_str)
+        .filter(|unit| place.merged(Some(checkout), place.own_name(Some(checkout), unit)) == *unit)
         .filter_map(|unit| Some((unit, manifest.unit(unit)?)))
         .collect();
     let listens_on = |unit: &Unit<'_>, port: &str| matches!(unit, Unit::Process(Process { listen: Some(listen), .. }) if listen == port);
@@ -889,17 +887,17 @@ fn need_target(manifest: &Manifest, place: &Place, name: &str) -> Result<Target,
                 .iter()
                 .find(|(_, unit)| unit_ports(*unit).contains(wanted.as_str()))
         })
-        .map(|(unit, _)| ((*unit).clone(), wanted.clone()));
+        .map(|(unit, _)| ((*unit).to_owned(), wanted.clone()));
     let found = match found {
         Some(found) => found,
-        None => match units.iter().find(|(unit, _)| **unit == wanted) {
+        None => match units.iter().find(|(unit, _)| *unit == wanted) {
             Some((
                 unit,
                 Unit::Process(Process {
                     listen: Some(listen),
                     ..
                 }),
-            )) => ((*unit).clone(), listen.clone()),
+            )) => ((*unit).to_owned(), listen.clone()),
             Some(_) => {
                 return Err(unknown(format!(
                     "the need `{name}` of {file} names `{from}` of the checkout {}, which listens on no port",

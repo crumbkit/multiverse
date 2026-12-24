@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::manifest::ManifestProblem;
 use crate::record::{Checkout, Workspace};
-use crate::testing::{unmade_clone, write};
+use crate::testing::{texts, unmade_clone, write};
 
 /// Returns a workspace with the checkouts `folders`, each a directory.
 fn several(dir: &Path, folders: &[&str]) -> Workspace {
@@ -39,18 +39,21 @@ fn a_unit_of_another_checkout_takes_its_merged_name_in_depends_on_and_connect() 
     let manifest = workspace.manifest().unwrap().unwrap();
 
     let server = &manifest.processes["inbox-server"];
-    assert_eq!(server.depends_on, ["auth-api"]);
+    assert_eq!(texts(&server.depends_on), ["auth-api"]);
     assert!(server.other_units.is_empty());
     assert_eq!(
-        server.permissions.as_ref().unwrap().connect,
-        ["auth-api".to_owned()].into()
+        texts(&server.permissions.as_ref().unwrap().connect),
+        ["auth-api"]
     );
     let seed = &manifest.processes["inbox-seed"];
-    assert_eq!(seed.depends_on, ["auth-api"]);
+    assert_eq!(texts(&seed.depends_on), ["auth-api"]);
     assert!(seed.oneshot);
-    assert_eq!(manifest.containers["inbox-cache"].depends_on, ["auth-api"]);
-    let order = manifest.start_order(&[]).unwrap();
-    let at = |name: &str| order.iter().position(|unit| unit == name).unwrap();
+    assert_eq!(
+        texts(&manifest.containers["inbox-cache"].depends_on),
+        ["auth-api"]
+    );
+    let order = manifest.units_in_order();
+    let at = |name: &str| order.iter().position(|unit| unit.as_str() == name).unwrap();
     for dependent in ["inbox-cache", "inbox-seed", "inbox-server"] {
         assert!(at("auth-api") < at(dependent), "{order:?}");
     }
@@ -177,7 +180,7 @@ fn the_workspace_manifest_may_name_a_unit_of_a_checkout_as_checkout_and_unit() {
 
     let manifest = workspace.manifest().unwrap().unwrap();
 
-    assert_eq!(manifest.processes["probe"].depends_on, ["auth-api"]);
+    assert_eq!(texts(&manifest.processes["probe"].depends_on), ["auth-api"]);
 }
 
 /// Returns the message of the refusal of the merged manifest of

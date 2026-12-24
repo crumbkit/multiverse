@@ -145,7 +145,7 @@ use crate::record::run::{ContainerEntry, PlanHash, VolumeOwner};
 use crate::record::store::RunStore;
 use crate::record::{ContainerId, DockerCause, DockerName};
 use crate::report::StartProblem;
-use crate::source::Source;
+use crate::source::{ImageReference, Source};
 
 #[cfg(test)]
 mod tests;
@@ -171,7 +171,7 @@ pub(crate) struct ComposeRunner {
     docker_environment: Option<BTreeMap<String, String>>,
     /// The image that `start` makes sure Docker has before it runs a
     /// volume-owner helper, which only a test changes.
-    helper_image: String,
+    helper_image: ImageReference,
     /// The prefix of the keys of the labels of the objects that the runner
     /// creates and finds.
     labels: LabelPrefix,
@@ -231,14 +231,14 @@ impl ComposeRunner {
             state_dir,
             start_grace,
             docker_environment: None,
-            helper_image: volume_owner::HELPER_IMAGE.to_owned(),
+            helper_image: ImageReference::of_volume_helper(),
             labels,
         }
     }
 
     /// Returns this runner with `image` as the helper image it pulls.
     #[cfg(test)]
-    pub(crate) fn with_helper_image(mut self, image: String) -> Self {
+    pub(crate) fn with_helper_image(mut self, image: ImageReference) -> Self {
         self.helper_image = image;
         self
     }
@@ -714,8 +714,7 @@ impl ComposeRunner {
         // that fails leaves the old containers running.
         let mut image_config = None;
         if let Source::Image { image } = &app.source {
-            ensure_image(image.as_str(), left(start.build), start.cancel)
-                .map_err(|error| halt(&error))?;
+            ensure_image(image, left(start.build), start.cancel).map_err(|error| halt(&error))?;
             let has_files = app
                 .processes
                 .iter()

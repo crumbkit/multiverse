@@ -2,7 +2,7 @@
 //! checkouts, and the databases that its postgres services had before.
 //!
 //! Each process, container, port and volume of a checkout's file takes
-//! the prefix of the checkout's folder, as [`Manifest::renamed`] says. Of
+//! the prefix of the checkout's folder, as `Manifest::units_renamed` says. Of
 //! its services, only a postgres or mysql service takes the prefix, since
 //! its database belongs to one app; every other kind's resources are
 //! shared by name in the workspace's backend. A postgres or mysql service
@@ -25,8 +25,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use phase::AppName;
+
 use super::env_value::Part;
-use super::{EnvValue, Manifest, Permissions, Process, Ready, ReadyCheck};
+use super::{EnvValue, Joined, Manifest, Permissions, Process, Ready, ReadyCheck};
+use crate::phase_plan::{Unrunnable, app_name};
 use crate::service::{Service, ServiceKind};
 
 /// The databases that the postgres services of a merged manifest had under
@@ -130,27 +133,11 @@ impl EnvValue {
 }
 
 impl Manifest {
-    /// Returns the manifest with each process, container, port, postgres
-    /// and mysql service renamed by `rename`, and every reference to them rewritten
-    /// to match: a process's `ports` values, `listen`, `ready.port`,
-    /// `{port.<name>}` placeholders, `depends_on` and `needs`, a task's
-    /// `needs`, and a container's published ports, `ready.port` and
-    /// `depends_on`. Variable names keep their names, and a volume takes
-    /// the prefix too. A workspace with several checkouts reads each
-    /// checkout's manifest renamed this way, so two checkouts can declare
-    /// the same name.
+    /// Returns the manifest with each postgres and mysql service renamed by
+    /// `rename`, and the `needs` of its processes and tasks rewritten to
+    /// match. Its units, ports and volumes keep their names.
     #[must_use]
-    pub fn renamed(&self, rename: &dyn Fn(&str) -> String) -> Self {
-        let ready = |ready: &Option<Ready>| {
-            ready.as_ref().map(|ready| Ready {
-                check: match &ready.check {
-                    ReadyCheck::Port(port) => ReadyCheck::Port(rename(port)),
-                    ReadyCheck::Log(pattern) => ReadyCheck::Log(pattern.clone()),
-                },
-                timeout: ready.timeout,
-            })
-        };
-        let names = |names: &[String]| names.iter().map(|name| rename(name)).collect();
+    pub(crate) fn services_renamed(&self, rename: &dyn Fn(&str) -> String) -> Self {
         let databases: BTreeSet<&String> = self
             .services
             .iter()
@@ -166,11 +153,57 @@ impl Manifest {
                 name.clone()
             }
         };
-        let needs = |needs: &[String]| needs.iter().map(service).collect::<Vec<_>>();
+        let needs = |needs: &mut Vec<String>| *needs = needs.iter().map(service).collect();
+        let mut renamed = self.clone();
+        renamed.services = self
+            .services
+            .iter()
+            .map(|(name, kept)| (service(name), kept.clone()))
+            .collect();
+        for process in renamed.processes.values_mut() {
+            needs(&mut process.needs);
+        }
+        for task in renamed.tasks.values_mut() {
+            needs(&mut task.needs);
+        }
+        renamed.mysql_prefix = None;
+        renamed
+    }
+
+    /// Returns the manifest with each process, container and port renamed
+    /// by `rename`, and every reference to them rewritten to match: a
+    /// process's `ports` values, `listen`, `ready.port`, `{port.<name>}`
+    /// placeholders and `depends_on`, and a container's published ports,
+    /// `ready.port` and `depends_on`. Variable names keep their names, and
+    /// a volume takes the prefix too. A workspace with several checkouts
+    /// reads each checkout's manifest renamed this way, so two checkouts
+    /// can declare the same name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unrunnable`] for the first unit whose new name phase
+    /// cannot run.
+    pub(crate) fn units_renamed(
+        &self,
+        rename: &dyn Fn(&str) -> String,
+    ) -> Result<Self, Unrunnable> {
+        let ready = |ready: &Option<Ready>| {
+            ready.as_ref().map(|ready| Ready {
+                check: match &ready.check {
+                    ReadyCheck::Port(port) => ReadyCheck::Port(rename(port)),
+                    ReadyCheck::Log(pattern) => ReadyCheck::Log(pattern.clone()),
+                },
+                timeout: ready.timeout,
+            })
+        };
+        let names = |names: &[String]| names.iter().map(|name| rename(name)).collect();
+        let app = |unit: &AppName| app_name(&rename(unit.as_str()));
+        let apps = |units: &[AppName]| units.iter().map(app).collect::<Result<Vec<_>, _>>();
         let processes = self
             .processes
             .iter()
             .map(|(name, process)| {
+                let name = app(name)?;
                 let renamed = Process {
                     argv: process.argv.clone(),
                     cwd: process.cwd.clone(),
@@ -186,38 +219,49 @@ impl Manifest {
                         .collect(),
                     listen: process.listen.as_deref().map(rename),
                     ready: ready(&process.ready),
-                    depends_on: names(&process.depends_on),
+                    depends_on: apps(&process.depends_on)?,
                     // The units of other checkouts keep their checkout's
                     // folder, which the merged manifest resolves.
                     other_units: process.other_units.clone(),
                     oneshot: process.oneshot,
-                    permissions: process.permissions.as_ref().map(|permissions| Permissions {
-                        write: permissions.write.clone(),
-                        listen: permissions.listen.iter().map(|port| rename(port)).collect(),
-                        connect: permissions
-                            .connect
-                            .iter()
-                            .map(|unit| rename(unit))
-                            .collect(),
-                    }),
-                    needs: needs(&process.needs),
+                    permissions: process
+                        .permissions
+                        .as_ref()
+                        .map(|permissions| {
+                            Ok(Permissions {
+                                write: permissions.write.clone(),
+                                listen: permissions
+                                    .listen
+                                    .iter()
+                                    .map(|port| rename(port))
+                                    .collect(),
+                                connect: permissions
+                                    .connect
+                                    .iter()
+                                    .map(app)
+                                    .collect::<Result<_, _>>()?,
+                            })
+                        })
+                        .transpose()?,
+                    needs: process.needs.clone(),
                     build: process.build.clone(),
                     hosts: process.hosts.clone(),
                     starmap: process.starmap.clone(),
                 };
-                (rename(name), renamed)
+                Ok((name, renamed))
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let containers = self
             .containers
             .iter()
             .map(|(name, container)| {
+                let name = app(name)?;
                 let mut renamed = container.clone();
                 for published in &mut renamed.ports {
                     published.port = rename(&published.port);
                 }
                 renamed.ready = ready(&container.ready);
-                renamed.depends_on = names(&container.depends_on);
+                renamed.depends_on = apps(&container.depends_on)?;
                 // phase names a volume `<workspace>.<volume>` for every app
                 // of the workspace, so a volume keeps its file's prefix
                 // to stay apart from another checkout's volume.
@@ -226,42 +270,54 @@ impl Manifest {
                     .iter()
                     .map(|(volume, mount)| (rename(volume), mount.clone()))
                     .collect();
-                (rename(name), renamed)
+                Ok((name, renamed))
             })
-            .collect();
-        Self {
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
             ports: names(&self.ports),
             routes: names(&self.routes),
             processes,
             containers,
-            disposable: self.disposable.clone(),
-            clone_on_new: self.clone_on_new.clone(),
-            services: self
-                .services
-                .iter()
-                .map(|(name, kept)| (service(name), kept.clone()))
-                .collect(),
-            tasks: self
-                .tasks
-                .iter()
-                .map(|(name, task)| {
-                    let mut task = task.clone();
-                    task.needs = needs(&task.needs);
-                    (name.clone(), task)
-                })
-                .collect(),
-            secrets: self.secrets.clone(),
-            secret_sources: self.secret_sources.clone(),
-            warnings: self.warnings.clone(),
-            needs: self.needs.clone(),
-            deployed: self.deployed.clone(),
-            former_databases: self.former_databases.clone(),
-            mysql_prefix: None,
             declared_by: self
                 .declared_by
                 .iter()
-                .map(|(name, holder)| (rename(name), holder.clone()))
-                .collect(),
-        }
+                .map(|(name, holder)| Ok((app(name)?, holder.clone())))
+                .collect::<Result<_, _>>()?,
+            ..self.clone()
+        })
+    }
+}
+
+impl Joined {
+    /// Adds the names of `manifest`, the `mxv.toml` of a checkout whose
+    /// prefix is `prefix`, as [`Joined::add`] adds them, with the names
+    /// that they have in the merged manifest.
+    pub fn add_prefixed(&mut self, manifest: &Manifest, prefix: &str) {
+        let merged = |name: &str| crate::lookup::prefixed(prefix, name);
+        self.add_merged(&manifest.services_renamed(&merged), &merged);
+    }
+
+    /// Adds the ports and units of `manifest`, with the names that
+    /// `merged` gives them, and its services. A name is text here, because
+    /// a merged name may be too long to run.
+    pub(crate) fn add_merged(&mut self, manifest: &Manifest, merged: &dyn Fn(&str) -> String) {
+        let services = manifest.services.iter();
+        self.services
+            .extend(services.map(|(name, service)| (name.clone(), service.clone())));
+        self.ports
+            .extend(manifest.ports.iter().map(|port| merged(port)));
+        self.units.extend(
+            manifest
+                .processes
+                .keys()
+                .chain(manifest.containers.keys())
+                .map(|unit| merged(unit.as_str())),
+        );
+        self.listened.extend(
+            manifest
+                .listeners()
+                .into_iter()
+                .map(|(port, unit)| (merged(&port), merged(&unit))),
+        );
     }
 }

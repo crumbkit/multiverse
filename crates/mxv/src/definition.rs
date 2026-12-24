@@ -240,10 +240,10 @@ fn digest(definition: &Definition) -> String {
 }
 
 /// Returns the names in `given`, sorted, each once.
-fn sorted(given: &[String]) -> Vec<String> {
+fn sorted(given: &[impl ToString]) -> Vec<String> {
     given
         .iter()
-        .cloned()
+        .map(ToString::to_string)
         .collect::<BTreeSet<String>>()
         .into_iter()
         .collect()

@@ -52,7 +52,7 @@ impl Workspaces<Git> {
                     .processes
                     .keys()
                     .chain(manifest.containers.keys())
-                    .cloned()
+                    .map(ToString::to_string)
                     .collect();
                 (units, need_variables_read(&manifest, &read))
             }

@@ -39,13 +39,13 @@ pub(super) fn own(
         .collect::<Vec<_>>();
     // The accounts that the check compares take the prefix.
     manifest.mysql_prefix = Some(prefix);
-    check(path, Some(checkout), &databases, &manifest)?;
+    check(path, Some(checkout), &databases, &mysql::needs(&manifest))?;
     Ok(manifest)
 }
 
-/// Returns `manifest`, a checkout's own file renamed with the prefix
-/// `prefix` for a merged manifest, once its mysql databases and accounts,
-/// which have their merged names, pass the checks.
+/// Returns `manifest`, a checkout's own file whose services are renamed
+/// with the prefix `prefix` for a merged manifest, once its mysql databases
+/// and accounts, with their merged names, pass the checks.
 ///
 /// # Errors
 ///
@@ -65,7 +65,8 @@ pub(super) fn renamed(
             (bare.to_owned(), name.to_owned())
         })
         .collect::<Vec<_>>();
-    check(path, Some(checkout), &databases, &manifest)?;
+    let needs = mysql::needs_of_units(&manifest, &|unit| super::prefixed(prefix, unit));
+    check(path, Some(checkout), &databases, &needs)?;
     Ok(manifest)
 }
 
@@ -80,7 +81,7 @@ pub(super) fn named(manifest: Manifest, path: &Path) -> Result<Manifest, Manifes
     let databases = mysql_services(&manifest)
         .map(|name| (name.to_owned(), name.to_owned()))
         .collect::<Vec<_>>();
-    check(path, None, &databases, &manifest)?;
+    check(path, None, &databases, &mysql::needs(&manifest))?;
     Ok(manifest)
 }
 
@@ -95,12 +96,12 @@ fn mysql_services(manifest: &Manifest) -> impl Iterator<Item = &str> {
 
 /// Checks each database of `databases`, each a service's name with its
 /// database, then that no two differ only in case, and then that no two
-/// account names of `manifest` get one account.
+/// account names of `needs` get one account.
 fn check(
     path: &Path,
     checkout: Option<&str>,
     databases: &[(String, String)],
-    manifest: &Manifest,
+    needs: &[mysql::Need],
 ) -> Result<(), ManifestError> {
     let error = |service: &str, problem| ManifestError {
         path: path.to_path_buf(),
@@ -124,7 +125,7 @@ fn check(
             .map_or_else(|| name.clone(), |(service, _)| service.clone());
         return Err(error(&service, problem));
     }
-    if let Some((need, problem)) = account_clash(&mysql::needs(manifest)) {
+    if let Some((need, problem)) = account_clash(needs) {
         let service = databases
             .iter()
             .find(|(_, database)| *database == need.database)

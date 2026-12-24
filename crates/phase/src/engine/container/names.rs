@@ -12,11 +12,13 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::PathBuf;
 
-use serde_json::{Map, Value};
-
 #[cfg(doc)]
 use crate::name::MOST_NAME_BYTES;
 use crate::name::{AppName, WorkspaceId, is_unit_name};
+
+mod labels;
+
+pub(super) use labels::Labels;
 
 /// The prefix of the label keys that phase gives the docker objects it
 /// creates, such as `mxv.` in `mxv.workspace-id`. A program that links
@@ -446,24 +448,19 @@ impl Scope {
     /// Returns the labels of the scope's object `object` under `label`,
     /// [`Label::Container`] or [`Label::Volume`]: the workspace's stable
     /// id, run record and object labels, and the app label to a container.
-    pub(super) fn labels(&self, label: Label, object: &str) -> Value {
-        let mut labels = Map::new();
-        let mut put = |key: Label, value: &str| {
-            labels.insert(
-                self.identity.labels.key(key),
-                Value::String(value.to_owned()),
-            );
-        };
-        put(label, object);
-        put(Label::WorkspaceId, self.identity.id.as_str());
-        put(
-            Label::RunRecord,
+    pub(super) fn labels(&self, label: Label, object: &str) -> Labels {
+        let key = |label: Label| self.identity.labels.key(label);
+        let mut labels = Labels::default();
+        labels.add(key(label), object);
+        labels.add(key(Label::WorkspaceId), self.identity.id.as_str());
+        labels.add(
+            key(Label::RunRecord),
             &self.identity.run_record.to_string_lossy(),
         );
         if label == Label::Container {
-            put(Label::App, self.app.as_str());
+            labels.add(key(Label::App), self.app.as_str());
         }
-        Value::Object(labels)
+        labels
     }
 
     /// Returns the labels of a volume-owner helper, as `(label, value)`

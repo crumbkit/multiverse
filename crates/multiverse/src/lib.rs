@@ -98,7 +98,8 @@ pub use crate::manifest::{
     FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
     MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
     ManifestFile, ManifestProblem, OtherUnit, Permissions, Process, Published, Ready, ReadyCheck,
-    Secret, Selected, SharedDatabase, StarmapFound, Task, TaskName, Unit, ignored_tables,
+    Secret, Selected, SharedDatabase, StarmapFound, Task, TaskName, Unit, UnknownUnit,
+    ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{

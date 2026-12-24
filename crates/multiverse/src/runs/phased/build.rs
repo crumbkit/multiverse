@@ -461,7 +461,7 @@ impl Runs {
         let cancel = &Cancel::new();
         let order = match manifest.selection(names) {
             Ok(selected) => selected.units,
-            Err(unknown) => return Ok(BuildEnd::UnknownProcess(unknown)),
+            Err(unknown) => return Ok(BuildEnd::UnknownProcess(unknown.into_name())),
         };
         // The check comes before every build, stop and start, so a unit
         // whose permissions grew beyond its grant runs nothing.
@@ -481,12 +481,12 @@ impl Runs {
             .iter()
             .filter(|name| {
                 !blocked.contains_key(*name)
-                    && !withheld.iter().any(|failure| &failure.unit == *name)
+                    && !withheld.iter().any(|failure| failure.unit == name.as_str())
             })
             .filter_map(|name| {
                 let command = manifest.processes.get(name)?.build.as_ref()?;
                 Some(Step {
-                    process: name,
+                    process: name.as_str(),
                     command,
                 })
             })
@@ -603,20 +603,18 @@ impl SecretAsk {
 /// the units it depends on.
 pub(super) fn blocked(
     manifest: &Manifest,
-    order: &[String],
+    order: &[AppName],
     withheld: &[SecretFailure],
-) -> BTreeMap<String, String> {
-    let mut blocked: BTreeMap<String, String> = BTreeMap::new();
+) -> BTreeMap<AppName, AppName> {
+    let lacks = |unit: &AppName| withheld.iter().any(|failure| failure.unit == unit.as_str());
+    let mut blocked: BTreeMap<AppName, AppName> = BTreeMap::new();
     for name in order {
         // A unit that lacks a secret of its own fails as itself.
-        if withheld.iter().any(|failure| &failure.unit == name) {
-            continue;
-        }
-        let Some(unit) = manifest.unit(name) else {
+        let Some(unit) = manifest.unit(name.as_str()).filter(|_| !lacks(name)) else {
             continue;
         };
         let needs = unit.depends_on().iter().find_map(|dependency| {
-            if withheld.iter().any(|failure| &failure.unit == dependency) {
+            if lacks(dependency) {
                 Some(dependency.clone())
             } else {
                 blocked.get(dependency).cloned()
@@ -638,14 +636,14 @@ impl Runs {
         workspace: &Workspace,
         id: &WorkspaceId,
         manifest: &Manifest,
-        order: &[String],
+        order: &[AppName],
     ) -> Vec<UnitSecrets> {
         let inputs = self.inputs(workspace, id, manifest);
         order
             .iter()
             .filter_map(|name| {
                 let process = manifest.processes.get(name)?;
-                phase_plan::secrets::of_unit(&inputs, name, process)
+                phase_plan::secrets::of_unit(&inputs, name.as_str(), process)
                     .ok()
                     .flatten()
             })
@@ -724,14 +722,14 @@ impl Runs {
         workspace: &Workspace,
         id: &WorkspaceId,
         manifest: &Manifest,
-        order: &[String],
+        order: &[AppName],
     ) -> Vec<SecretFailure> {
         let inputs = self.inputs(workspace, id, manifest);
         let mut withheld: Vec<SecretFailure> = order
             .iter()
             .filter_map(|name| {
                 let process = manifest.processes.get(name)?;
-                phase_plan::secrets::set_in_manifest(&inputs, name, process, manifest)
+                phase_plan::secrets::set_in_manifest(&inputs, name.as_str(), process, manifest)
             })
             .collect();
         let units: Vec<UnitSecrets> = self
@@ -779,7 +777,7 @@ impl Runs {
         workspace: &Workspace,
         id: &WorkspaceId,
         manifest: &Manifest,
-        order: &[String],
+        order: &[AppName],
         left_alone: &BTreeSet<AppName>,
         withheld: &mut Vec<SecretFailure>,
     ) -> ReadSecrets {

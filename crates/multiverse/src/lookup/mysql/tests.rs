@@ -310,11 +310,13 @@ impl Clash {
     }
 
     /// Asserts that the clash is refused in the own file of the checkout
-    /// `app`, both alone and renamed for a merged manifest.
+    /// `app`, both alone and with its services renamed for a merged manifest.
     fn assert_refused_in_a_checkout(&self) {
         let path = Path::new("/w/app/mxv.toml");
         self.assert_refused(own(self.manifest(), "app", path), Some("app"));
-        let merged = self.manifest().renamed(&|name| format!("app-{name}"));
+        let merged = self
+            .manifest()
+            .services_renamed(&|name| format!("app-{name}"));
         self.assert_refused(renamed(merged, "app", "app", path), Some("app"));
     }
 }

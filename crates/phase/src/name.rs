@@ -3,6 +3,7 @@
 //! Each name has one type with one checking constructor, and every way to
 //! build it, including reading it from JSON, goes through that check.
 
+use std::borrow::Borrow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -272,6 +273,14 @@ name_type!(WorkspaceName, Rule::Workspace);
 pub struct AppName(String);
 
 name_type!(AppName, Rule::App);
+
+/// An app name compares, orders and hashes as its text, so a map keyed by
+/// app names is read with a text, such as an operand.
+impl Borrow<str> for AppName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
 
 /// The name of one process of an app, such as `server`, which is unique
 /// within its app.

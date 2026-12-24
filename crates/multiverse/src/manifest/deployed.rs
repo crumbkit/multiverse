@@ -509,7 +509,7 @@ pub(crate) fn warn_unknown_consumers(manifest: &mut Manifest, checkouts: &[(Stri
     let keys: Vec<String> = manifest
         .processes
         .iter()
-        .map(|(name, process)| consumer_key(name, process, checkouts))
+        .map(|(name, process)| consumer_key(name.as_str(), process, checkouts))
         .collect();
     let mut warnings = Vec::new();
     for deployed in manifest.deployed.values() {

@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::env::EnvironmentError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::printable::in_quotes;
-use crate::record::DockerError;
+use crate::record::{DockerError, DockerFailure};
 
 #[cfg(test)]
 mod tests;
@@ -250,10 +250,10 @@ impl PhaseError {
             Self::StateUnwritable { .. } => "phase::state::unwritable",
             Self::LogUnreadable { .. } => "phase::log::unreadable",
             Self::ProcessTable { .. } => "phase::process_table",
-            Self::Docker {
-                source: DockerError::Refused { .. },
-            } => "phase::docker::refused",
-            Self::Docker { .. } => "phase::docker::unavailable",
+            Self::Docker { source } => match source.kind() {
+                DockerFailure::Refused => "phase::docker::refused",
+                DockerFailure::Unavailable => "phase::docker::unavailable",
+            },
             Self::KeeperUnstartable { .. } => "phase::keeper::unstartable",
             Self::ProcessUnstartable { .. } => "phase::process::unstartable",
             Self::SecretOwnerUnknown { .. } => "phase::container::secret_owner_unknown",
@@ -486,15 +486,15 @@ impl fmt::Display for PhaseError {
                     "phase cannot read or signal processes: {message}"
                 )
             }
-            Self::Docker {
-                source: DockerError::Refused { message, .. },
-            } => write!(formatter, "Docker refused a request of the run: {message}"),
-            Self::Docker {
-                source: DockerError::Unavailable { message, .. },
-            } => write!(
-                formatter,
-                "Docker did not answer, so phase cannot tell what is running: {message}"
-            ),
+            Self::Docker { source } => {
+                let said = match source.kind() {
+                    DockerFailure::Refused => "Docker refused a request of the run",
+                    DockerFailure::Unavailable => {
+                        "Docker did not answer, so phase cannot tell what is running"
+                    }
+                };
+                write!(formatter, "{said}: {}", source.message())
+            }
             Self::KeeperUnstartable {
                 app,
                 process,

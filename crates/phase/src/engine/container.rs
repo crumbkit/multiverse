@@ -65,7 +65,7 @@ mod names;
 mod objects;
 mod runner;
 mod secrets;
-mod volume_owner;
+pub(crate) mod volume_owner;
 mod volumes;
 
 #[cfg(test)]

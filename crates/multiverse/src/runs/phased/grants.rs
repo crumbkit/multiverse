@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use phase::{GrantPlace, GrantRequest, GrantScope, Growth, Revoked, WorkspaceId};
+use phase::{AppName, GrantPlace, GrantRequest, GrantScope, Growth, Revoked, WorkspaceId};
 
 use super::id_of_record;
 use crate::error::Error;
@@ -237,7 +237,7 @@ impl Runs {
         workspace: &Workspace,
         id: &WorkspaceId,
         manifest: &Manifest,
-        units: &[String],
+        units: &[AppName],
     ) -> Result<Result<Option<PermissionAsk>, Unrunnable>, Error> {
         let requested = match phase_plan::permissions(&self.inputs(workspace, id, manifest), units)
         {
@@ -316,7 +316,7 @@ impl Runs {
     ) -> Result<Granting, Error> {
         let order = match manifest.selection(names) {
             Ok(selected) => selected.units,
-            Err(unknown) => return Ok(Granting::UnknownProcess(unknown)),
+            Err(unknown) => return Ok(Granting::UnknownProcess(unknown.into_name())),
         };
         Ok(match self.ask_of(workspace, id, manifest, &order)? {
             Ok(None) => Granting::Covered,

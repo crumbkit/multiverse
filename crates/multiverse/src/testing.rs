@@ -183,3 +183,21 @@ pub(crate) fn fake_ssh(dir: &Path, origin: &Path) -> FakeSsh {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     FakeSsh { program, log }
 }
+
+/// Returns the app names `names` as text, to compare them with literals.
+pub(crate) fn texts<'a>(names: impl IntoIterator<Item = &'a phase::AppName>) -> Vec<&'a str> {
+    names.into_iter().map(phase::AppName::as_str).collect()
+}
+
+/// Returns `manifest`, a checkout's own file, with the names that it has in
+/// a merged manifest where the checkout's prefix is `prefix`.
+pub(crate) fn merged(
+    manifest: &crate::manifest::Manifest,
+    prefix: &str,
+) -> crate::manifest::Manifest {
+    let rename = |name: &str| crate::lookup::prefixed(prefix, name);
+    manifest
+        .services_renamed(&rename)
+        .units_renamed(&rename)
+        .unwrap()
+}

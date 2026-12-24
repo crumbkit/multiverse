@@ -11,6 +11,12 @@ use crate::engine::container::{ContainerState, Identity};
 use crate::printable::in_quotes;
 use crate::record::DockerName;
 
+mod failure;
+mod id;
+
+pub use failure::DockerFailure;
+pub(crate) use id::DockerId;
+
 /// A kind of Docker object that the run record names, and that a
 /// [`DockerError`] about a foreign object names. In JSON a kind is its name
 /// in snake case, such as `"volume"`, and a name that this version does not
@@ -47,11 +53,11 @@ pub(crate) struct DockerObject<'r> {
     pub(crate) name: &'r DockerName,
     /// The object's recorded id. A volume has none, because its name
     /// identifies it.
-    pub(crate) id: Option<&'r str>,
+    pub(crate) id: Option<&'r DockerId>,
 }
 
 /// The Docker calls of `sweep`. Each call fails with
-/// [`DockerError::Unavailable`] when Docker does not answer, and never
+/// [`DockerFailure::Unavailable`] when Docker does not answer, and never
 /// reports an object as gone because Docker did not answer.
 ///
 /// Only Docker's daemon can say that an object does not exist. A call
@@ -59,7 +65,7 @@ pub(crate) struct DockerObject<'r> {
 /// does not have it, such as `Error response from daemon: No such
 /// container`. Every other failure is an error: an unknown Docker
 /// context, a daemon that does not answer and a missing `docker` program
-/// all fail with [`DockerError::Unavailable`].
+/// all fail with [`DockerFailure::Unavailable`].
 pub(crate) trait Docker {
     /// Returns the id of `object` when it exists, or `None` when the
     /// daemon answered that it does not exist or that it exists without
@@ -72,9 +78,9 @@ pub(crate) trait Docker {
     ///
     /// # Errors
     ///
-    /// Returns [`DockerError::Unavailable`] when Docker does not answer,
+    /// Returns [`DockerFailure::Unavailable`] when Docker does not answer,
     /// including when its context is unknown or its program is missing.
-    fn find(&self, object: &DockerObject<'_>) -> Result<Option<String>, DockerError>;
+    fn find(&self, object: &DockerObject<'_>) -> Result<Option<DockerId>, DockerError>;
 
     /// Returns the state of the container `object` and how many times
     /// Docker has restarted it, matched as [`Docker::find`] matches it, or
@@ -85,23 +91,23 @@ pub(crate) trait Docker {
     ///
     /// # Errors
     ///
-    /// Returns [`DockerError::Unavailable`] when Docker does not answer.
+    /// Returns [`DockerFailure::Unavailable`] when Docker does not answer.
     fn container_seen(
         &self,
         object: &DockerObject<'_>,
     ) -> Result<Option<SeenContainer>, DockerError>;
 
-    /// Removes the object of `kind` whose id is `id`. A running container
+    /// Removes the object whose id is `id`. A running container
     /// is stopped first, and is killed when it has not stopped after
     /// `wait`. An object that the daemon answers it does not have counts
     /// as removed.
     ///
     /// # Errors
     ///
-    /// Returns [`DockerError::Unavailable`] when Docker does not answer,
+    /// Returns [`DockerFailure::Unavailable`] when Docker does not answer,
     /// including when its context is unknown or its program is missing,
-    /// and [`DockerError::Refused`] when it answers and refuses.
-    fn remove(&self, kind: DockerKind, id: &str, wait: Duration) -> Result<(), DockerError>;
+    /// and [`DockerFailure::Refused`] when it answers and refuses.
+    fn remove(&self, id: &DockerId, wait: Duration) -> Result<(), DockerError>;
 
     /// Removes every volume-owner helper of the workspace `identity`: a
     /// short-lived container that phase labels with the workspace, its run
@@ -112,8 +118,8 @@ pub(crate) trait Docker {
     ///
     /// # Errors
     ///
-    /// Returns [`DockerError::Unavailable`] when Docker does not answer,
-    /// and [`DockerError::Refused`] when it answers and refuses.
+    /// Returns [`DockerFailure::Unavailable`] when Docker does not answer,
+    /// and [`DockerFailure::Refused`] when it answers and refuses.
     fn remove_volume_helpers(&self, identity: &Identity) -> Result<(), DockerError>;
 }
 
@@ -161,31 +167,16 @@ impl SeenContainer {
 /// a variable. [`DockerError::docker_line`] gives Docker's own error line
 /// apart from phase's sentence, when Docker printed one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum DockerError {
-    /// Docker did not answer, so phase cannot tell what exists.
-    #[non_exhaustive]
-    Unavailable {
-        /// What failed.
-        message: String,
-        /// What kind of failure it is.
-        cause: DockerCause,
-        /// What phase was doing when Docker failed, boxed so that the
-        /// error stays small.
-        context: Box<DockerContext>,
-    },
-    /// Docker answered and refused the call, such as a removal of a
-    /// container that another program holds.
-    #[non_exhaustive]
-    Refused {
-        /// Docker's answer.
-        message: String,
-        /// What kind of failure it is.
-        cause: DockerCause,
-        /// What phase was doing when Docker failed, boxed so that the
-        /// error stays small.
-        context: Box<DockerContext>,
-    },
+pub struct DockerError {
+    /// How the call failed.
+    kind: DockerFailure,
+    /// What failed, or Docker's answer when it refused.
+    message: String,
+    /// What kind of failure it is.
+    cause: DockerCause,
+    /// What phase was doing when Docker failed, boxed so that the error
+    /// stays small.
+    context: Box<DockerContext>,
 }
 
 /// What phase was doing when a Docker call failed, and the line that Docker
@@ -366,7 +357,8 @@ impl DockerError {
     /// [`DockerCause::DaemonUnavailable`].
     #[must_use]
     pub fn unavailable(message: String) -> Self {
-        Self::Unavailable {
+        Self {
+            kind: DockerFailure::Unavailable,
             message: bounded(message),
             cause: DockerCause::DaemonUnavailable,
             context: Box::default(),
@@ -378,7 +370,8 @@ impl DockerError {
     /// cause is [`DockerCause::Refused`].
     #[must_use]
     pub fn refused(message: String) -> Self {
-        Self::Refused {
+        Self {
+            kind: DockerFailure::Refused,
             message: bounded(message),
             cause: DockerCause::Refused,
             context: Box::default(),
@@ -387,29 +380,34 @@ impl DockerError {
 
     /// Returns this failure with the cause `cause`. Its message stays.
     #[must_use]
-    pub(crate) fn with_cause(mut self, cause: DockerCause) -> Self {
-        match &mut self {
-            Self::Unavailable { cause: kept, .. } | Self::Refused { cause: kept, .. } => {
-                *kept = cause;
-            }
-        }
+    pub(crate) const fn with_cause(mut self, cause: DockerCause) -> Self {
+        self.cause = cause;
         self
+    }
+
+    /// Returns whether Docker did not answer or answered and refused.
+    #[must_use]
+    pub const fn kind(&self) -> DockerFailure {
+        self.kind
+    }
+
+    /// Returns what failed, without the words that [`fmt::Display`] puts
+    /// before it.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
     }
 
     /// Returns what kind of failure this is.
     #[must_use]
     pub const fn cause(&self) -> DockerCause {
-        match self {
-            Self::Unavailable { cause, .. } | Self::Refused { cause, .. } => *cause,
-        }
+        self.cause
     }
 
     /// Returns what phase was doing when Docker failed.
     #[must_use]
     pub const fn context(&self) -> &DockerContext {
-        match self {
-            Self::Unavailable { context, .. } | Self::Refused { context, .. } => context,
-        }
+        &self.context
     }
 
     /// Returns the docker command or step that failed, as phase names it,
@@ -456,15 +454,8 @@ impl DockerError {
     /// allows.
     #[must_use]
     pub(crate) fn with_docker_line(mut self, line: Option<String>) -> Self {
-        self.context_mut().docker_line = line.map(bounded);
+        self.context.docker_line = line.map(bounded);
         self
-    }
-
-    /// Returns a mutable view of what phase was doing.
-    const fn context_mut(&mut self) -> &mut DockerContext {
-        match self {
-            Self::Unavailable { context, .. } | Self::Refused { context, .. } => context,
-        }
     }
 
     /// Returns this failure as one of the docker command or step
@@ -472,7 +463,7 @@ impl DockerError {
     /// message and cause stay.
     #[must_use]
     pub(crate) fn during(mut self, operation: &'static str, service: Option<&str>) -> Self {
-        let context = self.context_mut();
+        let context = &mut self.context;
         context.operation = Some(Cow::Borrowed(operation));
         context.service = service.map(str::to_owned);
         self
@@ -483,7 +474,7 @@ impl DockerError {
     /// stay.
     #[must_use]
     pub(crate) fn during_on_id(mut self, operation: &'static str, id: Option<&str>) -> Self {
-        let context = self.context_mut();
+        let context = &mut self.context;
         context.operation = Some(Cow::Borrowed(operation));
         context.container_id = id.map(str::to_owned);
         self
@@ -493,7 +484,7 @@ impl DockerError {
     /// named `name`. Its message and cause stay.
     #[must_use]
     pub(crate) fn about_foreign(mut self, kind: DockerKind, name: &str) -> Self {
-        self.context_mut().foreign = Some(ForeignObject {
+        self.context.foreign = Some(ForeignObject {
             kind,
             name: name.to_owned(),
         });
@@ -503,11 +494,10 @@ impl DockerError {
 
 impl fmt::Display for DockerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable { message, .. } => {
-                write!(formatter, "Docker did not answer: {message}")
-            }
-            Self::Refused { message, .. } => write!(formatter, "Docker refused: {message}"),
+        let message = &self.message;
+        match self.kind {
+            DockerFailure::Unavailable => write!(formatter, "Docker did not answer: {message}"),
+            DockerFailure::Refused => write!(formatter, "Docker refused: {message}"),
         }
     }
 }

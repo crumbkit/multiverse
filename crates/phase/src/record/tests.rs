@@ -296,8 +296,7 @@ fn a_docker_message_is_kept_to_its_first_2_kib_on_a_character_boundary() {
         DockerError::refused(long.clone()),
         DockerError::unavailable(long.clone()),
     ] {
-        let (DockerError::Refused { message, .. } | DockerError::Unavailable { message, .. }) =
-            &error;
+        let message = error.message();
         assert!(
             message.len() <= MOST_DOCKER_MESSAGE_BYTES,
             "{}",
@@ -306,10 +305,7 @@ fn a_docker_message_is_kept_to_its_first_2_kib_on_a_character_boundary() {
         assert!(message.ends_with("..."), "{message}");
         assert!(message.starts_with("éé"));
     }
-    assert!(matches!(
-        DockerError::refused("short".to_owned()),
-        DockerError::Refused { message, .. } if message == "short"
-    ));
+    assert_eq!(DockerError::refused("short".to_owned()).message(), "short");
 }
 
 #[test]
@@ -331,6 +327,40 @@ fn a_docker_error_has_the_cause_that_its_constructor_or_the_engine_gives_it() {
         DockerError::refused("docker stop failed".to_owned()).with_cause(DockerCause::TimedOut);
     assert_eq!(timed_out.cause(), DockerCause::TimedOut);
     assert_eq!(timed_out.to_string(), "Docker refused: docker stop failed");
+}
+
+#[test]
+fn a_docker_error_keeps_whether_docker_answered_and_its_message_through_every_change() {
+    use crate::record::docker::{DockerCause, DockerError, DockerFailure, DockerKind};
+
+    for (error, kind) in [
+        (
+            DockerError::unavailable("no".to_owned()),
+            DockerFailure::Unavailable,
+        ),
+        (
+            DockerError::refused("no".to_owned()),
+            DockerFailure::Refused,
+        ),
+    ] {
+        let changed = error
+            .with_cause(DockerCause::TimedOut)
+            .with_docker_line(Some("Error response from daemon: no".to_owned()))
+            .during("stop", Some("server"))
+            .during_on_id("rm", Some("c0"))
+            .about_foreign(DockerKind::Volume, "data");
+        assert_eq!(changed.kind(), kind);
+        assert_eq!(changed.message(), "no");
+        assert_eq!(changed.cause(), DockerCause::TimedOut);
+        assert_eq!(changed.operation(), Some("rm"));
+        assert_eq!(changed.service(), Some("server"));
+        assert_eq!(changed.container_id(), Some("c0"));
+        assert_eq!(
+            changed.docker_line(),
+            Some("Error response from daemon: no")
+        );
+        assert!(changed.foreign().is_some());
+    }
 }
 
 #[test]

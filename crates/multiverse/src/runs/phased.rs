@@ -59,6 +59,7 @@ mod exec;
 mod grants;
 mod needs_met;
 mod rollback;
+mod selection;
 mod task;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,7 @@ pub use build::{Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Place, Secr
 pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 use grants::grant_scope;
 pub use grants::{GrantRepository, Granting, PermissionAsk};
+use selection::{apps, selection};
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
 
 /// Returns the checkout that holds `workspace`'s manifest. A workspace
@@ -87,20 +89,6 @@ fn app(name: &str) -> Option<AppName> {
 /// Returns the process name of each unit's one process.
 fn main_process() -> Option<ProcessName> {
     ProcessName::try_from(MAIN.to_owned()).ok()
-}
-
-/// Returns the selection of the units `names`, or of every unit when `names` is empty.
-fn selection(names: &[String]) -> Selection {
-    if names.is_empty() {
-        return Selection::All;
-    }
-    Selection::only(
-        names
-            .iter()
-            .filter_map(|name| app(name))
-            .map(|app| Target { app, process: None })
-            .collect(),
-    )
 }
 
 /// Returns the process id of a status row's handle, or `None` for a
@@ -597,11 +585,8 @@ impl Runs {
     /// only phase's rows name, in name order.
     fn phase_known(manifest: Option<&Manifest>, rows: &BTreeMap<String, StatusRow>) -> Vec<String> {
         let mut names = manifest.map(Manifest::service_apps).unwrap_or_default();
-        names.extend(
-            manifest
-                .and_then(|manifest| manifest.start_order(&[]).ok())
-                .unwrap_or_default(),
-        );
+        let units = manifest.map(Manifest::units_in_order).unwrap_or_default();
+        names.extend(units.into_iter().map(String::from));
         for name in rows.keys() {
             if !names.contains(name) {
                 names.push(name.clone());
@@ -805,7 +790,7 @@ impl Runs {
         let mut withheld = withheld;
         let selected = match manifest.selection(names) {
             Ok(selected) => selected,
-            Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown)),
+            Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown.into_name())),
         };
         let order = &selected.units;
         let alone = selected.services_alone();
@@ -827,10 +812,11 @@ impl Runs {
             unread,
         } = self.read_secrets(workspace, &id, manifest, order, &left_alone, &mut withheld);
         let blocked = build::blocked(manifest, order, &withheld);
-        let left_out = |name: &String| {
-            blocked.contains_key(name) || withheld.iter().any(|failure| &failure.unit == name)
+        let left_out = |name: &AppName| {
+            blocked.contains_key(name)
+                || withheld.iter().any(|failure| failure.unit == name.as_str())
         };
-        let starting: Vec<String> = order
+        let starting: Vec<AppName> = order
             .iter()
             .filter(|name| !left_out(name))
             .cloned()
@@ -839,10 +825,13 @@ impl Runs {
         // mxv's own apps too, as `Selection::All` would.
         let mut chosen = starting.clone();
         if selected.services {
-            chosen.extend(manifest.service_apps());
+            match phase_plan::service_app_names(manifest) {
+                Ok(apps) => chosen.extend(apps),
+                Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
+            }
         }
         let selected = if names.is_empty() && withheld.is_empty() {
-            selection(names)
+            Selection::All
         } else {
             selection(&chosen)
         };
@@ -873,7 +862,7 @@ impl Runs {
         }
         let ready_wait: Duration = starting
             .iter()
-            .filter_map(|name| manifest.unit(name).and_then(Unit::ready))
+            .filter_map(|name| manifest.unit(name.as_str()).and_then(Unit::ready))
             .map(|ready| ready.timeout)
             .sum();
         let backends = u32::try_from(manifest.backends().len()).unwrap_or(u32::MAX);
@@ -895,7 +884,7 @@ impl Runs {
         let mut planned: BTreeMap<String, Vec<ProcessNote>> = built
             .notes
             .iter()
-            .filter(|(name, _)| starting.contains(name))
+            .filter(|(name, _)| starting.iter().any(|unit| unit.as_str() == *name))
             .map(|(name, notes)| (name.clone(), notes.clone()))
             .collect();
         for (name, notes) in fell_back {
@@ -924,7 +913,7 @@ impl Runs {
             .into_iter()
             .filter(|name| reached.contains(name.as_str()))
             .collect();
-        shown.extend(starting);
+        shown.extend(starting.into_iter().map(String::from));
         let mut statuses: Vec<ProcessStatus> = shown
             .iter()
             .map(|name| {
@@ -949,14 +938,15 @@ impl Runs {
     fn blocked_statuses(
         workspace: &Workspace,
         manifest: &Manifest,
-        order: &[String],
-        blocked: &BTreeMap<String, String>,
+        order: &[AppName],
+        blocked: &BTreeMap<AppName, AppName>,
         rows: &BTreeMap<String, StatusRow>,
     ) -> Vec<ProcessStatus> {
         order
             .iter()
             .filter_map(|name| {
                 let needs = blocked.get(name)?;
+                let name = name.as_str();
                 let row = rows.get(name);
                 let mut status = Self::phase_unit_status(workspace, Some(manifest), name, row);
                 // A unit that already ran is left as it was, and keeps
@@ -971,7 +961,7 @@ impl Runs {
                     )
                 };
                 status.notes.push(ProcessNote::NotStarted {
-                    needs: needs.clone(),
+                    needs: needs.to_string(),
                     message,
                 });
                 Some(status)
@@ -1205,11 +1195,10 @@ impl Runs {
         } else {
             BTreeMap::new()
         };
-        let stopping: Vec<String> = names
-            .iter()
-            .filter(|name| !kept.contains_key(*name))
-            .cloned()
-            .collect();
+        let stopping = match apps(names.iter().filter(|name| !kept.contains_key(*name))) {
+            Ok(stopping) => stopping,
+            Err(unknown) => return Ok(DownOutcome::UnknownProcess(unknown)),
+        };
         let mut results: BTreeMap<String, DownResult> = kept
             .into_iter()
             .map(|(name, still)| (name, DownResult::StillNeeded(still)))

@@ -3,6 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use phase::AppName;
+
 use crate::needs::{Met, ProvidedVariable};
 use crate::runs::ProcessNote;
 
@@ -19,7 +21,7 @@ use crate::runs::ProcessNote;
 pub(in crate::phase_plan) fn unreachable(
     name: &str,
     met: &[ProvidedVariable],
-    connect: &BTreeSet<String>,
+    connect: &BTreeSet<AppName>,
 ) -> Vec<ProcessNote> {
     let mut hosts = BTreeSet::new();
     let mut units = BTreeSet::new();
@@ -34,7 +36,7 @@ pub(in crate::phase_plan) fn unreachable(
                 checkout: Some(checkout),
                 unit,
                 ..
-            } if unit != name && !connect.contains(unit) => {
+            } if unit != name && !connect.contains(unit.as_str()) => {
                 let prefix = format!("{}-", crate::lookup::checkout_prefix(checkout));
                 let own = unit.strip_prefix(&prefix).unwrap_or(unit);
                 units.insert(format!("{checkout}/{own}"));

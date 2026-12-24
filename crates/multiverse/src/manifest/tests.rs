@@ -11,6 +11,9 @@ use crate::manifest::{
 };
 use crate::name::{is_quotable, quoted};
 use crate::needs::Holder;
+use crate::testing::{merged, texts};
+
+mod unit_names;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let result = Manifest::parse(text, Path::new("/repo/mxv.toml"));
@@ -61,7 +64,7 @@ fn a_manifest_of_three_processes_parses_with_its_defaults() {
     let web = &manifest.processes["web"];
     assert_eq!(web.cwd, PathBuf::from("web"));
     assert_eq!(web.ready.as_ref().unwrap().timeout, DEFAULT_READY_TIMEOUT);
-    assert_eq!(web.depends_on, ["api"]);
+    assert_eq!(texts(&web.depends_on), ["api"]);
 }
 
 #[test]
@@ -231,7 +234,7 @@ fn a_renamed_manifest_keeps_its_needs() {
     let manifest =
         parse("[needs.dispatcher-http]\nrepo = \"github.com/acme/dispatcher\"\nfrom = \"http\"\n")
             .unwrap();
-    let renamed = manifest.renamed(&|name| format!("shelf-{name}"));
+    let renamed = merged(&manifest, "shelf");
     assert_eq!(renamed.needs, manifest.needs);
 }
 
@@ -485,14 +488,14 @@ fn a_port_declared_twice_fails_as_invalid() {
 #[test]
 fn the_start_order_puts_each_dependency_before_its_dependents() {
     let manifest = parse(APP).unwrap();
-    assert_eq!(manifest.start_order(&[]).unwrap(), ["api", "web", "worker"]);
+    assert_eq!(texts(&manifest.units_in_order()), ["api", "web", "worker"]);
 }
 
 #[test]
 fn the_start_order_of_one_process_includes_its_dependencies() {
     let manifest = parse(APP).unwrap();
     assert_eq!(
-        manifest.start_order(&["web".to_owned()]).unwrap(),
+        texts(&manifest.start_order(&["web".to_owned()]).unwrap()),
         ["api", "web"]
     );
 }
@@ -501,7 +504,10 @@ fn the_start_order_of_one_process_includes_its_dependencies() {
 fn the_start_order_of_an_unknown_process_returns_its_name() {
     let manifest = parse(APP).unwrap();
     assert_eq!(
-        manifest.start_order(&["search".to_owned()]).unwrap_err(),
+        manifest
+            .start_order(&["search".to_owned()])
+            .unwrap_err()
+            .name(),
         "search"
     );
 }
@@ -649,7 +655,7 @@ fn a_manifest_of_containers_and_a_process_parses_with_the_containers_defaults() 
 fn the_start_order_puts_the_containers_that_a_process_depends_on_first() {
     let manifest = parse(WITH_CONTAINERS).unwrap();
     assert_eq!(
-        manifest.start_order(&["api".to_owned()]).unwrap(),
+        texts(&manifest.start_order(&["api".to_owned()]).unwrap()),
         ["dynamodb", "localstack", "api"]
     );
     assert_eq!(
@@ -669,7 +675,7 @@ fn a_container_may_depend_on_a_process() {
         "ports = [\"db\"]\n\n[processes.seed]\nargv = [\"true\"]\n\n[containers.db]\nimage = \"busybox:1.37.0\"\nports = { 80 = \"db\" }\ndepends_on = [\"seed\"]\n",
     )
     .unwrap();
-    assert_eq!(manifest.start_order(&[]).unwrap(), ["seed", "db"]);
+    assert_eq!(texts(&manifest.units_in_order()), ["seed", "db"]);
 }
 
 #[test]
@@ -1257,19 +1263,13 @@ fn a_process_with_permissions_parses_its_writes_listen_ports_and_connections() {
     let server = manifest.processes["server"].permissions.as_ref().unwrap();
     assert_eq!(server.write, BTreeSet::from(["target".to_owned()]));
     assert_eq!(server.listen, BTreeSet::from(["api".to_owned()]));
-    assert_eq!(
-        server.connect,
-        BTreeSet::from(["auth", "dynamodb", "localstack"].map(str::to_owned))
-    );
+    assert_eq!(texts(&server.connect), ["auth", "dynamodb", "localstack"]);
     let web = manifest.processes["web"].permissions.as_ref().unwrap();
     assert_eq!(
         web.write,
         BTreeSet::from(["web/node_modules/.vite".to_owned()])
     );
-    assert_eq!(
-        web.connect,
-        BTreeSet::from(["server", "auth"].map(str::to_owned))
-    );
+    assert_eq!(texts(&web.connect), ["auth", "server"]);
     let worker = manifest.processes["worker"].permissions.as_ref().unwrap();
     assert!(worker.listen.is_empty());
 }
@@ -1422,9 +1422,7 @@ fn a_top_level_permissions_table_fails_with_its_line_and_names_the_processs_tabl
 
 #[test]
 fn renaming_a_manifest_renames_the_listen_ports_and_connections_of_its_permissions() {
-    let renamed = parse(SANDBOXED)
-        .unwrap()
-        .renamed(&|name| format!("inbox-{name}"));
+    let renamed = merged(&parse(SANDBOXED).unwrap(), "inbox");
     let server = renamed.processes["inbox-server"]
         .permissions
         .as_ref()
@@ -1432,8 +1430,8 @@ fn renaming_a_manifest_renames_the_listen_ports_and_connections_of_its_permissio
     assert_eq!(server.write, BTreeSet::from(["target".to_owned()]));
     assert_eq!(server.listen, BTreeSet::from(["inbox-api".to_owned()]));
     assert_eq!(
-        server.connect,
-        BTreeSet::from(["inbox-auth", "inbox-dynamodb", "inbox-localstack"].map(str::to_owned))
+        texts(&server.connect),
+        ["inbox-auth", "inbox-dynamodb", "inbox-localstack"]
     );
 }
 
@@ -1648,7 +1646,7 @@ fn the_actions_section_stays_reserved_beside_tasks() {
 #[test]
 fn a_renamed_manifest_keeps_its_tasks_under_their_own_names() {
     let manifest = parse("[tasks.test]\nargv = [\"true\"]\n").unwrap();
-    let renamed = manifest.renamed(&|name| format!("app-{name}"));
+    let renamed = merged(&manifest, "app");
     assert!(renamed.tasks.contains_key(&TaskName::new("test").unwrap()));
 }
 
@@ -1693,7 +1691,7 @@ fn a_route_whose_label_is_longer_than_a_dns_label_fails_as_invalid() {
 #[test]
 fn a_renamed_manifest_prefixes_its_routes_like_its_ports() {
     let manifest = parse("ports = [\"http\"]\nroutes = [\"http\"]\n").unwrap();
-    let renamed = manifest.renamed(&|name| format!("api-{name}"));
+    let renamed = merged(&manifest, "api");
     assert_eq!(renamed.routes, ["api-http"]);
 }
 
@@ -1889,7 +1887,7 @@ hosts = ["local.app.example.com"]
 #[test]
 fn a_renamed_manifest_keeps_the_hosts_of_its_units() {
     let manifest = parse(HOSTED).unwrap();
-    let renamed = manifest.renamed(&|name| format!("app-{name}"));
+    let renamed = merged(&manifest, "app");
     assert_eq!(
         renamed.processes["app-web"].hosts,
         ["local.app.example.com", "alt.app.example.com"]
@@ -2223,7 +2221,7 @@ fn a_checkout_needs_entry_names_its_prefixed_service() {
         "[service.db]\nkind = \"postgres\"\n\n[service.store]\nkind = \"dynamodb\"\n\n[processes.web]\nargv = [\"web\"]\nneeds = [\"db\", \"store\"]\n\n[tasks.migrate]\nargv = [\"migrate\"]\nneeds = [\"db\"]\n",
     )
     .unwrap();
-    let renamed = manifest.renamed(&|name| format!("api-{name}"));
+    let renamed = merged(&manifest, "api");
     // Only a postgres service takes the prefix: every other kind shares
     // its backend's resources by name.
     assert_eq!(

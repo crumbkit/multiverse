@@ -1083,6 +1083,27 @@ fn up_of_a_process_that_the_manifest_does_not_declare_fails_with_process_not_fou
 }
 
 #[test]
+fn every_verb_reports_an_unknown_unit_as_it_was_typed_and_changes_nothing() {
+    let setup = Setup::new();
+    setup.workspace("triage", &server_and_worker());
+    for typed in ["search", "Web!", "WORKER", "a/b", ""] {
+        for verb in ["up", "restart", "down", "logs"] {
+            let (exit, document) = setup.json(&[verb, "-w", "triage", typed]);
+            assert_eq!(exit, 1, "{verb} {typed}: {document}");
+            assert_eq!(
+                document["code"], "mxv::process::not_found",
+                "{verb} {typed}: {document}"
+            );
+            assert_eq!(
+                document["fields"]["process"], typed,
+                "{verb} {typed}: {document}"
+            );
+        }
+    }
+    assert!(!setup.started("server") && !setup.started("worker"));
+}
+
+#[test]
 fn a_verb_outside_any_workspace_without_a_name_fails_with_not_current() {
     let setup = Setup::new();
     let (exit, document) = setup.json(&["status"]);

@@ -11,7 +11,7 @@ use crate::error::VolumeOwnerProblem;
 use crate::name::AppName;
 use crate::plan::{AppPlan, RunnerKind};
 use crate::record::run::VolumeOwner;
-use crate::source::Source;
+use crate::source::{ImageReference, Source};
 
 fn db(owner: Option<&str>, user: Option<&str>) -> AppPlan {
     let mut app = AppPlan::new(
@@ -136,6 +136,14 @@ fn an_error_about_the_plans_run_as_user_quotes_it() {
         "{message}"
     );
     assert!(!message.contains('\n'), "{message:?}");
+}
+
+#[test]
+fn the_helper_image_is_a_pinned_reference() {
+    assert_eq!(
+        HELPER_IMAGE.parse::<ImageReference>(),
+        Ok(ImageReference::of_volume_helper())
+    );
 }
 
 #[test]
