@@ -23,7 +23,7 @@ use crate::record::Workspace;
 use crate::runs::Runs;
 use crate::store::Store;
 use crate::testing::{Fixture, fixture, fixture_named, git, write};
-use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces};
+use crate::workspaces::{Mode, NewOutcome, Repo, Workspaces, beside};
 
 mod cases;
 mod edges;
@@ -841,7 +841,7 @@ fn a_file_written_into_target_after_the_move_is_named_as_deleted() {
     setup.create();
     let checkout = setup.checkout();
     leave_build_output(&checkout);
-    let late = quarantine(&checkout, &crate::Host::mxv())
+    let late = beside(&checkout, &crate::Host::mxv().quarantine_suffix())
         .unwrap()
         .join("target/late.o");
     set_hook(move |step| {
@@ -876,7 +876,7 @@ fn a_disposable_directory_deleted_after_the_move_puts_the_checkout_back_and_refu
     setup.create();
     let checkout = setup.checkout();
     leave_build_output(&checkout);
-    let target = quarantine(&checkout, &crate::Host::mxv())
+    let target = beside(&checkout, &crate::Host::mxv().quarantine_suffix())
         .unwrap()
         .join("target");
     set_hook(move |step| {
@@ -912,7 +912,7 @@ fn an_ignored_file_edited_after_the_tar_puts_the_checkout_back_and_refuses() {
     setup.ignore_env();
     let checkout = setup.checkout();
     write(checkout.join(".env"), "SECRET=1\n");
-    let edited = quarantine(&checkout, &crate::Host::mxv())
+    let edited = beside(&checkout, &crate::Host::mxv().quarantine_suffix())
         .unwrap()
         .join(".env");
     set_hook(move |step| {
@@ -1308,7 +1308,7 @@ fn a_file_written_during_retirement_comes_back_in_place(kind: Kind) {
     let setup = setup(kind);
     setup.create();
     let checkout = setup.checkout();
-    let held = quarantine(&checkout, &crate::Host::mxv()).unwrap();
+    let held = beside(&checkout, &crate::Host::mxv().quarantine_suffix()).unwrap();
     let late = held.join("late.txt");
     set_hook(move |step| {
         if step == "moved:app" {
@@ -1965,6 +1965,27 @@ fn a_mirror_that_is_gone_with_no_origin_to_ask_refuses_for_the_missing_commit() 
 }
 
 #[test]
+fn a_restore_plan_holds_the_options_it_was_planned_with() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    setup.archive();
+    for options in [
+        RestoreOptions::default(),
+        RestoreOptions::new(true, false),
+        RestoreOptions::new(false, true),
+    ] {
+        let planned = setup
+            .workspaces
+            .plan_restore(&setup.archives, &name(), options)
+            .unwrap();
+        let RestorePlanned::Ready(plan) = planned else {
+            panic!("{planned:?}");
+        };
+        assert_eq!(plan.options, options);
+    }
+}
+
+#[test]
 fn restore_without_from_origin_does_not_fetch_a_mirror_that_is_there() {
     let setup = setup(Kind::Clone);
     setup.create();
@@ -2597,7 +2618,7 @@ fn an_error_after_the_rename_puts_the_checkout_back_under_its_own_name() {
     let setup = setup(Kind::Clone);
     setup.create();
     let checkout = setup.checkout();
-    let held = quarantine(&checkout, &crate::Host::mxv()).unwrap();
+    let held = beside(&checkout, &crate::Host::mxv().quarantine_suffix()).unwrap();
     let head = held.join(".git/HEAD");
     let plan = setup.plan(ArchiveOptions::default());
     set_hook(move |step| {
@@ -2610,7 +2631,11 @@ fn an_error_after_the_rename_puts_the_checkout_back_under_its_own_name() {
     clear_hook();
     assert!(result.is_err(), "{result:?}");
     assert!(checkout.join(".git").is_dir());
-    assert!(!quarantine(&checkout, &crate::Host::mxv()).unwrap().exists());
+    assert!(
+        !beside(&checkout, &crate::Host::mxv().quarantine_suffix())
+            .unwrap()
+            .exists()
+    );
 }
 
 #[test]
@@ -2709,7 +2734,7 @@ fn a_rerun_copies_a_root_file_again_after_a_second_checkout_stopped_the_first_ru
         .unwrap();
     let web = setup.root.join("triage/web");
     let late = web.join("late.txt");
-    let held = quarantine(&web, &crate::Host::mxv())
+    let held = beside(&web, &crate::Host::mxv().quarantine_suffix())
         .unwrap()
         .join("late.txt");
     let plan = setup.plan(ArchiveOptions::default());

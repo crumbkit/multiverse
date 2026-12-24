@@ -242,9 +242,6 @@ pub enum SourceProblem {
     /// The release's program is empty, absolute or leaves the asset.
     #[non_exhaustive]
     BinaryOutsideAsset(PathBuf),
-    /// The release's asset name is empty, `.` or `..`, or holds a `/`.
-    #[non_exhaustive]
-    BadAssetName(String),
 }
 
 /// What is wrong with an app's container options.
@@ -675,7 +672,7 @@ fn check_app(app: &AppPlan) -> Result<(), PlanError> {
     Ok(())
 }
 
-/// Checks an app's source's paths and asset name.
+/// Checks an app's source's paths.
 fn check_source(source: &Source) -> Result<(), SourceProblem> {
     match source {
         Source::Checkout { dir, build } => {
@@ -692,10 +689,6 @@ fn check_source(source: &Source) -> Result<(), SourceProblem> {
         Source::Release { spec, .. } => {
             if !names_file_inside(&spec.binary) {
                 return Err(SourceProblem::BinaryOutsideAsset(spec.binary.clone()));
-            }
-            let asset = spec.asset.as_str();
-            if asset.is_empty() || asset == "." || asset == ".." || asset.contains('/') {
-                return Err(SourceProblem::BadAssetName(spec.asset.clone()));
             }
             Ok(())
         }

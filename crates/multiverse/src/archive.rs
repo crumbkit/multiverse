@@ -29,8 +29,6 @@
 //!
 //! Restoring lives in [`restore`].
 
-use std::path::{Path, PathBuf};
-
 use crate::error::Error;
 use crate::host::Host;
 use crate::mirror::directory;
@@ -146,14 +144,4 @@ fn pin_ref(host: &Host, id: &str, folder: &str) -> String {
         host.pin_namespace(),
         directory(folder).replace("..", ".%2E")
     )
-}
-
-/// Returns the path beside `checkout` under which an archive holds it
-/// while it compares it with what it admitted, such as `.app.mxv-archiving`
-/// beside `app` under `host`'s quarantine suffix, or `None` for a path
-/// without a name. A checkout that passes moves on to the name that
-/// [`aside`] returns, so what stands under this name is whole.
-pub(crate) fn quarantine(checkout: &Path, host: &Host) -> Option<PathBuf> {
-    let name = checkout.file_name()?.to_str()?;
-    Some(checkout.with_file_name(format!(".{name}{}", host.quarantine_suffix())))
 }

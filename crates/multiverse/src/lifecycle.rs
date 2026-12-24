@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use crate::archive::{
     Archive, ArchiveOptions, ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRefusal,
-    ArchiveState, ArchivedRemoval, Archives, RestoreOptions, RestoreOutcome, RestorePlan,
-    RestorePlanned, RestoreRefusal, Restored, StoppedRestore, Unrestored,
+    ArchiveState, ArchivedRemoval, Archives, RestoreOutcome, RestorePlan, RestorePlanned,
+    RestoreRefusal, Restored, StoppedRestore, Unrestored,
 };
 use crate::disk::DisposablePath;
 use crate::error::Error;
@@ -844,7 +844,7 @@ impl<B: crate::backend::Backend> Lifecycle<'_, B> {
     pub fn restore(&self, confirmed: &RestorePlan) -> Result<Restoration, Error> {
         let name = &confirmed.archive.name;
         let _lock = self.runs.lock(name)?;
-        let options = RestoreOptions::new(confirmed.force, confirmed.from_origin);
+        let options = confirmed.options;
         match self.workspaces.plan_restore(self.archives, name, options)? {
             RestorePlanned::Ready(plan)
                 if plan.archive.id == confirmed.archive.id

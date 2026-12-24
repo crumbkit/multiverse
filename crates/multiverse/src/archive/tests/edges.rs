@@ -548,6 +548,19 @@ fn hooks_local_config_and_exclude_rules_that_a_clone_drops_are_named_in_a_warnin
 }
 
 #[test]
+fn the_hooks_of_a_clone_are_named_in_name_order_without_gits_samples() {
+    let setup = setup(Kind::Clone);
+    setup.create();
+    let hooks = setup.checkout().join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    for name in ["pre-push", "commit-msg", "post-merge", "pre-commit.sample"] {
+        write(hooks.join(name), "#!/bin/sh\n");
+    }
+    let named = Git.local_names(&setup.checkout(), None).unwrap().hooks;
+    assert_eq!(named, ["commit-msg", "post-merge", "pre-push"]);
+}
+
+#[test]
 fn a_plain_clone_has_no_warning_about_hooks_or_local_config() {
     let setup = setup(Kind::Clone);
     setup.create();

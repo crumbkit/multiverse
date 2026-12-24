@@ -13,14 +13,14 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::archive::ignored::IGNORED_TAR;
-use crate::archive::{Archive, Archives, MANIFEST_COPY, ROOT_DIR, quarantine};
+use crate::archive::{Archive, Archives, MANIFEST_COPY, ROOT_DIR};
 use crate::error::Error;
 use crate::host::Host;
 use crate::marker::MARKER_FILE;
 use crate::printable::in_quotes;
 use crate::record::{AGENTS_FILE, Workspace};
 use crate::store;
-use crate::workspaces::{Entry, aside};
+use crate::workspaces::{Entry, beside};
 
 /// What one extra entry of a workspace's directory is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,8 +128,8 @@ fn is_own(
     }
     workspace.checkouts.iter().any(|checkout| {
         checkout.path == path
-            || quarantine(&checkout.path, host).is_some_and(|held| held == path)
-            || aside(&checkout.path, host).is_some_and(|doomed| doomed == path)
+            || beside(&checkout.path, &host.quarantine_suffix()).is_some_and(|held| held == path)
+            || beside(&checkout.path, &host.aside_suffix()).is_some_and(|doomed| doomed == path)
     }) || name.ends_with(&host.quarantine_suffix())
 }
 

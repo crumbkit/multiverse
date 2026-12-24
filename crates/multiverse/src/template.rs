@@ -42,7 +42,6 @@
 //! repository. Otherwise mxv skips it and returns a warning that names it.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
@@ -56,6 +55,10 @@ mod tests;
 
 /// The top-level table of a template that lists the origins it is for.
 pub const TEMPLATE_TABLE: &str = "template";
+
+/// What a template needs, which mxv says when a `[template]` table is
+/// missing or holds anything else.
+const SHAPE: &str = "the template needs a top-level [template] table that holds only `origins`, a list of the origin URLs it is for, such as `origins = [\"github.com/acme/app\"]`, and the manifest's own top-level keys, such as `ports`, come before every table";
 
 /// A template that matches a repository's origin, ready to be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +98,15 @@ struct Fault {
     error: Error,
     /// The normalised origins that the template lists, when they can be
     /// read in spite of the fault.
+    keys: Option<Vec<PathBuf>>,
+}
+
+/// A `[template]` table that mxv cannot use.
+struct Unlisted {
+    /// What is wrong with the table, or with the text that holds it.
+    message: String,
+    /// The normalised origins that it lists, when each of them names a
+    /// repository in spite of that.
     keys: Option<Vec<PathBuf>>,
 }
 
@@ -202,22 +214,12 @@ pub fn find(dir: &Path, url: &RepoUrl, repository: &Path, root: &Path) -> Result
 /// Returns the `*.toml` files in `dir`, in name order, or none when `dir`
 /// does not exist.
 fn files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
-    let entries = match store::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(Error::Inaccessible {
-                path: dir.to_path_buf(),
-                source,
-            });
-        }
-    };
+    let entries = store::entries_if_present(dir).map_err(|source| Error::Inaccessible {
+        path: dir.to_path_buf(),
+        source,
+    })?;
     let mut files = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|source| Error::Inaccessible {
-            path: dir.to_path_buf(),
-            source,
-        })?;
         let path = entry.path();
         if path
             .extension()
@@ -241,35 +243,20 @@ fn invalid(path: &Path, message: impl Into<String>) -> Error {
 /// Reads the template at `path`, whose relative local origins are relative
 /// to `dir`, and which must lie outside `root`.
 fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> {
-    let unknown = |error| Fault { error, keys: None };
-    let text = text(path).map_err(unknown)?;
+    let text = text(path).map_err(|error| Fault { error, keys: None })?;
     // The origins are read before anything else is checked, so a template
     // that is meant for the repository fails rather than being skipped.
-    let keys = listed(&text, dir);
+    let listed = listed(&text, dir);
+    let readable = match &listed {
+        Ok(keys) => Some(keys.clone()),
+        Err(unlisted) => unlisted.keys.clone(),
+    };
     let known = |error| Fault {
         error,
-        keys: keys.clone(),
+        keys: readable.clone(),
     };
     Manifest::parse(&text, path).map_err(|error| known(invalid(path, error.to_string())))?;
-    let origins = origins(path, &text).map_err(known)?;
-    let mut keys = Vec::new();
-    for written in &origins {
-        let url = as_url(written);
-        let key = crate::mirror::key(&url, dir).ok_or_else(|| {
-            unknown(invalid(
-                path,
-                format!(
-                    "the origin {written} of the [template] table names no repository",
-                    written = in_quotes(&written)
-                ),
-            ))
-        })?;
-        keys.push(key);
-    }
-    let known = |error| Fault {
-        error,
-        keys: Some(keys.clone()),
-    };
+    let keys = listed.map_err(|unlisted| known(invalid(path, unlisted.message)))?;
     let linked = !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file());
     if linked {
         return Err(known(invalid(
@@ -313,23 +300,45 @@ fn text(path: &Path) -> Result<String, Error> {
 }
 
 /// Returns the normalised origins that the `[template]` table of `text`
-/// lists, when the table can be read as a list of strings that each name
-/// a repository, whatever else is wrong with the template.
-fn listed(text: &str, dir: &Path) -> Option<Vec<PathBuf>> {
-    let table: toml::Table = text.parse().ok()?;
-    let toml::Value::Table(template) = table.get(TEMPLATE_TABLE)? else {
-        return None;
+/// lists, with relative local origins relative to `dir`.
+fn listed(text: &str, dir: &Path) -> Result<Vec<PathBuf>, Unlisted> {
+    let mut table: toml::Table = text.parse().map_err(|error: toml::de::Error| Unlisted {
+        message: in_quotes(error.message().trim()),
+        keys: None,
+    })?;
+    let unshaped = |keys| Unlisted {
+        message: SHAPE.to_owned(),
+        keys,
     };
-    let toml::Value::Array(listed) = template.get("origins")? else {
-        return None;
+    let Some(toml::Value::Table(mut template)) = table.remove(TEMPLATE_TABLE) else {
+        return Err(unshaped(None));
     };
-    listed
+    let Some(toml::Value::Array(listed)) = template.remove("origins") else {
+        return Err(unshaped(None));
+    };
+    // serde would read a date without quotation marks as text, so each
+    // item is asked whether it is a string.
+    let origins: Option<Vec<&str>> = listed
         .iter()
-        .map(|item| {
-            let written = item.as_str()?.trim();
-            crate::mirror::key(&as_url(written), dir)
-        })
-        .collect()
+        .map(|item| item.as_str().map(str::trim))
+        .collect();
+    let Some(origins) = origins else {
+        return Err(unshaped(None));
+    };
+    let keys: Result<Vec<PathBuf>, &str> = origins
+        .iter()
+        .map(|written| crate::mirror::key(&as_url(written), dir).ok_or(*written))
+        .collect();
+    if !template.is_empty() || origins.is_empty() || origins.contains(&"") {
+        return Err(unshaped(keys.ok()));
+    }
+    keys.map_err(|written| Unlisted {
+        message: format!(
+            "the origin {written} of the [template] table names no repository",
+            written = in_quotes(&written)
+        ),
+        keys: None,
+    })
 }
 
 /// Returns `written`, an origin of a template, as a URL: as it is when it
@@ -353,43 +362,6 @@ fn as_url(written: &str) -> String {
     } else {
         format!("https://{written}")
     }
-}
-
-/// Returns the origins of the `[template]` table of `text`, the template
-/// at `path`.
-fn origins(path: &Path, text: &str) -> Result<Vec<String>, Error> {
-    let table: toml::Table = text
-        .parse()
-        .map_err(|error: toml::de::Error| invalid(path, in_quotes(error.message().trim())))?;
-    let shape = "the template needs a top-level [template] table that holds only `origins`, a list of the origin URLs it is for, such as `origins = [\"github.com/acme/app\"]`, and the manifest's own top-level keys, such as `ports`, come before every table";
-    let Some(toml::Value::Table(template)) = table.get(TEMPLATE_TABLE) else {
-        return Err(invalid(path, shape));
-    };
-    if template.keys().any(|key| key != "origins") {
-        return Err(invalid(path, shape));
-    }
-    let Some(toml::Value::Array(listed)) = template.get("origins") else {
-        return Err(invalid(path, shape));
-    };
-    let mut origins = Vec::new();
-    for item in listed {
-        match item {
-            toml::Value::String(origin) if !origin.trim().is_empty() => {
-                origins.push(origin.trim().to_owned());
-            }
-            toml::Value::String(_)
-            | toml::Value::Integer(_)
-            | toml::Value::Float(_)
-            | toml::Value::Boolean(_)
-            | toml::Value::Datetime(_)
-            | toml::Value::Array(_)
-            | toml::Value::Table(_) => return Err(invalid(path, shape)),
-        }
-    }
-    if origins.is_empty() {
-        return Err(invalid(path, shape));
-    }
-    Ok(origins)
 }
 
 /// Reports whether `line` is the header of the `[template]` table or of a

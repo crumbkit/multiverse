@@ -7,6 +7,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::name::text::{TextFault, only, starts_alphanumeric, within};
+
 #[cfg(test)]
 mod tests;
 
@@ -85,10 +87,8 @@ impl Source {
 pub struct ReleaseSpec {
     /// The repository that publishes the release.
     pub repository: GithubRepository,
-    /// The asset's file name, in which `{target}` stands for the Rust
-    /// target triple of this machine, such as `example-api-{target}.tar.gz`.
-    /// It holds no `/`.
-    pub asset: String,
+    /// The asset's file name.
+    pub asset: AssetName,
     /// The path of the program inside the asset. It is relative and holds no
     /// `..`.
     pub binary: PathBuf,
@@ -102,7 +102,7 @@ impl ReleaseSpec {
     #[must_use]
     pub const fn new(
         repository: GithubRepository,
-        asset: String,
+        asset: AssetName,
         binary: PathBuf,
         verify: Verification,
     ) -> Self {
@@ -150,7 +150,8 @@ impl BuildSpec {
     }
 }
 
-/// The reason that a text is not a valid version, repository or image.
+/// The reason that a text is not a valid version, repository, asset name or
+/// image.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BadSourceText {
@@ -166,6 +167,8 @@ pub enum BadSourceText {
     /// A repository is not exactly `owner/name` with both parts non-empty
     /// and neither part `.` or `..`.
     NotOwnerAndName,
+    /// An asset name is empty, `.` or `..`, or holds a `/`.
+    BadFileName,
     /// An image has neither a digest of the form `@sha256:` and 64
     /// lowercase hexadecimal digits nor a tag, or its tag is `latest`, so
     /// the image it names can change without the plan changing.
@@ -183,6 +186,7 @@ impl fmt::Display for BadSourceText {
                 write!(formatter, "the text holds the character {character:?}")
             }
             Self::NotOwnerAndName => formatter.write_str("the repository is not `owner/name`"),
+            Self::BadFileName => formatter.write_str("the asset name does not name a file"),
             Self::Unpinned => {
                 formatter.write_str("the image has no digest and no tag, or its tag is `latest`")
             }
@@ -192,21 +196,14 @@ impl fmt::Display for BadSourceText {
 
 impl std::error::Error for BadSourceText {}
 
-/// Checks that `text` is non-empty, at most `most` bytes, and holds only
-/// ASCII letters, digits and the characters of `punctuation`.
-fn check_text(text: &str, most: usize, punctuation: &str) -> Result<(), BadSourceText> {
-    if text.is_empty() {
-        return Err(BadSourceText::Empty);
-    }
-    if text.len() > most {
-        return Err(BadSourceText::TooLong);
-    }
-    match text
-        .chars()
-        .find(|character| !(character.is_ascii_alphanumeric() || punctuation.contains(*character)))
-    {
-        Some(bad) => Err(BadSourceText::BadCharacter(bad)),
-        None => Ok(()),
+impl From<TextFault> for BadSourceText {
+    fn from(fault: TextFault) -> Self {
+        match fault {
+            TextFault::Empty => Self::Empty,
+            TextFault::TooLong => Self::TooLong,
+            TextFault::BadStart => Self::BadStart,
+            TextFault::BadCharacter(character) => Self::BadCharacter(character),
+        }
     }
 }
 
@@ -256,10 +253,9 @@ impl TryFrom<String> for Version {
     type Error = BadSourceText;
 
     fn try_from(text: String) -> Result<Self, BadSourceText> {
-        check_text(&text, MOST_VERSION_BYTES, ".-+_")?;
-        if !text.starts_with(|first: char| first.is_ascii_alphanumeric()) {
-            return Err(BadSourceText::BadStart);
-        }
+        within(&text, MOST_VERSION_BYTES)?;
+        only(&text, ".-+_")?;
+        starts_alphanumeric(&text)?;
         Ok(Self(text))
     }
 }
@@ -293,7 +289,8 @@ impl TryFrom<String> for GithubRepository {
     type Error = BadSourceText;
 
     fn try_from(text: String) -> Result<Self, BadSourceText> {
-        check_text(&text, MOST_REPOSITORY_BYTES, "./-_")?;
+        within(&text, MOST_REPOSITORY_BYTES)?;
+        only(&text, "./-_")?;
         match text.split_once('/') {
             Some((owner, name)) if is_part(owner) && is_part(name) => Ok(Self(text)),
             _ => Err(BadSourceText::NotOwnerAndName),
@@ -303,10 +300,33 @@ impl TryFrom<String> for GithubRepository {
 
 text_type!(GithubRepository);
 
-/// Reports whether `part` can be the owner or the name of a repository.
+/// Reports whether `part` is one component of a path that names something:
+/// not empty, `.` or `..`, and without a `/`.
 fn is_part(part: &str) -> bool {
     !part.is_empty() && part != "." && part != ".." && !part.contains('/')
 }
+
+/// The file name of a release's asset, in which `{target}` stands for the
+/// Rust target triple of this machine, such as
+/// `example-api-{target}.tar.gz`. It is not empty, `.` or `..`, and holds
+/// no `/`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AssetName(String);
+
+impl TryFrom<String> for AssetName {
+    type Error = BadSourceText;
+
+    fn try_from(text: String) -> Result<Self, BadSourceText> {
+        if is_part(&text) {
+            Ok(Self(text))
+        } else {
+            Err(BadSourceText::BadFileName)
+        }
+    }
+}
+
+text_type!(AssetName);
 
 /// Reports whether `digest` is `sha256:` followed by 64 lowercase
 /// hexadecimal digits.
@@ -334,7 +354,8 @@ impl TryFrom<String> for ImageReference {
     type Error = BadSourceText;
 
     fn try_from(text: String) -> Result<Self, BadSourceText> {
-        check_text(&text, MOST_IMAGE_BYTES, ".-_/:@")?;
+        within(&text, MOST_IMAGE_BYTES)?;
+        only(&text, ".-_/:@")?;
         if let Some((name, digest)) = text.split_once('@') {
             return if !name.is_empty() && is_sha256_digest(digest) {
                 Ok(Self(text))

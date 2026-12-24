@@ -9,7 +9,7 @@ use crate::error::Error;
 use crate::host::Host;
 use crate::marker::MARKER_FILE;
 use crate::store;
-use crate::workspaces::{Entry, MadeSoFar, Workspaces, aside, delete_directory};
+use crate::workspaces::{Entry, MadeSoFar, Workspaces, beside, delete_directory};
 
 /// The directory and the branches that undoing a stopped restore deletes,
 /// or deleted. [`Workspaces::stopped_restore`] decides it, the question of
@@ -399,7 +399,9 @@ fn other_files(archive: &Archive, made: &MadeSoFar, host: &Host) -> Result<Vec<S
     };
     for checkout in workspace.checkouts.iter().take(started) {
         accounted.whole.push(checkout.path.clone());
-        accounted.whole.extend(aside(&checkout.path, host));
+        accounted
+            .whole
+            .extend(beside(&checkout.path, &host.aside_suffix()));
     }
     // The run marks `AGENTS.md`, the manifest and the root files as written
     // in one step, before it writes any of them.
@@ -441,13 +443,7 @@ fn find_other_files(
         path: dir.to_path_buf(),
         source,
     };
-    let entries = match store::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(unreadable(source)),
-    };
-    for entry in entries {
-        let entry = entry.map_err(unreadable)?;
+    for entry in store::entries_if_present(dir).map_err(unreadable)? {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let shown = if prefix.is_empty() {

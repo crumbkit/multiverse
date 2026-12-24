@@ -16,9 +16,10 @@ use crate::needs::{Met, ProvidedVariable, SecretKind, SecretVariable};
 use crate::phase_plan::secrets::SecretProblem;
 use crate::phase_plan::{
     Built, CallerEnvironment, Inputs, MAIN, PASSED_THROUGH, ProxyUrls, TASK_APP, TaskEntry, build,
-    build_with_task, roots, secrets,
+    build_with_task, name_variables, roots, secrets,
 };
 use crate::record::{Checkout, Workspace};
+use crate::redacted::Redacted;
 use crate::testing::{unmade_clone, write};
 
 const APP: &str = r#"
@@ -275,6 +276,27 @@ fn a_passed_through_variable_is_optional_unless_the_manifest_sets_it() {
     let db = &built.plan.app(&app("db")).unwrap().processes[0];
     assert!(db.optional_env.is_empty());
     assert!(!db.env.contains("TZ"));
+}
+
+#[test]
+fn a_secret_is_optional_and_a_variable_that_mxv_sets_is_required() {
+    let mut process = phase::ProcessPlan::new("main".parse().unwrap(), vec!["true".to_owned()]);
+    let vars = BTreeMap::from([
+        ("PORT".to_owned(), Redacted::new("41000".to_owned())),
+        ("TZ".to_owned(), Redacted::new("UTC".to_owned())),
+    ]);
+    let secrets = ["API_TOKEN".to_owned()];
+    name_variables(
+        &mut process,
+        &vars,
+        &BTreeSet::from(["PORT", "TZ"]),
+        &secrets,
+    );
+    let required: Vec<&String> = process.env.difference(&process.optional_env).collect();
+    assert_eq!(required, ["PORT", "TZ"]);
+    assert!(process.env.contains("API_TOKEN"));
+    assert!(process.optional_env.contains("API_TOKEN"));
+    assert_eq!(process.env.len(), PASSED_THROUGH.len() + 2);
 }
 
 #[test]

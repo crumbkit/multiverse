@@ -241,14 +241,9 @@ fn walk(
     for entry in store::read_dir(dir).map_err(unreadable)? {
         let entry = entry.map_err(unreadable)?;
         let path = entry.path();
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        if relative == ".git" {
+        let Some(relative) = store::relative_entry(root, &path) else {
             continue;
-        }
+        };
         let key = listing_key(&relative);
         if entry.file_type().map_err(unreadable)?.is_dir() {
             if !listed.contains(&format!("{key}/")) && !submodules.contains(&relative) {
@@ -611,22 +606,12 @@ fn rebuilt_key(key: &str) -> bool {
 /// with `.sample` and do nothing.
 fn hooks(dir: &Path) -> Result<Vec<String>, Error> {
     let hooks = dir.join("hooks");
-    let entries = match store::read_dir(&hooks) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(Error::Inaccessible {
-                path: hooks,
-                source,
-            });
-        }
-    };
+    let entries = store::entries_if_present(&hooks).map_err(|source| Error::Inaccessible {
+        path: hooks,
+        source,
+    })?;
     let mut names = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|source| Error::Inaccessible {
-            path: hooks.clone(),
-            source,
-        })?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.ends_with(".sample") {
             names.push(name);

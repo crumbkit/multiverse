@@ -516,6 +516,42 @@ fn new_clones_the_repositorys_ignored_node_modules_into_the_checkout_and_never_t
 }
 
 #[test]
+fn new_warns_when_an_ignored_directory_cannot_be_copied_and_finishes_the_workspace() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let setup = Setup::new();
+    installed(&setup);
+    // The clone of a directory fails when mxv may not read a file in it. On
+    // a file system that cannot clone, it fails for any directory.
+    let unreadable = setup.clone.join("node_modules/left-pad/index.js");
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let (exit, document) = setup.json(&["new", "reading-list", "--repo", "app"]);
+
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(document["data"]["cloned"], Value::Array(Vec::new()));
+    let warning = document["data"]["clone_warning"].as_str().unwrap();
+    assert!(
+        warning.contains(UNSUPPORTED)
+            || warning.contains("when cloning \"node_modules/\" failed: Permission denied"),
+        "{warning}"
+    );
+    let checkout = setup.checkout("reading-list");
+    assert!(!checkout.join("node_modules").exists());
+    assert_eq!(
+        git(&checkout, &["branch", "--show-current"]).trim(),
+        "reading-list"
+    );
+    let (exit, listed) = setup.json(&["list"]);
+    assert_eq!(exit, 0, "{listed}");
+    assert_eq!(listed["data"][0]["name"], "reading-list", "{listed}");
+    assert_eq!(listed["data"][0]["problem"], "", "{listed}");
+    // No later command copies the directory, although it can be read now.
+    assert_eq!(setup.exit(&["show", "reading-list"]), 0);
+    assert!(!checkout.join("node_modules").exists());
+}
+
+#[test]
 fn new_with_no_clone_clones_nothing() {
     let setup = Setup::new();
     installed(&setup);

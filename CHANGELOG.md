@@ -74,6 +74,13 @@ workspace may need to act on.
   group of its own, which no signal to the caller's group reaches.
   multiverse's `ExecEnd::Exited` and `TaskEnd::Exited` hold a
   `ChildStatus`.
+- mxv-phase's `ReleaseSpec::asset` is an `AssetName`, and
+  `ReleaseSpec::new` takes one. `SourceProblem::BadAssetName` is gone: a
+  text that names no file is refused as `BadSourceText::BadFileName` when
+  the `AssetName` is built or a plan is read from JSON, where `Plan::new`
+  refused it before.
+- The multiverse library's `RestorePlan` holds its `RestoreOptions` as
+  `options`, in place of the fields `force` and `from_origin`.
 
 ### Fixed
 

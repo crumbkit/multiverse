@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::archive::admit::{ArchivePlan, ArchivePlanned, ArchiveRefusal, submodule_items};
 use crate::archive::root::Owner;
 use crate::archive::{
-    Archive, ArchiveState, ArchivedCheckout, Archives, KeptWip, NO_HOST_ARCHIVE_VERSION, quarantine,
+    Archive, ArchiveState, ArchivedCheckout, Archives, KeptWip, NO_HOST_ARCHIVE_VERSION,
 };
 use crate::archive::{IgnoredEntry, IgnoredSource, host_files, ignored, root};
 use crate::backend::{Backend, Head, RefHolder, WipTrees};
@@ -20,7 +20,7 @@ use crate::record::{Checkout, Workspace, WorkspaceKind, WorkspaceState};
 use crate::store;
 use crate::workspaces::{
     BranchFate, CheckoutRemoval, Entry, Fate, Mode, Removal, RemovalKind, RemovalOutcome,
-    Workspaces, aside, delete_directory,
+    Workspaces, beside, delete_directory,
 };
 
 /// The outcome of [`Workspaces::archive`].
@@ -206,14 +206,9 @@ fn collect_paths(
     for entry in store::read_dir(dir).map_err(unreadable)? {
         let entry = entry.map_err(unreadable)?;
         let path = entry.path();
-        let relative = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        if relative == ".git" {
+        let Some(relative) = store::relative_entry(root, &path) else {
             continue;
-        }
+        };
         let is_dir = entry.file_type().map_err(unreadable)?.is_dir();
         let disposable = skip.contains(relative.as_str());
         if is_dir && disposable {
@@ -243,11 +238,11 @@ fn collect_top_level(root: &Path, dir: &Path, inside: &mut BTreeSet<String>) -> 
 
 impl<B: Backend> Workspaces<B> {
     /// Moves back each checkout of `workspace` that an earlier run left
-    /// under the name that [`quarantine`] returns, so it is read in its
+    /// [`beside`] it under the quarantine suffix, so it is read in its
     /// place.
     pub(super) fn put_back(&self, workspace: &Workspace) -> Result<(), Error> {
         for checkout in &workspace.checkouts {
-            let Some(held) = quarantine(&checkout.path, &self.host) else {
+            let Some(held) = beside(&checkout.path, &self.host.quarantine_suffix()) else {
                 continue;
             };
             if Entry::at(&held)? == Entry::Present && Entry::at(&checkout.path)? == Entry::Absent {
@@ -751,8 +746,8 @@ impl<B: Backend> Workspaces<B> {
             path: checkout.path.clone(),
             source: io::ErrorKind::InvalidInput.into(),
         };
-        let held = quarantine(&checkout.path, &self.host).ok_or_else(invalid)?;
-        let doomed = aside(&checkout.path, &self.host).ok_or_else(invalid)?;
+        let held = beside(&checkout.path, &self.host.quarantine_suffix()).ok_or_else(invalid)?;
+        let doomed = beside(&checkout.path, &self.host.aside_suffix()).ok_or_else(invalid)?;
         delete_directory(&doomed)?;
         if matches!(planned.kind, RemovalKind::Worktree { unlock: true, .. }) {
             self.backend

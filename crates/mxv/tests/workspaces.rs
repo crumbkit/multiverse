@@ -2674,6 +2674,57 @@ fn new_of_an_origin_url_clones_its_default_branch_on_a_new_branch() {
 }
 
 #[test]
+fn new_after_a_kill_during_git_init_makes_the_mirror_of_an_origin_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let setup = Setup::new();
+    let url = origin_url(&setup);
+    // This git kills mxv during `git init` and leaves the mirror as a killed
+    // `git init` can: with a config and no `HEAD`.
+    let shim = setup.root().join("shim/git");
+    fs::create_dir(shim.parent().unwrap()).unwrap();
+    write_text(
+        &shim,
+        &format!(
+            "#!/bin/sh\nfor word in \"$@\"; do\n  if [ \"$word\" = init ]; then\n    cd \"$2\" && printf '[core]\\n\\tbare = true\\n' >config && pwd >\"$HOME.killed\"\n    kill -9 $PPID\n    exit 1\n  fi\ndone\nPATH={PATH}\nexec git \"$@\"\n"
+        ),
+    );
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let new = ["new", "reading-list", "--repo", url.as_str()];
+    let killed = setup
+        .command(&new)
+        .env(
+            "PATH",
+            format!("{}:{PATH}", shim.parent().unwrap().display()),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    let mirror = fs::read_to_string(setup.root().join("home.killed")).unwrap();
+    let mirror = Path::new(mirror.trim());
+    assert!(mirror.starts_with(setup.root().join("data/mxv/mirrors")));
+    assert!(mirror.join("config").is_file());
+    assert!(!mirror.join("HEAD").exists());
+    let (_, listed) = setup.json(&["list"]);
+    assert_eq!(listed["total"], 0, "{listed}");
+
+    let (exit, document) = setup.json(&new);
+
+    assert_eq!(exit, 0, "{document}");
+    assert!(mirror.join("HEAD").is_file());
+    let checkout = setup.workspace("reading-list").join("origin");
+    assert_eq!(
+        git(&checkout, &["rev-parse", "HEAD"]),
+        git(&setup.root().join("origin.git"), &["rev-parse", "main"])
+    );
+    let (_, shown) = setup.json(&["show", "reading-list", "--full"]);
+    assert_eq!(
+        shown["data"][0]["checkouts"][0]["mirror"],
+        mirror.display().to_string(),
+        "{shown}"
+    );
+}
+
+#[test]
 fn new_of_an_origin_url_with_as_names_the_folder() {
     let setup = Setup::new();
     let url = origin_url(&setup);

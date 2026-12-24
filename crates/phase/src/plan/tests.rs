@@ -679,7 +679,7 @@ fn release(spec: ReleaseSpec) -> Source {
 fn release_spec() -> ReleaseSpec {
     ReleaseSpec::new(
         "crumbkit/example-api".parse().unwrap(),
-        "example-api-{target}.tar.gz".into(),
+        "example-api-{target}.tar.gz".parse().unwrap(),
         PathBuf::from("bin/example-api"),
         Verification::Attestation,
     )
@@ -765,19 +765,6 @@ fn a_plan_refuses_a_release_program_at_an_absolute_path() {
     assert_eq!(
         source_problem(api),
         SourceProblem::BinaryOutsideAsset(PathBuf::from("/usr/bin/api"))
-    );
-}
-
-#[test]
-fn a_plan_refuses_a_release_asset_name_with_a_slash() {
-    let mut spec = release_spec();
-    spec.asset = "dist/api.tar.gz".into();
-    let mut api = host_app("api");
-    api.source = release(spec);
-
-    assert_eq!(
-        source_problem(api),
-        SourceProblem::BadAssetName("dist/api.tar.gz".into())
     );
 }
 
@@ -908,19 +895,21 @@ fn a_plan_writes_its_waits_in_milliseconds_and_a_process_kind_as_plain_fields() 
 }
 
 #[test]
-fn a_plan_refuses_an_asset_named_dot_dot_dot_or_nothing() {
-    for asset in [".", "..", ""] {
-        let mut spec = release_spec();
-        spec.asset = asset.into();
-        let mut api = host_app("api");
-        api.source = release(spec);
+fn a_plan_whose_json_names_an_asset_that_is_no_file_is_refused_when_read() {
+    let mut api = host_app("api");
+    api.source = release(release_spec());
+    let json = serde_json::to_string(&plan(vec![api]).unwrap()).unwrap();
+    let asset = "\"example-api-{target}.tar.gz\"";
+    assert!(json.contains(asset), "{json}");
+    assert!(serde_json::from_str::<Plan>(&json).is_ok());
 
-        assert_eq!(
-            source_problem(api),
-            SourceProblem::BadAssetName(asset.into()),
-            "{asset:?}"
-        );
-    }
+    let refused = serde_json::from_str::<Plan>(&json.replace(asset, "\"dist/api.tar.gz\""));
+
+    let error = refused.unwrap_err().to_string();
+    assert!(
+        error.contains("the asset name does not name a file"),
+        "{error}"
+    );
 }
 
 #[test]

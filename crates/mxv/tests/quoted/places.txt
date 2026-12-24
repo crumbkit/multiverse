@@ -1,8 +1,6 @@
 multiverse/src/archive.rs | value | 1 | directory(folder).replace("..", ".%2E")
 multiverse/src/archive.rs | value | 1 | host.pin_namespace()
-multiverse/src/archive.rs | value | 1 | host.quarantine_suffix()
 multiverse/src/archive.rs | name | 1 | id
-multiverse/src/archive.rs | name | 1 | name
 multiverse/src/archive/admit.rs | number | 1 | bytes
 multiverse/src/archive/admit.rs | item | 1 | entry
 multiverse/src/archive/admit.rs | words | 1 | flag
@@ -723,11 +721,11 @@ multiverse/src/workspaces.rs | value | 1 | checkout.branch
 multiverse/src/workspaces.rs | item | 2 | checkout.name
 multiverse/src/workspaces.rs | value | 1 | default
 multiverse/src/workspaces.rs | system | 4 | error
-multiverse/src/workspaces.rs | value | 1 | host.aside_suffix()
 multiverse/src/workspaces.rs | item | 1 | item
 multiverse/src/workspaces.rs | name | 2 | name
 multiverse/src/workspaces.rs | words | 1 | reason
 multiverse/src/workspaces.rs | words | 1 | refused
+multiverse/src/workspaces.rs | value | 1 | suffix
 multiverse/src/workspaces.rs | words | 1 | text
 multiverse/src/workspaces.rs | words | 1 | work
 mxv/src/archive.rs | words | 1 | &crate::verbs::services_clause(services.as_deref())
