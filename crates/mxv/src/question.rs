@@ -3,7 +3,8 @@
 //! that its `mxv.toml` declares disposable.
 //!
 //! Each question passes every such text through [`printable`], which also
-//! escapes a line feed. [`confirm`] and [`crate::ask_to`] then give crumbkit
+//! escapes a line feed, and shows a name or a path of a repository or a build
+//! through [`in_quotes`], as the messages and the steps of mxv do. [`confirm`] and [`crate::ask_to`] then give crumbkit
 //! each line of the whole question as one item of [`Lines`], which escapes
 //! it again, so a text that a question forgot to escape still cannot hide,
 //! erase or reorder what the person reads. Such a text could only add a
@@ -12,7 +13,7 @@
 use std::path::Path;
 
 use crumbkit::{Lines, Run, Yes};
-use multiverse::printable;
+use multiverse::{in_quotes, printable};
 
 #[cfg(test)]
 mod refusals_tests;
@@ -46,20 +47,21 @@ pub(crate) fn lines(question: &str) -> Lines {
     Lines::new(question.split('\n').map(printable))
 }
 
-/// Returns `path` as [`printable`] shows it, for a question, or for the
+/// Returns `path` as [`in_quotes`] shows it, for a question, or for the
 /// message or the hint of a refusal. A field of a refusal keeps the raw
 /// path, which `crate::failures::shown` returns.
 pub(crate) fn seen(path: &Path) -> String {
-    printable(&path.display().to_string())
+    in_quotes(&path.display().to_string())
 }
 
-/// Returns `texts`, each as [`printable`] shows it, joined by commas, as a
+/// Returns `texts`, each as [`in_quotes`] shows it, joined by commas, as a
 /// question lists them.
 pub(crate) fn listed(texts: &[String]) -> String {
-    joined(texts, ", ")
+    let texts: Vec<String> = texts.iter().map(|text| in_quotes(text)).collect();
+    texts.join(", ")
 }
 
-/// Returns `texts`, each as [`printable`] shows it, joined by `separator`.
+/// Returns `texts`, which are sentences of mxv, each as [`printable`] shows it, joined by `separator`.
 pub(crate) fn joined(texts: &[String], separator: &str) -> String {
     let texts: Vec<String> = texts.iter().map(|text| printable(text)).collect();
     texts.join(separator)

@@ -50,8 +50,11 @@ fn a_held_address_warns_with_its_code_and_says_the_units_still_run() {
         lines[0].starts_with("warning: mxv could not serve the routes of reading-list, because"),
         "{lines:?}"
     );
-    assert!(lines[0].contains("127.0.0.1:80 is held by another process"));
-    assert!(lines[0].contains("proxy_http"));
+    assert!(lines[0].contains("is held by another process"), "{lines:?}");
+    assert!(
+        lines[1].starts_with("Let a person set `proxy_http` in"),
+        "{lines:?}"
+    );
     assert!(lines[1].contains("The units still run."), "{lines:?}");
     assert!(
         lines[1].ends_with("error code: mxv::proxy::port_held"),
@@ -70,7 +73,10 @@ fn a_missing_caddy_warns_with_its_code_and_how_to_install_it() {
             config: "/home/a/.config/mxv/config.toml".into(),
         },
     );
-    assert!(lines[0].contains("brew install caddy"), "{lines:?}");
+    assert!(
+        lines[1].starts_with("Let a person install Caddy 2.8 or later, for example with `brew install caddy`. Then run"),
+        "{lines:?}"
+    );
     assert!(
         lines[1].ends_with("error code: mxv::proxy::caddy_missing"),
         "{lines:?}"
@@ -193,7 +199,7 @@ fn an_extra_host_that_does_not_resolve_to_this_machine_prints_the_line_to_add() 
         extra_lines(&urls, &hosts, &Fake(Vec::new())),
         [
             "mxv also serves web at https://local.app.example.com.",
-            "note: local.app.example.com does not resolve to this machine; add this line to /etc/hosts: 127.0.0.1 local.app.example.com"
+            "note: local.app.example.com does not resolve to this machine; a line for it in /etc/hosts sends that name, which the workspace's mxv.toml chose, to this machine for every program; add this line to /etc/hosts: 127.0.0.1 local.app.example.com"
         ]
     );
 }
@@ -320,7 +326,7 @@ fn a_running_workspace_that_lost_a_name_is_told_to_restart_and_a_stopped_one_is_
 /// with `text` in each value that a file or another program gives.
 pub(crate) fn cases(text: &str) -> Vec<super::ProxyFailure> {
     use super::ProxyFailure;
-    let owned = || text.to_owned();
+    let owned = || "it exited with status 1".to_owned();
     let address = || "127.0.0.1:80".parse().unwrap();
     let mut cases: Vec<ProxyFailure> = [
         ProxyError::PortHeld {
@@ -355,8 +361,21 @@ pub(crate) fn cases(text: &str) -> Vec<super::ProxyFailure> {
             bytes: 200,
         },
     ]
-    .map(ProxyFailure::Library)
+    .map(|error| ProxyFailure::Library(error, &["proxy", "start"]))
     .into();
+    for words in [&["proxy", "install"], &["proxy", "trust"]] {
+        cases.extend([
+            ProxyFailure::Library(
+                ProxyError::CaddyMissing {
+                    named: None,
+                    reason: owned(),
+                    config: text.into(),
+                },
+                words,
+            ),
+            ProxyFailure::Library(ProxyError::StartFailed { message: owned() }, words),
+        ]);
+    }
     for words in [
         &["proxy", "forward", "install"],
         &["proxy", "forward", "remove"],
@@ -381,7 +400,8 @@ fn a_change_of_this_machine_or_of_where_the_proxy_listens_is_for_a_person() {
         let starts = matches!(
             failure,
             super::ProxyFailure::Library(
-                ProxyError::StartFailed { .. } | ProxyError::LoadFailed { .. }
+                ProxyError::StartFailed { .. } | ProxyError::LoadFailed { .. },
+                _
             )
         );
         let mut steps = failure.alternatives();
@@ -399,12 +419,73 @@ fn a_change_of_this_machine_or_of_where_the_proxy_listens_is_for_a_person() {
 }
 
 #[test]
+fn a_trust_without_a_proxy_goes_to_the_install_which_starts_one_without_a_route() {
+    use crumbkit::{Call, Failure as _, Recovery, Then};
+    let failure = super::ProxyFailure::NotRunning;
+    let Recovery::After { repair, then } = failure.recovery() else {
+        panic!("{failure:?}");
+    };
+    assert_eq!(then, Then::Terminal(Call::new(&["proxy", "install"])));
+    assert!(repair.contains("let a person"), "{repair}");
+    assert!(failure.alternatives().is_empty());
+}
+
+#[test]
+fn a_caddy_that_a_command_does_not_find_leads_back_to_that_command() {
+    use crumbkit::{Call, Failure as _, Recovery, Then};
+    for words in [
+        &["proxy", "start"],
+        &["proxy", "install"],
+        &["proxy", "trust"],
+    ] {
+        let failure = super::ProxyFailure::Library(
+            ProxyError::CaddyMissing {
+                named: None,
+                reason: "not found".to_owned(),
+                config: "/c/config.toml".into(),
+            },
+            words,
+        );
+        assert!(!failure.to_string().contains("brew"), "{failure}");
+        let mut steps = failure.alternatives();
+        steps.push(failure.recovery());
+        for step in steps {
+            let Recovery::After { repair, then } = &step else {
+                panic!("{step:?}");
+            };
+            assert_eq!(*then, Then::Terminal(Call::new(words)));
+            assert!(repair.starts_with("let a person"), "{repair}");
+        }
+    }
+}
+
+#[test]
+fn a_check_that_failed_says_what_a_line_for_a_host_name_does_and_who_chose_the_name() {
+    use crumbkit::{Failure as _, Recovery};
+    let failure = super::ProxyFailure::CheckFailed {
+        failing: 1,
+        total: 7,
+    };
+    let Recovery::After { repair, .. } = failure.recovery() else {
+        panic!("{failure:?}");
+    };
+    for says in [
+        "installs or stops a program",
+        "to this machine for every program",
+        "a repository's mxv.toml chose the name",
+        "the workspace that the row names",
+    ] {
+        assert!(repair.contains(says), "{says}: {repair}");
+    }
+}
+
+#[test]
 fn the_step_of_a_held_address_names_the_key_and_the_config_file_that_the_error_carries() {
     use crumbkit::Failure as _;
     let failure = &cases("/srv/xdg/mxv/config.toml")[0];
     let text = format!("{:?}", failure.recovery());
     assert!(
-        text.contains("set `proxy_http` in /srv/xdg/mxv/config.toml"),
+        text.contains(r#"set `proxy_http` in \"/srv/xdg/mxv/config.toml\""#),
         "{text}"
     );
     assert!(!text.contains("~/.config"), "{text}");

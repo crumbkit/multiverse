@@ -38,17 +38,23 @@ fn manifests(text: &str) -> Vec<RunFailure> {
             ManifestProblem::Reserved {
                 section: owned("jobs"),
             },
-            ManifestProblem::Invalid { message: name() },
-            ManifestProblem::Unreadable { message: name() },
+            ManifestProblem::Invalid {
+                message: owned("the library"),
+            },
+            ManifestProblem::Unreadable {
+                message: owned("the library"),
+            },
             ManifestProblem::UnitName { name: name() },
-            ManifestProblem::Unrunnable { message: name() },
+            ManifestProblem::Unrunnable {
+                message: owned("the library"),
+            },
             ManifestProblem::NameClash {
                 name: name(),
                 other: "/w/web/mxv.toml".into(),
             },
             ManifestProblem::ServiceClash {
                 name: owned("jobs"),
-                message: name(),
+                message: owned("the library"),
             },
             ManifestProblem::StarmapFile {
                 unit: name(),
@@ -174,11 +180,11 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
 /// value, with `text` in each value that a repository gives.
 fn secrets(text: &str) -> Vec<RunFailure> {
     let reference = || SecretSource::Reference {
-        store: owned(text),
+        store: owned("1password"),
         reference: owned(text),
     };
     let unavailable = || SecretProblem::Unavailable {
-        reason: owned(text),
+        reason: owned("the secret store is locked"),
     };
     let failure = |source, problem| {
         let mut failure = SecretFailure::new(owned("web"), owned("API_TOKEN"), source, problem);
@@ -206,7 +212,20 @@ fn secrets(text: &str) -> Vec<RunFailure> {
     ));
     let mut cases: Vec<(SecretFailure, Option<String>)> = vec![
         (table.clone(), None),
-        (table, Some(owned("op signin"))),
+        (table.clone(), Some(owned("op signin"))),
+        // No step prints these two as the person approved them.
+        (table.clone(), Some(owned("op signin `whoami`"))),
+        (table.clone(), Some(owned("op signin\u{202e}"))),
+        (
+            {
+                let mut missing = table;
+                missing.problem = SecretProblem::Unavailable {
+                    reason: owned("mxv found no 1Password CLI, `op`, on PATH"),
+                };
+                missing
+            },
+            Some(owned("op signin")),
+        ),
         (saved, None),
         (
             failure(
@@ -310,7 +329,7 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
             workspace: owned("triage"),
             repository: owned(text),
             paths: vec![text.into()],
-            asks: vec![owned(text)],
+            asks: vec![owned("web, a new unit, asks to connect to db")],
             declined: restart,
             units,
             restart,
@@ -543,7 +562,7 @@ fn a_oneshot_past_its_limit_is_named_with_the_limit_and_its_log_and_no_port() {
     assert_eq!(failure.code().as_str(), "mxv::process::not_ready");
     assert_eq!(
         failure.to_string(),
-        "the oneshot app-seed did not exit within 60 seconds, the fixed limit of a oneshot, so mxv stopped it; its log is /state/logs/drive/app-seed.main.log"
+        "the oneshot app-seed did not exit within 60 seconds, the fixed limit of a oneshot, so mxv stopped it; its log is \"/state/logs/drive/app-seed.main.log\""
     );
     let fields: Vec<&str> = failure.fields().iter().map(|field| field.name()).collect();
     assert_eq!(fields, ["workspace", "process", "timeout_seconds", "log"]);
@@ -551,4 +570,67 @@ fn a_oneshot_past_its_limit_is_named_with_the_limit_and_its_log_and_no_port() {
         crate::command::testing::run_line(&failure.recovery()),
         "`mxv logs --workspace drive app-seed`"
     );
+}
+
+/// Returns the recovery of a secret that its store could not give, whose
+/// table's approved `sign_in` is `sign_in`.
+fn with_sign_in(sign_in: Option<&str>) -> Recovery {
+    let source = SecretSource::Reference {
+        store: owned("1password"),
+        reference: owned("op://acme/api/token"),
+    };
+    let problem = SecretProblem::Unavailable {
+        reason: owned("the secret store is locked"),
+    };
+    let mut failure = SecretFailure::new(owned("web"), owned("API_TOKEN"), source, problem);
+    failure.sign_in_table = Some(owned("api_token"));
+    let failure = RunFailure::Secret {
+        workspace: owned("triage"),
+        failure: Box::new(Withheld {
+            failure,
+            sign_in: sign_in.map(owned),
+        }),
+    };
+    failure.recovery()
+}
+
+#[test]
+fn an_agent_signs_in_only_with_a_text_that_a_person_approved_and_that_prints_whole() {
+    let Recovery::After { repair, then } = with_sign_in(Some("op signin --account \"acme\""))
+    else {
+        panic!("no step after a sign-in");
+    };
+    assert!(matches!(then, Then::Run(_)), "{then:?}");
+    assert!(
+        repair.starts_with("sign in with `op signin --account \"acme\"`, the sign_in of `[secrets.api_token]` that a person approved"),
+        "{repair}"
+    );
+    for sign_in in [
+        None,
+        Some("op signin `whoami`"),
+        Some("op signin\nwhoami"),
+        Some("op signin \u{202e}whoami"),
+    ] {
+        let Recovery::After { repair, then } = with_sign_in(sign_in) else {
+            panic!("no step after a sign-in");
+        };
+        assert!(matches!(then, Then::Terminal(_)), "{sign_in:?}: {then:?}");
+        assert!(repair.starts_with("let a person"), "{repair}");
+        assert!(!repair.contains("op signin"), "{repair}");
+    }
+}
+
+#[test]
+fn a_build_that_runs_out_of_time_gives_no_step_that_runs_it_by_hand() {
+    let failure = RunFailure::BuildTimedOut {
+        workspace: owned("triage"),
+        process: owned("web"),
+        seconds: 3600,
+    };
+    let Recovery::After { repair, then } = failure.recovery() else {
+        panic!("{failure:?}");
+    };
+    assert_eq!(then, Then::Retry);
+    assert!(repair.starts_with("find out why the `build` of web takes so long"));
+    assert!(failure.alternatives().is_empty());
 }

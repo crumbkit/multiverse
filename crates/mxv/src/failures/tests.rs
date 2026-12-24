@@ -92,12 +92,12 @@ fn a_stopped_restore_beside_the_persons_files_names_them_and_says_to_move_them()
     assert_eq!(failure.code(), RESTORE_STOPPED_HOLDS_OTHER_FILES);
     assert_eq!(
         failure.to_string(),
-        "a stopped restore of triage made the directory /work/triage, which now holds entries that the restore did not make, so mxv deleted nothing and kept the record of what the restore made: mine.txt, notes"
+        "a stopped restore of triage made the directory \"/work/triage\", which now holds entries that the restore did not make, so mxv deleted nothing and kept the record of what the restore made: \"mine.txt\", \"notes\""
     );
     assert_eq!(
         failure.recovery(),
         Recovery::after(
-            "move the entries mine.txt, notes of /work/triage away, which the stopped restore did not make",
+            "move the entries that this error lists away from \"/work/triage\", because the stopped restore did not make them",
             Then::Retry
         )
     );
@@ -371,7 +371,10 @@ fn a_removal_of_a_workspace_in_use_stops_the_process_first_and_leaves_force_to_a
     for goes in [
         "each uncommitted change, stash and ignored file",
         "each commit that only the workspace holds",
-        "its service data",
+        "service data",
+        "login Keychain",
+        "which a person may have written",
+        "skip-worktree",
     ] {
         assert!(text.contains(goes), "{goes}: {text}");
     }
@@ -391,21 +394,21 @@ fn a_file_that_mxv_cannot_use_is_repaired_or_moved_away_and_never_deleted() {
     for (failure, keeps, moves) in [
         (
             MxvFailure::from(corrupt),
-            "repair /s/triage.json",
-            "move /s/triage.json to another directory, which makes mxv forget that workspace",
+            "repair \"/s/triage.json\"",
+            "move \"/s/triage.json\" to another directory, which makes mxv forget that workspace",
         ),
         (
             MxvFailure::from(mismatched),
-            "rename /s/triage.json to the name that it holds",
-            "move /s/triage.json to another directory, which makes mxv forget that workspace",
+            "rename \"/s/triage.json\" to the name that it holds",
+            "move \"/s/triage.json\" to another directory, which makes mxv forget that workspace",
         ),
         (
             MxvFailure::ConfigUnreadable {
                 path: path(),
                 source: std::io::Error::other("denied"),
             },
-            "make /s/triage.json a readable file",
-            "move /s/triage.json to another directory, so that mxv uses its defaults",
+            "make \"/s/triage.json\" a readable file",
+            "move \"/s/triage.json\" to another directory, so that mxv uses its defaults",
         ),
         (
             MxvFailure::PartlyCleaned {
@@ -415,8 +418,8 @@ fn a_file_that_mxv_cannot_use_is_repaired_or_moved_away_and_never_deleted() {
                 failed: Vec::new(),
                 freed: 0,
             },
-            "give the directory /s write permission",
-            "move /s/triage.json to another directory",
+            "give the directory that holds the path that this error names write permission",
+            "move the path that this error names to another directory",
         ),
     ] {
         assert_eq!(failure.recovery(), Recovery::after(keeps, Then::Retry));
@@ -444,7 +447,7 @@ fn a_clean_without_a_limit_offers_a_dry_run_of_every_workspace_with_the_flags_gi
         };
         assert_eq!(
             repair(&failure),
-            "set `max_disposable = \"50GiB\"` in /c/config.toml"
+            "set `max_disposable = \"50GiB\"` in \"/c/config.toml\""
         );
         let [shows] = failure.alternatives().try_into().unwrap();
         assert_eq!(run_line(&shows), runs);
@@ -586,7 +589,7 @@ fn repairable_refusals(
         ),
         (
             stray(true),
-            "put the checkout's directory /w/app back",
+            "put the checkout's directory \"/w/app\" back",
             Some("--delete-unmerged"),
         ),
         (
@@ -596,7 +599,7 @@ fn repairable_refusals(
         ),
         (
             locked(true),
-            "put the checkout's directory /w/app back",
+            "put the checkout's directory \"/w/app\" back",
             None,
         ),
         (
@@ -617,7 +620,7 @@ fn repairable_refusals(
                 stashes: 1,
                 flags,
             },
-            "with `git -C /w/app stash pop`",
+            "with `git -C /w/app stash pop --index`",
             Some("--force"),
         ),
     ]
@@ -676,7 +679,7 @@ fn a_checkout_that_needs_its_repository_and_a_manifest_asks_for_both_before_one_
 
     let repair = crate::command::testing::advice(&failure.recovery());
     assert!(
-        repair.starts_with("put the repository /r/web back, because mxv resumes the checkout only from there; write the workspace manifest"),
+        repair.starts_with("put the repository \"/r/web\" back, because mxv resumes the checkout only from there; write the workspace manifest"),
         "{repair}"
     );
     assert_eq!(

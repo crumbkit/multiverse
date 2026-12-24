@@ -18,12 +18,12 @@ use multiverse::needs::follow::{
     walk_needs,
 };
 use multiverse::needs::{self, Provider};
-use multiverse::{Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces, printable};
+use multiverse::{Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces, in_quotes};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::cli::AddArgs;
-use crate::command::{line, named};
+use crate::command::line;
 use crate::environment::Environment;
 use crate::failures::add::Given;
 use crate::failures::steps::Steps;
@@ -68,7 +68,7 @@ impl Unreachable {
     /// the provider's origin, and then the same `mxv add --needed`.
     fn steps(&self) -> Steps {
         let again = Recovery::after(
-            format!("check that you can fetch {}", named(&self.origin)),
+            format!("check that you can fetch {}", in_quotes(&self.origin)),
             Then::Run(self.given.again()),
         );
         let url = format!("https://{}", self.origin);
@@ -107,9 +107,9 @@ impl fmt::Display for Unreachable {
         write!(
             formatter,
             "mxv could not fetch {}, which {} needs for {}",
-            printable(&self.origin),
-            printable(&self.consumer),
-            printable(&self.need)
+            in_quotes(&self.origin),
+            in_quotes(&self.consumer),
+            in_quotes(&self.need)
         )
     }
 }
@@ -141,9 +141,9 @@ impl fmt::Display for SharedFolder {
         write!(
             formatter,
             "the checkouts of {} and {} would both take the folder {}",
-            printable(&self.first),
-            printable(&self.second),
-            printable(&self.folder)
+            in_quotes(&self.first),
+            in_quotes(&self.second),
+            in_quotes(&self.folder)
         )
     }
 }
@@ -326,7 +326,7 @@ fn consumers(workspace: &Workspace) -> Result<Vec<Consumer>, crumbkit::Error> {
 fn no_manifest_line(key: &str) -> String {
     format!(
         "info: {} has no mxv.toml on its default branch, so mxv follows no needs from it",
-        printable(key)
+        in_quotes(key)
     )
 }
 

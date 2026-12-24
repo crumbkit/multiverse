@@ -16,6 +16,8 @@
 mod driver;
 #[path = "support/grants.rs"]
 mod grants;
+#[path = "support/listen.rs"]
+mod listen;
 #[path = "support/git.rs"]
 mod support;
 #[path = "support/terminal.rs"]
@@ -40,6 +42,10 @@ use crate::support::{PATH, git};
 use crate::test_ports::PortBlock;
 
 const UP: &[&str] = &["up", "-w", "triage"];
+
+/// What a step that starts or stops units says about a container.
+const CONTAINER: &str =
+    "a container that the command stops or starts loses what it holds outside a named volume";
 
 /// The process `web`, which is ready once it prints `ready`.
 const WEB: &str = "[processes.web]\nargv = [\"sh\", \"-c\", \"echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\n";
@@ -310,6 +316,7 @@ fn a_command_that_needs_a_port_which_the_workspace_does_not_hold_yet_runs_after_
     assert_eq!(exit, 1, "{text}");
     assert!(text.contains("mxv::manifest::unrunnable"), "{text}");
     assert!(text.contains("`mxv up --workspace triage`"), "{text}");
+    assert!(text.contains(CONTAINER), "{text}");
     units.done(&["up", "--workspace", "triage"]);
     assert_eq!(units.run_text(exec).0, 0);
 }
@@ -357,6 +364,43 @@ fn a_port_that_another_program_holds_is_reset_and_the_unit_starts() {
 }
 
 #[test]
+fn a_unit_that_listens_on_the_port_of_another_one_is_changed_before_it_is_stopped() {
+    let api = format!(
+        "ports = [\"api\"]\n[processes.api]\nargv = [{:?}]\nports = {{ PORT = \"api\" }}\nlisten = \"api\"\n\n",
+        listen::listen()
+    );
+    let units = Units::new(&format!("{api}{WEB}"));
+    let web = &["up", "-w", "triage", "web"];
+    units.done(web);
+    units.done(&["down", "-w", "triage"]);
+    let port = units.port("api");
+    // `web` ignores its own ports and takes the one of `api`.
+    let taker = format!("PORT={port} exec {}", listen::listen());
+    units.declare(&format!("{api}{}", WEB.replace("exec sleep 60", &taker)));
+    units.done(web);
+    while std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
+        std::thread::yield_now();
+    }
+    let up = &["up", "-w", "triage"];
+
+    let steps = units.refused(up, "mxv::port::taken");
+
+    assert_eq!(lines(&steps), ["mxv down --workspace triage web", "retry"]);
+    let text = repair(&steps[0]);
+    assert!(
+        text.starts_with("make web listen on the port that it receives"),
+        "{text}"
+    );
+    assert!(text.ends_with(CONTAINER), "{text}");
+    units.declare(&format!("{api}{WEB}"));
+    let (exit, document) = units.take(&steps[0], up, &[]);
+    assert_eq!(exit, 0, "{document}");
+    units.follow(&steps[1], up);
+    assert_eq!(units.state("api"), "running");
+    assert_eq!(units.state("web"), "running");
+}
+
+#[test]
 fn running_units_are_stopped_before_a_command_that_needs_them_stopped() {
     let source = |units: &Units| units.source().to_str().unwrap().to_owned();
     for at in 0..3 {
@@ -375,6 +419,7 @@ fn running_units_are_stopped_before_a_command_that_needs_them_stopped() {
         let steps = units.refused(commands[at], "mxv::workspace::running");
 
         assert_eq!(lines(&steps), ["mxv down --workspace triage"]);
+        assert_eq!(repair(&steps[0]), CONTAINER);
         units.follow(&steps[0], commands[at]);
     }
 }
@@ -443,7 +488,12 @@ fn only_a_person_grants_and_the_step_keeps_the_verb_and_the_units_of_the_caller(
 
         assert_eq!(lines(&steps), [step, "mxv grant --list"]);
         for_a_person(&steps[0]);
-        for named in ["let a person", "the repository app", "the workspace triage"] {
+        for named in [
+            "let a person",
+            "the repository \"app\"",
+            "in every workspace of that repository, later ones included",
+            "starts the units in the workspace triage",
+        ] {
             assert!(repair(&steps[0]).contains(named), "{steps:?}");
         }
         let (exit, document) = units.take(&steps[1], args, &[]);
@@ -473,7 +523,7 @@ fn a_secret_that_no_person_granted_is_granted_only_at_a_terminal() {
     for named in [
         "API_TOKEN",
         "1password",
-        "the unit web",
+        "the unit web in every workspace of the repository, later ones included",
         "the workspace triage",
     ] {
         assert!(text.contains(named), "{text}");
@@ -514,15 +564,21 @@ fn a_cluster_of_another_postgresql_stays_until_a_person_moves_it_away() {
         .join("postgres");
     write(&cluster.join("PG_VERSION"), "17\n");
 
-    let steps = units.refused(UP, "mxv::postgres::cluster_version");
-
+    let (_, document) = units.run(UP);
+    assert_eq!(document["code"], "mxv::postgres::cluster_version");
+    let message = document["message"].as_str().unwrap();
+    assert!(message.contains("changed nothing in the cluster"));
+    for order in ["delete", "mxv remove", "mxv up", "mxv down"] {
+        assert!(!message.contains(order), "{message}");
+    }
+    let steps = crate::driver::steps(&document);
     assert_eq!(
         lines(&steps),
         ["retry", "mxv up --workspace triage", "mxv remove triage"]
     );
     for_a_person(&steps[1]);
     for_a_person(&steps[2]);
-    assert!(repair(&steps[2]).contains("its service data"));
+    assert!(repair(&steps[2]).contains("service data"));
     // With the cluster's own version on PATH, the plan passes the check.
     units.program("postgres", "echo 'postgres (PostgreSQL) 17.2'");
     let (_, document) = units.take(&steps[0], UP, &[]);

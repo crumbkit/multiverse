@@ -493,6 +493,45 @@ fn a_process_that_depends_on_a_container_starts_after_it_and_receives_its_port()
 }
 
 #[test]
+fn the_step_that_stops_a_container_says_that_a_file_outside_its_volume_goes() {
+    let name = "mxvtest-outside";
+    if !docker_runs("the_step_that_stops_a_container") {
+        return;
+    }
+    let setup = Setup::new(name, &web());
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let shell = |script: &str| {
+        let args = ["exec", "-w", name, "web", "--", "sh", "-c", script];
+        setup.command(PATH, &args).output().unwrap().status.code()
+    };
+    let there = "test -e /srv/kept && test -e /root/lost";
+    assert_eq!(shell("touch /srv/kept /root/lost"), Some(0));
+    assert_eq!(shell(there), Some(0));
+
+    let (exit, document) = setup.json(&["ports", "reset", "-w", name]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::workspace::running", "{document}");
+    let step = &document["recovery"];
+    assert_eq!(
+        step["then"],
+        serde_json::json!({"kind": "run", "call": format!("mxv down --workspace {name}")}),
+        "{document}"
+    );
+    let text = step["repair"].as_str().unwrap();
+    assert!(
+        text.contains("loses what it holds outside a named volume"),
+        "{text}"
+    );
+    let (exit, document) = setup.json(&["down", "--workspace", name]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(shell("test -e /srv/kept && test ! -e /root/lost"), Some(0));
+}
+
+#[test]
 fn exec_runs_a_command_inside_a_running_container_and_exits_with_its_code() {
     if !docker_runs("exec_runs_a_command_inside_a_running_container") {
         return;

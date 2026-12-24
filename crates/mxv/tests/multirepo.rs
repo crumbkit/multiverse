@@ -974,7 +974,7 @@ fn a_prefixed_postgres_name_over_56_bytes_refuses_up_and_says_to_use_as() {
     assert_eq!(exit, 1, "{stderr}");
     assert!(
         stderr.contains(&format!(
-            "mxv.toml of the checkout {folder}: the postgres service `{folder}-db` has a merged name of 57 bytes, more than the 56 that its group role leaves within PostgreSQL's limit of 63"
+            "mxv.toml of the checkout \"{folder}\": the postgres service `{folder}-db` has a merged name of 57 bytes, more than the 56 that its group role leaves within PostgreSQL's limit of 63"
         )),
         "{stderr}"
     );

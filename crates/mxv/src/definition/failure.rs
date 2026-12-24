@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crumbkit::{Call, Code, Failure, Recovery};
-use multiverse::{RepoUrlError, printable, quoted};
+use multiverse::{RepoUrlError, in_quotes, printable, quoted};
 
 use crate::failures::steps::retry_after;
 use crate::needs::{origin_missing, origin_not_hosted};
@@ -126,7 +126,7 @@ impl fmt::Display for DefinitionFailure {
             Self::NotACheckout { dir } => write!(
                 formatter,
                 "{} is missing or is outside any git checkout, so mxv prints no definition of it",
-                printable(dir)
+                in_quotes(dir)
             ),
             Self::OriginNotHosted {
                 dir,
@@ -134,12 +134,12 @@ impl fmt::Display for DefinitionFailure {
             } => write!(
                 formatter,
                 "the origin of the checkout {} is a URL {refusal}, so mxv cannot name its service",
-                printable(dir)
+                in_quotes(dir)
             ),
             Self::NoOrigin { dir } | Self::OriginNotHosted { dir, refusal: None } => write!(
                 formatter,
                 "the checkout {} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot name its service",
-                printable(dir)
+                in_quotes(dir)
             ),
             Self::UnknownUnit {
                 unit,

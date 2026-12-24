@@ -49,7 +49,7 @@ pub(crate) fn paused(dir: &Path, at: &str, operation: Operation) -> String {
         all.extend(words.iter().map(|word| word as &dyn Word));
         command::line("git", &all)
     };
-    let shown = command::named(&dir.display().to_string());
+    let shown = crate::question::seen(&dir);
     let finish_or_abort = |finish: &[&str], abort: &[&str]| match (git(finish), git(abort)) {
         (Some(finish), Some(abort)) => {
             format!(
@@ -84,7 +84,7 @@ pub(crate) fn paused(dir: &Path, at: &str, operation: Operation) -> String {
 /// a command line.
 pub(crate) fn hidden(dir: &Path, file: &str, flag: &str) -> String {
     let line = command::line("git", &[&"-C", &dir, &"update-index", &flag, &"--", &file]);
-    let shown = command::named(&dir.display().to_string());
+    let shown = crate::question::seen(dir);
     let clear = command::pasted(line, &format!("git update-index {flag} in {shown}"));
     format!("Clear the mark with {clear}.")
 }

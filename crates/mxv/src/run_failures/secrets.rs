@@ -4,8 +4,9 @@
 use std::fmt;
 
 use crumbkit::{Call, Field, Recovery, Then};
-use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, printable};
+use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, in_quotes, printable};
 
+use crate::caller::CONTAINER_GOES;
 use crate::failures::shown;
 use crate::question::seen;
 
@@ -25,12 +26,14 @@ pub(crate) struct Withheld {
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
 /// workspace `workspace`. Only a person gives mxv a secret: at a terminal,
 /// where `up` asks for the grant of a reference, by a sign-in to the store,
-/// or by saving the value in the login Keychain. A store that could not give
-/// the value, when a `[secrets.*]` table is named after the variable, is
-/// signed in to with the table's `sign_in` when a person approved it, and
-/// otherwise the way that person normally does, or as the repository's owner
-/// says. A `[secrets.*]` table's source that gave no value is fixed with
-/// mxv's own words for that source, such as its sign-in.
+/// or by saving the value in the login Keychain. The one step for an agent is
+/// the `sign_in` of the `[secrets.*]` table named after the variable, when a
+/// person approved that text, for that table with its current check and for
+/// these repositories, and when the step prints the text as it stands.
+/// Otherwise a person signs in the way they normally do, or as the
+/// repository's owner says. A table's source that gave no value is fixed with
+/// mxv's own words for that source, such as its sign-in, and a store whose
+/// program is missing with the installation of that program.
 pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery {
     let failure = &withheld.failure;
     let (unit, variable) = (&failure.unit, &failure.variable);
@@ -44,15 +47,18 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (SecretProblem::SetInManifest, ..) => {
             return Recovery::after(
                 format!(
-                    "take {variable} out of the env of the process {unit} in mxv.toml, so mxv reads it from {store}"
+                    "take {variable} out of the env of the process {unit} in mxv.toml, so mxv reads it from {store}; {CONTAINER_GOES}"
                 ),
                 Then::Run(up),
             );
         }
+        _ if failure.lacks_program() => {
+            "install the 1Password CLI, `op`, so that it is on PATH, and sign in to it".to_owned()
+        }
         (SecretProblem::NotGranted, ..) => {
             return Recovery::after(
                 format!(
-                    "let a person at a terminal read and answer it, because the command asks that person to let mxv read {variable} from {store} for the unit {unit} of the workspace {workspace}"
+                    "let a person at a terminal read and answer it, because the command asks that person to let mxv read {variable} from {store} for the unit {unit} in every workspace of the repository, later ones included, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}"
                 ),
                 Then::Terminal(up),
             );
@@ -65,9 +71,16 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
             }
         }
         (_, Some(table), _) => match &withheld.sign_in {
-            Some(sign_in) => format!(
-                "sign in with `{}`, the sign_in of `[secrets.{table}]` that you approved",
-                printable(sign_in)
+            Some(sign_in) if printed_whole(sign_in) => {
+                return Recovery::after(
+                    format!(
+                        "sign in with `{sign_in}`, the sign_in of `[secrets.{table}]` that a person approved; {CONTAINER_GOES}"
+                    ),
+                    Then::Run(up),
+                );
+            }
+            Some(_) => format!(
+                "sign in with the sign_in of `[secrets.{table}]` in the manifest, which holds a character that this text cannot print"
             ),
             None => format!(
                 "sign in to {store}, the secret store of `[secrets.{table}]`, the way you normally do, or ask the repository's owner how"
@@ -81,10 +94,16 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
     };
     Recovery::after(
         format!(
-            "let a person do this: {gives}, because the command then reads {variable} for the unit {unit} of the workspace {workspace}"
+            "let a person do this: {gives}, because the command then reads {variable} for the unit {unit} of the workspace {workspace}; {CONTAINER_GOES}"
         ),
         Then::Terminal(up),
     )
+}
+
+/// Reports whether a step can print `sign_in` between backticks without a
+/// change, so what runs is what the person approved.
+fn printed_whole(sign_in: &str) -> bool {
+    printable(sign_in) == sign_in && !sign_in.contains('`')
 }
 
 /// Returns the fields of [`RunFailure::Secret`]: the workspace, the unit,
@@ -133,7 +152,7 @@ pub(super) fn fmt_secret(
     } = failure;
     let from = match (source.reference(), &failure.keychain) {
         _ if matches!(source, SecretSource::Host(_)) => source.described(),
-        (Some(reference), _) => format!("{reference} in {}", source.store()),
+        (Some(reference), _) => format!("{} in {}", in_quotes(&reference), source.store()),
         (None, Some(item)) => format!(
             "the login Keychain item of service {} and account {}",
             item.service, item.account
@@ -175,7 +194,7 @@ pub(super) fn fmt_secret(
         }
         SecretProblem::SetInManifest => write!(
             formatter,
-            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret, so mxv did not start {unit}; remove {variable} from the env so mxv reads it from {from}",
+            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret that mxv reads from {from}, so mxv did not start {unit}",
             seen(file)
         ),
         _ => write!(

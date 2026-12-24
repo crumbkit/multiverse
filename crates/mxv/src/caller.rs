@@ -1,10 +1,13 @@
 //! The command that failed, for a step that repeats it.
 //!
 //! A failure such as a held lock can end any command, so its step is a bare
-//! `retry`. A caller whose command can lose work gets the command's dry run
-//! in its place, and then the command for a person at a terminal, without
-//! `--yes`, with the words that say what goes. A command that only a person
-//! can answer, such as `mxv grant`, is a step for that person.
+//! `retry`, which repeats the caller's own request. It is a person's step in
+//! two cases: the caller gave a flag that can lose work, or the state that the
+//! caller had decided about has changed since. The command's dry run then
+//! comes first, and the command for a person at a terminal after it, without
+//! `--yes`, with the words that say what goes. A retry of a removal names what
+//! goes in any case. A command that only a person can answer, such as `mxv
+//! grant`, is a step for that person.
 
 use std::fmt;
 
@@ -13,8 +16,11 @@ use crumbkit::{Call, Code, Failure, Field, Recovery, Then};
 use crate::archive::failure::{ARCHIVE_GOES, Given, goes};
 use crate::cli::{CleanArgs, RemoveArgs, Verb};
 use crate::environment::Environment;
+use crate::failures::removal::REMOVED_TOO;
 use crate::failures::steps::Steps;
-use crate::failures::{KEYCHAIN_REFUSED, RemoveFlags};
+use crate::failures::{
+    KEYCHAIN_REFUSED, RemoveFlags, WORKSPACE_CHANGED, WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
+};
 use crate::grants::GrantArgs;
 use crate::proxy::{ForwardCommand, ProxyCommand};
 use crate::reclaim::{Need, ReclaimArgs};
@@ -25,15 +31,20 @@ use crate::repair::RepairArgs;
 pub(crate) enum Caller {
     /// A command that loses nothing, or its dry run.
     Safe,
+    /// `mxv up`, `down` or `restart`, which loses only what
+    /// [`CONTAINER_GOES`] says.
+    Units,
     /// A command that deletes `goes`.
     Deletes {
         /// The words after `mxv`.
         words: Vec<String>,
         /// What the command deletes.
         goes: String,
-        /// Whether that can be work or data. A removal that refuses all of
-        /// it is a step that an agent repeats.
+        /// Whether the caller gave a flag that can lose work or data.
         loses: bool,
+        /// What the command deletes in any case, for the text beside a
+        /// retry of it.
+        always: Option<&'static str>,
     },
     /// A command that asks a person.
     Asks {
@@ -53,33 +64,29 @@ fn chosen(words: &[(bool, &str)]) -> Vec<String> {
 
 impl Caller {
     /// Returns the caller of `verb`, in a run that is a dry run when
-    /// `dry_run`. A removal of a workspace that has service data deletes it.
+    /// `dry_run`.
     pub(crate) fn new(verb: &Verb, dry_run: bool, environment: &Environment) -> Self {
-        let services = || {
-            let Verb::Remove(args) = verb else {
-                return false;
-            };
-            let read = || {
-                let name = args.name.parse().ok()?;
-                let store = crate::verbs::store(environment).ok()?;
-                let workspace = store.read(&name).ok()??;
-                crate::verbs::service_dir(environment, workspace.id.as_ref()).ok()?
-            };
-            read().is_some()
-        };
-        Self::of(verb, dry_run, services)
+        Self::of(verb, dry_run, || {
+            let store = crate::verbs::store(environment).ok()?;
+            let workspace = crate::processes::current(&store, environment).ok()??;
+            Some(workspace.name.to_string())
+        })
     }
 
-    /// Returns the caller of `verb`, where `services` says whether the
-    /// workspace of a removal has service data.
-    pub(crate) fn of(verb: &Verb, dry_run: bool, services: impl FnOnce() -> bool) -> Self {
+    /// Returns the caller of `verb`, where `current` returns the name of the
+    /// workspace that holds the current directory. The steps of an archive
+    /// that named no workspace name that one, because a person can take them
+    /// in another directory.
+    pub(crate) fn of(verb: &Verb, dry_run: bool, current: impl FnOnce() -> Option<String>) -> Self {
         match verb {
             Verb::Proxy { command } => Self::proxy(command),
             Verb::Grant(args) if !args.list => Self::grant(args),
             _ if dry_run => Self::Safe,
-            Verb::Remove(args) => Self::remove(args, services),
+            Verb::Up(_) | Verb::Down(_) | Verb::Restart(_) => Self::Units,
+            Verb::Remove(args) => Self::remove(args),
             Verb::Archive(args) => {
-                let words: Vec<&str> = match &args.workspace {
+                let name = args.workspace.clone().or_else(current);
+                let words: Vec<&str> = match &name {
                     Some(name) => vec!["archive", "--workspace", name],
                     None => vec!["archive"],
                 };
@@ -92,7 +99,8 @@ impl Caller {
             Verb::Sweep(_) => Self::Deletes {
                 words: vec!["sweep".to_owned()],
                 goes: "the directory, the build output and the docker volumes of each merged workspace, whose commits and uncommitted work its archive keeps".to_owned(),
-                loses: true,
+                loses: false,
+                always: None,
             },
             // Each other verb deletes no work, or asks no person. A verb that
             // is new does not compile until it stands here or above.
@@ -104,9 +112,6 @@ impl Caller {
             | Verb::Preflight(_)
             | Verb::Needs(_)
             | Verb::Definition(_)
-            | Verb::Up(_)
-            | Verb::Down(_)
-            | Verb::Restart(_)
             | Verb::Status(_)
             | Verb::Grant(_)
             | Verb::Revoke(_)
@@ -134,11 +139,12 @@ impl Caller {
             words: flags.words(words),
             goes: goes(flags, words),
             loses: true,
+            always: None,
         }
     }
 
     /// Returns the caller of the removal that `args` name.
-    fn remove(args: &RemoveArgs, services: impl FnOnce() -> bool) -> Self {
+    fn remove(args: &RemoveArgs) -> Self {
         if args.archived {
             let volumes = if args.delete_volumes {
                 ", and its docker volumes with the data in them"
@@ -154,13 +160,15 @@ impl Caller {
                 ]),
                 goes: format!("{ARCHIVE_GOES}{volumes}"),
                 loses: true,
+                always: None,
             };
         }
         let flags = RemoveFlags::new(args, false);
         Self::Deletes {
             words: flags.words(&args.name),
             goes: flags.goes(),
-            loses: flags.loses() || services(),
+            loses: flags.loses(),
+            always: Some(REMOVED_TOO),
         }
     }
 
@@ -188,12 +196,14 @@ impl Caller {
                     "everything that no record names, service data and what other removed workspaces left included{volumes}{aside}"
                 ),
                 loses: true,
+                always: None,
             };
         };
         Self::Deletes {
             words: chosen(&[(true, "repair"), (true, name)]),
             goes: REPAIR_GOES.to_owned(),
-            loses: true,
+            loses: false,
+            always: None,
         }
     }
 
@@ -217,7 +227,8 @@ impl Caller {
         Self::Deletes {
             words,
             goes: format!("{}{archived}", disposable_goes(args.disposable)),
-            loses: true,
+            loses: args.disposable,
+            always: None,
         }
     }
 
@@ -236,7 +247,8 @@ impl Caller {
                 "{}, and the directory of each idle workspace that it archives, whose work the archive keeps",
                 disposable_goes(args.disposable)
             ),
-            loses: true,
+            loses: args.disposable,
+            always: None,
         }
     }
 
@@ -268,7 +280,7 @@ impl Caller {
         words.extend(args.workspaces.iter().cloned());
         Self::Asks {
             words,
-            allows: "the command lists what the units of each named workspace ask for and asks that person to grant it",
+            allows: grant_allows(args.all),
         }
     }
 
@@ -292,6 +304,10 @@ impl Caller {
         let terminal = |words: &[String]| Then::Terminal(Call::typed(words.to_vec()));
         let told: Vec<Recovery> = match self {
             Self::Safe => return None,
+            Self::Units => {
+                let beside = |step| repeated(step, CONTAINER_GOES, Then::Retry);
+                steps.into_iter().map(beside).collect()
+            }
             Self::Asks { words, allows } => {
                 let why = format!("let a person answer it, because {allows}");
                 let person = |step| repeated(step, &why, terminal(words));
@@ -303,7 +319,15 @@ impl Caller {
                 let person = |step| repeated(step, &why, terminal(words));
                 steps.into_iter().map(person).collect()
             }
-            Self::Deletes { loses: false, .. } => return None,
+            Self::Deletes {
+                loses: false,
+                always,
+                ..
+            } if !changed(code) => {
+                let why = format!("the same command also deletes {}", (*always)?);
+                let beside = |step| repeated(step, &why, Then::Retry);
+                steps.into_iter().map(beside).collect()
+            }
             Self::Deletes { words, goes, .. } => {
                 let person = terminal(words);
                 let named = steps
@@ -328,10 +352,37 @@ impl Caller {
     }
 }
 
+/// Reports whether a failure with `code` says that the workspace of the name
+/// is not as the caller had seen it, or is another one.
+fn changed(code: Code<'_>) -> bool {
+    [
+        WORKSPACE_CHANGED,
+        WORKSPACE_STATE_CHANGED,
+        WORKSPACE_NOT_FOUND,
+    ]
+    .contains(&code)
+}
+
+/// Returns what a person allows with `mxv grant`, of every live workspace
+/// when `all`. A grant is of a repository, so it covers more than the
+/// workspace that asked for it.
+pub(crate) const fn grant_allows(all: bool) -> &'static str {
+    if all {
+        "the command lists what the units of the repositories of every live workspace ask for, and asks that person to grant all of it, and each grant covers every workspace of its repository, later ones included"
+    } else {
+        "the command lists what the units of the repositories of the workspaces that it names ask for, and asks that person to grant it, and each grant covers every workspace of its repository, later ones included"
+    }
+}
+
 /// Returns the check of a person before a command that deletes `goes`.
 fn check(goes: &str) -> String {
     format!("check that you can do without what goes, because the command deletes {goes}")
 }
+
+/// What each start and stop of units loses. docker makes a new container for
+/// each start, so an agent runs these commands and knows it.
+pub(crate) const CONTAINER_GOES: &str =
+    "a container that the command stops or starts loses what it holds outside a named volume";
 
 /// What the repair of the records of one name can delete.
 pub(crate) const REPAIR_GOES: &str = "what its dry run names: the record, the pins and the copies of ignored files of an archive that it abandons or that a restore rebuilt, or what a stopped restore made";

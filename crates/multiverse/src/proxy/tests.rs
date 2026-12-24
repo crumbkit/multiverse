@@ -222,7 +222,7 @@ fn a_held_address_fails_with_port_held_naming_the_address_and_the_key() {
 }
 
 #[test]
-fn a_missing_caddy_fails_naming_the_install_command_and_the_config_key() {
+fn a_missing_caddy_fails_naming_the_config_key_and_no_command_to_run() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().join("records"));
     workspace(
@@ -247,8 +247,9 @@ fn a_missing_caddy_fails_naming_the_install_command_and_the_config_key() {
         ProxyError::CaddyMissing { named: None, .. }
     ));
     let text = error.to_string();
-    assert!(text.contains("brew install caddy"), "{text}");
-    assert!(text.contains("`caddy`"), "{text}");
+    // The steps beside the message leave an install to a person.
+    assert!(!text.contains("brew"), "{text}");
+    assert!(text.contains("`caddy` in \""), "{text}");
 }
 
 #[test]

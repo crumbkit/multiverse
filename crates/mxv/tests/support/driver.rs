@@ -183,6 +183,17 @@ impl Setup {
         self.with_variables(command, &self.path).output().unwrap()
     }
 
+    /// Runs `mxv` with `args` and `--json` in the checkout, and returns the
+    /// document.
+    pub(crate) fn inside(&self, args: &[&str]) -> Value {
+        let command = Command::new(env!("CARGO_BIN_EXE_mxv"))
+            .args(args)
+            .arg("--json");
+        let command = self.with_variables(command, &self.path);
+        let output = command.current_dir(self.checkout()).output().unwrap();
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
     /// Runs `mxv` with `args` as [`Setup::output`] does, with the grants, and
     /// returns the exit code and standard error.
     pub(crate) fn run_text(&self, args: &[&str]) -> (i32, String) {

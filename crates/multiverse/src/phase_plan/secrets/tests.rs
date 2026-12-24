@@ -792,7 +792,7 @@ fn each_kind_of_1password_cli_failure_has_its_own_words_that_quote_nothing_it_pr
                 std::io::ErrorKind::NotFound,
                 "No such file or directory (os error 2) op://acme-staging/harness-sibling/credential",
             ),
-            "mxv found no 1Password CLI, `op`, on PATH; install it and sign in to it",
+            "mxv found no 1Password CLI, `op`, on PATH",
         ),
         (
             io(

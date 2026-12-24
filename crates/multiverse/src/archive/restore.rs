@@ -14,6 +14,7 @@ use crate::backend::{Backend, RefHolder, WipCommits};
 use crate::error::Error;
 use crate::health::{self, Rebuilt};
 use crate::name::WorkspaceName;
+use crate::printable::{in_quotes, path_in_quotes};
 use crate::record::{Checkout, Workspace, WorkspaceKind};
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::runs::Runs;
@@ -1032,14 +1033,14 @@ impl<B: Backend> Workspaces<B> {
                 }
                 Err(error) => warnings.push(format!(
                     "mxv could not list the pins below {dir} in {}: {error}",
-                    repository.display()
+                    path_in_quotes(repository)
                 )),
             }
             for pin in pins {
                 if let Err(error) = self.backend.delete_ref(holder, &pin) {
                     warnings.push(format!(
                         "mxv could not delete the pin {pin} in {}: {error}",
-                        repository.display()
+                        path_in_quotes(repository)
                     ));
                 }
             }
@@ -1157,7 +1158,7 @@ fn lost_items(checkout: &ArchivedCheckout) -> Vec<String> {
         let of = if checkout.detached {
             "its detached HEAD".to_owned()
         } else {
-            checkout.branch.clone()
+            in_quotes(&checkout.branch)
         };
         items.push(format!(
             "{} of {of} that origin did not hold when archived",
@@ -1171,11 +1172,10 @@ fn lost_items(checkout: &ArchivedCheckout) -> Vec<String> {
         items.push(plural(kept.stashes.len(), "stash", "stashes"));
     }
     for name in kept.branches.keys() {
-        items.push(format!("the local branch {name}"));
+        items.push(format!("the local branch {}", in_quotes(name)));
     }
-    for name in kept.tags.keys() {
-        items.push(format!("the tag {name}"));
-    }
+    let tags = kept.tags.keys();
+    items.extend(tags.map(|name| format!("the tag {}", in_quotes(name))));
     if !kept.worktree.is_empty() {
         items.push(plural(
             kept.worktree.len(),

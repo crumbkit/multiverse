@@ -2035,16 +2035,16 @@ the grant lacks, when the grant says sandboxed and the manifest has no
 new. At a terminal, mxv asks before it takes the workspace's lock:
 
 ```text
-Repository multiverse (~/Code/crumbverse/multiverse) asks for these permissions:
+Repository "multiverse" ("~/Code/crumbverse/multiverse") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:
   api, a new unit:
-    write to target in its checkout
+    write to "target" in its checkout
     listen on the port api
     connect to store
     receive the secret STRIPE_KEY
   worker, a new unit:
     run outside the sandbox, with everything your account can reach
   web, more than it was granted:
-    write to /tmp/cache
+    write to "/tmp/cache"
 Grant them? [y/N]
 ```
 

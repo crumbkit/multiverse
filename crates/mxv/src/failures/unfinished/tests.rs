@@ -135,7 +135,7 @@ fn an_unfinished_removal_fails_with_remove_unfinished_and_runs_repair_orphans() 
     );
     assert!(
         text.ends_with(&format!(
-            ". Its run files and its service data at {SERVICES}, which holds the PostgreSQL cluster and its secret, remain until a repair deletes them. That repair keeps docker data volumes, lists everything else that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
+            ". Its run files and its service data at \"{SERVICES}\", which holds the PostgreSQL cluster and its secret, remain until a repair deletes them. That repair keeps docker data volumes, lists everything else that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
         )),
         "{text}"
     );
@@ -188,7 +188,7 @@ fn an_unfinished_removal_whose_volumes_are_gone_leaves_delete_volumes_out() {
         "{text}"
     );
     assert!(
-        text.contains(&format!(". Its service data at {SERVICES}, which")),
+        text.contains(&format!(". Its service data at \"{SERVICES}\", which")),
         "{text}"
     );
     assert!(!text.contains("docker volumes"), "{text}");

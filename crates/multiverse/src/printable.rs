@@ -19,6 +19,40 @@ pub fn printable(text: &str) -> String {
     shown
 }
 
+/// Returns `text` in quotation marks, as a sentence of mxv shows a name, a
+/// path or another value that a repository, a build or a file chose. Each
+/// character that [`printable`] escapes, each backtick, each quotation mark
+/// and each backslash is escaped.
+///
+/// ```
+/// assert_eq!(multiverse::in_quotes("dist/a b"), "\"dist/a b\"");
+/// assert_eq!(
+///     multiverse::in_quotes("a\"b`c"),
+///     "\"a\\\"b\\u{60}c\""
+/// );
+/// ```
+#[must_use]
+pub fn in_quotes(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len() + 2);
+    shown.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => shown.push_str("\\\""),
+            '\\' => shown.push_str("\\\\"),
+            '`' => shown.push_str("\\u{60}"),
+            _ if escaped(character) => shown.extend(character.escape_unicode()),
+            _ => shown.push(character),
+        }
+    }
+    shown.push('"');
+    shown
+}
+
+/// Returns `path` as [`in_quotes`] shows it.
+pub(crate) fn path_in_quotes(path: &std::path::Path) -> String {
+    in_quotes(&path.display().to_string())
+}
+
 /// Reports whether [`printable`] replaces `character` with its escape.
 fn escaped(character: char) -> bool {
     character.is_control() || is_format(character) || matches!(character, '\u{2028}' | '\u{2029}')

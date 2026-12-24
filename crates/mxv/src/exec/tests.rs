@@ -90,9 +90,14 @@ fn a_container_that_is_not_running_fails_with_not_running_and_offers_up() {
     let failure = ended("triage", "db", ExecEnd::NotRunning).unwrap_err();
 
     assert_eq!(failure.code(), PROCESS_NOT_RUNNING);
-    let Recovery::Run(call) = failure.recovery() else {
+    let Recovery::After {
+        repair,
+        then: crumbkit::Then::Run(call),
+    } = failure.recovery()
+    else {
         panic!("{failure:?} offers no call");
     };
+    assert_eq!(repair, crate::caller::CONTAINER_GOES);
     assert_eq!(
         format!("{call:?}"),
         format!(
@@ -115,7 +120,7 @@ fn a_command_that_cannot_start_fails_with_unstartable_and_phases_reason() {
     assert_eq!(failure.code(), EXEC_UNSTARTABLE);
     assert_eq!(
         failure.to_string(),
-        "the command could not start in the context of web: no such program"
+        "the command could not start in the context of \"web\": no such program"
     );
 }
 
@@ -338,11 +343,11 @@ fn a_current_directory_that_cannot_be_read_counts_as_outside_the_workspace() {
 
 /// What each case of the test below gives.
 const EXEC_FAILURES: &str = r#"mxv::process::not_running exits 1
-  recovery Run(Call { target: Command { path: ["up"], args: [Value { id: "workspace", value: "triage" }, Value { id: "processes", value: "web" }] }, slot: None, root: [] })
+  recovery After { repair: "a container that the command stops or starts loses what it holds outside a named volume", then: Run(Call { target: Command { path: ["up"], args: [Value { id: "workspace", value: "triage" }, Value { id: "processes", value: "web" }] }, slot: None, root: [] }) }
   field workspace = Text("triage")
   field process = Text("web")
 mxv::exec::unstartable exits 1
-  recovery After { repair: "check that the command's program exists on the PATH of web, such as by installing it", then: Retry }
+  recovery After { repair: "check that the command's program exists on the PATH of \"web\", such as by installing it", then: Retry }
   field workspace = Text("triage")
   field process = Text("web")
   field reason = Text("no such file or directory")

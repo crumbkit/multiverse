@@ -670,19 +670,14 @@ impl fmt::Display for ManifestError {
             ManifestProblem::NameClash { name, other } => write!(
                 formatter,
                 "{place}: the workspace's merged manifest has two units or two ports named {name_q}, one from this file and one from {}",
-                other.display(),
+                crate::printable::path_in_quotes(other),
                 name_q = quoted(name)
             ),
-            ManifestProblem::PostgresNameTooLong { checkout, service } => write!(
-                formatter,
-                "{} of the checkout {checkout}: the postgres service `{service}` has a merged name of {} bytes, more than the {} that its group role leaves within PostgreSQL's limit of {}",
-                self.path
-                    .file_name()
-                    .map_or(path, |file| Path::new(file).display()),
-                service.len(),
-                crate::service::native::postgres::most_service_bytes(),
-                crate::service::native::postgres::MOST_NAME_BYTES
-            ),
+            ManifestProblem::PostgresNameTooLong { checkout, service } => {
+                crate::service::native::postgres::write_name_too_long(
+                    formatter, &self.path, checkout, service,
+                )
+            }
             ManifestProblem::MysqlDatabase {
                 checkout,
                 service,
@@ -1466,7 +1461,7 @@ impl Manifest {
                         problem: ManifestProblem::Unreadable {
                             message: format!(
                                 "it is a symbolic link to {}, which does not exist",
-                                target.display()
+                                crate::printable::path_in_quotes(&target)
                             ),
                         },
                     });
@@ -1526,7 +1521,7 @@ impl Manifest {
                         message: format!(
                             "the cwd {} of {name_q} leaves the repository through a symbolic link to {}",
                             quoted_path(&process.cwd),
-                            resolved.display(),
+                            crate::printable::path_in_quotes(&resolved),
                             name_q = quoted(name)
                         ),
                     },
@@ -1544,7 +1539,7 @@ impl Manifest {
                         message: format!(
                             "the dir {} of the task {name_q} leaves the repository through a symbolic link to {}",
                             quoted_path(&task.dir),
-                            resolved.display(),
+                            crate::printable::path_in_quotes(&resolved),
                             name_q = quoted(name.as_str())
                         ),
                     },

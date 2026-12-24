@@ -190,34 +190,139 @@ fn a_caller_with_a_flag_that_loses_work_gets_a_dry_run_and_leaves_the_removal_to
     assert!(!setup.workspace().exists());
 }
 
-#[test]
-fn a_workspace_with_service_data_is_removed_by_a_person_who_reads_that_it_goes() {
-    let setup = Setup::new();
+/// Returns the stable id of the workspace.
+fn id(setup: &Setup) -> String {
     let (_, shown) = setup.run(&["show", "triage", "--full"]);
-    let id = shown["data"][0]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{shown}"));
-    let data = setup.root().join("data/mxv/services").join(id);
+    let id = shown["data"][0]["id"].as_str();
+    id.unwrap_or_else(|| panic!("{shown}")).to_owned()
+}
+
+#[test]
+fn a_retry_of_a_removal_names_what_goes_in_any_case_and_then_deletes_it() {
+    let setup = Setup::new();
+    let id = id(&setup);
+    let data = setup.root().join("data/mxv/services").join(&id);
     write(&data.join("postgres/PG_VERSION"), "17\n");
+    // The directory that stands in for the login Keychain.
+    let secret = setup.root().join("state/mxv/test-keychain");
+    let secret = secret.join(format!("starmap.mxv-{id}/web/API_TOKEN"));
+    write(&secret, "own");
+    let manifest = setup.workspace().join("mxv.toml");
+    write(&manifest, "# mine\n");
+    // git hides this edit, so no refusal lists it.
+    setup.commit();
+    git(&setup.checkout(), &["push", "--quiet", "origin", "HEAD"]);
+    let hide = ["update-index", "--skip-worktree", "local.txt"];
+    git(&setup.checkout(), &hide);
+    write(&setup.checkout().join("local.txt"), "hidden\n");
     write(&setup.checkout().join("notes.md"), "mine\n");
 
     let steps = setup.refused(REMOVE, "mxv::workspace::dirty");
 
+    assert_eq!(lines(&steps), ["retry", "mxv remove triage --force"]);
+    let goes = [
+        "service data",
+        "the secrets that mxv saved for it in the login Keychain",
+        "workspace manifest, which a person may have written",
+        "work that no refusal lists",
+        "skip-worktree",
+        "ignored file inside a submodule",
+    ];
+    for step in &steps {
+        for goes in goes {
+            assert!(repair(step).contains(goes), "{goes}: {step}");
+        }
+    }
+    let notes = setup.moved(&setup.checkout().join("notes.md"));
+    let dry = setup.output(&["remove", "triage", "--dry-run"]);
+    let dry = String::from_utf8(dry.stdout).unwrap();
+    for goes in [
+        data.to_str().unwrap(),
+        manifest.to_str().unwrap(),
+        "login Keychain",
+        "skip-worktree",
+        "ignored file inside a submodule",
+    ] {
+        assert!(dry.contains(goes), "{goes}: {dry}");
+    }
+    assert!(secret.exists() && data.exists());
+    setup.follow(&steps[0], REMOVE);
+    assert!(!data.exists() && !secret.exists() && notes.exists());
+}
+
+#[test]
+fn a_stash_comes_back_with_the_version_of_a_file_that_was_staged() {
+    let setup = Setup::new();
+    let notes = setup.checkout().join("notes.md");
+    write(&notes, "staged\n");
+    git(&setup.checkout(), &["add", "notes.md"]);
+    write(&notes, "changed\n");
+    git(&setup.checkout(), &["stash", "push", "--quiet"]);
+
+    let steps = setup.refused(REMOVE, "mxv::checkout::stashes");
+
+    run_git(&steps[0], "");
+    let staged = git(&setup.checkout(), &["show", ":notes.md"]);
+    assert_eq!(staged, "staged\n");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "changed\n");
+}
+
+#[test]
+fn a_path_with_backticks_stands_escaped_in_the_message_and_in_no_step() {
+    let setup = Setup::new();
+    let name = "out of `print` stock";
+    write(
+        &setup.checkout().join("mxv.toml"),
+        &format!("disposable = [\"{name}/\"]\n"),
+    );
+    let exclude = "/out*\n/mxv.toml\n";
+    write(&setup.checkout().join(".git/info/exclude"), exclude);
+    write(&setup.checkout().join(name).join("a"), "1\n");
+    git(&setup.checkout(), &["add", "--force", "mxv.toml"]);
+    git(&setup.checkout(), &["commit", "--quiet", "-m", "Globs"]);
+    git(
+        &setup.checkout(),
+        &["push", "--quiet", "origin", "HEAD:refs/heads/globs"],
+    );
+
+    let (exit, document) = setup.run(REMOVE);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::workspace::ignored_files");
+    let message = document["message"].as_str().unwrap();
+    let shown = name.replace('`', "\\u{60}");
+    assert!(message.contains(&shown), "{message}");
+    assert!(!message.contains('`'), "{message}");
+    for step in crate::driver::steps(&document) {
+        assert!(repair(&step).contains("the paths that this error lists"));
+        assert!(!step.to_string().contains("stock"), "{step}");
+    }
+}
+
+#[test]
+fn an_archive_that_named_no_workspace_gives_a_person_the_name_of_the_one_it_was_in() {
+    let setup = Setup::new();
+    let lock = setup.root().join("state/mxv/locks/triage.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let held = fs::File::create(&lock).unwrap();
+    held.lock().unwrap();
+    let document = setup.inside(&["archive", "--force", "--yes"]);
+
+    assert_eq!(document["code"], "mxv::workspace::busy", "{document}");
+    let steps = crate::driver::steps(&document);
     assert_eq!(
         lines(&steps),
         [
-            "mxv remove triage --dry-run",
-            "mxv remove triage",
-            "mxv remove triage --force",
+            "mxv archive --workspace triage --force --dry-run",
+            "mxv archive --workspace triage --force",
         ]
     );
-    loses(&steps[1], "mxv remove triage", "its service data");
-    let notes = setup.moved(&setup.checkout().join("notes.md"));
-    let (exit, document) = setup.take(&steps[0], REMOVE, &[]);
+    for_a_person(&steps[1]);
+    drop(held);
+    let caller = &["archive", "-w", "triage", "--force", "--yes"];
+    let (exit, document) = setup.take(&steps[1], caller, &[]);
     assert_eq!(exit, 0, "{document}");
-    assert!(document.to_string().contains(data.to_str().unwrap()));
-    setup.follow(&steps[1], REMOVE);
-    assert!(!data.exists() && notes.exists());
+    assert!(!setup.workspace().exists());
 }
 
 #[test]

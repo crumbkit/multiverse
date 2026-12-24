@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 
 use super::{PERMISSIONS_NOT_GRANTED, RunFailure};
+use crate::caller::grant_allows;
 use crate::failures::{GRANTS_BUSY, shown};
-use crate::grants::printable;
+use crate::grants::in_quotes;
 use crate::question::seen;
 
 /// The command that a person runs to grant what units ask for: the `mxv up`
@@ -54,7 +55,7 @@ pub(super) fn fmt_not_granted(
     asks: &[String],
     declined: bool,
 ) -> fmt::Result {
-    let repository = printable(repository);
+    let repository = in_quotes(repository);
     let paths: Vec<String> = paths.iter().map(|path| seen(path)).collect();
     if declined {
         write!(
@@ -83,14 +84,6 @@ pub(crate) enum GrantCall {
 }
 
 impl GrantCall {
-    /// Returns the words for the workspaces that the command names.
-    fn workspaces(&self) -> String {
-        match self {
-            Self::All => "every live workspace".to_owned(),
-            Self::Named(names) => format!("the workspaces {}", names.join(", ")),
-        }
-    }
-
     /// Returns the command that a person runs at a terminal.
     fn call(&self) -> Call {
         match self {
@@ -146,7 +139,7 @@ fn joined(repositories: &[String]) -> String {
     } else {
         repositories
             .iter()
-            .map(|repository| printable(repository))
+            .map(|repository| in_quotes(repository))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -209,8 +202,8 @@ impl Failure for GrantFailure {
             | Self::Declined { call, .. }
             | Self::Busy { call, .. } => Recovery::after(
                 format!(
-                    "let a person at a terminal read and answer it, because the command lists what the units of {} ask for and asks that person to grant it",
-                    call.workspaces()
+                    "let a person at a terminal read and answer it, because {}",
+                    grant_allows(*call == GrantCall::All)
                 ),
                 Then::Terminal(call.call()),
             ),

@@ -163,7 +163,7 @@ impl From<(&str, &Preflight)> for PreflightResult {
                     chosen_by: checked
                         .chosen_host()
                         .and(checked.file.as_deref())
-                        .map(|file| printable(&seen(file))),
+                        .map(|file| printable(&shown(file))),
                 })
                 .collect(),
             message,
@@ -385,7 +385,7 @@ impl Failure for ApprovalsBusy {
     fn recovery(&self) -> Recovery {
         Recovery::after(
             format!(
-                "once the other answer is written, let a person at a terminal read and answer the question, because the command asks that person to approve each check and each sign_in that the workspace {} declares",
+                "once the other answer is written, let a person at a terminal read and answer the question, because the command asks that person to approve each check and each sign_in that the workspace {} declares, for every workspace of the same repositories that declares the same secret with them",
                 self.workspace
             ),
             Then::Terminal(Call::new(&["preflight"]).value("workspace", &self.workspace)),

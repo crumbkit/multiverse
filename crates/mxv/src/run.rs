@@ -12,7 +12,7 @@ use std::process::{ExitCode, ExitStatus};
 
 use crumbkit::{Call, Code, Document, Failure, Field, FieldValue, Recovery, Row, Run, Sink};
 use multiverse::{MiseListing, MiseTaskName, Task, TaskEnd, TaskHome, TaskName, TaskServices};
-use multiverse::{Store, TaskStart, Workspace, printable};
+use multiverse::{Store, TaskStart, Workspace, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -86,7 +86,7 @@ impl fmt::Display for TaskFailure {
                 write!(
                     formatter,
                     "the workspace {workspace} has no task named {}",
-                    printable(task)
+                    in_quotes(task)
                 )?;
                 if names.is_empty() {
                     formatter.write_str(", and it has no tasks")?;
@@ -150,7 +150,7 @@ impl fmt::Display for SharedTask {
         write!(
             formatter,
             "the task {} is in several checkouts: {}",
-            printable(&self.task),
+            in_quotes(&self.task),
             listed(&self.checkouts)
         )
     }

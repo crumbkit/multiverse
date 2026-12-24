@@ -67,7 +67,11 @@ impl fmt::Display for OtherFiles {
             Self::Entries(paths) => write!(
                 formatter,
                 "which now holds entries that the restore did not make, {kept}: {}",
-                paths.join(", ")
+                paths
+                    .iter()
+                    .map(|path| crate::printable::in_quotes(path))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         }
     }

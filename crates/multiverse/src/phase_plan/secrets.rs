@@ -875,7 +875,7 @@ fn describe_one_password(error: &io::Error) -> &'static str {
     // The spawn of `op` failed, which starmap-resolve passes on as the
     // error of the spawn.
     if error.kind() == io::ErrorKind::NotFound {
-        return "mxv found no 1Password CLI, `op`, on PATH; install it and sign in to it";
+        return sources::NO_ONE_PASSWORD;
     }
     if error.kind() == io::ErrorKind::PermissionDenied {
         return "mxv could not start the 1Password CLI, `op`; check that the `op` on PATH is a program you can run";

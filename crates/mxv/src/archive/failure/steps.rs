@@ -10,17 +10,18 @@ use std::path::{Path, PathBuf};
 
 use crumbkit::help::quote;
 use crumbkit::{Call, Recovery, Then};
-use multiverse::{RepoUrlError, printable};
+use multiverse::{RepoUrlError, in_quotes};
 
 use super::{ArchiveFailure, Finisher, Given, Holder, Occupant, PinHolder, Repair};
 use crate::command::git_in;
 use crate::failures::add::path_value;
 use crate::failures::clean_words;
+use crate::failures::removal::REMOVED_TOO;
 use crate::failures::steps::{Steps, resume_step, retry_after};
-use crate::question::{listed, seen};
+use crate::question::seen;
 
 /// What the removal of an archive deletes.
-pub(crate) const ARCHIVE_GOES: &str = "the archive with the commits, the uncommitted work and the files that only it holds, and the service data of its workspace when that workspace is gone";
+pub(crate) const ARCHIVE_GOES: &str = "the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain";
 
 /// Returns the next steps of `failure`.
 pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
@@ -39,7 +40,7 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
             given,
             ..
         } => again(
-            format!("put the mirror {} back as it was", printable(mirror)),
+            format!("put the mirror {} back as it was", in_quotes(mirror)),
             *given,
             &archive(name),
         )
@@ -89,9 +90,7 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
         }
         ArchiveFailure::WorkspaceRemoved { name }
         | ArchiveFailure::RenameUnfinished { name, .. } => Recovery::Run(repair(name)).into(),
-        ArchiveFailure::ManifestDisposable { name, paths, given } => {
-            manifest_disposable(name, paths, *given)
-        }
+        ArchiveFailure::ManifestDisposable { name, given, .. } => manifest_disposable(name, *given),
         ArchiveFailure::RecordTooLarge { name, given, .. } => again(
             "move some of the workspace's extra or ignored files out of it",
             *given,
@@ -179,7 +178,7 @@ fn restore_steps(failure: &ArchiveFailure) -> Steps {
             given,
         } => match occupant {
             Occupant::Directory => again(
-                format!("move {} out of the way", printable(path)),
+                format!("move {} out of the way", in_quotes(path)),
                 *given,
                 &restore(name),
             ),
@@ -380,7 +379,7 @@ fn delete_archive(name: &str) -> Recovery {
 fn remove_workspace(name: &str) -> Recovery {
     Recovery::after(
         format!(
-            "move what you want to keep out of the workspace {name}, because the command deletes the workspace with its checkouts and its service data, and keeps the archive"
+            "move what you want to keep out of the workspace {name}, because the command deletes the workspace with its checkouts, {REMOVED_TOO}, and keeps the archive"
         ),
         Then::Terminal(Call::new(&["remove"]).value("name", name)),
     )
@@ -485,12 +484,9 @@ fn unkeepable(name: &str, manifest: &[String], given: Given) -> Steps {
         ""
     };
     let declared = if manifest.is_empty() {
-        String::new()
+        ""
     } else {
-        format!(
-            ", and deletes {}, which only the repository's mxv.toml declares disposable",
-            listed(manifest)
-        )
+        ", and deletes each path that this error says only the repository's mxv.toml declares disposable"
     };
     again(
         "finish, commit, push or move out each item that this error lists, and abort, discard or delete nothing without asking a person",
@@ -516,7 +512,7 @@ fn unusable(name: &str, folder: &str, repairs: &[Repair], given: Given) -> Steps
         Some(Repair::Hand(text)) => again(text, given, &archive(name)),
         Some(Repair::Resume(resume)) => resume_step(name, folder, resume).into(),
         None => again(
-            format!("repair the checkout {} with git", printable(folder)),
+            format!("repair the checkout {} with git", in_quotes(folder)),
             given,
             &archive(name),
         ),
@@ -524,12 +520,11 @@ fn unusable(name: &str, folder: &str, repairs: &[Repair], given: Given) -> Steps
 }
 
 /// Returns the steps of an archive with `--yes` of the workspace `name` that
-/// only `paths`, which a repository's own `mxv.toml` declares disposable,
-/// stop. The first works whatever uses the workspace. `mxv clean` skips a
+/// only paths that a repository's own `mxv.toml` declares disposable stop. The
+/// error lists them, and no step repeats what a repository chose. The first works whatever uses the workspace. `mxv clean` skips a
 /// workspace in which a unit or another process works, the caller's shell
 /// included, so its step says so.
-fn manifest_disposable(name: &str, paths: &[String], given: Given) -> Steps {
-    let paths = listed(paths);
+fn manifest_disposable(name: &str, given: Given) -> Steps {
     let volumes = if given.delete_volumes {
         ", and the docker volumes with the data in them"
     } else {
@@ -545,18 +540,16 @@ fn manifest_disposable(name: &str, paths: &[String], given: Given) -> Steps {
         retry_after(moved)
     })
     .or(Recovery::after(
-        format!(
-            "check that you need nothing in {paths}, stop the workspace's units and leave its directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the archive still follows it"
-        ),
+        "check that you need nothing in the paths that this error lists, stop the workspace's units and leave its directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the archive still follows it",
         Then::Terminal(Call::typed(clean_words(name))),
     ))
     .or(Recovery::after(
-        format!("check that you need nothing in {paths}, because the archive deletes it{volumes}"),
+        format!("check that you need nothing in the paths that this error lists, because the archive deletes them{volumes}"),
         given.lossy(&archive(name)),
     ))
     .or(Recovery::after(
         format!(
-            "check that you need nothing in {paths} and nothing else that an archive cannot keep, because the archive deletes both{volumes}"
+            "check that you need nothing in the paths that this error lists and nothing else that an archive cannot keep, because the archive deletes both{volumes}"
         ),
         Given {
             force: true,
@@ -619,7 +612,7 @@ fn origin_refused(
     again(
         format!(
             "change the origin of the clone {} in the archive's record {} to {to}",
-            printable(folder),
+            in_quotes(folder),
             seen(record)
         ),
         given,

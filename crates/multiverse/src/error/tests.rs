@@ -211,7 +211,7 @@ fn an_ssh_refusal_prints_the_host_and_the_line_ssh_gave() {
     };
     assert_eq!(
         error.to_string(),
-        "ssh refused to fetch ssh://git@example.invalid/acme/app.git, because example.invalid has a key that the known hosts file does not hold: Host key verification failed."
+        "ssh refused to fetch \"ssh://git@example.invalid/acme/app.git\", because \"example.invalid\" has a key that the known hosts file does not hold: Host key verification failed."
     );
 }
 

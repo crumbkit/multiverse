@@ -4,10 +4,11 @@
 use std::fmt;
 
 use crumbkit::{Code, Failure, Field, Recovery};
-use multiverse::{Archive, StoppedRestore, Unrestored, printable};
+use multiverse::{Archive, StoppedRestore, Unrestored};
 
 use super::failure::Asked;
 use crate::failures::MxvFailure;
+use crate::question::seen;
 use crate::rows::{deleted_branches, left_directory};
 
 /// Returns the work inside the directory of `stopped` that a person may have
@@ -43,7 +44,7 @@ pub(super) fn restore_question(archive: &Archive, stopped: &StoppedRestore) -> S
     let mut question = format!(
         "Restore the workspace {} at {}?",
         archive.name,
-        archive.path.display()
+        seen(&archive.path)
     );
     if archive.restoring.is_some() {
         question.push_str(" A restore of it stopped, so mxv first deletes ");
@@ -60,7 +61,7 @@ pub(super) fn restore_notes(archive: &Archive, stopped: &StoppedRestore) -> Vec<
     if archive.restoring.is_none() {
         return Vec::new();
     }
-    let directory = format!("the directory {}", archive.path.display());
+    let directory = format!("the directory {}", seen(&archive.path));
     vec![format!(
         "a restore of this workspace stopped, so mxv first deletes {}",
         first_deleted(stopped, &directory)
@@ -132,7 +133,7 @@ impl fmt::Display for FailedAfterDeletion {
         write!(
             formatter,
             "mxv deleted {}, and then failed: {}",
-            left_directory(&printable(&self.directory)),
+            left_directory(&self.directory),
             self.failure.failure()
         )
     }

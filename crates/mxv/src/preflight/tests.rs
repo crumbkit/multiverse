@@ -227,7 +227,7 @@ fn a_yes_that_meets_the_held_approvals_lock_is_answered_again_by_a_person_for_th
     assert_eq!(failure.code().as_str(), "mxv::workspace::busy");
     assert_eq!(
         failure.to_string(),
-        "another `mxv preflight` holds the lock /state/mxv/preflight-approved.lock on the file of approved checks, so mxv recorded no approval"
+        "another `mxv preflight` holds the lock \"/state/mxv/preflight-approved.lock\" on the file of approved checks, so mxv recorded no approval"
     );
     let Recovery::After {
         repair,

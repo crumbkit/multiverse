@@ -321,7 +321,7 @@ fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_no
         "{document}"
     );
     let message = document["message"].as_str().unwrap();
-    assert!(message.contains("1 repository waits: app"), "{message}");
+    assert!(message.contains("1 repository waits: \"app\""), "{message}");
     assert!(
         setup.grant_files().is_empty(),
         "{:?}",

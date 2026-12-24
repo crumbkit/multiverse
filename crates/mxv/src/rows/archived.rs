@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use multiverse::{Archive, StoppedBranch, StoppedRestore, printable};
+use multiverse::{Archive, StoppedBranch, StoppedRestore, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -37,14 +37,14 @@ impl From<&StoppedBranch> for DeletedBranchRow {
 }
 
 /// Prints the branch as the object of a sentence that deletes it, with the
-/// names that a repository controls as [`printable`] shows them.
+/// names that a repository controls as [`in_quotes`] shows them.
 impl fmt::Display for DeletedBranchRow {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
             "the branch {} of {}",
-            printable(&self.branch),
-            printable(&self.repository)
+            in_quotes(&self.branch),
+            in_quotes(&self.repository)
         )?;
         if self.unmerged_commits != Some(0) {
             write!(formatter, ", although {}", unmerged(self.unmerged_commits))?;
@@ -56,7 +56,10 @@ impl fmt::Display for DeletedBranchRow {
 /// Returns the directory `path` that a stopped restore left as the object
 /// of a sentence that deletes it.
 pub(crate) fn left_directory(path: &str) -> String {
-    format!("the directory {path}, which a stopped restore left, with everything in it")
+    format!(
+        "the directory {}, which a stopped restore left, with everything in it",
+        in_quotes(path)
+    )
 }
 
 impl RemovalResult {
@@ -130,12 +133,15 @@ impl RemovalResult {
             )?;
         }
         if self.directory == DirectoryFate::Removed {
-            let path = printable(&self.path);
-            writeln!(formatter, "mxv {deletes} {}.", left_directory(&path))?;
+            writeln!(formatter, "mxv {deletes} {}.", left_directory(&self.path))?;
         }
         for branch in &self.branches_deleted {
             writeln!(formatter, "mxv {deletes} {branch}.")?;
         }
+        writeln!(
+            formatter,
+            "mxv {deletes} the secrets that it saved for the archive's workspace in the login Keychain, when no live workspace uses them."
+        )?;
         write!(
             formatter,
             "mxv {deletes} the archive {}.",

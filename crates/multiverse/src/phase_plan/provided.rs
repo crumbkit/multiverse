@@ -1120,7 +1120,7 @@ fn unassigned(name: &str, file: &Path, variable: &Name, found: Target, reason: &
     Unrunnable {
         message: format!(
             "the starmap file {} of `{name}` binds {} to {}, and {reason}",
-            file.display(),
+            crate::printable::path_in_quotes(file),
             variable.as_str(),
             port_phrase(&found.app, &found.shown),
         ),
@@ -1139,7 +1139,7 @@ fn refused_bind(name: &str, file: &Path, variable: &Name, unknown: Unknown) -> R
     RefusedBind {
         message: format!(
             "the starmap file {} of `{name}` binds {} to {}, and {}",
-            file.display(),
+            crate::printable::path_in_quotes(file),
             variable.as_str(),
             unknown.phrase(),
             unknown.reason

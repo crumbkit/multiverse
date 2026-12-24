@@ -465,7 +465,7 @@ pub(crate) fn user_reason(users: &[(u32, PathBuf)]) -> Option<String> {
     users.first().map(|(pid, dir)| {
         format!(
             "process {pid} outside phase works in it, in {}",
-            dir.display()
+            crate::question::seen(dir)
         )
     })
 }

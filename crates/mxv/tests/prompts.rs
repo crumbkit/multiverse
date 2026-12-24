@@ -841,7 +841,7 @@ const HOSTILE_WRITES: &str = "[processes.idle]\nargv = [\"sleep\", \"60\"]\nperm
 fn assert_writes_escaped(text: &str) {
     for shown in ["co\\u{200b}py", "re\\u{202e}verse"] {
         assert!(
-            text.contains(&format!("write to {shown} in its checkout")),
+            text.contains(&format!("write to \"{shown}\" in its checkout")),
             "{text:?}"
         );
     }
@@ -913,7 +913,7 @@ fn the_json_of_grant_list_keeps_a_write_path_as_the_manifest_writes_it() {
     let asks = document["data"]["repositories"][0]["asks"][0]
         .as_str()
         .unwrap();
-    assert!(asks.contains("write to co\u{200b}py in"), "{document}");
+    assert!(asks.contains("write to \"co\u{200b}py\" in"), "{document}");
 }
 
 #[test]

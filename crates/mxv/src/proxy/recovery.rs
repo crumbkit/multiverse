@@ -19,13 +19,15 @@ use crate::question::seen;
 /// Returns the next steps of `failure`.
 pub(super) fn steps(failure: &ProxyFailure) -> Steps {
     match failure {
-        ProxyFailure::Library(error) => library_steps(error),
-        ProxyFailure::NotRunning => Steps::from(Recovery::Run(start())).or(asks(&["proxy", "trust"])),
+        ProxyFailure::Library(error, words) => library_steps(error, words),
+        // `mxv proxy start` starts nothing while no workspace declares a
+        // route, and `mxv proxy install` starts the proxy in any case.
+        ProxyFailure::NotRunning => asks(&["proxy", "install"]).into(),
         ProxyFailure::TrustNeedsPerson(words) | ProxyFailure::ForwardNeedsPerson(words) => {
             asks(words).into()
         }
         ProxyFailure::CheckFailed { .. } => Steps::from(retry_after(
-            "fix each row that is marked missing or failed as its line says, and let a person do what needs a password, such as a line in /etc/hosts",
+            "fix each row that is marked missing or failed as its line says, and let a person do what installs or stops a program, sets a key of mxv's config file or needs a password; a person who adds a line to /etc/hosts sends that name to this machine for every program, and a repository's mxv.toml chose the name, in the workspace that the row names",
         ))
         .or(asks(&["proxy", "install"])),
         ProxyFailure::TrustFailed { .. } => asks(&["proxy", "trust"]).into(),
@@ -48,9 +50,23 @@ pub(super) fn steps(failure: &ProxyFailure) -> Steps {
     }
 }
 
-/// Returns `mxv proxy start`.
-fn start() -> Call {
-    Call::new(&["proxy", "start"])
+/// Returns the first repair of `error`, as the start of a sentence, for the
+/// warning of a lifecycle verb.
+pub(super) fn repair(error: &ProxyError) -> String {
+    let step = library_steps(error, &["proxy", "start"]).recovery;
+    let text = if let Recovery::After { repair, .. } = step {
+        repair
+    } else {
+        String::new()
+    };
+    let text = text
+        .split(", because the command")
+        .next()
+        .unwrap_or_default();
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// Returns what a person allows with the command `words`.
@@ -85,19 +101,34 @@ fn asks_after(repair: &str, words: &'static [&'static str]) -> Recovery {
     )
 }
 
-/// Returns the step for a person who makes `repair`, which changes this
-/// machine or where the proxy listens, and then starts the proxy.
-fn changed(repair: String) -> Recovery {
-    Recovery::after(
-        format!(
-            "let a person {repair}, because the command then starts the one proxy that serves every workspace of this machine"
-        ),
-        Then::Terminal(start()),
-    )
-}
-
-/// Returns the next steps of `error`, which kept the proxy from running.
-fn library_steps(error: &ProxyError) -> Steps {
+/// Returns the next steps of `error`, which kept the command `words` from
+/// running the proxy. Each step ends in that command.
+fn library_steps(error: &ProxyError, words: &'static [&'static str]) -> Steps {
+    // A person makes the repair, which changes this machine or where the
+    // proxy listens.
+    let changed = |repair: String| {
+        Recovery::after(
+            format!(
+                "let a person {repair}, because the command then {}",
+                match words {
+                    ["proxy", "start"] =>
+                        "starts the one proxy that serves every workspace of this machine",
+                    ["proxy", "install"] =>
+                        "starts the one proxy that serves every workspace of this machine, and asks that person to let this machine trust its certificate authority, for every app",
+                    _ =>
+                        "asks that person to let this machine trust the certificate authority of mxv's proxy, for every app",
+                }
+            ),
+            Then::Terminal(Call::new(words)),
+        )
+    };
+    let fixed = |repair: &str| {
+        if matches!(words, ["proxy", "start"]) {
+            Recovery::after(repair, Then::Run(Call::new(words)))
+        } else {
+            asks_after(repair, words)
+        }
+    };
     let install = "install Caddy 2.8 or later, for example with `brew install caddy`";
     let names = |config: &Path| {
         format!(
@@ -143,17 +174,14 @@ fn library_steps(error: &ProxyError) -> Steps {
         .or(changed(names(config))),
         ProxyError::SocketPathTooLong { .. } => Recovery::after(
             "let a person set XDG_STATE_HOME to a directory with a shorter path and move mxv's own directory there, because the command, and every other one, looks for the records of the workspaces there",
-            Then::Terminal(start()),
+            Then::Terminal(Call::new(words)),
         )
         .into(),
-        ProxyError::LoadFailed { .. } => Recovery::after(
-            "fix what this error names, such as a route in the workspace's mxv.toml",
-            Then::Run(start()),
-        )
-        .into(),
-        ProxyError::StartFailed { .. } | ProxyError::Store(_) | _ => Steps::from(Recovery::after(
-            "fix the cause that this error names",
-            Then::Run(start()),
+        ProxyError::LoadFailed { .. } => {
+            fixed("fix what this error names, such as a route in the workspace's mxv.toml").into()
+        }
+        ProxyError::StartFailed { .. } | ProxyError::Store(_) | _ => Steps::from(fixed(
+            "fix the cause that this error names, or that the log which this error names holds",
         ))
         .or(Recovery::Run(Call::new(&["proxy", "status"]))),
     }

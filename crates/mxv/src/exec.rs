@@ -16,12 +16,14 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 
-use crumbkit::{Call, Code, Failure, Recovery, Run, Sink};
+use crumbkit::{Call, Code, Failure, Recovery, Run, Sink, Then};
 use multiverse::phase::Cancel;
 use multiverse::{
-    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, printable,
+    AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, in_quotes,
+    printable,
 };
 
+use crate::caller::CONTAINER_GOES;
 use crate::cli::ExecArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -53,10 +55,13 @@ pub(crate) enum ExecFailure {
     /// context.
     #[failure(
         code = PROCESS_NOT_RUNNING,
-        recovery = Recovery::Run(
-            Call::new(&["up"])
-                .value("workspace", workspace)
-                .value("processes", process)
+        recovery = Recovery::after(
+            CONTAINER_GOES,
+            Then::Run(
+                Call::new(&["up"])
+                    .value("workspace", workspace)
+                    .value("processes", process)
+            )
         ),
         field(workspace = workspace, process = process)
     )]
@@ -71,7 +76,7 @@ pub(crate) enum ExecFailure {
         code = EXEC_UNSTARTABLE,
         recovery = retry_after(format!(
             "check that the command's program exists on the PATH of {}, such as by installing it",
-            printable(process)
+            in_quotes(process)
         )),
         field(workspace = workspace, process = process, reason = reason)
     )]
@@ -124,14 +129,14 @@ impl fmt::Display for ExecFailure {
             Self::NotRunning { workspace, process } => write!(
                 formatter,
                 "{} of the workspace {workspace} is not running, so mxv runs no command in its context",
-                printable(process)
+                in_quotes(process)
             ),
             Self::Unstartable {
                 process, reason, ..
             } => write!(
                 formatter,
                 "the command could not start in the context of {}: {}",
-                printable(process),
+                in_quotes(process),
                 printable(reason)
             ),
             Self::UnstartableInWorkspace { workspace, reason } => write!(

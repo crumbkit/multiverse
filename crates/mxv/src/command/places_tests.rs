@@ -327,7 +327,7 @@ fn removal_refusals(repository: &str, path: &str) -> Vec<(MxvFailure, Vec<Vec<St
                 stashes: 1,
                 flags,
             },
-            vec![words(&["git", "-C", path, "stash", "pop"])],
+            vec![words(&["git", "-C", path, "stash", "pop", "--index"])],
         ),
     ]
 }
@@ -631,6 +631,6 @@ fn a_submodule_path_with_a_backtick_prints_the_backtick_as_an_escape() {
     let text = remedy::paused(Path::new("/w/app"), value, Operation::Merge);
     assert_eq!(
         text,
-        "Finish it in /w/app/x\\u{60} echo two;echo '. Only a person decides to abort it, which drops the conflict resolutions and every other change made since it paused."
+        "Finish it in \"/w/app/x\\u{60} echo two;echo '\". Only a person decides to abort it, which drops the conflict resolutions and every other change made since it paused."
     );
 }

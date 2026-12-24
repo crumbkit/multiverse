@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::backend::{Backend, Head, Listed, RefHolder};
 use crate::error::Error;
+use crate::printable::{in_quotes, path_in_quotes};
 use crate::record::Checkout;
 use crate::store;
 use crate::workspaces::Workspaces;
@@ -91,23 +92,28 @@ impl fmt::Display for UnusableReason {
             Self::RemovalStopped => {
                 formatter.write_str("it has no .git, because an earlier removal stopped partway")
             }
-            Self::Locked(reason) => write!(formatter, "git has locked it: {reason}"),
+            Self::Locked(reason) => write!(formatter, "git has locked it: {}", in_quotes(reason)),
             Self::Link(_) | Self::NotListed => {
                 formatter.write_str("it is a symbolic link, or its repository does not list it")
             }
             Self::Submodule(path) => write!(
                 formatter,
-                "the submodule {path} is initialised, and a worktree's submodules stop working when mxv moves the worktree aside"
+                "the submodule {} is initialised, and a worktree's submodules stop working when mxv moves the worktree aside",
+                in_quotes(path)
             ),
             Self::Blocked(entries) => write!(
                 formatter,
                 "mxv cannot read or empty {}; give yourself read and write access, then archive again",
-                entries.join(", ")
+                entries
+                    .iter()
+                    .map(|entry| in_quotes(entry))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             Self::ManifestLinked(manifest) => write!(
                 formatter,
                 "the workspace manifest {} has another hard link, and a restored copy would be a file of its own",
-                manifest.display()
+                path_in_quotes(manifest)
             ),
             Self::Unexpected(plan) => {
                 write!(

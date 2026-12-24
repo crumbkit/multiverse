@@ -4,12 +4,12 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use crumbkit::{Call, Program, Recovery, Then};
-use multiverse::{Error, OtherFiles, SshRefusal, printable};
+use multiverse::{Error, OtherFiles, SshRefusal, in_quotes};
 
 use super::origin::repository_origin_recovery;
 use super::removal::RemoveFlags;
 use super::steps::{Steps, retry_after};
-use crate::command::{git_in, named};
+use crate::command::git_in;
 use crate::question::seen;
 
 /// git, whose commands a step names.
@@ -61,7 +61,12 @@ pub(super) fn unpushed(path: &Path) -> String {
 /// Returns the repair of a removal that stash entries of the clone at `path`
 /// stop.
 pub(super) fn stashed(path: &Path) -> String {
-    let pop = git_in(path, &[&"stash", &"pop"], "", "stash pop");
+    let pop = git_in(
+        path,
+        &[&"stash", &"pop", &"--index"],
+        "",
+        "stash pop --index",
+    );
     format!(
         "apply each stash entry with {pop}, and commit or move out what it brings back; drop no entry without asking a person"
     )
@@ -80,9 +85,8 @@ fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
         OtherFiles::Link => {
             format!("move the symbolic link {path} away, which the stopped restore did not make")
         }
-        OtherFiles::Entries(paths) => format!(
-            "move the entries {} of {path} away, which the stopped restore did not make",
-            crate::question::listed(paths)
+        OtherFiles::Entries(_) => format!(
+            "move the entries that this error lists away from {path}, because the stopped restore did not make them"
         ),
     })
 }
@@ -103,7 +107,7 @@ fn ls_remote(origin: &str, options: &[&str], last: &[&str], repair: Recovery) ->
 fn mirror_fetch_failed(origin: &str) -> Steps {
     let repair = retry_after(format!(
         "check that the machine is online and that git can read {} with your credentials",
-        named(origin)
+        in_quotes(origin)
     ));
     ls_remote(origin, &[], &[], repair)
 }
@@ -112,7 +116,7 @@ fn mirror_fetch_failed(origin: &str) -> Steps {
 fn origin_no_branch(origin: &str) -> Steps {
     let repair = retry_after(format!(
         "push a commit to the default branch of {}",
-        named(origin)
+        in_quotes(origin)
     ));
     ls_remote(origin, &["--symref"], &["HEAD"], repair)
 }
@@ -200,7 +204,7 @@ fn docker_steps(error: &Error) -> Steps {
     } else if let Error::DockerForeign { kind, name } = error {
         format!(
             "find out who made the docker {kind} {}, which mxv did not make; only a person decides to remove it",
-            printable(name)
+            in_quotes(name)
         )
     } else if let Error::DockerComposeMissing { .. } = error {
         "install the docker compose plugin, such as with Docker Desktop or your package manager's docker-compose-plugin".to_owned()
@@ -267,7 +271,7 @@ pub(super) fn library_steps(error: &Error) -> Steps {
         Error::Unwritable { path, .. } => retry_after(format!("make {} writable", seen(path))),
         Error::ProcessUnstartable { process, .. } => retry_after(format!(
             "check that the cwd of {} in mxv.toml exists in the checkout",
-            printable(process)
+            in_quotes(process)
         )),
         Error::ProcessTable { .. } => retry_after("put ps on PATH"),
         Error::UnsupportedOs { .. } => Recovery::hint(
@@ -295,8 +299,8 @@ pub(super) fn library_steps(error: &Error) -> Steps {
             refusal,
             ..
         } => ssh_recovery(
-            &printable(error.ssh_host().unwrap_or(login)),
-            &printable(login),
+            error.ssh_host().unwrap_or(login),
+            login,
             *port,
             *refusal,
         ),
@@ -311,7 +315,7 @@ pub(super) fn library_steps(error: &Error) -> Steps {
         }
         Error::TemplateAmbiguous { origin, .. } => {
             let list = "in the [template] table of one template only";
-            return template_steps(format!("list {} {list}", printable(origin)), None);
+            return template_steps(format!("list {} {list}", in_quotes(origin)), None);
         }
         Error::ManifestUntrusted { path, .. } => Recovery::hint(format!(
             "read {}, copy it to a file of your own outside every git repository and outside the workspaces' root, such as a template in the config directory's `mxv/templates`, and pass that file to `--manifest`",
@@ -396,6 +400,7 @@ fn ssh_recovery(host: &str, login: &str, port: Option<u16>, refusal: SshRefusal)
     } else {
         ""
     };
+    let host = in_quotes(host);
     retry_after(match refusal {
         SshRefusal::AuthenticationFailed => format!(
             "let a person load the key into ssh-agent with `ssh-add`; `ssh-add -l` then lists a key that {host} accepts"

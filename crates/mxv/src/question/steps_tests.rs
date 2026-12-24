@@ -17,7 +17,7 @@ use clap::{CommandFactory as _, Parser as _};
 use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
 use multiverse::{Error, HostName, OtherFiles, RepoUrl, RepoUrlError, SshRefusal};
 
-use super::refusals_tests::{UNUSUAL, refusals};
+use super::refusals_tests::{SENTENCE, UNUSUAL, refusals};
 use crate::archive::tests::cases as archive_cases;
 use crate::cli::Cli;
 use crate::failures::unfinished::REMOVE_UNFINISHED;
@@ -186,6 +186,11 @@ fn text<T: From<&'static str>>() -> T {
     UNUSUAL.into()
 }
 
+/// Returns [`SENTENCE`] as the text of a field that holds a sentence.
+fn told<T: From<&'static str>>() -> T {
+    SENTENCE.into()
+}
+
 /// Returns an error of the operating system.
 fn denied() -> io::Error {
     io::Error::other("denied")
@@ -221,7 +226,7 @@ fn hosted() -> Vec<Error> {
         },
         Error::HostHookFailed {
             name: name(),
-            message: text(),
+            message: told(),
         },
         Error::HostFileUnkeepable {
             name: name(),
@@ -251,12 +256,12 @@ fn sources() -> Vec<Error> {
         login: text(),
         port: Some(2222),
         refusal,
-        message: text(),
+        message: told(),
     };
     let fetch = |record_removed| Error::MirrorFetchFailed {
         origin: origin(),
         mirror: text(),
-        message: text(),
+        message: told(),
         record_removed,
     };
     vec![
@@ -280,7 +285,7 @@ fn sources() -> Vec<Error> {
             operation: "fetch",
             dir: text(),
             code: Some(1),
-            message: text(),
+            message: told(),
         },
         Error::TimedOut {
             operation: "fetch",
@@ -295,7 +300,7 @@ fn sources() -> Vec<Error> {
         ssh(SshRefusal::HostKeyChanged),
         Error::TemplateInvalid {
             path: text(),
-            message: text(),
+            message: told(),
         },
         Error::TemplateAmbiguous {
             origin: text(),
@@ -303,25 +308,25 @@ fn sources() -> Vec<Error> {
         },
         Error::ManifestUntrusted {
             path: text(),
-            reason: text(),
+            reason: told(),
         },
         Error::DockerMissing { source: denied() },
         Error::DockerComposeMissing {
-            message: text(),
+            message: told(),
             docker_line: None,
         },
         Error::DockerNoAddressPool {
-            message: text(),
+            message: told(),
             docker_line: None,
         },
         Error::DockerUnavailable {
-            message: text(),
+            message: told(),
             docker_line: None,
         },
         Error::DockerFailed {
             operation: "pull".to_owned(),
             container: None,
-            message: text(),
+            message: told(),
             docker_line: None,
         },
         Error::DockerForeign {
@@ -396,13 +401,13 @@ fn machine() -> Vec<Error> {
             process: text(),
             source: denied(),
         },
-        Error::ProcessTable { message: text() },
-        Error::UnsupportedOs { message: text() },
+        Error::ProcessTable { message: told() },
+        Error::UnsupportedOs { message: told() },
         Error::Busy { path: text() },
         Error::GrantsBusy { path: text() },
         Error::KeychainRefused {
             service: "own".to_owned(),
-            reason: text(),
+            reason: told(),
         },
         Error::DatedNamesTaken {
             name: name(),
@@ -421,7 +426,7 @@ fn machine() -> Vec<Error> {
         Error::NoFreePort { source: denied() },
         Error::Phase {
             code: "phase::own",
-            message: text(),
+            message: told(),
         },
     ]
 }

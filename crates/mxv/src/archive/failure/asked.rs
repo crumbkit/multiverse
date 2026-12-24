@@ -9,7 +9,7 @@ use crumbkit::{Call, Then, Yes};
 use multiverse::health::{self, Rebuilt};
 use multiverse::{
     Archive, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState, Checkout, Records,
-    RestoreRefusal, UnusableReason, Workspace, WorkspaceName, printable,
+    RestoreRefusal, UnusableReason, Workspace, WorkspaceName, in_quotes,
 };
 
 use super::super::{ArchiveArgs, RestoreArgs, archives};
@@ -654,7 +654,7 @@ fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
         ),
         UnusableReason::Submodule(submodule) => format!(
             "push the commits of the submodule {} in {at}, and copy its ignored files somewhere else. Only a person decides to deinitialise it with git, which deletes every file in it",
-            printable(submodule)
+            in_quotes(submodule)
         ),
         UnusableReason::Link(link) => format!(
             "put the directory that the symbolic link {} points to in the link's place",

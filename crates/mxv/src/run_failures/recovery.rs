@@ -3,19 +3,21 @@
 //!
 //! A step that starts units again is a `retry`, so it keeps the workspace,
 //! the units and the verb that the caller gave. What only a person can give,
-//! a grant, a sign-in or a saved secret, is a step for a person in a
-//! terminal, and its text says what that person allows.
+//! a grant, a saved secret or a sign-in that no person approved, is a step for
+//! a person in a terminal, and its text says what that person allows. A step
+//! that stops or starts units says what a container loses.
 
 use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
-use multiverse::{MANIFEST_FILE, printable};
+use multiverse::{MANIFEST_FILE, in_quotes};
 
 use super::RunFailure;
 use super::hints::volumes_renamed;
 use super::manifest::manifest_steps;
 use super::secrets::secret_recovery;
 use super::unrunnable::unrunnable_steps;
+use crate::caller::CONTAINER_GOES;
 use crate::failures::steps::{Steps, retry_after};
 use crate::failures::volumes_kept;
 use crate::question::seen;
@@ -25,7 +27,7 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
     match failure {
         RunFailure::NotCurrent => Recovery::Run(Call::new(&["list"])).into(),
         RunFailure::Running { workspace, .. } => {
-            Recovery::Run(Call::new(&["down"]).value("workspace", workspace)).into()
+            down(workspace, &[]).into()
         }
         RunFailure::VolumeRenamed { volumes, given, .. } => volumes_renamed(volumes, given),
         RunFailure::Unrunnable {
@@ -38,12 +40,10 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             "check the `build` of {process} in the manifest, such as that its program exists on the PATH"
         ))
         .into(),
-        RunFailure::BuildTimedOut { process, .. } => Steps::from(retry_after(format!(
+        RunFailure::BuildTimedOut { process, .. } => retry_after(format!(
             "find out why the `build` of {process} takes so long, and make it finish in time"
-        )))
-        .or(retry_after(format!(
-            "run the `build` of {process} by hand under `deadband run`, so that less is left to build"
-        ))),
+        ))
+        .into(),
         RunFailure::Volumes {
             workspace, flags, ..
         } => volumes_kept(workspace, *flags),
@@ -90,9 +90,19 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             unverified,
             ..
         } => unstoppable(process, *pid, *unverified),
+        // A unit that listens on another unit's port takes it again at the
+        // next start, so the step changes the unit before it stops it.
         RunFailure::PortTaken {
             workspace, holders, ..
-        } if !holders.is_empty() => down(workspace, holders).into(),
+        } if !holders.is_empty() => Steps::from(down_after(
+            &format!(
+                "make {} listen on the port that it receives, when it listens on another one; ",
+                holders.join(" and ")
+            ),
+            workspace,
+            holders,
+        ))
+        .or(retry_after("once those units are stopped")),
         RunFailure::PortTaken {
             workspace, port, ..
         } => Recovery::Run(
@@ -122,14 +132,24 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
     }
 }
 
-/// Returns the `mxv down` that stops `units` of the workspace `workspace`.
+/// Returns the `mxv down` that stops `units` of the workspace `workspace`,
+/// or all of them when it names none.
 fn down<'a>(workspace: &str, units: impl IntoIterator<Item = &'a String>) -> Recovery {
+    down_after("", workspace, units)
+}
+
+/// Returns the `mxv down` of [`down`] after `repair`, which ends with `; `
+/// or is empty.
+fn down_after<'a>(
+    repair: &str,
+    workspace: &str,
+    units: impl IntoIterator<Item = &'a String>,
+) -> Recovery {
     let call = Call::new(&["down"]).value("workspace", workspace);
-    Recovery::Run(
-        units
-            .into_iter()
-            .fold(call, |call, unit| call.value("processes", unit)),
-    )
+    let call = units
+        .into_iter()
+        .fold(call, |call, unit| call.value("processes", unit));
+    Recovery::after(format!("{repair}{CONTAINER_GOES}"), Then::Run(call))
 }
 
 /// Returns the steps of the unit `process` of `workspace`, which exited or
@@ -201,8 +221,8 @@ fn not_granted(
         .fold(call, |call, unit| call.value("processes", unit));
     Steps::from(Recovery::after(
         format!(
-            "let a person at a terminal read and answer it, because the command asks that person to grant the units of the repository {}, in the workspace {workspace}, the permissions that {} lists",
-            printable(repository),
+            "let a person at a terminal read and answer it, because the command asks that person to grant the units of the repository {} the permissions that {} lists, in every workspace of that repository, later ones included, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
+            in_quotes(repository),
             if declined {
                 "its question"
             } else {

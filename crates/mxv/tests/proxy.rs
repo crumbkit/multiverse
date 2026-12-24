@@ -313,7 +313,8 @@ fn up_warns_that_an_address_is_held_and_still_starts_the_unit() {
     let (exit, document, errors) = setup.json_and_errors(&["up", "-w", "reading-list"]);
     assert_eq!(exit, 0, "{document}{errors}");
     assert!(
-        errors.contains(&format!("{held} is held by another process")),
+        errors.contains(&format!("because {held}, which `proxy_http` in"))
+            && errors.contains("is held by another process"),
         "{errors}"
     );
     assert!(
@@ -571,10 +572,41 @@ fn install_without_caddy_refuses_with_the_missing_caddy_code() {
     for step in [&document["recovery"], &document["alternatives"][0]] {
         assert_eq!(
             step["then"],
-            serde_json::json!({"kind": "terminal", "call": "mxv proxy start"}),
+            serde_json::json!({"kind": "terminal", "call": "mxv proxy install"}),
             "{document}"
         );
     }
+}
+
+#[test]
+fn a_caddy_that_ends_at_its_start_names_the_file_that_holds_its_output() {
+    let setup = Setup::new();
+    let caddy = setup.root().join("caddy");
+    write(
+        &caddy,
+        "#!/bin/sh\n[ \"$1\" = version ] && { echo 'v2.10.0 h1:x'; exit 0; }\necho 'no such module'\nexit 3\n",
+    );
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&caddy, mode).unwrap();
+    setup.config(&[
+        format!("caddy = {caddy:?}"),
+        format!("proxy_http = \"127.0.0.1:{}\"", free_port()),
+        format!("proxy_https = \"127.0.0.1:{}\"", free_port()),
+    ]);
+
+    let (exit, document, _) = setup.json_and_errors(&["proxy", "install"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::proxy::start_failed", "{document}");
+    let message = document["message"].as_str().unwrap();
+    assert!(message.contains("it exited with status 3; its log is \""));
+    assert!(!message.contains("mxv logs"), "{message}");
+    let log = message.rsplit('"').nth(1).unwrap();
+    let text = fs::read_to_string(log).unwrap_or_else(|error| panic!("{log}: {error}"));
+    assert!(text.contains("no such module"), "{text}");
+    let step = &document["recovery"];
+    assert!(step["repair"].as_str().unwrap().contains("the log which"));
+    assert_eq!(step["then"]["call"], "mxv proxy install", "{document}");
 }
 
 #[test]

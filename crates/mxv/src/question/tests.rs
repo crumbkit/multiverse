@@ -25,6 +25,6 @@ fn a_question_whose_texts_are_escaped_already_is_unchanged() {
 fn a_list_escapes_a_line_feed_in_each_text() {
     assert_eq!(
         listed(&["fe\ned".to_owned(), "target".to_owned()]),
-        "fe\\u{a}ed, target"
+        "\"fe\\u{a}ed\", \"target\""
     );
 }

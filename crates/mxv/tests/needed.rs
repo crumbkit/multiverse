@@ -416,7 +416,7 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
     assert_eq!(failure["code"], "mxv::needs::unreachable", "{document}");
     assert_eq!(
         failure["message"],
-        "mxv could not fetch github.com/acme/ledger, which inbox needs for ledger",
+        "mxv could not fetch \"github.com/acme/ledger\", which \"inbox\" needs for \"ledger\"",
         "{document}"
     );
     assert_eq!(
@@ -426,7 +426,7 @@ fn add_needed_reports_an_unreachable_provider_and_still_adds_the_others() {
     let again = failure["alternatives"][0]["then"]["call"].as_str().unwrap();
     assert_eq!(again, "mxv add --workspace triage --needed", "{document}");
     assert!(
-        stderr.contains("info: github.com/acme/auth has no mxv.toml on its default branch, so mxv follows no needs from it"),
+        stderr.contains("info: \"github.com/acme/auth\" has no mxv.toml on its default branch, so mxv follows no needs from it"),
         "{stderr}"
     );
     assert!(setup.workspace().join("auth").is_dir());
@@ -597,7 +597,7 @@ fn add_needed_refuses_two_providers_with_one_last_name_and_adds_nothing() {
         assert_eq!(document["code"], "mxv::checkout::name_taken", "{document}");
         assert_eq!(
             document["message"],
-            "the checkouts of github.com/acme/auth and github.com/other/auth would both take the folder auth",
+            "the checkouts of \"github.com/acme/auth\" and \"github.com/other/auth\" would both take the folder \"auth\"",
             "{document}"
         );
         // The step names the workspace, and it is a dry run after a dry run.

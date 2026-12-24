@@ -6,7 +6,19 @@ use multiverse::Allow;
 
 use super::steps::{Steps, retry_after};
 use crate::cli::RemoveArgs;
-use crate::question::listed;
+
+/// What each removal of a workspace deletes beside its checkouts, which no
+/// refusal stops and which the caller may not know of. The steps of a
+/// removal name it, also where they repeat the caller's own command.
+pub(crate) const REMOVED_TOO: &str = "the workspace's service data, the secrets that mxv saved for it in the login Keychain, its workspace manifest, which a person may have written, and work that no refusal lists, which is each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule";
+
+/// The sentence of a removal's question, and of its dry run, that names what
+/// of [`REMOVED_TOO`] no other sentence of them does.
+pub(crate) const UNLISTED_CLAUSE: &str = " It deletes the secrets that mxv saved for the workspace in the login Keychain, and work that no refusal lists: each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule.";
+
+/// The sentence of the question of an archive's removal, and of its dry run,
+/// that names the secrets that go with it.
+pub(crate) const SECRETS_CLAUSE: &str = " It deletes the secrets that mxv saved for the archive's workspace in the login Keychain, when no live workspace uses them.";
 
 /// What the caller gave to `mxv remove` of a workspace. `--yes` is no part
 /// of it, because no step repeats it.
@@ -83,8 +95,12 @@ impl RemoveFlags {
         if self.delete_volumes {
             goes.push("its docker volumes with the data in them");
         }
-        goes.push("the workspace with its checkouts, its workspace manifest, its service data and the secrets that mxv keeps for it in the login Keychain");
-        goes.join(", and ")
+        format!(
+            "{}the workspace with its checkouts, {REMOVED_TOO}",
+            goes.iter()
+                .map(|part| format!("{part}, and "))
+                .collect::<String>()
+        )
     }
 
     /// Returns the step that removes the workspace `name` with these flags,
@@ -128,24 +144,21 @@ pub(crate) fn clean_words(name: &str) -> Vec<String> {
 }
 
 /// Returns the steps of a removal with `--yes` of the workspace `name` that
-/// only `paths`, which a repository's own `mxv.toml` declares disposable,
-/// stop. The first works whatever uses the workspace. `mxv clean` skips a
+/// only paths that a repository's own `mxv.toml` declares disposable stop. The
+/// error lists them, and no step repeats what a repository chose. The first works whatever uses the workspace. `mxv clean` skips a
 /// workspace in which a process works, the caller's shell included, so its
 /// step says so.
-pub(super) fn manifest_disposable(name: &str, paths: &[String], flags: RemoveFlags) -> Steps {
-    let paths = listed(paths);
+pub(super) fn manifest_disposable(name: &str, flags: RemoveFlags) -> Steps {
     Steps::from(retry_after(
         "move the paths that this error lists out of the workspace, to a directory that you keep",
     ))
     .or(Recovery::after(
-        format!(
-            "check that you need nothing in {paths}, and leave the workspace's directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the removal still follows it"
-        ),
+        "check that you need nothing in the paths that this error lists, and leave the workspace's directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the removal still follows it",
         Then::Terminal(Call::typed(clean_words(name))),
     ))
     .or(flags.person(
         name,
-        &format!("check that you need nothing in {paths}, which goes too"),
+        "check that you need nothing in the paths that this error lists, which go too",
     ))
 }
 

@@ -742,7 +742,7 @@ fn a_checkout_whose_origin_has_a_refused_host_is_told_why() {
     assert_eq!(
         document["message"],
         format!(
-            "the origin of the checkout {} is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot name its service",
+            "the origin of the checkout \"{}\" is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot name its service",
             clone.display()
         ),
         "{document}"

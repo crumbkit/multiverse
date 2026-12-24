@@ -279,7 +279,7 @@ fn a_worktree_that_cannot_be_read_is_archived_after_the_repair_that_its_state_ne
         }
         let steps = moved.refused(ARCHIVE, UNUSABLE);
         only_words(&steps);
-        let expected = format!("put the repository {} back", moved.source().display());
+        let expected = format!("put the repository \"{}\" back", moved.source().display());
         assert!(repair(&steps[0]).starts_with(&expected), "{steps:?}");
         drop(fs::remove_dir(moved.source()));
         fs::rename(aside, moved.source()).unwrap();
@@ -387,7 +387,7 @@ fn a_worktree_whose_directory_is_gone_gets_no_command_that_drops_its_commits() {
         only_words(&steps);
         assert_eq!(
             repair(&steps[0]),
-            format!("put the directory {} back", setup.checkout().display())
+            format!("put the directory \"{}\" back", setup.checkout().display())
         );
         fs::rename(aside, setup.checkout()).unwrap();
         setup.follow(&steps[0], ARCHIVE);
@@ -738,7 +738,7 @@ fn work_that_an_archive_cannot_keep_is_finished_first_or_lost_by_name() {
     let item = refusal["fields"]["items"][0].as_str().unwrap();
     let message = refusal["message"].as_str().unwrap();
     assert!(
-        message.contains("An archive with --force also deletes app: test-results/"),
+        message.contains("An archive with --force also deletes \"app: test-results/\""),
         "{message}"
     );
     let steps = setup.refused(ARCHIVE, unkeepable);
@@ -747,7 +747,7 @@ fn work_that_an_archive_cannot_keep_is_finished_first_or_lost_by_name() {
         ["retry", "mxv archive --workspace triage --force"]
     );
     for_a_person(&steps[1]);
-    assert!(repair(&steps[1]).contains("deletes app: test-results/"));
+    assert!(repair(&steps[1]).contains("deletes each path that this error says only"));
     let abort = item.split('`').nth(3).unwrap();
     let words: Vec<&str> = abort.split(' ').skip(1).collect();
     git(Path::new("/"), &words);
@@ -1023,7 +1023,10 @@ fn an_archive_that_a_declared_path_stops_goes_on_from_a_shell_that_stands_in_the
     );
     for step in &steps[1..] {
         for_a_person(step);
-        assert!(repair(step).contains("app: test-results/"), "{step}");
+        assert!(
+            repair(step).contains("the paths that this error lists"),
+            "{step}"
+        );
     }
     let saved = setup.root().join("saved");
     let archived = script(&format!(
@@ -1154,7 +1157,7 @@ fn a_restore_goes_on_once_nothing_is_in_the_place_of_the_directory() {
     setup.done(ARCHIVE);
     write(&setup.workspace().join("notes.txt"), "mine\n");
     let steps = setup.refused(RESTORE, RESTORE_NAME_TAKEN);
-    let expected = format!("move {} out of the way", setup.workspace().display());
+    let expected = format!("move \"{}\" out of the way", setup.workspace().display());
     assert_eq!(
         steps,
         [json!({"kind": "after", "repair": expected, "then": {"kind": "retry"}})]
@@ -1194,7 +1197,7 @@ fn a_restored_workspace_whose_directory_is_gone_is_whole_again_once_it_is_back()
     setup.stop_restore_before_its_deletion();
     let aside = setup.moved(&setup.workspace());
     let steps = setup.refused(RESTORE, RESTORE_NAME_TAKEN);
-    let expected = format!("put the directory {} back", setup.workspace().display());
+    let expected = format!("put the directory \"{}\" back", setup.workspace().display());
     assert!(repair(&steps[0]).starts_with(&expected), "{steps:?}");
     fs::rename(aside, setup.workspace()).unwrap();
     setup.looks(&steps[0]);
@@ -1290,7 +1293,10 @@ fn a_restore_whose_archived_file_changed_names_the_file_to_put_back() {
         assert_eq!(lines(&steps), ["retry", REMOVE_ARCHIVE]);
         assert_eq!(
             repair(&steps[0]),
-            format!("put the archive's file {} back as it was", copy.display())
+            format!(
+                "put the archive's file \"{}\" back as it was",
+                copy.display()
+            )
         );
         write(&copy, text);
         setup.follow(&steps[0], RESTORE);
@@ -1315,7 +1321,7 @@ fn a_restore_whose_ignored_files_are_damaged_says_first_to_put_their_tar_back() 
         assert_eq!(
             repair(&steps[0]),
             format!(
-                "put the archive's file {} back as it was",
+                "put the archive's file \"{}\" back as it was",
                 dir.join("ignored.tar").display()
             )
         );
@@ -1382,7 +1388,7 @@ fn a_restore_whose_record_holds_a_refused_origin_goes_on_once_the_record_has_ano
     assert_eq!(
         repair(&steps[0]),
         format!(
-            "change the origin of the clone app in the archive's record {} to a URL without the query and fragment",
+            "change the origin of the clone \"app\" in the archive's record \"{}\" to a URL without the query and fragment",
             path.display()
         )
     );

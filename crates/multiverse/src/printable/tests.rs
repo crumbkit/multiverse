@@ -1,4 +1,4 @@
-use super::{FORMAT, printable};
+use super::{FORMAT, in_quotes, printable};
 
 #[test]
 fn each_format_character_and_each_line_separator_is_escaped() {
@@ -39,6 +39,20 @@ fn each_control_character_and_each_bidi_control_is_still_escaped() {
             printable(&format!("a{character}b")),
             format!("a\\u{{{point:x}}}b")
         );
+    }
+}
+
+#[test]
+fn a_value_ends_where_its_quotation_marks_end() {
+    for (text, shown) in [
+        ("dist/a b", r#""dist/a b""#),
+        ("a\" b", r#""a\" b""#),
+        ("a\\\" b", r#""a\\\" b""#),
+        ("a\\", r#""a\\""#),
+        ("a `b`", r#""a \u{60}b\u{60}""#),
+        ("a\nb\u{202e}c\u{200b}", r#""a\u{a}b\u{202e}c\u{200b}""#),
+    ] {
+        assert_eq!(in_quotes(text), shown);
     }
 }
 

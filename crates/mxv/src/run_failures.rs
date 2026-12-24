@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
 use multiverse::{
     MANIFEST_FILE, ManifestError, ManifestProblem, ProvidedBind, SecretProblem, UnrunnableKind,
-    Waited, Workspace, printable,
+    Waited, Workspace, in_quotes, printable,
 };
 
 use crate::failures::add::Given;
@@ -859,7 +859,7 @@ impl fmt::Display for RunFailure {
             Self::UnknownProcess { workspace, process } => write!(
                 formatter,
                 "the workspace {workspace} has no unit named {}",
-                printable(process)
+                in_quotes(process)
             ),
             Self::Exited {
                 process,
@@ -947,7 +947,7 @@ impl fmt::Display for RunFailure {
             Self::UnknownPort { workspace, port } => write!(
                 formatter,
                 "the manifest of the workspace {workspace} declares no port named {}",
-                printable(port)
+                in_quotes(port)
             ),
             Self::PermissionsNotGranted {
                 repository,
@@ -1083,7 +1083,9 @@ impl RunFailure {
                     .iter()
                     .map(|volume| format!(
                         "{} in {}, which becomes {}",
-                        volume.volume, volume.old, volume.new
+                        in_quotes(&volume.volume),
+                        in_quotes(&volume.old),
+                        in_quotes(&volume.new)
                     ))
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -1100,7 +1102,7 @@ impl RunFailure {
                 formatter.write_str(message)
             }
             Self::Unrunnable { unit, message, .. } => {
-                let unit = unit.as_deref().map(printable);
+                let unit = unit.as_deref().map(in_quotes);
                 let place =
                     unit.map_or_else(|| "manifest".to_owned(), |unit| format!("unit {unit}"));
                 write!(formatter, "phase cannot run the {place}: {message}")

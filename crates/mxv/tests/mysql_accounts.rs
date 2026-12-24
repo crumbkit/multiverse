@@ -110,7 +110,7 @@ impl Setup {
         assert_eq!(document["code"], "mxv::manifest::invalid", "{document}");
         let message = document["message"].as_str().unwrap();
         for name in names.into_iter().chain([account]) {
-            assert!(message.contains(&format!("`{name}`")), "{document}");
+            assert!(message.contains(&format!("\"{name}\"")), "{document}");
         }
         let after = files(&self.root());
         let state = self.root().join("state/mxv");
@@ -218,14 +218,14 @@ fn up_names_the_two_mysql_accounts_and_the_fix_in_the_owner_signed_words() {
     assert_eq!(
         document["message"],
         format!(
-            "{}: the MySQL accounts `checkout-payments-worker-49976.db0` and `checkout-payments-worker-86949.db1` would both be named `checkout-payments-worke-41e58df7`, because mxv shortens an account name longer than 32 bytes, MySQL's limit",
+            "{}: the MySQL accounts \"checkout-payments-worker-49976.db0\" and \"checkout-payments-worker-86949.db1\" would both be named \"checkout-payments-worke-41e58df7\", because mxv shortens an account name longer than 32 bytes, MySQL's limit",
             manifest.display()
         ),
         "{document}"
     );
     assert_eq!(
         document["recovery"]["repair"],
-        "rename one of these units or mysql services in the mxv.toml that declares it",
+        "rename one of these units or mysql services in the mxv.toml that declares it; a container that the command stops or starts loses what it holds outside a named volume",
         "{document}"
     );
 }

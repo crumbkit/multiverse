@@ -33,12 +33,22 @@ use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
 use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure, RunFailure};
 
-/// A text with a line feed, a line separator and two format characters.
-pub(super) const UNUSUAL: &str = "/x\ny\u{2028}z\u{200b}\u{202e}/w";
+/// A name with a line feed, a line separator, two format characters, a
+/// quotation mark and a backtick.
+pub(super) const UNUSUAL: &str = "/x\ny\u{2028}z\u{200b}\u{202e}q\"r`s /w";
+
+/// A text that mxv, git, docker or the operating system writes as a sentence,
+/// with the same characters. No quotation marks stand around a sentence, and the
+/// library puts them around each name in one of its own.
+pub(super) const SENTENCE: &str = "x\ny\u{2028}z\u{200b}\u{202e}w";
 
 /// The parts of [`UNUSUAL`] that no refusal may show. A message may hold a
 /// line feed of its own, so the first part holds the character before it.
 const RAW: [&str; 4] = ["x\n", "\u{2028}", "\u{200b}", "\u{202e}"];
+
+/// The parts of a name in [`UNUSUAL`] that a refusal shows only with their
+/// escapes.
+const UNQUOTED: [&str; 2] = ["r`s", "q\"r"];
 
 /// The failure types that the list cannot build. `RemoveUnfinished` names
 /// the workspace, mxv's own paths and an error of the library, and
@@ -51,6 +61,11 @@ const ELSEWHERE: [&str; 3] = ["RemoveUnfinished", "FailedAfterDeletion", "Told"]
 /// Returns the text of a field that a repository can control.
 fn unusual<T: From<&'static str>>() -> T {
     UNUSUAL.into()
+}
+
+/// Returns the text of a field that holds a whole sentence.
+fn told<T: From<&'static str>>() -> T {
+    SENTENCE.into()
 }
 
 /// Returns a name that the type `Name` accepts, for a field whose value
@@ -112,7 +127,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
     let url = RepoUrlError::Query;
     refusals! {
         structs {
-            Unreachable { origin, consumer, need, reason, given = given(&["--needed"]) }
+            Unreachable { origin, consumer, need, reason = told(), given = given(&["--needed"]) }
             SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
             SharedTask { workspace: WorkspaceName, task, words = vec![unusual()], checkouts = vec![unusual()] }
         }
@@ -122,19 +137,19 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             RestoreChanged { name: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             BadName { name, reason = "a b".parse::<multiverse::WorkspaceName>().unwrap_err() }
             Dirty { name: WorkspaceName, changes = vec![unusual()], flags = none() }
-            IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![unusual()], flags = none() }
+            IgnoredFiles { name: WorkspaceName, paths = vec![unusual()], warnings = vec![told()], flags = none() }
             ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], flags = none() }
-            RemoveInUse { name: WorkspaceName, reason, flags = none() }
+            RemoveInUse { name: WorkspaceName, reason = told(), flags = none() }
             StrayCommits { name: WorkspaceName, path, gone = false, commits = 1, flags = none() }
             Unpushed { name: WorkspaceName, path, commits = 1, fetched_ago = none(), flags = none() }
             Stashed { name: WorkspaceName, path, stashes = 1, flags = none() }
             Locked { name: WorkspaceName, repository, path, gone = false, reason } DirectoryTaken { path }
             Unowned { name: WorkspaceName, path } BranchExists { repository, branch }
-            FolderTaken { repository, folder } BadFolder { folder, reason } OriginRefused { refusal = url }
+            FolderTaken { repository, folder } BadFolder { folder, reason = told() } OriginRefused { refusal = url }
             CheckoutNotFound { name: WorkspaceName, checkout, checkouts = vec![unusual()] }
             ManifestNeeded { name: WorkspaceName, manifest, folder, given = Box::new(given(&["--repo", UNUSUAL])) } Incomplete { name: WorkspaceName, folder, repository, resume = none() }
-            ExistingFolderInvalid { name: WorkspaceName, folder, reason } ResumeBlocked { name: WorkspaceName, path, reason }
-            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason } NoLimit { path, idle = none(), disposable = none() }
+            ExistingFolderInvalid { name: WorkspaceName, folder, reason = told() } ResumeBlocked { name: WorkspaceName, path, reason = told() }
+            NoHome {} RelativeRoot { value } BadConfig { path, line = Some(1), reason = told() } NoLimit { path, idle = none(), disposable = none() }
             ConfigUnreadable { path, source = std::io::Error::other("own") }
             PartlyCleaned { name: WorkspaceName, path, deleted = vec![unusual()], failed = vec![unusual()], freed = 1 }
             ; Library { 0 }
@@ -142,7 +157,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         RunFailure {
             NotCurrent {} ManifestMissing { checkout, workspace } UnknownProcess { workspace: WorkspaceName, process }
             BuildFailed { workspace: WorkspaceName, process: AppName, code = Some(1), signal = none() }
-            BuildUnstartable { workspace: WorkspaceName, process: AppName, reason }
+            BuildUnstartable { workspace: WorkspaceName, process: AppName, reason = told() }
             BuildTimedOut { workspace: WorkspaceName, process: AppName, seconds = 1 }
             PortTaken { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, holders = vec![checked::<AppName>()] }
             UnknownPort { workspace: WorkspaceName, port }
@@ -153,17 +168,17 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
             Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned() }
-            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], asks = vec![unusual()], declined = false, units = vec![checked::<AppName>()], restart = false }
+            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], asks = vec![told()], declined = false, units = vec![checked::<AppName>()], restart = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
             Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { error, workspace }
             ; VolumeRenamed { workspace, volumes, given } ; Secret { workspace, failure }
         }
         ArchiveFailure {
             NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(unusual()) }
-            SourceChanged { name: WorkspaceName, folder, differences = vec![unusual()], given = none() }
+            SourceChanged { name: WorkspaceName, folder, differences = vec![told()], given = none() }
             RestoreMirrorMissing { name: WorkspaceName, checkouts = none(), given = none() } MirrorMissing { folder, mirror, repo = Some(unusual()), name: WorkspaceName, given = none() }
-            Unkeepable { name: WorkspaceName, items = none(), manifest = vec![unusual()], given = none() } InUse { name: WorkspaceName, reason, given = none() }
-            Unusable { folder, reason, name: WorkspaceName, repairs = none(), given = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair, lost = vec![unusual()] }
+            Unkeepable { name: WorkspaceName, items = none(), manifest = vec![unusual()], given = none() } InUse { name: WorkspaceName, reason = told(), given = none() }
+            Unusable { folder, reason = told(), name: WorkspaceName, repairs = none(), given = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair, lost = vec![unusual()] }
             PinsGone { name: WorkspaceName, lost = vec![unusual()], given = none() } WorkspaceRemoved { name: WorkspaceName }
             RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
             ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], given = none() }
@@ -189,7 +204,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         DefinitionFailure {
             NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = Some(url) }
             UnknownUnit { unit, declared = Some(vec![unusual()]), repo = none() }
-            Incomplete { causes = vec![unusual()], tables = 1, binds = 1 }
+            Incomplete { causes = vec![told()], tables = 1, binds = 1 }
         }
         TaskFailure {
             Unknown { workspace: WorkspaceName, task, names = vec![unusual()], mise_unasked = true }
@@ -197,8 +212,8 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         }
         ExecFailure {
             NotRunning { workspace: WorkspaceName, process }
-            Unstartable { workspace: WorkspaceName, process, reason }
-            UnstartableInWorkspace { workspace: WorkspaceName, reason }
+            Unstartable { workspace: WorkspaceName, process, reason = told() }
+            UnstartableInWorkspace { workspace: WorkspaceName, reason = told() }
             SandboxedTerminal { workspace: WorkspaceName, process: AppName } JsonRefused {}
         }
         ProxyFailure {
@@ -207,7 +222,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             ForwardNeedsPerson { 0 = &["proxy", "forward", "install"] } ForwardUnsupported {}
             ForwardHelperMissing { 0 = &["proxy", "forward", "install"] }
             ForwardFailed { ended = made("the exit status of sudo"), words = &["proxy", "forward", "install"] }
-            ; Library { 0 }
+            ; Library { 0, 1 }
         }
     }
 }
@@ -241,10 +256,16 @@ fn no_refusal_shows_a_text_that_a_repository_controls_without_its_escapes() {
             | Recovery::None { .. }
             | _ => None,
         }));
-        texts.retain(|text| RAW.iter().any(|part| text.contains(part)));
+        texts.retain(|text| {
+            let mut parts = RAW.iter().chain(&UNQUOTED);
+            parts.any(|part| text.contains(part))
+        });
         raw.extend(texts);
     }
-    assert!(raw.is_empty(), "pass each text through printable: {raw:#?}");
+    assert!(
+        raw.is_empty(),
+        "pass each name through in_quotes, and each other text through printable: {raw:#?}"
+    );
 }
 
 #[test]

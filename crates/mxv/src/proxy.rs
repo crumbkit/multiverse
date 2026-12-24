@@ -144,8 +144,9 @@ pub(crate) const INSTALL: Document<Prose<InstallResult>> = Document::new(
 /// Why a proxy command could not do what it was asked.
 #[derive(Debug)]
 pub(crate) enum ProxyFailure {
-    /// The library could not start Caddy or load the routes.
-    Library(ProxyError),
+    /// The library could not start Caddy or load the routes. It holds the
+    /// words of the command that the steps run again.
+    Library(ProxyError, &'static [&'static str]),
     /// `mxv proxy trust` found no running Caddy, whose authority it trusts.
     NotRunning,
     /// `mxv proxy trust` or `mxv proxy install` ran without a terminal,
@@ -181,18 +182,20 @@ pub(crate) enum ProxyFailure {
 }
 
 /// Turns the error of the library into the failure that prints, or into
-/// the failure of the record store when a file failed.
+/// the failure of the record store when a file failed. The steps end in
+/// `mxv proxy start`.
 pub(crate) fn fail(error: ProxyError) -> crumbkit::Error {
-    match error {
-        ProxyError::Store(inner) => MxvFailure::from(inner).into(),
-        ProxyError::PortHeld { .. }
-        | ProxyError::PortDenied { .. }
-        | ProxyError::CaddyMissing { .. }
-        | ProxyError::CaddyTooOld { .. }
-        | ProxyError::StartFailed { .. }
-        | ProxyError::LoadFailed { .. }
-        | ProxyError::SocketPathTooLong { .. } => ProxyFailure::Library(error).into(),
-        _ => ProxyFailure::Library(error).into(),
+    fail_in(&["proxy", "start"])(error)
+}
+
+/// Returns [`fail`] for the command `words`, in which the steps end.
+fn fail_in(words: &'static [&'static str]) -> impl Fn(ProxyError) -> crumbkit::Error + Copy {
+    move |error| {
+        if let ProxyError::Store(inner) = error {
+            MxvFailure::from(inner).into()
+        } else {
+            ProxyFailure::Library(error, words).into()
+        }
     }
 }
 
@@ -214,7 +217,7 @@ fn code_of(error: &ProxyError) -> Code<'static> {
 impl Failure for ProxyFailure {
     fn code(&self) -> Code<'_> {
         match self {
-            Self::Library(error) => code_of(error),
+            Self::Library(error, _) => code_of(error),
             Self::NotRunning => PROXY_START_FAILED,
             Self::TrustNeedsPerson(_) => PROXY_TRUST_NEEDS_PERSON,
             Self::CheckFailed { .. } => PROXY_CHECK_FAILED,
@@ -236,16 +239,16 @@ impl Failure for ProxyFailure {
 
     fn fields(&self) -> Vec<Field<'_>> {
         match self {
-            Self::Library(ProxyError::PortHeld { address, key, .. })
-            | Self::Library(ProxyError::PortDenied { address, key, .. }) => vec![
+            Self::Library(ProxyError::PortHeld { address, key, .. }, _)
+            | Self::Library(ProxyError::PortDenied { address, key, .. }, _) => vec![
                 Field::new("address", address.to_string()),
                 Field::new("key", *key),
             ],
-            Self::Library(ProxyError::CaddyTooOld { path, found, .. }) => vec![
+            Self::Library(ProxyError::CaddyTooOld { path, found, .. }, _) => vec![
                 Field::new("path", path.display().to_string()),
                 Field::new("version", found),
             ],
-            Self::Library(_)
+            Self::Library(..)
             | Self::NotRunning
             | Self::TrustNeedsPerson(_)
             | Self::ForwardNeedsPerson(_)
@@ -264,7 +267,7 @@ impl Failure for ProxyFailure {
 impl fmt::Display for ProxyFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Library(error) => write!(formatter, "mxv could not run the proxy: {error}"),
+            Self::Library(error, _) => write!(formatter, "mxv could not run the proxy: {error}"),
             Self::NotRunning => formatter.write_str(
                 "the proxy does not run, so it has no authority to trust",
             ),
@@ -399,7 +402,10 @@ fn extra_lines(
         multiverse::missing_hosts(hosts, resolver)
             .into_iter()
             .map(|(name, found)| match found.advice(&name) {
-                Some(advice) => format!("note: {}; {advice}", found.detail(&name)),
+                Some(advice) => format!(
+                    "note: {}; a line for it in /etc/hosts sends that name, which the workspace's mxv.toml chose, to this machine for every program; {advice}",
+                    found.detail(&name)
+                ),
                 None => format!("note: {}", found.detail(&name)),
             }),
     );
@@ -446,6 +452,7 @@ fn warning(name: &WorkspaceName, mode: SyncMode, error: ProxyError) -> Vec<Strin
         SyncMode::Start => "serve",
         SyncMode::IfRunning => "update",
     };
+    let repair = recovery::repair(&error);
     let reason = match error {
         ProxyError::Store(inner) => {
             let failure = MxvFailure::from(inner);
@@ -467,7 +474,7 @@ fn warning(name: &WorkspaceName, mode: SyncMode, error: ProxyError) -> Vec<Strin
     vec![
         format!("warning: mxv could not {what} the routes of {name}, because {reason}."),
         format!(
-            "Run `mxv proxy start` once that is fixed. {}error code: {}",
+            "{repair}. Then run `mxv proxy start`. {}error code: {}",
             still_run(mode),
             code.unwrap_or_default()
         ),
@@ -853,10 +860,11 @@ fn ask_and_trust(output: &mut Run, proxy: &Proxy) -> Result<String, crumbkit::Er
         .join("pki/authorities/local/root.key");
     let question = format!(
         "mxv will ask Caddy to add its local certificate authority, \"{authority}\", to this machine's trust store.\nThe system will ask for your password. Any program that can read the authority's key at {} could then sign a certificate that this machine trusts for any name.\nContinue?",
-        key.display()
+        crate::question::seen(&key)
     );
     crate::question::confirm(output, Yes::default(), &question)?;
-    let ended = crate::signals::handing_over(|| proxy.trust()).map_err(fail)?;
+    let ended =
+        crate::signals::handing_over(|| proxy.trust()).map_err(fail_in(&["proxy", "trust"]))?;
     if !ended.success() {
         return Err(ProxyFailure::TrustFailed {
             ended: ended.to_string(),
@@ -975,6 +983,7 @@ pub(crate) fn install(
     let can_answer = !output.no_input() && crate::person_can_answer();
     let proxy = environment.proxy()?;
     let store = Store::new(environment.records()?);
+    let fail = fail_in(&["proxy", "install"]);
     let (caddy, version) = proxy.caddy().map_err(fail)?;
     let settings = proxy.settings();
     let (http, https) = (settings.http(), settings.https());
@@ -1009,7 +1018,7 @@ pub(crate) fn install(
 
 impl From<Error> for ProxyFailure {
     fn from(error: Error) -> Self {
-        Self::Library(ProxyError::Store(error))
+        Self::Library(ProxyError::Store(error), &["proxy", "start"])
     }
 }
 

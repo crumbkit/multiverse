@@ -35,11 +35,13 @@ use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
 use crate::ports;
+use crate::printable::path_in_quotes;
 use crate::store::{self, LOCK_WAIT, Store};
 
 mod admin;
 mod caddy_config;
 mod check;
+mod ended;
 mod environment;
 mod forwarding;
 mod hosts;
@@ -310,8 +312,8 @@ impl fmt::Display for ProxyError {
                 config,
             } => write!(
                 f,
-                "{address} is held by another process, so the proxy cannot listen on it; stop that process, or set {key} in {} to another loopback address",
-                config.display()
+                "{address}, which `{key}` in {} sets, is held by another process, so the proxy cannot listen on it",
+                path_in_quotes(config)
             ),
             Self::PortDenied {
                 address,
@@ -319,8 +321,8 @@ impl fmt::Display for ProxyError {
                 config,
             } => write!(
                 f,
-                "the system does not let this person listen on {address}; set {key} in {} to a port from 1024 up, or allow the port",
-                config.display()
+                "the system does not let this person listen on {address}, which `{key}` in {} sets",
+                path_in_quotes(config)
             ),
             Self::CaddyMissing {
                 named: Some(path),
@@ -328,9 +330,9 @@ impl fmt::Display for ProxyError {
                 config,
             } => write!(
                 f,
-                "the caddy program {} does not run ({reason}); install Caddy, for example `brew install caddy`, or fix `caddy` in {}",
-                path.display(),
-                config.display()
+                "the caddy program {}, which `caddy` in {} names, does not run ({reason})",
+                path_in_quotes(path),
+                path_in_quotes(config)
             ),
             Self::CaddyMissing {
                 named: None,
@@ -338,20 +340,20 @@ impl fmt::Display for ProxyError {
                 config,
             } => write!(
                 f,
-                "mxv found no working `caddy` program on PATH ({reason}); install Caddy, for example `brew install caddy`, or set `caddy` in {} to its path",
-                config.display()
+                "mxv found no working `caddy` program on PATH ({reason}), and `caddy` in {} names none",
+                path_in_quotes(config)
             ),
             Self::CaddyTooOld { path, found, .. } => write!(
                 f,
                 "{} is Caddy {found}, and mxv needs Caddy 2.8 or later",
-                path.display()
+                path_in_quotes(path)
             ),
             Self::StartFailed { message } => write!(f, "Caddy did not start: {message}"),
             Self::LoadFailed { message } => write!(f, "Caddy refused the configuration: {message}"),
             Self::SocketPathTooLong { path, bytes } => write!(
                 f,
-                "the admin socket path {} is {bytes} bytes, and a socket path holds at most {MOST_SOCKET_BYTES}; use a shorter XDG_STATE_HOME",
-                path.display()
+                "the admin socket path {} is {bytes} bytes, and a socket path holds at most {MOST_SOCKET_BYTES}",
+                path_in_quotes(path)
             ),
             Self::Store(error) => write!(f, "{error}"),
         }
@@ -748,7 +750,7 @@ impl Proxy {
         let (caddy, _) = self.program()?;
         if !self.answering() {
             return Err(ProxyError::StartFailed {
-                message: "the proxy does not run, so it has no authority to trust; `mxv proxy start` starts it".to_owned(),
+                message: "the proxy does not run, so it has no authority to trust".to_owned(),
             });
         }
         process::trust(&caddy, &self.settings.socket()).map_err(|error| ProxyError::StartFailed {
@@ -930,7 +932,7 @@ impl Proxy {
         for app in &report.apps {
             match &app.outcome {
                 AppOutcome::Failed { problem, .. } => {
-                    return Err(start_failed(problem.to_string()));
+                    return Err(start_failed(self.why_ended(problem)));
                 }
                 AppOutcome::Errored { message, .. } => return Err(start_failed(message.clone())),
                 AppOutcome::StartUncertain => {

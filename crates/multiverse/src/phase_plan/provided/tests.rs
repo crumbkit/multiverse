@@ -1034,7 +1034,7 @@ fn two_required_binds_to_two_missing_checkouts_fail_once_and_the_failure_lists_b
             );
             assert!(bind.message.contains(&bind.variable), "{bind:?}");
             assert!(
-                bind.message.contains("starmap.toml of `shelf-web`"),
+                bind.message.contains("starmap.toml\" of `shelf-web`"),
                 "{bind:?}"
             );
         }

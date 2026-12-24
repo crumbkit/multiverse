@@ -122,16 +122,29 @@ workspace may need to act on.
     `--delete-unmerged --yes` or `--delete-volumes --yes` as a command to
     run. Each is now a `terminal` step without `--yes`, after a step that
     keeps the work, and says everything that the removal deletes.
-  - A failure of `mxv remove`, `archive`, `restore`, `repair`, `clean`,
-    `reclaim --need disk` or `sweep` whose step repeats the command gives
-    its dry run, and then the command for a person, when the command can
-    lose work or data. That holds for a failure such as `mxv::workspace::busy`
-    too, and for a removal of a workspace that has service data.
+  - A failure of `mxv remove`, `archive`, `restore`, `repair`, `clean` or
+    `reclaim --need disk` whose step repeats the command gives its dry run,
+    and then the command for a person, when the caller gave a flag that can
+    lose work or data, such as `--force`, `--delete-volumes`, `--disposable`,
+    `--orphans` or `--archived`. That holds for a failure such as
+    `mxv::workspace::busy` too. After `mxv::workspace::changed`,
+    `mxv::workspace::state_changed`, or when another workspace has the name,
+    it holds for each of these commands and for `sweep`. Any other failure
+    gives the same command again, as a `retry`.
+  - The steps of a removal, its question and its dry run name what a removal
+    deletes and no refusal lists: the secrets that mxv saved in the login
+    Keychain, an edit of a file that git's index marks skip-worktree or
+    assume-unchanged, and a stash entry or an ignored file inside a submodule.
+    The steps also name the service data and the workspace manifest. The
+    removal itself does not change.
+  - After `mxv archive` without `--workspace`, a person's step names the
+    workspace that holds the current directory.
   - A step that said to delete a file, a record, a branch or a directory says
     to move it away or to give it another name, as in
     `mxv::record::corrupt`, `mxv::branch::exists`, `mxv::file::unwritable`
     and `mxv::checkout::resume_blocked`.
-  - `mxv::checkout::stashes` no longer names `git stash drop`, and
+  - `mxv::checkout::stashes` gives `git stash pop --index`, which also brings
+    the staged version of a file back. It no longer names `git stash drop`, and
     `mxv::workspace::dirty` no longer says to delete the changes.
   - `mxv::checkout::locked` and `mxv::checkout::unreachable_commits` say to
     put the checkout's directory back when it is not there. They named a git
@@ -157,12 +170,19 @@ workspace may need to act on.
     keeps the workspace, the units, the task's words and `restart`. It was
     `mxv up` of one unit, or of the whole workspace.
   - What only a person can give is a `terminal` step that says what that
-    person allows, and for which unit and workspace: a grant, a sign-in to a
-    secret store, a value saved in the login Keychain, trust in the proxy's
-    certificate authority and the forwarder that sudo installs. A script that
+    person allows: a grant, a sign-in that no person approved, a value saved
+    in the login Keychain, trust in the proxy's certificate authority and the
+    forwarder that sudo installs. A script that
     reads `kind` `terminal` in the recovery of `mxv::permissions::not_granted`
     or a `needs_person` code reads `after`, and `terminal` in its `then`.
-    The step after `mxv::secret::unavailable` was a command to run.
+    The step after `mxv::secret::unavailable` was a command to run. It still
+    is after the `sign_in` that a person approved.
+  - The steps of `mxv::permissions::not_granted`, `mxv::secret::not_granted`
+    and `mxv grant`, and the questions that they lead to, say that a grant
+    covers every workspace of its repository. What a grant covers does not
+    change.
+  - A step that starts or stops units says that a container loses what it
+    holds outside a named volume.
   - `mxv::permissions::not_granted` keeps the units that the caller named,
     and gives `mxv restart` after an `mxv restart`.
   - `mxv::process::exited` and `mxv::process::not_ready` first give `mxv
@@ -174,8 +194,14 @@ workspace may need to act on.
     --needed` when several repositories are missing. It gave one `mxv add`
     for each.
   - `mxv::postgres::cluster_version`, `mxv::postgres::cluster_unreadable` and
-    `mxv::mysql::data_unreadable` say to move the data away in place of
-    deleting it, and leave that and the removal of the workspace to a person.
+    `mxv::mysql::data_unreadable` leave it to a person to move the data away
+    or to remove the workspace. The messages of the first two no longer say to
+    delete the directory.
+  - `mxv::port::taken` of a port that the workspace's own unit holds says to
+    make that unit listen on the port that it receives, and then stops it.
+  - `mxv::build::timed_out` no longer says to run the build by hand.
+  - `mxv::secret::unavailable` says to install the 1Password CLI when it is
+    not on PATH.
   - `mxv::volume::renamed` gives the docker commands that copy the data, and
     leaves the deletion of the old volumes to a person.
   - `mxv::exec::sandboxed_terminal` no longer names a unit without a
@@ -186,9 +212,25 @@ workspace may need to act on.
     it listens, is for a person. `mxv proxy start` alone stays a command to
     run.
   - `mxv proxy trust` with no running proxy fails with the same code, and
-    names `mxv proxy start` as its step and not in its message.
+    gives `mxv proxy install`, which starts the proxy also when no workspace
+    declares a route.
+  - The steps of `mxv proxy install` and `mxv proxy trust` that install Caddy
+    or fix its start end in the same command. They ended in `mxv proxy start`.
+  - `mxv::proxy::start_failed` names the file that holds Caddy's output.
+  - `mxv proxy check`, its failure, and the note of `mxv up` say that a line in
+    /etc/hosts sends a host name to this machine for every program, and that
+    the `mxv.toml` of a workspace chose the name.
   - `mxv::workspace::busy` of `mxv preflight` names the workspace.
-- multiverse: `ArchiveRefusal::Unusable` holds its reason as an
+- The messages, the questions and the steps of mxv show a path, a branch, a
+  folder, an origin and each other value that a repository or a build can
+  choose in quotation marks, with each quotation mark, backslash, backtick,
+  control character and character that changes the direction of the text
+  escaped. The fields hold the values as they are; a field that holds a whole
+  sentence, such as `message`, `reason`, `asks` and `differences`, has the
+  quotation marks too. The questions about permissions and secrets do the same.
+- phase: `Growth::lines` and `Growth::sentences` show each write path in
+  quotation marks.
+- multiverse: `in_quotes` is new. `ArchiveRefusal::Unusable` holds its reason as an
   `UnusableReason`, which prints the text that the field held as a `String`.
   This breaks a caller that reads the field as a `String`. `Unkeepable` has
   the new field `manifest`, `Records` implements `Default`, and

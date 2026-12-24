@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use multiverse::printable;
+use multiverse::{in_quotes, printable};
 
 use crate::command;
 
@@ -122,7 +122,7 @@ impl fmt::Display for RemovalResult {
                             "git",
                             &[&"-C", &checkout.repository, &"log", &checkout.branch]
                         ),
-                        &format!("git log in {}", command::named(&checkout.repository))
+                        &format!("git log in {}", in_quotes(&checkout.repository))
                     )
                 )?,
                 BranchState::DeletedUnmerged => writeln!(
@@ -134,6 +134,16 @@ impl fmt::Display for RemovalResult {
                     writeln!(formatter, "The branch {branch} was already gone.")?;
                 }
             }
+        }
+        writeln!(
+            formatter,
+            "mxv {deletes} the secrets that it saved for the workspace in the login Keychain."
+        )?;
+        if self.planned {
+            writeln!(
+                formatter,
+                "It would delete work that no refusal lists too: each edit of a file that git's index marks skip-worktree or assume-unchanged, and each stash entry and ignored file inside a submodule."
+            )?;
         }
         let path = printable(&self.path);
         match self.directory {
@@ -176,7 +186,7 @@ impl RemovalResult {
                 &"-D",
                 &checkout.branch,
             ];
-            let instead = format!("git branch -D in {}", command::named(&checkout.repository));
+            let instead = format!("git branch -D in {}", in_quotes(&checkout.repository));
             command::pasted(command::line("git", &words), &instead)
         }
     }

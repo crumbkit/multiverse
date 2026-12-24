@@ -563,7 +563,7 @@ fn a_path_that_cannot_be_deleted_in_full_fails_its_workspace_and_names_the_entry
     assert!(path.ends_with("target/locked/app"), "{document}");
     let hint = failure["recovery"]["repair"].as_str().unwrap();
     assert!(
-        hint.contains(&format!("directory {} write", locked.display())),
+        hint.contains("the directory that holds the path that this error names write"),
         "{hint}"
     );
     assert_eq!(
@@ -587,12 +587,13 @@ fn the_refusal_of_clean_escapes_the_path_that_it_cannot_delete() {
     let failure = &document["failures"][0];
     let path = failure["fields"]["path"].as_str().unwrap();
     assert!(path.contains("li\u{2028}ne"), "{document}");
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.contains("li\\u{2028}ne co\\u{200b}py re\\u{202e}verse"),
+        "{message:?}"
+    );
     for text in [&failure["message"], &failure["recovery"]["repair"]] {
         let text = text.as_str().unwrap();
-        assert!(
-            text.contains("li\\u{2028}ne co\\u{200b}py re\\u{202e}verse"),
-            "{text:?}"
-        );
         assert!(
             !text.contains(['\u{2028}', '\u{200b}', '\u{202e}']),
             "{text:?}"
@@ -695,14 +696,9 @@ fn refused_removal(setup: &Setup, checkout: &Path) -> Value {
     let [moves, clean, removal] = &steps[..] else {
         panic!("{document}")
     };
-    assert_eq!(
-        *moves,
-        serde_json::json!({
-            "kind": "after",
-            "repair": "move the paths that this error lists out of the workspace, to a directory that you keep",
-            "then": {"kind": "retry"},
-        })
-    );
+    assert_eq!(moves["then"], serde_json::json!({"kind": "retry"}));
+    let repair = moves["repair"].as_str().unwrap();
+    assert!(repair.starts_with("move the paths that this error lists out of the workspace, to a directory that you keep; the same command also deletes the workspace's service data"), "{repair}");
     for (step, call) in [
         (clean, "mxv clean reading-list --disposable --idle 0s"),
         (removal, "mxv remove reading-list"),
@@ -712,7 +708,7 @@ fn refused_removal(setup: &Setup, checkout: &Path) -> Value {
             serde_json::json!({"kind": "terminal", "call": call})
         );
         let text = step["repair"].as_str().unwrap();
-        assert!(text.contains("app: web/test-results/"), "{text}");
+        assert!(text.contains("the paths that this error lists"), "{text}");
     }
     assert!(checkout.join("web/test-results/report.html").exists());
     document

@@ -5,12 +5,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
-use multiverse::{BadName, Error, RepoUrlError, SshRefusal, printable};
+use multiverse::{BadName, Error, RepoUrlError, SshRefusal, in_quotes, printable};
 
 pub(crate) mod add;
 pub(crate) mod origin;
 mod recovery;
-mod removal;
+pub(crate) mod removal;
 pub(crate) mod steps;
 #[cfg(test)]
 mod tests;
@@ -1245,7 +1245,7 @@ fn add_message(failure: &MxvFailure) -> String {
             ..
         } => format!(
             "the workspace {name} has one checkout, {}, and a workspace manifest {} whose paths are relative to that checkout, so mxv cannot tell which paths the workspace manifest of two checkouts names",
-            printable(folder),
+            in_quotes(folder),
             seen(manifest)
         ),
         MxvFailure::Incomplete {
@@ -1255,7 +1255,7 @@ fn add_message(failure: &MxvFailure) -> String {
             ..
         } => format!(
             "an earlier `mxv add` to the workspace {name} stopped before it finished the checkout {} of {}",
-            printable(folder),
+            in_quotes(folder),
             seen(repository)
         ),
         MxvFailure::ExistingFolderInvalid {
@@ -1264,7 +1264,7 @@ fn add_message(failure: &MxvFailure) -> String {
             reason,
         } => format!(
             "the folder {} of the one checkout of the workspace {name} is not a folder name, so it cannot prefix that checkout's names once the workspace has two checkouts: {}; mxv cannot rename the folder, so create a workspace with every repository and a valid folder for each",
-            printable(folder),
+            in_quotes(folder),
             printable(reason)
         ),
         MxvFailure::ResumeBlocked { name, path, reason } => format!(
@@ -1325,7 +1325,7 @@ impl fmt::Display for MxvFailure {
                 "mxv new did not finish the workspace {name}, so its checkouts may be missing or partial"
             ),
             Self::Exists { name } => write!(formatter, "a workspace named {name} already exists"),
-            Self::BadName { name, .. } => write!(formatter, "{name:?} is not a workspace name"),
+            Self::BadName { name, .. } => write!(formatter, "{} is not a workspace name", in_quotes(name)),
             Self::Dirty { name, changes, .. } => write!(
                 formatter,
                 "the workspace {name} has {} uncommitted or untracked {}",
@@ -1368,7 +1368,7 @@ impl fmt::Display for MxvFailure {
                 formatter,
                 "the checkout {} of the workspace {name} is locked: {}",
                 seen(path),
-                if reason.is_empty() { "git gives no reason".to_owned() } else { printable(reason) }
+                if reason.is_empty() { "git gives no reason".to_owned() } else { in_quotes(reason) }
             ),
             Self::StrayCommits {
                 name,
@@ -1410,22 +1410,22 @@ impl fmt::Display for MxvFailure {
             Self::BranchExists { repository, branch } => write!(
                 formatter,
                 "the repository {} already has a branch named {}",
-                seen(repository), printable(branch)
+                seen(repository), in_quotes(branch)
             ),
             Self::FolderTaken { repository, folder } => write!(
                 formatter,
                 "the checkout of {} would take the folder {}, which another checkout of the workspace or a file that mxv writes already has",
-                seen(repository), printable(folder)
+                seen(repository), in_quotes(folder)
             ),
             Self::BadFolder { folder, reason } => {
-                write!(formatter, "`{}` is not a folder name: {}", printable(folder), printable(reason))
+                write!(formatter, "{} is not a folder name: {}", in_quotes(folder), printable(reason))
             }
             Self::OriginRefused { refusal } => origin::fmt_refused(formatter, *refusal),
             Self::CheckoutNotFound {
                 name, checkout, ..
             } => write!(
                 formatter,
-                "the workspace {name} has no checkout in the folder {}", printable(checkout)
+                "the workspace {name} has no checkout in the folder {}", in_quotes(checkout)
             ),
             Self::Worktrees { name } => write!(
                 formatter,

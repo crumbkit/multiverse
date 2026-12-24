@@ -20,7 +20,7 @@ use multiverse::{
     ArchiveRecords, ArchiveState, Archived, ArchivedCheckout, Archives, DisposablePath, FinishDone,
     Finished, Git, IgnoredEntry, IgnoredKind, KEPT_NAMESPACE, Lifecycle, Mode, PutBack,
     Restoration, RestorePlanned, Uncommitted, Volumes, VolumesAsked, Workspace, WorkspaceName,
-    Workspaces, printable,
+    Workspaces, in_quotes, printable,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -320,17 +320,23 @@ pub(crate) fn listed(items: &[String]) -> String {
 }
 
 /// Returns the sentence that ends the question of a command that deletes
-/// the docker volumes `names`, such as ` It deletes the docker volumes a and
-/// b and the data in them.`, or nothing when there is no volume. `mxv
+/// the docker volumes `names`, such as ` It deletes the docker volumes "a" and
+/// "b" and the data in them.`, or nothing when there is no volume. `mxv
 /// remove`, `mxv remove --archived` and `mxv archive` use it.
 pub(crate) fn volumes_clause(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [only] => format!(" It deletes the docker volume {only} and the data in it."),
-        _ => format!(
-            " It deletes the docker volumes {} and the data in them.",
-            listed(names)
+        [only] => format!(
+            " It deletes the docker volume {} and the data in it.",
+            in_quotes(only)
         ),
+        _ => {
+            let names: Vec<String> = names.iter().map(|name| in_quotes(name)).collect();
+            format!(
+                " It deletes the docker volumes {} and the data in them.",
+                listed(&names)
+            )
+        }
     }
 }
 
@@ -792,7 +798,7 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
     let mut text = format!(
         "Archive the workspace {}? It keeps each checkout's commit in a pin and deletes {}.",
         workspace.name,
-        workspace.path.display()
+        crate::question::seen(&workspace.path)
     );
     if !running.is_empty() {
         text.push_str(&format!(" It stops {}.", running.join(", ")));
@@ -807,7 +813,7 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
         .uncommitted
         .iter()
         .filter(|work| !work.changes.is_empty())
-        .map(|work| printable(&work.folder))
+        .map(|work| in_quotes(&work.folder))
         .collect();
     if !uncommitted.is_empty() {
         text.push_str(&format!(
@@ -818,7 +824,7 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
     let ignored = IgnoredRow::planned(plan);
     if !ignored.is_empty() {
         let count: usize = ignored.iter().map(|row| row.paths.len()).sum();
-        let folders: Vec<String> = ignored.iter().map(|row| printable(&row.folder)).collect();
+        let folders: Vec<String> = ignored.iter().map(|row| in_quotes(&row.folder)).collect();
         text.push_str(&format!(
             " It keeps {} of {} in a private file that only you can read, and restore writes them back.",
             counted(count, "ignored file", "ignored files"),
@@ -1562,6 +1568,7 @@ pub(crate) fn remove(
     );
     text.push_str(&volumes_clause(&names));
     text.push_str(&crate::verbs::services_clause(services.as_deref()));
+    text.push_str(crate::failures::removal::SECRETS_CLAUSE);
     text.push_str(&stopped::removal_clause(&stopped));
     crate::question::confirm(output, args.yes, &text)?;
     // The archive holds the only record of the volumes' stable id, so it
@@ -1650,7 +1657,7 @@ fn archive_volumes(
             None,
             vec![format!(
                 "the docker volumes {} stay; `--delete-volumes` deletes them",
-                volumes.names().join(", ")
+                crate::question::listed(&volumes.names())
             )],
         )),
         Err(failure) if delete => Err(failure.into()),

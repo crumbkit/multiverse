@@ -116,7 +116,7 @@ pub use crate::phase_plan::{
 };
 pub use crate::ports::DEFAULT_PORT_RANGE;
 pub use crate::preflight::{Approvals, CHECK_TIMEOUT, Checked, Outcome, Preflight};
-pub use crate::printable::printable;
+pub use crate::printable::{in_quotes, printable};
 pub use crate::process::process_table;
 pub use crate::provision::{
     MysqlSpec, PostgresSpec, ProvisionError, Spec as ProvisionSpec, provision,

@@ -23,13 +23,13 @@ fn a_removal_question_names_the_servers_whose_databases_the_service_data_holds()
     std::fs::create_dir(dir.path().join("mysql")).unwrap();
     assert_eq!(
         services_clause(Some(dir.path())),
-        format!(" It deletes the service data {shown}, with the workspace's MySQL databases.")
+        format!(" It deletes the service data \"{shown}\", with the workspace's MySQL databases.")
     );
     std::fs::create_dir(dir.path().join("postgres")).unwrap();
     assert_eq!(
         services_clause(Some(dir.path())),
         format!(
-            " It deletes the service data {shown}, with the workspace's PostgreSQL and MySQL databases."
+            " It deletes the service data \"{shown}\", with the workspace's PostgreSQL and MySQL databases."
         )
     );
 }
@@ -41,6 +41,8 @@ fn a_removal_question_without_mysql_data_keeps_its_postgresql_words() {
     std::fs::create_dir(dir.path().join("postgres")).unwrap();
     assert_eq!(
         services_clause(Some(dir.path())),
-        format!(" It deletes the service data {shown}, with the workspace's PostgreSQL databases.")
+        format!(
+            " It deletes the service data \"{shown}\", with the workspace's PostgreSQL databases."
+        )
     );
 }

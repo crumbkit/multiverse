@@ -85,23 +85,16 @@ pub(crate) fn pasted(line: Option<String>, instead: &str) -> String {
     line.map_or_else(|| instead.to_owned(), |line| format!("`{line}`"))
 }
 
-/// Returns `text` as a sentence names a value whose command line it left
-/// out: each character that `multiverse::printable` escapes, and each
-/// backtick, written as its escape, such as `\u{60}`.
-pub(crate) fn named(text: &str) -> String {
-    multiverse::printable(text).replace('`', "\\u{60}")
-}
-
 /// Returns `git -C <dir>` with `words` and then `placeholder`, such as
 /// `<BRANCH>`, as a hint shows it between backticks. When `dir` or a word
-/// cannot print, it returns `git <what> in <dir>`, with `dir` as [`named`]
-/// writes it.
+/// cannot print, it returns `git <what> in <dir>`, with `dir` as
+/// `multiverse::in_quotes` writes it.
 pub(crate) fn git_in(dir: &Path, words: &[&dyn Word], placeholder: &str, what: &str) -> String {
     let mut all: Vec<&dyn Word> = vec![&"-C", &dir];
     all.extend(words);
     match line("git", &all) {
         Some(line) if placeholder.is_empty() => format!("`{line}`"),
         Some(line) => format!("`{line} {placeholder}`"),
-        None => format!("git {what} in {}", named(&dir.display().to_string())),
+        None => format!("git {what} in {}", crate::question::seen(dir)),
     }
 }

@@ -36,7 +36,7 @@ use crate::verbs::parse_name;
 
 /// The form in which mxv shows a repository's name and paths, which come
 /// from its folder, which nothing checks.
-pub(crate) use multiverse::printable;
+pub(crate) use multiverse::{in_quotes, printable};
 
 #[cfg(test)]
 mod tests;
@@ -319,10 +319,10 @@ fn ask_of(
 /// it asks for in plain words, and `Grant them?`, to which
 /// [`crate::ask`] adds ` [y/N] `. It shows no hash.
 pub(crate) fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> String {
-    let paths: Vec<String> = paths.iter().map(|path| printable(&shown(path))).collect();
+    let paths: Vec<String> = paths.iter().map(|path| in_quotes(&shown(path))).collect();
     let mut text = format!(
-        "Repository {} ({}) asks for these permissions:\n",
-        printable(repository),
+        "Repository {} ({}) asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n",
+        in_quotes(repository),
         paths.join(", ")
     );
     for line in growth.lines() {
@@ -348,7 +348,7 @@ fn listed(words: &[String]) -> String {
 fn paths_of(ask: &PermissionAsk) -> String {
     ask.paths()
         .iter()
-        .map(|path| printable(&shown(path)))
+        .map(|path| in_quotes(&shown(path)))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -368,16 +368,16 @@ fn batch_question(waiting: &Waiting) -> String {
         ));
     }
     match waiting.repositories.len() {
-        1 => text.push_str("This repository asks for these permissions:\n\n"),
+        1 => text.push_str("This repository asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n\n"),
         count => text.push_str(&format!(
-            "These {count} repositories ask for these permissions:\n\n"
+            "These {count} repositories ask for these permissions, which a yes grants in every workspace of each repository, later ones included:\n\n"
         )),
     }
     let mut unsandboxed = 0;
     for waits in &waiting.repositories {
         text.push_str(&format!(
             "  {} ({}), for {}\n",
-            printable(waits.ask.repository()),
+            in_quotes(waits.ask.repository()),
             paths_of(&waits.ask),
             listed(&waits.workspaces)
         ));
@@ -459,11 +459,11 @@ pub(crate) fn secret_question(ask: &SecretAsk) -> String {
     let paths: Vec<String> = ask
         .paths()
         .iter()
-        .map(|path| printable(&shown(path)))
+        .map(|path| in_quotes(&shown(path)))
         .collect();
     let mut text = format!(
-        "Repository {} ({}) asks mxv to read these secrets:\n",
-        printable(ask.repository()),
+        "Repository {} ({}) asks mxv to read these secrets, which a yes allows in every workspace of the repository, later ones included:\n",
+        in_quotes(ask.repository()),
         paths.join(", ")
     );
     for AskedSecret {
@@ -477,7 +477,7 @@ pub(crate) fn secret_question(ask: &SecretAsk) -> String {
         text.push_str(&format!(
             "  {unit} reads {variable} from {}, as {} says\n",
             printable(&source.granted_words()),
-            printable(&shown(file))
+            in_quotes(&shown(file))
         ));
     }
     text.push_str("Grant them?");
@@ -617,8 +617,8 @@ impl GrantList {
             .repositories
             .iter()
             .map(|row| {
-                let paths: Vec<String> = row.paths.iter().map(|path| printable(path)).collect();
-                format!("{} ({})", printable(&row.repository), paths.join(", "))
+                let paths: Vec<String> = row.paths.iter().map(|path| in_quotes(path)).collect();
+                format!("{} ({})", in_quotes(&row.repository), paths.join(", "))
             })
             .collect();
         let width = heads
@@ -832,11 +832,11 @@ fn revoke_question(targets: &[(GrantRepository, Vec<String>)]) -> String {
             };
             format!(
                 "Revoke what a person granted the repository {} ({})?\nIt covers the {noun} {}. {after}\nRevoke it?",
-                printable(repository.repository()),
+                in_quotes(repository.repository()),
                 repository
                     .paths()
                     .iter()
-                    .map(|path| printable(&shown(path)))
+                    .map(|path| in_quotes(&shown(path)))
                     .collect::<Vec<_>>()
                     .join(", "),
                 listed(workspaces)
@@ -850,7 +850,7 @@ fn revoke_question(targets: &[(GrantRepository, Vec<String>)]) -> String {
             for (repository, workspaces) in targets {
                 text.push_str(&format!(
                     "  {}, for {}\n",
-                    printable(repository.repository()),
+                    in_quotes(repository.repository()),
                     listed(workspaces)
                 ));
             }

@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
-use multiverse::printable;
+use multiverse::in_quotes;
 
 use super::MxvFailure;
 use super::add::Resume;
@@ -85,9 +85,7 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             name,
             flags.forced(),
         ),
-        MxvFailure::ManifestDisposable { name, paths, flags } => {
-            manifest_disposable(name, paths, *flags)
-        }
+        MxvFailure::ManifestDisposable { name, flags, .. } => manifest_disposable(name, *flags),
         MxvFailure::Changed { .. } => retry_after("look at the workspace as it now stands").into(),
         MxvFailure::RemoveInUse { name, flags, .. } => or_removal(
             "stop that process or move it out of the workspace",
@@ -126,7 +124,7 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             .or(retry_after(format!("move {} out of the way", seen(path)))),
         MxvFailure::BranchExists { repository, branch } => another_name().or(retry_after(format!(
             "give the branch {} another name with {}, which keeps its commits",
-            printable(branch),
+            in_quotes(branch),
             git_in(
                 repository,
                 &[&"branch", &"-m", &branch.as_str()],
@@ -137,7 +135,7 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         MxvFailure::FolderTaken { repository, folder } => Recovery::hint(format!(
             "give the checkout of {} another folder with `--as <FOLDER>` right after its `--repo`, because the folder {} is taken",
             seen(repository),
-            printable(folder)
+            in_quotes(folder)
         ))
         .into(),
         MxvFailure::BadFolder { .. } => Recovery::hint(
@@ -205,11 +203,12 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
         .or(Recovery::Run(clean_all_dry_run(*idle, *disposable))),
         // Deleting an entry needs write permission on the directory that
         // holds it, so the repair names that directory.
-        MxvFailure::PartlyCleaned { path, .. } => Steps::from(retry_after(format!(
-            "give the directory {} write permission",
-            seen(path.parent().unwrap_or(path))
-        )))
-        .or(retry_after(move_away(path))),
+        MxvFailure::PartlyCleaned { .. } => Steps::from(retry_after(
+            "give the directory that holds the path that this error names write permission",
+        ))
+        .or(retry_after(
+            "move the path that this error names to another directory",
+        )),
         MxvFailure::Library(error) => library_steps(error),
     }
 }
@@ -290,8 +289,8 @@ pub(crate) fn resume_step(name: &str, folder: &str, resume: &Resume) -> Recovery
 /// text says where the file goes.
 fn next_manifest(manifest: &Path, folder: &str) -> String {
     format!(
-        "write the workspace manifest that the workspace reads once it has two checkouts, in a file outside every git repository and outside the workspaces' root, with each path relative to the workspace's directory, such as `cwd = \"{folder}\"` for a process that ran at the root of {folder}; mxv replaces {} with a copy of it and leaves your file as it is",
+        "write the workspace manifest that the workspace reads once it has two checkouts, in a file outside every git repository and outside the workspaces' root, with each path relative to the workspace's directory, such as `cwd = \"<FOLDER>\"` for a process that ran at the root of the checkout in the folder {folder}; mxv replaces {} with a copy of it and leaves your file as it is",
         seen(manifest),
-        folder = printable(folder)
+        folder = in_quotes(folder)
     )
 }

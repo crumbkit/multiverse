@@ -571,7 +571,7 @@ esac
         let message = failure["message"].as_str().unwrap();
         let directory = self.setup.workspace("triage");
         let warning = format!(
-            " `mxv remove --archived triage` and `mxv restore triage` can also delete the workspace's directory {}, so first move the files that you want to keep out of it",
+            " The removal of that archive and a restore of triage can also delete the workspace's directory \"{}\", so first move the files that you want to keep out of it",
             directory.display()
         );
         let (_, after) = message
@@ -918,7 +918,7 @@ fn an_unfinished_removal_without_an_archive_names_only_the_repair_that_deletes_e
         let services = failure["fields"]["services"].as_str().unwrap();
         assert!(
             message.ends_with(&format!(
-                ". {remain} at {services}, which holds the PostgreSQL cluster and its secret, {them}. That repair {lists} that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
+                ". {remain} at \"{services}\", which holds the PostgreSQL cluster and its secret, {them}. That repair {lists} that no record names, including what other removed workspaces left, and deletes it after you confirm, except that it keeps each archive that a repair moved aside and what that archive holds; with `--dry-run` it only lists"
             )),
             "{case}: {message}"
         );
@@ -1196,13 +1196,12 @@ fn remove_refuses_a_workspace_that_a_process_outside_phase_works_in_and_names_it
         "{document}"
     );
     assert!(workspace.join("app").is_dir());
-    assert_eq!(
-        document["recovery"],
-        serde_json::json!({
-            "kind": "after",
-            "repair": "stop that process or move it out of the workspace",
-            "then": {"kind": "retry"},
-        }),
+    assert_eq!(document["recovery"]["then"]["kind"], "retry", "{document}");
+    let repair = document["recovery"]["repair"].as_str().unwrap();
+    assert!(
+        repair.starts_with(
+            "stop that process or move it out of the workspace; the same command also deletes"
+        ),
         "{document}"
     );
     assert_eq!(
@@ -2910,7 +2909,7 @@ fn new_of_an_origin_without_a_default_branch_fails_naming_the_origin_and_leaves_
         document["alternatives"],
         serde_json::json!([{
             "kind": "after",
-            "repair": format!("push a commit to the default branch of {url}"),
+            "repair": format!("push a commit to the default branch of \"{url}\""),
             "then": {"kind": "retry"},
         }]),
         "{document}"
@@ -3101,7 +3100,7 @@ fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
         assert_eq!(exit, 1, "{stderr}");
         assert!(
             stderr.contains(&format!(
-                "error: the origin of the repository at {} is a URL {fault}",
+                "error: the origin of the repository at \"{}\" is a URL {fault}",
                 setup.clone.display()
             )),
             "{url}: {stderr}"
@@ -3163,7 +3162,7 @@ fn new_refuses_a_repository_whose_origin_has_a_query_before_its_mirror_is_prepar
     assert_eq!(exit, 1, "{stderr}");
     assert!(
         stderr.contains(&format!(
-            "error: the origin of the repository at {} is a URL with a query or a fragment, which mxv does not fetch from",
+            "error: the origin of the repository at \"{}\" is a URL with a query or a fragment, which mxv does not fetch from",
             setup.clone.display()
         )),
         "{stderr}"

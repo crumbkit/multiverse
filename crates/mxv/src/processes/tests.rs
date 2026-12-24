@@ -44,9 +44,9 @@ fn the_question_names_the_repository_and_each_unit_in_plain_words_and_holds_no_h
 
     assert_eq!(
         person.shown(),
-        "Repository multiverse (/src/multiverse) asks for these permissions:\n\
+        "Repository \"multiverse\" (\"/src/multiverse\") asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n\
          \x20 api, a new unit:\n\
-         \x20   write to target in its checkout\n\
+         \x20   write to \"target\" in its checkout\n\
          \x20 worker, a new unit:\n\
          \x20   run outside the sandbox, with everything your account can reach\n\
          Grant them? [y/N] "
@@ -366,17 +366,17 @@ fn a_yes_to_the_secret_question_after_the_permission_question_grants_the_referen
     assert!(asked.is_ok(), "{asked:?}");
     let prompt = person.shown();
     let secrets = prompt
-        .split_once("asks mxv to read these secrets:\n")
+        .split_once("asks mxv to read these secrets, which a yes allows in every workspace of the repository, later ones included:\n")
         .map(|(_, rest)| rest)
         .unwrap_or_else(|| panic!("no secret question: {prompt}"));
     assert!(
         secrets.starts_with(
-            "  api reads CLIENT_SECRET from op://acme-staging/client/credential in 1password, as "
+            "  api reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password, as "
         ),
         "{prompt}"
     );
     assert!(
-        secrets.ends_with("starmap.toml says\nGrant them? [y/N] "),
+        secrets.ends_with("starmap.toml\" says\nGrant them? [y/N] "),
         "{prompt}"
     );
     assert!(!secret_asks(&context));
@@ -396,7 +396,7 @@ fn the_secret_question_shows_a_bidi_override_in_a_reference_as_its_unicode_escap
     let prompt = person.shown();
     assert!(!prompt.contains('\u{202e}'), "{prompt:?}");
     assert!(
-        prompt.contains("op://acme-staging/client\\u{202e}/credential in 1password"),
+        prompt.contains("op://acme-staging/client\\u{202e}/credential\" in 1password"),
         "{prompt:?}"
     );
 }
@@ -435,15 +435,15 @@ fn the_secret_question_names_each_source_by_what_it_reads_and_the_file_that_name
     let prompt = person.shown();
     let file = dir.join("mxv.toml").display().to_string();
     let secrets = prompt
-        .split_once("asks mxv to read these secrets:\n")
+        .split_once("asks mxv to read these secrets, which a yes allows in every workspace of the repository, later ones included:\n")
         .map(|(_, rest)| rest)
         .unwrap_or_else(|| panic!("no secret question: {prompt}"));
     assert_eq!(
         secrets,
         format!(
-            "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as {file} says\n\
-             \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as {file} says\n\
-             \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as {file} says\n\
+            "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as \"{file}\" says\n\
+             \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as \"{file}\" says\n\
+             \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as \"{file}\" says\n\
              Grant them? [y/N] "
         )
     );

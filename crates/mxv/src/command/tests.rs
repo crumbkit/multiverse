@@ -3,7 +3,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use super::testing::VALUES;
-use super::{line, named, pasted};
+use super::{git_in, line, pasted};
 
 #[test]
 fn a_line_quotes_each_word_so_every_shell_reads_it_back_as_one_word() {
@@ -57,9 +57,16 @@ fn a_pasted_line_is_between_backticks_and_no_line_gives_the_words_instead() {
 }
 
 #[test]
-fn a_named_value_escapes_a_backtick_as_it_escapes_a_line_feed() {
-    assert_eq!(named("/w/a`b\nc"), "/w/a\\u{60}b\\u{a}c");
-    assert_eq!(named("/w/Jane's notes"), "/w/Jane's notes");
+fn a_directory_that_no_line_prints_stands_in_quotation_marks_with_its_escapes() {
+    let shown = |dir: &str| git_in(Path::new(dir), &[&"stash", &"pop"], "", "stash pop");
+    assert_eq!(
+        shown("/w/a`b\n\"c"),
+        "git stash pop in \"/w/a\\u{60}b\\u{a}\\\"c\""
+    );
+    assert_eq!(
+        shown("/w/Jane's notes"),
+        "`git -C '/w/Jane'\\''s notes' stash pop`"
+    );
 }
 
 #[test]

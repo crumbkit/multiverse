@@ -64,7 +64,13 @@ fn a_removal_prints_each_name_that_a_repository_chose_escaped_on_its_own_line() 
             let text = removal(fate, planned).to_string();
 
             assert!(!raw(&text), "{text}");
-            assert_eq!(text.lines().count(), 13, "{text}");
+            assert_eq!(
+                text.lines().count(),
+                if planned { 15 } else { 14 },
+                "{text}"
+            );
+            assert!(text.contains("login Keychain"), "{text}");
+            assert_eq!(text.contains("skip-worktree"), planned, "{text}");
         }
     }
 }

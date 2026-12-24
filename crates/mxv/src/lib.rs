@@ -289,17 +289,17 @@ where
         // so each runs before `finish`.
         Verb::Up(args) => proxy::serving(
             output,
-            |output, served| processes::up(output, environment, &args, served),
+            |output, served| caller.told(processes::up(output, environment, &args, served)),
             |output, result| processes::finish_interruptible(output, processes::UP, result),
         ),
         Verb::Down(args) => proxy::serving(
             output,
-            |_, served| processes::down(environment, &args, served),
+            |_, served| caller.told(processes::down(environment, &args, served)),
             |output, result| crumbkit::finish(output, processes::DOWN, result),
         ),
         Verb::Restart(args) => proxy::serving(
             output,
-            |output, served| processes::restart(output, environment, &args, served),
+            |output, served| caller.told(processes::restart(output, environment, &args, served)),
             |output, result| processes::finish_interruptible(output, processes::RESTART, result),
         ),
         Verb::Status(args) => {

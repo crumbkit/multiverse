@@ -23,7 +23,7 @@ pub(crate) fn services_clause(services: Option<&std::path::Path>) -> String {
     services.map_or_else(String::new, |dir| {
         format!(
             " It deletes the service data {}, with the workspace's {} databases.",
-            dir.display(),
+            crate::question::seen(dir),
             multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
         )
     })

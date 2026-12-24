@@ -455,7 +455,7 @@ pub(crate) fn placed(
             unit: Some(name.to_owned()),
             message: format!(
                 "the process `{name}` runs in {}, which is in none of the workspace's checkouts",
-                process.cwd.display()
+                crate::printable::path_in_quotes(&process.cwd)
             ),
         })
 }

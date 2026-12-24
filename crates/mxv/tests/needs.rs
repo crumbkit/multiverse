@@ -361,7 +361,7 @@ ready = { log = "^ready$" }
     assert_eq!(failure["fields"]["unit"], "web", "{document}");
     assert_eq!(failure["fields"]["variable"], "API_TOKEN", "{document}");
     let said = failure.to_string();
-    assert!(said.contains("remove API_TOKEN from the env"), "{document}");
+    assert!(said.contains("take API_TOKEN out of the env"), "{document}");
     let row = |name: &str| {
         document["data"]
             .as_array()
@@ -1484,7 +1484,7 @@ fn a_checkout_whose_origin_has_a_refused_host_is_told_why() {
     assert_eq!(
         failures[0]["message"],
         format!(
-            "the origin of the checkout {} is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot give its origin key",
+            "the origin of the checkout \"{}\" is a URL whose host mxv does not take: a host name must use ASCII letters, digits or `._+-`, and an IPv6 address must be in brackets and have no zone, so mxv cannot give its origin key",
             setup.root().join("shelf").display()
         ),
         "{document}"

@@ -27,7 +27,7 @@ use crumbkit::{Batch, Children, Code, Document, Failure, Recovery, Row, Run};
 use multiverse::needs::{self, Holder, Need, NeedVariable, Provider, Refusal, RefusalCode};
 use multiverse::{
     Backend as _, Error, Git, MANIFEST_FILE, Manifest, RepoOrigin, RepoUrlError, Unrunnable,
-    printable,
+    in_quotes,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -160,7 +160,7 @@ impl fmt::Display for NeedsFailure {
             Self::NotACheckout { dir } => write!(
                 formatter,
                 "{} is missing or is outside any git checkout, so mxv reads no needs from it",
-                printable(dir)
+                in_quotes(dir)
             ),
             Self::OriginNotHosted {
                 dir,
@@ -168,12 +168,12 @@ impl fmt::Display for NeedsFailure {
             } => write!(
                 formatter,
                 "the origin of the checkout {} is a URL {refusal}, so mxv cannot give its origin key",
-                printable(dir)
+                in_quotes(dir)
             ),
             Self::NoOrigin { dir } | Self::OriginNotHosted { dir, refusal: None } => write!(
                 formatter,
                 "the checkout {} has no origin remote whose URL names a hosted repository, such as https://github.com/acme/app, so mxv cannot give its origin key",
-                printable(dir)
+                in_quotes(dir)
             ),
         }
     }

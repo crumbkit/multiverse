@@ -350,11 +350,7 @@ impl fmt::Display for RestoreResult {
         }
         // The warning of a dry run names the directory.
         if let Some(path) = self.directory_deleted.as_ref().filter(|_| !self.planned) {
-            writeln!(
-                formatter,
-                "mxv deleted {}.",
-                left_directory(&printable(path))
-            )?;
+            writeln!(formatter, "mxv deleted {}.", left_directory(path))?;
         }
         for warning in shown(&self.warnings) {
             writeln!(formatter, "Warning: {warning}.")?;

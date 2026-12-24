@@ -50,6 +50,7 @@ use crate::name::AppName;
 use crate::plan::{Permissions, STATE};
 use crate::record::store::{self, Unreplaced, replace_file, secure_dir, sync_directory, take_lock};
 
+mod quoted;
 mod secrets;
 #[cfg(test)]
 mod tests;
@@ -520,7 +521,7 @@ pub enum Asked {
 
 impl Asked {
     /// Returns the plain words of each thing the app asks for, such as
-    /// `write to target in its checkout`.
+    /// `write to "target" in its checkout`.
     fn asks(&self) -> Vec<String> {
         match self {
             Self::New(Grant::Unsandboxed) | Self::Unsandboxed => {
@@ -536,9 +537,9 @@ impl Asked {
                 let mut asks = Vec::new();
                 for path in permissions.write.iter().filter(|path| *path != STATE) {
                     if Path::new(path).is_absolute() {
-                        asks.push(format!("write to {path}"));
+                        asks.push(format!("write to {}", quoted::quoted(path)));
                     } else {
-                        asks.push(format!("write to {path} in its checkout"));
+                        asks.push(format!("write to {} in its checkout", quoted::quoted(path)));
                     }
                 }
                 asks.extend(
@@ -654,10 +655,10 @@ impl Growth {
     ///
     /// ```text
     ///   api, a new unit:
-    ///     write to target in its checkout
+    ///     write to "target" in its checkout
     ///     listen on the port api
     ///   web, more than it was granted:
-    ///     write to /tmp/cache
+    ///     write to "/tmp/cache"
     /// ```
     #[must_use]
     pub fn lines(&self) -> Vec<String> {
@@ -670,7 +671,7 @@ impl Growth {
     }
 
     /// Returns one sentence for each app, such as `api, a new unit, asks
-    /// to write to target in its checkout and listen on the port api`, for
+    /// to write to "target" in its checkout and listen on the port api`, for
     /// a refusal that prints on one line.
     #[must_use]
     pub fn sentences(&self) -> Vec<String> {

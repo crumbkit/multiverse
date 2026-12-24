@@ -3,9 +3,11 @@
 //!
 //! [`SAFE`] lists the commands that lose nothing, and the check fails on any
 //! other: in a step to run, in the refused command that a `retry` repeats
-//! with the caller's flags, in the words of a repair, and in the lines that
-//! a refusal prints for each item. A step for a person in a terminal may
-//! hold another command. It then has no `--yes`, says what goes, and stands
+//! with the caller's flags, in the words of a repair, in the message, and in
+//! the lines that a refusal prints for each item. A text between backticks
+//! that holds a space is a command unless [`QUOTED`] lists it. A name that a
+//! repository chose stands in quotation marks, and the check reads none of its
+//! words. A step for a person in a terminal may hold another command. It then has no `--yes`, says what goes, and stands
 //! after a step that loses nothing.
 //!
 //! The walk reads each failure of [`every`] for each command line of
@@ -25,8 +27,10 @@ use super::steps_tests::{code_of, every, split};
 use crate::archive::ArchiveFailure;
 use crate::archive::failure::{Given, remedy};
 use crate::archive::tests::{archive_cases, cases, restore_cases};
-use crate::caller::{Caller, repeats};
+use crate::caller::{CONTAINER_GOES, Caller, repeats};
 use crate::cli::Cli;
+use crate::failures::MxvFailure;
+use crate::failures::removal::REMOVED_TOO;
 
 thread_local! {
     /// mxv's command tree, which each step renders against.
@@ -75,7 +79,8 @@ struct Safe {
     /// Where the command loses nothing.
     places: &'static [Place],
     /// The command, with `*` for one word, `[...]` around a word that it
-    /// can lack, and a last `...` for any other words.
+    /// can lack, a last `...` for any other words that are no flag, and a last
+    /// `<words>` for the words of a task or a command that the caller typed.
     line: &'static str,
     /// What the text beside the command must say, because the command loses
     /// nothing only in the state that the text names. One of them is enough.
@@ -95,6 +100,13 @@ const fn safe(places: &'static [Place], line: &'static str, why: &'static str) -
         _why: why,
     }
 }
+
+/// Why an agent starts and stops units: docker makes a new container for each
+/// start, so what a container holds outside a named volume is not kept in any
+/// case, and the text beside each of these commands says so. The checkouts, the
+/// named volumes and the service data stay, and the commands ask an agent
+/// nothing.
+const CONTAINERS: &str = "it loses only what a container holds outside a named volume, which docker keeps for no new container, and the text says so";
 
 const STEP: &[Place] = &[Place::Step];
 const RETRY: &[Place] = &[Place::Retry];
@@ -119,21 +131,9 @@ const SAFE: &[Safe] = &[
         "mxv preflight --workspace *",
         "it runs the checks that a person approved, and asks an agent nothing",
     ),
-    safe(
-        BOTH,
-        "mxv up --workspace * ...",
-        "it starts units and stops only those that it started; the files, the volumes and the service data stay, and it asks an agent nothing",
-    ),
-    safe(
-        BOTH,
-        "mxv down --workspace * ...",
-        "it stops units, whose files, volumes and service data stay",
-    ),
-    safe(
-        RETRY,
-        "mxv restart --workspace * ...",
-        "it stops and starts units, whose files, volumes and service data stay",
-    ),
+    safe(BOTH, "mxv up --workspace * ...", CONTAINERS),
+    safe(BOTH, "mxv down --workspace * ...", CONTAINERS),
+    safe(RETRY, "mxv restart --workspace * ...", CONTAINERS),
     safe(
         BOTH,
         "mxv ports reset --workspace * *",
@@ -141,12 +141,12 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         BOTH,
-        "mxv run --workspace * ...",
+        "mxv run --workspace * <words>",
         "it lists the tasks, or runs the task that the caller named with the caller's words, which mxv had not started",
     ),
     safe(
         RETRY,
-        "mxv exec --workspace * ...",
+        "mxv exec --workspace * <words>",
         "it runs the command that the caller typed, which mxv had not started",
     ),
     safe(
@@ -173,7 +173,7 @@ const SAFE: &[Safe] = &[
     safe(
         RETRY,
         "mxv new * --repo *",
-        "it makes a workspace under a free name; the sweep before it runs with each mxv new, a first one too, and archives only merged workspaces",
+        "it makes a workspace under a free name; the sweep before it runs with each mxv new, a first one too, and archives only merged workspaces, whose docker volumes it deletes",
     ),
     safe(
         RETRY,
@@ -182,8 +182,33 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         RETRY,
+        "mxv clean * [--idle] [*] [--yes]",
+        "as for --over-limit; a workspace whose work is merged goes into an archive, which keeps its commits and uncommitted work",
+    ),
+    safe(
+        RETRY,
+        "mxv clean --all [--idle] [*] [--yes]",
+        "as for a clean of one workspace",
+    ),
+    safe(
+        RETRY,
+        "mxv reclaim --need * [--idle] [*]",
+        "as for a clean without --disposable",
+    ),
+    safe(
+        RETRY,
+        "mxv sweep [--yes]",
+        "it repeats the caller's own request, and archives only merged workspaces, as each mxv new does; it deletes their docker volumes",
+    ),
+    safe(
+        RETRY,
+        "mxv repair * [--yes]",
+        "it repeats the caller's own request about one name, and a failure that says that the records changed has other steps",
+    ),
+    safe(
+        RETRY,
         "mxv remove * [--yes]",
-        "without a flag it refuses each change, stash, ignored file, commit and docker volume that would go, and the check reads it only for a workspace without service data",
+        "it repeats the caller's own request, which nothing has changed since, and without a flag it refuses each change, stash, ignored file, commit and docker volume that it finds; the text beside it names what it deletes without a refusal",
     ),
     Safe {
         places: STEP,
@@ -257,8 +282,8 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         WORDS,
-        "git -C * stash pop",
-        "it puts the entry's changes into the checkout, and git keeps the entry when they do not apply",
+        "git -C * stash pop --index",
+        "it puts the entry's changes and its staged version of each file into the checkout, and git keeps the entry when they do not apply",
     ),
     safe(
         WORDS,
@@ -282,7 +307,7 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         WORDS,
-        "docker volume create ...",
+        "docker volume create [--label] [*] -- *",
         "docker leaves a volume of the name as it is",
     ),
     safe(
@@ -290,13 +315,34 @@ const SAFE: &[Safe] = &[
         "docker run --rm -v * -v * * cp -a /from/. /to/",
         "it reads the old volume and writes the one that the container has not mounted yet",
     ),
-    safe(WORDS, "ps -g *", "it only reads"),
-    safe(WORDS, "ps -p *", "it only reads"),
+    safe(
+        RETRY,
+        "mxv archive [--yes]",
+        "as for an archive that names its workspace",
+    ),
     safe(
         WORDS,
-        "deadband run",
-        "the words name the program under which a person runs the build",
+        "mxv add",
+        "the message names the command that stopped",
     ),
+    safe(
+        WORDS,
+        "mxv up",
+        "the message names the command that knows more",
+    ),
+    safe(WORDS, "mxv down", "the message names the command that ran"),
+    safe(
+        WORDS,
+        "mxv preflight",
+        "the message names the command that ran",
+    ),
+    safe(
+        WORDS,
+        "gh auth token",
+        "the message names the command that mxv ran",
+    ),
+    safe(WORDS, "ps -g *", "it only reads"),
+    safe(WORDS, "ps -p *", "it only reads"),
     safe(WORDS, "docker network ls", "it only reads"),
     safe(
         WORDS,
@@ -304,6 +350,8 @@ const SAFE: &[Safe] = &[
         "the words name the operation that failed",
     ),
     safe(WORDS, "ssh-add -l", "it only reads"),
+    safe(WORDS, "op vault list", "it only reads"),
+    safe(WORDS, "op item list --vault *", "it only reads"),
     safe(
         WORDS,
         "git -C * fetch * *",
@@ -345,7 +393,7 @@ const SAFE: &[Safe] = &[
 /// grant or a password. It can be the first step, because no other step
 /// comes before that answer.
 const ASKS: &[&str] = &[
-    "mxv grant ...",
+    "mxv grant [--all] ...",
     "mxv up --workspace * ...",
     "mxv restart --workspace * ...",
     "mxv preflight --workspace *",
@@ -359,8 +407,20 @@ const ASKS: &[&str] = &[
 /// The start of each word that says to lose something. A sentence of a
 /// repair may hold one only when it leaves the choice to a person.
 const LOSSES: &[&str] = &[
-    "abort", "clean", "deinit", "delet", "discard", "drop", "erase", "forc", "overwrit", "prun",
-    "purg", "remov", "reset", "revert", "wip",
+    "abort", "clean", "deinit", "delet", "destroy", "discard", "drop", "empt", "eras", "forc",
+    "overwrit", "prun", "purg", "remov", "reset", "revert", "shred", "trash", "truncat", "undo",
+    "wip",
+];
+
+/// Each text between backticks that holds a space and is no command: what a
+/// person writes in a file or adds to a command line, with `*` for one word.
+const QUOTED: &[&str] = &[
+    "max_disposable = \"50GiB\"",
+    "cwd = \"<FOLDER>\"",
+    "--as <FOLDER>",
+    "--manifest <FILE>",
+    "--repo <PATH|ORIGIN> --as *",
+    "</dev/null 2>&1 | cat",
 ];
 
 /// The words that follow `git` in a sentence that names no git command.
@@ -386,28 +446,14 @@ const PROSE: &[&str] = &[
     "which",
 ];
 
-/// The other programs whose commands a repair names.
-const PROGRAMS: &[&str] = &[
-    "aws",
-    "brew",
-    "deadband",
-    "docker",
-    "gh",
-    "kill",
-    "ps",
-    "rm",
-    "ssh",
-    "ssh-add",
-    "ssh-keygen",
-    "sudo",
-];
+/// What gives the rest of a clause to a person. The words before it are still
+/// the reader's own.
+const PERSON: &[&str] = &["only a person", "let a person", "a person who"];
 
-/// What leaves a choice to a person.
-const PERSON: &[&str] = &[
-    "only a person decides",
-    "without asking a person",
-    "let a person",
-];
+/// What keeps the words that lose something before it from the reader, as in
+/// `discard nothing without asking a person`. A command before it is still a
+/// step of the reader.
+const UNASKED: &str = "without asking a person";
 
 /// What only a person does. An agent's step says so, or does not name it.
 const PERSON_ONLY: &[&str] = &[
@@ -417,7 +463,7 @@ const PERSON_ONLY: &[&str] = &[
     "certificate",
     "gh auth",
     "keychain",
-    "password",
+    " password",
     "sign in",
     "sso login",
     "sudo",
@@ -428,8 +474,11 @@ fn matches(pattern: &str, line: &str) -> bool {
     let line = split(line);
     let mut words = line.iter().peekable();
     for part in pattern.split(' ') {
-        if part == "..." {
+        if part == "<words>" {
             return true;
+        }
+        if part == "..." {
+            return words.all(|word| !word.starts_with('-'));
         }
         let optional = part
             .strip_prefix('[')
@@ -456,11 +505,38 @@ fn unsafe_line(place: Place, line: &str, text: &str) -> Option<String> {
     (!dry && !listed).then(|| format!("{place:?} `{line}` is not known to lose nothing"))
 }
 
-/// Reports whether `part`, a text between backticks, is a command line: its
-/// first word is a program, and no value of a setting follows it.
+/// Reports whether `part`, a text between backticks, is to be a command of
+/// the list: it holds a space, and [`QUOTED`] does not name it.
 fn is_command(part: &str) -> bool {
-    let first = part.split(' ').next().unwrap_or_default();
-    part.contains(' ') && (["git", "mxv"].contains(&first) || PROGRAMS.contains(&first))
+    part.contains(' ') && !QUOTED.iter().any(|pattern| matches(pattern, part))
+}
+
+/// Returns `text` without the names and paths that stand in quotation marks,
+/// as `multiverse::in_quotes` writes them, because their words are not mxv's. A
+/// quotation mark between backticks belongs to the text there.
+fn without_values(text: &str) -> String {
+    let (mut rest, mut inside) = (String::new(), false);
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        if character == '`' {
+            inside = !inside;
+        }
+        if character != '"' || inside {
+            rest.push(character);
+            continue;
+        }
+        while let Some(character) = characters.next() {
+            match character {
+                '\\' => {
+                    characters.next();
+                }
+                '"' => break,
+                _ => {}
+            }
+        }
+        rest.push_str("VALUE");
+    }
+    rest
 }
 
 /// Reports whether `words`, which follow `git` in a sentence, are a safe git
@@ -504,51 +580,136 @@ fn faults(text: &str) -> Vec<String> {
     once(&FAULTS, text, || faults_of(text))
 }
 
+/// Returns `clause` up to the words that give the rest of it to a person.
+fn own(clause: &str) -> &str {
+    let lower = clause.to_ascii_lowercase();
+    let ends = PERSON.iter().filter_map(|person| lower.find(person));
+    &clause[..ends.min().unwrap_or(clause.len())]
+}
+
+/// Returns each command that `clause` of `text` names and that is not known
+/// to lose nothing, and the words of `clause` outside backticks.
+fn commands(clause: &str, text: &str) -> (Vec<String>, Vec<String>) {
+    let mut faults = Vec::new();
+    let mut prose = String::new();
+    for (index, part) in clause.split('`').enumerate() {
+        if index % 2 == 0 {
+            prose.push_str(part);
+        } else if is_command(part) {
+            faults.extend(unsafe_line(Place::Words, part, text));
+        }
+    }
+    let words: Vec<String> = prose
+        .split(|character: char| !(character.is_alphanumeric() || "/._-".contains(character)))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    faults.extend(words.windows(2).enumerate().filter_map(|(at, pair)| {
+        // `a git checkout` is a thing, and `git fetch can` a subject.
+        let noun = at > 0 && ["a", "an", "each", "no", "the"].contains(&words[at - 1].as_str());
+        let subject = words.get(at + 2).is_some_and(|word| word == "can");
+        let command = !noun
+            && !subject
+            && match pair[0].as_str() {
+                "mxv" => TREE.with_borrow(|tree| tree.find_subcommand(&pair[1]).is_some()),
+                "git" => !PROSE.contains(&pair[1].as_str()) && !safe_in_words(&words[at + 1..]),
+                _ => false,
+            };
+        command.then(|| format!("the words name `{} {}`", pair[0], pair[1]))
+    }));
+    (faults, words)
+}
+
+/// Reports whether `word` starts as one of [`LOSSES`] does.
+fn loses(word: &str) -> bool {
+    LOSSES.iter().any(|loss| word.starts_with(loss))
+}
+
+/// Returns `text` without the one sign-in that an agent runs: the `sign_in` of a
+/// table, which a person approved as it stands. run_failures/tests.rs checks
+/// when a step prints it.
+fn without_approved(text: &str) -> String {
+    let start = "sign in with `";
+    let (Some(from), Some(end)) = (text.find(start), text.find("` that a person approved")) else {
+        return text.to_owned();
+    };
+    let shown = &text[from + start.len()..end];
+    let whole = shown.split_once("`, the sign_in of `[secrets.");
+    if whole.is_some_and(|(sign_in, table)| !sign_in.contains('`') && table.ends_with(']')) {
+        format!("{}{}", &text[..from], text[end..].replacen('`', "", 1))
+    } else {
+        text.to_owned()
+    }
+}
+
 /// Returns what [`faults`] returns for a text that the walk reads first.
 fn faults_of(text: &str) -> Vec<String> {
+    // What the caller's own command deletes in any case, and a retry names.
+    let always = format!("the same command also deletes {REMOVED_TOO}");
+    let text = &without_values(&without_approved(&text.replace(&always, "")));
     let mut faults = Vec::new();
-    for sentence in sentences(text) {
-        let lower = sentence.to_lowercase();
-        if PERSON.iter().any(|person| lower.contains(person)) {
+    for clause in sentences(text) {
+        let own = own(clause);
+        let lower = own.to_lowercase();
+        let only = PERSON_ONLY.iter().filter(|words| lower.contains(**words));
+        faults.extend(only.map(|words| format!("only a person does `{words}`: {clause}")));
+        let (commands, words) = commands(own, text);
+        faults.extend(commands);
+        if lower.contains(UNASKED) {
             continue;
         }
-        let only = PERSON_ONLY.iter().filter(|words| lower.contains(**words));
-        faults.extend(only.map(|words| format!("only a person does `{words}`: {sentence}")));
-        let mut prose = String::new();
-        for (index, part) in sentence.split('`').enumerate() {
-            if index % 2 == 0 {
-                prose.push_str(part);
-            } else if is_command(part) {
-                faults.extend(unsafe_line(Place::Words, part, text));
-            }
-        }
-        let words: Vec<String> = prose
-            .split(|character: char| !(character.is_alphanumeric() || "/._-".contains(character)))
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect();
-        faults.extend(words.windows(2).enumerate().filter_map(|(at, pair)| {
-            // `a git checkout` is a thing, and `git fetch can` a subject.
-            let noun = at > 0 && ["a", "an", "each", "no", "the"].contains(&words[at - 1].as_str());
-            let subject = words.get(at + 2).is_some_and(|word| word == "can");
-            let command = !noun
-                && !subject
-                && match pair[0].as_str() {
-                    "mxv" => TREE.with_borrow(|tree| tree.find_subcommand(&pair[1]).is_some()),
-                    "git" => !PROSE.contains(&pair[1].as_str()) && !safe_in_words(&words[at + 1..]),
-                    _ => false,
-                };
-            command.then(|| format!("the words name `{} {}`", pair[0], pair[1]))
-        }));
-        let losses = words
-            .iter()
-            .filter(|word| LOSSES.iter().any(|loss| word.starts_with(loss)));
+        let losses = words.iter().filter(|word| loses(word));
         faults.extend(
-            losses.map(|word| format!("the words say `{word}` to nobody: {}", sentence.trim())),
+            losses.map(|word| format!("the words say `{word}` to nobody: {}", clause.trim())),
         );
     }
     faults
 }
+
+/// Returns each fault of the message `text`. A message says what mxv found and
+/// did, so it can name a loss, but it tells nobody to make one, and it names
+/// no command that can lose work.
+fn message_faults(text: &str) -> Vec<String> {
+    let text = &without_values(text);
+    let mut faults = Vec::new();
+    for clause in sentences(text) {
+        let own = own(clause);
+        let (commands, words) = commands(own, text);
+        // `mxv run hands over the terminal` says what a command does.
+        let told = |fault: &String| {
+            !fault.starts_with("the words name")
+                || ["then run ", "to run ", "stop it with ", " use "]
+                    .iter()
+                    .any(|verb| {
+                        let named = fault.trim_start_matches("the words name `");
+                        own.contains(&format!("{verb}{}", named.trim_end_matches('`')))
+                    })
+        };
+        faults.extend(commands.into_iter().filter(told));
+        // `delete it`, `or delete it` and `and then delete it` are said to the
+        // reader. After any other word, such as `would`, the verb has a subject.
+        let said =
+            |at: usize| at == 0 || ["and", "or", "then", "first"].contains(&words[at - 1].as_str());
+        faults.extend(words.iter().enumerate().filter_map(|(at, word)| {
+            let told = ORDERS.contains(&word.as_str()) && said(at);
+            told.then(|| format!("the message says to `{word}`: {}", clause.trim()))
+        }));
+        // `x`, y and `delete z`: a list of orders goes on after a comma.
+        for part in own.split(", ").skip(1) {
+            let first = part.split(' ').next().unwrap_or_default();
+            if ORDERS.contains(&first) {
+                faults.push(format!("the message says to `{first}`: {}", clause.trim()));
+            }
+        }
+    }
+    faults
+}
+
+/// The verbs that tell a reader to lose something.
+const ORDERS: &[&str] = &[
+    "abort", "clean", "delete", "discard", "drop", "empty", "erase", "purge", "prune", "remove",
+    "reset", "revert", "truncate", "undo", "wipe",
+];
 
 /// Reports whether a caller who gave `given` can meet `failure`.
 fn arises(failure: &ArchiveFailure, given: Given) -> bool {
@@ -604,7 +765,7 @@ fn steps_of(failure: &dyn Failure) -> Vec<Recovery> {
 /// `refused`.
 fn step_faults(failure: &dyn Failure, steps: Vec<Recovery>, refused: &str) -> Vec<String> {
     let message = failure.to_string();
-    let (mut faults, mut lines) = (Vec::new(), Vec::new());
+    let (mut faults, mut lines) = (message_faults(&message), Vec::new());
     for (index, step) in steps.into_iter().enumerate() {
         let (text, then) = match step {
             Recovery::After { repair, then } => (repair, Some(then)),
@@ -620,6 +781,36 @@ fn step_faults(failure: &dyn Failure, steps: Vec<Recovery>, refused: &str) -> Ve
             }
         };
         let beside = format!("{message}\n{text}");
+        let names = |line: &str| {
+            let of = |verbs: &[&str]| verbs.iter().any(|verb| line.starts_with(verb));
+            let dry = line.ends_with(" --dry-run");
+            let removal = of(&["mxv remove "]) && !of(&["mxv remove --archived "]);
+            let checks = [
+                (
+                    of(&["mxv up ", "mxv down ", "mxv restart "]),
+                    CONTAINER_GOES,
+                ),
+                // An unfinished workspace never ran, and its step says so.
+                (
+                    removal && !message.contains("did not finish the workspace"),
+                    REMOVED_TOO,
+                ),
+                // A removal that stopped after the record had deleted them.
+                (
+                    of(&["mxv remove --archived "])
+                        && !message.contains("then could not delete its"),
+                    "login Keychain",
+                ),
+                (
+                    of(&["mxv grant "]) && !line.ends_with("--list"),
+                    "every workspace of its repository",
+                ),
+            ];
+            let checks = checks.into_iter();
+            let left = checks.filter(|(is, says)| *is && !dry && !text.contains(says));
+            left.map(|(_, says)| format!("`{line}` does not say {says:?}"))
+                .collect::<Vec<_>>()
+        };
         let line = match &then {
             Some(Then::Terminal(call)) => {
                 let line = printed(call);
@@ -634,6 +825,7 @@ fn step_faults(failure: &dyn Failure, steps: Vec<Recovery>, refused: &str) -> Ve
                 if !text.contains("because the") {
                     faults.push(format!("a person's step does not say what goes: `{line}`"));
                 }
+                faults.extend(names(&line));
                 line
             }
             Some(Then::Run(call)) => {
@@ -647,12 +839,14 @@ fn step_faults(failure: &dyn Failure, steps: Vec<Recovery>, refused: &str) -> Ve
                 };
                 faults.extend(self::faults(does));
                 faults.extend(unsafe_line(Place::Step, &line, &beside));
+                faults.extend(names(&line));
                 line
             }
             Some(Then::Retry) => {
                 faults.extend(self::faults(&text));
                 let line = refused.to_owned();
                 faults.extend(unsafe_line(Place::Retry, &line, &beside));
+                faults.extend(names(&line));
                 line
             }
             None | Some(_) => {
@@ -776,10 +970,9 @@ fn callers() -> Vec<String> {
         "mxv remove --archived own",
         &["--delete-volumes", "--yes", "--dry-run"],
     );
-    flagged(
-        "mxv archive --workspace own",
-        &["--force", "--delete-volumes", "--yes", "--dry-run"],
-    );
+    for verb in ["mxv archive --workspace own", "mxv archive"] {
+        flagged(verb, &["--force", "--delete-volumes", "--yes", "--dry-run"]);
+    }
     flagged(
         "mxv restore own",
         &["--force", "--from-origin", "--yes", "--dry-run"],
@@ -801,6 +994,14 @@ fn callers() -> Vec<String> {
         &["--idle 3600s", "--disposable", "--dry-run"],
     );
     lines
+}
+
+/// Returns the caller of `line`, who stands in the workspace `here`.
+fn caller_of(line: &str) -> Caller {
+    let verb = Cli::try_parse_from(split(line)).unwrap().verb;
+    Caller::of(&verb, line.ends_with("--dry-run"), || {
+        Some("here".to_owned())
+    })
 }
 
 #[test]
@@ -829,14 +1030,9 @@ fn an_agent_can_run_only_the_commands_that_lose_nothing() {
     }
     let callers: Vec<(String, Caller)> = callers()
         .into_iter()
-        .flat_map(|line| {
-            let verb = Cli::try_parse_from(split(&line)).unwrap().verb;
-            let dry_run = line.ends_with("--dry-run");
-            let of = |services| (line.clone(), Caller::of(&verb, dry_run, || services));
-            let (without, with) = (of(false), of(true));
-            // A workspace with service data has another caller of a removal.
-            let same = without.1 == with.1;
-            std::iter::once(without).chain((!same).then_some(with))
+        .map(|line| {
+            let caller = caller_of(&line);
+            (line, caller)
         })
         .collect();
     for failure in every() {
@@ -906,13 +1102,140 @@ fn the_check_finds_a_command_that_it_does_not_know_and_words_that_lose_work() {
         "tidy up with git branch -D old",
         "delete the directory",
         "finish it, or abort it",
+        "start over with `dropdb app`",
+        "tidy up with `find data -type f -exec shred`",
+        "stop it with `pkill -9 python`",
+        "empty the directory",
+        "truncate the log",
+        "undo the change",
+        "free the entry with git stash drop, and let a person look at the rest",
+        "free the entry with `git stash drop`, and let a person look at the rest",
+        "start it with `mxv up --workspace own --reset`",
     ] {
         assert!(!faults(text).is_empty(), "{text}");
     }
     for text in [
         "put the directory back, because git keeps its entry",
         "Finish it. Only a person decides to abort it.",
+        "finish it, and let a person abort it with `git merge --abort`",
+        "drop no entry without asking a person",
+        r#"move the path "drop\"it\u{60}" away"#,
+        "set `max_disposable = \"50GiB\"` in the file",
     ] {
         assert!(faults(text).is_empty(), "{text}: {:?}", faults(text));
+    }
+}
+
+#[test]
+fn the_check_finds_a_message_that_tells_the_reader_to_lose_something() {
+    for text in [
+        "the cluster was made by another version; install it, or delete the directory",
+        "stop the workspace, delete the directory, and start it",
+        "delete the file",
+        "it stays until `docker volume rm data` runs",
+        "to end it, then run mxv remove",
+    ] {
+        assert!(!message_faults(text).is_empty(), "{text}");
+    }
+    for text in [
+        "the removal would delete the directory",
+        "mxv could not delete the file, and it deleted the others",
+        r#"the directory "delete" is there"#,
+    ] {
+        let faults = message_faults(text);
+        assert!(faults.is_empty(), "{text}: {faults:?}");
+    }
+}
+
+/// Returns the lines of the steps that `line` gets when `failure` stops it, a
+/// person's after `person: ` and the caller's own command as `retry`.
+fn told(line: &str, failure: &MxvFailure) -> Vec<String> {
+    let steps = steps_of(failure);
+    let told = caller_of(line).steps(failure.code(), steps.clone());
+    let told = told.map_or(steps, |told| {
+        std::iter::once(told.recovery)
+            .chain(told.alternatives)
+            .collect()
+    });
+    told.into_iter()
+        .map(|step| match step {
+            Recovery::Run(call)
+            | Recovery::After {
+                then: Then::Run(call),
+                ..
+            } => printed(&call),
+            Recovery::After {
+                then: Then::Terminal(call),
+                ..
+            } => format!("person: {}", printed(&call)),
+            Recovery::Retry
+            | Recovery::After {
+                then: Then::Retry, ..
+            } => "retry".to_owned(),
+            other @ (Recovery::Terminal(_)
+            | Recovery::Program { .. }
+            | Recovery::After { .. }
+            | Recovery::Hint(_)
+            | Recovery::None { .. }
+            | _) => format!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_held_lock_gives_the_callers_own_command_unless_a_flag_of_it_can_lose_work() {
+    let held = || MxvFailure::from(multiverse::Error::Busy { path: "/l".into() });
+    for line in [
+        "mxv remove own --yes",
+        "mxv sweep --yes",
+        "mxv repair own --yes",
+        "mxv clean own --yes",
+        "mxv clean --all --idle 60s",
+        "mxv new own --repo app",
+        "mxv archive --yes",
+        "mxv restart --workspace own",
+    ] {
+        assert_eq!(told(line, &held()), ["retry"], "{line}");
+    }
+    for (line, words) in [
+        ("mxv remove own --force --yes", "mxv remove own --force"),
+        (
+            "mxv remove own --delete-volumes",
+            "mxv remove own --delete-volumes",
+        ),
+        ("mxv clean own --disposable", "mxv clean own --disposable"),
+        ("mxv repair --orphans", "mxv repair --orphans"),
+        (
+            "mxv archive --force --yes",
+            "mxv archive --workspace here --force",
+        ),
+        (
+            "mxv archive --delete-volumes",
+            "mxv archive --workspace here --delete-volumes",
+        ),
+    ] {
+        let steps = [format!("{words} --dry-run"), format!("person: {words}")];
+        assert_eq!(told(line, &held()), steps, "{line}");
+    }
+}
+
+#[test]
+fn a_state_that_changed_since_the_request_gives_a_person_the_command() {
+    let name = || "own".to_owned();
+    for failure in [
+        MxvFailure::Changed { name: name() },
+        MxvFailure::Replaced {
+            name: name(),
+            id: "w-1".to_owned(),
+        },
+        MxvFailure::from(multiverse::Error::StateChanged {
+            name: "own".parse().unwrap(),
+        }),
+    ] {
+        assert_eq!(
+            told("mxv remove own --yes", &failure),
+            ["mxv remove own --dry-run", "person: mxv remove own"],
+            "{failure:?}"
+        );
     }
 }
