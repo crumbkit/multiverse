@@ -499,6 +499,37 @@ fn two_concurrent_secret_grants_keep_both_additions() {
 }
 
 #[test]
+fn a_secret_grant_whose_lock_another_grant_holds_is_grants_busy_and_changes_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    granted_both(state.path(), &scope());
+    let file = secrets_path(state.path(), &scope());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test compares the grant file before and after the busy grant"
+    )]
+    let bytes = || std::fs::read(&file).unwrap();
+    let before = bytes();
+    let lock = file.with_extension("json.lock");
+    let _held = crate::record::store::take_lock(&lock, Duration::ZERO, &|| false)
+        .unwrap()
+        .unwrap();
+
+    let busy = grant_secrets(
+        state.path(),
+        &scope(),
+        &reads(&[("web", secret("TOKEN", "op://acme/web/token"))]),
+        std::time::UNIX_EPOCH + GRANTED_AT,
+        Duration::from_millis(20),
+    );
+
+    assert!(
+        matches!(&busy, Err(PhaseError::GrantsBusy { path, .. }) if path == &lock),
+        "{busy:?}"
+    );
+    assert_eq!(bytes(), before);
+}
+
+#[test]
 fn a_newer_secret_grant_file_fails_with_its_own_code() {
     let state = tempfile::tempdir().unwrap();
     let file = secrets_path(state.path(), &scope());
