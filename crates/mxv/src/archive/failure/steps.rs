@@ -76,6 +76,7 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
                 Recovery::Run(Call::new(&["archive"]).value("workspace", name)).into()
             }
             Finisher::Repair => repaired(name, lost).into(),
+            Finisher::Abandon => abandoned(name),
         },
         ArchiveFailure::PinsGone { name, lost, given } => {
             if lost.is_empty() {
@@ -105,7 +106,11 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
                 delete_volumes: false,
                 ..*given
             };
-            Steps::from(Recovery::Run(given.checking().call(&removal(name)))).or(Recovery::after(
+            let look = Steps::from(Recovery::Run(given.checking().call(&removal(name))));
+            if given.dry_run {
+                return look;
+            }
+            look.or(Recovery::after(
                 format!(
                     "check that you need nothing that the archive holds, because the command deletes {ARCHIVE_GOES}; the docker volumes stay with the workspace {workspace}"
                 ),
@@ -125,9 +130,8 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
                 &removal(name),
             )
         }
-        ArchiveFailure::WorkspaceChanged { name, given } => after_a_look(
+        ArchiveFailure::WorkspaceChanged { name, given } => again(
             "look at the workspace as it now stands",
-            &goes(*given, &archive(name)),
             *given,
             &archive(name),
         ),
@@ -392,7 +396,7 @@ fn finish_restore(name: &str, gone: Option<&PathBuf>) -> Steps {
     let first = match gone {
         Some(gone) => after(
             format!(
-                "put the directory {} back when you still have it; without it, the dry run names what to remove first",
+                "put the directory {} back when you still have it; without it, the dry run fails and names the steps that are left",
                 seen(gone)
             ),
             check,
@@ -413,6 +417,21 @@ fn put_back(lost: &[PathBuf]) -> String {
         "put {} back, because the pins of the archive's commits were there",
         lost.join(" and ")
     )
+}
+
+/// Returns the steps that abandon the archive `name`, which stopped before it
+/// deleted a checkout. The archive can hold the only copy of work that the
+/// workspace has lost since, so a person abandons it.
+fn abandoned(name: &str) -> Steps {
+    let check = Call::typed(vec![
+        "repair".to_owned(),
+        name.to_owned(),
+        "--dry-run".to_owned(),
+    ]);
+    Steps::from(Recovery::Run(check)).or(Recovery::after(
+        "check that the workspace holds every commit and file that you need, because the command deletes the archive's record, its pins, which keep commits and uncommitted work, and its copies of ignored files, and leaves the workspace as it stands",
+        Then::Terminal(repair(name)),
+    ))
 }
 
 /// Returns the repair of the unfinished archive `name`, after `lost`, which
@@ -476,7 +495,7 @@ fn unkeepable(name: &str, manifest: &[String], given: Given) -> Steps {
         )
     };
     again(
-        "do what this error says for each item",
+        "finish, commit, push or move out each item that this error lists, and abort, discard or delete nothing without asking a person",
         given,
         &archive(name),
     )
@@ -518,11 +537,15 @@ fn manifest_disposable(name: &str, paths: &[String], given: Given) -> Steps {
     } else {
         ""
     };
-    again(
-        "move the paths that this error lists out of the workspace, to a directory that you keep",
-        given,
-        &archive(name),
-    )
+    let moved =
+        "move the paths that this error lists out of the workspace, to a directory that you keep";
+    // With `--delete-volumes` the archive itself is a step below, for a
+    // person, so its dry run comes first and no retry.
+    Steps::from(if given.loses() {
+        after(moved, given.checking().call(&archive(name)))
+    } else {
+        retry_after(moved)
+    })
     .or(Recovery::after(
         format!(
             "check that you need nothing in {paths}, stop the workspace's units and leave its directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the archive still follows it"

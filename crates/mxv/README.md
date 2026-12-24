@@ -3187,13 +3187,14 @@ you push them.
 ### What refuses an archive
 
 `mxv archive` refuses with `mxv::archive::unkeepable`, changes nothing and
-lists every item that an archive cannot keep, each with what to do about it.
+lists every item that an archive cannot keep, each with what keeps it. What
+loses an item, such as an abort, is a person's choice, and the line says so.
 Everything else in the workspace is kept, and `--force` archives it and loses
 only the listed items. These refuse:
 
 - A file of the uncommitted work, or an ignored file, is larger than
   `archive_max_file` in the config file, which is 100 MiB unless you set it.
-  Move the file or delete it.
+  Move the file out of the workspace, or delete it.
 - An ignored path holds a git repository, or is a socket.
 - The workspace's directory holds a file that mxv cannot copy, such as a
   socket.
@@ -3213,7 +3214,7 @@ only the listed items. These refuse:
   submodule holds a repository.
 - A rebase, merge, cherry-pick, revert or bisect stands paused. Its state lives
   in the git directory that the archive deletes. The failure names the git
-  command that finishes it and the one that aborts it.
+  command that finishes it, and the one with which a person can abort it.
 
 A restored clone does not initialise its submodules, and the restore warns
 about each one with the command that initialises it. A worktree with an
@@ -3365,7 +3366,7 @@ A restore refuses, and builds nothing, with these codes:
 | `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, or a restore that stopped after the question left a directory that the question did not name, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
 | `mxv::restore::branch_moved` | A worktree's branch points at another commit than the archive pinned. Give the branch another name, which keeps its commits, and restore again. |
 | `mxv::restore::commit_missing` | No repository that mxv can read holds the pinned commit. |
-| `mxv::restore::unfinished` | The archive stopped partway. `mxv archive -w NAME` finishes it, or `mxv repair NAME` abandons it, moves it aside or finishes it under a dated name, as the next step says. |
+| `mxv::restore::unfinished` | The archive stopped partway. `mxv archive -w NAME` finishes it, or `mxv repair NAME` moves it aside or finishes it under a dated name, as the next step says. When the archive stopped before it deleted a checkout, the repair abandons it and deletes its pins and files, so a person runs it after its dry run. |
 | `mxv::restore::root_file_changed` | A file of the archive differs from its recorded digest. |
 | `mxv::restore::ignored_damaged` | The archive's copy of an ignored file, such as `app/.env`, is missing or differs from its recorded digest. Put the archive's tar back, or `mxv restore NAME --force` restores the workspace without those files and lists them as lost. |
 | `mxv::restore::ignored_taken` | The rebuilt workspace already holds something at the path of an ignored file. Find what wrote those paths, then restore again. |

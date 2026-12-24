@@ -150,6 +150,13 @@ impl RemoveUnfinished {
     fn archive_message(&self, archive: HoldingArchive, directory: &Path) -> String {
         let name = &self.name;
         let (state, order) = match archive {
+            HoldingArchive::Stopped(StoppedArchive {
+                finisher: Finisher::Repair | Finisher::Abandon,
+                ..
+            }) => (
+                "stopped partway, a repair moves it aside or finishes it,",
+                ". To delete what remains, take each next step in order",
+            ),
             HoldingArchive::Stopped(_) => (
                 "stopped partway",
                 ". To delete what remains, take each next step in order",
@@ -283,7 +290,7 @@ impl RemoveUnfinished {
         let volumes = !self.left.volumes.is_empty();
         let first = Recovery::Run(match archive.finisher {
             Finisher::Archive => Call::new(&["archive"]).value("workspace", name),
-            Finisher::Repair => Call::new(&["repair"]).value("name", name),
+            Finisher::Repair | Finisher::Abandon => Call::new(&["repair"]).value("name", name),
         });
         let first = Steps::from(first);
         let sweep = |check: String| self.swept(check);
@@ -314,7 +321,7 @@ impl RemoveUnfinished {
             // included, so the sweep that deletes the archive keeps them.
             StoppedArchive {
                 same: true,
-                finisher: Finisher::Repair,
+                finisher: Finisher::Repair | Finisher::Abandon,
             } => first
                 .or(Recovery::after(
                     "once the archive is aside, check that you need no archive that a repair moved aside and nothing else that no record names, because the command deletes each such archive with the only copies of its files, and all else that no record names, service data and what other removed workspaces left included, and keeps docker data volumes",

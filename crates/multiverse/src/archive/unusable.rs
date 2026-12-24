@@ -36,6 +36,9 @@ pub enum UnusableReason {
     /// The worktree has no `.git`, because an earlier removal stopped
     /// partway, and git reads another repository there.
     RemovalStopped,
+    /// The checkout is a worktree, and a `.git` directory of another
+    /// repository, such as `git init` makes, is in place of its `.git` file.
+    GitReplaced,
     /// git reads the checkout, and its `HEAD` names no commit, such as on a
     /// branch before its first commit.
     NoCommit,
@@ -82,6 +85,7 @@ impl fmt::Display for UnusableReason {
             | Self::GitFileLost
             | Self::GitGone
             | Self::NotListedHead
+            | Self::GitReplaced
             | Self::GitUnreadable
             | Self::NoCommit => formatter.write_str("its HEAD names no commit"),
             Self::RemovalStopped => {
@@ -120,6 +124,9 @@ impl<B: Backend> Workspaces<B> {
     /// names no commit.
     pub(super) fn why_no_commit(&self, checkout: &Checkout, head: &Head) -> UnusableReason {
         let git = checkout.path.join(".git").symlink_metadata();
+        if checkout.made.is_worktree() && git.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
+            return UnusableReason::GitReplaced;
+        }
         let unread = if git.is_err() {
             UnusableReason::GitGone
         } else if head.toplevel.is_none() {

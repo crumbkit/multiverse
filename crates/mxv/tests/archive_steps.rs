@@ -699,6 +699,82 @@ fn a_worktree_whose_directory_is_gone_gets_no_command_that_drops_its_commits() {
 }
 
 #[test]
+fn a_locked_worktree_whose_directory_is_gone_keeps_its_lock_until_it_is_back() {
+    let setup = Setup::of(Kind::Worktree);
+    git(&setup.checkout(), &["switch", "--quiet", "--detach"]);
+    let commit = setup.commit();
+    let at = setup.checkout();
+    git(&setup.source(), &["worktree", "lock", at.to_str().unwrap()]);
+    let aside = setup.moved(&at);
+
+    let gone = setup.refused(ARCHIVE, UNUSABLE);
+
+    only_words(&gone);
+    assert!(
+        repair(&gone[0]).starts_with("put the directory "),
+        "{gone:?}"
+    );
+    git(&setup.source(), &["worktree", "prune"]);
+    fs::rename(aside, &at).unwrap();
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+    run_git(&steps[0], "");
+    setup.follow(&steps[0], ARCHIVE);
+    setup.done(RESTORE);
+    assert_eq!(setup.head(), commit);
+}
+
+#[test]
+fn a_clone_whose_git_directory_is_somewhere_else_gets_a_text_of_its_own() {
+    let setup = Setup::new();
+    let git_dir = setup.checkout().join(".git");
+    let aside = setup.moved(&git_dir);
+    write(&git_dir, &format!("gitdir: {}\n", aside.display()));
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+    only_words(&steps);
+    assert!(
+        repair(&steps[0]).starts_with("put the .git directory of the clone"),
+        "{steps:?}"
+    );
+    assert!(!repair(&steps[0]).contains("does not list"), "{steps:?}");
+    fs::remove_file(&git_dir).unwrap();
+    fs::rename(aside, &git_dir).unwrap();
+    setup.follow(&steps[0], ARCHIVE);
+}
+
+#[test]
+fn a_worktree_whose_repository_or_git_file_was_replaced_gets_the_old_one_back() {
+    // Another clone is where the repository was.
+    let setup = Setup::of(Kind::Worktree);
+    let aside = setup.moved(&setup.source());
+    git(&setup.root(), &["clone", "--quiet", "origin.git", "app"]);
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+    only_words(&steps);
+    assert!(
+        repair(&steps[0]).starts_with("put back the repository that the worktree"),
+        "{steps:?}"
+    );
+    fs::remove_dir_all(setup.source()).unwrap();
+    fs::rename(aside, setup.source()).unwrap();
+    setup.follow(&steps[0], ARCHIVE);
+
+    // `git init` made a repository over the worktree.
+    let setup = Setup::of(Kind::Worktree);
+    let git_file = setup.checkout().join(".git");
+    let text = fs::read_to_string(&git_file).unwrap();
+    fs::remove_file(&git_file).unwrap();
+    git(&setup.checkout(), &["init", "--quiet"]);
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+    only_words(&steps);
+    assert!(
+        repair(&steps[0]).starts_with("put the .git file of the worktree"),
+        "{steps:?}"
+    );
+    fs::remove_dir_all(&git_file).unwrap();
+    write(&git_file, &text);
+    setup.follow(&steps[0], ARCHIVE);
+}
+
+#[test]
 fn a_worktree_with_a_submodule_says_what_its_deinitialisation_deletes() {
     let setup = Setup::of(Kind::Worktree);
     let origin = setup.root().join("origin.git");
@@ -997,6 +1073,37 @@ fn work_that_an_archive_cannot_keep_is_finished_first_or_lost_by_name() {
 }
 
 #[test]
+fn a_paused_merge_whose_resolution_is_staged_is_finished_and_not_aborted() {
+    let setup = Setup::new();
+    pause_merge(&setup);
+    write(&setup.checkout().join("file"), "resolved\n");
+    git(&setup.checkout(), &["add", "file"]);
+    let (_, refusal) = setup.run(ARCHIVE);
+    let item = refusal["fields"]["items"][0].as_str().unwrap();
+    let (finish, abort) = item
+        .split_once(" Only a person decides to abort it")
+        .unwrap();
+    assert!(!finish.contains("abort"), "{item}");
+    assert!(abort.contains("drops the conflict resolutions"), "{item}");
+    let steps = steps(&refusal);
+    let first = repair(&steps[0]);
+    assert!(
+        first.contains("abort, discard or delete nothing without asking a person"),
+        "{first}"
+    );
+
+    let commit = finish.split('`').nth(1).unwrap();
+    let words: Vec<&str> = commit.split(' ').skip(1).chain(["--no-edit"]).collect();
+    git(Path::new("/"), &words);
+    setup.follow(&steps[0], ARCHIVE);
+    setup.done(RESTORE);
+    assert_eq!(
+        fs::read_to_string(setup.checkout().join("file")).unwrap(),
+        "resolved\n"
+    );
+}
+
+#[test]
 fn an_archive_that_cannot_be_finished_is_moved_aside_by_the_repair() {
     for pins_gone in [true, false] {
         let setup = Setup::new();
@@ -1108,20 +1215,6 @@ fn a_restore_and_a_removal_of_an_unfinished_archive_go_on_after_the_command_that
         assert_eq!(lines(&steps), ["mxv archive --workspace triage"]);
         setup.follow(&steps[0], caller);
 
-        // No checkout is retired, so the repair abandons the archive and the
-        // workspace stays.
-        let setup = Setup::new();
-        setup.stop_restore_before_its_deletion();
-        setup.mark("retiring");
-        let mut live = read_json(&setup.record());
-        let archive = read_json(&setup.archive_record());
-        live["state"] = json!({"retiring": {"archive": archive["id"]}});
-        write(&setup.record(), &live.to_string());
-        let steps = setup.refused(caller, code);
-        assert_eq!(lines(&steps), ["mxv repair triage"]);
-        setup.follow(&steps[0], caller);
-        assert!(setup.checkout().is_dir());
-
         // A newer workspace has the name.
         for state in ["retired", "retiring"] {
             let setup = Setup::new();
@@ -1131,6 +1224,49 @@ fn a_restore_and_a_removal_of_an_unfinished_archive_go_on_after_the_command_that
             let steps = setup.refused(caller, code);
             assert_eq!(lines(&steps), ["mxv repair triage"]);
             setup.follow(&steps[0], caller);
+        }
+    }
+}
+
+#[test]
+fn an_archive_that_stopped_before_it_deleted_a_checkout_is_abandoned_only_by_a_person() {
+    for (caller, code) in [
+        (RESTORE, "mxv::restore::unfinished"),
+        (REMOVE, "mxv::archive::unfinished"),
+    ] {
+        for emptied in [false, true] {
+            let setup = Setup::new();
+            write(&setup.checkout().join(".git/info/exclude"), ".env\n");
+            write(&setup.checkout().join(".env"), "SECRET=1\n");
+            setup.commit();
+            setup.stop_restore_before_its_deletion();
+            setup.mark("retiring");
+            let archive = read_json(&setup.archive_record());
+            let mut live = read_json(&setup.record());
+            live["state"] = json!({"retiring": {"archive": archive["id"]}});
+            write(&setup.record(), &live.to_string());
+            if emptied {
+                // Only the archive holds the commit and `.env` now.
+                fs::remove_dir_all(setup.checkout()).unwrap();
+                fs::create_dir(setup.checkout()).unwrap();
+            }
+
+            let steps = setup.refused(caller, code);
+
+            assert_eq!(
+                lines(&steps),
+                ["mxv repair triage --dry-run", "mxv repair triage"]
+            );
+            setup.looks(&steps[0]);
+            for_a_person(&steps[1]);
+            let check = repair(&steps[1]);
+            for part in ["every commit and file", "record", "pins", "ignored files"] {
+                assert!(check.contains(part), "{check}");
+            }
+            if !emptied {
+                setup.follow(&steps[1], caller);
+                assert!(setup.checkout().join(".env").exists());
+            }
         }
     }
 }
@@ -1225,7 +1361,6 @@ fn each_later_step_of_an_archive_that_a_declared_path_stops_ends_in_an_archive()
         lines(&steps),
         [
             "mxv archive --workspace triage --delete-volumes --dry-run",
-            "mxv archive --workspace triage --delete-volumes",
             "mxv clean triage --disposable --idle 0s",
             "mxv archive --workspace triage --delete-volumes",
             "mxv archive --workspace triage --force --delete-volumes",

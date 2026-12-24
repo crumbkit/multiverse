@@ -552,7 +552,7 @@ fn an_ignored_file_over_the_limit_refuses_the_archive_and_names_itself() {
     assert_eq!(document["code"], "mxv::archive::unkeepable", "{document}");
     assert!(
         document.to_string().contains(
-            "app: the ignored file .env is 9 bytes, over archive_max_file (4 bytes). Move it out of the workspace or delete it."
+            "app: the ignored file .env is 9 bytes, over archive_max_file (4 bytes). Move it out of the workspace. Only a person decides to delete it."
         ),
         "{document}"
     );
@@ -3448,6 +3448,15 @@ fn an_archive_refuses_a_unit_that_started_after_the_question_and_mxv_up_runs_mea
     let (exit, document) = archived;
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::archive::changed", "{document}");
+    // The caller's `--delete-volumes` can lose data, so a person runs it.
+    assert_eq!(
+        document["alternatives"][0]["then"],
+        serde_json::json!({
+            "kind": "terminal",
+            "call": "mxv archive --workspace triage --delete-volumes",
+        }),
+        "{document}"
+    );
     assert_eq!(status["data"][0]["state"], "running", "{status}");
     assert!(
         !docker.logged().contains("volume rm"),
@@ -3455,6 +3464,30 @@ fn an_archive_refuses_a_unit_that_started_after_the_question_and_mxv_up_runs_mea
         docker.logged()
     );
     assert!(setup.checkout().is_dir());
+    setup.archive();
+}
+
+#[test]
+fn a_plain_archive_whose_workspace_changed_while_it_asked_can_run_again() {
+    let setup = Setup::new();
+    let prompted = Prompted::start(&setup, &[]);
+    let (exit, document) = setup.run(&["remove", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = setup.run(&["new", "triage", "--repo", "app"]);
+    assert_eq!(exit, 0, "{document}");
+
+    let shown = prompted.answer("y");
+
+    assert!(shown.contains("mxv::archive::changed"), "{shown}");
+    // The caller gave no flag that can lose work, so the step is the command.
+    assert!(
+        shown.contains(
+            "\"repair\":\"look at the workspace as it now stands\",\"then\":{\"kind\":\"retry\"}"
+        ),
+        "{shown}"
+    );
+    assert!(!shown.contains("alternatives"), "{shown}");
+    setup.archive();
 }
 
 impl Setup {

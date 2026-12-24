@@ -2,7 +2,7 @@ use std::path::Path;
 
 use multiverse::UnusableReason;
 
-use super::{Given, by_hand};
+use super::{Given, by_hand, linked_clone};
 
 /// Returns each reason, with `text` as the text that git or the file system
 /// gave.
@@ -14,6 +14,7 @@ fn reasons(text: &str) -> Vec<UnusableReason> {
         UnusableReason::GitGone,
         UnusableReason::GitFileLost,
         UnusableReason::NotListedHead,
+        UnusableReason::GitReplaced,
         UnusableReason::GitUnreadable,
         UnusableReason::RemovalStopped,
         UnusableReason::NoCommit,
@@ -32,7 +33,12 @@ fn reasons(text: &str) -> Vec<UnusableReason> {
 pub(crate) fn texts(text: &str) -> Vec<String> {
     let path = Path::new(text);
     let texts = reasons(text).into_iter();
-    texts.map(|reason| by_hand(path, path, &reason)).collect()
+    let there = std::env::temp_dir();
+    let locked = UnusableReason::Locked(String::new());
+    texts
+        .map(|reason| by_hand(path, path, &reason))
+        .chain([linked_clone(path), by_hand(&there, path, &locked)])
+        .collect()
 }
 
 #[test]
@@ -44,6 +50,9 @@ fn every_repair_prints_a_path_with_a_line_feed_on_one_line() {
 
 #[test]
 fn only_a_worktree_that_its_repository_lists_gets_a_git_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("my app");
+    std::fs::create_dir(&there).unwrap();
     let (path, source) = (Path::new("/w/my app"), Path::new("/r/my app"));
     let commands: Vec<String> = reasons("a b")
         .iter()
@@ -52,13 +61,11 @@ fn only_a_worktree_that_its_repository_lists_gets_a_git_command() {
             text.split('`').nth(1).map(str::to_owned)
         })
         .collect();
-    assert_eq!(
-        commands,
-        [
-            "git -C '/r/my app' worktree repair",
-            "git -C '/r/my app' worktree unlock '/w/my app'",
-        ]
-    );
+    // Nothing is at `/w/my app`, so the lock stays.
+    assert_eq!(commands, ["git -C '/r/my app' worktree repair"]);
+    let locked = by_hand(&there, source, &UnusableReason::Locked(String::new()));
+    let unlock = format!("`git -C '/r/my app' worktree unlock '{}'`", there.display());
+    assert!(locked.contains(&unlock), "{locked}");
 }
 
 #[test]

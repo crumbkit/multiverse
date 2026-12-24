@@ -50,6 +50,12 @@ impl Given {
         Self::of_bits(if dry_run { 31 } else { 15 })
     }
 
+    /// Returns `mxv` with `words` and these flags.
+    #[cfg(test)]
+    pub(crate) fn call_for_test(self, words: &[&str]) -> Call {
+        self.call(words)
+    }
+
     /// Returns these flags without those that `verb` does not take: `archive`,
     /// `restore` or `remove`.
     #[cfg(test)]
@@ -491,7 +497,14 @@ impl<'a> Asked<'a> {
         let path = self
             .checkout(folder)
             .map_or_else(|| PathBuf::from(folder), |checkout| checkout.path);
-        let source = self.checkout(folder).map(|checkout| checkout.source);
+        let checkout = self.checkout(folder);
+        let clone = checkout
+            .as_ref()
+            .is_some_and(|checkout| !checkout.made.is_worktree());
+        if clone && *reason == UnusableReason::NotListed {
+            return vec![Repair::Hand(linked_clone(&path))];
+        }
+        let source = checkout.map(|checkout| checkout.source);
         vec![Repair::Hand(by_hand(
             &path,
             source.as_deref().unwrap_or(&path),
@@ -550,6 +563,15 @@ fn gone(workspace: &Workspace) -> PathBuf {
         .clone()
 }
 
+/// Returns the repair of the clone at `path`, whose `.git` is no directory,
+/// as when its git directory is somewhere else.
+fn linked_clone(path: &Path) -> String {
+    format!(
+        "put the .git directory of the clone {} back in it, because its .git is no directory, and an archive reads only a clone that holds its repository itself",
+        seen(path)
+    )
+}
+
 /// Returns the repair by hand of the checkout at `path`, whose repository is
 /// `source` when it is a worktree, and which an archive cannot read for
 /// `reason`. It holds a git command only where mxv read what makes the command
@@ -566,8 +588,13 @@ fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
             "write the .git file of the worktree {at} with {}",
             git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
         ),
+        // The lock keeps git from pruning its entry of the worktree, which can
+        // be all that names a commit, so the directory comes back first.
+        UnusableReason::Locked(_) if !path.is_dir() => format!(
+            "put the directory {at} back, which is gone, and leave the lock of the worktree until then"
+        ),
         UnusableReason::Locked(_) => format!(
-            "when nothing else uses the checkout, unlock it with {}",
+            "when nothing else uses the checkout {at}, whose directory is there, unlock it with {}",
             git_in(
                 source,
                 &[&"worktree", &"unlock", &path],
@@ -583,13 +610,16 @@ fn by_hand(path: &Path, source: &Path, reason: &UnusableReason) -> String {
             "put the .git of the checkout {at} back as it was, because it is there and git cannot read a repository through it"
         ),
         UnusableReason::NotListedHead | UnusableReason::NotListed => format!(
-            "make the checkout {at} one that git knows, because git does not list it as a checkout of {repository}: put back what git kept about it, and keep a copy of its files before you change it"
+            "put back the repository that the worktree {at} was made from when another one is at {repository} now, or else what git kept there about the worktree, because the repository at {repository} does not list it; keep a copy of the worktree's files first"
+        ),
+        UnusableReason::GitReplaced => format!(
+            "put the .git file of the worktree {at} back, because a .git directory of another repository is in its place; keep that directory somewhere else when you need it"
         ),
         UnusableReason::NoCommit => format!(
             "give the checkout {at} a commit, because its HEAD names none: commit to its branch, or save its files and switch it to a branch that holds a commit"
         ),
         UnusableReason::Submodule(submodule) => format!(
-            "push the commits of the submodule {} in {at}, copy its ignored files somewhere else, and then deinitialise it with git, which deletes every file in it",
+            "push the commits of the submodule {} in {at}, and copy its ignored files somewhere else. Only a person decides to deinitialise it with git, which deletes every file in it",
             printable(submodule)
         ),
         UnusableReason::Link(link) => format!(

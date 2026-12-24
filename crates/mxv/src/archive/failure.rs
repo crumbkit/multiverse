@@ -119,10 +119,14 @@ pub(crate) enum Holder {
 pub(crate) enum Finisher {
     /// `mxv archive -w NAME` finishes or resumes the archive.
     Archive,
-    /// `mxv repair NAME` deals with the archive: it abandons one that
-    /// deleted no checkout, moves one aside, or finishes one under a dated
-    /// name beside a newer workspace.
+    /// `mxv repair NAME` moves the archive aside, or finishes it, such as
+    /// under a dated name beside a newer workspace. It deletes nothing.
     Repair,
+    /// `mxv repair NAME` abandons the archive, which stopped before it
+    /// deleted a checkout: it deletes the archive's record, pins and copies
+    /// of ignored files. It asks only that each checkout's directory is
+    /// there, so the archive can hold the only copy of work.
+    Abandon,
 }
 
 impl Finisher {
@@ -142,8 +146,9 @@ impl Finisher {
         let found = broken
             .into_iter()
             .find(|broken| broken.name == name.as_str());
-        match found.and_then(|broken| broken.repair) {
-            Some(health::Repair::Repair(_)) => Self::Repair,
+        match found.map(|broken| (broken.problem, broken.repair)) {
+            Some((health::Problem::ArchiveNotStarted, _)) => Self::Abandon,
+            Some((_, Some(health::Repair::Repair(_)))) => Self::Repair,
             _ => Self::Archive,
         }
     }
@@ -597,7 +602,10 @@ impl fmt::Display for ArchiveFailure {
                 match finisher {
                     Finisher::Archive => Ok(()),
                     Finisher::Repair => formatter.write_str(
-                        "; a repair abandons it, moves it aside or finishes it under a dated name, and says which before it asks",
+                        "; a repair finishes it, or moves it aside and deletes nothing",
+                    ),
+                    Finisher::Abandon => formatter.write_str(
+                        " before it deleted a checkout; a repair abandons it, which deletes its record, its pins and its copies of ignored files, and leaves the workspace as it stands",
                     ),
                 }
             }
@@ -716,17 +724,13 @@ pub(crate) fn size(bytes: u64) -> String {
     )
 }
 
-/// Returns the line of the refusal that names `item`, with what the
-/// person can do about it.
+/// Returns the line of the refusal that names `item`, with what keeps it,
+/// from [`remedy::of`].
 fn item_line(item: &Unkept) -> String {
-    let folder = &item.folder;
+    let remedy = remedy::of(&item.dir, &item.kind);
     match &item.kind {
-        UnkeptKind::Paused { at, operation } => {
-            let remedy = remedy::paused(&item.dir, at, *operation);
-            format!("{item}. {remedy}")
-        }
         UnkeptKind::TooLarge {
-            path: file,
+            path,
             bytes,
             most,
             status,
@@ -738,34 +742,21 @@ fn item_line(item: &Unkept) -> String {
                 _ => "the file",
             };
             format!(
-                "{folder}: {what} {file} is {}, over archive_max_file ({}). Move it out of the workspace or delete it.",
+                "{}: {what} {path} is {}, over archive_max_file ({}). {remedy}",
+                item.folder,
                 size(*bytes),
                 size(*most)
             )
         }
-        UnkeptKind::Nested { .. } => format!(
-            "{item}. Push it to a remote of its own and move it out of the workspace, or add it as a submodule."
-        ),
-        UnkeptKind::Submodule { .. } => {
-            format!("{item}. Commit and push that work in the submodule, or discard it.")
+        UnkeptKind::Root { entry } => {
+            format!("root: {entry} is an entry that mxv cannot copy, such as a socket. {remedy}")
         }
-        UnkeptKind::Hidden {
-            path: file,
-            skip_worktree,
-        } => {
-            let flag = if *skip_worktree {
-                "--no-skip-worktree"
-            } else {
-                "--no-assume-unchanged"
-            };
-            format!("{item}. {}", remedy::hidden(&item.dir, file, flag))
-        }
-        UnkeptKind::Ignored { .. } | UnkeptKind::Unlisted { .. } => {
-            format!("{item}. Move it out of the workspace or delete it.")
-        }
-        UnkeptKind::Root { entry } => format!(
-            "root: {entry} is an entry that mxv cannot copy, such as a socket. Delete it, or stop what made it."
-        ),
-        _ => item.to_string(),
+        UnkeptKind::Paused { .. }
+        | UnkeptKind::Nested { .. }
+        | UnkeptKind::Submodule { .. }
+        | UnkeptKind::Hidden { .. }
+        | UnkeptKind::Unlisted { .. }
+        | UnkeptKind::Ignored { .. }
+        | _ => format!("{item}. {remedy}"),
     }
 }

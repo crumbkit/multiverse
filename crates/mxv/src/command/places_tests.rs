@@ -635,6 +635,6 @@ fn a_submodule_path_with_a_backtick_prints_the_backtick_as_an_escape() {
     let text = remedy::paused(Path::new("/w/app"), value, Operation::Merge);
     assert_eq!(
         text,
-        "Finish or abort it in /w/app/x\\u{60} echo two;echo '."
+        "Finish it in /w/app/x\\u{60} echo two;echo '. Only a person decides to abort it, which drops the conflict resolutions and every other change made since it paused."
     );
 }

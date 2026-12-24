@@ -1,13 +1,12 @@
-use clap::CommandFactory as _;
-use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
 use std::path::PathBuf;
 
 use multiverse::phase::host::TableEntry;
 
 use super::failure::{Finisher, Given, Holder, Occupant, PinHolder, Repair, repair_texts};
 use super::{ArchiveFailure, ancestors, finish_question, volumes_clause};
-use crate::cli::Cli;
 use crate::failures::rendered;
+
+mod safe;
 
 fn entry(pid: u32, parent: u32) -> TableEntry {
     TableEntry::new(pid, parent, pid, Some(PathBuf::from("/tmp")), None)
@@ -119,13 +118,15 @@ fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
             given,
         },
     ]);
-    cases.extend([Finisher::Archive, Finisher::Repair].map(|finisher| {
-        ArchiveFailure::Unfinished {
-            name: name(),
-            finisher,
-            lost: Vec::new(),
-        }
-    }));
+    cases.extend(
+        [Finisher::Archive, Finisher::Repair, Finisher::Abandon].map(|finisher| {
+            ArchiveFailure::Unfinished {
+                name: name(),
+                finisher,
+                lost: Vec::new(),
+            }
+        }),
+    );
     cases.extend([
         ArchiveFailure::PinsGone {
             name: name(),
@@ -184,13 +185,15 @@ fn restore_cases(given: Given) -> Vec<ArchiveFailure> {
         },
         ArchiveFailure::RestoreNotFound { name: name() },
     ];
-    cases.extend([Finisher::Archive, Finisher::Repair].map(|finisher| {
-        ArchiveFailure::RestoreUnfinished {
-            name: name(),
-            finisher,
-            lost: Vec::new(),
-        }
-    }));
+    cases.extend(
+        [Finisher::Archive, Finisher::Repair, Finisher::Abandon].map(|finisher| {
+            ArchiveFailure::RestoreUnfinished {
+                name: name(),
+                finisher,
+                lost: Vec::new(),
+            }
+        }),
+    );
     cases.extend(
         [
             Occupant::Workspace,
@@ -279,122 +282,6 @@ pub(crate) fn cases() -> Vec<ArchiveFailure> {
     cases
 }
 
-/// Returns the command line of `step` and whether an agent can run it, with
-/// `None` for the line of the refused command itself.
-fn runnable(step: &Recovery) -> (bool, Option<String>) {
-    let printed = |call: &Call| Some(call.render(&mut Cli::command()).unwrap());
-    match step {
-        Recovery::Run(call)
-        | Recovery::After {
-            then: Then::Run(call),
-            ..
-        } => (true, printed(call)),
-        Recovery::Terminal(call)
-        | Recovery::After {
-            then: Then::Terminal(call),
-            ..
-        } => (false, printed(call)),
-        Recovery::Program { .. }
-        | Recovery::Retry
-        | Recovery::After { .. }
-        | Recovery::Hint(_)
-        | Recovery::None { .. }
-        | _ => (true, None),
-    }
-}
-
-/// Reports whether the command `line` can lose work: a removal, a clean, a
-/// sweep of what no record names, a restore that a step names, because it
-/// then deletes the archive, or a flag that leaves work out or deletes data.
-fn loses(line: &str) -> bool {
-    let words: Vec<&str> = line.split(' ').collect();
-    let any = |names: &[&str]| words.iter().any(|word| names.contains(word));
-    !any(&["--dry-run"])
-        && (["remove", "clean", "restore"].contains(&words[1])
-            || any(&[
-                "--force",
-                "--from-origin",
-                "--archived",
-                "--delete-unmerged",
-                "--delete-volumes",
-                "--delete-aside",
-                "--orphans",
-            ]))
-}
-
-/// Checks the steps of `failure`, whose caller gave `given`: a step that can
-/// lose work is one for a person, has no `--yes`, says what goes, and is not
-/// the first.
-fn check_steps(failure: &dyn Failure, given: Option<Given>) {
-    let mut steps = vec![failure.recovery()];
-    steps.extend(failure.alternatives());
-    for (index, step) in steps.iter().enumerate() {
-        let (runnable, line) = runnable(step);
-        let changed = failure.code() == super::ARCHIVE_CHANGED;
-        let lossy = match &line {
-            Some(line) => loses(line),
-            // The refused command again keeps every flag of the caller.
-            None => given.is_some_and(|given| given.loses() || changed),
-        };
-        let case = format!("{given:?}: {steps:#?}");
-        if let Recovery::After { repair, .. } = step {
-            for word in ["--force", "deinit", "reset", "checkout -", "clean -"] {
-                assert!(!repair.contains(&format!("{word}`")), "{case}");
-                assert!(!repair.contains(&format!(" {word} ")), "{case}");
-            }
-        }
-        if !lossy {
-            continue;
-        }
-        assert!(!runnable, "an agent can run step {index}: {case}");
-        assert!(index > 0, "the first step loses work: {case}");
-        let line = line.unwrap();
-        assert!(!line.contains("--yes"), "{line}: {case}");
-        let Recovery::After { repair, .. } = step else {
-            panic!("step {index} does not say what goes: {case}");
-        };
-        assert!(repair.contains("because the"), "step {index}: {case}");
-    }
-}
-
-#[test]
-fn no_step_that_can_lose_work_is_one_that_an_agent_can_run() {
-    for bits in 0..32_u8 {
-        let given = Given::of_bits(bits);
-        for case in archive_cases(given) {
-            check_steps(&case, Some(given.for_verb("archive")));
-        }
-        for case in restore_cases(given) {
-            check_steps(&case, Some(given.for_verb("restore")));
-        }
-    }
-    for case in cases() {
-        check_steps(&case, None);
-    }
-    for case in crate::failures::unfinished::tests::cases() {
-        check_steps(&case, None);
-    }
-}
-
-#[test]
-fn the_check_knows_each_command_that_can_lose_work() {
-    for line in [
-        "mxv archive --workspace own --force",
-        "mxv archive --workspace own --delete-volumes",
-        "mxv restore own",
-        "mxv restore own --from-origin --yes",
-        "mxv remove own",
-        "mxv clean own --disposable",
-        "mxv repair --orphans",
-    ] {
-        assert!(loses(line), "{line}");
-        assert!(!loses(&format!("{line} --dry-run")), "{line}");
-    }
-    for line in ["mxv archive --workspace own", "mxv repair own", "mxv list"] {
-        assert!(!loses(line), "{line}");
-    }
-}
-
 /// The code, the exit code, the steps and the fields of each case.
 const ARCHIVE_FAILURES: &str = r#"mxv::archive::not_found exits 1
   recovery Run(Call { target: Command { path: ["list"], args: [] }, slot: None, root: [] })
@@ -408,7 +295,7 @@ mxv::archive::name_taken exits 1
   alternative After { repair: "check that the workspace holds every commit and file that you need, because the command restores nothing more and deletes the archive that the workspace was restored from, with its pins and its copies of the workspace's files", then: Terminal(Call { target: Typed(["restore", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::name_taken exits 1
-  recovery After { repair: "put the directory /work/triage/app back when you still have it; without it, the dry run names what to remove first", then: Run(Call { target: Typed(["restore", "triage", "--dry-run"]), slot: None, root: [] }) }
+  recovery After { repair: "put the directory /work/triage/app back when you still have it; without it, the dry run fails and names the steps that are left", then: Run(Call { target: Typed(["restore", "triage", "--dry-run"]), slot: None, root: [] }) }
   alternative After { repair: "check that the workspace holds every commit and file that you need, because the command restores nothing more and deletes the archive that the workspace was restored from, with its pins and its copies of the workspace's files", then: Terminal(Call { target: Typed(["restore", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::name_taken exits 1
@@ -436,12 +323,12 @@ mxv::archive::mirror_missing exits 1
   field folder = Text("app")
   field mirror = Text("/mirrors/app.git")
 mxv::archive::unkeepable exits 1
-  recovery After { repair: "do what this error says for each item", then: Retry }
+  recovery After { repair: "finish, commit, push or move out each item that this error lists, and abort, discard or delete nothing without asking a person", then: Retry }
   alternative After { repair: "check that you need none of what goes, because the command loses each item that this error lists", then: Terminal(Call { target: Typed(["archive", "--workspace", "triage", "--force"]), slot: None, root: [] }) }
   field name = Text("triage")
   field items = List([])
 mxv::archive::unkeepable exits 1
-  recovery After { repair: "do what this error says for each item", then: Retry }
+  recovery After { repair: "finish, commit, push or move out each item that this error lists, and abort, discard or delete nothing without asking a person", then: Retry }
   alternative After { repair: "check that you need none of what goes, because the command loses each item that this error lists, and deletes app: results/, which only the repository's mxv.toml declares disposable", then: Terminal(Call { target: Typed(["archive", "--workspace", "triage", "--force"]), slot: None, root: [] }) }
   field name = Text("triage")
   field items = List([])
@@ -462,6 +349,10 @@ mxv::archive::unfinished exits 1
   field name = Text("triage")
 mxv::archive::unfinished exits 1
   recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
+  field name = Text("triage")
+mxv::archive::unfinished exits 1
+  recovery Run(Call { target: Typed(["repair", "triage", "--dry-run"]), slot: None, root: [] })
+  alternative After { repair: "check that the workspace holds every commit and file that you need, because the command deletes the archive's record, its pins, which keep commits and uncommitted work, and its copies of ignored files, and leaves the workspace as it stands", then: Terminal(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::pins_gone exits 1
   recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
@@ -499,8 +390,7 @@ mxv::archive::changed exits 1
   alternative After { repair: "then check that you can do without what goes, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and the service data of its workspace when that workspace is gone", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
   field name = Text("triage")
 mxv::archive::changed exits 1
-  recovery After { repair: "look at the workspace as it now stands", then: Run(Call { target: Typed(["archive", "--workspace", "triage", "--dry-run"]), slot: None, root: [] }) }
-  alternative After { repair: "then check that you can do without what goes, because the command deletes the workspace's directory, whose work the archive keeps", then: Terminal(Call { target: Typed(["archive", "--workspace", "triage"]), slot: None, root: [] }) }
+  recovery After { repair: "look at the workspace as it now stands", then: Retry }
   field name = Text("triage")
 mxv::restore::mirror_missing exits 1
   recovery After { repair: "put each mirror that this error lists back as it was, with every reference that it held", then: Retry }
@@ -518,6 +408,10 @@ mxv::restore::unfinished exits 1
 mxv::restore::unfinished exits 1
   recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
   field name = Text("triage")
+mxv::restore::unfinished exits 1
+  recovery Run(Call { target: Typed(["repair", "triage", "--dry-run"]), slot: None, root: [] })
+  alternative After { repair: "check that the workspace holds every commit and file that you need, because the command deletes the archive's record, its pins, which keep commits and uncommitted work, and its copies of ignored files, and leaves the workspace as it stands", then: Terminal(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
+  field name = Text("triage")
 mxv::restore::name_taken exits 1
   recovery Run(Call { target: Typed(["remove", "triage", "--dry-run"]), slot: None, root: [] })
   alternative After { repair: "move what you want to keep out of the workspace triage, because the command deletes the workspace with its checkouts and its service data, and keeps the archive", then: Terminal(Call { target: Command { path: ["remove"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
@@ -525,7 +419,7 @@ mxv::restore::name_taken exits 1
   field name = Text("triage")
   field path = Text("/work/triage")
 mxv::restore::name_taken exits 1
-  recovery After { repair: "put the directory /work/triage/app back when you still have it; without it, the dry run names what to remove first", then: Run(Call { target: Typed(["restore", "triage", "--dry-run"]), slot: None, root: [] }) }
+  recovery After { repair: "put the directory /work/triage/app back when you still have it; without it, the dry run fails and names the steps that are left", then: Run(Call { target: Typed(["restore", "triage", "--dry-run"]), slot: None, root: [] }) }
   alternative After { repair: "check that the workspace holds every commit and file that you need, because the command restores nothing more and deletes the archive that the workspace was restored from, with its pins and its copies of the workspace's files", then: Terminal(Call { target: Typed(["restore", "triage"]), slot: None, root: [] }) }
   alternative After { repair: "move what you want to keep out of the workspace triage, because the command deletes the workspace with its checkouts and its service data, and keeps the archive", then: Terminal(Call { target: Command { path: ["remove"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] }) }
   alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and the service data of its workspace when that workspace is gone", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }
