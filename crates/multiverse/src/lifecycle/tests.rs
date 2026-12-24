@@ -1612,7 +1612,7 @@ fn a_refused_archive_abandons_its_archive_and_leaves_the_workspace_live() {
     let setup = fresh();
     let workspace = setup.create();
     let checkout = workspace.checkouts[0].path.clone();
-    let late = crate::archive::quarantine(&checkout, &crate::Host::mxv())
+    let late = crate::workspaces::beside(&checkout, &crate::Host::mxv().quarantine_suffix())
         .unwrap()
         .join("late.txt");
     let plan = setup.archive_plan();

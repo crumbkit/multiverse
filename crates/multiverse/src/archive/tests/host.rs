@@ -352,7 +352,7 @@ fn an_archive_refuses_a_host_symlink_and_more_than_1000_host_files_before_quaran
     };
     assert_eq!(count, MOST_HOST_FILES + 1);
     assert!(hosted.setup.checkout().join(".git").exists());
-    let held = quarantine(&hosted.setup.checkout(), &example()).unwrap();
+    let held = beside(&hosted.setup.checkout(), &example().quarantine_suffix()).unwrap();
     assert!(!held.exists());
 }
 

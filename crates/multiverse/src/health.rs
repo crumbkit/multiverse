@@ -536,7 +536,7 @@ pub(crate) fn untouched(workspace: &Workspace, host: &crate::Host) -> bool {
         && workspace.path.is_dir()
         && workspace.checkouts.iter().all(|checkout| {
             checkout.path.is_dir()
-                && crate::archive::quarantine(&checkout.path, host)
+                && crate::workspaces::beside(&checkout.path, &host.quarantine_suffix())
                     .is_some_and(|held| held.symlink_metadata().is_err())
         })
 }
