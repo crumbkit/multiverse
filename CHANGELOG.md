@@ -96,6 +96,10 @@ workspace may need to act on.
   - The help and the skill say to join the next command with `&&` too.
   - The summary of `mxv cd` and the description of `mxv/cd/v1` say what the
     command prints, and show no shell line.
+- The mxv skill tells an agent to find a workspace's services with `mxv status
+  --json --fields checkout,name,state,ready,endpoints,log`. The skill's command
+  had `--long` too, which mxv refuses beside `--fields` with `mxv::cli::usage`.
+  `mxv skills install` updates an installed copy of the skill.
 
 ## [0.17.0] - 2026-12-24
 

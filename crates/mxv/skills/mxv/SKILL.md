@@ -91,7 +91,7 @@ from this mxv's.
 
 ## Reach the workspace's other services
 
-To reach your workspace's services, run `mxv status --long --json --fields checkout,name,state,ready,endpoints,log` instead of reading another checkout's files. A unit that is not `running` serves nothing.
+To reach your workspace's services, run `mxv status --json --fields checkout,name,state,ready,endpoints,log` instead of reading another checkout's files. A unit that is not `running` serves nothing.
 `mxv needs -w NAME --json` says which checkout meets each need and the URL it set.
 When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `mxv add --needed` with the units stopped.
 
