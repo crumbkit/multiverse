@@ -1409,6 +1409,7 @@ fn sandbox_runs(test: &str) -> bool {
 /// is set, a missing precondition fails the test. Elsewhere the test prints
 /// a line that says it skipped, which `cargo nextest run --no-capture`
 /// shows.
+#[cfg(target_os = "macos")]
 #[expect(
     clippy::disallowed_macros,
     reason = "a test that skips says so on standard output"
