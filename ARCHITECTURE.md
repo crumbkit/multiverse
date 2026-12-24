@@ -71,7 +71,7 @@ A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each wo
 
 ## `mxv run`
 
-1. `run::run` in `crates/mxv/src/run.rs` finds the task, which a manifest's `[tasks.<name>]` declares or `Runs::mise_tasks` lists.
+1. `run::run` in `crates/mxv/src/run.rs` finds the task through `resolve` in `crates/mxv/src/run/resolve.rs`, which a manifest's `[tasks.<name>]` declares or `Runs::mise_tasks` lists.
 2. Under the workspace lock, `Runs::prepare_task` in `crates/multiverse/src/runs/phased/task.rs` assigns ports and builds the plan with one more app, `mxv-task`. The lock ends before the task starts.
 3. `PreparedTask::run` asks `Admission` for a place and runs the task through `Phase::exec`, with the caller's standard streams and no timer. `exec::agent_marker` in `crates/mxv/src/exec.rs` asks crumbkit for the coding agent that runs mxv, and the task, like a command of `mxv exec`, receives its id as `AI_AGENT`. No run record names the task.
 
