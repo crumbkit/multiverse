@@ -1424,13 +1424,13 @@ fn up_and_the_provision_log_name_a_kept_account_and_its_trigger() {
     let (stderr, web, _) = kept_trigger(&setup, "mxvtest-my-kept");
     let database = &web.database;
     let warning = format!(
-        "warning: the MySQL account `{}` is no longer used but stays locked, because it owns the trigger `{database}`.`copy`, which still runs with its rights; drop it and the next `mxv-provision` run removes the account.",
+        "warning: the MySQL account \"{}\" is no longer used but stays locked, because it owns the trigger \"{database}\".\"copy\", which still runs with its rights; drop it and the next `mxv-provision` run removes the account.",
         web.account
     );
     assert!(stderr.contains(&warning), "{stderr}");
     let logs = provision_logs(&setup);
     let line = format!(
-        "mysql account {} is no longer used but stays locked, because it owns the trigger {database}.copy, which still runs with its rights; drop it and the next mxv-provision run removes the account",
+        "mysql account \"{}\" is no longer used but stays locked, because it owns the trigger \"{database}\".\"copy\", which still runs with its rights; drop it and the next mxv-provision run removes the account",
         web.account
     );
     assert!(logs.contains(&line), "{logs}");

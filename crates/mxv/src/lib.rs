@@ -228,7 +228,7 @@ where
     // The steps of a failure repeat the command only as its caller can.
     let caller = caller::Caller::new(&cli.verb, output.is_dry_run(), environment);
     match cli.verb {
-        Verb::New(args) => sweep::new(output, environment, &args),
+        Verb::New(args) => sweep::new(output, environment, &args, &caller),
         Verb::Sweep(args) => sweep::run(output, environment, &args, &caller),
         Verb::Add(args) if args.needed => needed::finish(output, environment, &args),
         Verb::Add(args) => {

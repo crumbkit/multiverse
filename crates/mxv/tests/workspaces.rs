@@ -2891,7 +2891,7 @@ fn new_of_an_origin_without_a_default_branch_fails_naming_the_origin_and_leaves_
     let setup = Setup::new();
     empty_repository(&setup.root());
     let url = format!("file://{}", setup.root().join("empty.git").display());
-    let (exit, document) = setup.json(&["new", "reading-list", "--repo", &url]);
+    let (exit, document) = setup.json(&["new", "reading-list", "--repo", &url, "--no-sweep"]);
     assert_eq!(exit, 1, "{document}");
     assert_eq!(document["code"], "mxv::origin::no_default_branch");
     assert_eq!(document["fields"]["origin"], url);
@@ -3096,7 +3096,10 @@ fn new_refuses_a_host_that_mxv_does_not_take_and_says_how_to_write_it() {
         );
         let json = document.to_string();
         assert!(json.contains(fault), "{url}: {json}");
-        let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", "--repo", "app"]);
+        let (exit, stderr) = stderr_of(
+            &setup,
+            &["new", "reading-list", "--repo", "app", "--no-sweep"],
+        );
         assert_eq!(exit, 1, "{stderr}");
         assert!(
             stderr.contains(&format!(
@@ -3158,7 +3161,10 @@ fn new_refuses_a_repository_whose_origin_has_a_query_before_its_mirror_is_prepar
         "{document}"
     );
     assert!(!document.to_string().contains("s3cret"), "{document}");
-    let (exit, stderr) = stderr_of(&setup, &["new", "reading-list", "--repo", "app"]);
+    let (exit, stderr) = stderr_of(
+        &setup,
+        &["new", "reading-list", "--repo", "app", "--no-sweep"],
+    );
     assert_eq!(exit, 1, "{stderr}");
     assert!(
         stderr.contains(&format!(

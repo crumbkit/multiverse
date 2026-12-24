@@ -211,7 +211,12 @@ impl fmt::Display for Summary {
 
 /// Runs `mxv new`, which archives the merged workspaces first unless
 /// `--no-sweep` or a dry run says otherwise, and prints its result.
-pub(crate) fn new(output: Run, environment: &Environment, args: &NewArgs) -> ExitCode {
+pub(crate) fn new(
+    output: Run,
+    environment: &Environment,
+    args: &NewArgs,
+    caller: &Caller,
+) -> ExitCode {
     proxy::serving(
         output,
         |output, served| {
@@ -224,7 +229,7 @@ pub(crate) fn new(output: Run, environment: &Environment, args: &NewArgs) -> Exi
                     }
                 }
             }
-            verbs::new(output, environment, args)
+            caller.told(verbs::new(output, environment, args))
         },
         |output, result| crumbkit::finish(output, verbs::NEW, result),
     )

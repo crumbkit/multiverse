@@ -895,8 +895,9 @@ new, that adds a `write`, `listen` or `connect` entry, or that loses its
 terminal, mxv lists what each host process asks for and asks
 `Grant them? [y/N]`,
 and a yes widens the grant for every workspace of the repository, which the
-question says. Before `Grant them?`, the question repeats the units in short,
-those that would run outside the sandbox first, and then their number. After `mxv reclaim`, `mxv up` without
+question says. When a unit would run outside the sandbox, the question repeats
+the units in short before `Grant them?`, those outside the sandbox first, and
+then their number. After `mxv reclaim`, `mxv up` without
 names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
 repository fails with `mxv::grants::busy` and starts nothing. Without a

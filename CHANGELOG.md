@@ -136,8 +136,8 @@ workspace may need to act on.
   - The `retry` of `mxv sweep`, `mxv new`, `mxv clean NAME`, `mxv clean --all`,
     `mxv reclaim --need disk` and `mxv repair NAME` says what the command
     deletes, such as the docker volumes of merged workspaces.
-  - A `retry` after another command held a lock says to wait until that
-    command has finished, also where it says what the command loses.
+  - After another command held a lock, the `retry` of a command that says what
+    it deletes or loses says to wait until the other command has finished.
   - The result of a finished removal names the login Keychain only when mxv
     deleted a secret from it. The dry run says `any secrets`.
   - The steps of a removal, its question and its dry run name what a removal
@@ -257,6 +257,8 @@ workspace may need to act on.
     and the unit that reads it, and names the units outside the sandbox first.
     The question of `mxv preflight` gives each secret and its check command, and
     says that a check runs outside the sandbox.
+  - The question about permissions does so when a unit would run outside the
+    sandbox. Without one, it ends with `Grant them?` as before.
   - A long reference or command shows its start, its end and its length there.
   - The lines fit the terminal's columns and rows. With more than ten entries, or
     when they do not fit, the question names the first few and says how many more

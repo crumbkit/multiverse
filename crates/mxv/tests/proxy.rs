@@ -826,7 +826,7 @@ fn a_real_caddy_serves_an_extra_host_name_and_prints_the_hosts_line_for_it() {
     );
     assert!(
         errors.contains(
-            "note: local.app.invalid does not resolve to this machine; add this line to /etc/hosts: 127.0.0.1 local.app.invalid"
+            "note: local.app.invalid does not resolve to this machine; a line for it in /etc/hosts sends that name, which the workspace's mxv.toml chose, to this machine for every program; add this line to /etc/hosts: 127.0.0.1 local.app.invalid"
         ),
         "{errors}"
     );
@@ -1070,7 +1070,11 @@ fn a_real_caddy_that_install_starts_with_no_input_at_a_terminal_leaves_the_trust
         document["code"], "mxv::proxy::trust_needs_person",
         "{document}"
     );
-    assert_eq!(document["recovery"]["kind"], "terminal", "{document}");
+    assert_eq!(
+        document["recovery"]["then"],
+        serde_json::json!({"kind": "terminal", "call": "mxv proxy install"}),
+        "{document}"
+    );
     let (exit, status) = setup.json(&["proxy", "status"]);
     assert_eq!(exit, 0, "{status}");
     assert!(status.to_string().contains("\"running\":true"), "{status}");
