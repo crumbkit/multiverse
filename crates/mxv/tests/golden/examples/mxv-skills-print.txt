@@ -99,7 +99,7 @@ When `mxv up` names a missing checkout, run `mxv add --needed --dry-run`, then `
 `mxv commands list --all` lists every command, and `mxv <command> --help`
 describes one. `--json` prints JSON, and `mxv schemas list` and
 `mxv schemas show <ID>` describe its documents. Before you write `mxv.toml`,
-read `mxv schemas show mxv/manifest/v1`, which gives every key and the main rules.
+read `mxv schemas show mxv/manifest/v1`: every key and the main rules.
 
 ## Stable names for HTTP ports
 
