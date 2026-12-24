@@ -16,6 +16,8 @@ passes. The `lanes` decision in rust-standards.toml lists the steps.
 
 - Write the test first, named as a sentence (BASE-36).
 - Give each new dependency a reason in `Cargo.toml` (BASE-23).
+- A production Rust file has one job and at most 400 lines. A longer one may
+  not grow.
 - `SNAPSHOTS=overwrite cargo nextest run` rewrites
   `crates/mxv/tests/golden` and `crates/mxv/docs/commands.md`. Read the
   diff before you commit it.

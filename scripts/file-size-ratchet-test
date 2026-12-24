@@ -82,37 +82,37 @@ expect() {
   cd "$scratch"
 }
 
-# A file that grows from 1,000 to 1,001 lines fails, naming both counts.
+# A file that grows from 400 to 401 lines fails, naming both counts.
 new_repo
-write crates/a/src/big.rs 1000
+write crates/a/src/big.rs 400
 commit base-file
 head_branch
-write crates/a/src/big.rs 1001
+write crates/a/src/big.rs 401
 commit grow
-expect "a file growing from 1000 to 1001 lines fails" 1 "crates/a/src/big.rs: 1000 -> 1001 lines"
+expect "a file growing from 400 to 401 lines fails" 1 "crates/a/src/big.rs: 400 -> 401 lines"
 
-# A file that stays at 1,000 lines while another line of it changes passes.
+# A file that stays at 400 lines while another line of it changes passes.
 new_repo
-write crates/a/src/big.rs 1000
+write crates/a/src/big.rs 400
 commit base-file
 head_branch
 sed -i.bak 's/line 5$/line five/' crates/a/src/big.rs && rm crates/a/src/big.rs.bak
 commit edit
-expect "a file of 1000 lines that changes and stays at 1000 passes" 0
+expect "a file of 400 lines that changes and stays at 400 passes" 0
 
-# A new file of 1,001 lines fails.
+# A new file of 401 lines fails.
 new_repo
 head_branch
-write crates/a/src/new.rs 1001
+write crates/a/src/new.rs 401
 commit add
-expect "a new file of 1001 lines fails" 1 "crates/a/src/new.rs: 0 -> 1001 lines"
+expect "a new file of 401 lines fails" 1 "crates/a/src/new.rs: 0 -> 401 lines"
 
-# A new file of 1,000 lines passes.
+# A new file of 400 lines passes.
 new_repo
 head_branch
-write crates/a/src/new.rs 1000
+write crates/a/src/new.rs 400
 commit add
-expect "a new file of 1000 lines passes" 0
+expect "a new file of 400 lines passes" 0
 
 # A file of 1,200 lines that grows to 1,201 fails.
 new_repo
@@ -195,16 +195,16 @@ expect "a file of 2000 lines outside crates/ passes" 0
 # A file with a space in its path is read.
 new_repo
 head_branch
-write "crates/a/src/odd name.rs" 1001
+write "crates/a/src/odd name.rs" 401
 commit spaced
-expect "a new file of 1001 lines with a space in its path fails" 1 "crates/a/src/odd name.rs: 0 -> 1001 lines"
+expect "a new file of 401 lines with a space in its path fails" 1 "crates/a/src/odd name.rs: 0 -> 401 lines"
 
-# A file of 1,000 lines with a space in its path passes.
+# A file of 400 lines with a space in its path passes.
 new_repo
 head_branch
-write "crates/a/src/odd name.rs" 1000
+write "crates/a/src/odd name.rs" 400
 commit spaced
-expect "a new file of 1000 lines with a space in its path passes" 0
+expect "a new file of 400 lines with a space in its path passes" 0
 
 # A renamed file of 1,200 lines whose new path has a space passes.
 new_repo
@@ -276,13 +276,13 @@ commit add
 run_from=crates/a
 expect "a new file of 2000 lines fails when the script runs from crates/a" 1 "crates/a/src/new.rs: 0 -> 2000 lines"
 
-# Run from a subdirectory, a new file of 1,000 lines passes.
+# Run from a subdirectory, a new file of 400 lines passes.
 new_repo
 head_branch
-write crates/a/src/new.rs 1000
+write crates/a/src/new.rs 400
 commit add
 run_from=crates/a
-expect "a new file of 1000 lines passes when the script runs from crates/a" 0
+expect "a new file of 400 lines passes when the script runs from crates/a" 0
 
 # When git cannot read the head's crates tree, the script exits 2 in place
 # of reporting a pass.
