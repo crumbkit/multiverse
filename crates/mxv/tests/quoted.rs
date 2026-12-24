@@ -71,6 +71,10 @@ const CLASSES: &[(&str, &str)] = &[
         "name",
         "a name, an id, a host or an address, whose type or check allows letters, digits and a few of - _ . : / only",
     ),
+    (
+        "text",
+        "the Display of a type that takes most characters, such as a task name of mise or a JSON pointer; each sentence puts it in quotation marks",
+    ),
     ("number", "a number, a size, an age or a count"),
     (
         "system",
@@ -312,20 +316,105 @@ fn is_plain(expression: &str) -> bool {
     constant || length.iter().any(|end| expression.ends_with(end))
 }
 
-/// Reports whether `body`, a function up to the place of the value, last
-/// bound `expression` to the result of a helper.
-fn is_bound(body: &str, expression: &str) -> bool {
+/// How a function binds a name.
+enum Binding {
+    /// `let name = value`, with where the value starts.
+    Let(usize),
+    /// A pattern of `let`, `for`, `match` or a closure, or an assignment.
+    Other,
+}
+
+/// Returns where the last whole word `word` starts in `mask`, before `at`.
+fn last_word(mask: &[u8], at: usize, word: &str) -> Option<usize> {
+    let edge =
+        |byte: Option<&u8>| byte.is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_');
+    let mut starts = (0..at.saturating_sub(word.len() - 1)).rev();
+    starts.find(|start| {
+        mask[*start..].starts_with(word.as_bytes())
+            && edge(start.checked_sub(1).map(|before| &mask[before]))
+            && edge(mask.get(start + word.len()))
+    })
+}
+
+/// Returns how the occurrence of a name between `at` and `end` of `mask` binds
+/// it, or `None` when it reads the name.
+fn binding(mask: &[u8], at: usize, end: usize) -> Option<Binding> {
+    let before = mask[..at].trim_ascii_end();
+    let after = mask[end..].trim_ascii_start();
+    let bound = before
+        .strip_suffix(b"mut")
+        .unwrap_or(before)
+        .trim_ascii_end();
+    let plain = after.starts_with(b"=") && !after.starts_with(b"==") && !after.starts_with(b"=>");
+    if last_word(bound, bound.len(), "let").is_some_and(|start| start + 3 == bound.len())
+        && (plain || after.starts_with(b":"))
+    {
+        let equals = position(mask, end, b"=")?;
+        return Some(Binding::Let(equals + 1));
+    }
+    let without =
+        |from: usize, bytes: &[u8]| !mask[from..at].iter().any(|byte| bytes.contains(byte));
+    let pattern = last_word(mask, at, "let").is_some_and(|start| without(start, b"=;"));
+    let each = last_word(mask, at, "for").is_some_and(|start| {
+        without(start, b";{") && last_word(&mask[start..at], at - start, "in").is_none()
+    });
+    let bar = mask[..at].iter().rposition(|byte| *byte == b'|');
+    let closure = bar.is_some_and(|bar| {
+        let opens = mask[..bar].trim_ascii_end();
+        without(bar, b";{}")
+            && (opens.ends_with(b"move") || opens.last().is_some_and(|byte| b"(,=".contains(byte)))
+    });
+    let stops = mask[end..]
+        .windows(2)
+        .find(|pair| *pair == b"=>" || b";{".contains(&pair[0]));
+    let arm = stops == Some(b"=>".as_slice());
+    (plain || pattern || each || closure || arm).then_some(Binding::Other)
+}
+
+/// Reports whether the binding at `at` of `mask` still holds at its end: no
+/// block that holds it has closed, and for a binding `of_block`, neither has
+/// the block that follows it.
+fn holds(mask: &[u8], at: usize, of_block: bool) -> bool {
+    let mut depth = 0_i32;
+    for byte in &mask[at..] {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth < 0 || of_block && depth == 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Reports whether `body`, a function up to the place of the value with the
+/// mask `mask`, binds `expression` to the result of a helper there. The last
+/// binding whose block is still open counts, and one that is no plain `let`
+/// counts as another value.
+fn is_bound(mask: &[u8], body: &str, expression: &str) -> bool {
     let name = expression.trim_start_matches(['&', '*']);
     if !is_word(name) {
         return false;
     }
-    let bindings = [format!("let {name} = "), format!("let mut {name} = ")];
-    let last = bindings.iter().filter_map(|binding| {
-        let at = body.rfind(binding.as_str())?;
-        Some((at, &body[at + binding.len()..]))
-    });
-    last.max_by_key(|(at, _)| *at)
-        .is_some_and(|(_, value)| is_helped(value))
+    let mut before = mask.len();
+    while let Some(at) = last_word(mask, before, name) {
+        before = at;
+        if mask[..at].ends_with(b".") {
+            continue;
+        }
+        match binding(mask, at, at + name.len()) {
+            Some(Binding::Let(value)) if holds(mask, at, false) => {
+                return is_helped(body[value..].trim_start());
+            }
+            Some(Binding::Other) if holds(mask, at, true) => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Returns the line and the expression of each value of `source` that goes
@@ -384,8 +473,9 @@ fn unhelped(source: &str) -> Vec<(usize, String)> {
         let body = &source[function..start];
         let line = source[..start].matches('\n').count() + 1;
         let left = values.into_iter();
-        let left =
-            left.filter(|value| !is_helped(value) && !is_plain(value) && !is_bound(body, value));
+        let left = left.filter(|value| {
+            !is_helped(value) && !is_plain(value) && !is_bound(&mask[function..start], body, value)
+        });
         found.extend(left.map(|value| (line, value)));
     }
     found
@@ -502,6 +592,39 @@ fn the_check_finds_a_value_that_goes_through_no_helper() {
         (
             r#"let branch = in_quotes(b); let branch = b; format!("{branch}")"#,
             vec!["branch"],
+        ),
+        (
+            r#"if x { let a = in_quotes(b); } format!("{a}")"#,
+            vec!["a"],
+        ),
+        (
+            r#"let a = in_quotes(b); if x { let a = b; } format!("{a}")"#,
+            vec![],
+        ),
+        (r#"let a = in_quotes(b); if x { format!("{a}"); }"#, vec![]),
+        (
+            r#"let a = in_quotes(b); for a in c { format!("{a}"); } format!("{a}")"#,
+            vec!["a"],
+        ),
+        (
+            r#"let a = in_quotes(b); c.map(|a| format!("{a}"))"#,
+            vec!["a"],
+        ),
+        (
+            r#"let a = in_quotes(b); if let Some(a) = c { format!("{a}"); }"#,
+            vec!["a"],
+        ),
+        (
+            r#"let a = in_quotes(b); let (a, c) = d; format!("{a}")"#,
+            vec!["a"],
+        ),
+        (
+            r#"let a = in_quotes(b); match c { Some(a) => format!("{a}"), }"#,
+            vec!["a"],
+        ),
+        (
+            r#"let mut a = in_quotes(b); a = c; format!("{a}")"#,
+            vec!["a"],
         ),
         (
             r#"write!(f, "{} {:?} {{x}}", a.b(c, d), e)"#,

@@ -249,12 +249,21 @@ workspace may need to act on.
   - The fields hold the values as they are; a field that holds a whole
     sentence, such as `message`, `reason`, `asks` and `differences`, has the
     quotation marks and the escapes too. A cell of a table holds the value.
-- The question about permissions of `mxv up`, `restart` and `grant` ends with
-  the number and the names of the units that would run outside the sandbox. The
-  question about secrets ends with each reference and the unit that reads it. A
-  long reference shows its start, its end and its length there. When there are
-  more than ten, or the lines would fill the terminal, the question gives the
-  number and says to read the list above.
+- The question about permissions of `mxv up`, `restart` and `grant`, the question
+  about secrets and the question of `mxv preflight` repeat their list in short
+  before they ask.
+  - The question about permissions names the units that would run outside the
+    sandbox, and then the others. The question about secrets gives each reference
+    and the unit that reads it, and names the units outside the sandbox first.
+    The question of `mxv preflight` gives each secret and its check command, and
+    says that a check runs outside the sandbox.
+  - A long reference or command shows its start, its end and its length there.
+  - The lines fit the terminal's columns and rows. With more than ten entries, or
+    when they do not fit, the question names the first few and says how many more
+    the list holds. The line with the number of units, secrets or checks stands
+    directly before the words that ask.
+- A step names a command in words when one of its values holds a character that
+  no terminal shows.
 - phase: `in_quotes`, `each_in_quotes`, `printable` and
   `Growth::unsandboxed_apps` are new. `Growth::lines` and
   `Growth::sentences` show each write path in quotation marks.

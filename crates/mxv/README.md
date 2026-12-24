@@ -895,8 +895,8 @@ new, that adds a `write`, `listen` or `connect` entry, or that loses its
 terminal, mxv lists what each host process asks for and asks
 `Grant them? [y/N]`,
 and a yes widens the grant for every workspace of the repository, which the
-question says. Directly before `Grant them?`, the question repeats how many
-units would run outside the sandbox and names them. After `mxv reclaim`, `mxv up` without
+question says. Before `Grant them?`, the question repeats the units in short,
+those that would run outside the sandbox first, and then their number. After `mxv reclaim`, `mxv up` without
 names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
 repository fails with `mxv::grants::busy` and starts nothing. Without a
@@ -1242,8 +1242,9 @@ terminal, each asks about the secret grant after the permission question, naming
 the file that chose the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
 table, the manifest that holds it. After that list, the question repeats each
-reference and the unit that reads it, and ends with `Grant them? [y/N]`; with
-more than ten, it gives their number and says to read the list. A
+reference and the unit that reads it in short, and ends with their number and
+`Grant them? [y/N]`. With more than ten, or when they do not fit the terminal, it
+names the first few and says how many more the list holds. A
 source table's line names what mxv reads, such as
 "your GitHub login for github.com, through `gh auth token`". A yes records
 the grant for the repository, the unit, the variable, the store and the
@@ -2433,8 +2434,9 @@ host, so you can judge the host before you sign in to it.
 A check is a command that the repository declares, so mxv runs it only after
 a person approved that exact command line together with the table's
 `sign_in`. When a person runs it at a terminal, `mxv preflight` lists each
-secret whose check and `sign_in` are not yet approved together, and asks
-`[y/N]`. A yes adds a line of the
+secret whose check and `sign_in` are not yet approved together. It then repeats
+each secret and its check in short, gives the number of the checks that a yes
+runs, says that they run outside the sandbox, and asks `[y/N]`. A yes adds a line of the
 scope, the secret's name, the check's words and the `sign_in` to
 `$XDG_STATE_HOME/mxv/preflight-approved`, which has mode 0600, and the
 approval covers every workspace of the same repositories that declares the

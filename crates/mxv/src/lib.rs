@@ -744,6 +744,18 @@ pub(crate) fn person_can_answer() -> bool {
     stdin_is_terminal() && stderr.is_terminal() && crumbkit::agent::detect().is_none()
 }
 
+/// Returns the size of the terminal that a question prints at, which is mxv's
+/// standard error.
+pub(crate) fn screen() -> question::ending::Screen {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "crates/mxv/src/lib.rs owns standard error, and a question asks only how large it is"
+    )]
+    let stderr = std::io::stderr();
+    let size = rustix::termios::tcgetwinsize(&stderr).ok();
+    question::ending::Screen::of(size.map(|size| (size.ws_col, size.ws_row)))
+}
+
 /// Asks `question` on standard error and reads the answer from standard
 /// input, as [`ask_to`] does. Call it only when [`person_can_answer`] is
 /// true and `output` has no `--no-input`.

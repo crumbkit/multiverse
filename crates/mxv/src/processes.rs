@@ -429,7 +429,12 @@ fn ask_first(
     if output.no_input() || !crate::person_can_answer() {
         return Ok(());
     }
-    ask_person(&mut |text| crate::ask(output, text), context, units)
+    ask_person(
+        &mut |text| crate::ask(output, text),
+        crate::screen(),
+        context,
+        units,
+    )
 }
 
 /// Asks a person, by passing each question to `answer`, to grant the
@@ -453,6 +458,7 @@ fn ask_first(
 /// here; the units that need the secrets fail alone under the lock.
 fn ask_person(
     answer: &mut dyn FnMut(&str) -> bool,
+    screen: crate::question::ending::Screen,
     context: &Context,
     units: impl FnOnce(&Manifest) -> Vec<String>,
 ) -> Result<(), crumbkit::Error> {
@@ -477,7 +483,7 @@ fn ask_person(
         .granting(&id, &context.workspace, &manifest, &names)
         .map_err(MxvFailure::from)?;
     if let Granting::Asks(ask) = granting {
-        let text = question(ask.repository(), ask.paths(), ask.growth());
+        let text = question(screen, ask.repository(), ask.paths(), ask.growth());
         if !answer(&text) {
             return Err(RunFailure::not_granted(
                 context.workspace.name.as_str(),
@@ -493,7 +499,7 @@ fn ask_person(
         .runs
         .secret_granting(&id, &context.workspace, &manifest, &names)
     {
-        let text = secret_question(&ask);
+        let text = secret_question(screen, &ask, &manifest);
         if answer(&text) {
             context.runs.grant_secrets(&ask).map_err(MxvFailure::from)?;
         }

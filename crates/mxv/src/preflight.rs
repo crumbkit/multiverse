@@ -21,6 +21,7 @@ use crate::cli::PreflightArgs;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, WORKSPACE_BUSY, shown};
 use crate::processes;
+use crate::question::ending::{self, Screen};
 use crate::question::seen;
 use crate::run_failures::RunFailure;
 
@@ -314,7 +315,9 @@ fn approve_first(
     }
     let approvals = Approvals::in_state(&environment.state()?, &workspace.approval_scope());
     let name = workspace.name.as_str();
-    ask_and_approve(&approvals, name, secrets, |text| crate::ask(output, text))?;
+    ask_and_approve(&approvals, crate::screen(), name, secrets, |text| {
+        crate::ask(output, text)
+    })?;
     Ok(())
 }
 
@@ -322,6 +325,7 @@ fn approve_first(
 /// does not cover, puts the question to `ask`, and records a yes.
 fn ask_and_approve(
     approvals: &Approvals,
+    screen: Screen,
     workspace: &str,
     secrets: &[Checkable],
     ask: impl FnOnce(&str) -> bool,
@@ -339,6 +343,7 @@ fn ask_and_approve(
         .map(|(name, _, _)| name.as_str())
         .collect();
     let text = approval_prompt(
+        screen,
         &outdated,
         new.iter().map(|(name, secret, _)| {
             (name.as_str(), secret.check.words(), secret.sign_in.as_str())
@@ -422,8 +427,10 @@ impl std::error::Error for ApprovalsBusy {}
 /// discards, so a person does not run one by hand, and that mxv prints the
 /// `sign_in` for a person or an agent to run. When `outdated` names a
 /// secret whose check had an approval that did not cover the `sign_in`, it
-/// first says why it asks again.
+/// first says why it asks again. Its ending at `screen` gives the secret and
+/// the command of each check in short, and the number of the checks.
 fn approval_prompt<'a>(
+    screen: Screen,
     outdated: &[&str],
     commands: impl IntoIterator<Item = (&'a str, &'a [String], &'a str)>,
 ) -> String {
@@ -435,7 +442,9 @@ fn approval_prompt<'a>(
         ));
     }
     text.push_str("The manifest declares these secrets. mxv runs each check command on this machine, and prints its sign_in when the check fails:\n");
+    let mut entries = Vec::new();
     for (name, words, sign_in) in commands {
+        entries.push(format!("{name}: {}", ending::brief(&words.join(" "))));
         text.push_str(&format!(
             "  {name}\n    check: [{}]\n    sign_in: {}\n",
             each_in_quotes(words, ", "),
@@ -445,7 +454,12 @@ fn approval_prompt<'a>(
     text.push_str(APPROVAL_WARNING);
     text.push_str("mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n");
     text.push_str("A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n");
-    text.push_str("Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails?");
+    let last = format!(
+        "A yes runs {} outside the sandbox, with everything your account can reach.\nRun these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails?",
+        crate::archive::counted(entries.len(), "check", "checks")
+    );
+    let rest = |left| format!("and {left} more, which the list above names");
+    text.push_str(&ending::ending(screen, &entries, rest, &last));
     text
 }
 

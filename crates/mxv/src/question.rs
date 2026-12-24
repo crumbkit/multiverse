@@ -15,6 +15,7 @@ use std::path::Path;
 use crumbkit::{Lines, Run, Yes};
 use multiverse::{in_quotes, printable};
 
+pub(crate) mod ending;
 #[cfg(test)]
 mod refusals_tests;
 #[cfg(test)]

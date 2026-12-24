@@ -474,7 +474,7 @@ multiverse/src/process.rs | number | 1 | pid
 multiverse/src/process.rs | number | 1 | written
 multiverse/src/provision.rs | name | 1 | alias
 multiverse/src/provision.rs | words | 1 | attribute
-multiverse/src/provision.rs | system | 1 | error
+multiverse/src/provision.rs | system | 2 | error
 multiverse/src/provision.rs | words | 1 | if *one { "it" } else { "them" }
 multiverse/src/provision.rs | words | 4 | message
 multiverse/src/provision.rs | name | 7 | name
@@ -651,7 +651,7 @@ multiverse/src/runs/phased/needs_met.rs | value | 1 | tail
 multiverse/src/runs/phased/rollback.rs | words | 1 | printable(&reason)
 multiverse/src/runs/phased/rollback.rs | name | 2 | unit
 multiverse/src/runs/phased/rollback.rs | name | 1 | workspace
-multiverse/src/runs/phased/task.rs | name | 1 | &self.0
+multiverse/src/runs/phased/task.rs | text | 1 | &self.0
 multiverse/src/runs/phased/task.rs | system | 1 | error
 multiverse/src/service/clash.rs | name | 1 | port
 multiverse/src/service/clash.rs | words | 1 | value.render_with(None, &urls)
@@ -841,7 +841,7 @@ mxv/src/archive/text.rs | words | 1 | loses
 mxv/src/archive/text.rs | name | 6 | name
 mxv/src/archive/text.rs | words | 1 | noun
 mxv/src/archive/text.rs | words | 1 | orphans.join(", ")
-mxv/src/archive/text.rs | words | 3 | path
+mxv/src/archive/text.rs | words | 4 | path
 mxv/src/archive/text.rs | name | 1 | pin.commit
 mxv/src/archive/text.rs | words | 1 | place
 mxv/src/archive/text.rs | number | 1 | port.from
@@ -1038,40 +1038,49 @@ mxv/src/failures/unfinished.rs | words | 1 | stop
 mxv/src/failures/unfinished.rs | words | 1 | sweeps("That repair", !self.left.volumes.is_empty(), KEEPS_ASIDE)
 mxv/src/failures/unfinished.rs | words | 1 | them
 mxv/src/failures/unfinished.rs | words | 1 | when
-mxv/src/grants.rs | words | 1 | &ending::secrets(ask.secrets())
-mxv/src/grants.rs | words | 1 | &ending::unsandboxed(&units)
-mxv/src/grants.rs | words | 1 | &ending::unsandboxed(&unsandboxed)
-mxv/src/grants.rs | words | 1 | &printable(&line)
 mxv/src/grants.rs | words | 2 | after
-mxv/src/grants.rs | words | 1 | and_list(&waits.workspaces)
 mxv/src/grants.rs | words | 2 | and_list(workspaces)
-mxv/src/grants.rs | number | 3 | count
+mxv/src/grants.rs | number | 2 | count
 mxv/src/grants.rs | words | 1 | head
 mxv/src/grants.rs | words | 1 | last
 mxv/src/grants.rs | value | 1 | lines.join("\n")
 mxv/src/grants.rs | name | 1 | names.join(" ")
 mxv/src/grants.rs | words | 3 | noun
-mxv/src/grants.rs | words | 3 | paths.join(", ")
-mxv/src/grants.rs | words | 1 | paths_of(&waits.ask)
-mxv/src/grants.rs | words | 1 | printable(&line)
-mxv/src/grants.rs | words | 2 | printable(&skipped.reason)
-mxv/src/grants.rs | name | 2 | printable(&skipped.workspace)
-mxv/src/grants.rs | words | 1 | printable(&source.granted_words())
+mxv/src/grants.rs | words | 1 | paths.join(", ")
+mxv/src/grants.rs | words | 1 | printable(&skipped.reason)
+mxv/src/grants.rs | name | 1 | printable(&skipped.workspace)
 mxv/src/grants.rs | words | 1 | printable(line)
 mxv/src/grants.rs | words | 1 | repository .paths() .iter() .map(|path| in_quotes(&shown(path))) .collect::<Vec<_>>() .join(", ")
 mxv/src/grants.rs | words | 1 | rest.join(", ")
 mxv/src/grants.rs | name | 1 | row.workspaces.join(", ")
 mxv/src/grants.rs | words | 1 | self.command
 mxv/src/grants.rs | words | 1 | spaces
-mxv/src/grants.rs | name | 3 | unit
-mxv/src/grants.rs | name | 1 | variable
+mxv/src/grants.rs | name | 1 | unit
 mxv/src/grants.rs | words | 1 | verb
 mxv/src/grants.rs | name | 1 | workspaces
-mxv/src/grants/ending.rs | number | 7 | count
-mxv/src/grants/ending.rs | words | 1 | read
-mxv/src/grants/ending.rs | name | 1 | source.store()
-mxv/src/grants/ending.rs | words | 1 | super::and_list(units)
-mxv/src/grants/ending.rs | name | 1 | unit
+mxv/src/grants/questions.rs | words | 1 | &ending::ending(screen, &entries, rest, &last)
+mxv/src/grants/questions.rs | words | 1 | &printable(&line)
+mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, "Grant all of them?")
+mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, "Grant them?")
+mxv/src/grants/questions.rs | words | 1 | and_list(&waits.workspaces)
+mxv/src/grants/questions.rs | words | 1 | asks
+mxv/src/grants/questions.rs | number | 1 | count
+mxv/src/grants/questions.rs | number | 1 | counted(entries.len(), "secret", "secrets")
+mxv/src/grants/questions.rs | number | 1 | counted(total, "unit", "units")
+mxv/src/grants/questions.rs | number | 2 | left
+mxv/src/grants/questions.rs | words | 2 | of
+mxv/src/grants/questions.rs | number | 1 | outside
+mxv/src/grants/questions.rs | number | 1 | outside.saturating_sub(named)
+mxv/src/grants/questions.rs | words | 2 | paths.join(", ")
+mxv/src/grants/questions.rs | words | 1 | paths_of(&waits.ask)
+mxv/src/grants/questions.rs | words | 1 | printable(&line)
+mxv/src/grants/questions.rs | words | 1 | printable(&skipped.reason)
+mxv/src/grants/questions.rs | name | 1 | printable(&skipped.workspace)
+mxv/src/grants/questions.rs | words | 1 | printable(&source.granted_words())
+mxv/src/grants/questions.rs | words | 2 | read
+mxv/src/grants/questions.rs | name | 1 | source.store()
+mxv/src/grants/questions.rs | name | 5 | unit
+mxv/src/grants/questions.rs | name | 1 | variable
 mxv/src/lib.rs | name | 1 | app
 mxv/src/lib.rs | system | 2 | error
 mxv/src/lib.rs | name | 2 | failure.code
@@ -1101,10 +1110,13 @@ mxv/src/needs.rs | words | 1 | warning.line_text()
 mxv/src/needs/met.rs | value | 1 | deployed.folder
 mxv/src/postgres.rs | words | 1 | multiverse::serve_postgres(&cluster)
 mxv/src/postgres.rs | words | 1 | what
+mxv/src/preflight.rs | words | 1 | &ending::ending(screen, &entries, rest, &last)
+mxv/src/preflight.rs | number | 1 | crate::archive::counted(entries.len(), "check", "checks")
 mxv/src/preflight.rs | words | 1 | fix
+mxv/src/preflight.rs | number | 1 | left
 mxv/src/preflight.rs | words | 1 | match reason { Reason::Unrunnable | Reason::NotFound => "could not start", Reason::TimedOut => "did not finish in time", Reason::Failed | Reason::NotApproved => "failed", }
 mxv/src/preflight.rs | value | 1 | message
-mxv/src/preflight.rs | name | 5 | name
+mxv/src/preflight.rs | name | 6 | name
 mxv/src/preflight.rs | name | 1 | outdated.join(", ")
 mxv/src/preflight.rs | words | 1 | program
 mxv/src/preflight.rs | words | 1 | secret .check .as_ref() .map_or_else(String::new, |check| format!("{} ", in_quotes(check)))
@@ -1168,6 +1180,10 @@ mxv/src/proxy/recovery.rs | words | 1 | install
 mxv/src/proxy/recovery.rs | words | 2 | key
 mxv/src/proxy/recovery.rs | words | 1 | match words { ["proxy", "start"] => "starts the one proxy that serves every workspace of this machine", ["proxy", "install"] => "starts the one proxy that serves every workspace of this machine, and asks that person to let this machine trust its certificate authority, for every app", _ => "asks that person to let this machine trust the certificate authority of mxv's proxy, for every app", }
 mxv/src/proxy/recovery.rs | words | 2 | repair
+mxv/src/question/ending.rs | words | 1 | entry
+mxv/src/question/ending.rs | words | 2 | last
+mxv/src/question/ending.rs | words | 1 | lines
+mxv/src/question/ending.rs | words | 1 | rest(entries.len().saturating_sub(shown))
 mxv/src/reclaim.rs | number | 2 | Age::compact(changed)
 mxv/src/reclaim.rs | number | 2 | Age::compact(named)
 mxv/src/reclaim.rs | number | 1 | Size(need)
@@ -1236,6 +1252,7 @@ mxv/src/rows/removal.rs | number | 1 | commits(checkout.stray_commits)
 mxv/src/rows/removal.rs | words | 12 | deletes
 mxv/src/rows/removal.rs | words | 1 | discards
 mxv/src/rows/removal.rs | words | 3 | keeps
+mxv/src/rows/removal.rs | words | 4 | path
 mxv/src/rows/removal.rs | name | 2 | printable(&self.name)
 mxv/src/rows/removal.rs | words | 1 | printable(warning)
 mxv/src/rows/removal.rs | value | 1 | remove_line(&self.name, allow)
@@ -1536,7 +1553,7 @@ phase/src/plan/check.rs | words | 1 | runner
 phase/src/plan/check/process_problem.rs | name | 2 | port
 phase/src/plan/check/process_problem.rs | name | 1 | process
 phase/src/plan/check/process_problem.rs | system | 1 | status
-phase/src/plan/probe.rs | name | 1 | &self.0
+phase/src/plan/probe.rs | text | 1 | &self.0
 phase/src/random.rs | value | 1 | byte
 phase/src/record.rs | name | 1 | &self.0
 phase/src/record/docker.rs | value | 1 | line.get(..end).unwrap_or_default()

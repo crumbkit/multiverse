@@ -14,15 +14,13 @@
 
 use std::fmt;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{ArgGroup, Args};
 use crumbkit::{Document, Prose, Run, Yes};
-use multiverse::phase::Growth;
 use multiverse::{
-    AskedSecret, Error, GrantRepository, Granting, PermissionAsk, Runs, SecretAsk, Store,
-    Workspace, WorkspaceName, WorkspaceState,
+    Error, GrantRepository, Granting, PermissionAsk, Runs, Store, Workspace, WorkspaceName,
+    WorkspaceState,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -31,14 +29,17 @@ use crate::caller::Caller;
 use crate::environment::Environment;
 use crate::failures::{MxvFailure, shown};
 use crate::processes::refuse_unfinished;
+use crate::question::ending::Screen;
 use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure};
 use crate::verbs::parse_name;
 
 /// The form in which mxv shows a repository's name and paths, which come
 /// from its folder, which nothing checks.
 pub(crate) use multiverse::{in_quotes, printable};
+use questions::batch_question;
+pub(crate) use questions::{question, secret_question};
 
-mod ending;
+mod questions;
 #[cfg(test)]
 mod tests;
 
@@ -315,27 +316,6 @@ fn ask_of(
     })
 }
 
-/// Returns the question that asks a person to grant `growth` to the
-/// repository `repository` at `paths`: the repository, each unit and what
-/// it asks for in plain words, and `Grant them?`, to which
-/// [`crate::ask`] adds ` [y/N] `. It shows no hash.
-pub(crate) fn question(repository: &str, paths: &[PathBuf], growth: &Growth) -> String {
-    let paths: Vec<String> = paths.iter().map(|path| in_quotes(&shown(path))).collect();
-    let mut text = format!(
-        "Repository {} ({}) asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n",
-        in_quotes(repository),
-        paths.join(", ")
-    );
-    for line in growth.lines() {
-        text.push_str(&printable(&line));
-        text.push('\n');
-    }
-    let units: Vec<String> = growth.unsandboxed_apps().map(ToString::to_string).collect();
-    text.push_str(&ending::unsandboxed(&units));
-    text.push_str("Grant them?");
-    text
-}
-
 /// Returns `words` joined as a sentence lists them: `a`, `a and b`, or
 /// `a, b and c`.
 fn and_list(words: &[String]) -> String {
@@ -344,57 +324,6 @@ fn and_list(words: &[String]) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// Returns the paths of `ask`, each as [`printable`] shows it, joined by
-/// commas.
-fn paths_of(ask: &PermissionAsk) -> String {
-    ask.paths()
-        .iter()
-        .map(|path| in_quotes(&shown(path)))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Returns the question that asks a person to grant everything that
-/// `waiting` lists: each workspace left out, then each repository with its
-/// paths and workspaces and what each unit asks for in plain words, how
-/// many units would run outside the sandbox, and `Grant all of them?`, to
-/// which [`crate::ask`] adds ` [y/N] `. It shows no hash.
-fn batch_question(waiting: &Waiting) -> String {
-    let mut text = String::new();
-    for skipped in &waiting.skipped {
-        text.push_str(&format!(
-            "Skipped {}: {}\n",
-            printable(&skipped.workspace),
-            printable(&skipped.reason)
-        ));
-    }
-    match waiting.repositories.len() {
-        1 => text.push_str("This repository asks for these permissions, which a yes grants in every workspace of the repository, later ones included:\n\n"),
-        count => text.push_str(&format!(
-            "These {count} repositories ask for these permissions, which a yes grants in every workspace of each repository, later ones included:\n\n"
-        )),
-    }
-    let mut unsandboxed = Vec::new();
-    for waits in &waiting.repositories {
-        text.push_str(&format!(
-            "  {} ({}), for {}\n",
-            in_quotes(waits.ask.repository()),
-            paths_of(&waits.ask),
-            and_list(&waits.workspaces)
-        ));
-        for line in waits.ask.growth().lines() {
-            text.push_str(&format!("  {}\n", printable(&line)));
-        }
-        let repository = ending::brief(waits.ask.repository());
-        let units = waits.ask.growth().unsandboxed_apps();
-        unsandboxed.extend(units.map(|unit| format!("{unit} of {repository}")));
-    }
-    text.push('\n');
-    text.push_str(&ending::unsandboxed(&unsandboxed));
-    text.push_str("Grant all of them?");
-    text
 }
 
 /// Lists the repositories that `args` selects with `--list`, or asks the
@@ -420,6 +349,7 @@ pub(crate) fn grant(
     let can_answer = !output.no_input() && crate::person_can_answer();
     grant_with(
         &mut |text| crate::ask(output, text),
+        crate::screen(),
         &mut crate::stderr_writer(),
         can_answer,
         &runs,
@@ -451,41 +381,6 @@ pub(crate) fn finish_revoke(
     crumbkit::finish(output, REVOKE, result)
 }
 
-/// Returns the question, which names no value, that asks a person to let mxv
-/// read the secrets that `ask` names: the repository, then each secret's unit,
-/// variable, source and file, then `Grant them?`, to which [`crate::ask`]
-/// adds ` [y/N] `. [`printable`] escapes all but the unit and the variable,
-/// which are validated names.
-pub(crate) fn secret_question(ask: &SecretAsk) -> String {
-    let paths: Vec<String> = ask
-        .paths()
-        .iter()
-        .map(|path| in_quotes(&shown(path)))
-        .collect();
-    let mut text = format!(
-        "Repository {} ({}) asks mxv to read these secrets, which a yes allows in every workspace of the repository, later ones included:\n",
-        in_quotes(ask.repository()),
-        paths.join(", ")
-    );
-    for AskedSecret {
-        unit,
-        variable,
-        source,
-        file,
-        ..
-    } in ask.secrets()
-    {
-        text.push_str(&format!(
-            "  {unit} reads {variable} from {}, as {} says\n",
-            printable(&source.granted_words()),
-            in_quotes(&shown(file))
-        ));
-    }
-    text.push_str(&ending::secrets(ask.secrets()));
-    text.push_str("Grant them?");
-    text
-}
-
 /// Grants what the workspaces of `selected` wait on, passing its question
 /// to `ask` and writing `Granted nothing.` to `prompt` after a no. When
 /// `can_answer` is false, because no person is at a terminal, it reads the
@@ -506,6 +401,7 @@ pub(crate) fn secret_question(ask: &SecretAsk) -> String {
 /// workspaces and writing a grant.
 fn grant_with(
     ask: &mut dyn FnMut(&str) -> bool,
+    screen: Screen,
     prompt: &mut dyn Write,
     can_answer: bool,
     runs: &Runs,
@@ -524,7 +420,7 @@ fn grant_with(
         }
         .into());
     }
-    if !ask(&batch_question(&waiting)) {
+    if !ask(&batch_question(screen, &waiting)) {
         let _ = prompt.write_all(b"Granted nothing.\n");
         return Err(GrantFailure::Declined {
             repositories: waiting.names(),

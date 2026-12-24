@@ -3,6 +3,7 @@
     reason = "the tests read the files and directories that they and the code under test write"
 )]
 
+use crate::question::ending::Screen;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -196,6 +197,7 @@ impl Place {
         let mut prompt = Vec::new();
         let granted = grant_with(
             &mut |text| person.ask(text),
+            Screen::TESTED,
             &mut prompt,
             can_answer,
             runs,
@@ -220,6 +222,7 @@ fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_no
 
     let refused = grant_with(
         &mut |text| Answers::new("y\n").ask(text),
+        Screen::TESTED,
         &mut prompt,
         false,
         &place.runs(),
@@ -255,7 +258,7 @@ fn one_yes_grants_every_listed_repository_and_each_up_then_asks_nothing() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("2 units would run outside the sandbox: web of \"mail\" and web of \"web\".\nGrant all of them?"),
+        prompt.contains("In short:\n  web of \"mail\", outside the sandbox\n  web of \"web\", outside the sandbox\n  api of \"search\", in the sandbox\n2 of 3 units would run outside the sandbox.\nGrant all of them?"),
         "{prompt}"
     );
     assert!(prompt.ends_with("Grant all of them? [y/N] "), "{prompt}");
@@ -451,6 +454,7 @@ fn a_busy_scope_stops_the_batch_and_names_the_scopes_left() {
     let mut prompt = Vec::new();
     let refused = grant_with(
         &mut |text| Answers::new("y\n").ask(text),
+        Screen::TESTED,
         &mut prompt,
         true,
         &runs.with_lock_wait(Duration::from_millis(20)),
@@ -479,6 +483,7 @@ fn grant_with_nothing_waiting_reports_that_it_granted_nothing() {
 
     let listed = grant_with(
         &mut |text| Answers::new("").ask(text),
+        Screen::TESTED,
         &mut Vec::new(),
         false,
         &place.runs(),
@@ -498,6 +503,7 @@ fn grant_that_writes_every_listed_repository_reports_that_it_granted_them() {
 
     let listed = grant_with(
         &mut |text| Answers::new("y\n").ask(text),
+        Screen::TESTED,
         &mut Vec::new(),
         true,
         &place.runs(),
@@ -541,8 +547,8 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
     });
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
 
     for text in [&one, &batch] {
         assert!(!text.contains('\u{1b}'), "{text:?}");
@@ -561,8 +567,8 @@ fn the_questions_print_a_zero_width_space_in_a_repository_folder_as_its_code() {
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
 
     assert!(
         one.starts_with(
@@ -587,8 +593,8 @@ fn the_questions_and_the_list_print_a_hostile_write_path_escaped_and_json_keeps_
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
     let list = GrantList::new(listed, false, &Selected::All);
 
     for text in [one, batch, list.to_string()] {
@@ -614,8 +620,8 @@ fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
     });
     let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(ask.repository(), ask.paths(), ask.growth());
-    let batch = batch_question(&listed);
+    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let batch = batch_question(Screen::TESTED, &listed);
 
     assert!(
         one.contains("Repository \"web\" (\"/nowhere/web\") asks"),

@@ -58,7 +58,8 @@ impl Word for PathBuf {
 /// Returns `program` and `words` as one command line, with each word as
 /// crumbkit's `quote` writes it, such as `git -C '/w/Jane'\''s notes' stash
 /// pop`. It returns `None` when a word holds a character that
-/// `crumbkit::escaped` escapes, such as a line feed, or is a path that is
+/// `crumbkit::escaped` or `multiverse::printable` escapes, such as a line
+/// feed or a variation selector, or is a path that is
 /// not UTF-8, because no quoting prints such a word as a person types it.
 /// It also returns `None` when a word holds a backtick. The text that holds
 /// the line then names the command without it.
@@ -72,10 +73,12 @@ pub(crate) fn line(program: &str, words: &[&dyn Word]) -> Option<String> {
 }
 
 /// Returns `text` as crumbkit's `quote` writes it, or `None` when it holds a
-/// character that `crumbkit::escaped` escapes or a backtick, as [`line`]
+/// character that `crumbkit::escaped` or `multiverse::printable` escapes, or a
+/// backtick, as [`line`]
 /// does for each word.
 fn quoted(text: &str) -> Option<String> {
-    (crumbkit::escaped(text) == text && !text.contains('`')).then(|| quote(text))
+    let printed = crumbkit::escaped(text) == text && multiverse::printable(text) == text;
+    (printed && !text.contains('`')).then(|| quote(text))
 }
 
 /// Returns `line` between backticks, as a hint shows a command, or

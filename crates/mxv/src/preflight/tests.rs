@@ -1,3 +1,4 @@
+use crate::question::ending::Screen;
 use std::path::{Path, PathBuf};
 
 use multiverse::{Approvals, Checked, Manifest, Outcome, Preflight};
@@ -26,6 +27,7 @@ fn the_approval_prompt_warns_that_a_check_prints_its_credential_and_must_not_be_
     let words = words("op read op://acme-vault/acme-item/credential");
 
     let prompt = shown(&approval_prompt(
+        Screen::TESTED,
         &[],
         [("acme", words.as_slice(), "op signin")],
     ));
@@ -42,6 +44,7 @@ fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
     let words = words("aws sts get-caller-identity --profile work");
 
     let prompt = shown(&approval_prompt(
+        Screen::TESTED,
         &[],
         [("aws", words.as_slice(), "aws sso login --profile work")],
     ));
@@ -56,6 +59,9 @@ fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
             "A check command can print the credential it uses, such as `op read` does. mxv discards what a check prints, so do not run one by hand.\n",
             "mxv prints a sign_in for you or an agent to run. Approve it only if it signs in and prints no secret.\n",
             "A yes withdraws any other check or sign_in approved earlier for these secrets in these repositories, such as one another branch declares.\n",
+            "In short:\n",
+            "  aws: \"aws sts get-caller-identity --profile work\"\n",
+            "A yes runs 1 check outside the sandbox, with everything your account can reach.\n",
             "Run these checks now and in any workspace of these repositories that declares the same secret with the same check and sign_in, and print their sign_in when a check fails? [y/N] ",
         )
     );
@@ -65,7 +71,11 @@ fn the_approval_prompt_shows_each_check_and_its_sign_in_before_the_question() {
 fn the_approval_prompt_says_first_why_it_asks_again_for_a_check_with_an_old_approval() {
     let words = words("true");
 
-    let prompt = approval_prompt(&["aws"], [("aws", words.as_slice(), "aws sso login")]);
+    let prompt = approval_prompt(
+        Screen::TESTED,
+        &["aws"],
+        [("aws", words.as_slice(), "aws sso login")],
+    );
 
     assert!(
         prompt.starts_with(
@@ -79,7 +89,11 @@ fn the_approval_prompt_says_first_why_it_asks_again_for_a_check_with_an_old_appr
 fn the_approval_prompt_gives_no_reason_when_no_check_had_an_old_approval() {
     let words = words("true");
 
-    let prompt = approval_prompt(&[], [("aws", words.as_slice(), "aws sso login")]);
+    let prompt = approval_prompt(
+        Screen::TESTED,
+        &[],
+        [("aws", words.as_slice(), "aws sso login")],
+    );
 
     assert!(prompt.starts_with("The manifest declares"), "{prompt}");
     assert!(!prompt.contains("asks again"), "{prompt}");
@@ -125,7 +139,7 @@ fn a_yes_at_the_prompt_approves_the_listed_secret_and_keeps_another_secret_of_th
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, "shop", &list, |text| {
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &list, |text| {
         reply(text, "y\n", &mut shown)
     })
     .unwrap();
@@ -146,7 +160,7 @@ fn a_no_at_the_prompt_approves_nothing_and_keeps_the_earlier_approvals() {
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, "shop", &list, |text| {
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &list, |text| {
         reply(text, "n\n", &mut shown)
     })
     .unwrap();
@@ -179,7 +193,7 @@ fn a_yes_keeps_a_replacement_that_another_workspace_approved_while_the_prompt_wa
     let other = Approvals::in_state(state.path(), "/repo");
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, "shop", &first, |text| {
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &first, |text| {
         // A person answers yes in the other workspace while this prompt
         // waits.
         other
@@ -205,7 +219,7 @@ fn a_yes_with_no_other_yes_meanwhile_keeps_the_earlier_approval_and_adds_the_new
         .unwrap();
     let mut shown = String::new();
 
-    ask_and_approve(&approvals, "shop", &first, |text| {
+    ask_and_approve(&approvals, Screen::TESTED, "shop", &first, |text| {
         reply(text, "y\n", &mut shown)
     })
     .unwrap();
