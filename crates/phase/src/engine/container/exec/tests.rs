@@ -14,8 +14,8 @@
 )]
 
 use std::collections::BTreeSet;
-use std::fs::File;
 use std::process::{Command, ExitStatus};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
@@ -181,31 +181,27 @@ impl World {
         script: &str,
         variables: Vec<(crate::VariableName, String)>,
     ) -> (Result<ExitStatus, PhaseError>, String) {
-        let out = self.state.path().join("exec.out");
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test gives the command a file of its own for its output"
-        )]
-        let file = File::create(&out).unwrap();
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&output);
         let request = ExecRequest::new(
             "api".parse().unwrap(),
             "server".parse().unwrap(),
             vec!["sh".into(), "-c".into(), script.into()],
-            ExecIo::Streams {
-                stdin: None,
-                stdout: Some(file.try_clone().unwrap().into()),
-                stderr: Some(file.into()),
-            },
+            ExecIo::copied(move |bytes| sink.lock().unwrap().extend_from_slice(bytes)),
         )
         .with_variables(variables);
-        let result = self.phase.exec(
-            &self.plan,
-            request,
-            &Mode,
-            Instant::now() + Duration::from_secs(30),
-            &Cancel::new(),
-        );
-        (result, std::fs::read_to_string(&out).unwrap_or_default())
+        let result = self
+            .phase
+            .exec(
+                &self.plan,
+                request,
+                &Mode,
+                Instant::now() + Duration::from_secs(30),
+                &Cancel::new(),
+            )
+            .map(|finished| finished.exit_status());
+        let output = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        (result, output)
     }
 
     /// Returns the recorded id of the container of `api/server`.
@@ -383,21 +379,11 @@ fn a_command_that_docker_cannot_find_in_a_running_container_exits_127() {
     }
     let world = World::new();
     world.up();
-    let out = world.state.path().join("missing.out");
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test gives the command a file of its own for its output"
-    )]
-    let file = File::create(&out).unwrap();
     let request = ExecRequest::new(
         "api".parse().unwrap(),
         "server".parse().unwrap(),
         vec!["/no/such/program".into()],
-        ExecIo::Streams {
-            stdin: None,
-            stdout: Some(file.try_clone().unwrap().into()),
-            stderr: Some(file.into()),
-        },
+        ExecIo::copied(|_| {}),
     );
 
     let status = world
@@ -409,7 +395,8 @@ fn a_command_that_docker_cannot_find_in_a_running_container_exits_127() {
             Instant::now() + Duration::from_secs(30),
             &Cancel::new(),
         )
-        .unwrap();
+        .unwrap()
+        .exit_status();
 
     assert_eq!(status.code(), Some(127));
 }

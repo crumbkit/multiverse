@@ -5,6 +5,76 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- A background process that an unsandboxed command of `mxv exec` or a
+  task of `mxv run` starts no longer outlives the command when mxv's
+  standard input, output and error are not terminals and mxv has no
+  controlling terminal, such as under an agent, a service or a CI job.
+  Such a command now runs in a process group of its own. A process that
+  must keep running belongs in `mxv.toml` as a process.
+  - When the command exits, mxv sends `SIGKILL` at once to every process
+    left in its group, with no `SIGTERM` first, so such a process gets no
+    chance to clean up, such as to remove a lock file or a half-written
+    file. Before, it ran on.
+  - On a cancel, mxv sends `SIGTERM` to the whole group, waits up to the
+    kill wait (5 seconds) for the command itself to exit, and then sends
+    `SIGKILL` to what is left. A process of the group that is still
+    running when the command exits is killed then, without the rest of
+    the kill wait.
+  - No signal to mxv's process group reaches the command any more, so a
+    `SIGINT`, `SIGHUP` or `SIGQUIT` to mxv, sent to mxv alone or to its
+    process group, now cancels it, as a `SIGTERM` does and as each of them
+    does for a sandboxed command, and mxv then exits with the command's
+    status. A supervisor that sends `SIGKILL` to mxv's process group kills
+    mxv alone, and the command and its group run on, no longer counted by
+    deadband.
+  - For a container's command, only the local `docker exec` client runs
+    in that group, so a process that the command starts inside the
+    container keeps running.
+  - A process that starts a session or a process group of its own, such
+    as a background job of a shell with job control (`set -m`), leaves the
+    group and keeps running.
+  - A command with a terminal, as a standard stream or as mxv's
+    controlling terminal, still shares mxv's process group, so the
+    terminal's Ctrl-C reaches it, and its background processes still
+    outlive it.
+- A build of `mxv up` or `mxv restart` that leaves a process in its
+  process group, such as a compiler's daemon, now has that process killed
+  with `SIGKILL`, with no `SIGTERM` first, when the build exits, and mxv
+  writes `mxv stopped processes that the build of <process> left
+  running.` to the build's output. A process that starts a session or a
+  process group of its own is not stopped. On a cancel or at the deadline
+  the whole group gets `SIGTERM` first, and `SIGKILL` once the build
+  itself has exited or the kill wait has passed.
+- A build's standard output and standard error now reach mxv through two
+  pipes, and mxv writes each as whole lines, so a line of one stream never
+  splits a line of the other. A line waits until its end arrives or 64 KiB
+  of it build up, so a progress line that a build rewrites with a carriage
+  return appears only once its line ends. mxv adds a line end to a last
+  line that lacks one once the build ends. A line of standard output and a
+  line of standard error can appear in another order than the build wrote
+  them.
+- When mxv's standard error stops accepting writes, such as a pipe whose
+  reader has paused, up to 1 MiB of a build's output waits for it. Past
+  that, the build waits for room until its deadline or a cancel, and mxv
+  then drops its output, so the build's deadline still ends the build.
+  Once the build has ended, mxv waits at most 2 seconds for the waiting
+  output to be written, and drops what is left.
+- mxv-phase's `Phase::exec` returns an `ExecFinished`, which gives how the
+  command ended (`ExecOutcome`: ended, timed out or cancelled), its
+  crumbkit-process `Status`, exported as `ChildStatus`, and whether
+  processes of its group outlived it. `ExecIo::Streams` is replaced by
+  `ExecIo::Copied`, which reads no input and sends both output streams to
+  one function as whole lines. A panic of that function makes
+  `Phase::exec` return `phase::exec::unstartable` once the command has
+  ended, and the function is not called again. `ExecRequest::with_deadline`
+  stops the command at a deadline. `exec_runs_in_own_group` reports
+  whether an unsandboxed command with inherited streams runs in a process
+  group of its own, which no signal to the caller's group reaches.
+  multiverse's `ExecEnd::Exited` and `TaskEnd::Exited` hold a
+  `ChildStatus`.
+
 ## [0.17.0] - 2026-12-24
 
 ### Added

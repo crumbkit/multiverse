@@ -12,12 +12,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, ExitStatus};
+use std::process::ExitCode;
 
 use crumbkit::{Call, Code, Failure, Recovery, Run, Sink, Then};
-use multiverse::phase::Cancel;
+use multiverse::phase::{Cancel, ChildStatus};
 use multiverse::{
     AgentMarker, Exec, ExecEnd, ExecTarget, TaskEnd, TaskHome, TaskServices, TaskStart, in_quotes,
     printable,
@@ -157,14 +156,10 @@ impl std::error::Error for ExecFailure {}
 
 /// Returns the exit number that mxv ends with after a command that ended
 /// with `status`: 128 plus the number of the signal that ended it, as a
-/// shell reports it, and otherwise its exit code.
-pub(crate) fn exit_number(status: ExitStatus) -> u8 {
-    if let Some(signal) = status.signal() {
-        return u8::try_from(128 + signal).unwrap_or(u8::MAX);
-    }
-    status
-        .code()
-        .map_or(1, |code| u8::try_from(code).unwrap_or(1))
+/// shell reports it, and otherwise its exit code. A number that does not
+/// fit an exit code, which no Unix status gives, is 1.
+pub(crate) fn exit_number(status: ChildStatus) -> u8 {
+    u8::try_from(status.shell_code()).unwrap_or(1)
 }
 
 /// Returns the failure of a command whose run in the context of `process`
@@ -173,7 +168,7 @@ pub(crate) fn ended(
     workspace: &str,
     process: &str,
     end: ExecEnd,
-) -> Result<ExitStatus, ExecFailure> {
+) -> Result<ChildStatus, ExecFailure> {
     let workspace = workspace.to_owned();
     let process = process.to_owned();
     match end {
@@ -265,7 +260,7 @@ pub(crate) fn exec(mut output: Run, environment: &Environment, args: &ExecArgs) 
 
 /// Runs the command that `args` names, and returns the command's exit
 /// status and whether a signal reached mxv while it ran.
-fn run(environment: &Environment, args: &ExecArgs) -> Result<(ExitStatus, bool), crumbkit::Error> {
+fn run(environment: &Environment, args: &ExecArgs) -> Result<(ChildStatus, bool), crumbkit::Error> {
     match &args.process {
         Some(process) => run_in_process(environment, args, process),
         None => run_in_workspace(environment, args),
@@ -277,7 +272,7 @@ fn run(environment: &Environment, args: &ExecArgs) -> Result<(ExitStatus, bool),
 fn run_in_workspace(
     environment: &Environment,
     args: &ExecArgs,
-) -> Result<(ExitStatus, bool), crumbkit::Error> {
+) -> Result<(ChildStatus, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
     processes::refuse_unfinished(&context.workspace, context.runs.mirrors())?;
     let homes = context
@@ -316,7 +311,7 @@ fn run_in_process(
     environment: &Environment,
     args: &ExecArgs,
     process: &str,
-) -> Result<(ExitStatus, bool), crumbkit::Error> {
+) -> Result<(ChildStatus, bool), crumbkit::Error> {
     let mut context = processes::context(environment, args.workspace.as_ref(), &[])?;
     // `up`, `down` and `restart` hold mxv's lock for their whole run. exec
     // takes it and lets it go at once, so it waits for them here, where
@@ -385,11 +380,16 @@ pub(crate) fn agent_marker() -> Option<AgentMarker> {
 /// streams, and opens the command's work in [`crate::signals`] while it
 /// runs.
 ///
-/// An unsandboxed command shares mxv's process group, so the terminal's
-/// signals reach it directly. Ctrl-C, `SIGHUP` and `SIGQUIT` then leave
-/// mxv waiting for it, and only a `SIGTERM` to mxv sets the cancel flag. A
-/// sandboxed command runs in a session of its own, which the terminal's
-/// signals do not reach, so each of the four signals sets the cancel flag.
+/// An unsandboxed command with a terminal, as a standard stream or as
+/// mxv's controlling terminal, shares mxv's process group, so the
+/// terminal's signals reach it directly. A `SIGINT`, `SIGHUP` or `SIGQUIT`
+/// that reaches mxv then leaves mxv waiting for the command, and only a
+/// `SIGTERM` to mxv sets the cancel flag. One without a terminal runs in a
+/// process group of its own, which phase ends when the command exits or is
+/// cancelled, and which no signal to mxv's group reaches, so each of the
+/// four signals sets the cancel flag. A sandboxed command runs in a session
+/// of its own, which the terminal's signals do not reach, so each of the
+/// four signals sets the cancel flag.
 /// phase then stops the command, and its process group when it has one of
 /// its own. A signal that mxv started out ignoring stays ignored in the
 /// command, and a signal that mxv takes resets to its default action in
@@ -404,13 +404,13 @@ pub(crate) fn agent_marker() -> Option<AgentMarker> {
 /// ran.
 fn hand_over(exec: Exec<'_>, command: Vec<String>) -> Result<(ExecEnd, bool), multiverse::Error> {
     let cancel = Cancel::new();
+    let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
     let kind = if exec.sandboxed() {
         Kind::SandboxedCommand
     } else {
-        Kind::Command
+        Kind::Command.in_own_group(multiverse::phase::exec_runs_in_own_group(terminal))
     };
     let cancelling = Cancelling::open(kind, &cancel);
-    let terminal = crate::stdin_is_terminal() && crate::stdout_is_terminal();
     let end = exec.run(command, terminal, agent_marker(), &cancel);
     let heard = cancelling.end().heard;
     Ok((end?, heard))
