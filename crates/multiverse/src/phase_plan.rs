@@ -66,6 +66,7 @@ pub(crate) use names::app_name;
 use names::port_name;
 
 mod digest;
+mod environment;
 mod finish;
 mod names;
 mod native;
@@ -81,6 +82,7 @@ mod tests;
 mod urls;
 
 use digest::keyed_digest;
+use environment::name_variables;
 use finish::finish;
 pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
@@ -622,16 +624,7 @@ fn task_app(
     let mut main = ProcessPlan::new(process, task.argv.clone());
     main.cwd =
         (task.dir != Path::new(".") && task.dir != Path::new("")).then(|| task.dir.to_path_buf());
-    main.optional_env = PASSED_THROUGH
-        .iter()
-        .filter(|name| !set.contains(**name))
-        .map(|name| (*name).to_owned())
-        .collect();
-    main.env = vars
-        .keys()
-        .cloned()
-        .chain(main.optional_env.iter().cloned())
-        .collect();
+    name_variables(&mut main, &vars, &set, &[]);
     main.stop.grace = inputs.grace;
     plan.processes = vec![main];
     (plan, vars.into_iter().collect())
@@ -968,23 +961,7 @@ fn host_app(
     let mut main = ProcessPlan::new(main_process()?, process.argv.words().to_vec());
     main.cwd = cwd;
     main.inputs = service_inputs(inputs, process);
-    // Each passed-through variable that the manifest does not set is
-    // optional, so the plan names the same variables whatever the caller's
-    // environment holds, and the source leaves out those it lacks.
-    main.optional_env = PASSED_THROUGH
-        .iter()
-        .filter(|name| !set.contains(**name))
-        .map(|name| (*name).to_owned())
-        .collect();
-    // Each secret is optional in the plan, so a build, `exec` or task,
-    // which receives no secret, starts without it, and `up` leaves out a
-    // unit whose required secret has no value before phase starts it.
-    main.optional_env.extend(secret_names.iter().cloned());
-    main.env = vars
-        .keys()
-        .cloned()
-        .chain(main.optional_env.iter().cloned())
-        .collect();
+    name_variables(&mut main, &vars, &set, &secret_names);
     main.port = process
         .listen
         .as_deref()
