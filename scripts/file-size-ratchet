@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Checks the file-size ratchet of BASE-21 (rust-standards.toml, decision
+# Checks the file-size ratchet (rust-standards.toml, decision
 # `file-size-ratchet`). Usage: scripts/file-size-ratchet <base-ref>
 #
 # The script compares each production Rust file under crates/ at HEAD with
 # the same file at the merge base of HEAD and <base-ref>, and follows a
 # rename back to its old path. A file renamed from a test-only path counts
-# as new, with a base length of 0. It fails when a file goes from 1,000 lines or
-# fewer, or from not existing, to more than 1,000 lines, or when a file
-# already over 1,000 lines gets longer. A file over the limit that keeps its
+# as new, with a base length of 0. It fails when a file goes from 400 lines or
+# fewer, or from not existing, to more than 400 lines, or when a file
+# already over 400 lines gets longer. A file over the limit that keeps its
 # length or shrinks passes. Test-only files are left out as BASE-21 leaves
 # them out: tests.rs, *_tests.rs, and files under a tests/, benches/ or
 # fixtures/ directory.
@@ -17,7 +17,7 @@
 # read a tree or a file it needs.
 set -euo pipefail
 
-limit=1000
+limit=400
 
 if [ "$#" -ne 1 ]; then
   echo "usage: scripts/file-size-ratchet <base-ref>, such as origin/main" >&2
@@ -129,7 +129,7 @@ if [ "${#breaks[@]}" -eq 0 ]; then
   exit 0
 fi
 
-echo "file-size-ratchet: ${#breaks[@]} production Rust file(s) break the $limit-line limit of BASE-21, compared with $(git rev-parse --short "$merge_base"):"
+echo "file-size-ratchet: ${#breaks[@]} production Rust file(s) break the $limit-line limit, compared with $(git rev-parse --short "$merge_base"):"
 for line in "${breaks[@]}"; do
   echo "  $line"
 done

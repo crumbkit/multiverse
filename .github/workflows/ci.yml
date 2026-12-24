@@ -376,10 +376,10 @@ jobs:
       - name: advisories
         run: cargo deny --locked check advisories
 
-  # The file-size ratchet of BASE-21, which the map's `file-size-ratchet`
-  # decision records. The job fails when a pull request takes a production
-  # Rust file under crates/ past 1,000 lines, or makes a file already over
-  # 1,000 lines longer. It runs the script's own tests first. The checkout
+  # The file-size ratchet, which the map's `file-size-ratchet` decision
+  # records. The job fails when a pull request takes a production Rust
+  # file under crates/ past 400 lines, or makes a file already over 400
+  # lines longer. It runs the script's own tests first. The checkout
   # fetches full history, because the script compares the head with its
   # merge base on the base branch.
   file-size:
