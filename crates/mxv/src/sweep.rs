@@ -176,22 +176,16 @@ pub(crate) struct Summary {
 impl Summary {
     /// Returns the note's lines: one for each workspace in `restorable`,
     /// then the total. Each line names the command that brings the workspace
-    /// back when `named`, as `mxv new` prints it, whose document has no place
-    /// for a next step.
-    fn lines(&self, named: bool) -> Vec<String> {
+    /// back.
+    fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
             .restorable
             .iter()
             .map(|(name, bytes)| {
-                let back = if named {
-                    let restore = calls::ticked(&calls::restore(name));
-                    format!("; {restore} brings it back")
-                } else {
-                    String::new()
-                };
                 format!(
-                    "mxv archived the workspace {name} and freed {}{back}.",
-                    Size(*bytes)
+                    "mxv archived the workspace {name} and freed {}; {} brings it back.",
+                    Size(*bytes),
+                    calls::ticked(&calls::restore(name))
                 )
             })
             .collect();
@@ -219,30 +213,22 @@ impl Summary {
 const MOST_STEPS: usize = 10;
 
 /// Returns the next steps of a sweep that printed `rows`: the command that
-/// finishes each archive that failed after it deleted the directory, and then
-/// the command that brings each other archived workspace back, at most
-/// [`MOST_STEPS`] in all. When more rows need one, the last step lists the
-/// archives.
+/// finishes each archive that failed after it deleted the directory, at most
+/// [`MOST_STEPS`], and the list of the archives when more failed. A workspace
+/// that is archived needs nothing more, so it has no step: an agent takes each
+/// step, and a restore would undo the sweep. The note names the restore.
 fn steps(rows: &[SweepRow]) -> Vec<Next> {
-    let archived = |failed: bool| {
-        rows.iter()
-            .filter(move |row| row.state == SweepState::Archived && row.reason.is_some() == failed)
-    };
-    let finish = archived(true).map(|row| {
-        let about = format!(
-            "The archive of {} deleted the workspace's directory and then failed, and the command finishes it",
-            row.name
-        );
-        Next::new(about, Recovery::Run(calls::archive(&row.name)))
-    });
-    let back = archived(false).map(|row| {
-        let about = format!(
-            "The workspace {} is archived, and the command brings it back",
-            row.name
-        );
-        Next::new(about, Recovery::Run(calls::restore(&row.name)))
-    });
-    let all: Vec<Next> = finish.chain(back).collect();
+    let all: Vec<Next> = rows
+        .iter()
+        .filter(|row| row.state == SweepState::Archived && row.reason.is_some())
+        .map(|row| {
+            let about = format!(
+                "The archive of {} deleted the workspace's directory and then failed, and the command finishes it",
+                row.name
+            );
+            Next::new(about, Recovery::Run(calls::archive(&row.name)))
+        })
+        .collect();
     let more = all.len() > MOST_STEPS;
     let list = Next::new(
         "List every archive, those of this sweep that have no step here included",
@@ -267,7 +253,7 @@ pub(crate) fn new(
         |output, served| {
             if !args.no_sweep && !output.is_dry_run() {
                 match before_new(output, environment, &args.name, served) {
-                    Ok(Some(summary)) => crate::say(&summary.lines(true)),
+                    Ok(Some(summary)) => crate::say(&summary.lines()),
                     Ok(None) => {}
                     Err(error) => {
                         crate::warn(&[format!("mxv could not sweep merged workspaces: {error}")])
@@ -321,7 +307,7 @@ pub(crate) fn sweep(
     }
     let (rows, summary) = archive_merged(output, environment, verdicts, planned, served)?;
     let steps = steps(&rows);
-    let listing = Listing::from_all(rows, None).note(crumbkit::Lines::new(summary.lines(false)));
+    let listing = Listing::from_all(rows, None).note(crumbkit::Lines::new(summary.lines()));
     Ok(next::with(listing, steps))
 }
 

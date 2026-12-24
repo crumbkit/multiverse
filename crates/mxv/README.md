@@ -3482,13 +3482,13 @@ did:
   workspace, and the row's reason names the failure.
 - An archive that fails after it deleted the workspace's directory counts as
   archived. The sweep still updates the board mounts, and the row's reason
-  names the failure. The first next step, `mxv archive --workspace NAME`,
-  finishes the archive.
+  names the failure. The next step, `mxv archive --workspace NAME`, finishes
+  the archive.
 
-Each other workspace that the sweep archived has the next step `mxv restore
-NAME`, which brings it back. The sweep prints at most ten steps, and when more
-rows need one, a last step gives `mxv list --archived`. `--json` holds the steps
-in `next`.
+The sweep prints at most ten such steps, and when more archives failed, a last
+step gives `mxv list --archived`. `--json` holds the steps in `next`. A
+workspace that the sweep archived needs nothing more, so it has no step, and
+the line about it names the `mxv restore NAME` that brings it back.
 
 A kill or a failed write leaves these states, and each has a recovery:
 
@@ -3836,10 +3836,10 @@ the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,
 and idle age, and keeps each path that only a repository's own
 `mxv.toml` declares disposable, because no person confirms it. The row's
-`reason` names each kept path, the same `reclaim` with `--disposable
---dry-run`, which lists those paths too, and for a person the one without
-`--dry-run`, which deletes them without a question. Its rows read `finished`, `cleaned`, `archived`, or on
-a dry run `would_finish`, `would_clean` or `would_archive`.
+`reason` names each kept path, `mxv clean NAME --dry-run --long`, which lists
+those paths too, and for a person `mxv clean NAME`, which names them again and
+asks before it deletes them. Its rows read `finished`, `cleaned`, `archived`,
+or on a dry run `would_finish`, `would_clean` or `would_archive`.
 
 `mxv pin -w <workspace>` keeps `reclaim` from stopping a workspace, and
 `mxv unpin -w <workspace>` lets it stop the workspace again. The pin and the

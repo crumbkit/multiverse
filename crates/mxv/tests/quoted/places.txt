@@ -888,7 +888,6 @@ mxv/src/clean.rs | item | 1 | found.path
 mxv/src/clean.rs | words | 1 | frees
 mxv/src/clean.rs | words | 1 | kept.reason
 mxv/src/clean.rs | number | 2 | limit
-mxv/src/clean.rs | number | 1 | need
 mxv/src/clean.rs | words | 1 | reason
 mxv/src/clean.rs | words | 1 | repair
 mxv/src/clean.rs | name | 1 | running.join(", ")
@@ -1359,14 +1358,13 @@ mxv/src/run_failures/unrunnable.rs | words | 1 | server
 mxv/src/run_failures/unrunnable.rs | name | 1 | workspace
 mxv/src/sweep.rs | number | 1 | Size(*bytes)
 mxv/src/sweep.rs | number | 1 | Size(self.freed)
-mxv/src/sweep.rs | words | 1 | back
 mxv/src/sweep.rs | system | 4 | error
 mxv/src/sweep.rs | name | 1 | merged.join(", ")
 mxv/src/sweep.rs | name | 4 | name
 mxv/src/sweep.rs | words | 1 | noun
 mxv/src/sweep.rs | words | 1 | reason
 mxv/src/sweep.rs | words | 1 | retry(mount)
-mxv/src/sweep.rs | name | 2 | row.name
+mxv/src/sweep.rs | name | 1 | row.name
 mxv/src/sweep.rs | number | 1 | self.archived
 mxv/src/sweep.rs | words | 1 | text
 mxv/src/sweep.rs | words | 1 | verb

@@ -293,9 +293,10 @@ workspace may need to act on.
     when a row that has no problem is on the page.
   - `mxv status` gives the steps of `mxv list` for its workspace when a record
     of it is broken, and `mxv up` after `mxv reclaim` stopped its units.
-  - `mxv sweep` gives one step for each workspace that it archived, at most ten,
-    and then `mxv list --archived`. The first ones finish an archive that failed
-    after it deleted the directory, and the others are `mxv restore NAME`.
+  - `mxv sweep` gives a step for each archive that failed after it deleted the
+    directory, which finishes it, at most ten, and then `mxv list --archived`.
+    The line about each other archived workspace names its `mxv restore NAME`,
+    as before. It is no step, because it would undo the sweep.
   - `mxv proxy status`, `start` and `stop` give `mxv proxy start` as a step when
     routes exist and the proxy does not run. The line about an authority that
     this machine does not trust says what a person allows, and names `mxv proxy
@@ -305,10 +306,12 @@ workspace may need to act on.
     `mxv remove` named `mxv remove NAME --delete-unmerged --yes`, and a removal
     that kept a branch named `git branch -D`. Each is a person's now, with what
     goes, and the dry run keeps the caller's `--delete-volumes`. The removal
-    first names the `git log` that shows the commits. So are the command that
-    deletes an archive that `mxv repair` moved aside, and the `mxv clean` and
-    `mxv reclaim` that delete a path which only a repository's `mxv.toml`
-    declares disposable.
+    first names the `git log` that shows the commits. So is the command that
+    deletes an archive that `mxv repair` moved aside.
+  - For a path that only a repository's `mxv.toml` declares disposable, `mxv
+    clean` and `mxv reclaim` name `mxv clean NAME --dry-run --long`, which lists
+    the path, and leave `mxv clean NAME`, which names it again and asks, to a
+    person.
   - `mxv clean --all` names each broken record that it leaves, and `mxv list`
     and `mxv list --archived`, which give the steps. It named the repairs. Its
     note stands on several lines, where it printed `\n` between them.

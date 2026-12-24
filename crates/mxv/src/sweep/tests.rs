@@ -17,7 +17,7 @@ fn row(name: &str, state: SweepState, reason: Option<&str>) -> SweepRow {
 }
 
 #[test]
-fn a_sweep_gives_the_command_that_finishes_a_failed_archive_before_those_that_restore() {
+fn a_sweep_has_a_step_for_a_failed_archive_and_none_that_undoes_the_sweep() {
     let rows = [
         row("one", SweepState::Archived, None),
         row("two", SweepState::Archived, Some("the disk is full")),
@@ -29,17 +29,20 @@ fn a_sweep_gives_the_command_that_finishes_a_failed_archive_before_those_that_re
     let steps = steps(&rows);
 
     check_steps(&steps);
-    assert_eq!(
-        lines(&steps),
-        ["mxv archive --workspace two", "mxv restore one"]
-    );
+    assert_eq!(lines(&steps), ["mxv archive --workspace two"]);
 }
 
 #[test]
-fn a_sweep_of_more_rows_than_it_has_steps_for_ends_with_the_list_of_the_archives() {
+fn a_sweep_of_more_failed_archives_than_it_has_steps_for_ends_with_the_list_of_the_archives() {
     for (count, more) in [(MOST_STEPS, false), (MOST_STEPS + 1, true)] {
         let rows: Vec<SweepRow> = (0..count)
-            .map(|at| row(&format!("w{at}"), SweepState::Archived, None))
+            .map(|at| {
+                row(
+                    &format!("w{at}"),
+                    SweepState::Archived,
+                    Some("the disk is full"),
+                )
+            })
             .collect();
         let steps = steps(&rows);
         check_steps(&steps);
@@ -50,18 +53,17 @@ fn a_sweep_of_more_rows_than_it_has_steps_for_ends_with_the_list_of_the_archives
 }
 
 #[test]
-fn the_note_of_mxv_new_names_the_restore_and_that_of_a_sweep_leaves_it_to_the_steps() {
+fn the_note_of_a_sweep_names_the_restore() {
     let summary = Summary {
         archived: 1,
         freed: 1,
         planned: false,
         restorable: vec![("own".to_owned(), 1)],
     };
-    let line = |named| summary.lines(named)[0].clone();
+    let line = summary.lines()[0].clone();
     assert_eq!(
-        line(true),
+        line,
         "mxv archived the workspace own and freed 1 B; `mxv restore own` brings it back."
     );
-    assert_eq!(line(false), "mxv archived the workspace own and freed 1 B.");
-    check_text(&line(true));
+    check_text(&line);
 }

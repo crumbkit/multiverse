@@ -424,7 +424,7 @@ fn a_disk_need_keeps_the_build_output_of_a_workspace_that_a_process_works_in() {
 }
 
 #[test]
-fn a_disk_need_keeps_a_manifest_only_path_and_names_the_reclaim_that_deletes_it() {
+fn a_disk_need_keeps_a_manifest_only_path_and_names_the_clean_that_asks_about_it() {
     let setup = Setup::new();
     setup.idle_age("0s");
     let checkout = setup.workspace("built");
@@ -442,7 +442,8 @@ fn a_disk_need_keeps_a_manifest_only_path_and_names_the_reclaim_that_deletes_it(
     assert!(checkout.join("data/pg.db").exists());
     let reason = row(&document, "built")["reason"].as_str().unwrap();
     assert!(
-        reason.contains("let a person run `mxv reclaim --need disk=1024B --disposable`"),
+        reason.contains("`mxv clean built --dry-run --long` names")
+            && reason.contains("let a person run `mxv clean built`, because"),
         "{reason}"
     );
 }

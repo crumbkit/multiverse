@@ -637,12 +637,21 @@ fn a_clean_names_the_look_and_the_persons_clean_for_a_path_that_only_a_repositor
 
     assert_eq!(exit, 0, "{document}");
     let reason = document["data"][0]["reason"].as_str().unwrap();
-    let look = "mxv clean triage --idle 0s --dry-run";
+    let look = "mxv clean triage --idle 0s --dry-run --long";
     let delete = "mxv clean triage --idle 0s";
     assert_eq!(commands(reason), [look, delete], "{reason}");
     assert!(reason.contains(&format!("let a person run `{delete}`, because the command")));
     let looked = setup.takes_line(look);
-    assert_eq!(looked["data"][0]["manifest_paths"], Value::Null, "{looked}");
+    assert!(
+        looked["data"][0]["manifest_paths"]
+            .to_string()
+            .contains("data/"),
+        "{looked}"
+    );
+    let words: Vec<&str> = look.split(' ').skip(1).collect();
+    let (exit, text) = printed(&setup, &words);
+    assert_eq!(exit, 0, "{text}");
+    assert!(text.contains("data/"), "{text}");
     assert!(checkout.join("data/pg.db").exists());
     setup.person_takes(delete);
     assert!(!checkout.join("data").exists());
@@ -650,7 +659,7 @@ fn a_clean_names_the_look_and_the_persons_clean_for_a_path_that_only_a_repositor
 }
 
 #[test]
-fn a_reclaim_names_the_look_and_the_persons_reclaim_for_a_path_that_only_a_repository_declares() {
+fn a_reclaim_names_the_look_and_the_persons_clean_for_a_path_that_only_a_repository_declares() {
     let setup = Setup::new();
     write(
         &setup.root().join("config/mxv/config.toml"),
@@ -665,15 +674,19 @@ fn a_reclaim_names_the_look_and_the_persons_reclaim_for_a_path_that_only_a_repos
 
     assert_eq!(exit, 0, "{document}");
     let reason = document["data"][0]["reason"].as_str().unwrap();
-    let look = "mxv reclaim --need disk=1024B --disposable --dry-run";
-    let delete = "mxv reclaim --need disk=1024B --disposable";
+    let look = "mxv clean triage --dry-run --long";
+    let delete = "mxv clean triage";
     assert_eq!(commands(reason), [look, delete], "{reason}");
     assert!(reason.contains(&format!("let a person run `{delete}`, because the command")));
-    setup.takes_line(look);
+    let looked = setup.takes_line(look);
+    assert!(
+        looked["data"][0]["manifest_paths"]
+            .to_string()
+            .contains("data/"),
+        "{looked}"
+    );
     assert!(checkout.join("data/pg.db").exists());
-    // The command asks nothing, so a person types it and nothing more.
-    let words: Vec<&str> = delete.split(' ').skip(1).collect();
-    setup.done(&words);
+    setup.person_takes(delete);
     assert!(!checkout.join("data").exists());
 }
 

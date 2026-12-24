@@ -300,42 +300,33 @@ fn archived_line<'a>(printed: &'a str, name: &str, end: &str) -> &'a str {
 }
 
 #[test]
-fn sweep_names_each_archived_workspace_and_a_step_brings_it_back() {
+fn sweep_names_the_restore_of_each_archived_workspace_and_gives_no_step_that_undoes_it() {
     let setup = Setup::new();
     setup.workspace("merged", true, &[]);
     let (exit, stdout, stderr) = setup.text(&["sweep", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     let printed = format!("{stdout}{stderr}");
-    let line = archived_line(&printed, "merged", ".");
-    assert!(!line.contains('`'), "{line}");
-    assert!(
-        printed.contains(
-            "Next: The workspace merged is archived, and the command brings it back.\n  mxv restore merged\n"
-        ),
-        "{printed}"
-    );
+    archived_line(&printed, "merged", "; `mxv restore merged` brings it back.");
+    assert!(!printed.contains("Next:"), "{printed}");
     assert!(
         printed.contains("mxv archived 1 workspace and freed"),
         "{printed}"
     );
-}
-
-#[test]
-fn the_step_of_a_sweep_brings_the_archived_workspace_back() {
-    let setup = Setup::new();
-    setup.workspace("merged", true, &[]);
-    let document = setup.json(&["sweep", "--yes"]);
-    let steps = document["next"].as_array().unwrap();
-    assert_eq!(steps.len(), 1, "{document}");
-    let line = steps[0]["commands"][0]["call"].as_str().unwrap();
-    assert_eq!(line, "mxv restore merged");
     // The command asks, and its refusal without a terminal names `--yes`.
-    let mut words: Vec<&str> = line.split(' ').skip(1).collect();
-    words.push("--yes");
-    let (exit, _, stderr) = setup.text(&words);
+    let (exit, _, stderr) = setup.text(&["restore", "merged", "--yes"]);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(setup.live(), ["merged"]);
     assert!(setup.checkout("merged").join("merged.md").is_file());
+}
+
+#[test]
+fn the_json_of_a_sweep_that_archived_a_workspace_holds_no_step() {
+    let setup = Setup::new();
+    setup.workspace("merged", true, &[]);
+    let document = setup.json(&["sweep", "--yes"]);
+    assert_eq!(row(&document, "merged")["state"], "archived");
+    let steps = document["next"].as_array().map_or(0, Vec::len);
+    assert_eq!(steps, 0, "{document}");
 }
 
 #[test]

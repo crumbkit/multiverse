@@ -115,21 +115,13 @@ fn the_clean_row_keeps_only_its_name_uncut() {
 fn a_path_that_no_person_confirmed_names_the_look_and_the_persons_command_with_the_age_given() {
     let hour = Some(Duration::from_secs(3600));
     for (holder, command) in [
-        (Holder::Clean(None), "mxv clean own"),
-        (Holder::Clean(hour), "mxv clean own --idle 3600s"),
-        (
-            Holder::Reclaim(1024, None),
-            "mxv reclaim --need disk=1024B --disposable",
-        ),
-        (
-            Holder::Reclaim(1024, hour),
-            "mxv reclaim --need disk=1024B --idle 3600s --disposable",
-        ),
+        (Holder(None), "mxv clean own"),
+        (Holder(hour), "mxv clean own --idle 3600s"),
     ] {
         let text = holder.repair("own");
         check_text(&text);
         assert!(
-            text.starts_with(&format!("`{command} --dry-run` names")),
+            text.starts_with(&format!("`{command} --dry-run --long` names")),
             "{text}"
         );
         assert!(

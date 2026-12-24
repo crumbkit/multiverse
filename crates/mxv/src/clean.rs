@@ -629,43 +629,27 @@ pub(crate) enum Limit {
     Free(u64),
 }
 
-/// The command that keeps the paths that only a repository's own
-/// `mxv.toml` declares disposable, which decides the repair that a kept
-/// path's reason names.
+/// A command that keeps the paths that only a repository's own `mxv.toml`
+/// declares disposable, with the `--idle` that the caller gave: `mxv clean
+/// --yes` or `mxv reclaim --need disk=<SIZE>`, without `--disposable`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Holder {
-    /// `mxv clean --yes` without `--disposable`, with the `--idle` that the
-    /// caller gave.
-    Clean(Option<Duration>),
-    /// `mxv reclaim --need disk=<SIZE>` without `--disposable`, with the bytes
-    /// and the `--idle` that the caller gave.
-    Reclaim(u64, Option<Duration>),
-}
+pub(crate) struct Holder(pub(crate) Option<Duration>);
 
 impl Holder {
     /// Returns how a person deletes a path of the workspace `name` that this
-    /// command kept: the dry run that names it with everything else that goes,
-    /// and then the command. `mxv clean` without `--yes` asks about the path,
-    /// and `mxv reclaim` asks nothing.
+    /// command kept: the dry run that names the path with everything else that
+    /// goes, and then `mxv clean`, which names it again and asks. A reclaim
+    /// that keeps a path names them too, because `mxv reclaim --disposable`
+    /// asks nothing and its rows name no path.
     fn repair(self, name: &str) -> String {
-        let (mut words, idle) = match self {
-            Self::Clean(idle) => (vec!["clean".to_owned(), name.to_owned()], idle),
-            Self::Reclaim(need, idle) => {
-                let need = format!("disk={need}B");
-                (vec!["reclaim".to_owned(), "--need".to_owned(), need], idle)
-            }
-        };
-        add_age(&mut words, idle, matches!(self, Self::Reclaim(..)));
-        let goes = match self {
-            Self::Clean(_) => "all of it",
-            Self::Reclaim(..) => "all of it without a question",
-        };
+        let mut words = vec!["clean".to_owned(), name.to_owned()];
+        add_age(&mut words, self.0, false);
         let mut look = words.clone();
-        look.push("--dry-run".to_owned());
+        look.extend(["--dry-run".to_owned(), "--long".to_owned()]);
         format!(
             "{} names what goes, this path included; {}",
             calls::ticked(&Call::typed(look)),
-            calls::left_to_person(&Call::typed(words), goes)
+            calls::left_to_person(&Call::typed(words), "all of it")
         )
     }
 }
@@ -740,7 +724,7 @@ pub(crate) fn clean(
             idle: args.idle,
             // `Yes` hides its flag, and only its default holds no `--yes`.
             hold: (args.yes != crumbkit::Yes::default() && !args.disposable)
-                .then_some(Holder::Clean(args.idle)),
+                .then_some(Holder(args.idle)),
             ask: Some(args.yes),
             repair: args.all,
             archive,
