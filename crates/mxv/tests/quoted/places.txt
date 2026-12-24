@@ -956,9 +956,9 @@ mxv/src/definition/text.rs | value | 2 | title
 mxv/src/definition/text.rs | item | 1 | value
 mxv/src/definition/text.rs | value | 1 | warning.line_text()
 mxv/src/endpoints.rs | value | 7 | number
-mxv/src/exec.rs | words | 2 | printable(reason)
-mxv/src/exec.rs | name | 1 | process
-mxv/src/exec.rs | name | 2 | workspace
+mxv/src/exec/failure.rs | words | 2 | printable(reason)
+mxv/src/exec/failure.rs | name | 1 | process
+mxv/src/exec/failure.rs | name | 2 | workspace
 mxv/src/exec/end.rs | words | 1 | what
 mxv/src/failures.rs | words | 1 | &add_message(self)
 mxv/src/failures.rs | number | 1 | commits
