@@ -143,7 +143,7 @@ correction = "a later multiverse change renames these areas to nouns from mxv's 
 rule = "KIT-PROC-1"
 paths = ["crates/multiverse/src/process.rs", "crates/multiverse/src/proxy/process.rs", "crates/phase/src/engine/exec.rs", "crates/phase/src/engine/keeper/spawn.rs", "crates/phase/src/engine/keeper/supervise.rs", "crates/phase/src/sandbox/launch.rs"]
 owner = "the owner"
-reason = "These children do not fit crumbkit_process::run, which waits for a one-shot child within a deadline: phase's keeper and the apps it supervises run until they are stopped, `mxv exec` and the `sudo` that `mxv proxy` runs take the terminal, and `mxv phase postgres` and the sandbox launcher replace their own process. Each start carries #[expect] with a reason naming its owning module, and PROC-1's entries refuse a start anywhere else."
+reason = "These children do not fit crumbkit_process::run, which waits for a one-shot child within a deadline: phase's keeper and the apps it supervises run until they are stopped, the `sudo` that `mxv proxy` runs takes the terminal, and `mxv phase postgres` and the sandbox launcher replace their own process. phase's engine/exec.rs runs the command of `mxv exec` and `mxv run` through crumbkit_process::run with no deadline, because a person's command may run as long as it likes. Each start carries #[expect] with a reason naming its owning module, and PROC-1's entries refuse a start anywhere else."
 correction = "a later multiverse change moves each one-shot start here to crumbkit_process::run, or crumbkit's standard comes to cover a supervised or piped child"
 
 [[exception]]

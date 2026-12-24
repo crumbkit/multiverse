@@ -20,11 +20,14 @@
 //!
 //! `mxv run` does lower its priority, through [`Deadband::for_task`],
 //! because that process ends with its task. A task with `gate = false` asks
-//! the daemon nothing. A task shares mxv's process group and the terminal
-//! sends Ctrl-C to it directly, so a caught `SIGINT`, `SIGHUP` or `SIGQUIT`
-//! sets no cancel flag for a task, as for an unsandboxed `mxv exec`, and
-//! mxv waits for the task. A `SIGTERM` to mxv sets the task's cancel flag,
-//! and mxv ends as `SIGTERM` ends it once the place has ended.
+//! the daemon nothing. A task with a terminal shares mxv's process group
+//! and the terminal sends Ctrl-C to it directly, so a caught `SIGINT`,
+//! `SIGHUP` or `SIGQUIT` sets no cancel flag for it, as for an unsandboxed
+//! `mxv exec` with a terminal, and mxv waits for the task. A task without a
+//! terminal runs in a process group of its own, so each of the three sets
+//! its cancel flag, as [`Kind::Grouped`] says. A `SIGTERM` to mxv sets the
+//! cancel flag of either, and mxv ends as `SIGTERM` ends it once the place
+//! has ended.
 //! `mxv exec` with no unit takes its place through the same call.
 //!
 //! When mxv itself runs inside a job that deadband granted, deadband's call
