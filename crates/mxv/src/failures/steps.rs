@@ -247,7 +247,7 @@ fn or_removal(first: Recovery, name: &str, allow: Allow) -> Steps {
 /// Returns the step that resumes the unfinished checkout in the folder
 /// `folder` of the workspace `name`: the `mxv add` of `resume`, after what
 /// that call needs.
-fn resume_step(name: &str, folder: &str, resume: &Resume) -> Recovery {
+pub(crate) fn resume_step(name: &str, folder: &str, resume: &Resume) -> Recovery {
     let mut repairs = Vec::new();
     if let Some(repository) = &resume.gone {
         repairs.push(format!(

@@ -21,7 +21,7 @@ use multiverse::phase::{AppName, PortName, WorkspaceId, WorkspaceName};
 use multiverse::{HostName, RepoUrlError, UnrunnableKind, Waited};
 
 use super::steps_tests::library;
-use crate::archive::failure::{ArchiveFailure, Finisher, Holder};
+use crate::archive::failure::{ArchiveFailure, Finisher, Holder, Occupant, PinHolder};
 use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
 use crate::exec::ExecFailure;
@@ -41,7 +41,8 @@ pub(super) const HOSTILE: &str = "/x\nhelp: y\u{2028}z\u{200b}\u{202e}/w";
 const RAW: [&str; 4] = ["x\n", "\u{2028}", "\u{200b}", "\u{202e}"];
 
 /// The failure types that the list cannot build. `RemoveUnfinished` names
-/// the workspace, mxv's own paths and an error of the library.
+/// the workspace, mxv's own paths and an error of the library, and
+/// steps_tests.rs reads its steps.
 /// `FailedAfterDeletion` escapes its directory, and then shows a failure
 /// of this list.
 const ELSEWHERE: [&str; 2] = ["RemoveUnfinished", "FailedAfterDeletion"];
@@ -156,25 +157,25 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             ; VolumeRenamed { workspace, volumes } ; Secret { workspace, failure }
         }
         ArchiveFailure {
-            NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Archived }
+            NotFound { name: WorkspaceName } NameTaken { name: WorkspaceName, holder = Holder::Partly(hostile()) }
             SourceChanged { name: WorkspaceName, folder, differences = vec![hostile()] }
-            RestoreMirrorMissing { name: WorkspaceName, checkouts = none() } MirrorMissing { folder, mirror }
-            Unkeepable { name: WorkspaceName, items = none() } InUse { name: WorkspaceName, reason }
-            Unusable { folder, reason } Unfinished { name: WorkspaceName, finisher = Finisher::Repair }
+            RestoreMirrorMissing { name: WorkspaceName, checkouts = none(), given = none() } MirrorMissing { folder, mirror, repo = Some(hostile()) }
+            Unkeepable { name: WorkspaceName, items = none(), given = none() } InUse { name: WorkspaceName, reason }
+            Unusable { folder, reason, name: WorkspaceName, repairs = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair }
             PinsGone { name: WorkspaceName } WorkspaceRemoved { name: WorkspaceName }
             RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
-            ManifestDisposable { name: WorkspaceName, paths = vec![hostile()] }
+            ManifestDisposable { name: WorkspaceName, paths = vec![hostile()], given = none() }
             RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1 }
-            VolumesInUse { name: WorkspaceName, workspace: WorkspaceName } Changed { name: WorkspaceName }
+            VolumesInUse { name: WorkspaceName, workspace: WorkspaceName, given = none() } Changed { name: WorkspaceName }
             WorkspaceChanged { name: WorkspaceName } RestoreNotFound { name: WorkspaceName }
             RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive }
-            RestoreNameTaken { name: WorkspaceName, path, record = false }
-            BranchMoved { name: WorkspaceName, folder, branch, pinned = made("git's commit id"), tip = made("git's commit id") }
-            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id") }
-            RootFileChanged { name: WorkspaceName, path } IgnoredDamaged { name: WorkspaceName, paths = vec![hostile()] }
+            RestoreNameTaken { name: WorkspaceName, path, occupant = Occupant::Partly(hostile()) }
+            BranchMoved { name: WorkspaceName, folder, branch, pinned = made("git's commit id"), tip = made("git's commit id"), repository }
+            CommitMissing { name: WorkspaceName, folder, commit = made("git's commit id"), holder = PinHolder::Repository(hostile()) }
+            RootFileChanged { name: WorkspaceName, path, copy } IgnoredDamaged { name: WorkspaceName, paths = vec![hostile()], given = none() }
             IgnoredTaken { name: WorkspaceName, paths = vec![hostile()] }
             HostHookMissing { name: WorkspaceName, owner: HostName }
-            OriginRefused { name: WorkspaceName, folder, refusal = url }
+            OriginRefused { name: WorkspaceName, folder, refusal = url, record }
         }
         GrantFailure {
             NeedsPerson { repositories = vec![hostile()], call = GrantCall::All }

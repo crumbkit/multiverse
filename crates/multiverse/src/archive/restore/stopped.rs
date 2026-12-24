@@ -290,6 +290,26 @@ impl<B: Backend> Workspaces<B> {
     }
 }
 
+/// Reports whether the path of `archive` is free for a restore: nothing is
+/// there, or the archive's mark covers what is there. The mark covers a
+/// directory that it says the restore made, and an empty directory when the
+/// mark was written before the restore made one. Any other occupant is the
+/// person's, so it is never deleted.
+///
+/// # Errors
+///
+/// Returns [`Error::Inaccessible`] when mxv cannot tell what is at the path.
+pub fn path_is_free(archive: &Archive) -> Result<bool, Error> {
+    match (Entry::at(&archive.path)?, &archive.restoring) {
+        (Entry::Absent, _) => Ok(true),
+        (Entry::Present, Some(mark)) if mark.made_directory() => Ok(true),
+        (Entry::Present, Some(_)) => {
+            Ok(store::read_dir(&archive.path).is_ok_and(|mut entries| entries.next().is_none()))
+        }
+        _ => Ok(false),
+    }
+}
+
 /// Returns the directory of `archive` when undoing the stopped restore that
 /// made what `made` lists deletes it: whatever is at the path of a directory
 /// that the restore made, or an empty directory when the mark was written

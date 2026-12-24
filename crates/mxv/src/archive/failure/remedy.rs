@@ -53,5 +53,5 @@ pub(crate) fn hidden(dir: &Path, file: &str, flag: &str) -> String {
     let line = command::line("git", &[&"-C", &dir, &"update-index", &flag, &"--", &file]);
     let shown = command::named(&dir.display().to_string());
     let clear = command::pasted(line, &format!("git update-index {flag} in {shown}"));
-    format!("Clear the mark with {clear}, then archive again.")
+    format!("Clear the mark with {clear}.")
 }

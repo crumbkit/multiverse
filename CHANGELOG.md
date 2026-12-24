@@ -63,6 +63,42 @@ workspace may need to act on.
   - `mxv::git::timed_out` gives `mxv list` in place of a forced removal of a
     workspace that it could not name. `mxv::phase::failed` gives `mxv status
     --workspace <WORKSPACE>`, which also runs outside the workspace.
+- The refusals of `mxv archive`, `mxv restore` and `mxv remove --archived`
+  give their next steps in the same form, and so does
+  `mxv::remove::unfinished`. The codes, exit codes and fields do not change.
+  - `mxv::archive::name_taken` gives the command that frees the name. For the
+    finished archive of an older workspace, that is `mxv remove --archived
+    NAME`. It gave `mxv restore NAME`, which fails while another workspace
+    has the name.
+  - `mxv::archive::manifest_disposable` first says to move the paths out of
+    the workspace and to run the archive again. It gave a dry run of `mxv
+    clean`, which reports that it frees nothing while a unit or the caller's
+    shell is in the workspace.
+  - `mxv::archive::checkout_unusable` gives the repair of what mxv found: the
+    `mxv add` that finishes the checkout, a git command such as `git worktree
+    unlock`, or the directory to put back.
+  - `mxv::archive::mirror_missing` gives `mxv new <NAME> --repo` with the
+    repository, or with the clone's origin.
+  - `mxv::restore::branch_moved` first gives the branch another name, which
+    keeps its commits. `mxv::restore::commit_missing` first gives the `git
+    fetch` that brings the commit back.
+  - `mxv::archive::origin_refused` names the record's file, whose origin the
+    person changes, before `mxv new`.
+  - A step that repeats the refused command with another flag keeps the
+    `--force`, `--from-origin`, `--delete-volumes`, `--yes` and `--dry-run`
+    that the caller gave. The step after `mxv::archive::volumes_in_use`
+    leaves out `--delete-volumes`.
+  - A step that deletes an archive, a workspace or files says so, and a
+    person runs the removal of an archive in a terminal unless the caller
+    gave `--yes`.
+  - `mxv::remove::unfinished` gives each command as a step, in order, where
+    its message listed them. Beside a finished archive the first is `mxv
+    restore NAME --dry-run`, which checks the archive that you keep. Beside a
+    stopped archive whose pins are gone the first is `mxv repair NAME`, where
+    `mxv archive` failed.
+- multiverse: `ArchiveRefusal::Unusable` holds its reason as an
+  `UnusableReason`, which prints the text that the field held as a `String`.
+  This breaks a caller that reads the field as a `String`.
 - mxv builds on crumbkit 0.7.1.
 
 ## [0.16.0] - 2026-12-23

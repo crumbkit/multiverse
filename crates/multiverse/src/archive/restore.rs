@@ -17,9 +17,9 @@ use crate::name::WorkspaceName;
 use crate::record::{Checkout, Workspace, WorkspaceKind};
 use crate::repo_url::{GitRemote, RepoUrl};
 use crate::runs::Runs;
-use crate::store::{self, Created};
+use crate::store::Created;
 use crate::workspaces::{
-    CloneStart, Entry, MadeSoFar, Mode, Workspaces, default_branch, delete_directory,
+    CloneStart, MadeSoFar, Mode, Workspaces, default_branch, delete_directory,
 };
 
 mod refusal;
@@ -27,7 +27,7 @@ mod stopped;
 
 pub use refusal::{LostPin, MirrorLoss, RestoreRefusal};
 use stopped::refuse_other_files;
-pub use stopped::{OtherFiles, StoppedBranch, StoppedRestore, Unrestored};
+pub use stopped::{OtherFiles, StoppedBranch, StoppedRestore, Unrestored, path_is_free};
 
 /// What a restore may do beyond rebuilding from local state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1128,22 +1128,6 @@ impl<B: Backend> Workspaces<B> {
         }
         (self.checkpoint)("abandoned")?;
         Ok(Some(removal))
-    }
-}
-
-/// Reports whether the path of `archive` is free for a restore: nothing is
-/// there, or the archive's mark covers what is there. The mark covers a
-/// directory that it says the restore made, and an empty directory when the
-/// mark was written before the restore made one. Any other occupant is the
-/// person's, so it is never deleted.
-fn path_is_free(archive: &Archive) -> Result<bool, Error> {
-    match (Entry::at(&archive.path)?, &archive.restoring) {
-        (Entry::Absent, _) => Ok(true),
-        (Entry::Present, Some(mark)) if mark.made_directory() => Ok(true),
-        (Entry::Present, Some(_)) => {
-            Ok(store::read_dir(&archive.path).is_ok_and(|mut entries| entries.next().is_none()))
-        }
-        _ => Ok(false),
     }
 }
 

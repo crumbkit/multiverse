@@ -2917,7 +2917,9 @@ is never followed. It refuses, and changes nothing, in these cases:
   step is `mxv clean NAME --disposable --idle 0s --yes`, which deletes the
   workspace's disposable set, those paths with it, and no file outside
   that set. `mxv archive -w NAME --yes` refuses such paths in the same way, with
-  `mxv::archive::manifest_disposable`, and offers the same steps. The
+  `mxv::archive::manifest_disposable`. Its first step is to move the paths out
+  of the workspace and run the archive again, which loses nothing. The same
+  `mxv clean` with `--yes` comes next, which skips a workspace in use. The
   result lists such paths in `manifest_paths`. When a checkout's `mxv.toml` is invalid,
   mxv uses the built-in set and the config file's globs for it, and the
   result, or the refusal's `warnings` field, says so.
@@ -3065,7 +3067,8 @@ recovery runs the first:
   aside, `mxv repair --orphans --delete-aside` deletes every archive that a
   repair moved aside, and `mxv repair --orphans` deletes the rest, with
   `--delete-volumes` when docker volumes remain.
-- For a `retired` archive: `mxv archive -w NAME` finishes it, and
+- For a `retired` archive whose pins are gone: the same commands.
+- For any other `retired` archive: `mxv archive -w NAME` finishes it, and
   `mxv remove --archived NAME` deletes it and the rest, with
   `--delete-volumes` when docker volumes remain. When the archive was made
   before any container of the workspace ran, that command keeps the docker
@@ -3075,15 +3078,14 @@ recovery runs the first:
 
 A restore that stopped before it deleted its archive leaves a finished
 archive, and `mxv repair --orphans` skips the docker volumes and service data
-of its workspace too. The failure then names `mxv remove --archived NAME`,
+of its workspace too. When you keep the archive, they stay, and the recovery,
+`mxv restore NAME --dry-run`, checks whether the commits that a restore needs
+are still there. The failure then names `mxv remove --archived NAME`,
 which deletes the archive and the service data, and with `--delete-volumes`
 the docker volumes, so `mxv restore` cannot bring the workspace back.
 `mxv repair --orphans` follows it when run files remain, and with
 `--delete-volumes` when the archive was made before any container of the
 workspace ran, because `mxv remove --archived` then keeps the docker volumes.
-If you keep the archive, the docker volumes and the service data stay, and
-`mxv restore NAME --dry-run` checks whether the commits that a restore needs
-are still there.
 
 Beside any of these archives, the failure also gives the path of the
 workspace's directory and says to move the files that you want to keep out of
@@ -3218,7 +3220,15 @@ moving the worktree aside breaks the submodule's paths. So does a directory in
 the workspace that mxv cannot read or empty or whose name is not UTF-8, a file
 that it cannot read, a
 workspace manifest with a second hard link, and a checkout whose `HEAD` names
-no commit.
+no commit. The next step is the repair of what mxv found, such as the
+`mxv add` that finishes an unfinished checkout, or the `git worktree unlock`
+of a locked one.
+
+An archive whose name another archive holds refuses with
+`mxv::archive::name_taken`. The next step depends on that archive. For a
+finished archive of an older workspace it is `mxv remove --archived NAME`,
+which deletes that archive. For an archive that a stopped restore left it is
+`mxv restore NAME`, and for one that has not finished it is `mxv repair NAME`.
 
 An archive record holds at most 1 MiB. A workspace whose record would be
 larger refuses with `mxv::archive::record_too_large` before anything changes,
@@ -3343,9 +3353,9 @@ A restore refuses, and builds nothing, with these codes:
 | `mxv::restore::not_found` | No archive and no workspace has the name. |
 | `mxv::restore::name_taken` | A workspace of another stable id holds the name, a workspace of the archive's stable id has lost its directory or a checkout's directory, or something exists at the recorded path. |
 | `mxv::restore::changed` | The records of the name changed after mxv asked to restore the archive or to delete the archive that an earlier restore left, or a restore that stopped after the question left a directory that the question did not name, so mxv built and deleted nothing. `mxv restore NAME --dry-run` shows the records as they now stand. |
-| `mxv::restore::branch_moved` | A worktree's branch points at another commit than the archive pinned. |
+| `mxv::restore::branch_moved` | A worktree's branch points at another commit than the archive pinned. Give the branch another name, which keeps its commits, and restore again. |
 | `mxv::restore::commit_missing` | No repository that mxv can read holds the pinned commit. |
-| `mxv::restore::unfinished` | The archive stopped partway, and `mxv archive -w NAME` finishes it. |
+| `mxv::restore::unfinished` | The archive stopped partway. `mxv archive -w NAME` finishes it, or `mxv repair NAME` abandons it, moves it aside or finishes it under a dated name, as the next step says. |
 | `mxv::restore::root_file_changed` | A file of the archive differs from its recorded digest. |
 | `mxv::restore::ignored_damaged` | The archive's copy of an ignored file, such as `app/.env`, is missing or differs from its recorded digest. `mxv restore NAME --force` restores the workspace without those files and lists them as lost. |
 | `mxv::restore::ignored_taken` | The rebuilt workspace already holds something at the path of an ignored file. Find what wrote those paths, then restore again. |

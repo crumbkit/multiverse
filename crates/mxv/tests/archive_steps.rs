@@ -1,0 +1,1369 @@
+//! End-to-end tests of the next steps of a refused `mxv archive`, `mxv
+//! restore` and `mxv remove --archived`, for each state in which a refusal
+//! can arise. Each test provokes the refusal, makes the repair that a step
+//! names, runs the step as it prints, from outside the workspace, and goes
+//! on until the refused command has done its work.
+
+#![cfg(test)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the tests write, move and delete the files that a person would"
+)]
+
+#[path = "support/grants.rs"]
+mod grants;
+#[path = "support/git.rs"]
+mod support;
+#[path = "support/terminal.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests wait for the question before they answer, which the snapshot harness cannot do"
+)]
+mod terminal;
+
+use std::fs;
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use serde_json::{Value, json};
+use snapbox::cmd::Command;
+use tempfile::TempDir;
+
+use crate::support::{GIT_ENV, PATH, git, repository};
+use crate::terminal::{document, script_args};
+
+const ARCHIVE: &[&str] = &["archive", "-w", "triage", "--yes"];
+const RESTORE: &[&str] = &["restore", "triage", "--yes"];
+const REMOVE: &[&str] = &["remove", "--archived", "triage", "--yes"];
+
+/// Writes `text` to the file at `path`, and creates its directory.
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// A temporary directory with the repository `app` and, below `mxv/`, the
+/// workspace `triage` of it.
+struct Setup {
+    dir: TempDir,
+}
+
+/// How a workspace's checkout is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// A clone, as `mxv new` makes it.
+    Clone,
+    /// A worktree of the repository, as an older mxv made it.
+    Worktree,
+}
+
+impl Setup {
+    fn new() -> Self {
+        Self::of(Kind::Clone)
+    }
+
+    fn of(kind: Kind) -> Self {
+        let setup = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let source = repository(&setup.root());
+        match kind {
+            Kind::Clone => setup.done(&["new", "triage", "--repo", "app"]),
+            Kind::Worktree => setup.worktree(&source),
+        }
+        setup
+    }
+
+    fn worktree(&self, source: &Path) {
+        let checkout = self.checkout();
+        fs::create_dir_all(self.workspace()).unwrap();
+        let at = checkout.to_str().unwrap();
+        git(
+            source,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--no-track",
+                "-b",
+                "triage",
+                at,
+                "origin/main",
+            ],
+        );
+        let record = json!({
+            "version": 1,
+            "name": "triage",
+            "path": self.workspace(),
+            "checkouts": [{
+                "name": "app",
+                "backend": "git",
+                "source": source,
+                "path": checkout,
+                "branch": "triage",
+                "base": "refs/remotes/origin/main",
+                "commit": self.head(),
+            }],
+        });
+        write(&self.record(), &record.to_string());
+    }
+
+    fn root(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap()
+    }
+
+    fn source(&self) -> PathBuf {
+        self.root().join("app")
+    }
+
+    fn workspace(&self) -> PathBuf {
+        self.root().join("mxv/triage")
+    }
+
+    fn checkout(&self) -> PathBuf {
+        self.workspace().join("app")
+    }
+
+    fn record(&self) -> PathBuf {
+        self.root().join("state/mxv/workspaces/triage.json")
+    }
+
+    fn archive_record(&self) -> PathBuf {
+        self.root().join("state/mxv/archives/triage/archive.json")
+    }
+
+    fn head(&self) -> String {
+        git(&self.checkout(), &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned()
+    }
+
+    /// Commits a file in the checkout, and returns the commit.
+    fn commit(&self) -> String {
+        write(&self.checkout().join("local.txt"), "only here\n");
+        git(&self.checkout(), &["add", "local.txt"]);
+        git(&self.checkout(), &["commit", "--quiet", "-m", "Local"]);
+        self.head()
+    }
+
+    /// Returns the variables of each run, with `path` as its `PATH`.
+    fn variables(&self, path: &str) -> Vec<(String, String)> {
+        let root = self.root();
+        let directories = [
+            ("HOME", "home"),
+            ("MXV_ROOT", "mxv"),
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_STATE_HOME", "state"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_CACHE_HOME", "cache"),
+        ]
+        .map(|(name, dir)| (name.to_owned(), root.join(dir).display().to_string()));
+        let git = GIT_ENV
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+        directories
+            .into_iter()
+            .chain(git)
+            .chain([("PATH".to_owned(), path.to_owned())])
+            .collect()
+    }
+
+    /// Returns `command` at the root with the variables of each run.
+    fn with_variables(&self, command: Command, path: &str) -> Command {
+        command
+            .current_dir(self.root())
+            .env_clear()
+            .envs(self.variables(path))
+    }
+
+    /// Runs `mxv` with `args` and `--json` at the root, which is outside the
+    /// workspace, and returns the exit code and the document.
+    fn run(&self, args: &[&str]) -> (i32, Value) {
+        self.run_with(args, PATH)
+    }
+
+    fn run_with(&self, args: &[&str], path: &str) -> (i32, Value) {
+        grants::before(&self.root().join("state/mxv"), args);
+        let command = Command::new(env!("CARGO_BIN_EXE_mxv"))
+            .args(args)
+            .arg("--json");
+        let output = self.with_variables(command, path).output().unwrap();
+        let document = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{args:?}: {error}: {output:?}"));
+        (output.status.code().unwrap(), document)
+    }
+
+    /// Runs `mxv` with `args`, which finishes.
+    fn done(&self, args: &[&str]) {
+        let (exit, document) = self.run(args);
+        assert_eq!(exit, 0, "{args:?}: {document}");
+    }
+
+    /// Runs `mxv` with `args`, which fails with `code`, and returns its steps,
+    /// the recovery first.
+    fn refused(&self, args: &[&str], code: &str) -> Vec<Value> {
+        let (exit, document) = self.run(args);
+        assert_eq!(exit, 1, "{args:?}: {document}");
+        assert_eq!(document["code"], code, "{document}");
+        steps(&document)
+    }
+
+    /// Answers yes to `mxv` with `args` in a terminal, once it asks, and
+    /// returns the exit code and the document.
+    fn answered(&self, args: &[&str]) -> (i32, Value) {
+        let words: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_mxv"))
+            .chain(args.iter().copied())
+            .chain(["--json"])
+            .map(str::to_owned)
+            .collect();
+        let mut child = std::process::Command::new("script")
+            .args(script_args(&words))
+            .current_dir(self.root())
+            .env_clear()
+            .envs(self.variables(PATH))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (mut shown, mut chunk) = (Vec::new(), [0; 4096]);
+        while !String::from_utf8_lossy(&shown).contains("[y/N]") {
+            let count = stdout.read(&mut chunk).unwrap();
+            let text = String::from_utf8_lossy(&shown);
+            assert_ne!(count, 0, "{args:?} ended before it asked: {text}");
+            shown.extend_from_slice(&chunk[..count]);
+        }
+        writeln!(stdin, "y").unwrap();
+        let mut rest = String::new();
+        stdout.read_to_string(&mut rest).unwrap();
+        drop(stdin);
+        let code = child.wait().unwrap().code().unwrap();
+        (code, document(&args.join(" "), &rest))
+    }
+
+    /// Takes `step`, whose repair the test has made, with `values` in place
+    /// of the placeholders, and returns the exit code and the document. A
+    /// `retry` runs `caller`, the refused command, and a command that asks
+    /// without a terminal is run as its own refusal says.
+    fn take(&self, step: &Value, caller: &[&str], values: &[(&str, &str)]) -> (i32, Value) {
+        let step = if step["kind"] == "after" {
+            &step["then"]
+        } else {
+            step
+        };
+        if step["kind"] == "retry" {
+            return self.run(caller);
+        }
+        let line = step["call"].as_str().unwrap_or_else(|| panic!("{step}"));
+        let words: Vec<&str> = line
+            .split(' ')
+            .skip(1)
+            // A refusal of `mxv --json` repeats the flag.
+            .filter(|word| *word != "--json")
+            .map(|word| {
+                let value = values.iter().find(|(name, _)| *name == word);
+                value.map_or(word, |(_, value)| *value)
+            })
+            .collect();
+        if step["kind"] == "terminal" {
+            return self.answered(&words);
+        }
+        let (exit, document) = self.run(&words);
+        if document["code"] == "mxv::confirmation::needs_yes" {
+            assert!(!words.contains(&"--yes"), "{document}");
+            return self.take(&document["recovery"], caller, values);
+        }
+        (exit, document)
+    }
+
+    /// Takes `step`, which succeeds, and then runs `caller`, which succeeds
+    /// too.
+    fn follow(&self, step: &Value, caller: &[&str]) {
+        let (exit, document) = self.take(step, caller, &[]);
+        assert_eq!(exit, 0, "{step}: {document}");
+        self.done(caller);
+    }
+
+    /// Moves the archived workspace's record, archive and pin back beside
+    /// the workspace that a restore rebuilt, as a restore that stopped before
+    /// it deleted the archive leaves them.
+    fn stop_restore_before_its_deletion(&self) {
+        self.done(ARCHIVE);
+        let saved = fs::read_to_string(self.archive_record()).unwrap();
+        self.done(RESTORE);
+        write(&self.archive_record(), &saved);
+        let checkout = &read_json(&self.archive_record())["checkouts"][0];
+        let mirror = PathBuf::from(checkout["mirror"].as_str().unwrap());
+        let text = |key: &str| checkout[key].as_str().unwrap();
+        git(&mirror, &["update-ref", text("pin"), text("commit")]);
+    }
+
+    /// Gives the archive the state `state`.
+    fn mark(&self, state: &str) {
+        let mut record = read_json(&self.archive_record());
+        record["state"] = state.into();
+        write(&self.archive_record(), &record.to_string());
+    }
+
+    /// Returns the directory of the mirrors.
+    fn mirrors(&self) -> PathBuf {
+        self.root().join("data/mxv/mirrors")
+    }
+
+    fn delete_pin(&self) {
+        let checkout = &read_json(&self.archive_record())["checkouts"][0];
+        let holder = checkout["mirror"].as_str().or(checkout["source"].as_str());
+        let pin = checkout["pin"].as_str().unwrap();
+        git(Path::new(holder.unwrap()), &["update-ref", "-d", pin]);
+    }
+
+    /// Moves `from` away, and returns where it is.
+    fn moved(&self, from: &Path) -> PathBuf {
+        let to = self.root().join("moved");
+        fs::rename(from, &to).unwrap();
+        to
+    }
+}
+
+/// Returns the steps of `failure`, the recovery first.
+fn steps(failure: &Value) -> Vec<Value> {
+    let others = failure["alternatives"].as_array().into_iter().flatten();
+    std::iter::once(&failure["recovery"])
+        .chain(others)
+        .cloned()
+        .collect()
+}
+
+/// Returns the command line of `step`, or `retry`.
+fn line(step: &Value) -> &str {
+    let step = if step["kind"] == "after" {
+        &step["then"]
+    } else {
+        step
+    };
+    step["call"]
+        .as_str()
+        .unwrap_or_else(|| step["kind"].as_str().unwrap())
+}
+
+fn lines(steps: &[Value]) -> Vec<&str> {
+    steps.iter().map(line).collect()
+}
+
+/// Returns the repair of `step`.
+fn repair(step: &Value) -> &str {
+    step["repair"].as_str().unwrap()
+}
+
+/// Runs the git command that the repair of `step` holds between backticks,
+/// with `value` in place of its placeholder.
+fn run_git(step: &Value, value: &str) {
+    let command = repair(step).split('`').nth(1).unwrap();
+    let words: Vec<&str> = command
+        .split(' ')
+        .skip(1)
+        .map(|word| if word.starts_with('<') { value } else { word })
+        .collect();
+    assert!(command.starts_with("git "), "{command}");
+    git(Path::new("/"), &words);
+}
+
+const NAME_TAKEN: &str = "mxv::archive::name_taken";
+const UNUSABLE: &str = "mxv::archive::checkout_unusable";
+const RESTORE_NAME_TAKEN: &str = "mxv::restore::name_taken";
+const REMOVE_ARCHIVE: &str = "mxv remove --archived triage";
+
+#[test]
+fn a_name_that_an_older_archive_holds_is_freed_by_the_removal_that_says_what_it_deletes() {
+    let setup = Setup::new();
+    setup.done(ARCHIVE);
+    setup.done(&["new", "triage", "--repo", "app"]);
+
+    let steps = setup.refused(ARCHIVE, NAME_TAKEN);
+
+    assert_eq!(lines(&steps), [REMOVE_ARCHIVE]);
+    assert_eq!(steps[0]["then"]["kind"], "terminal");
+    assert!(repair(&steps[0]).contains("the command deletes it with the only copies"));
+    // The restore that the refusal named before fails for the same name.
+    setup.refused(RESTORE, RESTORE_NAME_TAKEN);
+    setup.follow(&steps[0], ARCHIVE);
+    assert!(!setup.workspace().exists());
+}
+
+#[test]
+fn a_name_that_a_stopped_restore_left_taken_is_freed_by_the_restore() {
+    let setup = Setup::new();
+    setup.stop_restore_before_its_deletion();
+
+    let steps = setup.refused(ARCHIVE, NAME_TAKEN);
+
+    assert_eq!(
+        steps,
+        [json!({"kind": "run", "call": "mxv restore triage"})]
+    );
+    setup.follow(&steps[0], ARCHIVE);
+}
+
+#[test]
+fn a_restored_workspace_whose_checkout_is_gone_is_archived_once_it_is_back() {
+    let setup = Setup::new();
+    setup.stop_restore_before_its_deletion();
+    let moved = setup.moved(&setup.checkout());
+
+    let steps = setup.refused(ARCHIVE, NAME_TAKEN);
+
+    assert_eq!(lines(&steps), ["mxv restore triage"]);
+    assert!(repair(&steps[0]).contains(setup.checkout().to_str().unwrap()));
+    fs::rename(&moved, setup.checkout()).unwrap();
+    setup.follow(&steps[0], ARCHIVE);
+}
+
+#[test]
+fn a_restored_workspace_whose_checkout_is_gone_for_good_leaves_the_name_to_its_archive() {
+    let setup = Setup::new();
+    let commit = setup.commit();
+    setup.stop_restore_before_its_deletion();
+    fs::remove_dir_all(setup.checkout()).unwrap();
+    let steps = setup.refused(ARCHIVE, NAME_TAKEN);
+
+    let (exit, refusal) = setup.take(&steps[0], ARCHIVE, &[]);
+
+    assert_eq!(exit, 1, "{refusal}");
+    assert_eq!(refusal["code"], RESTORE_NAME_TAKEN, "{refusal}");
+    let steps = self::steps(&refusal);
+    assert_eq!(
+        lines(&steps),
+        ["retry", "mxv remove triage", REMOVE_ARCHIVE]
+    );
+    setup.follow(&steps[1], ARCHIVE);
+    setup.done(RESTORE);
+    assert_eq!(setup.head(), commit);
+}
+
+#[test]
+fn a_name_that_an_unfinished_older_archive_holds_is_freed_by_the_repair() {
+    for (state, pinned) in [("retired", true), ("retired", false), ("retiring", true)] {
+        let setup = Setup::new();
+        setup.done(ARCHIVE);
+        setup.mark(state);
+        if !pinned {
+            setup.delete_pin();
+        }
+        setup.done(&["new", "triage", "--repo", "app"]);
+
+        let steps = setup.refused(ARCHIVE, NAME_TAKEN);
+
+        assert_eq!(
+            steps,
+            [json!({"kind": "run", "call": "mxv repair triage"})],
+            "{state}"
+        );
+        setup.follow(&steps[0], ARCHIVE);
+    }
+}
+
+#[test]
+fn a_checkout_that_changes_while_mxv_archives_it_is_archived_by_the_same_command() {
+    let setup = Setup::new();
+    // git writes a file into the checkout once, when mxv pins its commit.
+    let late = setup.checkout().join("late.txt");
+    let shim = setup.root().join("shim/git");
+    write(
+        &shim,
+        &format!(
+            "#!/bin/sh\nPATH={PATH}\ncase \" $* \" in *refs/mxv/archives/*) [ -e {late} ] || echo late > {late};; esac\nexec git \"$@\"\n",
+            late = late.display()
+        ),
+    );
+    make_executable(&shim);
+    let path = format!("{}:{PATH}", shim.parent().unwrap().display());
+
+    let (exit, refusal) = setup.run_with(ARCHIVE, &path);
+
+    assert_eq!(exit, 1, "{refusal}");
+    assert_eq!(refusal["code"], "mxv::archive::source_changed", "{refusal}");
+    assert_eq!(
+        steps(&refusal),
+        [json!({"kind": "after", "repair": "look at what changed", "then": {"kind": "retry"}})]
+    );
+    setup.done(ARCHIVE);
+    setup.done(RESTORE);
+    assert_eq!(fs::read_to_string(late).unwrap(), "late\n");
+}
+
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn an_archive_that_a_process_stops_goes_on_once_the_process_ended() {
+    let setup = Setup::new();
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(setup.checkout())
+        .spawn()
+        .unwrap();
+    let steps = setup.refused(ARCHIVE, "mxv::archive::in_use");
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    assert_eq!(lines(&steps), ["retry"]);
+    let (exit, document) = setup.take(&steps[0], ARCHIVE, &[]);
+    assert_eq!(exit, 0, "{document}");
+}
+
+#[test]
+fn a_worktree_that_cannot_be_read_is_archived_after_the_repair_that_its_state_needs() {
+    let setup = || Setup::of(Kind::Worktree);
+    let retried = |setup: &Setup, step: &Value| {
+        assert_eq!(line(step), "retry", "{step}");
+        let (exit, document) = setup.take(step, ARCHIVE, &[]);
+        assert_eq!(exit, 0, "{step}: {document}");
+    };
+
+    // The person moved the repository.
+    let moved = setup();
+    let aside = moved.moved(&moved.source());
+    let steps = moved.refused(ARCHIVE, UNUSABLE);
+    assert!(repair(&steps[0]).starts_with(&format!(
+        "put the repository {} back",
+        moved.source().display()
+    )));
+    fs::rename(aside, moved.source()).unwrap();
+    retried(&moved, &steps[0]);
+
+    // Its `.git` file is gone.
+    let broken = setup();
+    fs::remove_file(broken.checkout().join(".git")).unwrap();
+    let steps = broken.refused(ARCHIVE, UNUSABLE);
+    run_git(&steps[0], "");
+    retried(&broken, &steps[0]);
+
+    // The repository lists it no more.
+    let unlisted = setup();
+    let commit = unlisted.commit();
+    write(&unlisted.checkout().join("draft.txt"), "draft\n");
+    fs::remove_dir_all(unlisted.source().join(".git/worktrees/app")).unwrap();
+    let steps = unlisted.refused(ARCHIVE, UNUSABLE);
+    assert!(repair(&steps[0]).starts_with("move "), "{steps:?}");
+    let aside = unlisted.moved(&unlisted.checkout());
+    run_git(&steps[0], "");
+    fs::copy(
+        aside.join("draft.txt"),
+        unlisted.checkout().join("draft.txt"),
+    )
+    .unwrap();
+    retried(&unlisted, &steps[0]);
+    unlisted.done(RESTORE);
+    assert_eq!(unlisted.head(), commit);
+    assert!(unlisted.checkout().join("draft.txt").exists());
+
+    // Its directory is gone, and comes back or is made again.
+    for back in [true, false] {
+        let gone = setup();
+        let commit = gone.commit();
+        let aside = gone.moved(&gone.checkout());
+        let steps = gone.refused(ARCHIVE, UNUSABLE);
+        assert_eq!(lines(&steps), ["retry", "retry"]);
+        if back {
+            fs::rename(aside, gone.checkout()).unwrap();
+        } else {
+            run_git(&steps[1], "");
+        }
+        retried(&gone, &steps[usize::from(!back)]);
+        gone.done(RESTORE);
+        assert_eq!(gone.head(), commit);
+    }
+
+    // git has locked it.
+    let locked = setup();
+    let at = locked.checkout();
+    git(
+        &locked.source(),
+        &["worktree", "lock", at.to_str().unwrap()],
+    );
+    let steps = locked.refused(ARCHIVE, UNUSABLE);
+    run_git(&steps[0], "");
+    retried(&locked, &steps[0]);
+
+    // It holds an initialised submodule.
+    let module = setup();
+    let origin = module.root().join("origin.git");
+    git(
+        &module.checkout(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            origin.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    git(&module.checkout(), &["commit", "--quiet", "-m", "Add lib"]);
+    let steps = module.refused(ARCHIVE, UNUSABLE);
+    assert!(repair(&steps[0]).contains("clear its files"), "{steps:?}");
+    run_git(&steps[0], "");
+    retried(&module, &steps[0]);
+}
+
+#[test]
+fn a_clone_that_cannot_be_read_is_archived_after_the_repair_that_its_state_needs() {
+    for gone in [".git", ""] {
+        let setup = Setup::new();
+        let path = setup.checkout().join(gone);
+        let aside = setup.moved(&path);
+        let steps = setup.refused(ARCHIVE, UNUSABLE);
+        assert_eq!(lines(&steps), ["retry"], "{steps:?}");
+        assert!(repair(&steps[0]).starts_with("put the "), "{steps:?}");
+        fs::rename(aside, path).unwrap();
+        setup.follow(&steps[0], ARCHIVE);
+    }
+}
+
+#[test]
+fn a_clone_of_a_known_origin_that_is_gone_can_be_cloned_from_it_again() {
+    let setup = Setup {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    repository(&setup.root());
+    let origin = format!("file://{}", setup.root().join("origin.git").display());
+    setup.done(&["new", "triage", "--repo", &origin, "--as", "app"]);
+    fs::remove_dir_all(setup.checkout()).unwrap();
+
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+
+    assert_eq!(lines(&steps), ["retry", "retry"]);
+    run_git(&steps[1], "");
+    setup.follow(&steps[1], ARCHIVE);
+    setup.done(RESTORE);
+}
+
+#[test]
+fn a_checkout_of_either_kind_that_is_a_link_or_has_no_commit_is_archived_after_its_repair() {
+    for kind in [Kind::Clone, Kind::Worktree] {
+        let setup = Setup::of(kind);
+        let aside = setup.moved(&setup.checkout());
+        std::os::unix::fs::symlink(&aside, setup.checkout()).unwrap();
+        let steps = setup.refused(ARCHIVE, UNUSABLE);
+        assert!(repair(&steps[0]).contains("symbolic link"), "{steps:?}");
+        fs::remove_file(setup.checkout()).unwrap();
+        fs::rename(aside, setup.checkout()).unwrap();
+        setup.follow(&steps[0], ARCHIVE);
+
+        let setup = Setup::of(kind);
+        git(
+            &setup.checkout(),
+            &["switch", "--quiet", "--orphan", "empty"],
+        );
+        let steps = setup.refused(ARCHIVE, UNUSABLE);
+        run_git(&steps[0], "triage");
+        setup.follow(&steps[0], ARCHIVE);
+    }
+}
+
+#[test]
+fn a_workspace_directory_that_an_archive_cannot_read_is_archived_after_its_repair() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // The workspace's directory is a link.
+    let setup = Setup::new();
+    let aside = setup.moved(&setup.workspace());
+    std::os::unix::fs::symlink(&aside, setup.workspace()).unwrap();
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+    assert!(
+        repair(&steps[0]).contains(setup.workspace().to_str().unwrap()),
+        "{steps:?}"
+    );
+    fs::remove_file(setup.workspace()).unwrap();
+    fs::rename(aside, setup.workspace()).unwrap();
+    setup.follow(&steps[0], ARCHIVE);
+
+    // An entry cannot be read.
+    let setup = Setup::new();
+    let locked = setup.workspace().join("locked");
+    write(&locked.join("file"), "x");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+    assert!(repair(&steps[0]).contains("locked"), "{steps:?}");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    setup.follow(&steps[0], ARCHIVE);
+
+    // The workspace manifest has a second name.
+    let setup = Setup::new();
+    let manifest = setup.workspace().join("mxv.toml");
+    write(&manifest, "disposable = [\"cache/\"]\n");
+    fs::hard_link(&manifest, setup.root().join("other.toml")).unwrap();
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+    assert!(repair(&steps[0]).contains("put a copy"), "{steps:?}");
+    let copy = setup.root().join("copy.toml");
+    fs::copy(&manifest, &copy).unwrap();
+    fs::rename(&copy, &manifest).unwrap();
+    setup.follow(&steps[0], ARCHIVE);
+}
+
+#[test]
+fn an_archive_of_an_unfinished_checkout_names_the_add_that_finishes_it() {
+    let setup = Setup::new();
+    let docs = setup.root().join("docs");
+    git(&setup.root(), &["clone", "--quiet", "origin.git", "docs"]);
+    let shim = setup.root().join("shim/git");
+    write(
+        &shim,
+        &format!(
+            "#!/bin/sh\nfor word in \"$@\"; do [ \"$word\" = clone ] && kill -9 $PPID && exit 1; done\nPATH={PATH}\nexec git \"$@\"\n"
+        ),
+    );
+    make_executable(&shim);
+    let path = format!("{}:{PATH}", shim.parent().unwrap().display());
+    let args = ["add", "-w", "triage", "--repo", "docs", "--as", "docs"];
+    let command = Command::new(env!("CARGO_BIN_EXE_mxv")).args(args);
+    let output = setup.with_variables(command, &path).output().unwrap();
+    assert_eq!(output.status.code(), None, "{output:?}");
+
+    let steps = setup.refused(ARCHIVE, UNUSABLE);
+
+    let add = format!(
+        "mxv add --workspace triage --repo {} --as docs",
+        docs.display()
+    );
+    assert_eq!(steps, [json!({"kind": "run", "call": add})]);
+    setup.follow(&steps[0], ARCHIVE);
+}
+
+#[test]
+fn a_lost_mirror_comes_back_with_a_new_workspace_of_the_repository() {
+    for moved in [false, true] {
+        let setup = Setup::new();
+        let commit = setup.commit();
+        fs::remove_dir_all(setup.mirrors()).unwrap();
+        let repo = if moved {
+            fs::rename(setup.source(), setup.root().join("elsewhere")).unwrap();
+            "<PATH|ORIGIN>".to_owned()
+        } else {
+            setup.source().display().to_string()
+        };
+
+        let steps = setup.refused(ARCHIVE, "mxv::archive::mirror_missing");
+
+        assert_eq!(
+            lines(&steps),
+            [format!("mxv new <NAME> --repo {repo}").as_str(), "retry"]
+        );
+        let values = [("<NAME>", "other"), ("<PATH|ORIGIN>", "elsewhere")];
+        let (exit, document) = setup.take(&steps[0], ARCHIVE, &values);
+        assert_eq!(exit, 0, "{document}");
+        setup.done(ARCHIVE);
+        setup.done(&["remove", "other", "--yes"]);
+        setup.done(RESTORE);
+        assert_eq!(setup.head(), commit);
+    }
+}
+
+#[test]
+fn a_mirror_that_the_repository_no_longer_names_is_made_from_the_clones_own_origin() {
+    let setup = Setup {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let source = repository(&setup.root());
+    let origin = format!("file://{}", setup.root().join("origin.git").display());
+    git(&source, &["remote", "set-url", "origin", &origin]);
+    setup.done(&["new", "triage", "--repo", "app"]);
+    git(
+        &source,
+        &["remote", "set-url", "origin", "https://example.invalid/a/b"],
+    );
+    fs::remove_dir_all(setup.mirrors()).unwrap();
+
+    let steps = setup.refused(ARCHIVE, "mxv::archive::mirror_missing");
+
+    assert_eq!(line(&steps[0]), format!("mxv new <NAME> --repo {origin}"));
+    let (exit, document) = setup.take(&steps[0], ARCHIVE, &[("<NAME>", "other")]);
+    assert_eq!(exit, 0, "{document}");
+    setup.done(ARCHIVE);
+}
+
+#[test]
+fn a_mirror_that_was_moved_is_put_back() {
+    let setup = Setup::new();
+    let aside = setup.moved(&setup.mirrors());
+    let steps = setup.refused(ARCHIVE, "mxv::archive::mirror_missing");
+    fs::rename(aside, setup.mirrors()).unwrap();
+    setup.follow(&steps[1], ARCHIVE);
+}
+
+#[test]
+fn an_archive_with_too_many_files_goes_on_once_some_are_gone() {
+    for ignored in [false, true] {
+        let setup = Setup::new();
+        let many = if ignored {
+            write(&setup.checkout().join(".git/info/exclude"), "many/\n");
+            setup.checkout().join("many")
+        } else {
+            setup.workspace().join("many")
+        };
+        for index in 0..12_000 {
+            write(&many.join(format!("file-{index:05}.txt")), "x");
+        }
+        let steps = setup.refused(ARCHIVE, "mxv::archive::record_too_large");
+        assert_eq!(
+            repair(&steps[0]),
+            "move or delete some of the workspace's extra or ignored files"
+        );
+        setup.moved(&many);
+        setup.follow(&steps[0], ARCHIVE);
+    }
+}
+
+/// Leaves a merge paused in the checkout of `setup`.
+fn pause_merge(setup: &Setup) {
+    let checkout = setup.checkout();
+    for (branch, text) in [("one", "1\n"), ("two", "2\n")] {
+        git(&checkout, &["switch", "--quiet", "-c", branch, "triage"]);
+        write(&checkout.join("file"), text);
+        git(&checkout, &["add", "file"]);
+        git(&checkout, &["commit", "--quiet", "-m", branch]);
+    }
+    let merge = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&checkout)
+        .args(["merge", "--quiet", "one"])
+        .envs(GIT_ENV.iter().copied())
+        .output()
+        .unwrap();
+    assert!(!merge.status.success(), "{merge:?}");
+}
+
+#[test]
+fn work_that_an_archive_cannot_keep_is_finished_first_or_lost_by_name() {
+    let unkeepable = "mxv::archive::unkeepable";
+    let setup = Setup::new();
+    pause_merge(&setup);
+    let (_, refusal) = setup.run(ARCHIVE);
+    let item = refusal["fields"]["items"][0].as_str().unwrap();
+    let steps = setup.refused(ARCHIVE, unkeepable);
+    assert_eq!(
+        lines(&steps),
+        ["retry", "mxv archive --workspace triage --force --yes"]
+    );
+    assert!(repair(&steps[1]).contains("the archive loses them"));
+    let abort = item.split('`').nth(3).unwrap();
+    let words: Vec<&str> = abort.split(' ').skip(1).collect();
+    git(Path::new("/"), &words);
+    setup.follow(&steps[0], ARCHIVE);
+
+    let setup = Setup::new();
+    pause_merge(&setup);
+    for (given, kept) in [
+        (&["--dry-run"][..], "--dry-run"),
+        (&["--delete-volumes", "--yes"], "--delete-volumes --yes"),
+    ] {
+        let args = [&["archive", "-w", "triage"][..], given].concat();
+        let steps = setup.refused(&args, unkeepable);
+        assert_eq!(
+            line(&steps[1]),
+            format!("mxv archive --workspace triage --force {kept}")
+        );
+    }
+    let steps = setup.refused(ARCHIVE, unkeepable);
+    setup.follow(&steps[1], ARCHIVE);
+}
+
+#[test]
+fn an_archive_that_cannot_be_finished_is_moved_aside_by_the_repair() {
+    for pins_gone in [true, false] {
+        let setup = Setup::new();
+        setup.done(ARCHIVE);
+        let code = if pins_gone {
+            setup.mark("retired");
+            setup.delete_pin();
+            "mxv::archive::pins_gone"
+        } else {
+            setup.mark("retiring");
+            "mxv::archive::workspace_removed"
+        };
+
+        let steps = setup.refused(ARCHIVE, code);
+
+        assert_eq!(steps, [json!({"kind": "run", "call": "mxv repair triage"})]);
+        for caller in [RESTORE, REMOVE] {
+            let (_, refusal) = setup.run(caller);
+            assert_eq!(self::steps(&refusal), steps, "{caller:?}: {refusal}");
+        }
+        let (exit, document) = setup.take(&steps[0], ARCHIVE, &[]);
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(document["data"]["state"], "moved_aside", "{document}");
+        setup.done(&["list", "--archived"]);
+        setup.done(REMOVE);
+    }
+}
+
+#[test]
+fn a_rename_that_stopped_is_finished_by_the_repair_of_either_name() {
+    let setup = Setup::new();
+    setup.done(ARCHIVE);
+    setup.mark("retired");
+    let mut record = read_json(&setup.archive_record());
+    let days = i64::try_from(record["time"].as_u64().unwrap() / 86_400).unwrap();
+    let (year, month, day) = multiverse::phase::calendar::civil_from_days(days);
+    let dated = format!("triage-{year:04}-{month:02}-{day:02}");
+    let path = setup.workspace().with_file_name(&dated);
+    record["name"] = dated.clone().into();
+    record["path"] = path.display().to_string().into();
+    record["checkouts"][0]["path"] = path.join("app").display().to_string().into();
+    let copy = setup.root().join("state/mxv/archives").join(&dated);
+    write(&copy.join("archive.json"), &record.to_string());
+    let code = "mxv::archive::rename_unfinished";
+
+    let steps = setup.refused(&["archive", "-w", &dated, "--yes"], code);
+    assert_eq!(line(&steps[0]), format!("mxv repair {dated}"));
+    let steps = setup.refused(ARCHIVE, code);
+    assert_eq!(line(&steps[0]), "mxv repair triage");
+
+    let (exit, document) = setup.take(&steps[0], ARCHIVE, &[]);
+    assert_eq!(exit, 0, "{document}");
+    setup.done(&["restore", &dated, "--yes"]);
+}
+
+#[test]
+fn a_restore_and_a_removal_of_an_unfinished_archive_go_on_after_the_command_that_finishes_it() {
+    for (caller, code) in [
+        (RESTORE, "mxv::restore::unfinished"),
+        (REMOVE, "mxv::archive::unfinished"),
+    ] {
+        // Every checkout is retired, and the workspace's record is gone.
+        let setup = Setup::new();
+        setup.done(ARCHIVE);
+        setup.mark("retired");
+        let steps = setup.refused(caller, code);
+        assert_eq!(lines(&steps), ["mxv archive --workspace triage"]);
+        setup.follow(&steps[0], caller);
+
+        // The checkout is retired, and the workspace's record is there.
+        let setup = Setup::new();
+        let mut live = read_json(&setup.record());
+        setup.done(ARCHIVE);
+        setup.mark("retiring");
+        let archive = read_json(&setup.archive_record());
+        live["state"] = json!({"retiring": {"archive": archive["id"]}});
+        write(&setup.record(), &live.to_string());
+        let steps = setup.refused(caller, code);
+        assert_eq!(lines(&steps), ["mxv archive --workspace triage"]);
+        setup.follow(&steps[0], caller);
+
+        // No checkout is retired, so the repair abandons the archive and the
+        // workspace stays.
+        let setup = Setup::new();
+        setup.stop_restore_before_its_deletion();
+        setup.mark("retiring");
+        let mut live = read_json(&setup.record());
+        let archive = read_json(&setup.archive_record());
+        live["state"] = json!({"retiring": {"archive": archive["id"]}});
+        write(&setup.record(), &live.to_string());
+        let steps = setup.refused(caller, code);
+        assert_eq!(lines(&steps), ["mxv repair triage"]);
+        setup.follow(&steps[0], caller);
+        assert!(setup.checkout().is_dir());
+
+        // A newer workspace has the name.
+        for state in ["retired", "retiring"] {
+            let setup = Setup::new();
+            setup.done(ARCHIVE);
+            setup.mark(state);
+            setup.done(&["new", "triage", "--repo", "app"]);
+            let steps = setup.refused(caller, code);
+            assert_eq!(lines(&steps), ["mxv repair triage"]);
+            setup.follow(&steps[0], caller);
+        }
+    }
+}
+
+/// Declares `test-results/` disposable in the repository's own `mxv.toml`,
+/// and writes a report there.
+fn declare_results(setup: &Setup) -> PathBuf {
+    let checkout = setup.checkout();
+    write(&checkout.join(".git/info/exclude"), "test-results/\n");
+    write(
+        &checkout.join("mxv.toml"),
+        "disposable = [\"test-results/\"]\n",
+    );
+    git(&checkout, &["add", "mxv.toml"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Declare"]);
+    let results = checkout.join("test-results");
+    write(&results.join("report.html"), "ok\n");
+    results
+}
+
+#[test]
+fn an_archive_that_a_declared_path_stops_goes_on_from_a_shell_that_stands_in_the_workspace() {
+    let code = "mxv::archive::manifest_disposable";
+    let setup = Setup::new();
+    let results = declare_results(&setup);
+    // The shell of the caller stands in the workspace, so `mxv clean` skips
+    // the workspace and reports that it frees nothing.
+    let script = |script: &str| {
+        let words = [
+            "-c".to_owned(),
+            script.replace("mxv", env!("CARGO_BIN_EXE_mxv")),
+        ];
+        let command = setup.with_variables(Command::new("sh").args(words), PATH);
+        let output = command.current_dir(setup.checkout()).output().unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let cleaned = script("mxv clean triage --disposable --idle 0s --yes --json; true");
+    assert!(cleaned.contains("\"state\":\"kept\""), "{cleaned}");
+    assert!(results.exists());
+
+    let steps = setup.refused(ARCHIVE, code);
+
+    assert_eq!(
+        lines(&steps),
+        [
+            "retry",
+            "mxv clean triage --disposable --idle 0s --yes",
+            "mxv archive --workspace triage",
+            "mxv archive --workspace triage --force --yes",
+        ]
+    );
+    let saved = setup.root().join("saved");
+    let archived = script(&format!(
+        "mv test-results {}; mxv archive -w triage --yes; true",
+        saved.display()
+    ));
+    assert!(archived.contains("archived the workspace"), "{archived}");
+    assert_eq!(
+        fs::read_to_string(saved.join("report.html")).unwrap(),
+        "ok\n"
+    );
+}
+
+#[test]
+fn each_later_step_of_an_archive_that_a_declared_path_stops_ends_in_an_archive() {
+    for step in 1..=3 {
+        let setup = Setup::new();
+        let results = declare_results(&setup);
+        let steps = setup.refused(ARCHIVE, "mxv::archive::manifest_disposable");
+        if step == 1 {
+            assert!(repair(&steps[1]).contains("skips a workspace in use"));
+        }
+        setup.follow(&steps[step], ARCHIVE);
+        assert!(!results.exists());
+        assert!(!setup.workspace().exists());
+    }
+    let setup = Setup::new();
+    declare_results(&setup);
+    let args = [ARCHIVE, &["--delete-volumes"]].concat();
+    let steps = setup.refused(&args, "mxv::archive::manifest_disposable");
+    assert_eq!(
+        lines(&steps)[2..],
+        [
+            "mxv archive --workspace triage --delete-volumes",
+            "mxv archive --workspace triage --force --delete-volumes --yes",
+        ]
+    );
+}
+
+#[test]
+fn a_restore_whose_mirror_is_gone_names_the_restore_from_origin_with_what_the_caller_gave() {
+    let code = "mxv::restore::mirror_missing";
+    let setup = Setup::new();
+    setup.done(ARCHIVE);
+    fs::remove_dir_all(setup.mirrors()).unwrap();
+    for (given, kept) in [
+        (&[][..], ""),
+        (&["--dry-run"], " --dry-run"),
+        (&["--force", "--yes"], " --yes"),
+    ] {
+        let args = [&["restore", "triage"][..], given].concat();
+        let steps = setup.refused(&args, code);
+        let force = if given.contains(&"--force") {
+            " --force"
+        } else {
+            ""
+        };
+        assert_eq!(
+            steps[0],
+            json!({"kind": "run", "call": format!("mxv restore triage{force} --from-origin{kept}")})
+        );
+        assert_eq!(lines(&steps)[1..], [REMOVE_ARCHIVE]);
+    }
+    let steps = setup.refused(RESTORE, code);
+    setup.follow(&steps[0], RESTORE);
+}
+
+#[test]
+fn a_restore_whose_mirror_held_the_only_commit_names_the_mirror_first() {
+    let code = "mxv::restore::mirror_missing";
+    for back in [true, false] {
+        let setup = Setup::new();
+        let commit = setup.commit();
+        setup.done(ARCHIVE);
+        let aside = setup.moved(&setup.mirrors());
+
+        let steps = setup.refused(RESTORE, code);
+
+        assert_eq!(
+            lines(&steps),
+            [
+                "retry",
+                "mxv restore triage --from-origin --yes",
+                REMOVE_ARCHIVE
+            ]
+        );
+        if back {
+            fs::rename(aside, setup.mirrors()).unwrap();
+            setup.follow(&steps[0], RESTORE);
+        } else {
+            setup.follow(&steps[1], RESTORE);
+        }
+        assert_eq!(setup.head() == commit, back);
+    }
+}
+
+#[test]
+fn a_restore_goes_on_once_nothing_is_in_the_place_of_the_directory() {
+    let setup = Setup::new();
+    setup.done(ARCHIVE);
+    write(&setup.workspace().join("notes.txt"), "mine\n");
+    let steps = setup.refused(RESTORE, RESTORE_NAME_TAKEN);
+    let expected = format!("move {} out of the way", setup.workspace().display());
+    assert_eq!(
+        steps,
+        [json!({"kind": "after", "repair": expected, "then": {"kind": "retry"}})]
+    );
+    let aside = setup.moved(&setup.workspace());
+    setup.follow(&steps[0], RESTORE);
+    assert!(aside.join("notes.txt").exists());
+}
+
+#[test]
+fn a_restore_beside_a_newer_workspace_names_the_removal_of_either_and_what_it_deletes() {
+    let setup = Setup::new();
+    let commit = setup.commit();
+    setup.done(ARCHIVE);
+    setup.done(&["new", "triage", "--repo", "app"]);
+
+    let steps = setup.refused(RESTORE, RESTORE_NAME_TAKEN);
+
+    assert_eq!(lines(&steps), ["mxv remove triage", REMOVE_ARCHIVE]);
+    assert!(repair(&steps[0]).contains("deletes the workspace and keeps the archive"));
+    setup.follow(&steps[0], RESTORE);
+    assert_eq!(setup.head(), commit);
+}
+
+#[test]
+fn a_restored_workspace_whose_directory_is_gone_is_whole_again_once_it_is_back() {
+    let setup = Setup::new();
+    setup.stop_restore_before_its_deletion();
+    let aside = setup.moved(&setup.workspace());
+    let steps = setup.refused(RESTORE, RESTORE_NAME_TAKEN);
+    assert_eq!(
+        repair(&steps[0]),
+        format!("put the directory {} back", setup.workspace().display())
+    );
+    fs::rename(aside, setup.workspace()).unwrap();
+    setup.follow(&steps[0], RESTORE);
+    setup.done(ARCHIVE);
+}
+
+#[test]
+fn a_restore_whose_branch_moved_goes_on_after_a_rename_or_after_the_branch_is_back() {
+    for step in [0, 1] {
+        for checked_out in [false, true] {
+            // git moves no branch that a worktree has checked out.
+            if step == 1 && checked_out {
+                continue;
+            }
+            let setup = Setup::of(Kind::Worktree);
+            let commit = setup.commit();
+            setup.done(ARCHIVE);
+            let source = setup.source();
+            git(&source, &["switch", "--quiet", "triage"]);
+            git(
+                &source,
+                &["commit", "--quiet", "--allow-empty", "-m", "Newer"],
+            );
+            let newer = git(&source, &["rev-parse", "HEAD"]);
+            if !checked_out {
+                git(&source, &["switch", "--quiet", "main"]);
+            }
+
+            let steps = setup.refused(RESTORE, "mxv::restore::branch_moved");
+
+            assert_eq!(lines(&steps), ["retry", "retry"]);
+            assert!(repair(&steps[1]).starts_with("check that you need no commit"));
+            run_git(&steps[step], "newer");
+            setup.follow(&steps[step], RESTORE);
+            assert_eq!(setup.head(), commit);
+            if step == 0 {
+                assert_eq!(git(&source, &["rev-parse", "newer"]), newer);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_restore_whose_commit_is_gone_goes_on_once_the_repository_holds_it() {
+    let code = "mxv::restore::commit_missing";
+    for back in [true, false] {
+        let setup = Setup::of(Kind::Worktree);
+        let commit = setup.commit();
+        setup.done(ARCHIVE);
+        let source = setup.source();
+        git(
+            &setup.root(),
+            &["clone", "--quiet", "--mirror", "app", "copy"],
+        );
+        setup.delete_pin();
+        git(&source, &["branch", "--quiet", "-D", "triage"]);
+        git(&source, &["reflog", "expire", "--expire=now", "--all"]);
+        git(&source, &["gc", "--quiet", "--prune=now"]);
+
+        let steps = setup.refused(RESTORE, code);
+
+        assert_eq!(lines(&steps), ["retry", REMOVE_ARCHIVE]);
+        if back {
+            run_git(&steps[0], setup.root().join("copy").to_str().unwrap());
+            setup.follow(&steps[0], RESTORE);
+            assert_eq!(setup.head(), commit);
+        } else {
+            setup.follow(&steps[1], REMOVE);
+        }
+    }
+
+    // A clone without an origin, whose mirror held the only commit.
+    let setup = Setup::new();
+    git(&setup.checkout(), &["remote", "remove", "origin"]);
+    let commit = setup.commit();
+    setup.done(ARCHIVE);
+    let aside = setup.moved(&setup.mirrors());
+    let steps = setup.refused(RESTORE, code);
+    assert!(
+        repair(&steps[0]).starts_with("put the mirror "),
+        "{steps:?}"
+    );
+    fs::rename(aside, setup.mirrors()).unwrap();
+    setup.follow(&steps[0], RESTORE);
+    assert_eq!(setup.head(), commit);
+}
+
+#[test]
+fn a_restore_whose_archived_file_changed_names_the_file_to_put_back() {
+    let code = "mxv::restore::root_file_changed";
+    for (file, copy) in [("mxv.toml", "manifest"), ("notes.txt", "root/notes.txt")] {
+        let setup = Setup::new();
+        let text = "disposable = [\"cache/\"]\n";
+        write(&setup.workspace().join(file), text);
+        setup.done(ARCHIVE);
+        let copy = setup.archive_record().with_file_name("").join(copy);
+        write(&copy, "changed\n");
+
+        let steps = setup.refused(RESTORE, code);
+
+        assert_eq!(lines(&steps), ["retry", REMOVE_ARCHIVE]);
+        assert_eq!(
+            repair(&steps[0]),
+            format!("put the archive's file {} back as it was", copy.display())
+        );
+        write(&copy, text);
+        setup.follow(&steps[0], RESTORE);
+    }
+}
+
+#[test]
+fn a_restore_without_a_damaged_file_says_that_the_file_is_gone_and_keeps_what_the_caller_gave() {
+    let setup = Setup::new();
+    write(&setup.checkout().join(".git/info/exclude"), ".env\n");
+    write(&setup.checkout().join(".env"), "SECRET=1\n");
+    setup.done(ARCHIVE);
+    let id = read_json(&setup.archive_record())["id"].clone();
+    let data = setup.root().join("data/mxv/archives");
+    write(
+        &data.join(id.as_str().unwrap()).join("ignored.tar"),
+        "damaged",
+    );
+
+    let args = [RESTORE, &["--from-origin"]].concat();
+    let steps = setup.refused(&args, "mxv::restore::ignored_damaged");
+
+    assert_eq!(
+        lines(&steps),
+        ["mxv restore triage --force --from-origin --yes"]
+    );
+    assert!(repair(&steps[0]).contains("the workspace comes back without them"));
+    setup.follow(&steps[0], RESTORE);
+    assert!(!setup.checkout().join(".env").exists());
+}
+
+#[test]
+fn a_restore_whose_new_checkout_already_holds_a_file_goes_on_once_nothing_writes_it() {
+    let setup = Setup::new();
+    write(&setup.checkout().join(".git/info/exclude"), ".env\n");
+    write(&setup.checkout().join(".env"), "SECRET=1\n");
+    setup.done(ARCHIVE);
+    // git runs this hook after each checkout that it makes.
+    let hook = setup.root().join("hooks/post-checkout");
+    write(&hook, "#!/bin/sh\necho hook > .env\n");
+    make_executable(&hook);
+    let config = setup.root().join("gitconfig");
+    let hooks = hook.parent().unwrap().display().to_string();
+    write(&config, &format!("[core]\n\thooksPath = {hooks}\n"));
+    let command = Command::new(env!("CARGO_BIN_EXE_mxv"))
+        .args(RESTORE)
+        .arg("--json");
+    let output = setup
+        .with_variables(command, PATH)
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .output()
+        .unwrap();
+    let refusal: Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    assert_eq!(refusal["code"], "mxv::restore::ignored_taken", "{refusal}");
+    let steps = steps(&refusal);
+    assert_eq!(lines(&steps), ["retry"]);
+    setup.follow(&steps[0], RESTORE);
+    assert_eq!(
+        fs::read_to_string(setup.checkout().join(".env")).unwrap(),
+        "SECRET=1\n"
+    );
+}
+
+#[test]
+fn a_restore_whose_record_holds_a_refused_origin_goes_on_once_the_record_has_another() {
+    let setup = Setup::new();
+    let commit = setup.commit();
+    setup.done(ARCHIVE);
+    let path = setup.archive_record();
+    let whole = fs::read_to_string(&path).unwrap();
+    let mut record = read_json(&path);
+    record["checkouts"][0]["origin"] = "https://example.invalid/acme/app?x=1".into();
+    write(&path, &record.to_string());
+
+    let steps = setup.refused(RESTORE, "mxv::archive::origin_refused");
+
+    assert_eq!(
+        lines(&steps),
+        ["retry", "mxv new <NAME> --repo <PATH|ORIGIN>"]
+    );
+    assert_eq!(
+        repair(&steps[0]),
+        format!(
+            "change the origin of the clone app in the archive's record {} to a URL without the query and fragment",
+            path.display()
+        )
+    );
+    let values = [("<NAME>", "other"), ("<PATH|ORIGIN>", "app")];
+    let (exit, document) = setup.take(&steps[1], RESTORE, &values);
+    assert_eq!(exit, 0, "{document}");
+    assert!(path.exists());
+    write(&path, &whole);
+    setup.follow(&steps[0], RESTORE);
+    assert_eq!(setup.head(), commit);
+}

@@ -2,18 +2,24 @@
 //! each with a stable code and a next step (KIT-3).
 
 use std::fmt;
+use std::path::PathBuf;
 
-use crumbkit::{Call, Code, Failure, FieldValue, Recovery, Yes};
+use crumbkit::{Code, FieldValue};
+use multiverse::health;
 use multiverse::{
-    ArchivePlanned, ArchiveRefusal, ArchiveState, FileStatus, MirrorLoss, RepoUrlError,
-    RestoreRefusal, Unkept, UnkeptKind, WorkspaceName, printable,
+    ArchiveRecords, FileStatus, Git, MirrorLoss, Records, RepoUrlError, Unkept, UnkeptKind,
+    WorkspaceName, printable,
 };
 
-use crate::command;
-use crate::failures::{clean_disposable, clean_disposable_dry_run};
+use crate::failures::add::Resume;
 use crate::question::seen;
 
+mod asked;
+mod document;
 pub(crate) mod remedy;
+mod steps;
+
+pub(crate) use asked::{Asked, Given};
 
 /// The code of a name that no workspace or archive has.
 pub const ARCHIVE_NOT_FOUND: Code = Code::from_spelling("mxv::archive::not_found");
@@ -80,13 +86,21 @@ pub const RESTORE_IGNORED_TAKEN: Code = Code::from_spelling("mxv::restore::ignor
 /// hook kept, which mxv cannot check.
 pub const RESTORE_HOST_HOOK_MISSING: Code = Code::from_spelling("mxv::restore::host_hook_missing");
 
-/// How far the archive that holds a name got, which decides what a
-/// refusal of the name names as the way out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The archive that holds a name, which decides what a refusal of the name
+/// gives as the way out.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Holder {
-    /// The archive finished, so `mxv restore` or `mxv remove --archived`
-    /// frees the name.
-    Archived,
+    /// The archive finished, and the workspace of its name is another one,
+    /// so only the archive's removal frees the name.
+    Older,
+    /// The archive finished, and a restore rebuilt the workspace of its name
+    /// from it and stopped before it deleted the archive. `mxv restore`
+    /// finishes the restore, which frees the name.
+    Rebuilt,
+    /// The archive finished, a restore rebuilt the workspace of its name
+    /// from it, and this directory of the workspace is gone since, so the
+    /// archive may hold the only copies of the workspace's files.
+    Partly(PathBuf),
     /// The archive retired every checkout and did not finish, or an older
     /// mxv left it retiring, so beside a newer workspace `mxv repair`
     /// finishes it under a dated name, or moves it aside when a pin is
@@ -95,19 +109,6 @@ pub(crate) enum Holder {
     /// The archive stopped before it retired every checkout, so beside a
     /// newer workspace `mxv repair` moves it aside.
     Retiring,
-}
-
-impl Holder {
-    /// Returns how far `archive` got.
-    pub(crate) fn of(archive: &multiverse::Archive) -> Self {
-        if archive.state == ArchiveState::Archived {
-            Self::Archived
-        } else if archive.counts_as_retired() {
-            Self::Retired
-        } else {
-            Self::Retiring
-        }
-    }
 }
 
 /// The command that finishes an unfinished archive, which `mxv list
@@ -122,41 +123,77 @@ pub(crate) enum Finisher {
     Repair,
 }
 
+impl Finisher {
+    /// Returns the command that finishes the unfinished archive `name` of
+    /// `archives`, or moves it aside, when no workspace has the name.
+    pub(crate) fn without_workspace(archives: &ArchiveRecords, name: &WorkspaceName) -> Self {
+        Self::of(&Records::default(), archives, name)
+    }
+
+    /// Returns the command that finishes the unfinished archive `name` of
+    /// `archives` beside the workspaces of `records`: `mxv repair` when
+    /// `mxv list --archived` names it as the archive's repair, such as for an
+    /// archive whose workspace was removed before it retired every checkout
+    /// or whose pins are gone, and `mxv archive -w` otherwise.
+    pub(crate) fn of(records: &Records, archives: &ArchiveRecords, name: &WorkspaceName) -> Self {
+        let broken = health::classify(&Git, records, archives).archives;
+        let found = broken
+            .into_iter()
+            .find(|broken| broken.name == name.as_str());
+        match found.and_then(|broken| broken.repair) {
+            Some(health::Repair::Repair(_)) => Self::Repair,
+            _ => Self::Archive,
+        }
+    }
+}
+
+/// What holds the name or the directory of an archive that a restore
+/// refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Occupant {
+    /// Something at the path of the workspace's directory.
+    Directory,
+    /// Another workspace of the name.
+    Workspace,
+    /// The workspace that an earlier restore rebuilt from the archive, whose
+    /// directory at this path is gone since.
+    Partly(PathBuf),
+}
+
+/// What makes a checkout that an archive cannot read one that it can.
+#[derive(Debug)]
+pub(crate) enum Repair {
+    /// This repair by hand.
+    Hand(String),
+    /// The `mxv add` that finishes the unfinished checkout of the workspace.
+    Resume(Box<Resume>),
+}
+
+/// The repository or mirror that holds the pins of a checkout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PinHolder {
+    /// The person's repository of a worktree.
+    Repository(PathBuf),
+    /// The mirror of a clone.
+    Mirror(PathBuf),
+}
+
 /// Why an archive or a restore stopped.
-#[derive(Debug, Failure)]
+#[derive(Debug)]
 pub(crate) enum ArchiveFailure {
     /// No workspace or archive has the name.
-    #[failure(
-        code = ARCHIVE_NOT_FOUND,
-        recovery = Recovery::Run(Call::new(&["list"])),
-        field(name = name)
-    )]
     NotFound {
         /// The name.
         name: String,
     },
     /// An archive holds the name.
-    #[failure(
-        code = ARCHIVE_NAME_TAKEN,
-        recovery = name_taken(name, *holder),
-        field(name = name)
-    )]
     NameTaken {
         /// The name.
         name: String,
-        /// How far the archive that holds the name got.
+        /// The archive that holds the name.
         holder: Holder,
     },
     /// A checkout differs from what the archive admitted.
-    #[failure(
-        code = ARCHIVE_SOURCE_CHANGED,
-        hint = "look at what changed, then run `mxv archive -w {name}` again to finish the archive",
-        field(
-            name = name,
-            folder = folder,
-            differences = FieldValue::list(differences.iter())
-        )
-    )]
     SourceChanged {
         /// The workspace's name.
         name: String,
@@ -167,47 +204,34 @@ pub(crate) enum ArchiveFailure {
     },
     /// The mirrors of an archive's clones are gone, and the restore may not
     /// fetch.
-    #[failure(
-        code = RESTORE_MIRROR_MISSING,
-        hint = "`mxv restore {name} --from-origin` fetches origin again and restores only what origin holds, and `mxv remove --archived {name}` deletes the archive",
-        field(name = name, mirrors = mirrors(checkouts), lost = lost(checkouts))
-    )]
     RestoreMirrorMissing {
         /// The archive's name.
         name: String,
         /// Each checkout whose mirror is gone.
         checkouts: Vec<MirrorLoss>,
+        /// What the caller gave.
+        given: Given,
     },
     /// A clone's mirror is gone.
-    #[failure(
-        code = ARCHIVE_MIRROR_MISSING,
-        hint = "run `mxv new` for the same repository, which clones the mirror again, then archive the workspace again",
-        field(folder = folder, mirror = mirror)
-    )]
     MirrorMissing {
         /// The checkout's folder.
         folder: String,
         /// The mirror.
         mirror: String,
+        /// The repository or origin whose `mxv new` makes the mirror again, or
+        /// `None` when mxv does not know it.
+        repo: Option<PathBuf>,
     },
     /// The workspace holds work that the archive cannot keep.
-    #[failure(
-        code = ARCHIVE_UNKEEPABLE,
-        hint = "Everything else in the workspace would be kept. `mxv archive -w {name} --force` archives it and loses only the items above.",
-        field(name = name, items = FieldValue::list(items.iter().map(item_line)))
-    )]
     Unkeepable {
         /// The workspace's name.
         name: String,
         /// Each thing that the archive cannot keep.
         items: Vec<Unkept>,
+        /// What the caller gave.
+        given: Given,
     },
     /// A process outside phase works in the workspace.
-    #[failure(
-        code = ARCHIVE_IN_USE,
-        hint = "stop that process or move it out of the workspace, then run `mxv archive -w {name}` again",
-        field(name = name, reason = reason)
-    )]
     InUse {
         /// The workspace's name.
         name: String,
@@ -215,23 +239,17 @@ pub(crate) enum ArchiveFailure {
         reason: String,
     },
     /// A checkout cannot be read.
-    #[failure(
-        code = ARCHIVE_CHECKOUT_UNUSABLE,
-        hint = "repair the checkout with git or `mxv add`, then archive the workspace again",
-        field(folder = folder, reason = reason)
-    )]
     Unusable {
         /// The checkout's folder.
         folder: String,
         /// Why, in a clause.
         reason: String,
+        /// The workspace's name.
+        name: String,
+        /// The repairs, the one that loses nothing first.
+        repairs: Vec<Repair>,
     },
     /// The archive has not finished.
-    #[failure(
-        code = ARCHIVE_UNFINISHED,
-        recovery = unfinished(name, *finisher),
-        field(name = name)
-    )]
     Unfinished {
         /// The name.
         name: String,
@@ -240,33 +258,18 @@ pub(crate) enum ArchiveFailure {
     },
     /// The archive has not finished, and the pin of no checkout names its
     /// commit any more.
-    #[failure(
-        code = ARCHIVE_PINS_GONE,
-        hint = "run `mxv repair {name}`, which moves the archive aside so that it no longer claims a restore brings the workspace back",
-        field(name = name)
-    )]
     PinsGone {
         /// The name.
         name: String,
     },
     /// The archive stopped before it retired every checkout, and its
     /// workspace was removed.
-    #[failure(
-        code = ARCHIVE_WORKSPACE_REMOVED,
-        hint = "run `mxv repair {name}`, which moves the archive aside, because nothing says that it holds every checkout",
-        field(name = name)
-    )]
     WorkspaceRemoved {
         /// The name.
         name: String,
     },
     /// A repair started to move the archive to a dated name and did not
     /// finish, so another record holds the same archive.
-    #[failure(
-        code = ARCHIVE_RENAME_UNFINISHED,
-        hint = "run `mxv repair {name}`, which finishes the move and then the archive",
-        field(name = name, other = other)
-    )]
     RenameUnfinished {
         /// The name.
         name: String,
@@ -275,26 +278,15 @@ pub(crate) enum ArchiveFailure {
     },
     /// `--yes` with paths that only a repository's `mxv.toml` declares
     /// disposable.
-    #[failure(
-        code = ARCHIVE_MANIFEST_DISPOSABLE,
-        recovery = clean_disposable_dry_run(name),
-        alternative = clean_disposable(name),
-        alternative = Recovery::Terminal(Call::typed(archive_words(name, &[]))),
-        alternative = Recovery::Run(Call::typed(archive_words(name, &["--force", "--yes"]))),
-        field(name = name, paths = FieldValue::list(paths.iter()))
-    )]
     ManifestDisposable {
         /// The workspace's name.
         name: String,
         /// The paths.
         paths: Vec<String>,
+        /// What the caller gave.
+        given: Given,
     },
     /// The record would be larger than a record may be.
-    #[failure(
-        code = ARCHIVE_RECORD_TOO_LARGE,
-        hint = "move or delete some of the extra files in the workspace's directory, then archive again",
-        field(name = name, bytes = bytes.to_string(), most = most.to_string())
-    )]
     RecordTooLarge {
         /// The workspace's name.
         name: String,
@@ -304,54 +296,31 @@ pub(crate) enum ArchiveFailure {
         most: u64,
     },
     /// A live workspace has the stable id of the archive's volumes.
-    #[failure(
-        code = ARCHIVE_VOLUMES_IN_USE,
-        hint = "run `mxv remove --archived {name}` without --delete-volumes, because the volumes belong to the workspace {workspace}",
-        field(name = name, workspace = workspace)
-    )]
     VolumesInUse {
         /// The archive's name.
         name: String,
         /// The live workspace.
         workspace: String,
+        /// What the caller gave.
+        given: Given,
     },
     /// The archive of the name is not the one that the question was about.
-    #[failure(
-        code = ARCHIVE_CHANGED,
-        hint = "run `mxv remove --archived {name}` again, which asks about the archive as it now stands",
-        field(name = name)
-    )]
     Changed {
         /// The archive's name.
         name: String,
     },
     /// The workspace or its archive is not what the question of `mxv
     /// archive` was about.
-    #[failure(
-        code = ARCHIVE_CHANGED,
-        hint = "run `mxv archive -w {name}` again, which asks about the workspace as it now stands",
-        field(name = name)
-    )]
     WorkspaceChanged {
         /// The workspace's name.
         name: String,
     },
     /// No archive has the name.
-    #[failure(
-        code = RESTORE_NOT_FOUND,
-        recovery = Recovery::Run(Call::new(&["list"])),
-        field(name = name)
-    )]
     RestoreNotFound {
         /// The name.
         name: String,
     },
     /// The archive has not finished.
-    #[failure(
-        code = RESTORE_UNFINISHED,
-        recovery = unfinished(name, *finisher),
-        field(name = name)
-    )]
     RestoreUnfinished {
         /// The name.
         name: String,
@@ -359,37 +328,15 @@ pub(crate) enum ArchiveFailure {
         finisher: Finisher,
     },
     /// Something holds the name or the directory.
-    #[failure(
-        code = RESTORE_NAME_TAKEN,
-        recovery = restore_name_taken(name, path, *record),
-        field(name = name, path = path)
-    )]
     RestoreNameTaken {
         /// The name.
         name: String,
         /// The directory.
         path: String,
-        /// Whether a workspace record holds the name.
-        record: bool,
+        /// What holds the name or the directory.
+        occupant: Occupant,
     },
     /// A worktree's branch moved.
-    #[failure(
-        code = RESTORE_BRANCH_MOVED,
-        recovery = Recovery::hint(format!(
-            "point the branch back with {}, or rename it, then restore again",
-            command::pasted(
-                command::line("git", &[&"branch", &"--force", branch, pinned]),
-                "git branch --force to the commit in the field pinned"
-            )
-        )),
-        field(
-            name = name,
-            folder = folder,
-            branch = branch,
-            pinned = pinned,
-            tip = tip
-        )
-    )]
     BranchMoved {
         /// The archive's name.
         name: String,
@@ -401,13 +348,10 @@ pub(crate) enum ArchiveFailure {
         pinned: String,
         /// The branch's commit now.
         tip: String,
+        /// The repository that holds the branch.
+        repository: PathBuf,
     },
     /// The archived commit is gone.
-    #[failure(
-        code = RESTORE_COMMIT_MISSING,
-        hint = "`mxv remove --archived {name}` deletes the archive, because nothing can rebuild this checkout",
-        field(name = name, folder = folder, commit = commit)
-    )]
     CommitMissing {
         /// The archive's name.
         name: String,
@@ -415,39 +359,30 @@ pub(crate) enum ArchiveFailure {
         folder: String,
         /// The commit.
         commit: String,
+        /// What held the commit.
+        holder: PinHolder,
     },
     /// A file of the archive changed.
-    #[failure(
-        code = RESTORE_ROOT_FILE_CHANGED,
-        hint = "put the file back, or run `mxv remove --archived {name}` to delete the archive",
-        field(name = name, path = path)
-    )]
     RootFileChanged {
         /// The archive's name.
         name: String,
         /// The file.
         path: String,
+        /// The archive's copy of the file.
+        copy: PathBuf,
     },
     /// The archive's copy of an ignored file is missing or differs from
     /// its digest.
-    #[failure(
-        code = RESTORE_IGNORED_DAMAGED,
-        hint = "`mxv restore {name} --force` restores the workspace without these files and lists them as lost",
-        field(name = name, paths = FieldValue::list(paths.iter()))
-    )]
     IgnoredDamaged {
         /// The archive's name.
         name: String,
         /// Each archived path, such as `app/.env`.
         paths: Vec<String>,
+        /// What the caller gave.
+        given: Given,
     },
     /// The rebuilt workspace already holds something at an ignored file's
     /// path.
-    #[failure(
-        code = RESTORE_IGNORED_TAKEN,
-        hint = "look at what wrote these paths, then restore again",
-        field(name = name, paths = FieldValue::list(paths.iter()))
-    )]
     IgnoredTaken {
         /// The archive's name.
         name: String,
@@ -455,11 +390,6 @@ pub(crate) enum ArchiveFailure {
         paths: Vec<String>,
     },
     /// The archive holds files that another program's archive hook kept.
-    #[failure(
-        code = RESTORE_HOST_HOOK_MISSING,
-        hint = "restore {name} with the program whose host profile is {owner}, which checks its files",
-        field(name = name, owner = owner)
-    )]
     HostHookMissing {
         /// The archive's name.
         name: String,
@@ -469,11 +399,6 @@ pub(crate) enum ArchiveFailure {
     },
     /// The archive records an origin of a clone that mxv does not fetch
     /// from, which only an archive written by an older mxv can hold.
-    #[failure(
-        code = ARCHIVE_ORIGIN_REFUSED,
-        recovery = archived_origin_refused(folder, *refusal),
-        field(name = name, folder = folder)
-    )]
     OriginRefused {
         /// The archive's name.
         name: String,
@@ -481,227 +406,9 @@ pub(crate) enum ArchiveFailure {
         folder: String,
         /// Why the origin is refused. It holds no part of the origin.
         refusal: RepoUrlError,
+        /// The file of the archive's record.
+        record: PathBuf,
     },
-}
-
-/// Returns `planned`, the plan of the archive of `name` that `args`
-/// describe, or the error of the refusal that the archive makes before it
-/// asks anything: the plan's own refusal, or, without `--force`, a path
-/// that only a repository's own `mxv.toml` declares disposable when
-/// `--yes` answers the question or nothing asks it. `mxv archive` and the
-/// plan of the archive pass of `mxv clean` both call it, so the dry run of
-/// `mxv clean` refuses what its real run refuses.
-pub(crate) fn admitted(
-    name: &WorkspaceName,
-    planned: ArchivePlanned,
-    args: &super::ArchiveArgs,
-) -> Result<ArchivePlanned, crumbkit::Error> {
-    let answered = args.yes != Yes::default() || args.unattended;
-    match planned {
-        ArchivePlanned::Refused(refusal) => Err(refused(name, refusal)),
-        ArchivePlanned::Ready(plan)
-            if !args.force && answered && !plan.removal.manifest.is_empty() =>
-        {
-            Err(ArchiveFailure::ManifestDisposable {
-                name: name.to_string(),
-                paths: plan.removal.manifest.clone(),
-            }
-            .into())
-        }
-        planned @ (ArchivePlanned::Ready(_)
-        | ArchivePlanned::Finish(_)
-        | ArchivePlanned::Unchanged(_)) => Ok(planned),
-    }
-}
-
-/// Returns the error of `refusal` for the workspace `name`: the failure of
-/// a workspace that `mxv new` did not finish, which every verb that needs
-/// a finished workspace shares, or else [`archive_refusal`].
-pub(crate) fn refused(name: &WorkspaceName, refusal: ArchiveRefusal) -> crumbkit::Error {
-    match refusal {
-        ArchiveRefusal::Creating => crate::failures::MxvFailure::Creating {
-            name: name.to_string(),
-        }
-        .into(),
-        ArchiveRefusal::NotFound
-        | ArchiveRefusal::NameTaken(_)
-        | ArchiveRefusal::WorkspaceRemoved(_)
-        | ArchiveRefusal::PinsGone(_)
-        | ArchiveRefusal::RenameUnfinished(_)
-        | ArchiveRefusal::MirrorMissing { .. }
-        | ArchiveRefusal::Unusable { .. }
-        | ArchiveRefusal::Unkeepable(_)
-        | ArchiveRefusal::SourceChanged { .. }
-        | ArchiveRefusal::RecordTooLarge { .. } => archive_refusal(name, refusal).into(),
-        _ => archive_refusal(name, refusal).into(),
-    }
-}
-
-/// Returns the failure of `refusal` for the workspace `name`.
-fn archive_refusal(name: &WorkspaceName, refusal: ArchiveRefusal) -> ArchiveFailure {
-    let name = name.to_string();
-    match refusal {
-        ArchiveRefusal::NameTaken(archive) => ArchiveFailure::NameTaken {
-            name,
-            holder: Holder::of(&archive),
-        },
-        ArchiveRefusal::PinsGone(_) => ArchiveFailure::PinsGone { name },
-        ArchiveRefusal::WorkspaceRemoved(_) => ArchiveFailure::WorkspaceRemoved { name },
-        ArchiveRefusal::RenameUnfinished(other) => ArchiveFailure::RenameUnfinished {
-            name,
-            other: other.name.to_string(),
-        },
-        ArchiveRefusal::MirrorMissing { folder, mirror } => ArchiveFailure::MirrorMissing {
-            folder,
-            mirror: mirror.display().to_string(),
-        },
-        ArchiveRefusal::Unusable { folder, reason } => ArchiveFailure::Unusable { folder, reason },
-        ArchiveRefusal::Unkeepable(found) => ArchiveFailure::Unkeepable {
-            name,
-            items: found.items,
-        },
-        ArchiveRefusal::SourceChanged {
-            folder,
-            differences,
-        } => ArchiveFailure::SourceChanged {
-            name,
-            folder,
-            differences,
-        },
-        ArchiveRefusal::RecordTooLarge { bytes, most } => {
-            ArchiveFailure::RecordTooLarge { name, bytes, most }
-        }
-        ArchiveRefusal::NotFound | ArchiveRefusal::Creating => ArchiveFailure::NotFound { name },
-        _ => ArchiveFailure::NotFound { name },
-    }
-}
-
-/// Returns the failure of `refusal` for the archive `name`. `finisher`
-/// says which command finishes an unfinished archive, and is called only
-/// for one.
-pub(super) fn restore_refusal(
-    name: &WorkspaceName,
-    refusal: RestoreRefusal,
-    finisher: impl FnOnce() -> Finisher,
-) -> ArchiveFailure {
-    let name = name.to_string();
-    match refusal {
-        RestoreRefusal::MirrorMissing { checkouts } => {
-            ArchiveFailure::RestoreMirrorMissing { name, checkouts }
-        }
-        RestoreRefusal::Unfinished(_) => ArchiveFailure::RestoreUnfinished {
-            name,
-            finisher: finisher(),
-        },
-        RestoreRefusal::NameTaken { path, record } => ArchiveFailure::RestoreNameTaken {
-            name,
-            path: path.display().to_string(),
-            record,
-        },
-        RestoreRefusal::BranchMoved {
-            folder,
-            branch,
-            pinned,
-            tip,
-        } => ArchiveFailure::BranchMoved {
-            name,
-            folder,
-            branch,
-            pinned,
-            tip,
-        },
-        RestoreRefusal::CommitMissing { folder, commit } => ArchiveFailure::CommitMissing {
-            name,
-            folder,
-            commit,
-        },
-        RestoreRefusal::RootFileChanged { path } => ArchiveFailure::RootFileChanged { name, path },
-        RestoreRefusal::IgnoredDamaged { paths } => ArchiveFailure::IgnoredDamaged { name, paths },
-        RestoreRefusal::IgnoredTaken { paths } => ArchiveFailure::IgnoredTaken { name, paths },
-        RestoreRefusal::HostHookMissing { owner } => ArchiveFailure::HostHookMissing {
-            name,
-            owner: owner.map_or_else(|| "unknown".to_owned(), |owner| owner.to_string()),
-        },
-        RestoreRefusal::OriginRefused { folder, refusal } => ArchiveFailure::OriginRefused {
-            name,
-            folder,
-            refusal,
-        },
-        RestoreRefusal::NotFound
-        | RestoreRefusal::HostFilesDamaged { .. }
-        | RestoreRefusal::HostCheckFailed { .. } => ArchiveFailure::RestoreNotFound { name },
-        _ => ArchiveFailure::RestoreNotFound { name },
-    }
-}
-
-/// Returns the recovery of a restore whose archive records, for the clone
-/// `folder`, an origin that `refusal` refuses, worded from the refusal.
-fn archived_origin_refused(folder: &str, refusal: RepoUrlError) -> Recovery {
-    let to = match refusal {
-        RepoUrlError::UserInfo => "a URL without the user name and password",
-        RepoUrlError::Query => "a URL without the query and fragment",
-        RepoUrlError::Scheme => "an ssh, git, http or https URL or a path on this machine",
-        RepoUrlError::Option => "a URL that does not start with `-`",
-        RepoUrlError::Host => {
-            "a URL with its host in ASCII form, such as xn--bcher-kva.example, or with a host name in place of an IPv6 address with a zone"
-        }
-        RepoUrlError::Port => "a URL whose port is a number from 0 to 65535",
-        RepoUrlError::Malformed | _ => "a URL that names a host and a path",
-    };
-    Recovery::hint(format!(
-        "make the workspace again with `mxv new`, or change the origin in the archive's record for the clone {} to {to}",
-        printable(folder)
-    ))
-}
-
-/// Returns the words after `mxv` of an archive of the workspace `name`
-/// followed by `flags`, such as `["archive", "--workspace", "notes",
-/// "--force", "--yes"]`.
-fn archive_words(name: &str, flags: &[&str]) -> Vec<String> {
-    ["archive", "--workspace", name]
-        .into_iter()
-        .chain(flags.iter().copied())
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Returns the recovery of the name `name`, which an archive that got as
-/// far as `holder` holds.
-fn name_taken(name: &str, holder: Holder) -> Recovery {
-    Recovery::hint(match holder {
-        Holder::Retired => format!(
-            "an earlier archive of {name} has not finished and a newer workspace holds the name; run `mxv repair {name}`, which finishes the earlier archive under a dated name, or moves it aside when one of its pins is gone, then archive {name} again"
-        ),
-        Holder::Retiring => format!(
-            "an earlier archive of {name} stopped before it retired every checkout and a newer workspace holds the name; run `mxv repair {name}`, which moves the earlier archive aside, then archive {name} again"
-        ),
-        Holder::Archived => format!(
-            "run `mxv restore {name}` to bring the archive back, or `mxv remove --archived {name}` to delete it"
-        ),
-    })
-}
-
-/// Returns the recovery of the unfinished archive `name`, which `finisher`
-/// finishes.
-fn unfinished(name: &str, finisher: Finisher) -> Recovery {
-    Recovery::hint(match finisher {
-        Finisher::Archive => format!("run `mxv archive -w {name}`, which finishes the archive"),
-        Finisher::Repair => format!(
-            "run `mxv repair {name}`, which abandons the archive, moves it aside or finishes it under a dated name, as the problem that `mxv list --archived` shows for it says"
-        ),
-    })
-}
-
-/// Returns the recovery of a restore of `name` whose name a workspace
-/// record holds, when `record` is true, or whose directory `path` exists.
-fn restore_name_taken(name: &str, path: &str, record: bool) -> Recovery {
-    Recovery::hint(if record {
-        format!(
-            "run `mxv remove {name}` first, which keeps the archive, and then restore again; `mxv remove --archived {name}` deletes the archive instead, with any files that only it still holds"
-        )
-    } else {
-        format!("move or delete {}, then restore again", printable(path))
-    })
 }
 
 /// Returns the mirror of each checkout in `checkouts`.
@@ -751,13 +458,35 @@ fn fmt_mirrors_missing(
     Ok(())
 }
 
+/// Writes the message of [`ArchiveFailure::NameTaken`] for the name `name`,
+/// which the archive that `holder` describes holds.
+fn fmt_name_taken(formatter: &mut fmt::Formatter<'_>, name: &str, holder: &Holder) -> fmt::Result {
+    let whose = match holder {
+        Holder::Older => "it is of an older workspace",
+        Holder::Rebuilt => {
+            "a restore rebuilt the workspace from it and stopped before it deleted it"
+        }
+        Holder::Partly(_) => {
+            "a restore rebuilt the workspace from it, and part of the workspace is gone since, so the archive may hold the only copies of its files"
+        }
+        Holder::Retired => {
+            "it is of an older workspace and has not finished; a repair finishes it under a dated name, or moves it aside when one of its pins is gone"
+        }
+        Holder::Retiring => {
+            "it is of an older workspace and stopped before it retired every checkout; a repair moves it aside"
+        }
+    };
+    write!(
+        formatter,
+        "an archive already holds the name {name}: {whose}"
+    )
+}
+
 impl fmt::Display for ArchiveFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound { name } => write!(formatter, "no workspace or archive is named {name}"),
-            Self::NameTaken { name, .. } => {
-                write!(formatter, "an archive already holds the name {name}")
-            }
+            Self::NameTaken { name, holder } => fmt_name_taken(formatter, name, holder),
             Self::SourceChanged {
                 folder,
                 differences,
@@ -768,13 +497,13 @@ impl fmt::Display for ArchiveFailure {
                 printable(folder),
                 crate::question::joined(differences, "; ")
             ),
-            Self::MirrorMissing { folder, mirror } => write!(
+            Self::MirrorMissing { folder, mirror, .. } => write!(
                 formatter,
                 "the mirror {} of the checkout {} is gone, so nothing could keep its commit",
                 printable(mirror),
                 printable(folder)
             ),
-            Self::Unkeepable { name, items } => {
+            Self::Unkeepable { name, items, .. } => {
                 write!(
                     formatter,
                     "mxv cannot archive {name}, because it holds work an archive cannot keep:"
@@ -782,13 +511,13 @@ impl fmt::Display for ArchiveFailure {
                 for item in items {
                     write!(formatter, "\n- {}", printable(&item_line(item)))?;
                 }
-                Ok(())
+                formatter.write_str("\nThe archive would keep everything else in the workspace")
             }
             Self::InUse { name, reason } => {
                 let reason = printable(reason);
                 write!(formatter, "the workspace {name} is in use: {reason}")
             }
-            Self::Unusable { folder, reason } => {
+            Self::Unusable { folder, reason, .. } => {
                 write!(
                     formatter,
                     "mxv cannot archive the checkout {}: {}",
@@ -796,22 +525,28 @@ impl fmt::Display for ArchiveFailure {
                     printable(reason)
                 )
             }
-            Self::Unfinished { name, .. } | Self::RestoreUnfinished { name, .. } => {
-                write!(formatter, "the archive of {name} stopped partway")
+            Self::Unfinished { name, finisher } | Self::RestoreUnfinished { name, finisher } => {
+                write!(formatter, "the archive of {name} stopped partway")?;
+                match finisher {
+                    Finisher::Archive => Ok(()),
+                    Finisher::Repair => formatter.write_str(
+                        "; a repair abandons it, moves it aside or finishes it under a dated name, and says which before it asks",
+                    ),
+                }
             }
             Self::RenameUnfinished { name, other } => write!(
                 formatter,
-                "a repair stopped while it moved the archive {name}, so the record {other} holds the same archive and its files are split between the two"
+                "a repair stopped while it moved the archive {name}, so the record {other} holds the same archive and its files are split between the two; a repair finishes the move and then the archive"
             ),
             Self::PinsGone { name } => write!(
                 formatter,
-                "the archive of {name} stopped partway, and the pins that keep its commits are gone, so mxv cannot finish it"
+                "the archive of {name} stopped partway, and the pins that keep its commits are gone, so mxv cannot finish it; a repair moves it aside and deletes nothing"
             ),
             Self::WorkspaceRemoved { name } => write!(
                 formatter,
-                "the archive of {name} stopped before it finished, and its workspace was removed, so mxv cannot finish it"
+                "the archive of {name} stopped before it finished, and its workspace was removed, so mxv cannot finish it; a repair moves it aside and deletes nothing"
             ),
-            Self::ManifestDisposable { name, paths } => write!(
+            Self::ManifestDisposable { name, paths, .. } => write!(
                 formatter,
                 "archiving {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
                 crate::question::listed(paths)
@@ -820,7 +555,9 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the archive of {name} would need a record of {bytes} bytes, and a record holds at most {most} bytes"
             ),
-            Self::VolumesInUse { name, workspace } => write!(
+            Self::VolumesInUse {
+                name, workspace, ..
+            } => write!(
                 formatter,
                 "the docker volumes of the archive {name} belong to the live workspace {workspace}"
             ),
@@ -833,8 +570,12 @@ impl fmt::Display for ArchiveFailure {
                 "the workspace or archive {name} changed, so mxv changed nothing"
             ),
             Self::RestoreNotFound { name } => write!(formatter, "no archive is named {name}"),
-            Self::RestoreNameTaken { name, path, record } => {
-                if *record {
+            Self::RestoreNameTaken {
+                name,
+                path,
+                occupant,
+            } => {
+                if *occupant != Occupant::Directory {
                     write!(formatter, "a workspace already holds the name {name}")
                 } else {
                     let path = printable(path);
@@ -855,7 +596,7 @@ impl fmt::Display for ArchiveFailure {
             ),
             Self::CommitMissing { folder, commit, .. } => write!(
                 formatter,
-                "the commit {commit} of {} is gone from every repository that mxv can read",
+                "the commit {commit} of {} is gone from every repository that mxv can read, so mxv cannot rebuild this checkout",
                 printable(folder)
             ),
             Self::RootFileChanged { path, .. } => write!(
@@ -886,9 +627,9 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the archive of {name} holds files that the host {owner} kept, and mxv has no hook to check them, so it restored nothing"
             ),
-            Self::RestoreMirrorMissing { name, checkouts } => {
-                fmt_mirrors_missing(formatter, name, checkouts)
-            }
+            Self::RestoreMirrorMissing {
+                name, checkouts, ..
+            } => fmt_mirrors_missing(formatter, name, checkouts),
         }
     }
 }

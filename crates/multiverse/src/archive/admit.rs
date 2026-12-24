@@ -12,7 +12,7 @@ use crate::archive::record::now;
 use crate::archive::root::{self, RootEntry, RootKind, Scanned};
 use crate::archive::{
     ARCHIVE_MAX_FILE, Archive, ArchiveId, ArchiveState, ArchivedCheckout, ArchivedOrigin, Archives,
-    DIGEST_LENGTH, Kept, KeptStash, NO_HOST_ARCHIVE_VERSION, RECORD_FILE, pin_ref,
+    DIGEST_LENGTH, Kept, KeptStash, NO_HOST_ARCHIVE_VERSION, RECORD_FILE, UnusableReason, pin_ref,
 };
 use crate::backend::{Backend, Concealed, Head, Operation, RefHolder};
 use crate::disk::DisposablePath;
@@ -326,8 +326,8 @@ pub enum ArchiveRefusal {
     Unusable {
         /// The checkout's folder.
         folder: String,
-        /// Why, in a sentence.
-        reason: String,
+        /// Why, which prints as a clause.
+        reason: UnusableReason,
     },
     /// The workspace holds work that the archive cannot represent.
     Unkeepable(Box<Unkeepable>),
@@ -492,10 +492,7 @@ fn check_checkouts(workspace: &Workspace, resuming: Option<&Archive>) -> Option<
     }
     for checkout in &workspace.checkouts {
         if workspace.is_unfinished(checkout) {
-            return Some(unusable(
-                &checkout.name,
-                "an earlier `mxv add` did not finish it",
-            ));
+            return Some(unusable(&checkout.name, UnusableReason::AddUnfinished));
         }
         let retired = resuming.is_some_and(|archive| {
             archive
@@ -518,10 +515,10 @@ fn check_checkouts(workspace: &Workspace, resuming: Option<&Archive>) -> Option<
 
 /// Returns the refusal of a checkout in `folder` that an archive cannot
 /// read, for `reason`.
-fn unusable(folder: &str, reason: &str) -> ArchivePlanned {
+fn unusable(folder: &str, reason: UnusableReason) -> ArchivePlanned {
     ArchivePlanned::Refused(ArchiveRefusal::Unusable {
         folder: folder.to_owned(),
-        reason: reason.to_owned(),
+        reason,
     })
 }
 
@@ -686,32 +683,25 @@ impl<B: Backend> Workspaces<B> {
                 match earlier {
                     Some(kept) => checkouts.push(kept.clone()),
                     None => {
-                        return Ok(unusable(folder, "its directory is gone"));
+                        return Ok(unusable(folder, UnusableReason::DirectoryGone));
                     }
                 }
                 continue;
             }
             if planned.partial_worktree() {
-                return Ok(unusable(
-                    folder,
-                    "it has no .git, because an earlier removal stopped partway",
-                ));
+                return Ok(unusable(folder, UnusableReason::RemovalStopped));
             }
             let head = self.backend.head(path)?;
             let Some(commit) = head.commit.clone() else {
-                return Ok(unusable(folder, "its HEAD names no commit"));
+                let reason = UnusableReason::of_head(&planned.checkout, &head);
+                return Ok(unusable(folder, reason));
             };
             let concealed = self.backend.concealed(path, &self.host)?;
             if workspace.kind == WorkspaceKind::Worktree
                 && let Some(submodule) = concealed.submodules.first()
             {
-                return Ok(unusable(
-                    folder,
-                    &format!(
-                        "the submodule {} is initialised, and a worktree's submodules stop working when mxv moves the worktree aside",
-                        submodule.path
-                    ),
-                ));
+                let reason = UnusableReason::Submodule(submodule.path.clone());
+                return Ok(unusable(folder, reason));
             }
             uncommitted.push(self.scan_checkout(
                 &removal,
@@ -953,12 +943,11 @@ impl<B: Backend> Workspaces<B> {
             .checkouts
             .iter()
             .filter(|checkout| checkout.path.is_dir())
-            .find(|checkout| {
-                self.backend
-                    .head(&checkout.path)
-                    .is_ok_and(|head| head.commit.is_none())
+            .find_map(|checkout| {
+                let head = self.backend.head(&checkout.path).ok()?;
+                (head.commit.is_none())
+                    .then(|| unusable(&checkout.name, UnusableReason::of_head(checkout, &head)))
             })
-            .map(|checkout| unusable(&checkout.name, "its HEAD names no commit"))
     }
 
     /// Returns a warning for each kind of thing in the clone that `planned`
@@ -1049,11 +1038,11 @@ impl<B: Backend> Workspaces<B> {
                 checkout, reason, ..
             } => Err(unusable(
                 folder_of(&checkout),
-                &format!("git has locked it: {reason}"),
+                UnusableReason::Locked(reason),
             )),
             RemovalPlan::Unowned { checkout, .. } => Err(unusable(
                 folder_of(&checkout),
-                "it is a symbolic link, or its repository does not list it",
+                UnusableReason::of_unowned(checkout.clone()),
             )),
             other @ (RemovalPlan::Dirty { .. }
             | RemovalPlan::IgnoredFiles { .. }
@@ -1061,7 +1050,7 @@ impl<B: Backend> Workspaces<B> {
             | RemovalPlan::Unpushed { .. }
             | RemovalPlan::Stashed { .. }) => Err(unusable(
                 name.as_str(),
-                &format!("the removal plan refused it unexpectedly: {other:?}"),
+                UnusableReason::Unexpected(format!("{other:?}")),
             )),
         })
     }
@@ -1285,22 +1274,11 @@ fn refuse_root(workspace: &Workspace, scanned: &Scanned) -> Option<ArchivePlanne
     if !scanned.blocked.is_empty() {
         return Some(unusable(
             "root",
-            &format!(
-                "mxv cannot read or empty {}; give yourself read and write access, then archive again",
-                scanned.blocked.join(", ")
-            ),
+            UnusableReason::Blocked(scanned.blocked.clone()),
         ));
     }
     let manifest = workspace.manifest_file();
     let hard_linked = fs::symlink_metadata(&manifest)
         .is_ok_and(|metadata| metadata.is_file() && crate::disk::links(&metadata) > 1);
-    hard_linked.then(|| {
-        unusable(
-            "root",
-            &format!(
-                "the workspace manifest {} has another hard link, and a restored copy would be a file of its own",
-                manifest.display()
-            ),
-        )
-    })
+    hard_linked.then(|| unusable("root", UnusableReason::ManifestLinked(manifest.clone())))
 }

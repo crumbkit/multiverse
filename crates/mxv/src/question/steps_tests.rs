@@ -18,8 +18,10 @@ use crumbkit::{Call, Failure, Recovery, RenderCall as _, Then};
 use multiverse::{Error, HostName, OtherFiles, RepoUrl, RepoUrlError, SshRefusal};
 
 use super::refusals_tests::{HOSTILE, refusals};
+use crate::archive::tests::cases as archive_cases;
 use crate::cli::Cli;
-use crate::failures::{CODES, MxvFailure, unfinished};
+use crate::failures::unfinished::tests::cases as unfinished_cases;
+use crate::failures::{CODES, MxvFailure};
 
 /// A hint that stays a hint, because no command takes the step.
 struct Hint {
@@ -139,33 +141,6 @@ const HINTS: &[Hint] = &[
 /// the variants that only the library can build, so a change that types
 /// their steps adds them there first.
 const UNTYPED: &[(&str, &[&str])] = &[
-    (
-        "archive, restore and remove --archived",
-        &[
-            "mxv::archive::changed",
-            "mxv::archive::checkout_unusable",
-            "mxv::archive::in_use",
-            "mxv::archive::mirror_missing",
-            "mxv::archive::name_taken",
-            "mxv::archive::origin_refused",
-            "mxv::archive::pins_gone",
-            "mxv::archive::record_too_large",
-            "mxv::archive::rename_unfinished",
-            "mxv::archive::source_changed",
-            "mxv::archive::unfinished",
-            "mxv::archive::unkeepable",
-            "mxv::archive::volumes_in_use",
-            "mxv::archive::workspace_removed",
-            "mxv::restore::branch_moved",
-            "mxv::restore::commit_missing",
-            "mxv::restore::ignored_damaged",
-            "mxv::restore::ignored_taken",
-            "mxv::restore::mirror_missing",
-            "mxv::restore::name_taken",
-            "mxv::restore::root_file_changed",
-            "mxv::restore::unfinished",
-        ],
-    ),
     (
         "up, run, exec and a removal that keeps volumes",
         &[
@@ -564,10 +539,27 @@ impl Found {
     }
 }
 
+/// Returns each failure whose steps the tests below read: one of each
+/// variant, and one for each case that changes the steps of a failure of an
+/// archive, a restore or a removal that did not finish.
+fn every() -> impl Iterator<Item = Box<dyn Failure>> {
+    let boxed = |failure| Box::new(failure) as Box<dyn Failure>;
+    refusals()
+        .0
+        .into_iter()
+        .chain(library())
+        .chain(archive_cases().into_iter().map(boxed))
+        .chain(
+            unfinished_cases()
+                .into_iter()
+                .map(|failure| Box::new(failure) as Box<dyn Failure>),
+        )
+}
+
 /// Returns what the steps of each code hold, by the code.
 fn found() -> BTreeMap<String, Found> {
     let mut found: BTreeMap<String, Found> = BTreeMap::new();
-    for failure in refusals().0.into_iter().chain(library()) {
+    for failure in every() {
         let entry = found.entry(code_of(&*failure)).or_default();
         for step in steps_of(&*failure) {
             entry.read(step);
@@ -616,10 +608,7 @@ fn every_step_of_every_refusal_is_a_command_that_mxv_takes_or_a_listed_hint() {
 
 #[test]
 fn only_a_failure_that_clears_by_itself_offers_the_same_command_with_no_repair() {
-    let retried: BTreeSet<String> = refusals()
-        .0
-        .into_iter()
-        .chain(library())
+    let retried: BTreeSet<String> = every()
         .filter(|failure| steps_of(&**failure).contains(&Recovery::Retry))
         .map(|failure| code_of(&*failure))
         .collect();
@@ -632,9 +621,6 @@ fn the_check_reads_a_step_of_every_code_of_the_workspace_verbs() {
     let read = found();
     let missing: Vec<String> = CODES
         .iter()
-        // tests/workspaces.rs builds and follows the steps of a removal
-        // that did not finish.
-        .filter(|code| **code != unfinished::REMOVE_UNFINISHED)
         .map(|code| format!("{}::{}::{}", code.component(), code.area(), code.reason()))
         .filter(|code| !read.contains_key(code))
         .collect();

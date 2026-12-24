@@ -45,6 +45,7 @@ mod retire;
 mod root;
 #[cfg(test)]
 mod tests;
+mod unusable;
 
 pub use admit::{
     ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, FileStatus, Uncommitted,
@@ -62,10 +63,11 @@ pub(crate) use record::{KeptRef, MintHeld, mint_held};
 pub use restore::{
     ArchivedRemoval, LostPin, MirrorLoss, OtherFiles, PortChange, PutBack, RestoreOptions,
     RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, StoppedBranch,
-    StoppedRestore, Unrestored,
+    StoppedRestore, Unrestored, path_is_free,
 };
 pub use retire::ArchiveOutcome;
 pub use root::{RootEntry, RootKind};
+pub use unusable::UnusableReason;
 
 /// The highest version of the archive record that this version of
 /// multiverse reads. A record with a higher version is refused (DUR-3).

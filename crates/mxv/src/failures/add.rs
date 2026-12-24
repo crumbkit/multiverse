@@ -123,7 +123,7 @@ fn add_to(workspace: &str) -> Call {
 /// Returns `call` with `path` as the value of the argument `id`, or with
 /// the argument's placeholder when `path` is not UTF-8, because no call
 /// holds such a path as the caller typed it.
-fn path_value(call: Call, id: &'static str, path: &Path) -> Call {
+pub(crate) fn path_value(call: Call, id: &'static str, path: &Path) -> Call {
     match path.to_str() {
         Some(path) => call.value(id, path),
         None => call.arg(id),
@@ -204,7 +204,7 @@ pub(crate) fn unfinished(workspace: &Workspace, mirrors: Option<&Path>) -> Optio
 /// `--repo`, because a mirror has no working tree. It returns `None` when
 /// the mirror records no URL, one that `--repo` refuses, or one whose own
 /// mirror is another.
-fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
+pub(crate) fn recorded_origin(mirror: &Path, mirrors: &Path) -> Option<PathBuf> {
     let recorded = Git.mirror_origin(mirror).ok()??;
     let origin = RepoOrigin::parse(&recorded).ok()?;
     (origin.mirror_in(mirrors) == mirror).then(|| PathBuf::from(origin.to_string()))
