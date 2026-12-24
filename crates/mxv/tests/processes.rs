@@ -2051,7 +2051,7 @@ fn exec_under_an_ignored_sighup_leaves_the_signal_ignored_in_the_command() {
 }
 
 #[test]
-fn exec_keeps_running_after_sigint_to_mxv_alone_and_exits_with_the_commands_code() {
+fn exec_without_a_terminal_stops_on_sigint_to_mxv_alone_and_exits_with_the_commands_status() {
     use std::io::BufRead as _;
     let setup = Setup::new();
     let checkout = setup.workspace("triage", EXEC_MANIFEST);
@@ -2059,15 +2059,23 @@ fn exec_keeps_running_after_sigint_to_mxv_alone_and_exits_with_the_commands_code
     let (exit, document) = setup.json(&["up", "-w", "triage"]);
     assert_eq!(exit, 0, "{document}");
     let root = setup.root();
-    // The command waits for a file that the test writes after the signal,
-    // so it is still running when mxv receives SIGINT.
+    // mxv runs in a session of its own through Perl's `setsid`, so it has no
+    // terminal and no controlling terminal whatever terminal the test runs
+    // under. The unsandboxed command then runs in a process group of its
+    // own, which no signal to mxv's group reaches, so mxv stops it on
+    // SIGINT. The command waits for a file that the test never writes, so
+    // only the stop ends it.
     #[expect(
         clippy::disallowed_methods,
         reason = "the test runs mxv exec in the background and sends it SIGINT"
     )]
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mxv"));
+    let mut command = std::process::Command::new("/usr/bin/perl");
     command
         .args([
+            "-MPOSIX",
+            "-e",
+            "POSIX::setsid() or die qq(setsid: $!); exec { $ARGV[0] } @ARGV or die qq(exec: $!)",
+            env!("CARGO_BIN_EXE_mxv"),
             "exec",
             "-w",
             "triage",
@@ -2105,8 +2113,6 @@ fn exec_keeps_running_after_sigint_to_mxv_alone_and_exits_with_the_commands_code
         .output()
         .unwrap();
     assert!(sent.status.success(), "{sent:?}");
-    let still = child.try_wait().unwrap().is_none();
-    write(&checkout.join("sub/go"), "");
 
     let deadline = Instant::now() + MOST_WAIT;
     let status = loop {
@@ -2119,8 +2125,9 @@ fn exec_keeps_running_after_sigint_to_mxv_alone_and_exits_with_the_commands_code
         }
         std::thread::yield_now();
     };
-    assert!(still, "mxv exec ended on SIGINT before the command did");
-    assert_eq!(status.code(), Some(4), "{status:?}");
+    // phase stops the command with TERM, and mxv exits with its status.
+    write(&checkout.join("sub/go"), "");
+    assert_eq!(status.code(), Some(128 + 15), "{status:?}");
 }
 
 /// Waits until `path` exists, and fails the test when it does not appear.

@@ -8,12 +8,11 @@
 //! command with [`Exec::run`].
 
 use std::fmt;
-use std::process::ExitStatus;
 use std::time::Duration;
 
 use phase::{
-    AppName, Cancel, ExecIo, ExecRequest, PhaseError, ProcessName, StatusRow, VariableName,
-    WorkspaceId,
+    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, PhaseError, ProcessName, StatusRow,
+    VariableName, WorkspaceId,
 };
 
 use super::{app, main_process, state_of};
@@ -119,7 +118,7 @@ impl fmt::Debug for Exec<'_> {
 pub enum ExecEnd {
     /// The command ran and ended with this status: its exit code, or the
     /// signal that ended it.
-    Exited(ExitStatus),
+    Exited(ChildStatus),
     /// The unit's container stopped or went before the command started,
     /// or while `docker exec` failed, so the command did not run.
     NotRunning,
@@ -230,9 +229,11 @@ impl Exec<'_> {
     /// Reports whether the command runs under the unit's sandbox, in a
     /// session of its own. The terminal's Ctrl-C then reaches only the
     /// caller, which sets the cancel flag that it passes to
-    /// [`Exec::run`]. Otherwise the command shares the caller's process
-    /// group and receives Ctrl-C itself, and the caller catches `SIGINT`
-    /// without setting the flag.
+    /// [`Exec::run`]. Otherwise a command with a terminal shares the
+    /// caller's process group and receives Ctrl-C itself, and the caller
+    /// catches `SIGINT` without setting the flag. A command without a
+    /// terminal runs in a process group of its own, which phase ends when
+    /// the command exits or is cancelled.
     #[must_use]
     pub const fn sandboxed(&self) -> bool {
         self.sandboxed
@@ -283,7 +284,7 @@ impl Exec<'_> {
             deadline,
             cancel,
         ) {
-            Ok(status) => Ok(ExecEnd::Exited(status)),
+            Ok(finished) => Ok(ExecEnd::Exited(finished.status())),
             Err(PhaseError::NotRunning { .. }) => Ok(ExecEnd::NotRunning),
             Err(PhaseError::ExecUnstartable { reason, .. }) => Ok(ExecEnd::Unstartable { reason }),
             Err(PhaseError::ExecNeedsTerminal { .. }) => Ok(ExecEnd::NeedsTerminal),

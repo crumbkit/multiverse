@@ -23,16 +23,22 @@
 //!   checkouts needs `--repo`, because it is found in each of them. Reading
 //!   each entry's `global` field would replace this, and mxv reads only
 //!   `name`.
-//! - A task shares the caller's process group, so a Ctrl-C at a terminal
-//!   reaches the task directly, and mxv sets no cancel flag, as phase's
-//!   `ExecIo::Inherit` asks. A `SIGINT`, `SIGHUP` or `SIGQUIT` sent to mxv
-//!   alone, such as `kill -INT` of mxv, therefore does not reach the task,
+//! - A task with a terminal shares the caller's process group, so a Ctrl-C
+//!   at the terminal reaches the task directly, and mxv sets no cancel flag,
+//!   as phase's `ExecIo::Inherit` asks. A `SIGINT`, `SIGHUP` or `SIGQUIT`
+//!   sent to mxv alone, such as `kill -INT` of mxv, does not reach the task,
 //!   and mxv waits for the task to end, as `mxv exec` does. A `SIGTERM`
 //!   sent to mxv alone sets the cancel flag, so phase sends the task `TERM`
-//!   and then `KILL`, and the place ends once the task has. phase signals
-//!   the task alone, so a process that the task started can outlive it.
-//!   Running a task in a process group of its own would let phase end the
-//!   whole group, and would take the terminal from it.
+//!   and then `KILL`, and the place ends once the task has. A task with a
+//!   terminal shares mxv's process group, and phase signals the task alone,
+//!   so a process that the task started can outlive it. A group of its own
+//!   would take the terminal from it. A task without a terminal, whose
+//!   caller also has no controlling terminal, runs in a process group of
+//!   its own, so phase ends the whole group on a cancel and when the task
+//!   exits, and a process that it started in the background does not
+//!   outlive it. No signal to the caller's process group reaches such a
+//!   task, so mxv cancels it on `SIGINT`, `SIGHUP` and `SIGQUIT` too, and
+//!   a `SIGKILL` of mxv's group leaves it running.
 //! - A process that a mise config starts in the background and that keeps
 //!   mise's pipes open outlives the listing. mxv reads mise's pipes for at
 //!   most one second (`crumbkit_process::DRAIN_GRACE`) after mise exits,
@@ -49,7 +55,9 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 use crumbkit_process::{Capture, OverLimit, RunError, RunOptions, Scope};
-use phase::{AppName, Cancel, ExecIo, ExecRequest, PhaseError, ProcessName, WorkspaceId};
+use phase::{
+    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, PhaseError, ProcessName, WorkspaceId,
+};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 
@@ -271,8 +279,9 @@ impl TaskStart {
 /// How a task that [`PreparedTask::run`] ran, or tried to run, ended.
 #[derive(Debug)]
 pub enum TaskEnd {
-    /// The task ran and ended with this status.
-    Exited(ExitStatus),
+    /// The task ran and ended with this status: its exit code, or the
+    /// signal that ended it.
+    Exited(ChildStatus),
     /// The task could not start, such as when its program does not exist.
     Unstartable {
         /// Why, in phase's words, which hold no variable's value.
@@ -367,8 +376,12 @@ impl PreparedTask<'_> {
             &cancel,
         );
         match ended {
-            Ok(status) => {
-                place.end(status.code());
+            Ok(finished) => {
+                let status = finished.status();
+                place.end(match status {
+                    ChildStatus::Code(code) => Some(code),
+                    ChildStatus::Signal(_) | _ => None,
+                });
                 Ok(TaskEnd::Exited(status))
             }
             Err(PhaseError::ExecUnstartable { reason, .. }) => {
