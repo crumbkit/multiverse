@@ -1,4 +1,7 @@
-use super::{BadSourceText, GithubRepository, ImageReference, Version};
+use super::{
+    BadSourceText, GithubRepository, ImageReference, MOST_IMAGE_BYTES, MOST_REPOSITORY_BYTES,
+    MOST_VERSION_BYTES, Version,
+};
 
 #[test]
 fn a_version_accepts_a_release_tag() {
@@ -116,4 +119,48 @@ fn an_image_digest_is_sha256_followed_by_64_lowercase_hex_digits() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_source_text_that_breaks_two_rules_reports_the_first_in_a_fixed_order() {
+    let long = "é".repeat(MOST_VERSION_BYTES);
+    let cases = [
+        (long.as_str(), BadSourceText::TooLong),
+        (".é", BadSourceText::BadCharacter('é')),
+        ("é", BadSourceText::BadCharacter('é')),
+        (".1", BadSourceText::BadStart),
+    ];
+    for (text, reason) in cases {
+        assert_eq!(text.parse::<Version>(), Err(reason), "{text}");
+    }
+    assert_eq!(
+        "a/b/é".parse::<GithubRepository>(),
+        Err(BadSourceText::BadCharacter('é'))
+    );
+    assert_eq!(
+        "postgres:latest é".parse::<ImageReference>(),
+        Err(BadSourceText::BadCharacter(' '))
+    );
+}
+
+#[test]
+fn a_source_text_may_be_as_long_as_its_limit_and_no_longer() {
+    let version = "1".repeat(MOST_VERSION_BYTES);
+    assert!(version.parse::<Version>().is_ok());
+    assert_eq!(
+        format!("{version}1").parse::<Version>(),
+        Err(BadSourceText::TooLong)
+    );
+    let repository = format!("a/{}", "b".repeat(MOST_REPOSITORY_BYTES - 2));
+    assert!(repository.parse::<GithubRepository>().is_ok());
+    assert_eq!(
+        format!("{repository}b").parse::<GithubRepository>(),
+        Err(BadSourceText::TooLong)
+    );
+    let image = format!("a:{}", "1".repeat(MOST_IMAGE_BYTES - 2));
+    assert!(image.parse::<ImageReference>().is_ok());
+    assert_eq!(
+        format!("{image}1").parse::<ImageReference>(),
+        Err(BadSourceText::TooLong)
+    );
 }

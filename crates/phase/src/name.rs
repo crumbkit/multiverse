@@ -8,6 +8,9 @@ use std::str::FromStr;
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod text;
+
+use text::{TextFault, only, starts_alphanumeric, within};
 
 /// The most bytes that a workspace, app, process or port name holds. A
 /// longer name is refused with [`BadName::TooLong`].
@@ -58,6 +61,17 @@ impl fmt::Display for BadName {
 }
 
 impl std::error::Error for BadName {}
+
+impl From<TextFault> for BadName {
+    fn from(fault: TextFault) -> Self {
+        match fault {
+            TextFault::Empty => Self::Empty,
+            TextFault::TooLong => Self::TooLong,
+            TextFault::BadStart => Self::BadStart,
+            TextFault::BadCharacter(character) => Self::BadCharacter(character),
+        }
+    }
+}
 
 /// The rule that a kind of name follows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,15 +179,8 @@ pub(crate) fn is_loader_variable(name: &str) -> bool {
 
 /// Checks `text` against `rule`.
 fn check(text: &str, rule: Rule) -> Result<(), BadName> {
-    let Some(first) = text.chars().next() else {
-        return Err(BadName::Empty);
-    };
-    if text.len() > MOST_NAME_BYTES {
-        return Err(BadName::TooLong);
-    }
-    if !first.is_ascii_alphanumeric() {
-        return Err(BadName::BadStart);
-    }
+    within(text, MOST_NAME_BYTES)?;
+    starts_alphanumeric(text)?;
     if rule != Rule::Unit
         && let Some(upper) = text.chars().find(char::is_ascii_uppercase)
     {
@@ -184,12 +191,7 @@ fn check(text: &str, rule: Rule) -> Result<(), BadName> {
         Rule::App | Rule::Unit => "-_",
         Rule::Id => "-",
     };
-    if let Some(bad) = text
-        .chars()
-        .find(|character| !(character.is_ascii_alphanumeric() || punctuation.contains(*character)))
-    {
-        return Err(BadName::BadCharacter(bad));
-    }
+    only(text, punctuation)?;
     if rule == Rule::Workspace
         && (text.contains("..") || text.ends_with('.') || text.ends_with(".lock"))
     {

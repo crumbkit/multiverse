@@ -158,3 +158,20 @@ fn a_unit_name_check_gives_the_reason_that_is_unit_name_refuses() {
         assert_eq!(is_unit_name(text), reason.is_ok(), "{text}");
     }
 }
+
+#[test]
+fn a_name_that_breaks_two_rules_reports_the_first_in_a_fixed_order() {
+    let long = format!("-{}", "é".repeat(MOST_NAME_BYTES));
+    let cases = [
+        (long.as_str(), BadName::TooLong),
+        ("-é", BadName::BadStart),
+        ("éA", BadName::BadStart),
+        ("aéA", BadName::Uppercase('A')),
+        ("aé..", BadName::BadCharacter('é')),
+        ("a..", BadName::BadDots),
+    ];
+    for (text, reason) in cases {
+        assert_eq!(text.parse::<WorkspaceName>(), Err(reason), "{text}");
+    }
+    assert_eq!("Aé".parse::<ProcessName>(), Err(BadName::BadCharacter('é')));
+}

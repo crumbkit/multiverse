@@ -7,6 +7,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::name::text::{TextFault, only, starts_alphanumeric, within};
+
 #[cfg(test)]
 mod tests;
 
@@ -192,21 +194,14 @@ impl fmt::Display for BadSourceText {
 
 impl std::error::Error for BadSourceText {}
 
-/// Checks that `text` is non-empty, at most `most` bytes, and holds only
-/// ASCII letters, digits and the characters of `punctuation`.
-fn check_text(text: &str, most: usize, punctuation: &str) -> Result<(), BadSourceText> {
-    if text.is_empty() {
-        return Err(BadSourceText::Empty);
-    }
-    if text.len() > most {
-        return Err(BadSourceText::TooLong);
-    }
-    match text
-        .chars()
-        .find(|character| !(character.is_ascii_alphanumeric() || punctuation.contains(*character)))
-    {
-        Some(bad) => Err(BadSourceText::BadCharacter(bad)),
-        None => Ok(()),
+impl From<TextFault> for BadSourceText {
+    fn from(fault: TextFault) -> Self {
+        match fault {
+            TextFault::Empty => Self::Empty,
+            TextFault::TooLong => Self::TooLong,
+            TextFault::BadStart => Self::BadStart,
+            TextFault::BadCharacter(character) => Self::BadCharacter(character),
+        }
     }
 }
 
@@ -256,10 +251,9 @@ impl TryFrom<String> for Version {
     type Error = BadSourceText;
 
     fn try_from(text: String) -> Result<Self, BadSourceText> {
-        check_text(&text, MOST_VERSION_BYTES, ".-+_")?;
-        if !text.starts_with(|first: char| first.is_ascii_alphanumeric()) {
-            return Err(BadSourceText::BadStart);
-        }
+        within(&text, MOST_VERSION_BYTES)?;
+        only(&text, ".-+_")?;
+        starts_alphanumeric(&text)?;
         Ok(Self(text))
     }
 }
@@ -293,7 +287,8 @@ impl TryFrom<String> for GithubRepository {
     type Error = BadSourceText;
 
     fn try_from(text: String) -> Result<Self, BadSourceText> {
-        check_text(&text, MOST_REPOSITORY_BYTES, "./-_")?;
+        within(&text, MOST_REPOSITORY_BYTES)?;
+        only(&text, "./-_")?;
         match text.split_once('/') {
             Some((owner, name)) if is_part(owner) && is_part(name) => Ok(Self(text)),
             _ => Err(BadSourceText::NotOwnerAndName),
@@ -334,7 +329,8 @@ impl TryFrom<String> for ImageReference {
     type Error = BadSourceText;
 
     fn try_from(text: String) -> Result<Self, BadSourceText> {
-        check_text(&text, MOST_IMAGE_BYTES, ".-_/:@")?;
+        within(&text, MOST_IMAGE_BYTES)?;
+        only(&text, ".-_/:@")?;
         if let Some((name, digest)) = text.split_once('@') {
             return if !name.is_empty() && is_sha256_digest(digest) {
                 Ok(Self(text))
