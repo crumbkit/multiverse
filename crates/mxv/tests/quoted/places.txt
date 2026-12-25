@@ -732,10 +732,10 @@ multiverse/src/store/digest.rs | value | 1 | byte
 multiverse/src/store/records.rs | name | 1 | name
 multiverse/src/store/replace.rs | name | 3 | name
 multiverse/src/store/replace.rs | number | 3 | std::process::id()
-multiverse/src/template.rs | number | 1 | line
 multiverse/src/template.rs | words | 1 | message
 multiverse/src/template.rs | name | 1 | other
-multiverse/src/template.rs | value | 1 | written
+multiverse/src/template/read.rs | number | 1 | line
+multiverse/src/template/read.rs | value | 1 | written
 multiverse/src/unit_variables.rs | system | 1 | error
 multiverse/src/unit_variables.rs | value | 1 | need
 multiverse/src/unit_variables.rs | value | 1 | output

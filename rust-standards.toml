@@ -186,6 +186,7 @@ purpose = "The owner and phase agreed the rule, and crates/phase/docs/design.md 
 realizations = [
     "crates/multiverse/src/lookup.rs",
     "crates/multiverse/src/template.rs",
+    "crates/multiverse/src/template/read.rs",
     "crates/multiverse/src/manifest/read.rs",
     "crates/multiverse/src/manifest/top_level.rs",
     "crates/multiverse/src/workspaces/disposable_set.rs",
