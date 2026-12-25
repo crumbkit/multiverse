@@ -26,7 +26,7 @@ use crate::engine::keeper::logfile::{Diagnostics, diagnostic_log, open_append};
 use crate::engine::keeper::recorder::{Hurry, RECORD_LOCK_WAIT, Recorder};
 use crate::engine::keeper::sandbox::{app_command, sandbox_environment};
 use crate::engine::keeper::spec::{
-    Handshake, KeeperSpec, StartedApp, read_go, read_spec, write_end, write_handshake,
+    Handshake, KeeperSpec, StartedApp, keeper_group, read_go, read_spec, write_end, write_handshake,
 };
 use crate::engine::keeper::{KeeperArgs, KeeperEnvironment, KeeperExit, RESOLVE_WAIT};
 use crate::engine::restart::{
@@ -211,14 +211,6 @@ fn await_records(
             }
         }
     }
-}
-
-/// Returns the keeper's process group.
-fn keeper_group() -> u32 {
-    rustix::process::getpgrp()
-        .as_raw_nonzero()
-        .get()
-        .unsigned_abs()
 }
 
 /// Starts the thread that turns the keeper's `TERM` and `INT` into stop

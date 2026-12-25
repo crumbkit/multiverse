@@ -559,9 +559,7 @@ impl<'s> Journal<'s> {
         self.commit(record)
     }
 
-    /// Records that the keeper restarted the host process `key` as `host`,
-    /// after `restarts` restarts in all, when its log held `log_start`
-    /// bytes, which clears its readiness.
+    /// Records a keeper's restart, as [`RunRecord::mark_restarted`] says.
     ///
     /// # Errors
     ///

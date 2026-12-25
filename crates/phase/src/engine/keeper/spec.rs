@@ -356,3 +356,11 @@ pub(crate) fn write_end(mut output: impl Write, ended: Ended) {
         .write_all(line.as_bytes())
         .and_then(|()| output.flush());
 }
+
+/// Returns the keeper's process group.
+pub(super) fn keeper_group() -> u32 {
+    rustix::process::getpgrp()
+        .as_raw_nonzero()
+        .get()
+        .unsigned_abs()
+}

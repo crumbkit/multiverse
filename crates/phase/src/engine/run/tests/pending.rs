@@ -217,7 +217,7 @@ fn up_waits_for_a_running_process_that_no_operation_saw_ready_and_then_leaves_it
     assert_eq!(world.host.launches(), ["db/server"]);
     assert!(world.host.stops().is_empty());
     // The wait reads the lines of this start alone.
-    assert_eq!(world.host.state.borrow().followed_after, [7]);
+    assert_eq!(world.host.state.borrow().followed_after, [0, 7]);
     assert!(pending(&world, &plan, &["db"]).is_empty());
 }
 
@@ -273,14 +273,14 @@ fn a_process_that_a_version_6_record_names_as_ready_is_left_alone_and_one_withou
     world.edit(|record| record.processes[0].log_start = None);
     logs(&world, "ready");
     world.up(&plan, &Selection::All, &Env::default()).unwrap();
-    assert_eq!(world.host.state.borrow().followed_after, [0]);
+    assert_eq!(world.host.state.borrow().followed_after, [0, 0]);
 
     // The record holds the readiness, as 0.17.0 writes it.
     world.edit(|record| record.processes[0].log_start = None);
     assert!(pending(&world, &plan, &["db"]).is_empty());
     let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
     assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
-    assert_eq!(world.host.state.borrow().followed_after.len(), 1);
+    assert_eq!(world.host.state.borrow().followed_after.len(), 2);
 }
 
 #[test]

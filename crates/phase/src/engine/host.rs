@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 pub use crate::engine::host::follow::{LogFollower, MOST_FOLLOW_BYTES};
 pub use crate::engine::host::listen::{Holder, listen_holder};
 use crate::engine::keeper::{BeforeGo, Failed, Kept, Launch, spawn};
-use crate::engine::probe::LogLines;
+use crate::engine::probe::FollowedLog;
 use crate::error::PhaseError;
 use crate::net;
 use crate::plan::restart::StopSignal;
@@ -74,28 +74,15 @@ pub(crate) trait HostRunner {
     /// be read.
     fn identity(&self, process: &HostProcess) -> Result<Identity, PhaseError>;
 
-    /// Returns a follower of the log file `log` that starts at the file's
-    /// current end, so the engine calls it before it launches the process
-    /// that writes the log. A log that does not exist yet starts at its
-    /// first byte.
+    /// Returns a follower of the lines that the log file `log` holds after
+    /// its first `position` bytes, and of those that follow. A log that does
+    /// not exist yet, or that is shorter, starts at its first byte.
     ///
     /// # Errors
     ///
     /// Returns [`PhaseError::ProcessTable`] when the follower cannot be
     /// set up.
-    fn follow_log(&self, log: &Path) -> Result<Box<dyn LogLines + Send>, PhaseError>;
-
-    /// Opens a follower of the lines that `log` holds after its first
-    /// `position` bytes, and of those that follow.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of [`HostRunner::follow_log`].
-    fn follow_log_after(
-        &self,
-        log: &Path,
-        position: u64,
-    ) -> Result<Box<dyn LogLines + Send>, PhaseError>;
+    fn follow_log(&self, log: &Path, position: u64) -> Result<FollowedLog, PhaseError>;
 
     /// Returns which process holds the socket that listens on the TCP port
     /// `port`, as seen from the process group `group`, as
@@ -170,21 +157,6 @@ pub(crate) enum HostStopped {
     },
 }
 
-/// Returns `opened`, the follower of `log`, as the engine takes it.
-fn followed(
-    log: &Path,
-    opened: std::io::Result<LogFollower>,
-) -> Result<Box<dyn LogLines + Send>, PhaseError> {
-    opened
-        .map(|lines| Box::new(lines) as Box<dyn LogLines + Send>)
-        .map_err(|error| PhaseError::ProcessTable {
-            message: format!(
-                "the log {} cannot be read: {error}",
-                in_quotes(&log.display())
-            ),
-        })
-}
-
 impl HostRunner for System {
     fn launch(&self, launch: &Launch<'_>, before_go: BeforeGo<'_>) -> Result<Kept, Failed> {
         spawn(launch, before_go)
@@ -198,16 +170,15 @@ impl HostRunner for System {
         process::identify(self, process)
     }
 
-    fn follow_log(&self, log: &Path) -> Result<Box<dyn LogLines + Send>, PhaseError> {
-        followed(log, LogFollower::at_end_or_empty(log))
-    }
-
-    fn follow_log_after(
-        &self,
-        log: &Path,
-        position: u64,
-    ) -> Result<Box<dyn LogLines + Send>, PhaseError> {
-        followed(log, LogFollower::after(log, position))
+    fn follow_log(&self, log: &Path, position: u64) -> Result<FollowedLog, PhaseError> {
+        LogFollower::after(log, position)
+            .map(|lines| Box::new(lines) as FollowedLog)
+            .map_err(|error| PhaseError::ProcessTable {
+                message: format!(
+                    "the log {} cannot be read: {error}",
+                    in_quotes(&log.display())
+                ),
+            })
     }
 
     fn listener(&self, group: u32, port: u16) -> Result<Option<Holder>, PhaseError> {

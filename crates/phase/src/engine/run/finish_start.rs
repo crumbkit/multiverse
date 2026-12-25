@@ -106,7 +106,7 @@ impl Op<'_, '_> {
         let log = self
             .engine
             .log_path(&self.workspace, &app.name, &process.name);
-        let lines = match self.engine.host.follow_log_after(&log, log_start) {
+        let lines = match self.engine.host.follow_log(&log, log_start) {
             Ok(lines) => lines,
             Err(error) => return Ok(Some(Step::Errored(error))),
         };

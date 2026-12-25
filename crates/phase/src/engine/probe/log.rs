@@ -20,6 +20,9 @@ pub(crate) trait LogLines {
     fn new_lines(&mut self) -> io::Result<Vec<String>>;
 }
 
+/// The log lines of a process that the host runner follows.
+pub(crate) type FollowedLog = Box<dyn LogLines + Send>;
+
 /// A log pattern and whether a line has matched it since phase started
 /// the process.
 #[derive(Debug)]

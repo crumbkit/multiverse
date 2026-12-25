@@ -26,7 +26,7 @@ use crate::engine::containers::{
 };
 use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped};
 use crate::engine::keeper::{AppEnd, BeforeGo, Failed, KeeperCommand, Kept, Launch};
-use crate::engine::probe::LogLines;
+use crate::engine::probe::{FollowedLog, LogLines};
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
@@ -322,7 +322,8 @@ impl HostRunner for FakeHost {
         })
     }
 
-    fn follow_log(&self, log: &Path) -> Result<Box<dyn LogLines + Send>, PhaseError> {
+    fn follow_log(&self, log: &Path, position: u64) -> Result<FollowedLog, PhaseError> {
+        self.state.borrow_mut().followed_after.push(position);
         let name = log.file_name().unwrap().to_string_lossy().into_owned();
         let lines = self
             .state
@@ -331,15 +332,6 @@ impl HostRunner for FakeHost {
             .remove(&name)
             .unwrap_or_default();
         Ok(Box::new(FakeLines(Some(lines))))
-    }
-
-    fn follow_log_after(
-        &self,
-        log: &Path,
-        position: u64,
-    ) -> Result<Box<dyn LogLines + Send>, PhaseError> {
-        self.state.borrow_mut().followed_after.push(position);
-        self.follow_log(log)
     }
 
     fn listener(&self, group: u32, port: u16) -> Result<Option<Holder>, PhaseError> {

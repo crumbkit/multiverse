@@ -74,7 +74,7 @@ mod runner;
 mod tests;
 
 pub(crate) use command::{CommandEnd, HostExec, ProbeExec, run_bounded};
-pub(crate) use log::{LogLines, LogWatch};
+pub(crate) use log::{FollowedLog, LogLines, LogWatch};
 pub(crate) use runner::{Goal, Outcome, wait};
 #[cfg(test)]
 pub(crate) use runner::{READY_INTERVAL, Tally, Verdict};
