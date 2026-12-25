@@ -769,20 +769,21 @@ mxv/src/archive/failure/remedy.rs | words | 1 | end
 mxv/src/archive/failure/remedy.rs | words | 1 | finish
 mxv/src/archive/failure/remedy.rs | words | 1 | flag
 mxv/src/archive/failure/remedy.rs | words | 1 | log
-mxv/src/archive/failure/steps.rs | words | 1 | declared
-mxv/src/archive/failure/steps.rs | words | 1 | git_in( repository, &[&"fetch"], &format!("<REPOSITORY> {}", quote(commit)), "fetch" )
 mxv/src/archive/failure/steps.rs | words | 1 | goes
-mxv/src/archive/failure/steps.rs | words | 1 | if given.force { ", and without each ignored file whose copy in the archive is damaged" } else { "" }
-mxv/src/archive/failure/steps.rs | words | 1 | if given.from_origin { " and without each commit that no mirror or origin holds" } else { "" }
 mxv/src/archive/failure/steps.rs | words | 1 | lost.join(" and ")
-mxv/src/archive/failure/steps.rs | name | 2 | name
-mxv/src/archive/failure/steps.rs | name | 1 | owner
 mxv/src/archive/failure/steps.rs | words | 1 | put_back(lost)
-mxv/src/archive/failure/steps.rs | words | 1 | quote(commit)
-mxv/src/archive/failure/steps.rs | words | 1 | rename
-mxv/src/archive/failure/steps.rs | name | 1 | to
-mxv/src/archive/failure/steps.rs | words | 4 | volumes
+mxv/src/archive/failure/steps.rs | words | 1 | volumes
 mxv/src/archive/failure/steps.rs | name | 1 | workspace
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | git_in( repository, &[&"fetch"], &format!("<REPOSITORY> {}", quote(commit)), "fetch" )
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | if given.force { ", and without each ignored file whose copy in the archive is damaged" } else { "" }
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | if given.from_origin { " and without each commit that no mirror or origin holds" } else { "" }
+mxv/src/archive/failure/steps/restoring.rs | name | 2 | name
+mxv/src/archive/failure/steps/restoring.rs | name | 1 | owner
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | quote(commit)
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | rename
+mxv/src/archive/failure/steps/restoring.rs | name | 1 | to
+mxv/src/archive/failure/steps/unkeepable.rs | words | 1 | declared
+mxv/src/archive/failure/steps/unkeepable.rs | words | 3 | volumes
 mxv/src/archive/remove.rs | words | 1 | &crate::verbs::services_clause(services.as_deref())
 mxv/src/archive/remove.rs | words | 1 | &stopped::removal_clause(&stopped)
 mxv/src/archive/remove.rs | words | 1 | &volumes_clause(&names)
