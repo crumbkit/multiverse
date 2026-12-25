@@ -58,7 +58,7 @@ impl ProxyUrls {
         }
         let mut variables = vec![("MXV_DOMAIN".to_owned(), self.domain.clone())];
         for (name, host, url) in &self.routes {
-            let suffix = super::port_suffix(name);
+            let suffix = super::task_app::port_suffix(name);
             variables.push((format!("{HOST_PREFIX}{suffix}"), host.clone()));
             variables.push((format!("{URL_PREFIX}{suffix}"), url.clone()));
         }

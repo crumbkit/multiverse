@@ -366,7 +366,6 @@ multiverse/src/needs/check.rs | words | 1 | sentences.join("; ")
 multiverse/src/needs/check.rs | name | 1 | variable
 multiverse/src/phase_plan.rs | system | 3 | error
 multiverse/src/phase_plan.rs | name | 7 | name
-multiverse/src/phase_plan.rs | value | 1 | port_suffix(port)
 multiverse/src/phase_plan.rs | name | 1 | unit
 multiverse/src/phase_plan.rs | name | 2 | variable
 multiverse/src/phase_plan/finish.rs | system | 1 | error
@@ -455,6 +454,7 @@ multiverse/src/phase_plan/services.rs | name | 1 | app
 multiverse/src/phase_plan/services.rs | words | 1 | kind
 multiverse/src/phase_plan/services.rs | name | 1 | kind.port()
 multiverse/src/phase_plan/services.rs | name | 1 | port
+multiverse/src/phase_plan/task_app.rs | value | 1 | port_suffix(port)
 multiverse/src/phase_plan/urls.rs | name | 1 | domain
 multiverse/src/phase_plan/urls.rs | name | 1 | host_label(workspace.as_str())
 multiverse/src/phase_plan/urls.rs | value | 2 | suffix
