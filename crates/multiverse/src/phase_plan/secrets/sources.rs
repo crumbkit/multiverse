@@ -23,7 +23,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crumbkit_process::Zeroizing;
@@ -31,12 +31,13 @@ use phase::SecretRead;
 use serde::Deserialize;
 use starmap::{Secret, Source, Spec};
 
+use super::reparsed::keeping;
 use super::{KEYCHAIN, SECRET_WAIT, SecretFailure, SecretProblem, declared::Declared};
 use crate::clock;
 use crate::host_binary::find_program;
-use crate::manifest::{AwsField, HostSource, MANIFEST_FILE, Process};
+use crate::manifest::{AwsField, HostSource, MANIFEST_FILE};
 use crate::needs::Holder;
-use crate::phase_plan::{CallerEnvironment, Inputs, Unrunnable, UnrunnableKind, lexical, placed};
+use crate::phase_plan::{CallerEnvironment, Inputs, Unrunnable, UnrunnableKind, lexical};
 use crate::printable::in_quotes;
 use crate::process::{Printed, read_printed};
 use crate::runs::ProcessNote;
@@ -237,23 +238,16 @@ impl SecretProblem {
     }
 }
 
-/// Returns the `[secrets.*]` tables with a source that reach the process
-/// `name` of `inputs`, by variable, each with the file that declares it:
-/// the workspace manifest's, then its own checkout's, which wins.
-///
-/// # Errors
-///
-/// Returns the errors of [`placed`].
-pub(super) fn tables(
-    inputs: &Inputs<'_>,
-    name: &str,
-    process: &Process,
-) -> Result<BTreeMap<String, (HostSource, PathBuf)>, Unrunnable> {
+/// The `[secrets.*]` tables with a source, by variable, each with the file
+/// that declares it.
+pub(super) type SourceTables = BTreeMap<String, (HostSource, PathBuf)>;
+
+/// Returns the `[secrets.*]` tables with a source that reach a process or a
+/// task whose source is the directory `source`: the workspace manifest's, then
+/// its own checkout's, which wins.
+pub(super) fn tables(inputs: &Inputs<'_>, source: &Path) -> SourceTables {
     let sources = &inputs.manifest.secret_sources;
-    let mut found = BTreeMap::new();
-    if sources.is_empty() {
-        return Ok(found);
-    }
+    let mut found = SourceTables::new();
     let file_name = inputs.workspace_dir.map_or(MANIFEST_FILE, |(_, file)| file);
     let workspace_file = inputs.workspace_dir.map_or_else(
         || inputs.checkout.join(file_name),
@@ -262,11 +256,10 @@ pub(super) fn tables(
     let mut held = vec![(Holder::Workspace, workspace_file)];
     // The checkouts are every root but the last, which is the workspace's
     // own directory, as `phase_plan::roots` lists them.
-    let (source, _) = placed(inputs, name, process)?;
     let checkouts = inputs.roots.split_last().map_or(&[][..], |(_, rest)| rest);
     if let Some(root) = checkouts
         .iter()
-        .find(|root| lexical(root) == lexical(&source))
+        .find(|root| lexical(root) == lexical(source))
         && let Some(folder) = root.file_name()
     {
         let holder = Holder::Checkout(folder.to_string_lossy().into_owned());
@@ -277,15 +270,11 @@ pub(super) fn tables(
             found.insert(variable.clone(), (table.clone(), file.clone()));
         }
     }
-    Ok(found)
+    found
 }
 
 /// Returns `spec` without each variable of `declared` whose value a
 /// `[secrets.*]` table's source gives, so starmap reads no store for it.
-///
-/// starmap 0.4 cannot remove a variable from a parsed [`Spec`], so this
-/// edits the spec's TOML and parses it again, as the deployed tables'
-/// references do.
 ///
 /// # Errors
 ///
@@ -301,31 +290,12 @@ pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<S
     if variables.is_empty() {
         return Ok(spec);
     }
-    let failed = |reason: String| Unrunnable {
+    keeping(spec, |variable| !variables.contains(&variable)).map_err(|reason| Unrunnable {
         kind: UnrunnableKind::Plan,
         unit: Some(name.to_owned()),
         message: format!(
             "the secret sources of mxv.toml cannot replace the binds of the starmap file of `{name}`: {reason}"
         ),
-    };
-    let mut table: toml::Table = spec
-        .to_toml()
-        .parse()
-        .map_err(|error: toml::de::Error| failed(in_quotes(error.message())))?;
-    if let Some(declared) = table
-        .get_mut("variables")
-        .and_then(toml::Value::as_table_mut)
-    {
-        declared.retain(|variable, _| !variables.contains(&variable));
-    }
-    let text = toml::to_string(&table).map_err(|error| failed(error.to_string()))?;
-    // starmap's own message may quote a bind's value, so only its codes
-    // reach the failure.
-    Spec::parse(&text).map_err(|error| {
-        failed(format!(
-            "starmap rejected the result ({}); check the manifest's secret sources and the starmap binds",
-            super::reparsed::refused_codes(&error)
-        ))
     })
 }
 
@@ -334,11 +304,7 @@ pub(super) fn without(name: &str, spec: Spec, declared: &[Declared]) -> Result<S
 /// the host generates, which keeps its own source, or one that is no
 /// secret, such as a setting. A table whose variable the file does not
 /// declare is for other units and gives this one no warning.
-pub(super) fn ignored(
-    name: &str,
-    spec: &Spec,
-    tables: &BTreeMap<String, (HostSource, PathBuf)>,
-) -> Vec<ProcessNote> {
+pub(super) fn ignored(name: &str, spec: &Spec, tables: &SourceTables) -> Vec<ProcessNote> {
     spec.variables()
         .filter(|(variable, _)| tables.contains_key(variable.as_str()))
         .filter_map(|(variable, declared)| {
