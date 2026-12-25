@@ -2160,6 +2160,14 @@ anything starts, and names the file that is missing.
   set to the `pg_config` of that PostgreSQL, again for each new version.
 - Postgres.app includes it.
 
+Use pgvector 0.8.7 or later. mxv does not check the version. In every
+version up to 0.8.6, a database user who can create an IVFFlat index can
+write out of bounds (CVE-2026-103484), and an app's role can create one. A
+hostile app could use that to run code in the PostgreSQL server, which runs
+outside the sandbox with your rights. Versions 0.6.0 to 0.8.1 also have
+CVE-2026-3172. The `default_version` line of the file `vector.control` in
+the PostgreSQL's `extension` directory holds the installed version.
+
 What mxv does not do with an extension:
 
 - It never updates one. After an upgrade of pgvector, a database keeps the
@@ -2175,7 +2183,12 @@ What mxv does not do with an extension:
 
 `DROP SCHEMA public CASCADE` removes the extension too, and mxv does not
 notice. Create the schema again with `CREATE SCHEMA public`, and then run
-`mxv down` and `mxv up`, which create the extension again.
+`mxv down` and `mxv up`, which create the extension again. The order
+matters: once the services have stopped, every `up` fails while the schema
+is missing. An object of the app with the name of one of pgvector's, such
+as a type `vector`, makes `up` fail the same way. In both cases, remove the
+name from `extensions`, run `mxv up`, create the schema or drop the object,
+name the extension again and run `mxv up`.
 
 A plain `pg_dump` file sets the extension's comment, which only the
 extension's owner may do, so loading it fails there. Make the dump with
