@@ -56,11 +56,11 @@ multiverse/src/archive/restore/lost.rs | words | 1 | if count == 1 { one } else 
 multiverse/src/archive/restore/lost.rs | number | 1 | of
 multiverse/src/archive/restore/lost.rs | number | 1 | plural(checkout.local_only.len(), "commit", "commits")
 multiverse/src/archive/restore/lost.rs | number | 1 | plural(kept.orphans.len(), "commit", "commits")
-multiverse/src/archive/restore/stopped.rs | words | 2 | kept
-multiverse/src/archive/restore/stopped.rs | name | 1 | name
-multiverse/src/archive/restore/stopped.rs | words | 1 | paths .iter() .map(crate::printable::in_quotes) .collect::<Vec<_>>() .join(", ")
-multiverse/src/archive/restore/stopped.rs | value | 1 | prefix
 multiverse/src/archive/restore/stopped.rs | words | 1 | why
+multiverse/src/archive/restore/stopped/other_files.rs | words | 2 | kept
+multiverse/src/archive/restore/stopped/other_files.rs | name | 1 | name
+multiverse/src/archive/restore/stopped/other_files.rs | words | 1 | paths .iter() .map(crate::printable::in_quotes) .collect::<Vec<_>>() .join(", ")
+multiverse/src/archive/restore/stopped/other_files.rs | value | 1 | prefix
 multiverse/src/archive/retire.rs | name | 1 | archived.commit
 multiverse/src/archive/retire.rs | name | 1 | baseline:?
 multiverse/src/archive/retire.rs | item | 5 | checkout.name
