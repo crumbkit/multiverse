@@ -3,9 +3,10 @@
 //!
 //! [`Runs::prepare_task`] adds the task to the workspace's plan under the
 //! reserved app [`TASK_APP`](crate::phase_plan::TASK_APP), while the caller
-//! holds the workspace's lock. [`PreparedTask::run`] then runs it after the
-//! lock is released, so a long test run never stops `mxv up` or `mxv down`
-//! of the workspace.
+//! holds the workspace's lock. Under the same lock, the caller starts the
+//! services that [`PreparedTask::pending`] names, through [`Runs::up`].
+//! [`PreparedTask::run`] then runs the task after the lock is released, so a
+//! long test run never stops `mxv up` or `mxv down` of the workspace.
 //!
 //! A task has no sandbox and no timer, and it holds the caller's standard
 //! streams, as `mxv exec` gives them to a command.
@@ -13,6 +14,10 @@
 //! These are the limits that this design accepts. Each says what it misses
 //! and what would replace it.
 //!
+//! - A `mxv down` while the task waits for its place, or while it runs,
+//!   leaves the task without its services, because nothing looks at them
+//!   again after the lock is released. A record of the running task, which
+//!   `down` could name, would replace this.
 //! - A task with a terminal shares the caller's process group, so a Ctrl-C
 //!   at the terminal reaches the task directly, and mxv sets no cancel flag,
 //!   as phase's `ExecIo::Inherit` asks. A `SIGINT`, `SIGHUP` or `SIGQUIT`
@@ -37,7 +42,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use phase::{
-    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, PhaseError, ProcessName, WorkspaceId,
+    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, Pending, PhaseError, ProcessName,
+    WorkspaceId,
 };
 
 use super::exec::{AgentMarker, CommandEnd, EXEC_WAIT};
@@ -156,6 +162,9 @@ pub struct PreparedTask<'a> {
     /// What the plan found about each unit, by unit name, such as the
     /// provided variables it left unset.
     notes: BTreeMap<String, Vec<ProcessNote>>,
+    /// The apps of the manifest's services when the task receives the
+    /// variables of at least one, and none otherwise.
+    services: Vec<AppName>,
 }
 
 impl std::fmt::Debug for PreparedTask<'_> {
@@ -176,6 +185,27 @@ impl PreparedTask<'_> {
     #[must_use]
     pub const fn notes(&self) -> &BTreeMap<String, Vec<ProcessNote>> {
         &self.notes
+    }
+
+    /// Returns what [`Runs::up`] would start or restart of the services
+    /// before the task can use them, in start order, and nothing when it
+    /// would change nothing or the task receives no service's variables. The
+    /// provisioning needs every backend of the workspace, so a task that
+    /// receives one service waits for all of them. It reads phase's run
+    /// record and the process table, and starts nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Busy`] when another command holds phase's lock, and
+    /// [`Error::Phase`] for another failure of phase.
+    pub fn pending(&self) -> Result<Vec<Pending>, Error> {
+        if self.services.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.runs
+            .phase
+            .pending(&self.built.plan, &self.services)
+            .map_err(|error| self.runs.phase_error(&self.id, error))
     }
 
     /// Waits for a place from `admission`, runs the task with the caller's
@@ -271,6 +301,14 @@ impl Runs {
                 .filter_map(|name| manifest.services.get_key_value(name))
                 .collect(),
         };
+        let received = if services.is_empty() {
+            Vec::new()
+        } else {
+            match phase_plan::service_app_names(manifest) {
+                Ok(apps) => apps,
+                Err(unrunnable) => return Ok(Err(unrunnable)),
+            }
+        };
         let entry = TaskEntry {
             root: &task.root,
             dir: &task.dir,
@@ -298,6 +336,7 @@ impl Runs {
             directory: task.root.join(&task.dir),
             argv: task.argv,
             workspace: workspace.name.clone(),
+            services: received,
         }))
     }
 }

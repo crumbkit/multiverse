@@ -54,7 +54,7 @@ pub(super) fn unstopped(
             Some(ProcessNote::NotStopped {
                 unit: unit.to_owned(),
                 message: format!(
-                    "mxv up started {unit} and could not stop it after the failure: {}; \
+                    "mxv started {unit} and could not stop it after the failure: {}; \
                      `mxv down -w {workspace} {unit}` stops it",
                     printable(&reason)
                 ),

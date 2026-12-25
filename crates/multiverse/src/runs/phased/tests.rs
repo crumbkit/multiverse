@@ -129,7 +129,7 @@ fn a_rollback_that_cannot_stop_a_unit_names_it_in_a_warning() {
         notes,
         vec![ProcessNote::NotStopped {
             unit: "api".to_owned(),
-            message: "mxv up started api and could not stop it after the failure: \
+            message: "mxv started api and could not stop it after the failure: \
                       the deadline passed while phase was stopping it; \
                       `mxv down -w triage api` stops it"
                 .to_owned(),
@@ -156,7 +156,7 @@ fn a_rollback_whose_down_fails_names_each_unit_it_started_with_phases_reason() {
     assert_eq!(
         messages,
         vec![
-            "mxv up started api and could not stop it after the failure: \
+            "mxv started api and could not stop it after the failure: \
              phase could not read the process table: ps failed; \
              `mxv down -w triage api` stops it"
         ]
