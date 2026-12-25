@@ -2,7 +2,8 @@
 
 use phase::{StartProblem, WorkspaceId};
 
-use super::{Proxy, WORKSPACE};
+use super::Proxy;
+use super::running::WORKSPACE;
 use crate::printable::path_in_quotes;
 
 impl Proxy {
