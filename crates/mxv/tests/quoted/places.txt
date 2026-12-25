@@ -326,7 +326,9 @@ multiverse/src/manifest/services.rs | words | 2 | kind
 multiverse/src/manifest/services.rs | words | 1 | kinds.join(", ")
 multiverse/src/manifest/services/needs.rs | name | 1 | clash.name
 multiverse/src/manifest/services/needs.rs | words | 1 | problem
-multiverse/src/manifest/services/postgres.rs | words | 1 | kind
+multiverse/src/manifest/services/postgres.rs | words | 1 | extension.as_str()
+multiverse/src/manifest/services/postgres.rs | words | 2 | kind
+multiverse/src/manifest/services/postgres.rs | words | 1 | listed.join(", ")
 multiverse/src/manifest/services/postgres.rs | number | 1 | postgres::most_service_bytes()
 multiverse/src/manifest/services/resources.rs | words | 1 | rule
 multiverse/src/manifest/services/resources.rs | words | 3 | what
@@ -571,6 +573,8 @@ multiverse/src/provision/postgres.rs | value | 2 | sessions
 multiverse/src/provision/postgres.rs | value | 1 | statements
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
 multiverse/src/provision/postgres.rs | value | 1 | then
+multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
+multiverse/src/provision/postgres/extensions.rs | value | 1 | literal(database)
 multiverse/src/provision/postgres/rename.rs | value | 1 | database
 multiverse/src/provision/postgres/rename.rs | value | 2 | former
 multiverse/src/provision/postgres/rename.rs | value | 2 | identifier(&group(former))

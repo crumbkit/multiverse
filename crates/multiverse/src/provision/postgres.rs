@@ -21,7 +21,8 @@
 //! takes it from every other owner role. It never drops a role or a
 //! database. Before it creates any database, it renames each database
 //! that a checkout's postgres service had under its former name, as the
-//! `rename` module describes. The SQL
+//! `rename` module describes, and it creates the extensions that a service
+//! names last, as the `extensions` module describes. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, sets psql's errors to terse, which print no statement
@@ -37,11 +38,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
-use crate::service::ServiceKind;
 use crate::service::native::postgres::{
     GROUP_PREFIX, RESERVED_ROLE_PREFIX, TASK_ROLE, group, identifier, literal,
 };
+use crate::service::{Extension, ServiceKind};
 
+mod extensions;
 mod rename;
 mod run;
 #[cfg(test)]
@@ -126,6 +128,11 @@ pub struct PostgresSpec {
     /// keeps the plan it had.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub createdb: BTreeSet<String>,
+    /// The extensions of each database whose postgres service names one. It
+    /// is left out of the argument of `mxv-provision` when empty, so a
+    /// workspace that names no extension keeps the plan it had.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, BTreeSet<Extension>>,
 }
 
 impl PostgresSpec {
@@ -166,6 +173,12 @@ impl PostgresSpec {
             .filter(|(name, service)| service.createdb && databases.contains(*name))
             .map(|(name, _)| name.clone())
             .collect();
+        let extensions = manifest
+            .services
+            .iter()
+            .filter(|(name, service)| !service.extensions.is_empty() && databases.contains(*name))
+            .map(|(name, service)| (name.clone(), service.extensions.clone()))
+            .collect();
         let renamed = manifest
             .former_databases
             .renamed
@@ -180,13 +193,15 @@ impl PostgresSpec {
             logins,
             renamed,
             createdb,
+            extensions,
         })
     }
 
     /// Returns the SQL that renames each database of [`Self::renamed`],
     /// creates the databases and roles, gives CREATEDB to each owner role
-    /// of [`Self::createdb`] and takes it from every other, and sets every
-    /// login role's password from `secret`, for `psql`'s standard input.
+    /// of [`Self::createdb`] and takes it from every other, sets every login
+    /// role's password from `secret`, and creates [`Self::extensions`], for
+    /// `psql`'s standard input.
     pub(crate) fn sql(&self, secret: &ServiceSecret) -> String {
         let mut sql = String::new();
         session_settings(&mut sql);
@@ -262,6 +277,7 @@ impl PostgresSpec {
             }
         }
         rename::reassign(&self.renamed, &mut sql);
+        extensions::create(&self.extensions, &mut sql);
         sql
     }
 

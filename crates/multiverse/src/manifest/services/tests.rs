@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::manifest::{Joined, Manifest, ManifestError, ManifestProblem};
-use crate::service::{Backend, Placeholder, ServiceKind};
+use crate::service::{Backend, Extension, Placeholder, ServiceKind};
 use crate::testing::merged;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
@@ -778,4 +778,116 @@ fn every_placeholder_of_a_declared_resource_is_accepted() {
         .flat_map(|value| value.placeholders().cloned().collect::<Vec<_>>())
         .collect();
     assert_eq!(placeholders.len(), 6);
+}
+
+/// Returns a manifest with the postgres service `db`, whose table ends with
+/// `rest`.
+fn extended(rest: &str) -> String {
+    format!("[service.db]\nkind = \"postgres\"\n{rest}")
+}
+
+#[test]
+fn extensions_on_a_postgres_service_parses_and_is_empty_when_missing() {
+    for text in ["", "extensions = []\n"] {
+        let manifest = parse(&extended(text)).unwrap();
+        assert!(manifest.services["db"].extensions.is_empty());
+    }
+    let manifest = parse(&extended("extensions = [\"vector\"]\n")).unwrap();
+    assert_eq!(
+        manifest.services["db"].extensions,
+        [Extension::Vector].into()
+    );
+}
+
+#[test]
+fn extensions_on_another_kind_is_refused_with_its_line() {
+    for kind in ServiceKind::ALL {
+        if kind == ServiceKind::Postgres {
+            continue;
+        }
+        for names in ["", "\"vector\""] {
+            let (line, message) = invalid(&format!(
+                "[service.cache]\nkind = \"{kind}\"\nextensions = [{names}]\n"
+            ));
+            assert_eq!(line, Some(3), "{kind}");
+            assert_eq!(
+                message,
+                format!(
+                    "the service `cache` of kind {kind} declares `extensions`, and only a postgres service declares `extensions`"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn an_extension_off_the_list_is_refused_and_the_message_names_the_list() {
+    for (name, shown) in [
+        ("pgvector", "`pgvector`"),
+        ("plpython3u", "`plpython3u`"),
+        ("Vector", "(not quoted)"),
+        ("vector ", "(not quoted)"),
+        ("", "(not quoted)"),
+        ("vector\\\"; DROP DATABASE db; --", "(not quoted)"),
+        ("vector'\\nDROP DATABASE db;", "(not quoted)"),
+    ] {
+        let (line, message) = invalid(&format!(
+            "[service.db]\nkind = \"postgres\"\nextensions = [\n\"vector\",\n\"{name}\"]\n"
+        ));
+        assert_eq!(line, Some(5), "{name}");
+        assert_eq!(
+            message,
+            format!(
+                "the postgres service `db` names the extension {shown}, and mxv creates only `vector`; an app creates an extension that PostgreSQL trusts, such as `pg_trgm` or `pgcrypto`, itself with `CREATE EXTENSION`, and needs no key for it"
+            )
+        );
+    }
+}
+
+#[test]
+fn an_extension_that_is_no_text_in_a_list_is_refused() {
+    // A date is a table to serde, and a name may not come from one.
+    for value in [
+        "\"vector\"",
+        "true",
+        "{ vector = true }",
+        "[1]",
+        "[true]",
+        "[1979-05-27]",
+        "[[\"vector\"]]",
+        "[{ vector = \"\" }]",
+    ] {
+        invalid(&extended(&format!("extensions = {value}\n")));
+    }
+}
+
+#[test]
+fn an_extension_named_twice_is_refused() {
+    let (line, message) =
+        invalid("[service.db]\nkind = \"postgres\"\nextensions = [\n\"vector\",\n\"vector\"]\n");
+    assert_eq!(line, Some(5));
+    assert_eq!(
+        message,
+        "the service `db` declares the extension `vector` twice"
+    );
+}
+
+#[test]
+fn the_schema_and_serde_name_each_extension_of_the_list_and_no_other() {
+    let schema = <crate::ManifestFile as schemars::JsonSchema>::json_schema(
+        &mut schemars::SchemaGenerator::default(),
+    )
+    .to_value();
+    let listed = schema
+        .pointer("/properties/service/additionalProperties/properties/extensions/items/enum")
+        .unwrap();
+    let names = Extension::ALL.map(Extension::as_str);
+    assert_eq!(*listed, serde_json::json!(names));
+    for name in names {
+        let extension = Extension::parse(name).unwrap();
+        assert_eq!(serde_json::to_value(extension).unwrap(), name);
+    }
+    for other in ["\"Vector\"", "\"plpython3u\"", "0", "null"] {
+        assert!(serde_json::from_str::<Extension>(other).is_err(), "{other}");
+    }
 }

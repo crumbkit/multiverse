@@ -13,7 +13,8 @@ use crate::name::{is_unit_name, quoted};
 use crate::phase_plan::PHASE_SETS;
 use crate::service::native::postgres::PG_PREFIX;
 use crate::service::{
-    AWS_PREFIX, Service, ServiceKind, ServiceValue, check_resources, is_bucket_name, is_key_name,
+    AWS_PREFIX, Extension, Service, ServiceKind, ServiceValue, check_resources, is_bucket_name,
+    is_key_name,
 };
 
 mod needs;
@@ -23,7 +24,7 @@ mod resources;
 mod tests;
 
 pub(super) use needs::check_needs;
-use postgres::{check_createdb, check_name};
+use postgres::{check_createdb, check_extensions, check_name};
 use resources::{RawQueue, RawTable, check_queue, check_table, names};
 
 /// One service as TOML holds it.
@@ -54,6 +55,12 @@ pub(super) struct RawService {
     /// false. Only for postgres.
     #[schemars(with = "Option<bool>")]
     createdb: Option<Spanned<bool>>,
+    /// The PostgreSQL extensions that mxv creates in the service's database
+    /// before any process starts. mxv creates only the ones listed here; an
+    /// app creates an extension that PostgreSQL trusts itself. Only for
+    /// postgres.
+    #[schemars(with = "Option<Vec<Extension>>")]
+    extensions: Option<Spanned<Vec<Spanned<String>>>>,
     /// Variables that each process or task that needs the service receives.
     /// A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs,
     /// kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres
@@ -157,6 +164,7 @@ fn check_service(
     }
     let mut checked = Service::new(kind);
     checked.createdb = check_createdb(errors, service, kind, raw.createdb.as_ref())?;
+    checked.extensions = check_extensions(errors, service, kind, raw.extensions.as_ref())?;
     if let Some(tables) = &raw.tables {
         for (table, raw_table) in tables.get_ref() {
             checked.tables.insert(
