@@ -695,7 +695,7 @@ A workspace manifest that is a symbolic link or a hard link of another file is n
 
 ## Clean
 
-`mxv clean` keeps no state of its own, and `mxv reclaim --need disk` runs the same clean through `clean::run`. `clean --all` runs three passes in order: the repair pass (`mxv/src/clean/repair.rs`), the disposable pass, and the archive pass (`mxv/src/clean/archiving.rs`). The repair and archive passes change state only through the owners that [Archiving a workspace](#archiving-a-workspace) and [Sweeping what no record names](#sweeping-what-no-record-names) name, so their crash points are those tables' rows. `clean_one` (`mxv/src/clean.rs`) holds the workspace lock, and `Workspaces::clean` (`multiverse/src/disk.rs`) measures again and calls `undeletable`. Before the pick, `hold_manifest_paths` keeps each path that only a repository's `mxv.toml` declares disposable, unless `clean --yes --disposable`, `reclaim --disposable` or a confirmed prompt lets the run delete it.
+`mxv clean` keeps no state of its own, and `mxv reclaim --need disk` runs the same clean through `clean::run`. `clean --all` runs three passes in order: the repair pass (`mxv/src/clean/repair.rs`), the disposable pass, and the archive pass (`mxv/src/clean/archiving.rs`). The repair and archive passes change state only through the owners that [Archiving a workspace](#archiving-a-workspace) and [Sweeping what no record names](#sweeping-what-no-record-names) name, so their crash points are those tables' rows. `clean_one` (`mxv/src/clean/candidate.rs`) holds the workspace lock, and `Workspaces::clean` (`multiverse/src/disk.rs`) measures again and calls `undeletable`. Before the pick, `hold_manifest_paths` keeps each path that only a repository's `mxv.toml` declares disposable, unless `clean --yes --disposable`, `reclaim --disposable` or a confirmed prompt lets the run delete it.
 
 | Transition | Owner | Crash point | State left | Recovery | Fault test |
 | --- | --- | --- | --- | --- | --- |
@@ -745,7 +745,7 @@ Computed afresh on each read:
 - `phase::ProcessState` and `WorkspaceState` (`phase/src/status.rs`) are derived from the run record and the process table.
 - `ContainerState` (`phase/src/engine/container/objects.rs`) is parsed from docker's answer.
 - `Identity` (`phase/src/record/process.rs`) is computed when a process is examined.
-- `CleanState` (`mxv/src/clean.rs`), `ReclaimState` and `Verdict` (`mxv/src/reclaim.rs`), and `BranchState`, `StateName` and `DirectoryFate` (`mxv/src/rows.rs`) are report rows.
+- `CleanState` (`mxv/src/clean/row.rs`), `ReclaimState` and `Verdict` (`mxv/src/reclaim.rs`), and `BranchState`, `StateName` and `DirectoryFate` (`mxv/src/rows.rs`) are report rows.
 - `Leftover` (`multiverse/src/workspaces.rs`) is computed on each `add`.
 - The `id` of the rows of `mxv list`, `mxv show` and `mxv new` (`mxv/src/rows.rs`) is read from the workspace record or the archive, and a read never mints it.
 

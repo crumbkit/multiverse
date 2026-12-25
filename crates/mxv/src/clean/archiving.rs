@@ -12,7 +12,8 @@ use std::time::{Duration, SystemTime};
 use crumbkit::{Age, Run};
 use multiverse::{ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState, Workspaces};
 
-use super::{Candidate, CleanRow, CleanState, busy};
+use super::candidate::{Candidate, busy};
+use super::{CleanRow, CleanState};
 use crate::archive::failure::{Asked, Given};
 use crate::archive::{self, ArchiveArgs};
 use crate::calls;
@@ -162,7 +163,7 @@ impl Plan {
     }
 }
 
-/// What [`plan`] needs to know besides the workspaces.
+/// What [`mod@plan`] needs to know besides the workspaces.
 pub(super) struct Ask<'a> {
     /// Which workspaces the run archives.
     pub(super) archiving: Archiving,

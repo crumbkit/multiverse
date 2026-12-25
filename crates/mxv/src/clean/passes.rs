@@ -9,11 +9,10 @@ use crumbkit::Run;
 use multiverse::{Git, Workspaces};
 
 use super::archiving::{self, Why};
+use super::candidate::{Candidate, clean_one, measure, picked, within_limit_reason};
 use super::repair::{self, Repairs};
-use super::{
-    Candidate, CleanRow, CleanState, DEFAULT_IDLE, Limit, Selection, clean_one, measure, picked,
-    selected, skipped_reason, within_limit_reason,
-};
+use super::row::{CleanRow, CleanState, skipped_reason};
+use super::{DEFAULT_IDLE, Limit, Selection, selected};
 use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;

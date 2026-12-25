@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use super::{CleanSummary, DEFAULT_IDLE, Holder, busy, over_limit, within_limit_reason};
+use super::DEFAULT_IDLE;
+use super::candidate::{Holder, busy, over_limit, within_limit_reason};
+use super::row::CleanSummary;
 use crate::question::results_tests::check_text;
 use crate::units::Size;
 
