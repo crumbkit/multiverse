@@ -389,6 +389,8 @@ multiverse/src/phase_plan/names.rs | name | 1 | unit
 multiverse/src/phase_plan/native.rs | name | 1 | port
 multiverse/src/phase_plan/native.rs | name | 1 | server.program()
 multiverse/src/phase_plan/native/aws.rs | value | 1 | dir.join(NO_DOCKER).display()
+multiverse/src/phase_plan/native/aws.rs | value | 1 | floci_dir(inputs).join(AWS_TMP_DIR).display()
+multiverse/src/phase_plan/native/aws.rs | name | 1 | name
 multiverse/src/phase_plan/native/aws.rs | name | 1 | port
 multiverse/src/phase_plan/native/extensions.rs | words | 2 | extension.as_str()
 multiverse/src/phase_plan/native/extensions.rs | words | 1 | extension.install()

@@ -136,8 +136,9 @@ workspace may need to act on.
     `PostgresSpec::extensions` and `UnrunnableKind::ExtensionMissing`.
 - `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms` and `ses`
   services when a `floci-aws` is on PATH, and Rustack as before when none
-  is. mxv admits only the published 2.7.0 builds, by their SHA-256 digests;
-  the README says how to install one and how a domain sends mail on Floci.
+  is. mxv admits only the published 2.7.0 builds, by their SHA-256 digests,
+  and turns off every other Floci service but Route 53; the README says how
+  to install one and how a domain sends mail on Floci.
 
 ### Changed
 

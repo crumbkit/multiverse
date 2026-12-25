@@ -13,6 +13,157 @@ use super::super::tests::{
 use crate::host_binary::{BinaryRefusalCode, BinaryVersion, FoundBinary, HostServer};
 use crate::phase_plan::{Built, PHASE_SETS};
 
+/// Every service that Floci 2.7.0 can turn on and off, as the
+/// `floci.services` table of its `src/main/resources/application.yml` at
+/// tag 2.7.0 names them, each with its own `enabled` key, in that file's
+/// order. Its `duck` entry has no `enabled` key: it names the container
+/// that Athena queries run in.
+const FLOCI_2_7_0_SERVICES: &[&str] = &[
+    "ssm",
+    "sqs",
+    "s3",
+    "dynamodb",
+    "sns",
+    "lambda",
+    "apigateway",
+    "apigatewayv2",
+    "iam",
+    "msk",
+    "amazonmq",
+    "kinesis-analytics",
+    "elasticache",
+    "memorydb",
+    "redshift",
+    "rds",
+    "rds-data",
+    "dsql",
+    "redshift-data",
+    "redshift-serverless",
+    "neptune",
+    "eventbridge",
+    "eventbridgev2",
+    "cloudmap",
+    "emr",
+    "wafv2",
+    "scheduler",
+    "cloudwatchlogs",
+    "cloudwatchmetrics",
+    "paymentcryptography",
+    "secretsmanager",
+    "kinesis",
+    "firehose",
+    "kms",
+    "cognito",
+    "stepfunctions",
+    "swf",
+    "cloudformation",
+    "acm",
+    "athena",
+    "glue",
+    "ses",
+    "opensearch",
+    "ec2",
+    "ecs",
+    "appconfig",
+    "appconfigdata",
+    "ecr",
+    "ui",
+    "bedrock",
+    "bedrock-runtime",
+    "eks",
+    "mwaa",
+    "elb",
+    "elbv2",
+    "codebuild",
+    "sagemaker",
+    "batch",
+    "codedeploy",
+    "codepipeline",
+    "autoscaling",
+    "applicationautoscaling",
+    "elasticbeanstalk",
+    "backup",
+    "fis",
+    "route53",
+    "transfer",
+    "textract",
+    "comprehend",
+    "rekognition",
+    "translate",
+    "pricing",
+    "transcribe",
+    "ce",
+    "cur",
+    "bcm-pricing-calculator",
+    "timestream-influxdb",
+    "bcm-data-exports",
+    "oam",
+    "cloudtrail",
+    "lightsail",
+    "cloudcontrol",
+    "resourceexplorer2",
+    "cloudfront",
+    "appsync",
+    "s3vectors",
+    "s3tables",
+    "iot",
+    "iotdata",
+    "cloudhsmv2",
+    "efs",
+    "ec2instanceconnect",
+    "organizations",
+    "rum",
+    "networkfirewall",
+    "servicecatalog",
+    "guardduty",
+    "emrserverless",
+    "emrcontainers",
+    "ssoadmin",
+    "ssooidc",
+    "macie2",
+    "kinesisvideo",
+    "observabilityadmin",
+    "account",
+    "controlcatalog",
+    "accessanalyzer",
+    "identitystore",
+    "budgets",
+    "inspector2",
+    "securityhub",
+    "detective",
+    "controltower",
+    "route53resolver",
+    "connect",
+    "appintegrations",
+    "dlm",
+    "signer",
+    "xray",
+    "cognitoidentity",
+    "globalaccelerator",
+    "datasync",
+    "aps",
+    "lakeformation",
+    "resource-groups",
+    "tagging",
+    "pipes",
+    "configservice",
+    "docdb",
+    "bedrock-agent-core",
+    "bedrock-agent-core-control",
+    "servicequotas",
+    "verifiedpermissions",
+    "ram",
+    "codegurureviewer",
+    "codeartifact",
+    "quicksight",
+    "marketplace",
+    "dms",
+];
+
+/// The services that `mxv-aws` leaves on when it runs Floci: the four it
+/// serves, and Route 53, where a program puts a domain's DKIM records.
+const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "route53"];
+
 /// Returns what a plan of [`OBJECTS`] needs of `host` when the plan found
 /// a pinned Floci at `bin/floci-aws`, which no fake file can stand in for,
 /// because mxv admits Floci only by the digest of a real build.
@@ -37,7 +188,7 @@ fn mxv_aws_runs_a_pinned_floci_on_its_port_with_ec2_off_docker_unreachable_and_i
     let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
     let main = main_of(&built, "mxv-aws");
     let program = host.path("bin/floci-aws").display().to_string();
-    assert_eq!(main.run, [program.as_str()]);
+    assert_eq!(main.run.first(), Some(&program));
     assert_eq!(
         main.port.as_ref().map(|port| port.as_str()),
         Some("mxv-aws")
@@ -54,7 +205,8 @@ fn mxv_aws_runs_a_pinned_floci_on_its_port_with_ec2_off_docker_unreachable_and_i
         ("QUARKUS_HTTP_PORT", "41006".to_owned()),
         ("FLOCI_PORT", "41006".to_owned()),
         ("FLOCI_BASE_URL", "http://127.0.0.1:41006".to_owned()),
-        ("FLOCI_SERVICES_EC2_ENABLED", "false".to_owned()),
+        ("FLOCI_DNS_BRIDGE_LISTENER_ENABLED", "false".to_owned()),
+        ("FLOCI_TLS_ENABLED", "false".to_owned()),
         (
             "DOCKER_HOST",
             format!("unix://{}", aws.join("docker.sock").display()),
@@ -65,8 +217,14 @@ fn mxv_aws_runs_a_pinned_floci_on_its_port_with_ec2_off_docker_unreachable_and_i
         ),
         ("TMPDIR", aws.join("tmp").display().to_string()),
     ];
+    let mut vars = resolved(&built, "mxv-aws");
     assert_eq!(
-        resolved(&built, "mxv-aws"),
+        vars.remove("FLOCI_SERVICES_EC2_ENABLED").as_deref(),
+        Some("false")
+    );
+    vars.retain(|name, _| !(name.starts_with("FLOCI_SERVICES_") && name.ends_with("_ENABLED")));
+    assert_eq!(
+        vars,
         expected
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value))
@@ -186,4 +344,62 @@ fn no_native_service_on_floci_or_rustack_resolves_a_variable_that_phase_sets_its
             "{own} in {checked:?}"
         );
     }
+}
+
+#[test]
+fn mxv_aws_turns_off_every_floci_service_but_the_four_it_serves_and_route_53() {
+    let host = Host::new();
+    let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
+    let vars = resolved(&built, "mxv-aws");
+    let switches: BTreeMap<&str, &str> = vars
+        .iter()
+        .filter(|(name, _)| name.starts_with("FLOCI_SERVICES_") && name.ends_with("_ENABLED"))
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let off: Vec<String> = FLOCI_2_7_0_SERVICES
+        .iter()
+        .filter(|service| !FLOCI_SERVED.contains(service))
+        .map(|service| {
+            format!(
+                "FLOCI_SERVICES_{}_ENABLED",
+                service.replace('-', "_").to_uppercase()
+            )
+        })
+        .collect();
+    let expected: BTreeMap<&str, &str> = off.iter().map(|name| (name.as_str(), "false")).collect();
+    assert_eq!(switches, expected);
+    assert_eq!(
+        expected.len(),
+        FLOCI_2_7_0_SERVICES.len() - FLOCI_SERVED.len()
+    );
+    for (name, value) in [
+        ("FLOCI_DNS_BRIDGE_LISTENER_ENABLED", "false"),
+        ("FLOCI_TLS_ENABLED", "false"),
+    ] {
+        assert_eq!(vars.get(name).map(String::as_str), Some(value), "{name}");
+    }
+}
+
+#[test]
+fn floci_runs_in_its_service_data_folder_so_no_file_of_the_checkout_configures_it() {
+    let host = Host::new();
+    let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
+    let plan = built.plan.app(&app("mxv-aws")).unwrap();
+    assert_eq!(
+        plan.source,
+        phase::Source::checkout(host.path("data/aws"), None)
+    );
+    assert_eq!(main_of(&built, "mxv-aws").cwd, None);
+}
+
+#[test]
+fn floci_keeps_its_java_temporary_files_in_the_service_data() {
+    let host = Host::new();
+    let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
+    let program = host.path("bin/floci-aws").display().to_string();
+    let tmpdir = format!("-Djava.io.tmpdir={}", host.path("data/aws/tmp").display());
+    assert_eq!(
+        main_of(&built, "mxv-aws").run,
+        [program.as_str(), tmpdir.as_str()]
+    );
 }

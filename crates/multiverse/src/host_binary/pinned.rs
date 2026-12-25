@@ -11,8 +11,10 @@
 //! plans its units, and Floci's file is about 325 MB. So mxv reads each
 //! file once per process and reuses its digest only while the file at the
 //! same path keeps its device, inode, size, modification time and change
-//! time. A file that differs in any of these is read again before Floci
-//! starts. mxv stores no digest between commands.
+//! time. A file that differs in any of these from when mxv read it is read
+//! again before Floci starts. A file that changes while mxv reads it is
+//! checked by the bytes that mxv read, and its digest is not kept, so the
+//! next lookup reads it again. mxv stores no digest between commands.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -136,7 +138,8 @@ fn count_digest(path: &Path) {
 /// digest.
 #[cfg(test)]
 pub(crate) fn digests_of(path: &Path) -> usize {
-    // BASE-50: each holder adds one to one count in one step.
+    // BASE-50: this holder only reads one count, and every other holder
+    // adds one to one count in one step.
     let digests = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
     digests.get(path).copied().unwrap_or_default()
 }

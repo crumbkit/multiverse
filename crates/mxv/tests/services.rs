@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::aws_workspace::{Setup, aws_directory, curl, host_directory, row, write};
+use crate::aws_workspace::{Setup, aws_directory, curl, row, rustack_directory, write};
 
 /// Returns the `ETag` of the object at `url`, as `HEAD` answers it.
 fn etag(url: &str) -> String {
@@ -419,7 +419,7 @@ fn a_created_queue_url_carries_the_workspace_port() {
 
 #[test]
 fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
-    let Some(server) = host_directory("rustack", "an_ses_service_accepts_a_verify_request") else {
+    let Some(server) = rustack_directory("an_ses_service_accepts_a_verify_request") else {
         return;
     };
     let setup = Setup::new(
@@ -468,7 +468,7 @@ fn an_ses_service_accepts_a_verify_request_and_lists_sent_mail() {
 /// the README's SES paragraph then changes with it.
 #[test]
 fn an_sesv2_request_to_an_ses_service_fails_at_once_as_not_implemented() {
-    let Some(server) = host_directory("rustack", "an_sesv2_request_to_an_ses_service_fails") else {
+    let Some(server) = rustack_directory("an_sesv2_request_to_an_ses_service_fails") else {
         return;
     };
     let setup = Setup::new(
@@ -547,7 +547,7 @@ fn files_of_at_least(dir: &Path, bytes: u64) -> Vec<PathBuf> {
 
 #[test]
 fn an_object_over_512_kib_lives_in_tmpdir_until_down_deletes_it() {
-    let Some(server) = host_directory("rustack", "an_object_over_512_kib_lives_in_tmpdir") else {
+    let Some(server) = rustack_directory("an_object_over_512_kib_lives_in_tmpdir") else {
         return;
     };
     let setup = Setup::new("mxvtest-services-spill", FILES, Some(&server));

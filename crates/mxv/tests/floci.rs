@@ -8,7 +8,7 @@
 #![cfg(test)]
 #![expect(
     clippy::disallowed_methods,
-    reason = "the tests read the files that the code under test writes, read the test runner's PATH, run curl, bind a port to check that it is free, and wait between sends while Floci's DNS cache expires"
+    reason = "the tests read the files that the code under test writes, read the test runner's PATH, run curl, run sh and id to read the account's home, bind a port to check that it is free, and wait between sends while Floci's DNS cache expires"
 )]
 #![expect(
     clippy::disallowed_macros,
@@ -55,10 +55,19 @@ kind = "ses"
 
 /// Returns the folder where a native Floci keeps its state when nothing
 /// names one: a folder in the account's home, which Floci reads from the
-/// account and not from `HOME`. The test runner's own `HOME` names the
-/// account's home.
+/// account's entry in the user database (Java's `user.home`) and not from
+/// `HOME`. The shell reads that entry too when it expands `~` followed by
+/// the account's name, which `id -un` reads from the same database, so the
+/// test needs no unsafe call of `getpwuid`, and `HOME` plays no part.
 fn floci_default_state() -> PathBuf {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let output = std::process::Command::new("sh")
+        .args(["-c", r#"eval "printf %s ~$(id -un)""#])
+        .env_remove("HOME")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let home = PathBuf::from(String::from_utf8(output.stdout).unwrap());
+    assert!(home.is_absolute(), "the account has no home: {home:?}");
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/floci-aws")
     } else {
@@ -84,13 +93,14 @@ fn floci_paths_under(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Asserts that `setup`'s Floci logged that it keeps its state in a folder
-/// of the workspace, and wrote nothing in the workspace's `HOME`.
+/// Asserts that `setup`'s Floci logged, in the `Storage:` line that it
+/// writes as it starts, that its state path is a folder of the workspace,
+/// and that it wrote nothing in the workspace's `HOME`.
 fn assert_floci_keeps_its_state_in_the_workspace(setup: &Setup) {
     let log = setup.log("mxv-aws");
     let line = log
         .lines()
-        .find(|line| line.contains("Storage mode: persistent"))
+        .find(|line| line.contains("Storage:") && line.contains("Path:"))
         .unwrap_or_else(|| panic!("no storage line in the log of mxv-aws: {log}"));
     let root = setup.root().display().to_string();
     assert!(

@@ -62,9 +62,11 @@ pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
         .map(|metadata| FileStamp::of(&metadata))
 }
 
-/// Returns the SHA-256 digest of the file at `path` in lowercase hex, with
-/// the stamp of the file it read, or `None` in its place when the file
-/// changed while it was read.
+/// Returns the SHA-256 digest of the bytes it read from the file at
+/// `path`, in lowercase hex, with the stamp the file had before the read.
+/// When the file changed while it was read, the stamp is `None`, and the
+/// digest is that of the bytes read, which can differ from the file as it
+/// is now. The file is not read again.
 ///
 /// # Errors
 ///

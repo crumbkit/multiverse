@@ -1915,14 +1915,19 @@ install -m 0755 floci-aws-darwin-arm64 ~/.local/bin/floci-aws
 
 The file is about 325 MB, and `up` reads all of it to check its digest.
 
-`mxv-aws` runs Floci on 127.0.0.1 and the `mxv-aws` port, with its EC2
-service turned off, so that its metadata server does not listen on every
-interface at port 9169, which it always uses, where a second workspace
-would clash with it. `DOCKER_HOST` names a socket that does not exist, so Floci starts
-no container. Floci's state directory, which
-`FLOCI_STORAGE_PERSISTENT_PATH` names, and its `TMPDIR` lie in the
-workspace's service data, so a Floci writes nothing in your home folder,
-and `mxv remove` deletes what it wrote. Floci keeps every S3, SQS, KMS and SES
+`mxv-aws` runs Floci on 127.0.0.1 and the `mxv-aws` port, with every
+Floci service but S3, SQS, KMS, SES and Route 53 turned off. Floci checks
+no request's signature, and some of its other services open a listener
+on every interface when a client asks, such as an ELBv2 load balancer, or
+EC2's metadata server at port 9169, which it always uses, where a second
+workspace would clash with it. `DOCKER_HOST` names a socket that does not
+exist, so Floci starts no container. Floci starts in its folder of the
+workspace's service data, so a `.env` file or a `config/application.yml`
+in your checkout, which Floci would read as its own settings, does not
+reach it. Floci's state directory, which `FLOCI_STORAGE_PERSISTENT_PATH`
+names, its `TMPDIR` and its Java temporary folder lie in that folder too,
+so a Floci writes nothing in your home folder, and `mxv remove` deletes
+what it wrote. Floci keeps every S3, SQS, KMS and SES
 resource in memory, so a Floci that exits or restarts comes back empty, and `mxv-provision`
 creates the declared resources again. The first `up` that moves a
 workspace from Rustack to Floci, or back, restarts `mxv-aws`, which

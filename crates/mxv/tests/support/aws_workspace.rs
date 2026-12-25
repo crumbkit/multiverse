@@ -40,6 +40,22 @@ pub(crate) fn host_directory(program: &str, test: &str) -> Option<PathBuf> {
     found
 }
 
+/// Returns the directory of the test runner's PATH that holds `rustack`,
+/// for a test of Rustack's own behaviour, or `None`, and says that `test`
+/// skips, when none does or when that directory also holds a `floci-aws`,
+/// which `mxv-aws` would run in Rustack's place.
+pub(crate) fn rustack_directory(test: &str) -> Option<PathBuf> {
+    let found = host_directory("rustack", test)?;
+    if found.join("floci-aws").is_file() {
+        println!(
+            "skipping {test}: {} holds floci-aws beside rustack, and mxv-aws runs floci-aws",
+            found.display()
+        );
+        return None;
+    }
+    Some(found)
+}
+
 /// Returns the directory of the test runner's PATH that holds `floci-aws`, or
 /// without one the directory that holds `rustack`, as `mxv-aws` chooses
 /// between them, or `None`, and says that `test` skips, when neither is
