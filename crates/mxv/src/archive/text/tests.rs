@@ -1,9 +1,7 @@
 use multiverse::printable;
 
-use super::super::{
-    ArchiveResult, DisposableRow, IgnoredRow, KeptRow, LostPinRow, PinRow, PutBackRow,
-    RestoreResult, RestoredCheckout,
-};
+use super::super::restore_result::{LostPinRow, PutBackRow, RestoreResult, RestoredCheckout};
+use super::super::result::{ArchiveResult, DisposableRow, IgnoredRow, KeptRow, PinRow};
 use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, leaves_out, words};
 use crate::question::results_tests::check_text;
 use crate::rows::LifecycleState;

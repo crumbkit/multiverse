@@ -1,11 +1,14 @@
-//! The listing of `mxv list --archived`.
+//! The listing of `mxv list --archived`, and the row of an archive.
+
+use std::time::{Duration, UNIX_EPOCH};
 
 use crumbkit::{Call, Listing, Recovery};
-use multiverse::health;
-use multiverse::{ArchiveRecords, Git};
+use multiverse::health::{self, Broken, Problem};
+use multiverse::{Archive, ArchiveRecords, Git};
 
-use super::{archives, broken_row, row};
+use super::archives;
 use crate::cli::ListArgs;
+use crate::clock;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::next::{self, Next};
@@ -50,4 +53,45 @@ pub(crate) fn list(
     }
     let listing = args.page.first_of(rows).described("archives");
     Ok(next::with(listing, steps))
+}
+
+/// Returns the age of `archive`.
+fn age(archive: &Archive) -> crumbkit::Age {
+    let now = clock::wall_now();
+    crumbkit::Age::since(UNIX_EPOCH + Duration::from_secs(archive.time), now)
+}
+
+/// Returns the row of `archive`.
+pub(crate) fn row(archive: &Archive) -> WorkspaceRow {
+    let local = archive
+        .checkouts
+        .iter()
+        .map(|checkout| checkout.local_only.len())
+        .sum();
+    WorkspaceRow::from(&archive.workspace()).archived(age(archive), local, &archive.ignored)
+}
+
+/// Returns the row of `broken` in a listing of the archives: the row of
+/// the archive of its name with its problem, or the name alone for a
+/// record that mxv cannot read.
+fn broken_row(broken: &Broken, found: &[Archive]) -> WorkspaceRow {
+    let archive = match broken.problem {
+        Problem::Unreadable { .. } => None,
+        Problem::ArchiveUnfinished
+        | Problem::ArchiveNotStarted
+        | Problem::ArchiveWorkspaceRemoved
+        | Problem::ArchivePinsGone
+        | Problem::ArchiveBesideNewerWorkspace
+        | Problem::RenameUnfinished
+        | Problem::RestoreUnfinished
+        | Problem::RestoreStopped
+        | Problem::CheckoutsGone
+        | Problem::CreateUnfinished => found
+            .iter()
+            .find(|archive| archive.name.as_str() == broken.name),
+    };
+    archive.map_or_else(
+        || WorkspaceRow::broken(broken),
+        |archive| row(archive).with_broken(broken),
+    )
 }

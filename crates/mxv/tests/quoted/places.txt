@@ -728,26 +728,11 @@ multiverse/src/workspaces.rs | words | 1 | refused
 multiverse/src/workspaces.rs | value | 1 | suffix
 multiverse/src/workspaces.rs | words | 1 | text
 multiverse/src/workspaces.rs | words | 1 | work
-mxv/src/archive.rs | words | 1 | &crate::verbs::services_clause(services.as_deref())
-mxv/src/archive.rs | words | 1 | &stopped::removal_clause(&stopped)
-mxv/src/archive.rs | words | 1 | &volumes_clause(&names)
-mxv/src/archive.rs | words | 1 | &volumes_clause(volumes)
-mxv/src/archive.rs | words | 1 | and_list(&folders)
 mxv/src/archive.rs | words | 1 | and_list(&names)
-mxv/src/archive.rs | item | 1 | checkout.folder
-mxv/src/archive.rs | name | 2 | commit
 mxv/src/archive.rs | number | 1 | count
-mxv/src/archive.rs | number | 1 | counted(count, "ignored file", "ignored files")
-mxv/src/archive.rs | words | 1 | failure
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
-mxv/src/archive.rs | name | 3 | name
-mxv/src/archive.rs | words | 1 | printable(warning)
 mxv/src/archive.rs | words | 1 | rest.join(", ")
-mxv/src/archive.rs | name | 1 | running.join(", ")
-mxv/src/archive.rs | words | 1 | uncommitted.join(", ")
-mxv/src/archive.rs | words | 1 | volumes_clause(volumes)
-mxv/src/archive.rs | name | 1 | workspace.name
 mxv/src/archive/failure.rs | number | 2 | bytes
 mxv/src/archive/failure.rs | number | 1 | bytes / unit
 mxv/src/archive/failure.rs | name | 1 | commit
@@ -797,6 +782,24 @@ mxv/src/archive/failure/steps.rs | words | 1 | rename
 mxv/src/archive/failure/steps.rs | name | 1 | to
 mxv/src/archive/failure/steps.rs | words | 4 | volumes
 mxv/src/archive/failure/steps.rs | name | 1 | workspace
+mxv/src/archive/remove.rs | words | 1 | &crate::verbs::services_clause(services.as_deref())
+mxv/src/archive/remove.rs | words | 1 | &stopped::removal_clause(&stopped)
+mxv/src/archive/remove.rs | words | 1 | &volumes_clause(&names)
+mxv/src/archive/remove.rs | words | 1 | failure
+mxv/src/archive/remove.rs | name | 1 | name
+mxv/src/archive/restore.rs | name | 1 | name
+mxv/src/archive/restore_result.rs | name | 1 | commit
+mxv/src/archive/result.rs | item | 1 | checkout.folder
+mxv/src/archive/result.rs | name | 1 | commit
+mxv/src/archive/run.rs | words | 1 | &volumes_clause(volumes)
+mxv/src/archive/run.rs | words | 1 | and_list(&folders)
+mxv/src/archive/run.rs | number | 1 | counted(count, "ignored file", "ignored files")
+mxv/src/archive/run.rs | name | 1 | name
+mxv/src/archive/run.rs | words | 1 | printable(warning)
+mxv/src/archive/run.rs | name | 1 | running.join(", ")
+mxv/src/archive/run.rs | words | 1 | uncommitted.join(", ")
+mxv/src/archive/run.rs | words | 1 | volumes_clause(volumes)
+mxv/src/archive/run.rs | name | 1 | workspace.name
 mxv/src/archive/stopped.rs | words | 1 | &first_deleted(stopped, "that directory")
 mxv/src/archive/stopped.rs | name | 1 | archive.name
 mxv/src/archive/stopped.rs | words | 1 | branch

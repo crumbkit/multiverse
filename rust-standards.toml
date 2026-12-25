@@ -207,7 +207,6 @@ paths = [
   "crates/multiverse/src/runs/phased.rs",
   "crates/multiverse/src/store.rs",
   "crates/multiverse/src/workspaces.rs",
-  "crates/mxv/src/archive.rs",
   "crates/mxv/src/failures.rs",
   "crates/mxv/src/proxy.rs",
   "crates/mxv/src/rows.rs",
@@ -216,5 +215,5 @@ paths = [
   "crates/phase/src/sandbox.rs",
 ]
 owner = "the owner"
-reason = "These 18 production files were over 1,000 lines when the exception was written. Splitting each by responsibility is work of its own, and the `file-size-ratchet` decision stops each from growing meanwhile."
+reason = "These 17 production files were over 1,000 lines when the exception was written. Splitting each by responsibility is work of its own, and the `file-size-ratchet` decision stops each from growing meanwhile."
 correction = "Split a file below 1,000 lines and remove it from this list and from OVER_THE_LINE_LIMIT in crates/mxv/tests/standards.rs in the same change. Delete the exception when the list is empty."

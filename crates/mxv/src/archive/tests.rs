@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use multiverse::phase::host::TableEntry;
 
 use super::failure::{Finisher, Given, Holder, Occupant, PinHolder, Repair, repair_texts};
-use super::{ArchiveFailure, ancestors, finish_question, volumes_clause};
+use super::outsider::ancestors;
+use super::run::finish_question;
+use super::{ArchiveFailure, volumes_clause};
 use crate::failures::rendered;
 
 fn entry(pid: u32, parent: u32) -> TableEntry {

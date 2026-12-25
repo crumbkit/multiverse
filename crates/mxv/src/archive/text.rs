@@ -7,13 +7,12 @@ use std::path::Path;
 
 use multiverse::{KEPT_NAMESPACE, in_quotes, printable};
 
-use super::{
-    ArchiveResult, DisposableRow, IgnoredRow, KeptRow, LifecycleState, PutBackRow, RestoreResult,
-    and_list, counted,
-};
+use super::restore_result::{PutBackRow, RestoreResult};
+use super::result::{ArchiveResult, DisposableRow, IgnoredRow, KeptRow};
+use super::{and_list, counted};
 use crate::calls;
 use crate::command;
-use crate::rows::left_directory;
+use crate::rows::{LifecycleState, left_directory};
 use crate::units::Size;
 
 #[cfg(test)]
