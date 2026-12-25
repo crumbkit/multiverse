@@ -20,6 +20,9 @@ use crate::service::Service;
 /// The prefix of the variables that name the workspace's ports and routes.
 const VARIABLE_PREFIX: &str = "MXV_";
 
+/// The prefixes of the variables that phase gives no process.
+const LOADER_PREFIXES: [&str; 2] = ["LD_", "DYLD_"];
+
 /// Checks the task `name` and returns its name and the task. Its `needs`
 /// name services of `services` or of `joined`, and its `starmap` a file in
 /// `root`.
@@ -85,7 +88,8 @@ pub(super) fn check_task(
 }
 
 /// Checks the `secrets` of the task `task` and returns them: each is the name
-/// of a variable, is listed once, and is none that mxv gives the task itself.
+/// of a variable, is listed once, and is none that mxv gives the task itself or
+/// that no process receives.
 fn check_secrets(
     errors: &Errors<'_>,
     task: &str,
@@ -99,6 +103,11 @@ fn check_secrets(
             "twice"
         } else if gives(name) {
             "in `secrets`, and mxv gives the task that variable itself"
+        } else if LOADER_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            "in `secrets`, and a name that starts with LD_ or DYLD_ configures the dynamic loader, so no task receives it"
         } else {
             secrets.push(name.clone());
             continue;

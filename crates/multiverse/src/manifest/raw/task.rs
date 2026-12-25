@@ -26,7 +26,8 @@ pub(in crate::manifest) struct RawTask {
     /// The secrets that `mxv run` gives it, each a variable that its starmap
     /// file declares with `source = "secret"` and a bind, or with a `source` in
     /// `secrets.<NAME>`. A person approves them for the task first. It may not
-    /// list PATH, HOME, AI_AGENT or a variable that starts with MXV_, and with
+    /// list PATH, HOME, AI_AGENT or a variable that starts with MXV_, LD_ or
+    /// DYLD_, and with
     /// `needs`, no variable that starts with AWS_ or that a service sets, nor
     /// with a postgres service one that starts with PG.
     #[serde(default)]

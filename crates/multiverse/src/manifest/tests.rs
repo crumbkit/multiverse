@@ -2068,6 +2068,8 @@ fn a_secret_of_a_task_that_is_no_variable_a_repeat_or_mxv_s_own_fails_with_its_l
         ("\"HOME\"", own),
         ("\"AI_AGENT\"", own),
         ("\"MXV_PORT_WEB\"", own),
+        ("\"LD_PRELOAD\"", "configures the dynamic loader"),
+        ("\"DYLD_LIBRARY_PATH\"", "configures the dynamic loader"),
     ] {
         let (line, message) = invalid(&report(&format!("secrets = [{secrets}]")));
         assert_eq!(line, Some(3), "{secrets}");
