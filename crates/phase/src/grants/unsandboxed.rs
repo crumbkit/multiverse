@@ -1,7 +1,7 @@
 //! The apps of a growth that would run outside the sandbox, which a question
-//! repeats after its list.
+//! repeats after its list, and the checkout that declares each app.
 
-use super::{Asked, Grant, Growth};
+use super::{Asked, Grant, GrantPlace, Growth};
 use crate::name::AppName;
 
 impl Growth {
@@ -14,6 +14,13 @@ impl Growth {
                 matches!(asked, Asked::New(Grant::Unsandboxed) | Asked::Unsandboxed)
             })
             .map(|(app, _)| app)
+    }
+
+    /// Returns the checkout of `app`, or `None` when its request named none or
+    /// this growth does not hold it.
+    #[must_use]
+    pub fn place(&self, app: &AppName) -> Option<&GrantPlace> {
+        self.places.get(app)
     }
 
     /// Returns how many apps would run outside the sandbox if this growth
