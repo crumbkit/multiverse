@@ -1657,8 +1657,8 @@ phase/src/plan/check/process_problem.rs | system | 1 | status
 phase/src/plan/probe.rs | text | 1 | &self.0
 phase/src/random.rs | value | 1 | byte
 phase/src/record.rs | name | 1 | &self.0
-phase/src/record/docker.rs | value | 1 | line.get(..end).unwrap_or_default()
-phase/src/record/docker.rs | words | 2 | message
+phase/src/record/docker/error.rs | value | 1 | line.get(..end).unwrap_or_default()
+phase/src/record/docker/error.rs | words | 2 | message
 phase/src/record/process.rs | words | 2 | call
 phase/src/record/process.rs | system | 4 | error
 phase/src/record/process.rs | number | 1 | expected
