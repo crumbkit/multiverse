@@ -262,6 +262,35 @@ fn an_approval_that_is_gone_at_the_read_reads_nothing() {
 }
 
 #[test]
+fn a_starmap_file_with_a_mode_or_a_group_of_other_variables_gives_a_task_its_secret() {
+    let setting = |name: &str| {
+        variable(name, "source = \"setting\"")
+            .replace("withheld", "shown")
+            .replace("\"required\"", "\"optional\"")
+    };
+    let mode = "[mode]\nvariable = \"APP_ENV\"\nproduction = [\"production\"]\n\n";
+    let group = "[groups.shop]\nvariables = [\"TOKEN\", \"SHOP_USER\"]\n\n";
+    let others = [secret("TOKEN"), setting("APP_ENV"), setting("SHOP_USER")].concat();
+    for tables in [mode.to_owned(), group.to_owned(), [mode, group].concat()] {
+        let mut setup = Setup::new(MANIFEST, &[tables.as_str(), &others].concat());
+        setup.approve();
+        let (runs, workspace) = (setup.runs.clone(), setup.workspace.clone());
+        let (lock, mut prepared) = setup.prepared();
+
+        assert_eq!(
+            read(&runs, &workspace, &lock, &mut prepared),
+            Ok(Vec::new()),
+            "{tables}"
+        );
+        let ended = prepared.run(&mut Open, false, None).unwrap();
+        assert!(
+            matches!(&ended, TaskEnd::Exited(end) if end.status == phase::ChildStatus::Code(7)),
+            "{tables}: {ended:?}"
+        );
+    }
+}
+
+#[test]
 fn the_lock_of_another_workspace_reads_nothing() {
     let mut setup = Setup::new(MANIFEST, &secret("TOKEN"));
     setup.approve();

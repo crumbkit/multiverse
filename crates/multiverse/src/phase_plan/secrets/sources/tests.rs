@@ -979,10 +979,9 @@ fn a_read_that_starts_after_the_units_deadline_does_not_run_and_a_later_unit_run
 }
 
 #[test]
-fn a_secret_source_re_parse_failure_names_codes_only() {
-    // The group lists GH_TOKEN, so removing GH_TOKEN, whose value the
-    // `[secrets.*]` table's source gives, leaves a group that names a
-    // variable the file no longer declares.
+fn a_secret_source_takes_its_variable_and_the_group_that_lists_it_out_of_the_spec() {
+    // The value of GH_TOKEN comes from the `[secrets.*]` table's source, so
+    // starmap reads the file without it, and refuses a group that names it.
     let spec = starmap::Spec::parse(
         r#"[variables.GH_TOKEN]
 purpose = "The token that the app calls GitHub with."
@@ -1011,15 +1010,11 @@ variables = ["GH_TOKEN", "GH_USER"]
         chosen_by: "/work/triage/mxv.toml".into(),
     }];
 
-    let failure = super::without("web", spec, &declared).unwrap_err();
+    let left = super::without("web", spec, &declared).unwrap();
 
-    assert_eq!(
-        failure.message,
-        "the secret sources of mxv.toml cannot replace the binds of the starmap file of `web`: starmap rejected the result (starmap::spec::group_undeclared); check the manifest's secret sources and the starmap binds"
-    );
-    for part in ["acme-vault", "harness-client", "op://"] {
-        assert!(!failure.message.contains(part), "{}", failure.message);
-    }
+    let names: Vec<&str> = left.variables().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["GH_USER"]);
+    assert_eq!(left.groups().count(), 0);
 }
 
 /// Returns what the unit `web` receives, by variable, when `aws` prints `first`

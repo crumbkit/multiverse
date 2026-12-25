@@ -86,7 +86,10 @@ pub(super) fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<S
 }
 
 /// Returns `spec` with only the variables that `keep` holds for, so starmap
-/// reads no store for another one.
+/// reads no store for another one. It also drops the `[mode]` table when its
+/// variable goes, and each group that loses a member, because starmap refuses
+/// a table that names a variable the file does not declare. Neither decides a
+/// value: starmap-resolve takes the mode from its caller and reads no group.
 ///
 /// starmap 0.4 cannot remove a variable from a parsed [`Spec`], so this edits
 /// the spec's TOML and parses it again, as [`with_chosen`] does.
@@ -105,6 +108,18 @@ pub(super) fn keeping(spec: Spec, keep: impl Fn(&str) -> bool) -> Result<Spec, S
         .and_then(toml::Value::as_table_mut)
     {
         declared.retain(|variable, _| keep(variable));
+    }
+    let kept = |name: Option<&toml::Value>| name.and_then(toml::Value::as_str).is_some_and(&keep);
+    if let Some(mode) = table.get("mode")
+        && !kept(mode.get("variable"))
+    {
+        table.remove("mode");
+    }
+    if let Some(groups) = table.get_mut("groups").and_then(toml::Value::as_table_mut) {
+        groups.retain(|_, group| {
+            let members = group.get("variables").and_then(toml::Value::as_array);
+            members.is_some_and(|members| members.iter().all(|member| kept(Some(member))))
+        });
     }
     let text = toml::to_string(&table).map_err(|error| error.to_string())?;
     // starmap's own message may quote a bind's value, so only its codes
