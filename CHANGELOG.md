@@ -157,6 +157,15 @@ workspace may need to act on.
   `from`. `Runs::outside`, `Outside`, `PermissionAsk::units` and
   `AskedUnit` are new too. mxv-phase: `SecretRequest::place`, `Growth::place`,
   `GrantScope::entry_place` and `Grants::unsandboxed_apps` are new.
+- `mxv run TASK` starts the services whose variables the task receives,
+  waits until they are ready, and then runs the task. It says so in one line
+  on standard error, and the services run until `mxv down`. Before, it
+  started nothing, and a task failed to connect. A declared task without
+  `needs` starts none. While another mxv command holds the workspace,
+  `mxv run TASK` and `mxv exec -- COMMAND` now wait up to 600 seconds in
+  place of 5.
+- `mxv exec -- COMMAND` still starts no services, and now names a stopped
+  one and the command that starts it.
 
 ### Fixed
 
