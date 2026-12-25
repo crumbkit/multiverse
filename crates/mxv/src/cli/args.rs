@@ -1,0 +1,327 @@
+//! The arguments of mxv's verbs, except those that a verb's own module
+//! holds.
+
+use std::path::PathBuf;
+
+use clap::{ArgGroup, Args};
+use crumbkit::{DryRun, Page, Yes};
+
+use super::repos::Repos;
+use crate::units::parse_age;
+
+/// The arguments of `mxv ports reset`.
+#[derive(Debug, Args)]
+pub(crate) struct PortsResetArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+
+    /// The ports of the manifest to reallocate, which default to every port
+    #[arg(value_name = "PORT")]
+    pub(crate) ports: Vec<String>,
+}
+
+/// The arguments of `mxv new`.
+#[derive(Debug, Args)]
+pub(crate) struct NewArgs {
+    /// The workspace's name, which also names its directory and its branch
+    pub(crate) name: String,
+
+    /// The repositories to check out, each with the folder that an --as gives it.
+    #[command(flatten)]
+    pub(crate) repos: Repos,
+
+    /// Clone no ignored directory, such as node_modules/
+    #[arg(
+        long,
+        long_help = "Clone none of the repositories' ignored directories, such as node_modules/, into the new checkouts"
+    )]
+    pub(crate) no_clone: bool,
+
+    /// Copy FILE in as the workspace manifest
+    #[arg(
+        long,
+        value_name = "FILE",
+        long_help = "Copy FILE into the new workspace as its workspace manifest, <ROOT>/<NAME>/mxv.toml, in place of a template"
+    )]
+    pub(crate) manifest: Option<PathBuf>,
+
+    /// Update board mount BOARD:PATH when swept
+    #[arg(long, value_name = "MOUNT", value_parser = board_mount, action = clap::ArgAction::Append, value_delimiter = ',')]
+    pub(crate) board_mount: Vec<multiverse::BoardMount>,
+
+    /// Skip the sweep of merged workspaces
+    #[arg(long)]
+    pub(crate) no_sweep: bool,
+
+    /// Print the workspace that the command would create, and create nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+}
+
+/// Reads one `--board-mount` as the board's directory, a colon and the mount's path in the board.
+fn board_mount(text: &str) -> Result<multiverse::BoardMount, String> {
+    let (board, path) = text
+        .rsplit_once(':')
+        .ok_or("expected BOARD:PATH, such as /home/you/board:/repos/app")?;
+    if !std::path::Path::new(board).is_absolute() || !path.starts_with('/') {
+        return Err("BOARD must be an absolute directory and PATH must start with /".to_owned());
+    }
+    Ok(multiverse::BoardMount::new(
+        std::path::PathBuf::from(board),
+        path.to_owned(),
+    ))
+}
+
+/// The arguments of `mxv add`.
+#[derive(Debug, Args)]
+pub(crate) struct AddArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+
+    /// The git repository to check out, any directory inside it, or an origin URL
+    #[arg(long, value_name = "PATH|ORIGIN", required_unless_present = "needed")]
+    pub(crate) repo: Option<PathBuf>,
+
+    /// The checkout's folder, which defaults to the repository's name
+    #[arg(long = "as", value_name = "FOLDER")]
+    pub(crate) folder: Option<String>,
+
+    /// Clone none of the repository's ignored directories, such as node_modules/, into the new checkout
+    #[arg(long)]
+    pub(crate) no_clone: bool,
+
+    /// Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
+    #[arg(long, value_name = "FILE")]
+    pub(crate) manifest: Option<PathBuf>,
+
+    /// Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added
+    #[arg(long, conflicts_with_all = ["repo", "folder"])]
+    pub(crate) needed: bool,
+
+    /// Print the workspace that the command would make, and change nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+}
+
+/// The arguments of `mxv cd`.
+#[derive(Debug, Args)]
+pub(crate) struct CdArgs {
+    /// The name of the workspace
+    pub(crate) name: String,
+
+    /// The folder of one of the workspace's checkouts, whose directory to print in place of the workspace's
+    #[arg(value_name = "CHECKOUT")]
+    pub(crate) checkout: Option<String>,
+}
+
+/// The arguments of `mxv remove`.
+#[derive(Debug, Args)]
+pub(crate) struct RemoveArgs {
+    /// The name of the workspace to remove
+    pub(crate) name: String,
+
+    /// Delete the archive of this name and its pins, instead of a workspace
+    #[arg(long, conflicts_with_all = ["force", "delete_unmerged"])]
+    pub(crate) archived: bool,
+
+    /// Discard uncommitted changes, untracked files, ignored files such as .env and a clone's stashes, and stop running units; an unmerged branch and the workspace's volumes are still kept
+    #[arg(long)]
+    pub(crate) force: bool,
+
+    /// Delete the workspace's docker volumes and the data in them
+    #[arg(long)]
+    pub(crate) delete_volumes: bool,
+
+    /// Delete branches with unmerged commits, commits on a detached HEAD, and a clone's commits that origin does not hold
+    #[arg(long)]
+    pub(crate) delete_unmerged: bool,
+
+    /// Print what the command would remove, and remove nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+
+    /// Remove the workspace without asking.
+    #[command(flatten)]
+    pub(crate) yes: Yes,
+}
+
+/// The arguments of `mxv list`.
+#[derive(Debug, Args)]
+pub(crate) struct ListArgs {
+    /// How many workspaces to print.
+    #[command(flatten)]
+    pub(crate) page: Page<25, 100>,
+
+    /// Measure each workspace's size on disk and its disposable size, which reads every file of every workspace on the page
+    #[arg(long)]
+    pub(crate) sizes: bool,
+
+    /// List the archived workspaces instead
+    #[arg(long, conflicts_with = "sizes")]
+    pub(crate) archived: bool,
+}
+
+/// The arguments of `mxv sweep`.
+#[derive(Debug, Args)]
+pub(crate) struct SweepArgs {
+    /// Print the workspaces that the command would archive, and archive nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+
+    /// Archive the merged workspaces without asking.
+    #[command(flatten)]
+    pub(crate) yes: Yes,
+}
+
+/// The arguments of `mxv clean`.
+#[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("selection")
+        .required(true)
+        .args(["names", "all", "over_limit"])
+))]
+pub(crate) struct CleanArgs {
+    /// The names of the workspaces to clean, separated by spaces
+    #[arg(value_name = "NAME", num_args = 1..=100)]
+    pub(crate) names: Vec<String>,
+
+    /// Run every pass for every workspace
+    #[arg(long, conflicts_with_all = ["names", "over_limit"])]
+    pub(crate) all: bool,
+
+    /// Clean idle workspaces, oldest first, until the disposable directories of every workspace take no more than the config file's max_disposable
+    #[arg(long, conflicts_with = "names")]
+    pub(crate) over_limit: bool,
+
+    /// How long a checkout must go unmodified to count as idle, such as 7d, 36h or 0s; it defaults to the config file's clean_idle, or else 7d
+    #[arg(long, value_name = "AGE", value_parser = parse_age)]
+    pub(crate) idle: Option<std::time::Duration>,
+
+    /// With --yes, also delete the paths that only mxv.toml declares disposable
+    ///
+    /// --yes alone keeps each path that only a repository's own mxv.toml declares disposable, because no person confirmed it.
+    #[arg(long)]
+    pub(crate) disposable: bool,
+
+    /// Print what the command would delete, and delete nothing.
+    #[command(flatten)]
+    pub(crate) dry_run: DryRun,
+
+    /// Delete without asking.
+    #[command(flatten)]
+    pub(crate) yes: Yes,
+}
+
+/// The arguments of `mxv show`.
+#[derive(Debug, Args)]
+pub(crate) struct ShowArgs {
+    /// The names of the workspaces to show, separated by spaces
+    #[arg(required = true, value_name = "NAME", num_args = 1..=100)]
+    pub(crate) names: Vec<String>,
+}
+
+/// The arguments of `mxv up`, `mxv down` and `mxv restart`.
+#[derive(Debug, Args)]
+pub(crate) struct ProcessesArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+
+    /// The units, which default to every unit. `mxv up` also takes a service unit that `mxv status` lists, such as mxv-postgres, or a [service.<name>] key, and either starts every service of the manifest alone. `mxv down` takes a service unit and refuses a [service.<name>] key, and `mxv restart` refuses both
+    #[arg(value_name = "UNIT")]
+    pub(crate) processes: Vec<String>,
+}
+
+/// The arguments of `mxv preflight`.
+#[derive(Debug, Args)]
+pub(crate) struct PreflightArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+}
+
+/// The arguments of `mxv status`.
+#[derive(Debug, Args)]
+pub(crate) struct StatusArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+}
+
+/// The arguments of `mxv exec`.
+#[derive(Debug, Args)]
+pub(crate) struct ExecArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+
+    /// The folder of the checkout to run the command at the top of, when the command line names no UNIT
+    #[arg(long, value_name = "CHECKOUT", conflicts_with = "process")]
+    pub(crate) repo: Option<String>,
+
+    /// Ask deadband for no place, when the command line names no UNIT
+    #[arg(long, conflicts_with = "process")]
+    pub(crate) no_gate: bool,
+
+    /// The running unit in whose context the command runs, which defaults to running it on the host in the workspace
+    #[arg(value_name = "UNIT")]
+    pub(crate) process: Option<String>,
+
+    /// The command's program and its arguments, after `--`
+    #[arg(value_name = "COMMAND", last = true, required = true, num_args = 1..)]
+    pub(crate) command: Vec<String>,
+}
+
+/// The arguments of `mxv run`.
+#[derive(Debug, Args)]
+pub(crate) struct RunArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+
+    /// The folder of the checkout whose task to run, which a name found in several checkouts needs
+    #[arg(long, value_name = "CHECKOUT")]
+    pub(crate) repo: Option<String>,
+
+    /// The task, which defaults to listing the tasks, then the words to add to its command. Every word after the task belongs to the task, flags too.
+    #[arg(
+        value_name = "TASK",
+        trailing_var_arg = true,
+        allow_hyphen_values = true
+    )]
+    pub(crate) words: Vec<String>,
+}
+
+impl RunArgs {
+    /// Returns the task's name, or `None` when the command line names none.
+    pub(crate) fn task(&self) -> Option<&String> {
+        self.words.first()
+    }
+
+    /// Returns the words to add to the task's command.
+    pub(crate) fn task_words(&self) -> &[String] {
+        self.words.get(1..).unwrap_or_default()
+    }
+}
+
+/// The arguments of `mxv logs`.
+#[derive(Debug, Args)]
+pub(crate) struct LogsArgs {
+    /// The workspace, which defaults to the one that holds the current directory
+    #[arg(short, long, value_name = "WORKSPACE")]
+    pub(crate) workspace: Option<String>,
+
+    /// The unit whose log to print
+    #[arg(value_name = "UNIT")]
+    pub(crate) process: String,
+
+    /// Keep printing each line that the unit writes, until interrupted
+    #[arg(short, long)]
+    pub(crate) follow: bool,
+
+    /// How many of the log's last lines to print first
+    #[arg(long, value_name = "N", default_value_t = 50)]
+    pub(crate) lines: usize,
+}

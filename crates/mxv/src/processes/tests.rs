@@ -14,8 +14,11 @@ use crumbkit::Failure as _;
 use multiverse::phase::{Grant, Grants, Growth, Permissions};
 use multiverse::{Manifest, Reclaimed, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
 
-use super::{Context, ask_person, question, selection};
+use super::Context;
+use super::grant_question::ask_person;
+use super::up::selection;
 use crate::failures::WORKSPACE_NOT_FOUND;
+use crate::grants::question;
 use crate::testing::{Answers, write};
 
 /// Returns what a new sandboxed unit `api` that writes `target`, and a new

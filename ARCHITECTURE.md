@@ -31,7 +31,7 @@ clippy.toml denies a direct read of the clock, a read or open of a file, a listi
 
 ## `mxv up`
 
-1. `processes::up` in `crates/mxv/src/processes.rs` loads the context, takes the workspace lock through `Runs::lock`, and reads the reclaim mark.
+1. `processes::up` in `crates/mxv/src/processes/up.rs` loads the context, takes the workspace lock through `Runs::lock`, and reads the reclaim mark.
 2. `Building::build` in `crates/mxv/src/processes/building.rs` calls `Runs::build` in `crates/multiverse/src/runs/phased/build.rs`, which runs each `build` command. `Admission` in `crates/mxv/src/admission.rs` asks deadband for a place first, and then opens the builds' cancel flag to the signal thread of `crates/mxv/src/signals.rs`, the only place in mxv that takes signals. A passed build yields a `BuildsPassed` token that borrows the lock and carries the cancel flag to `Runs::up`.
 3. `processes::start` calls `Runs::up` in `crates/multiverse/src/runs/phased.rs`. `Runs::prepared` gives the workspace its stable id and ports through `Runs::assign_ports`, and `phase_plan::build` produces a `phase::Plan`.
 4. `Runs::up` calls `Phase::up` in `crates/phase/src/phase/operations.rs`. The plan names variables and holds no value. Values reach phase through an `EnvironmentSource`.

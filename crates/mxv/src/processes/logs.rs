@@ -7,7 +7,8 @@ use std::process::ExitCode;
 use crumbkit::Run;
 use multiverse::phase::Cancel;
 
-use super::{LOGS, TOUCH_EVERY, context, manifest_or_error};
+use super::manifest::manifest_or_error;
+use super::{LOGS, TOUCH_EVERY, context};
 use crate::cli::LogsArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;

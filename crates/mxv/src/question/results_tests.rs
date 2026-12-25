@@ -202,7 +202,7 @@ const WRITTEN: &[Prose] = &[
     prose("next.rs", "mxv new did not finish", TELLS),
     prose("next.rs", "mxv reclaim stopped units", TELLS),
     prose("preflight.rs", "another `mxv preflight` holds", FAILS),
-    prose("processes.rs", "mxv new did not finish", TELLS),
+    prose("processes/down.rs", "mxv new did not finish", TELLS),
     prose("proxy.rs", "`mxv up` serves each route", TELLS),
     prose("reclaim.rs", "mxv unpin lets reclaim stop it", TELLS),
     prose("reclaim.rs", "the idle age of mxv clean", TELLS),
@@ -214,8 +214,8 @@ const WRITTEN: &[Prose] = &[
     prose("rows.rs", "so mxv reclaim never stops it", TELLS),
     prose("run.rs", "mxv run hands the terminal", FAILS),
     prose("run/failure.rs", "mxv run hands the terminal", FAILS),
-    prose("run_failures.rs", "`mxv down`", FAILS),
-    prose("run_failures.rs", "`mxv up` stopped", FAILS),
+    prose("run_failures/message.rs", "`mxv down`", FAILS),
+    prose("run_failures/message.rs", "`mxv up` stopped", FAILS),
     prose("sweep.rs", "`mxv new` names it", TELLS),
     prose("verbs.rs", "`mxv up` fails with", TELLS),
 ];
@@ -248,7 +248,7 @@ fn no_text_writes_a_next_command_as_prose() {
         let file = path.strip_prefix(&root).unwrap().to_str().unwrap();
         // The help pages describe the commands, and `next` alone makes the
         // steps of a listing.
-        let help = ["cli.rs", "environment.rs"].contains(&file);
+        let help = ["cli/help.rs", "environment.rs"].contains(&file);
         for line in std::fs::read_to_string(&path).unwrap().lines() {
             let code = line.trim_start();
             if code.starts_with("//") || code.starts_with("reason = ") {
