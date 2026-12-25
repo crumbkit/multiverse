@@ -20,6 +20,7 @@ use crate::cli::RunArgs;
 use crate::environment::Environment;
 use crate::exec::{ExecFailure, finish};
 use crate::processes::{self, Interrupted};
+use crate::run_failures::MiseTask;
 use crate::signals::Kind;
 
 mod failure;
@@ -126,7 +127,13 @@ fn run_task(
     } else {
         start
     };
-    let ready = Ready::prepare(&runs, &mut context, environment, start)?;
+    let mise_task = matches!(found.reference, TaskRef::Mise(_)).then(|| MiseTask {
+        repo: args.repo.clone(),
+        words: std::iter::once(name.to_owned())
+            .chain(args.task_words().iter().cloned())
+            .collect(),
+    });
+    let ready = Ready::prepare(&runs, &mut context, environment, start, mise_task)?;
     if args.no_services {
         processes::warn_left_out(&ready.prepared);
         // The person chose to run without the start, so a check that fails

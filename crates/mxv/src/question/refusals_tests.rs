@@ -170,7 +170,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             DetachedListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = 1, log = none() }
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
-            Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned() }
+            Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned(), mise_task = None }
             PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], asks = vec![told()], declined = false, units = vec![checked::<AppName>()], restart = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
             Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { error, workspace }

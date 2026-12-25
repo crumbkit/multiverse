@@ -155,6 +155,15 @@ impl Setup {
         fs::remove_file(self.root().join("bin/redis-server")).unwrap();
     }
 
+    /// Puts a fake `mise` on `PATH` whose one task, `check`, prints its
+    /// arguments and exits with 7.
+    fn fake_mise(&self) {
+        self.fake(
+            "mise",
+            "if [ \"$1\" = tasks ]; then echo '[{\"name\":\"check\"}]'; else shift 2; echo \"ran $*\"; exit 7; fi",
+        );
+    }
+
     /// Runs `mxv <args>`.
     fn mxv(&self, args: &[&str]) -> Output {
         self.start(env!("CARGO_BIN_EXE_mxv"), args)
@@ -322,6 +331,58 @@ fn a_task_that_needs_the_missing_program_is_refused_and_does_not_run() {
     assert!(!shown.contains("is left out"), "{shown}");
     assert!(!setup.checkout("app").join("ran").exists());
     assert_eq!(setup.pid("mxv-services"), None);
+}
+
+#[test]
+fn a_mise_task_is_refused_with_a_step_that_runs_it_without_services() {
+    let setup = Setup::new(SERVICES);
+    setup.fake_mise();
+
+    let refused = setup.mxv(&["run", "-w", NAME, "check", "--", "--fast", "two words"]);
+
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let shown = stderr(&refused);
+    assert!(shown.contains("mxv::service::binary_missing"), "{shown}");
+    let step = printed_command(&shown, "mxv run ");
+    assert!(
+        step.starts_with("mxv run --workspace triage --no-services check"),
+        "{step}"
+    );
+
+    let output = setup.paste(&step);
+
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert!(
+        stdout(&output).starts_with("ran ") && stdout(&output).ends_with("--fast two words\n"),
+        "{output:?}"
+    );
+    assert!(stderr(&output).contains(LEFT_OUT), "{output:?}");
+}
+
+#[test]
+fn the_step_of_a_mise_task_that_two_checkouts_have_names_the_checkout_that_was_given() {
+    let setup = Setup::of(&["--repo", "app", "--repo", "app", "--as", "second"]);
+    setup.write_manifest("app", SERVICES);
+    setup.fake_mise();
+
+    let refused = setup.mxv(&["run", "-w", NAME, "--repo", "second", "check"]);
+
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let output = setup.paste(&printed_command(&stderr(&refused), "mxv run "));
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+}
+
+#[test]
+fn a_mise_task_with_a_word_that_no_command_line_prints_gets_no_step_that_runs_it() {
+    let setup = Setup::new(SERVICES);
+    setup.fake_mise();
+
+    let refused = setup.mxv(&["run", "-w", NAME, "check", "\u{1b}[2J"]);
+
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let shown = stderr(&refused);
+    assert!(shown.contains("mxv::service::binary_missing"), "{shown}");
+    assert!(!shown.contains("--no-services"), "{shown}");
 }
 
 #[test]

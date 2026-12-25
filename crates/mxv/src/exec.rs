@@ -166,7 +166,7 @@ fn run_in_workspace(
     .without_starting_services();
     let workspace = context.workspace.name.to_string();
     let runs = context.runs.clone();
-    let ready = Ready::prepare(&runs, &mut context, environment, start)?;
+    let ready = Ready::prepare(&runs, &mut context, environment, start, None)?;
     processes::warn_left_out(&ready.prepared);
     // The command may need none of the services, so a check that fails says
     // nothing and does not stop it.

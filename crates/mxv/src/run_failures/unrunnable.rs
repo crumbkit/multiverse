@@ -44,23 +44,87 @@ pub(super) fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
     }
 }
 
+/// A mise task as the caller of `mxv run` named it.
+#[derive(Debug)]
+pub(crate) struct MiseTask {
+    /// The folder that `--repo` gave, which a task that several checkouts
+    /// have needs.
+    pub(crate) repo: Option<String>,
+    /// The task's name and the words after it, which belong to the task.
+    pub(crate) words: Vec<String>,
+}
+
+impl MiseTask {
+    /// Returns the step that runs the task in `workspace` and starts no
+    /// service, or `None` when a word holds a character that no command line
+    /// prints.
+    fn without_services(&self, workspace: &str) -> Option<Recovery> {
+        let run = Call::new(&["run"]).value("workspace", workspace);
+        let run = match &self.repo {
+            Some(repo) => run.value("repo", repo),
+            None => run,
+        };
+        let run = self
+            .words
+            .iter()
+            .fold(run.flag("no_services"), |run, word| {
+                run.value("words", word)
+            });
+        crate::calls::prints(&run).then(|| {
+            Recovery::after(
+                "check that the task uses none of the workspace's services",
+                Then::Run(run),
+            )
+        })
+    }
+}
+
 impl RunFailure {
     /// Returns the failure of `unrunnable`, a plan of `workspace` that phase
     /// cannot run.
     pub(crate) fn unrunnable(workspace: String, unrunnable: Unrunnable) -> Self {
+        Self::unrunnable_task(workspace, unrunnable, None)
+    }
+
+    /// Returns the failure [`RunFailure::unrunnable`] of a `mxv run` of the
+    /// mise task `task`, or of any other command when it is `None`.
+    pub(crate) fn unrunnable_task(
+        workspace: String,
+        unrunnable: Unrunnable,
+        task: Option<MiseTask>,
+    ) -> Self {
         Self::Unrunnable {
             kind: Box::new(unrunnable.kind),
             workspace,
             unit: unrunnable.unit,
             message: unrunnable.message,
+            mise_task: task.map(Box::new),
         }
     }
 }
 
 /// Returns the steps of a plan of `workspace` that phase cannot run, by its
-/// `kind`. A refusal of binds whose needs name repositories that the
-/// workspace has no checkout of adds the repositories with `mxv add`.
-pub(super) fn unrunnable_steps(kind: &UnrunnableKind, workspace: &str) -> Steps {
+/// `kind`. When this machine cannot start a service and the command was the
+/// `mise_task`, the second step runs the task without its services, before
+/// any step that loses data.
+pub(super) fn unrunnable_steps(
+    kind: &UnrunnableKind,
+    workspace: &str,
+    mise_task: Option<&MiseTask>,
+) -> Steps {
+    let mut steps = steps_of(kind, workspace);
+    let step = mise_task
+        .filter(|_| kind.is_of_a_service())
+        .and_then(|task| task.without_services(workspace));
+    steps.alternatives.splice(0..0, step);
+    steps
+}
+
+/// Returns the steps of a plan of `workspace` that phase cannot run, by its
+/// `kind`, for any command. A refusal of binds whose needs name repositories
+/// that the workspace has no checkout of adds the repositories with
+/// `mxv add`.
+fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
     match kind {
         UnrunnableKind::ProvidedUnknown(binds) => binds_steps(
             workspace,
