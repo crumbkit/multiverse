@@ -7,7 +7,8 @@ use multiverse::{
     AskedSecret, Manifest, PermissionAsk, SecretAsk, SecretSource, Unit, in_quotes, printable,
 };
 
-use super::{Waiting, and_list};
+use super::and_list;
+use super::waiting::Waiting;
 use crate::archive::counted;
 use crate::failures::shown;
 use crate::question::ending::{self, Screen};

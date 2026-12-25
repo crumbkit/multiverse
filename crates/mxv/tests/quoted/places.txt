@@ -1034,26 +1034,21 @@ mxv/src/failures/unfinished.rs | words | 1 | stop
 mxv/src/failures/unfinished.rs | words | 1 | sweeps("That repair", !self.left.volumes.is_empty(), KEEPS_ASIDE)
 mxv/src/failures/unfinished.rs | words | 1 | them
 mxv/src/failures/unfinished.rs | words | 1 | when
-mxv/src/grants.rs | words | 2 | after
-mxv/src/grants.rs | words | 2 | and_list(workspaces)
-mxv/src/grants.rs | number | 2 | count
-mxv/src/grants.rs | words | 1 | head
 mxv/src/grants.rs | words | 1 | last
-mxv/src/grants.rs | value | 1 | lines.join("\n")
 mxv/src/grants.rs | name | 1 | names.join(" ")
-mxv/src/grants.rs | words | 3 | noun
-mxv/src/grants.rs | words | 1 | paths.join(", ")
-mxv/src/grants.rs | words | 1 | printable(&skipped.reason)
-mxv/src/grants.rs | name | 1 | printable(&skipped.workspace)
-mxv/src/grants.rs | words | 1 | printable(line)
-mxv/src/grants.rs | words | 1 | repository .paths() .iter() .map(|path| in_quotes(&shown(path))) .collect::<Vec<_>>() .join(", ")
 mxv/src/grants.rs | words | 1 | rest.join(", ")
-mxv/src/grants.rs | name | 1 | row.workspaces.join(", ")
-mxv/src/grants.rs | words | 1 | self.command
-mxv/src/grants.rs | words | 1 | spaces
-mxv/src/grants.rs | name | 1 | unit
-mxv/src/grants.rs | words | 1 | verb
-mxv/src/grants.rs | name | 1 | workspaces
+mxv/src/grants/list.rs | number | 2 | count
+mxv/src/grants/list.rs | words | 1 | head
+mxv/src/grants/list.rs | words | 2 | noun
+mxv/src/grants/list.rs | words | 1 | paths.join(", ")
+mxv/src/grants/list.rs | words | 1 | printable(&skipped.reason)
+mxv/src/grants/list.rs | name | 1 | printable(&skipped.workspace)
+mxv/src/grants/list.rs | words | 1 | printable(line)
+mxv/src/grants/list.rs | name | 1 | row.workspaces.join(", ")
+mxv/src/grants/list.rs | words | 1 | self.command
+mxv/src/grants/list.rs | words | 1 | spaces
+mxv/src/grants/list.rs | words | 1 | verb
+mxv/src/grants/list.rs | name | 1 | workspaces
 mxv/src/grants/questions.rs | words | 1 | &ending::ending(screen, &entries, rest, &last)
 mxv/src/grants/questions.rs | words | 1 | &printable(&line)
 mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, "Grant all of them?")
@@ -1077,6 +1072,12 @@ mxv/src/grants/questions.rs | words | 2 | read
 mxv/src/grants/questions.rs | name | 1 | source.store()
 mxv/src/grants/questions.rs | name | 5 | unit
 mxv/src/grants/questions.rs | name | 1 | variable
+mxv/src/grants/revoke.rs | words | 2 | after
+mxv/src/grants/revoke.rs | words | 2 | and_list(workspaces)
+mxv/src/grants/revoke.rs | value | 1 | lines.join("\n")
+mxv/src/grants/revoke.rs | words | 1 | noun
+mxv/src/grants/revoke.rs | words | 1 | repository .paths() .iter() .map(|path| in_quotes(&shown(path))) .collect::<Vec<_>>() .join(", ")
+mxv/src/grants/waiting.rs | name | 1 | unit
 mxv/src/lib.rs | name | 1 | app
 mxv/src/lib.rs | system | 2 | error
 mxv/src/lib.rs | name | 2 | failure.code

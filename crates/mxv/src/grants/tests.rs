@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use multiverse::{Checkout, Granting, Made, Runs, Store, Workspace, WorkspaceName, WorkspaceState};
 
-use super::{
-    GrantList, Selected, Skipped, batch_question, grant_with, question, revoke_with, waiting,
-};
+use super::revoke::revoke_with;
+use super::waiting::Skipped;
+use super::{GrantList, Selected, batch_question, grant_with, question, waiting};
 use crate::testing::{Answers, write};
 
 /// A unit that runs outside the sandbox.
