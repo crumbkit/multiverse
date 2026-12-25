@@ -2,8 +2,9 @@
 
 use crumbkit::{Call, Code, Recovery, Then};
 use multiverse::host_binary::BinaryRefusalCode;
-use multiverse::{BindTarget, UnrunnableKind};
+use multiverse::{BindTarget, Unrunnable, UnrunnableKind};
 
+use super::RunFailure;
 use super::hints::binds_steps;
 use crate::caller::CONTAINER_GOES;
 use crate::failures::RemoveFlags;
@@ -40,6 +41,19 @@ pub(super) fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
         // of its own.
         UnrunnableKind::Plan => MANIFEST_UNRUNNABLE,
         _ => MANIFEST_UNRUNNABLE,
+    }
+}
+
+impl RunFailure {
+    /// Returns the failure of `unrunnable`, a plan of `workspace` that phase
+    /// cannot run.
+    pub(crate) fn unrunnable(workspace: String, unrunnable: Unrunnable) -> Self {
+        Self::Unrunnable {
+            kind: Box::new(unrunnable.kind),
+            workspace,
+            unit: unrunnable.unit,
+            message: unrunnable.message,
+        }
     }
 }
 

@@ -219,13 +219,7 @@ fn run_in_process(
             .into());
         }
         ExecTarget::Unrunnable(unrunnable) => {
-            return Err(RunFailure::Unrunnable {
-                kind: Box::new(unrunnable.kind),
-                workspace,
-                unit: unrunnable.unit,
-                message: unrunnable.message,
-            }
-            .into());
+            return Err(RunFailure::unrunnable(workspace, unrunnable).into());
         }
         ExecTarget::NotGranted(ask) => {
             let start = Start {

@@ -135,13 +135,9 @@ pub(super) fn start(
             not_started,
         }
         .into()),
-        UpOutcome::Unrunnable(unrunnable) => Err(RunFailure::Unrunnable {
-            kind: Box::new(unrunnable.kind),
-            workspace,
-            unit: unrunnable.unit,
-            message: unrunnable.message,
+        UpOutcome::Unrunnable(unrunnable) => {
+            Err(RunFailure::unrunnable(workspace, unrunnable).into())
         }
-        .into()),
         UpOutcome::UnknownProcess(process) => {
             Err(RunFailure::UnknownProcess { workspace, process }.into())
         }

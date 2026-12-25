@@ -533,12 +533,7 @@ pub(crate) fn need_row(need: &Need, bound: &[NeedVariable]) -> Result<NeedRow, W
 /// Returns the failure of a starmap file that `need_variables` refused,
 /// read for the directory `dir`.
 pub(crate) fn starmap_invalid(dir: &str, unrunnable: Unrunnable) -> RunFailure {
-    RunFailure::Unrunnable {
-        kind: Box::new(unrunnable.kind),
-        workspace: dir.to_owned(),
-        unit: unrunnable.unit,
-        message: unrunnable.message,
-    }
+    RunFailure::unrunnable(dir.to_owned(), unrunnable)
 }
 
 /// Returns the variables of `bound` whose bind names the need `name`.

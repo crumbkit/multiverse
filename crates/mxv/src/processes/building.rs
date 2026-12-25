@@ -103,13 +103,7 @@ impl Building {
                 return Err(RunFailure::UnknownProcess { workspace, process }.into());
             }
             BuildEnd::Unrunnable(unrunnable) => {
-                return Err(RunFailure::Unrunnable {
-                    kind: Box::new(unrunnable.kind),
-                    workspace,
-                    unit: unrunnable.unit,
-                    message: unrunnable.message,
-                }
-                .into());
+                return Err(RunFailure::unrunnable(workspace, unrunnable).into());
             }
             BuildEnd::NotGranted(ask) => {
                 return Err(

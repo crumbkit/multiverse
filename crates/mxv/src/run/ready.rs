@@ -49,12 +49,7 @@ impl<'runs> Ready<'runs> {
         let prepared = runs
             .prepare_task(&lock, &store, record, &manifest, start)
             .map_err(MxvFailure::from)?
-            .map_err(|unrunnable| RunFailure::Unrunnable {
-                kind: Box::new(unrunnable.kind),
-                workspace: record.name.to_string(),
-                unit: unrunnable.unit,
-                message: unrunnable.message,
-            })?;
+            .map_err(|unrunnable| RunFailure::unrunnable(record.name.to_string(), unrunnable))?;
         Ok(Self {
             lock,
             manifest,
