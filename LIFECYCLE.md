@@ -745,7 +745,7 @@ Computed afresh on each read:
 - `phase::ProcessState` and `WorkspaceState` (`phase/src/status.rs`) are derived from the run record and the process table.
 - `ContainerState` (`phase/src/engine/container/objects.rs`) is parsed from docker's answer.
 - `Identity` (`phase/src/record/process.rs`) is computed when a process is examined.
-- `CleanState` (`mxv/src/clean/row.rs`), `ReclaimState` and `Verdict` (`mxv/src/reclaim.rs`), and `BranchState`, `StateName` and `DirectoryFate` (`mxv/src/rows.rs`) are report rows.
+- `CleanState` (`mxv/src/clean/row.rs`), `ReclaimState` (`mxv/src/reclaim/row.rs`) and `Verdict` (`mxv/src/reclaim/idle.rs`), and `BranchState`, `StateName` and `DirectoryFate` (`mxv/src/rows.rs`) are report rows.
 - `Leftover` (`multiverse/src/workspaces.rs`) is computed on each `add`.
 - The `id` of the rows of `mxv list`, `mxv show` and `mxv new` (`mxv/src/rows.rs`) is read from the workspace record or the archive, and a read never mints it.
 
@@ -761,6 +761,6 @@ Results of one call:
 Configuration values with no transitions:
 
 - `Mode` (`multiverse/src/workspaces.rs`) selects a dry run or a change.
-- `Need` (`mxv/src/reclaim.rs`) is parsed from the command line.
+- `Need` (`mxv/src/reclaim/row.rs`) is parsed from the command line.
 - `WorkspaceKind` (`multiverse/src/record.rs`) is set at creation and never changes.
 - `Exit`, `DependencyRun` and `VolumeLifetime` (`phase/src/record/run.rs`) are stored and have no transitions.

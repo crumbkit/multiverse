@@ -5,10 +5,9 @@ use std::time::{Duration, SystemTime};
 
 use multiverse::phase::host::TableEntry;
 
-use super::{
-    Facts, MIN_IDLE, Need, Verdict, choose, counted, idle, owned, parse_idle, parse_need, recheck,
-    users, walks,
-};
+use super::choose;
+use super::idle::{Facts, Verdict, counted, idle, owned, recheck, users, walks};
+use super::row::{MIN_IDLE, Need, parse_idle, parse_need};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 

@@ -12,7 +12,7 @@ use crate::failures::MxvFailure;
 use crate::reclaim::{user_reason, users};
 
 /// Returns the pids of the ancestors of `own` in `table`, which walks the
-/// parents with the stop rules of [`crate::reclaim::owned`]: a parent of 1
+/// parents with the stop rules of [`crate::reclaim::idle::owned`]: a parent of 1
 /// or 0 belongs to the system, and a walk longer than the table has met a
 /// loop.
 pub(crate) fn ancestors(table: &[TableEntry], own: u32) -> BTreeSet<u32> {
