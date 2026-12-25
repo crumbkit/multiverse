@@ -5,10 +5,8 @@ use multiverse::{Approvals, Checked, Manifest, Outcome, Preflight};
 
 use crumbkit::{Call, Recovery, Then};
 
-use super::{
-    APPROVAL_WARNING, Checkable, PreflightResult, approval_failure, approval_prompt,
-    ask_and_approve,
-};
+use super::approval::{APPROVAL_WARNING, approval_failure, approval_prompt, ask_and_approve};
+use super::{Checkable, PreflightResult};
 use crate::testing::Answers;
 
 fn words(text: &str) -> Vec<String> {

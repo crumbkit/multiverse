@@ -1248,23 +1248,25 @@ mxv/src/next.rs | words | 2 | repair
 mxv/src/next.rs | words | 1 | text
 mxv/src/postgres.rs | words | 1 | multiverse::serve_postgres(&cluster)
 mxv/src/postgres.rs | words | 1 | what
-mxv/src/preflight.rs | words | 1 | &ending::ending(screen, &entries, rest, &last)
-mxv/src/preflight.rs | number | 1 | crate::archive::counted(entries.len(), "check", "checks")
 mxv/src/preflight.rs | words | 1 | fix
-mxv/src/preflight.rs | number | 1 | left
 mxv/src/preflight.rs | words | 1 | match reason { Reason::Unrunnable | Reason::NotFound => "could not start", Reason::TimedOut => "did not finish in time", Reason::Failed | Reason::NotApproved => "failed", }
 mxv/src/preflight.rs | value | 1 | message
-mxv/src/preflight.rs | name | 6 | name
-mxv/src/preflight.rs | name | 1 | outdated.join(", ")
+mxv/src/preflight.rs | name | 4 | name
 mxv/src/preflight.rs | words | 1 | program
 mxv/src/preflight.rs | words | 1 | secret .check .as_ref() .map_or_else(String::new, |check| format!("{} ", in_quotes(check)))
 mxv/src/preflight.rs | words | 1 | secret .chosen_by .as_ref() .map_or_else(String::new, |file| format!( "; {file} chose this host, so sign in only if you know it", file = in_quotes(&file) ))
 mxv/src/preflight.rs | name | 3 | secret.name
 mxv/src/preflight.rs | words | 1 | secret.sign_in.as_ref().map_or_else( || format!("the sign_in of `[secrets.{}]`", secret.name), |sign_in| format!("`{sign_in}`"), )
-mxv/src/preflight.rs | name | 2 | self.workspace
+mxv/src/preflight.rs | name | 1 | self.workspace
 mxv/src/preflight.rs | value | 1 | sign_in
 mxv/src/preflight.rs | words | 1 | tool
 mxv/src/preflight.rs | name | 1 | variable
+mxv/src/preflight/approval.rs | words | 1 | &ending::ending(screen, &entries, rest, &last)
+mxv/src/preflight/approval.rs | number | 1 | crate::archive::counted(entries.len(), "check", "checks")
+mxv/src/preflight/approval.rs | number | 1 | left
+mxv/src/preflight/approval.rs | name | 2 | name
+mxv/src/preflight/approval.rs | name | 1 | outdated.join(", ")
+mxv/src/preflight/approval.rs | name | 1 | self.workspace
 mxv/src/processes.rs | system | 1 | error
 mxv/src/processes.rs | name | 1 | name
 mxv/src/processes.rs | words | 1 | reason
