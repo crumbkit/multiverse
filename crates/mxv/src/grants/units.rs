@@ -58,13 +58,8 @@ impl Units {
             (_, _) => format!("{out}, and a {read}."),
         };
         let rest = |left: usize| {
-            let named = total.saturating_sub(left);
-            match outside.saturating_sub(named) {
-                _ if outside == 0 => format!("and {left} more, which the list above names"),
-                more => format!(
-                    "and {left} more, {more} of them outside the sandbox, which the list above names"
-                ),
-            }
+            let more = ending::and_more(left, outside, total.saturating_sub(left));
+            format!("{more}, which the list above names")
         };
         ending::ending(screen, &entries, rest, &format!("{numbers}\n{asks}"))
     }

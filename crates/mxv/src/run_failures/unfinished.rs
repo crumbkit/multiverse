@@ -7,29 +7,32 @@ use multiverse::{in_quotes, printable};
 
 use crate::archive::counted;
 use crate::failures::MxvFailure;
-use crate::question::ending::most_of;
+use crate::question::ending::{and_more, most_of};
 
 /// What was granted to the one set of repositories whose grant stopped. A
 /// secret is its unit and its variable, such as `api reads API_KEY`, with no
-/// reference and no value.
+/// reference and no value, and whether that unit runs outside the sandbox.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Partly {
     /// Whether its permissions were granted by this yes.
     pub(crate) permissions: bool,
     /// Its secrets that were granted.
-    pub(crate) granted: Vec<String>,
+    pub(crate) granted: Vec<(String, bool)>,
     /// Its secrets that are left.
-    pub(crate) left: Vec<String>,
+    pub(crate) left: Vec<(String, bool)>,
 }
 
-/// Returns `secrets` of the repositories `name`: their number and each one, or
-/// the first few of a long list and how many more there are.
-fn named(secrets: &[String], name: &str) -> String {
+/// Returns `secrets` of the repositories `name`: their number and each one,
+/// those of units outside the sandbox first, or the first few of a long list
+/// and how many more there are.
+fn named(secrets: &[(String, bool)], name: &str) -> String {
+    let (outside, inside): (Vec<_>, Vec<_>) = secrets.iter().partition(|(_, outside)| *outside);
     let shown = most_of(secrets.len());
-    let named = secrets.iter().take(shown).map(|secret| printable(secret));
-    let mut words: Vec<String> = named.collect();
+    let named = outside.iter().chain(&inside).take(shown);
+    let mut words: Vec<String> = named.map(|(secret, _)| printable(secret)).collect();
     if shown < secrets.len() {
-        words.push(format!("and {} more", secrets.len().saturating_sub(shown)));
+        let left = secrets.len().saturating_sub(shown);
+        words.push(and_more(left, outside.len(), shown));
     }
     format!(
         "{} of {name} ({})",
@@ -152,10 +155,10 @@ mod tests {
     }
 
     /// Returns `count` secrets of the unit `unit`.
-    fn secrets(unit: &str, count: usize) -> Vec<String> {
+    fn secrets(unit: &str, count: usize) -> Vec<(String, bool)> {
         let names = 0..count;
         names
-            .map(|index| format!("{unit} reads KEY_{index}"))
+            .map(|index| (format!("{unit} reads KEY_{index}"), false))
             .collect()
     }
 

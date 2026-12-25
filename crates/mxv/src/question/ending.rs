@@ -112,6 +112,16 @@ pub(crate) const fn most_of(count: usize) -> usize {
     if count > MOST_ENTRIES { FEW } else { count }
 }
 
+/// Returns the words for the `left` entries that a list of units leaves out,
+/// when `outside` of all its units run outside the sandbox and the list names
+/// those first, `named` entries in all.
+pub(crate) fn and_more(left: usize, outside: usize, named: usize) -> String {
+    match outside.saturating_sub(named) {
+        _ if outside == 0 => format!("and {left} more"),
+        more => format!("and {left} more, {more} of them outside the sandbox"),
+    }
+}
+
 /// Returns the ending of a question at `screen`: as many of `entries` as fit,
 /// the words that `rest` gives for the number of the others, and `last`, which
 /// holds the line with the number and the words that ask.

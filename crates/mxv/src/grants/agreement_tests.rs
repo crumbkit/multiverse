@@ -107,14 +107,14 @@ fn the_line_of_secrets_listed_above_names_their_units_and_marks_those_outside_th
 }
 
 /// The unit `jobs`, which reads the secrets of `jobs.toml`.
-const JOBS: &str =
+pub(super) const JOBS: &str =
     "[processes.jobs]\nargv = [\"true\"]\npermissions = {}\nstarmap = \"jobs.toml\"\n";
 
 /// Returns the place with two workspaces of `billing` and `shop`. In
 /// `checkout` the checkout of `shop` declares the unit `shop-api` inside the
 /// sandbox, and in `own` the workspace's own manifest declares one outside it.
 /// The unit `billing-jobs` of both reads the secrets of `jobs.toml`.
-fn one_name_from_two_files_in(checkout: &str, own: &str) -> Place {
+pub(super) fn one_name_from_two_files_in(checkout: &str, own: &str) -> Place {
     let place = Place::new();
     let billing = ("billing", "billing", JOBS);
     for (name, shop) in [(checkout, SANDBOXED), (own, "")] {
@@ -185,11 +185,11 @@ fn two_units_of_one_name_each_have_their_own_mark_in_both_orders_of_the_workspac
 }
 
 /// The reference of the secret that `billing-jobs` reads in every workspace.
-const JOB: &str = "op://acme-staging/shop/job";
+pub(super) const JOB: &str = "op://acme-staging/shop/job";
 
 /// Returns the first input: `billing-jobs` reads JOB_KEY in both workspaces,
 /// and each of the two units `shop-api` reads an API_KEY of its own.
-fn a_secret_in_two_asks() -> Place {
+pub(super) fn a_secret_in_two_asks() -> Place {
     let place = one_name_from_two_files();
     for (name, key) in [
         ("cart", "op://acme-staging/shop/one"),

@@ -225,7 +225,7 @@ impl Failure for GrantFailure {
 
     fn alternatives(&self) -> Vec<Recovery> {
         match self {
-            // The message can leave out the end of a long list of secrets.
+            // The message can leave out some of the secrets that are left.
             Self::Busy { .. } => vec![list_left()],
             Self::NeedsPerson { .. } | Self::Declined { .. } => Vec::new(),
         }

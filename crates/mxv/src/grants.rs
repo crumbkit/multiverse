@@ -33,6 +33,8 @@ mod revoke;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]
+mod stopped_tests;
+#[cfg(test)]
 mod tests;
 mod units;
 mod waiting;

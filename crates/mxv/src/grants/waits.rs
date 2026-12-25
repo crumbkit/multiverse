@@ -164,18 +164,20 @@ impl Waits {
         self.secrets.iter().flat_map(SecretAsk::secrets)
     }
 
-    /// Reports whether the unit that reads `asked` would run outside the
-    /// sandbox: by the permissions that this list holds for the unit of the
-    /// same file, or by the manifest that asks for the secret.
+    /// Reports whether a unit that the approval of `asked` covers would run
+    /// outside the sandbox: by the permissions that this list holds for the
+    /// unit of the same file, or by the manifest that asks for the secret. An
+    /// approval that names no file covers each unit of the name.
     pub(super) fn reads_outside(&self, asked: &AskedSecret) -> bool {
         let mut grows = self.growth().into_iter().flat_map(|growth| {
             let outside = growth.unsandboxed_apps();
             outside.map(|app| (app.as_str(), growth.place(app)))
         });
-        grows.any(|grows| grows == (asked.unit.as_str(), asked.from.as_ref()))
-            || self
-                .outside
-                .contains(&(asked.unit.clone(), asked.from.clone()))
+        grows.any(|(app, place)| {
+            app == asked.unit && (asked.from.is_none() || place == asked.from.as_ref())
+        }) || self
+            .outside
+            .contains(&(asked.unit.clone(), asked.from.clone()))
     }
 
     /// Reports whether the permissions that this list holds let `unit` run
@@ -260,7 +262,7 @@ impl Waits {
     /// Returns what was granted once the permissions and the first `written`
     /// secrets were, and what is left.
     fn partly(&self, written: usize) -> Partly {
-        let mut granted: Vec<String> = Vec::new();
+        let mut granted = Vec::new();
         let mut left = Vec::new();
         for (index, asked) in self.secrets().enumerate() {
             // Two units of one name can read one variable, each from a file of
@@ -273,9 +275,9 @@ impl Waits {
                 words
             };
             if index < written {
-                granted.push(words);
+                granted.push((words, self.reads_outside(asked)));
             } else {
-                left.push(words);
+                left.push((words, self.reads_outside(asked)));
             }
         }
         Partly {

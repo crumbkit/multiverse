@@ -1081,8 +1081,7 @@ mxv/src/grants/units.rs | words | 1 | asks
 mxv/src/grants/units.rs | number | 1 | counted(count, "secret", "secrets")
 mxv/src/grants/units.rs | number | 1 | counted(secrets, "secret", "secrets")
 mxv/src/grants/units.rs | number | 1 | counted(total, "unit", "units")
-mxv/src/grants/units.rs | number | 2 | left
-mxv/src/grants/units.rs | number | 1 | more
+mxv/src/grants/units.rs | words | 1 | more
 mxv/src/grants/units.rs | words | 1 | numbers
 mxv/src/grants/units.rs | words | 2 | of
 mxv/src/grants/units.rs | words | 2 | out
@@ -1208,7 +1207,9 @@ mxv/src/proxy/recovery.rs | words | 3 | repair
 mxv/src/proxy/recovery.rs | words | 1 | why
 mxv/src/question/ending.rs | words | 1 | entry
 mxv/src/question/ending.rs | words | 2 | last
+mxv/src/question/ending.rs | number | 2 | left
 mxv/src/question/ending.rs | words | 1 | lines
+mxv/src/question/ending.rs | number | 1 | more
 mxv/src/question/ending.rs | words | 1 | rest(entries.len().saturating_sub(shown))
 mxv/src/reclaim.rs | number | 2 | Age::compact(changed)
 mxv/src/reclaim.rs | number | 2 | Age::compact(named)
@@ -1378,7 +1379,6 @@ mxv/src/run_failures/unfinished.rs | number | 1 | counted(secrets.len(), "secret
 mxv/src/run_failures/unfinished.rs | words | 1 | done
 mxv/src/run_failures/unfinished.rs | words | 1 | name
 mxv/src/run_failures/unfinished.rs | words | 1 | not
-mxv/src/run_failures/unfinished.rs | number | 1 | secrets.len().saturating_sub(shown)
 mxv/src/run_failures/unfinished.rs | words | 1 | self.error
 mxv/src/run_failures/unfinished.rs | words | 2 | stopped
 mxv/src/run_failures/unfinished.rs | words | 1 | words.join("; ")
