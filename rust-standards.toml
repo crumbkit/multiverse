@@ -158,7 +158,9 @@ requirement = """
 purpose = "This amends the Mirrors row of the build plan that was signed off on 30 October 2026. That row kept a bare mirror of each repository and created every workspace as a git worktree of the mirror, so that mxv never added worktrees to the person's own clone. The bare mirror stays, and each workspace becomes a `git clone --shared` from it in place of a worktree. A worktree shares its repository's git directory, including its hooks, config and branches, so an agent in one workspace could move another workspace's branch or run a hook that someone planted there. A sandboxed agent must not be able to write a shared git directory. The eval `/evals/agent-sandbox-macos` in the personal board confined an agent's process to its workspace on macOS only with a git directory for each workspace: with worktrees of a shared mirror, the sandbox had to let the agent write the mirror, and an agent in one workspace moved another workspace's branch. A clone with its own `.git` lets the sandbox allow writes to the workspace alone."
 realizations = [
     "crates/multiverse/src/mirror.rs",
-    "crates/multiverse/src/workspaces.rs",
+    "crates/multiverse/src/workspaces/clone.rs",
+    "crates/multiverse/src/workspaces/clone_removal.rs",
+    "crates/multiverse/src/workspaces/start.rs",
     "crates/multiverse/src/git.rs",
     "crates/multiverse/src/record/checkout.rs",
     "crates/multiverse/src/record/stored.rs",
@@ -182,7 +184,8 @@ realizations = [
     "crates/multiverse/src/lookup.rs",
     "crates/multiverse/src/template.rs",
     "crates/multiverse/src/manifest.rs",
-    "crates/multiverse/src/workspaces.rs",
+    "crates/multiverse/src/workspaces/disposable_set.rs",
+    "crates/multiverse/src/workspaces/manifest_source.rs",
     "crates/mxv/src/verbs/new.rs",
     "crates/mxv/src/verbs/add.rs",
     "crates/mxv/src/rows.rs",
@@ -205,7 +208,6 @@ paths = [
   "crates/multiverse/src/phase_plan/provided.rs",
   "crates/multiverse/src/runs/phased.rs",
   "crates/multiverse/src/store.rs",
-  "crates/multiverse/src/workspaces.rs",
   "crates/mxv/src/failures.rs",
   "crates/mxv/src/proxy.rs",
   "crates/mxv/src/rows.rs",
@@ -214,5 +216,5 @@ paths = [
   "crates/phase/src/sandbox.rs",
 ]
 owner = "the owner"
-reason = "These 14 production files were over 1,000 lines when the exception was written. Splitting each by responsibility is work of its own, and the `file-size-ratchet` decision stops each from growing meanwhile."
+reason = "These 13 production files were over 1,000 lines when the exception was written. Splitting each by responsibility is work of its own, and the `file-size-ratchet` decision stops each from growing meanwhile."
 correction = "Split a file below 1,000 lines and remove it from this list and from OVER_THE_LINE_LIMIT in crates/mxv/tests/standards.rs in the same change. Delete the exception when the list is empty."
