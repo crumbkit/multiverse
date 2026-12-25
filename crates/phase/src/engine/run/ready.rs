@@ -43,9 +43,12 @@ impl Op<'_, '_> {
         let deadline = own_deadline.min(self.deadlines.ready);
         let mut lines = lines;
         let mut ended = || {
+            // A start that died before it recorded the app leaves only the
+            // keeper, which ends when the app does.
             target
                 .host
                 .as_ref()
+                .or(target.keeper.as_ref())
                 .is_some_and(|app| host.identity(app).is_ok_and(is_gone))
         };
         let outcome = match &process.ready {

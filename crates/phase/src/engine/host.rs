@@ -13,7 +13,7 @@
 //! host: the start of a process, the signals to a process and its group,
 //! which process holds a listening port, and a follower of a process's log.
 
-mod follow;
+pub(crate) mod follow;
 mod listen;
 
 #[cfg(test)]
@@ -84,6 +84,18 @@ pub(crate) trait HostRunner {
     /// Returns [`PhaseError::ProcessTable`] when the follower cannot be
     /// set up.
     fn follow_log(&self, log: &Path) -> Result<Box<dyn LogLines + Send>, PhaseError>;
+
+    /// Opens a follower of the lines that `log` holds after its first
+    /// `position` bytes, and of those that follow.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`HostRunner::follow_log`].
+    fn follow_log_after(
+        &self,
+        log: &Path,
+        position: u64,
+    ) -> Result<Box<dyn LogLines + Send>, PhaseError>;
 
     /// Returns which process holds the socket that listens on the TCP port
     /// `port`, as seen from the process group `group`, as
@@ -158,6 +170,21 @@ pub(crate) enum HostStopped {
     },
 }
 
+/// Returns `opened`, the follower of `log`, as the engine takes it.
+fn followed(
+    log: &Path,
+    opened: std::io::Result<LogFollower>,
+) -> Result<Box<dyn LogLines + Send>, PhaseError> {
+    opened
+        .map(|lines| Box::new(lines) as Box<dyn LogLines + Send>)
+        .map_err(|error| PhaseError::ProcessTable {
+            message: format!(
+                "the log {} cannot be read: {error}",
+                in_quotes(&log.display())
+            ),
+        })
+}
+
 impl HostRunner for System {
     fn launch(&self, launch: &Launch<'_>, before_go: BeforeGo<'_>) -> Result<Kept, Failed> {
         spawn(launch, before_go)
@@ -172,14 +199,15 @@ impl HostRunner for System {
     }
 
     fn follow_log(&self, log: &Path) -> Result<Box<dyn LogLines + Send>, PhaseError> {
-        LogFollower::at_end_or_empty(log)
-            .map(|lines| Box::new(lines) as Box<dyn LogLines + Send>)
-            .map_err(|error| PhaseError::ProcessTable {
-                message: format!(
-                    "the log {} cannot be read: {error}",
-                    in_quotes(&log.display())
-                ),
-            })
+        followed(log, LogFollower::at_end_or_empty(log))
+    }
+
+    fn follow_log_after(
+        &self,
+        log: &Path,
+        position: u64,
+    ) -> Result<Box<dyn LogLines + Send>, PhaseError> {
+        followed(log, LogFollower::after(log, position))
     }
 
     fn listener(&self, group: u32, port: u16) -> Result<Option<Holder>, PhaseError> {

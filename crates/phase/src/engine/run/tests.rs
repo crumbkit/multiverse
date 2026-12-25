@@ -112,6 +112,11 @@ struct HostState {
     leaderless: BTreeSet<u32>,
     /// The log lines that each log file's follower hands over, by file name.
     logs: BTreeMap<String, Vec<String>>,
+    /// How many looks at a process from now find every process that runs
+    /// now still running, or `None` when a look ends nothing.
+    gone_after_looks: Option<u32>,
+    /// The position of each log that the engine followed from one.
+    followed_after: Vec<u64>,
     /// What listens on each port.
     listeners: BTreeMap<u16, Listener>,
     /// The run record as it was at each launch.
@@ -299,7 +304,15 @@ impl HostRunner for FakeHost {
     }
 
     fn identity(&self, process: &HostProcess) -> Result<Identity, PhaseError> {
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
+        match state.gone_after_looks {
+            Some(0) => {
+                state.gone_after_looks = None;
+                state.alive.clear();
+            }
+            Some(looks) => state.gone_after_looks = Some(looks - 1),
+            None => {}
+        }
         Ok(if state.alive.contains(&process.pid) {
             Identity::Ours
         } else if state.leaderless.contains(&process.pid) {
@@ -318,6 +331,15 @@ impl HostRunner for FakeHost {
             .remove(&name)
             .unwrap_or_default();
         Ok(Box::new(FakeLines(Some(lines))))
+    }
+
+    fn follow_log_after(
+        &self,
+        log: &Path,
+        position: u64,
+    ) -> Result<Box<dyn LogLines + Send>, PhaseError> {
+        self.state.borrow_mut().followed_after.push(position);
+        self.follow_log(log)
     }
 
     fn listener(&self, group: u32, port: u16) -> Result<Option<Holder>, PhaseError> {

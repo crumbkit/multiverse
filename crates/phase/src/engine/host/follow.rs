@@ -76,6 +76,21 @@ impl LogFollower {
         }))
     }
 
+    /// Opens the log at `path` after its first `position` bytes. A log that
+    /// does not exist yet counts as empty, and one that has become shorter
+    /// is read from its start.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of opening an existing log or of seeking in it.
+    pub(crate) fn after(path: &Path, position: u64) -> io::Result<Self> {
+        let mut follower = Self::at_end_or_empty(path)?;
+        if let Some(file) = &mut follower.file {
+            file.seek(SeekFrom::Start(position))?;
+        }
+        Ok(follower)
+    }
+
     /// Returns the log's path.
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -205,6 +220,12 @@ impl LogFollower {
         }
         Ok(lines)
     }
+}
+
+/// Returns how many bytes the log at `path` holds, or 0 when it does not
+/// exist or cannot be read.
+pub(crate) fn length(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |log| log.len())
 }
 
 /// Reports whether `path` names a file other than the open `file`. A path

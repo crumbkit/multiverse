@@ -340,6 +340,14 @@ impl HostRunner for FakeProcesses {
         })
     }
 
+    fn follow_log_after(
+        &self,
+        log: &std::path::Path,
+        _position: u64,
+    ) -> Result<Box<dyn LogLines + Send>, PhaseError> {
+        self.follow_log(log)
+    }
+
     fn port_in_use(&self, _port: u16) -> Result<bool, PhaseError> {
         Ok(false)
     }

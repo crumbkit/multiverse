@@ -168,9 +168,22 @@ workspace may need to act on.
   place of 5.
 - `mxv exec -- COMMAND` still starts no services, and now names a stopped
   one and the command that starts it.
+- The run record moves to `phase/run/v7`, which records where in its log each
+  start of a host process begins. phase reads every earlier version and
+  writes v7. An older mxv or phase refuses a v7 record with
+  `phase::record::newer` and asks for an upgrade. A process that an older mxv
+  started keeps running. Once this mxv has written its workspace's record,
+  the record no longer hears how that process ends, until mxv starts it
+  again.
 
 ### Fixed
 
+- `mxv up` waits for a host process that already runs when no command has seen
+  it ready, such as after a `SIGKILL` of the `mxv up` that started it, or
+  after its keeper restarted it. Before, it reported the process as running
+  and started what depends on it at once. A process that does not become
+  ready in its timeout now fails `mxv up`, and keeps running. Containers do
+  not change.
 - The line that mxv teaches for entering a workspace is now `mxv cd NAME && cd
   "$(mxv cd NAME)"`. In sh, bash and zsh, the line that it taught before stayed
   in the current directory and succeeded when `mxv cd` failed, so the next

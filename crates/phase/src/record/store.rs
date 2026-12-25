@@ -560,7 +560,8 @@ impl<'s> Journal<'s> {
     }
 
     /// Records that the keeper restarted the host process `key` as `host`,
-    /// after `restarts` restarts in all, which clears its readiness.
+    /// after `restarts` restarts in all, when its log held `log_start`
+    /// bytes, which clears its readiness.
     ///
     /// # Errors
     ///
@@ -570,10 +571,11 @@ impl<'s> Journal<'s> {
         key: &ObjectKey,
         host: HostProcess,
         restarts: u32,
+        log_start: u64,
     ) -> Result<(), PhaseError> {
         let mut record = self.current(key)?;
         record
-            .mark_restarted(key, host, restarts)
+            .mark_restarted(key, host, restarts, log_start)
             .map_err(|unplanned| self.unplanned(&unplanned))?;
         self.commit(record)
     }

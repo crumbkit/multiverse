@@ -107,18 +107,30 @@ fn named(pending: &[Pending], why: PendingWhy) -> Vec<&str> {
         .collect()
 }
 
-/// Returns the line that says what a run starts and restarts for `task`,
-/// with the command that stops the services of `workspace`, without the full
-/// stop.
+/// Returns the line that says what a run restarts, waits for and starts for
+/// `task` in the workspace `workspace`, and which command stops it, without
+/// the full stop.
 fn start_line(workspace: &str, pending: &[Pending], task: &str) -> String {
-    let starting = joined(&named(pending, PendingWhy::Start));
-    let restarting = joined(&named(pending, PendingWhy::Restart));
-    // A backend that restarts leaves the provisioning to run again, so a
-    // restart always comes with a start.
-    let doing = if restarting.is_empty() {
-        format!("starting {starting}")
-    } else {
-        format!("restarting {restarting}, whose settings changed, and starting {starting}")
+    let phrase = |why, before: &str, after: &str| {
+        let apps = named(pending, why);
+        (!apps.is_empty()).then(|| format!("{before} {}{after}", joined(&apps)))
+    };
+    let doing: Vec<String> = [
+        phrase(
+            PendingWhy::Restart,
+            "restarting",
+            ", whose settings changed",
+        ),
+        phrase(PendingWhy::Wait, "waiting for", ", which is still starting"),
+        phrase(PendingWhy::Start, "starting", ""),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let doing = match doing.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
+        None => String::new(),
     };
     let down = crate::calls::ticked(&Call::new(&["down"]).value("workspace", workspace));
     format!(

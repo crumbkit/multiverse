@@ -45,6 +45,7 @@ use crate::sandbox::WorkspacePaths;
 use crate::select::Selection;
 
 mod drift;
+mod finish_start;
 mod launch;
 mod oneshot;
 pub(crate) mod order;

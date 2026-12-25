@@ -2,15 +2,19 @@
 //! runners of the run tests. Each test also runs the `up`, so an answer that
 //! `up` contradicts fails.
 
+use std::time::Duration;
+
 use super::oneshot::provisioning_app;
 use super::{Env, World, container_app, host_app, name, outcome, plan};
 use crate::engine::run::{Pending, PendingWhy};
 use crate::error::PhaseError;
 use crate::name::AppName;
+use crate::plan::probe::{Probe, ProbeCheck};
 use crate::plan::{AppPlan, Plan};
-use crate::record::run::Exit;
-use crate::report::AppOutcome;
+use crate::record::run::{EntryState, Exit};
+use crate::report::{AppOutcome, StartProblem};
 use crate::select::Selection;
+use crate::source::Source;
 
 /// Returns a plan of the server `db` and the oneshot `tables`, which depends
 /// on it. `tables` comes first, as an app may stand before one it needs.
@@ -163,4 +167,165 @@ fn pending_of_an_app_that_the_plan_lacks_is_an_unknown_target() {
         matches!(error, PhaseError::UnknownTarget { .. }),
         "{error:?}"
     );
+}
+
+/// Returns the server `db`, which is ready once it logs `ready`.
+fn logging_db() -> AppPlan {
+    let mut db = host_app("db", None, &[]);
+    db.processes[0].ready = Some(Probe::new(ProbeCheck::log("^ready$".to_owned())));
+    db.processes[0].ready_timeout = Duration::from_millis(200);
+    db
+}
+
+/// Has the next follower of the log of `db` hand over `line`.
+fn logs(world: &World, line: &str) {
+    world
+        .host
+        .state
+        .borrow_mut()
+        .logs
+        .insert("db.server.log".to_owned(), vec![line.to_owned()]);
+}
+
+/// Returns a world whose record is the one that a start of `logging_db` that
+/// died during the readiness wait leaves.
+fn cut_off() -> World {
+    let world = World::new();
+    logs(&world, "ready");
+    let plan = plan(vec![logging_db()]);
+    world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    world.edit(|record| {
+        record.processes[0].ready = None;
+        record.processes[0].log_start = Some(7);
+    });
+    world
+}
+
+#[test]
+fn up_waits_for_a_running_process_that_no_operation_saw_ready_and_then_leaves_it_alone() {
+    let world = cut_off();
+    let plan = plan(vec![logging_db()]);
+    assert_eq!(
+        pending(&world, &plan, &["db"]),
+        [("db".to_owned(), PendingWhy::Wait)]
+    );
+    logs(&world, "ready");
+
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+
+    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
+    assert_eq!(world.host.launches(), ["db/server"]);
+    assert!(world.host.stops().is_empty());
+    // The wait reads the lines of this start alone.
+    assert_eq!(world.host.state.borrow().followed_after, [7]);
+    assert!(pending(&world, &plan, &["db"]).is_empty());
+}
+
+#[test]
+fn up_fails_on_a_running_process_that_does_not_become_ready_and_leaves_it_running() {
+    let world = cut_off();
+    let plan = plan(vec![logging_db()]);
+
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+
+    assert!(
+        matches!(
+            outcome(&report, "db"),
+            AppOutcome::Failed {
+                problem: StartProblem::NotReady { .. },
+                ..
+            }
+        ),
+        "{report:?}"
+    );
+    assert!(world.host.stops().is_empty());
+    assert_eq!(world.host.running(), 2);
+    assert_eq!(
+        pending(&world, &plan, &["db"]),
+        [("db".to_owned(), PendingWhy::Wait)]
+    );
+}
+
+#[test]
+fn up_waits_when_the_record_names_only_the_keeper_of_a_start_that_was_cut_off() {
+    let world = cut_off();
+    world.edit(|record| {
+        record.processes[0].host = None;
+        record.processes[0].state = EntryState::Planned;
+    });
+    let plan = plan(vec![logging_db()]);
+    assert_eq!(
+        pending(&world, &plan, &["db"]),
+        [("db".to_owned(), PendingWhy::Wait)]
+    );
+
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+
+    assert_ne!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
+    assert_eq!(world.host.launches(), ["db/server"]);
+}
+
+#[test]
+fn a_process_that_a_version_6_record_names_as_ready_is_left_alone_and_one_without_waits_from_the_logs_start()
+ {
+    let world = cut_off();
+    let plan = plan(vec![logging_db()]);
+    world.edit(|record| record.processes[0].log_start = None);
+    logs(&world, "ready");
+    world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    assert_eq!(world.host.state.borrow().followed_after, [0]);
+
+    // The record holds the readiness, as 0.17.0 writes it.
+    world.edit(|record| record.processes[0].log_start = None);
+    assert!(pending(&world, &plan, &["db"]).is_empty());
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    assert_eq!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
+    assert_eq!(world.host.state.borrow().followed_after.len(), 1);
+}
+
+#[test]
+fn left_alone_leaves_out_an_unready_process_only_when_its_probe_runs_a_command() {
+    let world = cut_off();
+    assert_eq!(
+        world
+            .engine()
+            .left_alone(&plan(vec![logging_db()]))
+            .unwrap(),
+        [name("db")].into()
+    );
+
+    let mut db = logging_db();
+    // The probe's command runs in the app's directory.
+    db.source = Source::checkout("/".into(), None);
+    db.processes[0].ready = Some(Probe::new(ProbeCheck::command(vec![
+        "/usr/bin/true".into(),
+    ])));
+    let plan = plan(vec![db]);
+    let world = World::new();
+    world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    assert_eq!(
+        world.engine().left_alone(&plan).unwrap(),
+        [name("db")].into()
+    );
+    world.edit(|record| record.processes[0].ready = None);
+
+    assert!(world.engine().left_alone(&plan).unwrap().is_empty());
+}
+
+#[test]
+fn up_starts_a_process_again_when_the_keeper_that_the_record_names_ends_without_starting_it() {
+    let world = cut_off();
+    world.edit(|record| {
+        record.processes[0].host = None;
+        record.processes[0].state = EntryState::Planned;
+    });
+    // The keeper still runs when `up` reads the record and is gone at the
+    // next look, as one that was never told to go.
+    world.host.state.borrow_mut().gone_after_looks = Some(2);
+    let plan = plan(vec![logging_db()]);
+
+    let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
+
+    assert_eq!(world.host.launches(), ["db/server", "db/server"]);
+    assert_ne!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
 }

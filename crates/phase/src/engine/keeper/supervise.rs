@@ -302,6 +302,7 @@ impl Supervisor<'_> {
                     .note("a stop request came before the restart");
                 return KeeperExit::Stopped;
             }
+            let log_start = self.log.metadata().map_or(0, |log| log.len());
             let app = match self.start(runs.fresh.as_deref()) {
                 Ok(app) => app,
                 Err(reason) => {
@@ -332,7 +333,7 @@ impl Supervisor<'_> {
                 end_output = Some(output);
             } else if let Some(previous) = previous.take() {
                 self.recorder
-                    .restarted(app.host.clone(), previous, runs.restarts);
+                    .restarted(app.host.clone(), previous, runs.restarts, log_start);
                 restarted = true;
             }
             previous = Some(app.host.clone());

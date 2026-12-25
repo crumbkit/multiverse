@@ -675,3 +675,46 @@ fn no_services_restarts_no_service_whose_settings_changed() {
     assert_eq!(stderr(&output), "");
     assert_eq!(setup.pid("mxv-redis"), before);
 }
+
+#[test]
+fn a_run_after_a_kill_during_the_start_waits_until_the_server_is_ready_and_restarts_nothing() {
+    let setup = Setup::new("");
+    let root = setup.root().display().to_string();
+    setup.write_manifest(
+        "app",
+        &format!(
+            "{CACHE}{}",
+            check(&format!("test -e '{root}/ready'"), "\"cache\"")
+        ),
+    );
+    // The log of the server keeps the ready line of an earlier start, which
+    // must not count for the next one.
+    setup.fake_redis(&format!("touch '{root}/ready'; {SERVES}"));
+    let earlier = setup.run();
+    assert_eq!(earlier.status.code(), Some(0), "{earlier:?}");
+    setup.json(&["down", "-w", NAME]);
+    fs::remove_file(setup.root().join("ready")).unwrap();
+    setup.fake_redis(&format!("sleep 4; touch '{root}/ready'; {SERVES}"));
+    let mut killed = setup
+        .mxv(&["run", "-w", NAME, "check"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("the fake server never started", || {
+        setup.count("served") == 2
+    });
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+
+    let output = setup.run();
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        stderr(&output),
+        "mxv: waiting for mxv-redis, which is still starting, and starting mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n"
+    );
+    assert_eq!(setup.count("served"), 2);
+    // The record holds the readiness now, so the next run waits for nothing.
+    assert_eq!(stderr(&setup.run()), "");
+}

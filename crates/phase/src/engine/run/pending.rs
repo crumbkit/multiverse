@@ -43,6 +43,9 @@ pub enum PendingWhy {
     /// It would stop a running process of the app, whose part of the plan
     /// changed, and start it again.
     Restart,
+    /// It would wait until a running process of the app is ready, which no
+    /// earlier operation saw, as after a start that a `SIGKILL` cut off.
+    Wait,
 }
 
 impl Engine<'_> {
@@ -50,7 +53,8 @@ impl Engine<'_> {
     /// process of the app is a long-running one that phase's record names
     /// as running and as its own, and the entry records the hash of the
     /// process's current part of the plan. `up` resolves no environment for
-    /// such an app, so a caller can skip reading its values. A oneshot, a
+    /// such an app, so a caller can skip reading its values. A process that
+    /// `up` waits for with a command, which gets the environment, a oneshot, a
     /// process left stopping, and one whose group phase cannot vouch for
     /// leave their app out. It takes the lifecycle lock while it reads the
     /// record and writes nothing.
@@ -70,7 +74,8 @@ impl Engine<'_> {
                 for process in &app.processes {
                     alone = !matches!(process.kind, ProcessKind::Oneshot { .. })
                         && matches!(op.recorded(app, process)?, Recorded::Ours)
-                        && op.drift(app, process).is_none();
+                        && op.drift(app, process).is_none()
+                        && !op.waits_with_environment(app, process)?;
                     if !alone {
                         break;
                     }
@@ -157,7 +162,8 @@ impl Op<'_, '_> {
     ///
     /// A oneshot runs again when an app that it depends on is in `earlier`.
     /// The record cannot say so yet, because it still names the run of the
-    /// dependency that `up` is about to replace. A process group that phase
+    /// dependency that `up` is about to replace. A dependency that `up` only
+    /// waits for keeps its run, so it changes nothing. A process group that phase
     /// cannot vouch for counts as a start, which `up` then refuses. Only
     /// Docker knows whether a container runs as planned, so a container app
     /// counts as a start.
@@ -172,6 +178,7 @@ impl Op<'_, '_> {
         }
         let depended = earlier
             .iter()
+            .filter(|pending| pending.why != PendingWhy::Wait)
             .any(|pending| app.depends.contains(&pending.app));
         let mut why = None;
         for process in &choice.processes {
@@ -182,13 +189,15 @@ impl Op<'_, '_> {
             }
             let running = process.kind == ProcessKind::LongRunning
                 && matches!(self.recorded(app, process)?, Recorded::Ours);
-            if !running {
-                why = why.or(Some(PendingWhy::Start));
-            } else if self.drift(app, process).is_some() {
-                // `up` reports an app that it restarted a process of as
-                // restarted, whatever else it started of it.
-                why = Some(PendingWhy::Restart);
-            }
+            // `up` reports an app that it restarted a process of as
+            // restarted, whatever else it started of it.
+            why = match why {
+                Some(PendingWhy::Restart) => why,
+                _ if !running => Some(PendingWhy::Start),
+                _ if self.drift(app, process).is_some() => Some(PendingWhy::Restart),
+                None if self.unready(app, process)? => Some(PendingWhy::Wait),
+                _ => why,
+            };
         }
         Ok(why)
     }

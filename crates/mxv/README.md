@@ -1523,7 +1523,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
 
 - `mxv up` starts the named units, or every unit, with their
   dependencies first. A name may also name the services, as
-  [The backends](#the-backends) says. It skips a unit that already runs. phase starts
+  [The backends](#the-backends) says. It skips a unit that already runs, and first waits for a
+  host process that no command has seen ready, such as after a kill of the
+  `mxv up` that started it. phase starts
   each host process under a keeper, a small `mxv` process that runs the
   process in a process group of its own, with standard input empty and
   standard output and standard error appended to its log, and stops what
