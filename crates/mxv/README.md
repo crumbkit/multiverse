@@ -80,8 +80,8 @@ leaves no workspace, also when it is about the second repository of two:
 Known limit: mxv takes the default branch from what the person's repository
 names as `origin/HEAD`. When that is still an old default branch, `--branch`
 accepts the origin's new default branch, and a plain `git push` updates it.
-`git remote set-head origin --auto` in that repository brings the name up to
-date.
+`git fetch origin` and then `git remote set-head origin --auto` in that
+repository bring the name up to date.
 
 `mxv add -w triage --repo ~/src/docs` adds a clone to an existing
 workspace under the same rules, on the workspace's branch, and takes
@@ -4139,10 +4139,18 @@ as a whole, that is not a symbolic link, and whose place in the checkout is
 empty. `new` prints the cloned directories in `cloned`.
 
 A clone stays inside the checkout and out of its commits. mxv leaves a
-directory out when a part of its path in the checkout is a symbolic link, or
-when the checkout's own ignore rules do not cover it, as on a branch without
-the rule. `clone_warning` names each one. A dry run has no checkout to ask, so
-it lists such a directory in `cloned`.
+directory out in these cases, and `clone_warning` names each one:
+
+- A part of its path in the checkout is a symbolic link, a file or a
+  submodule.
+- git, with the rules of the new checkout, would offer a file of it to a
+  commit. That is so on a branch without the ignore rule, and with
+  `.secrets/*` beside `!.secrets/key`.
+- The checkout ignores what is in the directory and not the directory itself,
+  and the directory holds a `.gitignore`, which could change that.
+
+The other directories are still cloned. A dry run has no checkout to ask, so it
+lists such a directory in `cloned`.
 
 A clone copies symbolic links as they are. An absolute link inside a
 cloned `node_modules/`, such as one that a package manager wrote for a
