@@ -1,17 +1,294 @@
-//! The steps that a new workspace of worktrees and one of clones share:
-//! taking the name, and making the directory.
+//! Creates a workspace: checks that nothing is in its way, takes its name
+//! with its record, and has its checkouts made.
 
-use std::fs;
 use std::ops::ControlFlow;
 use std::path::Path;
 
+use super::make::Making;
+use super::repo::{Found, folder_name, folder_taken};
+use super::undo::MadeSoFar;
+use super::{Entry, Mode, NewOutcome, Repo, Workspaces};
 use crate::backend::Backend;
 use crate::error::Error;
-use crate::record::Workspace;
+use crate::name::WorkspaceName;
+use crate::record::{self, Checkout, HostData, Workspace};
 use crate::store::Created;
-use crate::workspaces::{MadeSoFar, Mode, NewOutcome, Workspaces};
+
+/// What [`Workspaces::create_with`] writes besides the checkouts.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct CreateOptions<'a> {
+    /// The text of the workspace manifest, as
+    /// [`Workspaces::create_with_manifest`] takes it, or `None`.
+    pub manifest: Option<&'a str>,
+    /// The data of the host that owns the workspace, or `None`.
+    pub host: Option<HostData>,
+}
+
+impl<'a> CreateOptions<'a> {
+    /// Returns the options with `manifest` and `host`.
+    #[must_use]
+    pub const fn new(manifest: Option<&'a str>, host: Option<HostData>) -> Self {
+        Self { manifest, host }
+    }
+}
 
 impl<B: Backend> Workspaces<B> {
+    /// Creates the workspace `name` in the directory `<root>/<name>`, with
+    /// one checkout of the repository at `repository`, on a new branch
+    /// `name` from the freshly fetched default branch of `origin`.
+    ///
+    /// With [`Workspaces::with_mirrors`], the checkout is a clone. `create`
+    /// takes the lock of the origin's mirror, makes the mirror when it does
+    /// not exist, fetches it from the origin, and clones it with
+    /// `--shared`, all under the lock, and then sets the clone's `origin`
+    /// to the origin itself and checks out the branch. The default branch
+    /// is the one that the person's repository names as `origin/HEAD`, and
+    /// the person's repository is only read. Without mirrors, the checkout
+    /// is a git worktree of the person's repository, as mxv made them
+    /// before clones.
+    ///
+    /// It writes the record before it makes the checkout, so a run that
+    /// stops partway leaves a record that [`Workspaces::remove`] can clean
+    /// up, and a failed checkout deletes the record and the directory
+    /// again. A dry run reads the default branch that the repository last
+    /// fetched, and fetches nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::RepositoryNotFound`] or [`Error::NoOrigin`] for a
+    /// path that is not a repository with an `origin`, the failures of the
+    /// fetch and the checkout, [`Error::MirrorBusy`] when another command
+    /// holds the mirror's lock for longer than [`MIRROR_WAIT`],
+    /// [`Error::MirrorFetchFailed`] when the mirror's fetch fails,
+    /// [`Error::SshRefused`] when ssh refuses that fetch, and
+    /// [`Error::Unwritable`] when a directory, the record or `AGENTS.md`
+    /// cannot be written.
+    ///
+    /// [`MIRROR_WAIT`]: crate::MIRROR_WAIT
+    pub fn create(
+        &self,
+        root: &Path,
+        name: &WorkspaceName,
+        repository: &Path,
+        mode: Mode,
+    ) -> Result<NewOutcome, Error> {
+        self.create_with_manifest(root, name, repository, mode, None)
+    }
+
+    /// Creates the workspace as [`Workspaces::create`] does, and writes
+    /// `manifest`, when it is given, as the workspace manifest
+    /// [`Workspace::manifest_file`], beside `AGENTS.md`. A failure after
+    /// the manifest was written deletes it with the rest of the workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Workspaces::create`], and
+    /// [`Error::Unwritable`] when the manifest cannot be written.
+    pub fn create_with_manifest(
+        &self,
+        root: &Path,
+        name: &WorkspaceName,
+        repository: &Path,
+        mode: Mode,
+        manifest: Option<&str>,
+    ) -> Result<NewOutcome, Error> {
+        self.create_repos(root, name, &[Repo::new(repository)], mode, manifest)
+    }
+
+    /// Creates the workspace `name` as [`Workspaces::create_with_manifest`]
+    /// does, with one checkout of each of `repos`, in the order given. Each
+    /// checkout lives in `<root>/<name>/<folder>`, where the folder is the
+    /// repository's name or the one that [`Repo::folder`] gives, and each
+    /// is on a new branch `name`. A failure of any checkout deletes every
+    /// checkout that the run made.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Workspaces::create`].
+    pub fn create_repos(
+        &self,
+        root: &Path,
+        name: &WorkspaceName,
+        repos: &[Repo],
+        mode: Mode,
+        manifest: Option<&str>,
+    ) -> Result<NewOutcome, Error> {
+        let options = CreateOptions {
+            manifest,
+            host: None,
+        };
+        self.create_with(root, name, repos, mode, options)
+    }
+
+    /// Creates the workspace `name` as [`Workspaces::create_repos`] does,
+    /// with the workspace manifest and the host data that `options` give.
+    /// The record holds the host data from its first write.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::OtherHost`] when the host data names another
+    /// profile than the workspaces' host, and [`Error::HostDataTooLarge`]
+    /// when it passes its limits, both before anything is written, and the
+    /// errors of [`Workspaces::create`].
+    pub fn create_with(
+        &self,
+        root: &Path,
+        name: &WorkspaceName,
+        repos: &[Repo],
+        mode: Mode,
+        options: CreateOptions<'_>,
+    ) -> Result<NewOutcome, Error> {
+        let CreateOptions { manifest, host } = options;
+        if let Some(data) = &host {
+            self.check_host_data(name, data)?;
+        }
+        if let Some(existing) = self.store.read(name)? {
+            return Ok(NewOutcome::NameTaken(existing));
+        }
+        let path = root.join(name.as_str());
+        let mut found: Vec<(Found, String)> = Vec::new();
+        for repo in repos {
+            let repository = self.found(repo)?;
+            let folder = Self::folder_of(repo, &repository);
+            // A workspace of one repository gives its checkout's names no
+            // prefix, so any repository's name works there.
+            if repos.len() > 1
+                && let Err(reason) = folder_name(&folder)
+            {
+                return Ok(NewOutcome::BadFolder {
+                    folder,
+                    repository: repository.shown(),
+                    reason,
+                });
+            }
+            if folder_taken(
+                &folder,
+                found
+                    .iter()
+                    .map(|(_, taken)| taken.as_str())
+                    .chain([self.host.manifest_file()]),
+            ) {
+                return Ok(NewOutcome::FolderTaken {
+                    folder,
+                    repository: repository.shown(),
+                });
+            }
+            found.push((repository, folder));
+        }
+        if Entry::at(&path)? != Entry::Absent {
+            return Ok(NewOutcome::PathTaken(path));
+        }
+        // A clone's branch lives in the clone, and a branch of the same
+        // name in the person's repository would still be confusing once
+        // either is pushed, so both kinds refuse it. An origin has no
+        // repository of the person's to hold one.
+        for (found, _) in &found {
+            let Found::Repository(repository) = found else {
+                continue;
+            };
+            if self
+                .backend
+                .branch_tip(&repository.root, name.as_str())?
+                .is_some()
+            {
+                return Ok(NewOutcome::BranchTaken {
+                    repository: repository.root.clone(),
+                    branch: name.to_string(),
+                });
+            }
+        }
+        if let Some(mirrors) = &self.mirrors {
+            let options = CreateOptions { manifest, host };
+            return self.create_clone(root, name, &found, mirrors, mode, options);
+        }
+        let mut checkouts = Vec::new();
+        for (found, folder) in &found {
+            // An origin is refused before this, because `found` reads one
+            // only with mirrors.
+            let Found::Repository(repository) = found else {
+                return Err(Error::RepositoryNotFound {
+                    path: found.shown(),
+                });
+            };
+            if mode == Mode::Change {
+                self.backend.fetch(&repository.root)?;
+            }
+            let base = self.backend.base(&repository.root)?;
+            checkouts.push(Checkout::new(
+                folder.clone(),
+                &repository.root,
+                path.join(folder),
+                name.to_string(),
+                base,
+                record::Made::Worktree,
+            ));
+        }
+        let mut workspace = Workspace::new(name.clone(), path, checkouts)
+            .of_worktrees()
+            .with_host(&self.host);
+        workspace.host = host;
+        workspace.raise_version();
+        let mut workspace = match self.claim(workspace, mode)? {
+            ControlFlow::Continue(workspace) => workspace,
+            ControlFlow::Break(outcome) => return Ok(outcome),
+        };
+        let mut made = MadeSoFar::default();
+        match self.make(root, &mut workspace, manifest, &mut made) {
+            Ok(Making::Done) => Ok(NewOutcome::Created(workspace)),
+            Ok(Making::BranchTaken { repository, branch }) => {
+                self.undo(&workspace, &made);
+                Ok(NewOutcome::BranchTaken { repository, branch })
+            }
+            Err(error) => {
+                self.undo(&workspace, &made);
+                Err(error)
+            }
+        }
+    }
+
+    /// Creates the workspace `name` of [`Workspaces::create_repos`] with a
+    /// clone of the mirror below `mirrors` of each repository's origin.
+    fn create_clone(
+        &self,
+        root: &Path,
+        name: &WorkspaceName,
+        found: &[(Found, String)],
+        mirrors: &Path,
+        mode: Mode,
+        options: CreateOptions<'_>,
+    ) -> Result<NewOutcome, Error> {
+        let CreateOptions { manifest, host } = options;
+        let path = root.join(name.as_str());
+        let mut checkouts = Vec::new();
+        let mut urls = Vec::new();
+        for (repository, folder) in found {
+            let (checkout, fetch) =
+                self.planned_clone(name, &path, repository, folder, mirrors, mode)?;
+            checkouts.push(checkout);
+            urls.push(fetch);
+        }
+        let mut workspace = Workspace::new(name.clone(), path, checkouts).with_host(&self.host);
+        workspace.host = host;
+        workspace.raise_version();
+        let mut workspace = match self.claim(workspace, mode)? {
+            ControlFlow::Continue(workspace) => workspace,
+            ControlFlow::Break(outcome) => return Ok(outcome),
+        };
+        let mut made = MadeSoFar::default();
+        match self.make_clones(root, &mut workspace, &urls, manifest, &mut made) {
+            Ok(Ok(())) => Ok(NewOutcome::Created(workspace)),
+            Ok(Err(refused)) => {
+                self.undo(&workspace, &made);
+                Ok(NewOutcome::ManifestRefused(refused))
+            }
+            Err(error) => {
+                self.undo(&workspace, &made);
+                Err(error)
+            }
+        }
+    }
+
     /// Takes the name of `workspace` by writing its record, and returns the
     /// workspace for the caller to make. It breaks with the outcome of the
     /// creation instead on a dry run, which writes nothing, and when a
@@ -38,26 +315,4 @@ impl<B: Backend> Workspaces<B> {
         }
         Ok(ControlFlow::Continue(workspace))
     }
-}
-
-/// Makes the directory of `workspace`, which must not exist yet, below
-/// `root`, which it also makes when it is missing, and notes the
-/// workspace's directory in `made`.
-///
-/// # Errors
-///
-/// Returns [`Error::Unwritable`] for the directory that it cannot make.
-pub(super) fn make_root(
-    root: &Path,
-    workspace: &Workspace,
-    made: &mut MadeSoFar,
-) -> Result<(), Error> {
-    let unwritable = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| Error::Unwritable { path, source }
-    };
-    fs::create_dir_all(root).map_err(unwritable(root))?;
-    fs::create_dir(&workspace.path).map_err(unwritable(&workspace.path))?;
-    made.directory = true;
-    Ok(())
 }

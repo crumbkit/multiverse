@@ -1,0 +1,267 @@
+//! Plans the removal of a workspace by reading each of its checkouts.
+
+use std::fs;
+
+use super::{
+    Allow, BranchFate, CheckoutRemoval, Entry, Fate, Removal, RemovalKind, RemovalPlan, Workspaces,
+};
+use crate::backend::{Backend, INITIALIZING};
+use crate::disposable::DisposableSource;
+use crate::error::Error;
+use crate::name::WorkspaceName;
+use crate::printable::in_quotes;
+use crate::record::{Checkout, Workspace, WorkspaceKind};
+
+/// The changes and ignored paths of a workspace's checkouts, sorted by what
+/// a removal does with them.
+#[derive(Debug, Default)]
+pub(super) struct Sorted {
+    /// The uncommitted changes and untracked paths.
+    pub(super) changes: Vec<String>,
+    /// The ignored paths outside the disposable set.
+    pub(super) ignored: Vec<String>,
+    /// The disposable paths.
+    pub(super) disposables: Vec<String>,
+    /// Why a checkout's disposable set holds fewer globs than its manifest
+    /// declares.
+    pub(super) warnings: Vec<String>,
+    /// The disposable paths that only the manifest makes disposable.
+    pub(super) manifest: Vec<String>,
+}
+
+/// Reports whether the worktree `checkout`, whose directory exists, has
+/// lost its `.git` file, as a `git worktree remove` that stopped partway
+/// leaves it. Git cannot read such a checkout, so mxv cannot tell what is
+/// left in it.
+fn is_partial(checkout: &Checkout) -> Result<bool, Error> {
+    Ok(Entry::at(&checkout.path.join(".git"))? == Entry::Absent)
+}
+
+/// Returns the refusal of a removal of `workspace` without leave to
+/// discard changes, whose worktree named `checkout` [`is_partial`].
+fn partial_refusal(workspace: Workspace, checkout: &str) -> RemovalPlan {
+    RemovalPlan::Dirty {
+        changes: vec![format!(
+            "{checkout}: the checkout has no .git, because an earlier removal stopped partway, so mxv cannot tell what is left in it",
+            checkout = in_quotes(&checkout)
+        )],
+        workspace,
+    }
+}
+
+impl<B: Backend> Workspaces<B> {
+    /// Returns what removing the workspace `name` would do, or why it
+    /// cannot be removed. It changes nothing.
+    ///
+    /// The removal stops, unless `allow` permits the loss, when
+    ///
+    /// - a checkout has uncommitted changes or untracked files
+    ///   ([`RemovalPlan::Dirty`]), or ignored files outside [`DISPOSABLE`]
+    ///   ([`RemovalPlan::IgnoredFiles`]), and `allow.discard_changes` is
+    ///   not set;
+    /// - a checkout's `HEAD` holds commits that no branch holds
+    ///   ([`RemovalPlan::StrayCommits`]), and `allow.delete_unmerged` is not
+    ///   set.
+    ///
+    /// A branch whose commits are all on its base is deleted. A branch
+    /// with other commits is deleted only when `allow.delete_unmerged` is
+    /// set, and kept otherwise. The comparison reads the base as the
+    /// repository last fetched it, so a branch that was merged by
+    /// squashing, or merged after the last fetch, reads as unmerged.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::read`] and of the backend's status
+    /// and branch commands.
+    ///
+    /// [`DISPOSABLE`]: crate::DISPOSABLE
+    /// [`Store::read`]: crate::Store::read
+    pub fn plan_removal(&self, name: &WorkspaceName, allow: Allow) -> Result<RemovalPlan, Error> {
+        let Some(workspace) = self.store.read(name)? else {
+            return Ok(RemovalPlan::NotFound);
+        };
+        self.check_owner(&workspace)?;
+        let directory = match Entry::at(&workspace.path)? {
+            Entry::Link => {
+                return Ok(RemovalPlan::Unowned {
+                    checkout: workspace.path.clone(),
+                    workspace,
+                });
+            }
+            Entry::Present => Fate::Removed,
+            Entry::Absent => Fate::Missing,
+        };
+        let mut checkouts = Vec::new();
+        let mut sorted = Sorted::default();
+        for checkout in &workspace.checkouts {
+            if workspace.kind == WorkspaceKind::Clone {
+                match self.plan_clone(&workspace, checkout, allow, &mut sorted)? {
+                    Ok(planned) => checkouts.push(planned),
+                    Err(refusal) => return Ok(refusal.plan(workspace)),
+                }
+                continue;
+            }
+            let source = checkout.source.is_dir();
+            let entry = Entry::at(&checkout.path)?;
+            if entry == Entry::Link {
+                return Ok(RemovalPlan::Unowned {
+                    checkout: checkout.path.clone(),
+                    workspace,
+                });
+            }
+            let listed = if source {
+                self.backend
+                    .listed_checkout(&checkout.source, &checkout.path)?
+            } else {
+                None
+            };
+            if entry == Entry::Present && listed.is_none() {
+                return Ok(RemovalPlan::Unowned {
+                    checkout: checkout.path.clone(),
+                    workspace,
+                });
+            }
+            let mut unlock = false;
+            if let Some(reason) = listed.as_ref().and_then(|listed| listed.locked.clone()) {
+                if reason != INITIALIZING {
+                    return Ok(RemovalPlan::Locked {
+                        checkout: checkout.path.clone(),
+                        reason,
+                        workspace,
+                    });
+                }
+                unlock = true;
+            }
+            let partial = entry == Entry::Present && is_partial(checkout)?;
+            if partial && !allow.discard_changes {
+                let checkout = checkout.name.clone();
+                return Ok(partial_refusal(workspace, &checkout));
+            }
+            let mut disposable = Vec::new();
+            let stray = if entry == Entry::Present && !partial {
+                disposable = self.sort(&workspace, checkout, &mut sorted)?;
+                self.backend.stray_commits(&checkout.path, "HEAD")?
+            } else {
+                // The directory is gone, but until a prune the repository
+                // still holds the checkout's `HEAD`, which may name commits
+                // that no branch holds.
+                match listed.as_ref().and_then(|listed| listed.head.as_deref()) {
+                    Some(head) => self.backend.stray_commits(&checkout.source, head)?,
+                    None => 0,
+                }
+            };
+            if stray > 0 && !allow.delete_unmerged {
+                return Ok(RemovalPlan::StrayCommits {
+                    checkout: checkout.path.clone(),
+                    commits: stray,
+                    workspace,
+                });
+            }
+            let directory = if entry == Entry::Present {
+                Fate::Removed
+            } else {
+                Fate::Missing
+            };
+            let tip = if source {
+                self.backend
+                    .branch_tip(&checkout.source, &checkout.branch)?
+            } else {
+                None
+            };
+            let branch = match &tip {
+                None => BranchFate::Missing,
+                Some(tip) => {
+                    match self
+                        .backend
+                        .unmerged_commits(&checkout.source, tip, &checkout.base)?
+                    {
+                        Some(0) => BranchFate::Deleted,
+                        commits if allow.delete_unmerged => BranchFate::DeletedUnmerged { commits },
+                        commits => BranchFate::KeptUnmerged { commits },
+                    }
+                }
+            };
+            checkouts.push(CheckoutRemoval {
+                checkout: checkout.clone(),
+                directory,
+                branch,
+                tip,
+                disposable,
+                kind: RemovalKind::Worktree {
+                    stray_commits: stray,
+                    unlock,
+                    partial,
+                },
+            });
+        }
+        let Sorted {
+            mut changes,
+            mut ignored,
+            disposables,
+            warnings,
+            manifest,
+        } = sorted;
+        if !allow.discard_changes {
+            if !changes.is_empty() {
+                return Ok(RemovalPlan::Dirty { workspace, changes });
+            }
+            if !ignored.is_empty() {
+                return Ok(RemovalPlan::IgnoredFiles {
+                    workspace,
+                    paths: ignored,
+                    warnings,
+                });
+            }
+        }
+        let ignored_only = ignored.clone();
+        changes.append(&mut ignored);
+        let workspace_manifest =
+            Some(workspace.manifest_file()).filter(|path| fs::symlink_metadata(path).is_ok());
+        Ok(RemovalPlan::Ready(Removal {
+            workspace,
+            checkouts,
+            directory,
+            allow,
+            disposable: disposables,
+            discarded: changes,
+            ignored: ignored_only,
+            manifest,
+            warnings,
+            workspace_manifest,
+        }))
+    }
+
+    /// Reads the changes of the checkout `checkout`, whose directory
+    /// exists, and adds each to `sorted`: a change, a disposable path, a
+    /// path that only the manifest makes disposable, or another ignored
+    /// path. It returns the checkout's disposable paths, relative to it.
+    pub(super) fn sort(
+        &self,
+        workspace: &Workspace,
+        checkout: &Checkout,
+        sorted: &mut Sorted,
+    ) -> Result<Vec<String>, Error> {
+        let found = self.backend.changes(&checkout.path)?;
+        let (set, warning) = self.disposable_set(workspace, checkout);
+        sorted.warnings.extend(warning);
+        let named = |item: &String| format!("{}: {item}", checkout.name);
+        sorted.changes.extend(found.changed.iter().map(named));
+        let mut own = Vec::new();
+        for path in &found.ignored {
+            // A directory that holds a `.git` entry may hold a repository
+            // with unpushed work, so it is never deleted without the
+            // caller's leave.
+            let source = set.source(path);
+            if source.is_some() && crate::disk::keep_reason(&checkout.path, path).is_none() {
+                if source == Some(DisposableSource::Manifest) {
+                    sorted.manifest.push(named(path));
+                }
+                sorted.disposables.push(named(path));
+                own.push(path.clone());
+            } else {
+                sorted.ignored.push(named(path));
+            }
+        }
+        Ok(own)
+    }
+}
