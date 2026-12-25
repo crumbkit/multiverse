@@ -46,16 +46,6 @@ const RUST_LANE_RULES: [&str; 6] = ["BASE-5", "BASE-21", "BASE-24", "BASE-50", "
 /// The rules of the Rust standards that standards.toml opts out of.
 const RUST_OPT_OUTS: [&str; 1] = ["PROC-1"];
 
-/// The production files that were over BASE-21's limit of 1,000 lines when
-/// rust-standards.toml's BASE-21 exception was written. The exception lists
-/// exactly the production files over the limit, and this list holds every
-/// file the exception may name. A file that newly goes over the limit
-/// fails, and adding it to the exception does not help, because the
-/// exception may name only files of this list. The list only shrinks: a
-/// change that splits a file below the limit removes it here and from the
-/// exception.
-const OVER_THE_LINE_LIMIT: [&str; 1] = ["crates/multiverse/src/phase_plan/provided.rs"];
-
 /// BASE-21's limit: the most lines a production `.rs` file has.
 const LINE_LIMIT: usize = 1_000;
 
@@ -796,39 +786,21 @@ fn rust_standards_toml_binds_each_rule_the_lane_job_judges_and_standards_toml_op
 }
 
 #[test]
-fn the_base_21_exception_lists_exactly_the_production_files_over_the_limit_and_only_shrinks() {
+fn no_production_file_is_over_the_base_21_limit_and_no_exception_allows_one() {
     let over = production_files_where(|text| text.lines().count() > LINE_LIMIT);
-    let map = table("rust-standards.toml");
-    let exceptions: Vec<&toml::Table> = tables(&map, "exception")
-        .into_iter()
-        .filter(|exception| string(exception, "rule") == "BASE-21")
-        .collect();
-    let [exception] = exceptions.as_slice() else {
-        panic!("rust-standards.toml has one BASE-21 exception: {exceptions:?}");
-    };
-    let listed = strings(exception, "paths");
-    let allowed: BTreeSet<String> = OVER_THE_LINE_LIMIT.map(str::to_owned).into();
     assert!(
-        listed.is_subset(&allowed),
-        "the BASE-21 exception names a file that was not over the limit when it was written, \
-         and the list only shrinks; split the file instead: {:?}",
-        listed.difference(&allowed).collect::<Vec<_>>()
-    );
-    assert!(
-        over.is_subset(&listed),
+        over.is_empty(),
         "BASE-21: a production file has more than {LINE_LIMIT} lines; split it by \
-         responsibility: {:?}",
-        over.difference(&listed).collect::<Vec<_>>()
+         responsibility: {over:?}"
     );
+    let map = table("rust-standards.toml");
+    let excepted = tables(&map, "exception")
+        .into_iter()
+        .any(|exception| string(exception, "rule") == "BASE-21");
     assert!(
-        listed.is_subset(&over),
-        "the BASE-21 exception names a file that is no longer over the limit; remove it from \
-         the exception and from OVER_THE_LINE_LIMIT: {:?}",
-        listed.difference(&over).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        listed, allowed,
-        "OVER_THE_LINE_LIMIT and the BASE-21 exception name the same files"
+        !excepted,
+        "rust-standards.toml has a BASE-21 exception, and no production file may go over \
+         the limit; split the file instead"
     );
 }
 

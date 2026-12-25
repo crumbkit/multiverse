@@ -385,11 +385,14 @@ multiverse/src/needs/check.rs | words | 2 | self.reason
 multiverse/src/needs/check.rs | name | 2 | self.unit
 multiverse/src/needs/check.rs | words | 1 | sentences.join("; ")
 multiverse/src/needs/check.rs | name | 1 | variable
-multiverse/src/phase_plan.rs | system | 3 | error
-multiverse/src/phase_plan.rs | name | 7 | name
+multiverse/src/phase_plan.rs | system | 1 | error
+multiverse/src/phase_plan.rs | name | 2 | name
 multiverse/src/phase_plan.rs | name | 1 | unit
-multiverse/src/phase_plan.rs | name | 2 | variable
+multiverse/src/phase_plan/container_app.rs | system | 2 | error
+multiverse/src/phase_plan/container_app.rs | name | 3 | name
 multiverse/src/phase_plan/finish.rs | system | 1 | error
+multiverse/src/phase_plan/host_app.rs | name | 2 | name
+multiverse/src/phase_plan/host_app.rs | name | 2 | variable
 multiverse/src/phase_plan/left_out.rs | name | 1 | self.backend.app()
 multiverse/src/phase_plan/left_out.rs | words | 1 | self.why.message
 multiverse/src/phase_plan/names.rs | words | 2 | error
@@ -408,31 +411,37 @@ multiverse/src/phase_plan/native/extensions/outdated.rs | words | 1 | fault.fixe
 multiverse/src/phase_plan/native/extensions/outdated.rs | words | 1 | fault.name
 multiverse/src/phase_plan/native/extensions/outdated.rs | words | 3 | product
 multiverse/src/phase_plan/permissions.rs | name | 2 | name
-multiverse/src/phase_plan/provided.rs | value | 1 | checkout
-multiverse/src/phase_plan/provided.rs | name | 1 | contract
-multiverse/src/phase_plan/provided.rs | value | 2 | crate::lookup::checkout_prefix(checkout)
-multiverse/src/phase_plan/provided.rs | system | 2 | error
-multiverse/src/phase_plan/provided.rs | name | 3 | from
-multiverse/src/phase_plan/provided.rs | words | 2 | likely
-multiverse/src/phase_plan/provided.rs | name | 6 | name
-multiverse/src/phase_plan/provided.rs | words | 2 | named
-multiverse/src/phase_plan/provided.rs | name | 1 | need.name
-multiverse/src/phase_plan/provided.rs | value | 1 | number
-multiverse/src/phase_plan/provided.rs | name | 1 | own
-multiverse/src/phase_plan/provided.rs | value | 1 | place.own_name(Some(checkout), &unit)
-multiverse/src/phase_plan/provided.rs | value | 1 | place.own_name(Some(own), name)
-multiverse/src/phase_plan/provided.rs | name | 2 | port_list(&own_ports)
-multiverse/src/phase_plan/provided.rs | name | 1 | port_list(&ports)
-multiverse/src/phase_plan/provided.rs | name | 1 | port_phrase(&found.app, &found.shown)
-multiverse/src/phase_plan/provided.rs | name | 1 | port_phrase(&target.app, &target.shown)
-multiverse/src/phase_plan/provided.rs | words | 2 | reason
-multiverse/src/phase_plan/provided.rs | name | 3 | self.variable
+multiverse/src/phase_plan/provided.rs | system | 1 | error
+multiverse/src/phase_plan/provided.rs | words | 1 | reason
 multiverse/src/phase_plan/provided.rs | words | 1 | shown
-multiverse/src/phase_plan/provided.rs | words | 3 | table
-multiverse/src/phase_plan/provided.rs | words | 2 | table_name(&deployed.folder)
-multiverse/src/phase_plan/provided.rs | words | 1 | unknown.phrase()
-multiverse/src/phase_plan/provided.rs | words | 1 | unknown.reason
-multiverse/src/phase_plan/provided.rs | name | 4 | variable.as_str()
+multiverse/src/phase_plan/provided/need.rs | value | 1 | checkout
+multiverse/src/phase_plan/provided/need.rs | name | 1 | contract
+multiverse/src/phase_plan/provided/need.rs | name | 3 | from
+multiverse/src/phase_plan/provided/need.rs | name | 4 | name
+multiverse/src/phase_plan/provided/need.rs | value | 1 | place.own_name(Some(checkout), &unit)
+multiverse/src/phase_plan/provided/need.rs | name | 1 | port_list(&ports)
+multiverse/src/phase_plan/provided/need.rs | words | 2 | table
+multiverse/src/phase_plan/provided/need.rs | words | 1 | table_name(&deployed.folder)
+multiverse/src/phase_plan/provided/need.rs | name | 2 | variable.as_str()
+multiverse/src/phase_plan/provided/place.rs | value | 2 | crate::lookup::checkout_prefix(checkout)
+multiverse/src/phase_plan/provided/place.rs | words | 2 | named
+multiverse/src/phase_plan/provided/place.rs | name | 1 | need.name
+multiverse/src/phase_plan/provided/place.rs | name | 1 | own
+multiverse/src/phase_plan/provided/place.rs | value | 1 | place.own_name(Some(own), name)
+multiverse/src/phase_plan/provided/providers.rs | system | 1 | error
+multiverse/src/phase_plan/provided/providers.rs | value | 1 | number
+multiverse/src/phase_plan/provided/providers.rs | name | 1 | port_phrase(&target.app, &target.shown)
+multiverse/src/phase_plan/provided/refusal.rs | name | 2 | name
+multiverse/src/phase_plan/provided/refusal.rs | name | 1 | port_phrase(&found.app, &found.shown)
+multiverse/src/phase_plan/provided/refusal.rs | words | 1 | reason
+multiverse/src/phase_plan/provided/refusal.rs | words | 1 | unknown.phrase()
+multiverse/src/phase_plan/provided/refusal.rs | words | 1 | unknown.reason
+multiverse/src/phase_plan/provided/refusal.rs | name | 2 | variable.as_str()
+multiverse/src/phase_plan/provided/skipped.rs | name | 3 | self.variable
+multiverse/src/phase_plan/provided/skipped.rs | words | 1 | table
+multiverse/src/phase_plan/provided/skipped.rs | words | 1 | table_name(&deployed.folder)
+multiverse/src/phase_plan/provided/target.rs | words | 2 | likely
+multiverse/src/phase_plan/provided/target.rs | name | 2 | port_list(&own_ports)
 multiverse/src/phase_plan/provided/texts.rs | words | 1 | code
 multiverse/src/phase_plan/provided/texts.rs | number | 1 | line_of(text, span.start)
 multiverse/src/phase_plan/provided/texts.rs | name | 1 | port

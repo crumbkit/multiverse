@@ -1,6 +1,7 @@
 //! The names that phase takes for a unit and its ports.
 
-use super::{AppName, PortName, Unrunnable, UnrunnableKind, in_quotes};
+use super::{AppName, PortName, Unrunnable, UnrunnableKind};
+use crate::printable::in_quotes;
 
 /// Returns the app name of the unit `name`.
 ///

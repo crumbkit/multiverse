@@ -31,7 +31,7 @@ A host process receives:
 - its manifest `env`, with `{port.NAME}` placeholders rendered, and its
   port variables;
 - each variable of the allowlist `PASSED_THROUGH` in
-  `crates/multiverse/src/phase_plan.rs`, when the `mxv` command's
+  `crates/multiverse/src/phase_plan/caller.rs`, when the `mxv` command's
   environment holds it.
 
 The allowlist covers the locale, which is `LANG`, `LANGUAGE`, `LC_ALL` and

@@ -1,6 +1,8 @@
 //! The texts of a starmap file's problems and of a unit's ports.
 
-use super::{BTreeSet, SpecError, SpecProblemKind};
+use std::collections::BTreeSet;
+
+use starmap::{SpecError, SpecProblemKind};
 
 /// Returns `ports` as a list of names in backticks, or `none`.
 pub(super) fn port_list(ports: &BTreeSet<&str>) -> String {
