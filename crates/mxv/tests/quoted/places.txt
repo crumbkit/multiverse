@@ -733,35 +733,36 @@ mxv/src/archive.rs | number | 1 | count
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
 mxv/src/archive.rs | words | 1 | rest.join(", ")
-mxv/src/archive/failure.rs | number | 2 | bytes
-mxv/src/archive/failure.rs | number | 1 | bytes / unit
-mxv/src/archive/failure.rs | name | 1 | commit
-mxv/src/archive/failure.rs | words | 1 | crate::question::joined(differences, "; ")
-mxv/src/archive/failure.rs | words | 1 | entry
-mxv/src/archive/failure.rs | item | 2 | item
-mxv/src/archive/failure.rs | words | 1 | item.folder
-mxv/src/archive/failure.rs | words | 1 | match refusal { RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from", RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "", }
-mxv/src/archive/failure.rs | number | 1 | most
-mxv/src/archive/failure.rs | name | 19 | name
-mxv/src/archive/failure.rs | name | 1 | other
-mxv/src/archive/failure.rs | name | 1 | owner
-mxv/src/archive/failure.rs | words | 1 | path
-mxv/src/archive/failure.rs | name | 1 | pinned
-mxv/src/archive/failure.rs | words | 1 | printable(&item_line(item))
-mxv/src/archive/failure.rs | words | 1 | printable(item)
-mxv/src/archive/failure.rs | words | 2 | printable(reason)
-mxv/src/archive/failure.rs | words | 1 | refusal
-mxv/src/archive/failure.rs | words | 3 | remedy
-mxv/src/archive/failure.rs | number | 1 | size(*bytes)
-mxv/src/archive/failure.rs | number | 1 | size(*most)
-mxv/src/archive/failure.rs | name | 1 | tip
-mxv/src/archive/failure.rs | words | 1 | what
-mxv/src/archive/failure.rs | words | 1 | whose
-mxv/src/archive/failure.rs | name | 1 | workspace
 mxv/src/archive/failure/asked.rs | words | 12 | at
 mxv/src/archive/failure/asked.rs | words | 1 | git_in( source, &[&"worktree", &"unlock", &path], "", "worktree unlock" )
 mxv/src/archive/failure/asked.rs | words | 1 | git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
 mxv/src/archive/failure/asked.rs | words | 3 | repository
+mxv/src/archive/failure/document.rs | item | 1 | item
+mxv/src/archive/failure/message.rs | number | 2 | bytes
+mxv/src/archive/failure/message.rs | number | 1 | bytes / unit
+mxv/src/archive/failure/message.rs | name | 1 | commit
+mxv/src/archive/failure/message.rs | words | 1 | crate::question::joined(differences, "; ")
+mxv/src/archive/failure/message.rs | words | 1 | entry
+mxv/src/archive/failure/message.rs | item | 1 | item
+mxv/src/archive/failure/message.rs | words | 1 | item.folder
+mxv/src/archive/failure/message.rs | words | 1 | match refusal { RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from", RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "", }
+mxv/src/archive/failure/message.rs | number | 1 | most
+mxv/src/archive/failure/message.rs | name | 19 | name
+mxv/src/archive/failure/message.rs | name | 1 | other
+mxv/src/archive/failure/message.rs | name | 1 | owner
+mxv/src/archive/failure/message.rs | words | 1 | path
+mxv/src/archive/failure/message.rs | name | 1 | pinned
+mxv/src/archive/failure/message.rs | words | 1 | printable(&item_line(item))
+mxv/src/archive/failure/message.rs | words | 1 | printable(item)
+mxv/src/archive/failure/message.rs | words | 2 | printable(reason)
+mxv/src/archive/failure/message.rs | words | 1 | refusal
+mxv/src/archive/failure/message.rs | words | 3 | remedy
+mxv/src/archive/failure/message.rs | number | 1 | size(*bytes)
+mxv/src/archive/failure/message.rs | number | 1 | size(*most)
+mxv/src/archive/failure/message.rs | name | 1 | tip
+mxv/src/archive/failure/message.rs | words | 1 | what
+mxv/src/archive/failure/message.rs | words | 1 | whose
+mxv/src/archive/failure/message.rs | name | 1 | workspace
 mxv/src/archive/failure/remedy.rs | words | 1 | abort
 mxv/src/archive/failure/remedy.rs | words | 1 | clear
 mxv/src/archive/failure/remedy.rs | words | 1 | end
