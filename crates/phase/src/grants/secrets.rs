@@ -264,8 +264,7 @@ pub(crate) fn grant_secrets(
     });
     let granted_at = utc_text(now);
     for (app, request) in grants.missing(asked) {
-        // A scope without checkouts names none.
-        let from = request.from.filter(|_| placed);
+        let from = scope.entry_place(request.from);
         grants
             .apps
             .entry(app)

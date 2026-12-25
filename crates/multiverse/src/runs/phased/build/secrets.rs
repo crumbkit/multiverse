@@ -131,7 +131,9 @@ impl Runs {
             let Some(app) = app(unit.unit()) else {
                 continue;
             };
-            let from = place_of(workspace, manifest, unit.unit());
+            // The ask names the file that the entry will name, so two units of
+            // one name whose approval is one are one in the ask too.
+            let from = scope.entry_place(place_of(workspace, manifest, unit.unit()));
             let requested = BTreeMap::from([(app.clone(), SecretRequest::new(unit.reads(), from))]);
             if let Some(missing) = granted.missing(&requested).remove(&app) {
                 secrets.extend(unit.asked(&missing));

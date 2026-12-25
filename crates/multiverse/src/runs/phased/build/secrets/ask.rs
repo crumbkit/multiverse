@@ -45,8 +45,8 @@ impl SecretAsk {
         &self.secrets
     }
 
-    /// Returns `other` without each read that this ask already holds, for the
-    /// same app of the same checkout, or `None` when it holds them all. Such a
+    /// Returns `other` without each read whose approval this ask already holds,
+    /// as [`AskedSecret::same_read`] says, or `None` when it holds them all. Such a
     /// read is required when either of the two requires it. An ask of other
     /// repositories comes back whole.
     #[must_use]

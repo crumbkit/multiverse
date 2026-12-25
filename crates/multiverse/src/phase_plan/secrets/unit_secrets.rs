@@ -38,14 +38,17 @@ pub struct AskedSecret {
     pub file: PathBuf,
     /// Whether the unit does not start without the value.
     pub required: bool,
-    /// The checkout or the workspace manifest that declares the unit, or
-    /// `None` when no file is known to declare it.
+    /// The checkout or the workspace manifest that declares the unit, as its
+    /// grant entry names it, or `None` when the entry names none, as in a set
+    /// of one checkout, or when no file is known to declare it.
     pub from: Option<GrantPlace>,
 }
 
 impl AskedSecret {
-    /// Reports whether `other` reads the same reference from the same store
-    /// into the same variable of a unit of the same name and checkout.
+    /// Reports whether `other`, an ask of the same repositories, needs the same
+    /// approval: it reads the same reference from the same store into the same
+    /// variable of a unit of the same name, whose grant entry names the same
+    /// file.
     #[must_use]
     pub fn same_read(&self, other: &Self) -> bool {
         self.unit == other.unit
