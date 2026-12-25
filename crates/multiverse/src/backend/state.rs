@@ -1,0 +1,236 @@
+//! What a backend reports about repositories, checkouts and references.
+
+use std::path::{Path, PathBuf};
+
+/// A repository that a workspace can check out: its top-level directory
+/// and the name that its checkout directory takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repository {
+    /// The repository's top-level directory, as an absolute path.
+    pub root: PathBuf,
+    /// The last component of `root`, such as `app`, which names the
+    /// repository's checkout inside a workspace.
+    pub name: String,
+}
+
+/// The work of one initialised submodule of a checkout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SubmoduleWork {
+    /// The submodule's path, relative to the checkout.
+    pub path: String,
+    /// Its uncommitted changes, untracked paths and ignored paths.
+    pub changes: Changes,
+    /// The commit of each of its stash entries.
+    pub stashes: Vec<String>,
+    /// Each of its commits that no remote branch holds.
+    pub commits: Vec<String>,
+}
+
+/// A git operation that can stand paused in a checkout, whose state its git
+/// directory holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Operation {
+    /// `git merge`, paused on a conflict.
+    Merge,
+    /// `git rebase`, paused on a conflict or an `edit`.
+    Rebase,
+    /// `git cherry-pick` of one commit.
+    CherryPick,
+    /// `git revert` of one commit.
+    Revert,
+    /// A sequence of cherry-picks or reverts.
+    Sequence,
+    /// `git bisect`.
+    Bisect,
+}
+
+/// A git operation that stands paused in a checkout or in one of its
+/// submodules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Paused {
+    /// The directory that the operation stands paused in, relative to the
+    /// checkout: empty for the checkout itself, or a submodule's path with
+    /// `/` after it.
+    pub at: String,
+    /// The operation.
+    pub operation: Operation,
+}
+
+/// A file that the index hides from `git status` and whose content differs
+/// from the index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Hidden {
+    /// The file, relative to the checkout.
+    pub path: String,
+    /// Whether the file is marked skip-worktree. Otherwise it is marked
+    /// assume-unchanged.
+    pub skip_worktree: bool,
+}
+
+/// What `git status` does not show about a checkout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Concealed {
+    /// Each repository inside the checkout that git does not track, which
+    /// `git add` would store as a commit id without its files.
+    pub nested: Vec<String>,
+    /// Each file marked skip-worktree or assume-unchanged that differs from
+    /// the index.
+    pub hidden: Vec<Hidden>,
+    /// Each initialised submodule, parents before the submodules inside
+    /// them.
+    pub submodules: Vec<SubmoduleWork>,
+    /// Each file below the checkout that no listing of git accounts for,
+    /// such as a file in a submodule directory that is not initialised.
+    pub unlisted: Vec<String>,
+    /// Each commit of a submodule's git directory that only a reference
+    /// outside the branches, tags, notes and remote branches keeps, with
+    /// the reference, such as `<commit> (refs/backup/x)`. The checkout's
+    /// own such commits are what [`Backend::orphans`](super::Backend::orphans) returns, which an
+    /// archive keeps.
+    pub module_referenced: Vec<String>,
+    /// Each git operation that stands paused.
+    pub paused: Vec<Paused>,
+    /// The stashes and commits of each git directory of a submodule whose
+    /// working files are gone, as after `git submodule deinit`, with the
+    /// submodule's name as its path.
+    pub orphaned: Vec<SubmoduleWork>,
+}
+
+/// A stash entry of a clone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StashEntry {
+    /// The stash's commit.
+    pub commit: String,
+    /// The message of its reflog entry, such as `WIP on main: 4b825dc Fix`.
+    pub message: String,
+}
+
+/// The two commits that keep a checkout's uncommitted work, which nothing
+/// but the archive's pins names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WipCommits {
+    /// The commit of the index, whose parent is `HEAD`.
+    pub index: String,
+    /// The commit of the working files, whose parents are `HEAD` and
+    /// `index`.
+    pub worktree: String,
+}
+
+/// The trees of a checkout's index and of its working files, which a
+/// commit of its uncommitted work would hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WipTrees {
+    /// The tree of the index.
+    pub index: String,
+    /// The tree of the working files, without the ignored ones.
+    pub worktree: String,
+}
+
+/// A file of a checkout's uncommitted work, with its size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LargeFile {
+    /// The file, relative to the checkout.
+    pub path: String,
+    /// The file's size in bytes.
+    pub bytes: u64,
+    /// Whether git does not track the file.
+    pub untracked: bool,
+}
+
+/// The repository that holds a reference, and how git must be told about
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RefHolder<'a> {
+    /// A bare mirror, which each git command names as its git directory.
+    Mirror(&'a Path),
+    /// A repository with a work tree, which git discovers from the path.
+    Repository(&'a Path),
+}
+
+impl<'a> RefHolder<'a> {
+    /// Returns the path of the repository.
+    #[must_use]
+    pub fn path(self) -> &'a Path {
+        match self {
+            Self::Mirror(path) | Self::Repository(path) => path,
+        }
+    }
+}
+
+/// The names in a clone that its mirror does not hold, which a rebuilt
+/// clone does not have.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LocalNames {
+    /// Each linked worktree made from the clone, by its directory, which
+    /// stops working when the clone is deleted.
+    pub worktrees: Vec<String>,
+    /// Each remote other than `origin`.
+    pub remotes: Vec<String>,
+    /// Each hook in the clone's git directory.
+    pub hooks: Vec<String>,
+    /// The name of each key of the clone's own configuration that a new
+    /// clone does not write. The values may be secrets, so they stay out.
+    pub config: Vec<String>,
+    /// Each rule of the clone's `info/exclude` that the person's repository
+    /// does not hold, which is where a rebuilt clone takes its rules from.
+    pub excludes: Vec<String>,
+}
+
+/// The changes in a checkout that removing it would delete.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Changes {
+    /// One line for each uncommitted change or untracked path, as
+    /// `git status --porcelain` prints it, such as `?? notes.md`.
+    pub changed: Vec<String>,
+    /// Each path that the repository's ignore rules ignore, such as
+    /// `target/` or `.env`. An ignored directory is one path.
+    pub ignored: Vec<String>,
+}
+
+/// What a checkout has checked out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Head {
+    /// The top-level directory of the repository that git reads in the
+    /// checkout, or `None` when git finds no repository there. It differs
+    /// from the checkout when the checkout lost its `.git` inside another
+    /// repository.
+    pub toplevel: Option<PathBuf>,
+    /// The branch that `HEAD` names, such as `triage`, or `None` for a
+    /// detached `HEAD`.
+    pub branch: Option<String>,
+    /// The commit that `HEAD` names, or `None` before the first commit.
+    pub commit: Option<String>,
+}
+
+/// A checkout as its repository lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Listed {
+    /// The commit that the checkout's `HEAD` names, or `None` for a
+    /// checkout whose `HEAD` names no commit yet.
+    pub head: Option<String>,
+    /// Whether the checkout's `HEAD` is detached from every branch.
+    pub detached: bool,
+    /// The lock of the checkout: `None` when it is unlocked, and the lock's
+    /// reason otherwise, which is empty when the lock gives none. `git
+    /// worktree add` locks a new checkout with the reason
+    /// [`INITIALIZING`] until it finishes, so a killed run leaves that lock.
+    pub locked: Option<String>,
+}
+
+/// The lock reason that `git worktree add` gives a checkout while it makes
+/// it.
+pub const INITIALIZING: &str = "initializing";
