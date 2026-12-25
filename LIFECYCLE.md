@@ -110,7 +110,7 @@ A `--repo` that names an origin, such as `github.com/acme/dispatcher` or a git U
 
 ## Workspace marker
 
-mxv keeps an empty regular file named `.deadband-workspace`, with mode 0644, in each workspace's directory (`multiverse/src/marker.rs`). deadband walks up from a job's directory to the nearest directory that holds a regular file of that name and shows that directory's name as the job's workspace, so a job that a person runs by hand in a checkout, such as `deadband run -- cargo test`, shows its workspace. Every build and task that mxv itself admits names its workspace in `Asked.workspace` (`multiverse/src/runs/phased/build.rs`, `mxv/src/admission.rs`), so mxv's own jobs do not depend on the marker.
+mxv keeps an empty regular file named `.deadband-workspace`, with mode 0644, in each workspace's directory (`multiverse/src/marker.rs`). deadband walks up from a job's directory to the nearest directory that holds a regular file of that name and shows that directory's name as the job's workspace, so a job that a person runs by hand in a checkout, such as `deadband run -- cargo test`, shows its workspace. Every build and task that mxv itself admits names its workspace in `Asked.workspace` (`multiverse/src/runs/phased/build/admission.rs`, `mxv/src/admission.rs`), so mxv's own jobs do not depend on the marker.
 
 The marker has no stored state. Each verb reads the directory. Its states are absent, present (a regular file of the name) and blocked (an entry of the name that is not a regular file, such as a directory or a link). mxv never replaces an entry of the name, and it deletes only an empty regular file. `.deadband-workspace` is in `RESERVED_FOLDERS` (`multiverse/src/workspaces.rs`), so no checkout's folder can take the name.
 
