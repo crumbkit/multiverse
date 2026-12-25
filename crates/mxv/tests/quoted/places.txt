@@ -1515,22 +1515,22 @@ phase/src/engine/container/objects.rs | value | 1 | labels_format(".Config.Label
 phase/src/engine/container/objects.rs | value | 1 | path
 phase/src/engine/container/objects/logs.rs | value | 1 | status
 phase/src/engine/container/objects/volumes.rs | value | 1 | name
-phase/src/engine/container/runner.rs | number | 5 | code
-phase/src/engine/container/runner.rs | value | 1 | day
-phase/src/engine/container/runner.rs | value | 1 | fraction
-phase/src/engine/container/runner.rs | words | 1 | kind
-phase/src/engine/container/runner.rs | words | 1 | message
-phase/src/engine/container/runner.rs | value | 1 | month
-phase/src/engine/container/runner.rs | name | 5 | name
-phase/src/engine/container/runner.rs | name | 1 | names.join(", ")
-phase/src/engine/container/runner.rs | words | 1 | removed
-phase/src/engine/container/runner.rs | name | 1 | scope.volume_name(key)
-phase/src/engine/container/runner.rs | value | 1 | self.nanos
-phase/src/engine/container/runner.rs | value | 1 | self.seconds % 60
-phase/src/engine/container/runner.rs | value | 1 | self.seconds / 3600
-phase/src/engine/container/runner.rs | value | 1 | self.seconds / 60 % 60
-phase/src/engine/container/runner.rs | value | 1 | text
-phase/src/engine/container/runner.rs | value | 1 | year
+phase/src/engine/container/runner/deliver_secrets.rs | number | 5 | code
+phase/src/engine/container/runner/deliver_secrets.rs | words | 1 | kind
+phase/src/engine/container/runner/deliver_secrets.rs | words | 1 | message
+phase/src/engine/container/runner/deliver_secrets.rs | name | 5 | name
+phase/src/engine/container/runner/deliver_secrets.rs | name | 1 | names.join(", ")
+phase/src/engine/container/runner/deliver_secrets.rs | words | 1 | removed
+phase/src/engine/container/runner/logs.rs | value | 1 | day
+phase/src/engine/container/runner/logs.rs | value | 1 | fraction
+phase/src/engine/container/runner/logs.rs | value | 1 | month
+phase/src/engine/container/runner/logs.rs | value | 1 | self.nanos
+phase/src/engine/container/runner/logs.rs | value | 1 | self.seconds % 60
+phase/src/engine/container/runner/logs.rs | value | 1 | self.seconds / 3600
+phase/src/engine/container/runner/logs.rs | value | 1 | self.seconds / 60 % 60
+phase/src/engine/container/runner/logs.rs | value | 1 | text
+phase/src/engine/container/runner/logs.rs | value | 1 | year
+phase/src/engine/container/runner/volumes.rs | name | 1 | scope.volume_name(key)
 phase/src/engine/container/secrets.rs | value | 4 | dir
 phase/src/engine/container/secrets.rs | value | 1 | seconds
 phase/src/engine/container/secrets.rs | value | 1 | tenths
