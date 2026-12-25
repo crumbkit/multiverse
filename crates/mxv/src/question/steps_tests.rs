@@ -20,6 +20,7 @@ use multiverse::{Error, HostName, OtherFiles, RepoUrl, RepoUrlError, SshRefusal}
 use super::refusals_tests::{SENTENCE, UNUSUAL, refusals};
 use crate::archive::tests::cases as archive_cases;
 use crate::cli::Cli;
+use crate::failures::start::tests::start_cases;
 use crate::failures::unfinished::REMOVE_UNFINISHED;
 use crate::failures::unfinished::tests::cases as unfinished_cases;
 use crate::failures::{CODES, MxvFailure};
@@ -67,6 +68,11 @@ const HINTS: &[Hint] = &[
         &["mxv::checkout::name_taken"],
         "give the checkout of",
         "only the caller knows the folder",
+    ),
+    hint(
+        &["mxv::branch::not_found"],
+        "leave out `--branch`",
+        "the caller chooses between a new branch and another name",
     ),
     hint(
         &["mxv::origin::refused"],
@@ -176,6 +182,8 @@ const RETRIED: &[&str] = &[
     "mxv::workspace::busy",
     // mxv removed the mirror's record, so the next run fetches it.
     "mxv::mirror::fetch_failed",
+    // Someone has just pushed, and the origin's branch follows.
+    "mxv::pull_request::no_branch",
     // The next run reads the workspace that is there now.
     "mxv::workspace::not_found",
     "mxv::workspace::state_changed",
@@ -556,6 +564,11 @@ pub(super) fn every() -> impl Iterator<Item = Box<dyn Failure>> {
         .chain(library())
         .chain(cases())
         .chain(archive_cases().into_iter().map(boxed))
+        .chain(
+            start_cases(UNUSUAL)
+                .into_iter()
+                .map(|failure| Box::new(failure) as Box<dyn Failure>),
+        )
         .chain(
             unfinished_cases()
                 .into_iter()

@@ -112,11 +112,11 @@
       "type": "object",
       "properties": {
         "name": {
-          "description": "The workspace's name, which is also the name of its directory and of\nits checkouts' branch.",
+          "description": "The workspace's name, which is also the name of its directory.",
           "type": "string"
         },
         "branch": {
-          "description": "The branch that the workspace's checkouts were created on.",
+          "description": "The branch of the workspace's first checkout; `checkouts` gives the\nbranch of each.",
           "type": "string"
         },
         "path": {

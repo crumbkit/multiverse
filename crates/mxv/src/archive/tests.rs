@@ -347,6 +347,7 @@ mxv::archive::checkout_unusable exits 1
   field reason = Text("its directory is gone")
 mxv::archive::checkout_unusable exits 1
   recovery Run(Call { target: Command { path: ["add"], args: [Value { id: "workspace", value: "triage" }, Placeholder("repo"), Value { id: "folder", value: "app" }] }, slot: None, root: [] })
+  alternative After { repair: "check that the first run had `--branch triage`, or a `--pr` of that branch", then: Run(Call { target: Command { path: ["add"], args: [Value { id: "workspace", value: "triage" }, Placeholder("repo"), Value { id: "folder", value: "app" }, Value { id: "branch", value: "triage" }] }, slot: None, root: [] }) }
   field folder = Text("app")
   field reason = Text("an earlier `mxv add` did not finish it")
 mxv::archive::unfinished exits 1

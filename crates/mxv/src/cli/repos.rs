@@ -1,27 +1,87 @@
-//! Reads each `--repo` of `mxv new` with the `--as` that names its folder.
+//! Reads each `--repo` of `mxv new` with the `--as` that names its folder and
+//! the `--branch` or `--pr` that names the branch it starts on.
 
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 
-use multiverse::in_quotes;
+use crumbkit::Call;
+use multiverse::{BadBranchName, Start, in_quotes};
 
-/// One `--repo` of `mxv new`, with the folder that the `--as` right after it gives.
+/// The branch of the origin that a `--repo` starts on, as the caller typed
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StartArg {
+    /// The value of `--branch`.
+    Branch(String),
+    /// The value of `--pr`.
+    PullRequest(NonZeroU64),
+}
+
+impl StartArg {
+    /// Returns the start as the library takes it, or the branch's name and
+    /// the rule that it breaks.
+    pub(crate) fn read(&self) -> Result<Start, (&str, BadBranchName)> {
+        match self {
+            Self::Branch(branch) => match branch.parse() {
+                Ok(name) => Ok(Start::Branch(name)),
+                Err(rule) => Err((branch, rule)),
+            },
+            Self::PullRequest(number) => Ok(Start::PullRequest(*number)),
+        }
+    }
+
+    /// Returns `call` with the flag that the caller typed.
+    pub(crate) fn on(&self, call: Call) -> Call {
+        match self {
+            Self::Branch(branch) => call.value("branch", branch),
+            Self::PullRequest(number) => call.value("pr", number.to_string()),
+        }
+    }
+
+    /// Returns the flag as a usage error quotes it.
+    fn shown(&self) -> String {
+        match self {
+            Self::Branch(branch) => format!("--branch {}", in_quotes(branch)),
+            Self::PullRequest(number) => format!("--pr {number}"),
+        }
+    }
+}
+
+/// One `--repo` of `mxv new`, with the folder that the `--as` right after it
+/// gives and the branch that the `--branch` or `--pr` right after it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepoArg {
     /// The repository, or any directory inside it, or an origin.
     pub(crate) path: PathBuf,
     /// The checkout's folder, when an `--as` gives one.
     pub(crate) folder: Option<String>,
+    /// The branch to start on, when a `--branch` or `--pr` names one.
+    pub(crate) start: Option<StartArg>,
 }
 
-/// The `--repo` and `--as` arguments of `mxv new`. Each `--as` names the
-/// folder of the `--repo` right before it. In `--repo api,web --as w`
-/// that is `web`, because clap gives each value of a comma list its own
-/// position. Clap's derive, which reads
-/// each argument on its own, cannot pair them, and this type reads their positions instead.
+/// The `--repo`, `--as`, `--branch` and `--pr` arguments of `mxv new`. Each
+/// `--as` names the folder of the `--repo` right before it, and each
+/// `--branch` or `--pr` the branch that it starts on. In
+/// `--repo api,web --as w` that is `web`, because clap gives each value of a
+/// comma list its own position. Clap's derive, which reads each argument on
+/// its own, cannot pair them, and this type reads their positions instead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Repos {
     /// The repositories, in the order given.
     pub(crate) repos: Vec<RepoArg>,
+}
+
+/// Returns each value of the argument `id`, as `read` takes it, with its
+/// position on the command line.
+fn placed<T: Clone + Send + Sync + 'static, U>(
+    matches: &clap::ArgMatches,
+    id: &str,
+    read: impl Fn(T) -> U,
+) -> Vec<(usize, U)> {
+    match (matches.indices_of(id), matches.get_many::<T>(id)) {
+        (Some(indices), Some(values)) => indices.zip(values.cloned().map(read)).collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl clap::FromArgMatches for Repos {
@@ -32,22 +92,15 @@ impl clap::FromArgMatches for Repos {
     }
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
-        let paths: Vec<(usize, PathBuf)> = match (
-            matches.indices_of("repo"),
-            matches.get_many::<PathBuf>("repo"),
-        ) {
-            (Some(indices), Some(values)) => indices.zip(values.cloned()).collect(),
-            _ => Vec::new(),
-        };
-        let folders: Vec<(usize, String)> =
-            match (matches.indices_of("as"), matches.get_many::<String>("as")) {
-                (Some(indices), Some(values)) => indices.zip(values.cloned()).collect(),
-                _ => Vec::new(),
-            };
-        let mut repos: Vec<(usize, RepoArg)> = paths
-            .into_iter()
-            .map(|(index, path)| (index, RepoArg { path, folder: None }))
-            .collect();
+        let mut repos: Vec<(usize, RepoArg)> = placed(matches, "repo", |path| RepoArg {
+            path,
+            folder: None,
+            start: None,
+        });
+        let folders: Vec<(usize, String)> = placed(matches, "as", |folder| folder);
+        let mut starts = placed(matches, "branch", StartArg::Branch);
+        starts.extend(placed(matches, "pr", StartArg::PullRequest));
+        starts.sort_by_key(|(index, _)| *index);
         let conflict = |text| clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, text);
         for (index, folder) in folders {
             let Some((_, repo)) = repos.iter_mut().rev().find(|(at, _)| *at < index) else {
@@ -65,6 +118,23 @@ impl clap::FromArgMatches for Repos {
                 )));
             }
             repo.folder = Some(folder);
+        }
+        for (index, start) in starts {
+            let Some((_, repo)) = repos.iter_mut().rev().find(|(at, _)| *at < index) else {
+                return Err(conflict(format!(
+                    "{} comes before any --repo, and applies to the --repo right before it\n",
+                    start.shown()
+                )));
+            };
+            if let Some(first) = &repo.start {
+                return Err(conflict(format!(
+                    "{} and {} both follow --repo {}, which takes at most one of them\n",
+                    first.shown(),
+                    start.shown(),
+                    in_quotes(&repo.path.display())
+                )));
+            }
+            repo.start = Some(start);
         }
         self.repos = repos.into_iter().map(|(_, repo)| repo).collect();
         Ok(())
@@ -92,6 +162,23 @@ impl clap::Args for Repos {
                     .value_delimiter(',')
                     .requires("repo")
                     .help("The folder of the --repo before it, which defaults to the repository's name"),
+            )
+            .arg(
+                clap::Arg::new("branch")
+                    .long("branch")
+                    .value_name("BRANCH")
+                    .action(clap::ArgAction::Append)
+                    .requires("repo")
+                    .help("Start on this branch of the origin of the --repo before it, instead of on a new branch"),
+            )
+            .arg(
+                clap::Arg::new("pr")
+                    .long("pr")
+                    .value_name("NUMBER")
+                    .value_parser(clap::value_parser!(NonZeroU64))
+                    .action(clap::ArgAction::Append)
+                    .requires("repo")
+                    .help("Start on the branch of this pull request of the --repo before it; one from a fork is refused"),
             )
     }
 

@@ -8,7 +8,7 @@ use crumbkit::Call;
 use multiverse::{Backend as _, Checkout, Error, Git, RepoOrigin, Workspace};
 
 use super::MxvFailure;
-use crate::cli::AddArgs;
+use crate::cli::{AddArgs, StartArg};
 
 /// The clap id of `--dry-run`, which `crumbkit::DryRun` gives it.
 pub(crate) const DRY_RUN: &str = "crumbkit_dry_run";
@@ -23,6 +23,8 @@ pub(crate) struct Given {
     repo: Option<PathBuf>,
     /// The value of `--as`.
     folder: Option<String>,
+    /// The value of `--branch` or `--pr`.
+    start: Option<StartArg>,
     /// Whether the caller gave `--needed` in place of `--repo`.
     needed: bool,
     /// The value of `--manifest`.
@@ -41,6 +43,7 @@ impl Given {
             workspace: workspace.to_owned(),
             repo: args.repo.clone(),
             folder: args.folder.clone(),
+            start: args.start(),
             needed: args.needed,
             manifest: args.manifest.clone(),
             no_clone: args.no_clone,
@@ -74,6 +77,12 @@ impl Given {
         self.flags(self.target().arg("manifest"))
     }
 
+    /// Returns the call that the caller made with `start` in place of its
+    /// `--branch` or `--pr`.
+    pub(crate) fn starting_on(self, start: Option<StartArg>) -> Self {
+        Self { start, ..self }
+    }
+
     /// Returns the call that adds the repository `origin` in a folder that
     /// the caller chooses, with the other flags that the caller gave.
     pub(crate) fn in_another_folder(&self, origin: &str) -> Call {
@@ -94,8 +103,12 @@ impl Given {
             Some(repo) => path_value(call, "repo", repo),
             None => call.arg("repo"),
         };
-        match &self.folder {
+        let call = match &self.folder {
             Some(folder) => call.value("folder", folder),
+            None => call,
+        };
+        match &self.start {
+            Some(start) => start.on(call),
             None => call,
         }
     }
@@ -137,6 +150,10 @@ pub(crate) struct Resume {
     /// The value of `--repo`, or `None` when mxv does not know the origin,
     /// so the caller gives it.
     pub(crate) repo: Option<PathBuf>,
+    /// The branch that the record gives the checkout, when it is not the
+    /// workspace's name. The record holds no more about a `--branch` or
+    /// `--pr` of the stopped `mxv add`.
+    pub(crate) branch: Option<String>,
     /// The person's repository when it is not at `repo` any more.
     pub(crate) gone: Option<PathBuf>,
     /// The workspace manifest and the folder of the one other checkout,
@@ -156,6 +173,9 @@ impl Resume {
                 || recorded_origin(&checkout.source, mirrors?),
                 |source| Some(source.to_path_buf()),
             ),
+            branch: Some(&checkout.branch)
+                .filter(|branch| branch.as_str() != workspace.name.as_str())
+                .cloned(),
             gone: source
                 .filter(|source| {
                     matches!(
@@ -172,13 +192,18 @@ impl Resume {
 
     /// Returns the call that resumes the checkout in the folder `folder` of
     /// the workspace `workspace`.
-    pub(super) fn call(&self, workspace: &str, folder: &str) -> Call {
+    /// `branch` is its `--branch`, if it has one.
+    pub(super) fn call(&self, workspace: &str, folder: &str, branch: Option<&str>) -> Call {
         let call = add_to(workspace);
         let call = match &self.repo {
             Some(repo) => path_value(call, "repo", repo),
             None => call.arg("repo"),
         }
         .value("folder", folder);
+        let call = match branch {
+            Some(branch) => call.value("branch", branch),
+            None => call,
+        };
         match self.manifest {
             Some(_) => call.arg("manifest"),
             None => call,

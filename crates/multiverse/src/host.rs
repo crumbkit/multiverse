@@ -21,7 +21,7 @@ use std::borrow::Cow;
 use phase::LabelPrefix;
 
 use crate::printable::in_code;
-use crate::record::Workspace;
+use crate::record::{Checkout, Workspace, branch_clause, started_from};
 
 mod name;
 #[cfg(test)]
@@ -55,6 +55,8 @@ pub struct Host {
     labels: LabelPrefix,
     /// The text of a workspace's `AGENTS.md`.
     agents_text: fn(&Workspace, &[String]) -> String,
+    /// The other texts that earlier releases wrote as that `AGENTS.md`.
+    earlier_agents_texts: fn(&Workspace, &[String]) -> Vec<String>,
 }
 
 impl Default for Host {
@@ -75,6 +77,7 @@ impl Host {
             proxy_domain: Cow::Borrowed("mxv.localhost"),
             labels: LabelPrefix::mxv(),
             agents_text: crate::record::agents_text,
+            earlier_agents_texts: crate::record::earlier_agents_texts,
         }
     }
 
@@ -94,6 +97,7 @@ impl Host {
             proxy_domain: Cow::Owned(format!("{name}.localhost")),
             labels,
             agents_text: generic_agents_text,
+            earlier_agents_texts: earlier_generic_agents_texts,
             name,
         })
     }
@@ -167,6 +171,7 @@ impl Host {
     #[must_use]
     pub fn with_agents_text(mut self, text: fn(&Workspace, &[String]) -> String) -> Self {
         self.agents_text = text;
+        self.earlier_agents_texts = |_, _| Vec::new();
         self
     }
 
@@ -275,11 +280,42 @@ impl Host {
     pub fn agents_text(&self, workspace: &Workspace, origins: &[String]) -> String {
         (self.agents_text)(workspace, origins)
     }
+
+    /// Returns every text that this release or an earlier one writes as the
+    /// `AGENTS.md` of `workspace`, whose checkouts' origin URLs are
+    /// `origins`. A file that holds any other text is the person's.
+    pub(crate) fn written_agents_texts(
+        &self,
+        workspace: &Workspace,
+        origins: &[String],
+    ) -> Vec<String> {
+        let mut texts = vec![self.agents_text(workspace, origins)];
+        texts.extend((self.earlier_agents_texts)(workspace, origins));
+        texts
+    }
 }
 
 /// Returns the `AGENTS.md` text of a profile that [`Host::named`] made,
 /// which names the workspace and its checkouts and no program's commands.
 fn generic_agents_text(workspace: &Workspace, origins: &[String]) -> String {
+    generic_text(workspace, origins, branch_clause)
+}
+
+/// Returns the other text that a released profile of [`Host::named`] wrote,
+/// which named one start for every branch.
+fn earlier_generic_agents_texts(workspace: &Workspace, origins: &[String]) -> Vec<String> {
+    vec![generic_text(workspace, origins, |_, checkout| {
+        started_from(checkout)
+    })]
+}
+
+/// Returns the text of [`generic_agents_text`], with the words about each
+/// checkout's branch from `branch`.
+fn generic_text(
+    workspace: &Workspace,
+    origins: &[String],
+    branch: impl Fn(&Workspace, &Checkout) -> String,
+) -> String {
     let mut text = format!(
         "# Workspace {}\n\
          \n\
@@ -292,10 +328,9 @@ fn generic_agents_text(workspace: &Workspace, origins: &[String]) -> String {
     );
     for (index, checkout) in workspace.checkouts.iter().enumerate() {
         text.push_str(&format!(
-            "- {} is on the branch {}, which started from {}.\n",
+            "- {} is {}\n",
             in_code(&format!("{}/", checkout.name)),
-            in_code(&checkout.branch),
-            in_code(&checkout.base),
+            branch(workspace, checkout),
         ));
         if let Some(origin) = origins.get(index) {
             text.push_str(&format!("  Its origin is {}.\n", in_code(origin)));

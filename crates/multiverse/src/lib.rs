@@ -22,6 +22,7 @@
 mod archive;
 mod backend;
 mod braces;
+mod branch_name;
 pub mod canonical;
 mod clock;
 mod clone;
@@ -74,8 +75,10 @@ pub use crate::archive::{
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames,
-    Operation, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
+    Operation, OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits,
+    WipTrees,
 };
+pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
 pub use crate::clone::{Cloned, UNSUPPORTED};
 pub use crate::disk::service_data::{ServiceData, ServiceSecret};
 pub use crate::disk::{Cleaned, DiskUsage, DisposablePath, FailedPath, KeptPath};
@@ -172,8 +175,8 @@ pub use crate::template::{
 };
 pub use crate::workspaces::{
     AddOutcome, Allow, BranchFate, CheckoutRemoval, CreateOptions, DISPOSABLE, Fate, MIRROR_WAIT,
-    Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Repo, RepoSource,
-    Workspaces, folder_name,
+    Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Repo, RepoSource, Start,
+    StartRefusal, StartRefused, Workspaces, folder_name,
 };
 pub use phase;
 #[cfg(test)]

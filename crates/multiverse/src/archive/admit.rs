@@ -206,7 +206,7 @@ impl<B: Backend> Workspaces<B> {
             let kept = self.kept(workspace.kind, planned, head.branch.as_deref())?;
             checkouts.push(self.archived(planned, head, commit, local_only, kept, &id)?);
         }
-        let generated = self.generated_agents(&workspace)?;
+        let generated = self.written_agents(&workspace)?;
         let scanned = root::scan(
             &workspace,
             &generated,

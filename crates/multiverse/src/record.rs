@@ -23,6 +23,7 @@ mod stored;
 mod tests;
 
 pub use agents::{AGENTS_FILE, agents_text};
+pub(crate) use agents::{branch_clause, earlier_agents_texts, started_from};
 pub use checkout::{BackendKind, Checkout, Made};
 pub use host_data::{
     HostData, HostKey, MOST_HOST_DATA_BYTES, MOST_HOST_KEY_BYTES, MOST_HOST_VALUES,

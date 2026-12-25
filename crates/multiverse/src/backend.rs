@@ -16,7 +16,7 @@ mod state;
 
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames, Operation,
-    Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
+    OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
 };
 
 /// The operations that a workspace needs from a version-control system.
@@ -212,19 +212,19 @@ pub trait Backend {
     /// and the failure of setting `HEAD`.
     fn fetch_mirror(&self, mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error>;
 
-    /// Returns the branch that the `HEAD` of the origin at `url` names, such
-    /// as `main`, as `git ls-remote --symref` reads it, or `None` when the
-    /// origin's `HEAD` names no branch, as for an origin without commits.
-    /// It reads the origin under the same environment and deadline as a
-    /// fetch, so neither git nor ssh asks a question. `mirror` is the
-    /// mirror that a failure names.
+    /// Lists the branches of the origin at `url`, its default branch, and the
+    /// commit at the head of its pull request `pull_request`, if given. It
+    /// fetches no commit, and a failure names `mirror`.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::SshRefused`] when ssh refuses to connect to an SSH
-    /// origin, and [`Error::MirrorFetchFailed`] when the read fails
-    /// otherwise.
-    fn remote_default(&self, mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error>;
+    /// Returns the errors of [`Backend::fetch_mirror`].
+    fn origin_heads(
+        &self,
+        mirror: &Path,
+        url: &GitRemote,
+        pull_request: Option<std::num::NonZeroU64>,
+    ) -> Result<OriginHeads, Error>;
 
     /// Returns the URL that the bare `mirror` last fetched from, as
     /// [`Backend::fetch_mirror`] records it in the mirror's config: an SSH

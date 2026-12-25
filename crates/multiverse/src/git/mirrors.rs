@@ -145,23 +145,6 @@ pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Res
     .map(drop)
 }
 
-pub(super) fn remote_default(mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error> {
-    // The origin is read before the mirror may exist, and `ls-remote`
-    // needs no repository, so it runs in the root directory.
-    let listed = contact(
-        run,
-        Path::new("/"),
-        ["ls-remote", "--symref", "--", url.for_git(), "HEAD"],
-        "ls-remote",
-    )?
-    .map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
-    Ok(listed.lines().find_map(|line| {
-        let (reference, name) = line.strip_prefix("ref: ")?.split_once('\t')?;
-        let branch = reference.strip_prefix("refs/heads/")?;
-        (name == "HEAD" && !branch.is_empty()).then(|| branch.to_owned())
-    }))
-}
-
 pub(super) fn mirror_default(mirror: &Path) -> Result<Option<String>, Error> {
     if !mirror.join("HEAD").is_file() || mirror_record::records_a_refused_address(mirror)? {
         return Ok(None);

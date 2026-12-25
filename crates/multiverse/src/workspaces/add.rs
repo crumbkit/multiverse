@@ -4,7 +4,7 @@ use std::fs;
 
 use super::leftover::Leftover;
 use super::remove::delete_clone;
-use super::repo::{Found, folder_name, folder_taken, prefix_usable};
+use super::repo::{Found, Placed, folder_name, folder_taken, prefix_usable};
 use super::start::Fetch;
 use super::{AddOutcome, Entry, Mode, Repo, Workspaces};
 use crate::backend::Backend;
@@ -17,8 +17,11 @@ use crate::store;
 
 impl<B: Backend> Workspaces<B> {
     /// Adds a checkout of `repo` to the workspace `name`, as a clone of the
-    /// mirror of its origin on the branch `name`, in the folder
+    /// mirror of its origin on the branch `name`, or on the branch of the
+    /// origin that [`Repo::start`] names, in the folder
     /// `<workspace>/<folder>`, and writes `AGENTS.md` and the record again.
+    /// It returns [`AddOutcome::StartRefused`] for a branch that it cannot
+    /// start on, before it writes the record.
     ///
     /// `manifest`, when it is given, is the text of the workspace manifest
     /// that the workspace reads once it has the new checkout, with its
@@ -40,7 +43,7 @@ impl<B: Backend> Workspaces<B> {
     /// it clones, so a run that stops partway leaves a record that names
     /// the unfinished checkout. The same `add` resumes it: it clones
     /// afresh in place of a partial clone, keeps a clone that reached the
-    /// workspace's branch, and returns [`AddOutcome::ResumeBlocked`] for a
+    /// checkout's branch, and returns [`AddOutcome::ResumeBlocked`] for a
     /// directory that holds work. Any other `add` returns
     /// [`AddOutcome::Incomplete`]. A failure deletes the new clone and
     /// writes the record, `AGENTS.md` and the workspace manifest as they
@@ -111,7 +114,8 @@ impl<B: Backend> Workspaces<B> {
                 repository: repository.shown(),
             });
         }
-        if let Found::Repository(repository) = &repository
+        if repo.start.is_none()
+            && let Found::Repository(repository) = &repository
             && self
                 .backend
                 .branch_tip(&repository.root, name.as_str())?
@@ -144,18 +148,20 @@ impl<B: Backend> Workspaces<B> {
             });
         }
         let before = workspace.clone();
-        let (checkout, fetch) = self.planned_clone(
-            name,
-            &workspace.path.clone(),
-            &repository,
-            &folder,
-            mirrors,
-            mode,
-        )?;
+        let placed = Placed {
+            found: repository,
+            folder,
+            start: repo.start.clone(),
+        };
+        let planned = self.planned_clone((name, &workspace.path), (0, &placed), mirrors, mode)?;
+        let (checkout, fetch) = match planned {
+            Ok(planned) => planned,
+            Err(refused) => return Ok(AddOutcome::StartRefused(refused)),
+        };
         let leftover = if resumed {
             let mut with = workspace.clone();
             with.checkouts.push(checkout.clone());
-            self.leftover(&with, &checkout)?
+            self.leftover(&with, &checkout, Some(fetch.tracks))?
         } else {
             Leftover::Absent
         };

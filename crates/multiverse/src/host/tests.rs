@@ -175,3 +175,27 @@ fn a_record_read_under_two_hosts_compares_equal() {
         .with_host(&Host::named("example").unwrap());
     assert_eq!(workspace, example);
 }
+
+#[test]
+fn a_named_profile_names_no_start_for_a_branch_that_is_not_the_workspaces_name() {
+    let host = Host::named("example").unwrap();
+    let mut workspace = sample();
+    let same = host.agents_text(&workspace, &[]);
+    let started = format!(
+        "on the branch `{}`, which started from",
+        workspace.checkouts[0].branch
+    );
+    assert_eq!(workspace.checkouts[0].branch, workspace.name.as_str());
+    assert!(same.contains(&started), "{same}");
+    workspace.checkouts[0].branch = "login".to_owned();
+    let other = host.agents_text(&workspace, &[]);
+    assert!(
+        other.contains("on the branch `login`. Its base is `"),
+        "{other}"
+    );
+    let written = host.written_agents_texts(&workspace, &[]);
+    assert_eq!(written.len(), 2);
+    assert!(written[1].contains("`login`, which started from `"));
+    let own = host.with_agents_text(|_, _| "own text\n".to_owned());
+    assert_eq!(own.written_agents_texts(&workspace, &[]), ["own text\n"]);
+}

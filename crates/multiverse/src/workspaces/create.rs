@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use super::make::Making;
-use super::repo::{Found, folder_name, folder_taken};
+use super::repo::{Found, Placed, folder_name, folder_taken};
 use super::undo::MadeSoFar;
 use super::{Entry, Mode, NewOutcome, Repo, Workspaces};
 use crate::backend::Backend;
@@ -100,8 +100,13 @@ impl<B: Backend> Workspaces<B> {
     /// does, with one checkout of each of `repos`, in the order given. Each
     /// checkout lives in `<root>/<name>/<folder>`, where the folder is the
     /// repository's name or the one that [`Repo::folder`] gives, and each
-    /// is on a new branch `name`. A failure of any checkout deletes every
+    /// is on a new branch `name`, or on the branch of its origin that
+    /// [`Repo::start`] names. A failure of any checkout deletes every
     /// checkout that the run made.
+    ///
+    /// A run finds each branch to start on before it writes the record, and
+    /// returns [`NewOutcome::StartRefused`] for the first one that it
+    /// refuses. A mirror that it fetched by then stays.
     ///
     /// # Errors
     ///
@@ -147,7 +152,7 @@ impl<B: Backend> Workspaces<B> {
             return Ok(NewOutcome::NameTaken(existing));
         }
         let path = root.join(name.as_str());
-        let mut found: Vec<(Found, String)> = Vec::new();
+        let mut placed: Vec<Placed> = Vec::new();
         for repo in repos {
             let repository = self.found(repo)?;
             let folder = Self::folder_of(repo, &repository);
@@ -164,9 +169,9 @@ impl<B: Backend> Workspaces<B> {
             }
             if folder_taken(
                 &folder,
-                found
+                placed
                     .iter()
-                    .map(|(_, taken)| taken.as_str())
+                    .map(|other| other.folder.as_str())
                     .chain([self.host.manifest_file()]),
             ) {
                 return Ok(NewOutcome::FolderTaken {
@@ -174,7 +179,11 @@ impl<B: Backend> Workspaces<B> {
                     repository: repository.shown(),
                 });
             }
-            found.push((repository, folder));
+            placed.push(Placed {
+                found: repository,
+                folder,
+                start: repo.start.clone(),
+            });
         }
         if Entry::at(&path)? != Entry::Absent {
             return Ok(NewOutcome::PathTaken(path));
@@ -182,9 +191,11 @@ impl<B: Backend> Workspaces<B> {
         // A clone's branch lives in the clone, and a branch of the same
         // name in the person's repository would still be confusing once
         // either is pushed, so both kinds refuse it. An origin has no
-        // repository of the person's to hold one.
-        for (found, _) in &found {
-            let Found::Repository(repository) = found else {
+        // repository of the person's to hold one. A clone that starts on an
+        // existing branch makes no branch of the workspace's name, and the
+        // person often has that existing branch in their repository.
+        for placed in placed.iter().filter(|placed| placed.start.is_none()) {
+            let Found::Repository(repository) = &placed.found else {
                 continue;
             };
             if self
@@ -200,10 +211,13 @@ impl<B: Backend> Workspaces<B> {
         }
         if let Some(mirrors) = &self.mirrors {
             let options = CreateOptions { manifest, host };
-            return self.create_clone(root, name, &found, mirrors, mode, options);
+            return self.create_clone(root, name, &placed, mirrors, mode, options);
+        }
+        if let Some(refused) = self.start_without_mirrors(&placed)? {
+            return Ok(NewOutcome::StartRefused(refused));
         }
         let mut checkouts = Vec::new();
-        for (found, folder) in &found {
+        for Placed { found, folder, .. } in &placed {
             // An origin is refused before this, because `found` reads one
             // only with mirrors.
             let Found::Repository(repository) = found else {
@@ -253,7 +267,7 @@ impl<B: Backend> Workspaces<B> {
         &self,
         root: &Path,
         name: &WorkspaceName,
-        found: &[(Found, String)],
+        placed: &[Placed],
         mirrors: &Path,
         mode: Mode,
         options: CreateOptions<'_>,
@@ -262,9 +276,13 @@ impl<B: Backend> Workspaces<B> {
         let path = root.join(name.as_str());
         let mut checkouts = Vec::new();
         let mut urls = Vec::new();
-        for (repository, folder) in found {
-            let (checkout, fetch) =
-                self.planned_clone(name, &path, repository, folder, mirrors, mode)?;
+        // Every branch to start on is checked before the record is written,
+        // so a refused one leaves no workspace.
+        for one in placed.iter().enumerate() {
+            let (checkout, fetch) = match self.planned_clone((name, &path), one, mirrors, mode)? {
+                Ok(planned) => planned,
+                Err(refused) => return Ok(NewOutcome::StartRefused(refused)),
+            };
             checkouts.push(checkout);
             urls.push(fetch);
         }

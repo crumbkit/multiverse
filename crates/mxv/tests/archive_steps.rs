@@ -614,7 +614,13 @@ fn an_archive_of_an_unfinished_checkout_names_the_add_that_finishes_it() {
         "mxv add --workspace triage --repo {} --as docs",
         docs.display()
     );
-    assert_eq!(steps, [json!({"kind": "run", "call": add})]);
+    assert_eq!(steps[0], json!({"kind": "run", "call": add}));
+    // The record cannot say whether the stopped run had `--branch triage`.
+    assert_eq!(
+        steps[1]["then"],
+        json!({"kind": "run", "call": format!("{add} --branch triage")})
+    );
+    assert_eq!(steps.len(), 2);
     setup.follow(&steps[0], ARCHIVE);
 }
 

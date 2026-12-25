@@ -922,12 +922,13 @@ impl Backend for Scripted {
     ) -> Result<(), Error> {
         Git.fetch_mirror(mirror, url, default)
     }
-    fn remote_default(
+    fn origin_heads(
         &self,
         mirror: &Path,
         url: &crate::GitRemote,
-    ) -> Result<Option<String>, Error> {
-        Git.remote_default(mirror, url)
+        pull_request: Option<std::num::NonZeroU64>,
+    ) -> Result<crate::OriginHeads, Error> {
+        Git.origin_heads(mirror, url, pull_request)
     }
     fn mirror_origin(&self, mirror: &Path) -> Result<Option<String>, Error> {
         Git.mirror_origin(mirror)

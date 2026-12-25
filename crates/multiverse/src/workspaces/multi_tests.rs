@@ -412,6 +412,7 @@ fn a_checkout_folder_named_deadband_workspace_is_refused() {
         .add(
             &name("triage"),
             &Repo {
+                start: None,
                 source: crate::workspaces::RepoSource::Path(setup.web.clone.clone()),
                 folder: Some(".deadband-workspace".to_owned()),
             },

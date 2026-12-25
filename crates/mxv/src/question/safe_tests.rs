@@ -233,7 +233,7 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         BOTH,
-        "mxv add --workspace * --repo * [--as] [*] [--manifest] [*] [--no-clone]",
+        "mxv add --workspace * --repo * [--as] [*] [--branch] [*] [--manifest] [*] [--no-clone]",
         "it adds a checkout or finishes one that an earlier add began, and refuses a directory that holds anything else",
     ),
     safe(
@@ -243,7 +243,7 @@ const SAFE: &[Safe] = &[
     ),
     safe(
         STEP,
-        "mxv new * --repo * [--as] [*] --no-sweep",
+        "mxv new * --repo * [--as] [*] [--branch] [*] --no-sweep",
         "it makes a workspace under a free name, and --no-sweep keeps it from archiving merged workspaces, whose docker volumes a sweep deletes",
     ),
     Safe {
@@ -283,6 +283,11 @@ const SAFE: &[Safe] = &[
         WORDS,
         "git -C * push origin HEAD",
         "it sends commits, and git refuses it when origin's branch holds other ones",
+    ),
+    safe(
+        WORDS,
+        "git push origin *",
+        "it sends the commits of a branch under a new name, and git refuses it when origin's branch of that name holds other ones",
     ),
     safe(
         WORDS,
@@ -449,6 +454,7 @@ const QUOTED: &[&str] = &[
     "cwd = \"<FOLDER>\"",
     "--as <FOLDER>",
     "--manifest <FILE>",
+    "--branch *",
     "--repo <PATH|ORIGIN> --as *",
     "</dev/null 2>&1 | cat",
 ];
@@ -928,6 +934,8 @@ pub(super) fn faults_of_steps(message: &str, steps: Vec<Recovery>, refused: &str
             Recovery::Hint(text) => (text, None),
             // `git ls-remote` only reads the origin.
             Recovery::Program { args, .. } if args[0] == "ls-remote" => continue,
+            // `gh pr diff` only prints a pull request.
+            Recovery::Program { args, .. } if args[..2] == ["pr", "diff"] => continue,
             other @ (Recovery::Program { .. } | Recovery::None { .. } | _) => {
                 faults.push(format!("the check does not know {other:?}"));
                 continue;

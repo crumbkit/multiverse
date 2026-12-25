@@ -122,6 +122,9 @@ workspace may need to act on.
   leave out of `depends_on` and `Permissions::connect` a unit of another
   checkout whose merged name phase cannot run, such as one over 64 bytes.
   Before, they kept the name.
+- multiverse: `Repo` gains the field `start`, `NewOutcome` and `AddOutcome`
+  gain `StartRefused`, and `Backend::origin_heads` replaces
+  `Backend::remote_default`.
 
 ### Added
 
@@ -134,6 +137,20 @@ workspace may need to act on.
     `mxv::manifest::unknown_key`.
   - The library has `PostgresExtension`, `Service::extensions`,
     `PostgresSpec::extensions` and `UnrunnableKind::ExtensionMissing`.
+- `mxv new` and `mxv add` start a clone on a branch that the origin already
+  has. `--branch BRANCH` names it, and `--pr NUMBER` finds the branch at the
+  head of a pull request. Each applies to the `--repo` right before it. The
+  clone tracks the branch, so `git push` updates it.
+  - The refusals are `mxv::branch::not_found`, `mxv::branch::is_default`,
+    `mxv::branch::invalid`, `mxv::pull_request::not_found`,
+    `mxv::pull_request::no_branch`, which a pull request from a fork gives, and
+    `mxv::pull_request::several_branches`. None leaves a workspace.
+  - The branch of a workspace can now differ from its name. The JSON results
+    have the same fields, and `branch` is the branch of the first checkout.
+  - `AGENTS.md` no longer says that a branch with another name than the
+    workspace started from the default branch.
+- multiverse: `Start`, `StartRefusal`, `StartRefused`, `BranchName`,
+  `BadBranchName`, `OriginHeads` and `Repo::starting_on` are new.
 
 ### Changed
 
@@ -231,6 +248,9 @@ workspace may need to act on.
 
 ### Fixed
 
+- `mxv archive` no longer keeps a copy of an `AGENTS.md` that mxv 0.16.0 or
+  older wrote, as if a person had edited it, so `mxv restore` writes the
+  current text.
 - `mxv up` waits for a host process that already runs when no command has seen
   it ready, such as after a `SIGKILL` of the `mxv up` that started it, or
   after its keeper restarted it. Before, it reported the process as running

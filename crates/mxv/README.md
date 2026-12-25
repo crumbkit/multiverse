@@ -54,9 +54,30 @@ folder with `mxv::checkout::invalid_name`. When the clone of one
 repository fails, `new` deletes every clone, the `AGENTS.md`, the
 directory and the record that the run created.
 
+`mxv new fix-login --repo ~/src/app --branch login` starts from the branch
+`login` of the origin instead of a new branch. The clone is on `login` and
+tracks it, so `git push` updates it. `--pr 42` finds the branch of pull
+request 42 and does the same. Each applies to the `--repo` right before it,
+and a `--repo` without one gets the new branch `fix-login`. `mxv add` takes
+both. `--pr` refuses a pull request from a fork, because a person's grant
+covers only the origin. Two workspaces can be on one branch. Git then refuses
+the second push until that workspace pulls.
+
+mxv finds the branch before it writes the workspace's record, so a refusal
+leaves no workspace, also when it is about the second repository of two:
+
+| Code | When |
+| --- | --- |
+| `mxv::branch::not_found` | The origin has no such branch. |
+| `mxv::branch::is_default` | The branch is the origin's default branch, which every new branch starts from. |
+| `mxv::branch::invalid` | The name holds a character other than ASCII letters, digits and `/ . _ - + @ # =`, or breaks a rule of git. |
+| `mxv::pull_request::not_found` | The origin lists no such pull request. |
+| `mxv::pull_request::no_branch` | No branch of the origin, leaving out its default branch, is at the head of the pull request, as for one from a fork. |
+| `mxv::pull_request::several_branches` | Several branches are at its head, so `--branch` has to name one. |
+
 `mxv add -w triage --repo ~/src/docs` adds a clone to an existing
 workspace under the same rules, on the workspace's branch, and takes
-`--as` as `new` does. `add` without `-w` adds to the workspace that holds
+`--as`, `--branch` and `--pr` as `new` does. `add` without `-w` adds to the workspace that holds
 the current directory. `add` refuses a workspace of git worktrees with
 `mxv::workspace::worktree_kind`. It also refuses while the workspace's
 units run, because a second checkout renames the first
@@ -85,7 +106,9 @@ there and use the person's own credential helper, as any git command does.
 `mxv new` only reads the person's repository: it reads the origin's URL,
 the default branch and the repository's `.git/info/exclude`, which it
 copies into the clone so that a path ignored there, such as `.env`, stays
-ignored. It adds no worktree and no branch to the person's repository.
+ignored. It adds no worktree and no branch to the person's repository. When
+that repository has a local branch with the workspace's name, `new` fails with
+`mxv::branch::exists`. `--branch` and `--pr` skip this check.
 
 A clone borrows the objects of a bare mirror of the origin through
 `git clone --shared`, so a new workspace does not download the whole
@@ -139,6 +162,7 @@ and `mxv new` prints a note when the manifest names `clone_on_new` globs. An
 origin without a default branch fails with `mxv::origin::no_default_branch`,
 which names the origin and leaves no workspace. A dry run fetches nothing into a
 mirror: it reads the default branch from an existing mirror, or asks the origin.
+With `--branch` or `--pr`, a dry run asks the origin for its branches.
 
 `--repo` refuses a URL that can carry a credential, with
 `mxv::origin::refused`, before it prepares a mirror: a user name or a
@@ -2959,13 +2983,16 @@ file that `--manifest` names.
 `mxv add` writes the record with the new checkout before it clones. When
 a run is killed partway, running the same `mxv add` again resumes it: it
 clones again in place of a partial clone, keeps a clone that reached the
-workspace's branch, and refuses with `mxv::checkout::resume_blocked`
+checkout's branch, and refuses with `mxv::checkout::resume_blocked`
 when the directory holds work: a stash, a commit that origin lacks, an
 uncommitted change or untracked path, or an ignored path outside its
 disposable set, such as `.env`. Any other `mxv add` to that workspace,
 and `up`, `restart`, `ports reset` and `clean`, fail with
 `mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
-the unfinished checkout. When the workspace has one other checkout and a
+the unfinished checkout. That step names the checkout's branch with
+`--branch` when it is not the workspace's name. The record cannot tell a new
+branch from a branch of the origin with the workspace's name, so another step
+adds `--branch` for a run that had it. When the workspace has one other checkout and a
 workspace manifest, that `mxv add` needs `--manifest <FILE>` again, and the
 step says so. mxv does not record the `--manifest` or the `--no-clone` of a
 run that stopped, so in every other case the step leaves them out, and a

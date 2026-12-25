@@ -11,10 +11,11 @@ use multiverse::{
 
 use super::ignored::clone_into;
 use super::password_note::password_notes;
-use super::{parse_name, repo_of, workspaces};
+use super::{parse_name, repo_of, starting, workspaces};
 use crate::cli::NewArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::failures::start::{Given, StartFailure};
 use crate::processes;
 use crate::rows::NewRow;
 use crate::run_failures::RunFailure;
@@ -32,13 +33,17 @@ pub(super) struct Copied {
 }
 
 /// Returns the repositories that `args` names, each with the folder that
-/// its `--as` gives.
-fn repos(args: &NewArgs) -> Result<Vec<Repo>, MxvFailure> {
-    args.repos
-        .repos
-        .iter()
-        .map(|repo| repo_of(Some(&repo.path), repo.folder.as_deref()))
-        .collect()
+/// its `--as` gives and the branch that its `--branch` or `--pr` names. The
+/// run is a dry run when `dry_run` is true.
+fn repos(args: &NewArgs, dry_run: bool) -> Result<Vec<Repo>, crumbkit::Error> {
+    let mut repos = Vec::new();
+    for (index, given) in args.repos.repos.iter().enumerate() {
+        let repo = repo_of(Some(&given.path), given.folder.as_deref())?;
+        repos.push(starting(repo, given.start.as_ref(), index, || {
+            Given::new(args, dry_run)
+        })?);
+    }
+    Ok(repos)
 }
 
 /// Returns the names that the checkouts of `repos` declare in their own
@@ -144,7 +149,7 @@ pub(crate) fn new(
     if output.progress_allowed() {
         workspaces = workspaces.with_mirror_notice(crate::mirror_wait_notice);
     }
-    let repos = repos(args)?;
+    let repos = repos(args, output.is_dry_run())?;
     let (copied, warnings) = copied(environment, &workspaces, args, &repos, &root.path)?;
     let text = copied.as_ref().map(|copied| copied.text.as_str());
     // The lock stays held until the ignored directories are copied, so a
@@ -198,6 +203,9 @@ pub(crate) fn new(
             Ok(row)
         }
         NewOutcome::NameTaken(found) => Err(taken(&name, &found).into()),
+        NewOutcome::StartRefused(refusal) => {
+            Err(StartFailure::new(refusal, Given::new(args, output.is_dry_run())).into())
+        }
         NewOutcome::PathTaken(path) => Err(MxvFailure::DirectoryTaken { path }.into()),
         NewOutcome::BranchTaken { repository, branch } => {
             Err(MxvFailure::BranchExists { repository, branch }.into())

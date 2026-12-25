@@ -38,12 +38,13 @@ pub(crate) struct Repositories {
 /// `fresh` of an origin without commits, a clone `queried` whose origin is a
 /// URL with a query, and a clone `hosted` whose origin is a hosted URL and
 /// whose `mxv.toml` declares the unit `server`. The clone `app` also holds a branch named
-/// `taken`.
+/// `taken`, and its origin a branch named `login`.
 pub(crate) fn repositories() -> Repositories {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let app = repository(&root);
     git(&app, &["branch", "taken"]);
+    git(&app, &["push", "--quiet", "origin", "main:login"]);
     git(&root, &["clone", "--quiet", "origin.git", "web"]);
     git(
         &root.join("web"),

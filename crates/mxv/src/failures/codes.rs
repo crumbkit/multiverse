@@ -68,6 +68,19 @@ pub const DIRECTORY_TAKEN: Code = Code::from_spelling("mxv::directory::taken");
 pub const CHECKOUT_UNOWNED: Code = Code::from_spelling("mxv::checkout::unowned");
 /// The code of a new workspace whose branch already exists.
 pub const BRANCH_EXISTS: Code = Code::from_spelling("mxv::branch::exists");
+/// The code of a `--branch` that the origin does not have.
+pub const BRANCH_NOT_FOUND: Code = Code::from_spelling("mxv::branch::not_found");
+/// The code of a `--branch` that names the origin's default branch.
+pub const BRANCH_IS_DEFAULT: Code = Code::from_spelling("mxv::branch::is_default");
+/// The code of a branch whose name mxv does not take.
+pub const BRANCH_INVALID: Code = Code::from_spelling("mxv::branch::invalid");
+/// The code of a `--pr` that the origin does not list.
+pub const PULL_REQUEST_NOT_FOUND: Code = Code::from_spelling("mxv::pull_request::not_found");
+/// The code of a pull request whose head no branch of the origin is at.
+pub const PULL_REQUEST_NO_BRANCH: Code = Code::from_spelling("mxv::pull_request::no_branch");
+/// The code of a pull request whose head several branches are at.
+pub const PULL_REQUEST_SEVERAL_BRANCHES: Code =
+    Code::from_spelling("mxv::pull_request::several_branches");
 /// The code of a checkout whose folder another checkout of the workspace
 /// has, compared without case, or that names a file mxv writes in the
 /// workspace's directory.
@@ -224,8 +237,9 @@ pub const CONFIG_UNREADABLE: Code = Code::from_spelling("mxv::config::unreadable
 /// `max_disposable`.
 pub const CONFIG_NO_LIMIT: Code = Code::from_spelling("mxv::config::no_limit");
 
-/// Every code that an [`MxvFailure`](super::MxvFailure) or an
-/// [`unfinished::RemoveUnfinished`] returns.
+/// Every code that an [`MxvFailure`](super::MxvFailure), an
+/// [`unfinished::RemoveUnfinished`] or a
+/// [`StartFailure`](super::start::StartFailure) returns.
 pub(crate) const CODES: &[Code<'static>] = &[
     WORKSPACE_NOT_FOUND,
     WORKSPACE_EXISTS,
@@ -243,6 +257,12 @@ pub(crate) const CODES: &[Code<'static>] = &[
     DIRECTORY_TAKEN,
     CHECKOUT_UNOWNED,
     BRANCH_EXISTS,
+    BRANCH_NOT_FOUND,
+    BRANCH_IS_DEFAULT,
+    BRANCH_INVALID,
+    PULL_REQUEST_NOT_FOUND,
+    PULL_REQUEST_NO_BRANCH,
+    PULL_REQUEST_SEVERAL_BRANCHES,
     CHECKOUT_NAME_TAKEN,
     CHECKOUT_INVALID_NAME,
     CHECKOUT_NOT_FOUND,
