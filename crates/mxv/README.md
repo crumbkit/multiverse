@@ -792,6 +792,12 @@ When a service does not start, mxv runs no task and fails as `mxv up` does.
 Two runs at once share the services: the second waits until the first has
 started them.
 
+`mxv run --no-services TASK` starts and restarts no service and waits for
+none. The task still receives the services' variables. When one of them is
+stopped, mxv prints one line on standard error that names it and the `mxv up`
+command that starts it. The flag goes before the task, because every word
+after the task belongs to the task.
+
 When mxv detects that a coding agent is running `mxv run` or `mxv exec`, it
 passes the agent's id to the command as `AI_AGENT`, for example
 `AI_AGENT=claude-code`, or `AI_AGENT=unknown` when it does not recognise the

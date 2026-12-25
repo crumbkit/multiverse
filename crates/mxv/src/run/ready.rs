@@ -2,8 +2,8 @@
 //! workspace's lock to its end: [`Ready::prepare`] gives the workspace its
 //! ports and plans the task under the lock, and [`Ready::run`] releases the
 //! lock and runs the task through deadband. Between the two, `mxv run` starts
-//! the services that the task receives and `mxv exec` names those that are
-//! stopped.
+//! the services that the task receives, and `mxv exec` and
+//! `mxv run --no-services` name those that are stopped.
 
 use multiverse::{
     Manifest, PreparedTask, Runs, Store, TaskEnd, TaskStart, WorkspaceLock, printable,

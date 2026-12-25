@@ -1,5 +1,6 @@
 //! The services of a task: `mxv run` starts those that are stopped before it
-//! runs the task, and `mxv exec` names them and starts nothing.
+//! runs the task, and `mxv exec` and `mxv run --no-services` name them and
+//! start nothing.
 //!
 //! The start is the one of `mxv up` with only the names of mxv's own apps,
 //! which plans no process and no container of the manifest. So it asks no
@@ -17,8 +18,8 @@
 //! `mxv::process::unstoppable`, as `mxv up` does, and a run after it works.
 
 use crumbkit::Call;
-use multiverse::phase::{Pending, PendingWhy};
-use multiverse::{Manifest, PROVISION_APP, WorkspaceLock, in_quotes};
+use multiverse::phase::{AppName, Pending, PendingWhy};
+use multiverse::{Manifest, WorkspaceLock, in_quotes};
 
 use super::Context;
 use super::building::{Building, Interrupted};
@@ -71,13 +72,30 @@ fn started(
     building.started_for_task(rows.map(drop))
 }
 
-/// Says in one line on standard error which backends of the workspace
-/// `workspace` are stopped, as `pending` names them, and which command starts
-/// them. It says nothing when each one runs.
-pub(crate) fn name_stopped(workspace: &str, pending: &[Pending]) {
-    if let Some(line) = stopped_line(workspace, pending) {
-        crate::notice(&line);
-    }
+/// Says in one line on standard error that the backends `stopped` of the
+/// workspace `workspace` are not running, that `command`, such as `mxv exec`,
+/// starts none, and which command does. It says nothing when `stopped` is
+/// empty.
+pub(crate) fn name_stopped(command: &'static str, workspace: &str, stopped: &[AppName]) {
+    let stopped: Vec<&str> = stopped.iter().map(AppName::as_str).collect();
+    let Some(first) = stopped.first() else {
+        return;
+    };
+    // The backends start together, so the name of one starts them all.
+    let up = crate::calls::ticked(
+        &Call::new(&["up"])
+            .value("workspace", workspace)
+            .value("processes", *first),
+    );
+    let (are, them) = if stopped.len() == 1 {
+        ("is", "it")
+    } else {
+        ("are", "them")
+    };
+    crate::notice(&format!(
+        "{} {are} not running, and `{command}` starts no services; {up} starts {them}",
+        joined(&stopped)
+    ));
 }
 
 /// Returns the names of the apps of `pending` that would start for `why`.
@@ -105,28 +123,4 @@ fn start_line(pending: &[Pending], task: &str) -> String {
         "{doing} for the task {}; the services run until `mxv down`",
         in_quotes(task)
     )
-}
-
-/// Returns the line that names the stopped backends of `pending`, without the
-/// full stop, or `None` when each one runs. It leaves out the provisioning,
-/// which finishes and so never counts as running.
-fn stopped_line(workspace: &str, pending: &[Pending]) -> Option<String> {
-    let mut stopped = named(pending, PendingWhy::Start);
-    stopped.retain(|app| *app != PROVISION_APP);
-    let first = stopped.first()?;
-    // The backends start together, so the name of one starts them all.
-    let up = crate::calls::ticked(
-        &Call::new(&["up"])
-            .value("workspace", workspace)
-            .value("processes", *first),
-    );
-    let (are, them) = if stopped.len() == 1 {
-        ("is", "it")
-    } else {
-        ("are", "them")
-    };
-    Some(format!(
-        "{} {are} not running, and `mxv exec` starts no services; {up} starts {them}",
-        joined(&stopped)
-    ))
 }

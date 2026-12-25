@@ -1173,6 +1173,7 @@ mxv/src/processes/logs.rs | words | 1 | note
 mxv/src/processes/logs.rs | words | 1 | printable(&error.to_string())
 mxv/src/processes/manifest.rs | name | 1 | name
 mxv/src/processes/services.rs | words | 1 | are
+mxv/src/processes/services.rs | words | 1 | command
 mxv/src/processes/services.rs | words | 1 | doing
 mxv/src/processes/services.rs | name | 1 | joined(&stopped)
 mxv/src/processes/services.rs | name | 1 | restarting

@@ -603,3 +603,75 @@ fn a_run_restarts_a_service_whose_settings_changed_and_says_so() {
     assert!(setup.pid("mxv-redis").is_some());
     assert_ne!(setup.pid("mxv-redis"), before);
 }
+
+/// Runs `mxv run -w <NAME> --no-services check`.
+fn run_without_services(setup: &Setup) -> Output {
+    setup
+        .mxv(&["run", "-w", NAME, "--no-services", "check"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn no_services_starts_nothing_names_the_stopped_service_and_keeps_the_tasks_output_and_code() {
+    let setup = Setup::new(&format!(
+        "{STORE}{}",
+        check("echo $STORE_TABLE; exit 7", "\"store\"")
+    ));
+
+    let output = run_without_services(&setup);
+
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert_eq!(stdout(&output), "mxv-test-items\n");
+    assert_eq!(
+        stderr(&output),
+        "mxv: mxv-services is not running, and `mxv run --no-services` starts no services; `mxv up --workspace triage mxv-services` starts it.\n"
+    );
+    assert_eq!(setup.pid("mxv-services"), None);
+}
+
+#[test]
+fn no_services_prints_nothing_when_the_services_run() {
+    let setup = Setup::new(&format!("{STORE}{}", check(ASK_STORE, "\"store\"")));
+    setup.run();
+    let before = setup.pid("mxv-services");
+
+    let output = run_without_services(&setup);
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(stdout(&output), "reached\n");
+    assert_eq!(stderr(&output), "");
+    assert_eq!(setup.pid("mxv-services"), before);
+}
+
+#[test]
+fn no_services_names_only_a_service_that_the_task_receives() {
+    let setup = Setup::new(&format!("{STORE}{CACHE}{}", check("true", "\"cache\"")));
+    setup.fake_redis(SERVES);
+
+    let shown = stderr(&run_without_services(&setup));
+
+    assert!(
+        shown.starts_with("mxv: mxv-redis is not running"),
+        "{shown}"
+    );
+    assert!(!shown.contains("mxv-services"), "{shown}");
+    assert_eq!(setup.count("served"), 0);
+}
+
+#[test]
+fn no_services_restarts_no_service_whose_settings_changed() {
+    let task = check("true", "\"cache\"");
+    let setup = Setup::new(&format!("{CACHE}{task}"));
+    setup.fake_redis(SERVES);
+    setup.run();
+    let before = setup.pid("mxv-redis");
+    let more = "[service.sessions]\nkind = \"redis\"\n";
+    setup.write_manifest("app", &format!("{CACHE}{more}{task}"));
+
+    let output = run_without_services(&setup);
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(stderr(&output), "");
+    assert_eq!(setup.pid("mxv-redis"), before);
+}

@@ -161,7 +161,8 @@ workspace may need to act on.
   waits until they are ready, and then runs the task. It says so in one line
   on standard error, and the services run until `mxv down`. Before, it
   started nothing, and a task failed to connect. A declared task without
-  `needs` starts none. While another mxv command holds the workspace,
+  `needs` starts none, and `mxv run --no-services TASK` starts none and
+  names each stopped one. While another mxv command holds the workspace,
   `mxv run TASK` and `mxv exec -- COMMAND` now wait up to 600 seconds in
   place of 5.
 - `mxv exec -- COMMAND` still starts no services, and now names a stopped

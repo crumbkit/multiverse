@@ -42,8 +42,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use phase::{
-    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, Pending, PhaseError, ProcessName,
-    WorkspaceId,
+    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, Pending, PendingWhy, PhaseError,
+    ProcessName, WorkspaceId,
 };
 
 use super::exec::{AgentMarker, CommandEnd, EXEC_WAIT};
@@ -165,6 +165,8 @@ pub struct PreparedTask<'a> {
     /// The apps of the manifest's services when the task receives the
     /// variables of at least one, and none otherwise.
     services: Vec<AppName>,
+    /// The backends of the services whose variables the task receives.
+    backends: Vec<AppName>,
 }
 
 impl std::fmt::Debug for PreparedTask<'_> {
@@ -206,6 +208,24 @@ impl PreparedTask<'_> {
             .phase
             .pending(&self.built.plan, &self.services)
             .map_err(|error| self.runs.phase_error(&self.id, error))
+    }
+
+    /// Returns the backends that are not running among those of the services
+    /// whose variables the task receives, in start order, for a caller that
+    /// names them and starts nothing. It leaves out a backend that runs from
+    /// older settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`PreparedTask::pending`].
+    pub fn stopped(&self) -> Result<Vec<AppName>, Error> {
+        Ok(self
+            .pending()?
+            .into_iter()
+            .filter(|pending| pending.why == PendingWhy::Start)
+            .map(|pending| pending.app)
+            .filter(|app| self.backends.contains(app))
+            .collect())
     }
 
     /// Waits for a place from `admission`, runs the task with the caller's
@@ -301,6 +321,14 @@ impl Runs {
                 .filter_map(|name| manifest.services.get_key_value(name))
                 .collect(),
         };
+        let backends = crate::service::backends(services.iter().map(|(_, service)| *service))
+            .into_iter()
+            .map(|backend| phase_plan::app_name(backend.app()))
+            .collect::<Result<Vec<_>, _>>();
+        let backends = match backends {
+            Ok(backends) => backends,
+            Err(unrunnable) => return Ok(Err(unrunnable)),
+        };
         let received = if services.is_empty() {
             Vec::new()
         } else {
@@ -337,6 +365,7 @@ impl Runs {
             argv: task.argv,
             workspace: workspace.name.clone(),
             services: received,
+            backends,
         }))
     }
 }

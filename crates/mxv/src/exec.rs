@@ -167,7 +167,11 @@ fn run_in_workspace(
     let ready = Ready::prepare(&runs, &mut context, environment, start)?;
     // The command may need none of the services, so a check that fails says
     // nothing and does not stop it.
-    processes::name_stopped(&workspace, &ready.prepared.pending().unwrap_or_default());
+    processes::name_stopped(
+        "mxv exec",
+        &workspace,
+        &ready.prepared.stopped().unwrap_or_default(),
+    );
     match ready.run(&context, environment, !args.no_gate, Kind::Command)? {
         (TaskEnd::Exited(end), caught) => Ok((end, caught)),
         (TaskEnd::Unstartable { reason }, _) => {

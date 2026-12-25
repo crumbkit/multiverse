@@ -100,7 +100,7 @@ fn list(environment: &Environment, args: &RunArgs) -> Result<Vec<TaskRow>, crumb
 }
 
 /// Starts the services that the task `name` receives, when any is stopped,
-/// and runs the task. It returns how the task ended and whether mxv caught a
+/// or only names them with `--no-services`, and runs the task. It returns how the task ended and whether mxv caught a
 /// signal while it ran, or the signal that arrived while the services
 /// started, and then the task did not run.
 fn run_task(
@@ -123,7 +123,15 @@ fn run_task(
     // borrows runs of its own.
     let runs = context.runs.clone();
     let ready = Ready::prepare(&runs, &mut context, environment, start)?;
-    if let Err(interrupted) = processes::start_services(
+    if args.no_services {
+        // The person chose to run without the start, so a check that fails
+        // says nothing and does not stop the task.
+        processes::name_stopped(
+            "mxv run --no-services",
+            &workspace,
+            &ready.prepared.stopped().unwrap_or_default(),
+        );
+    } else if let Err(interrupted) = processes::start_services(
         environment,
         &mut context,
         &ready.lock,
