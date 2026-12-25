@@ -311,9 +311,7 @@ impl Runs {
         task: TaskStart,
     ) -> Result<Result<PreparedTask<'_>, Unrunnable>, Error> {
         lock.check(&workspace.name)?;
-        // `prepared` also builds the plan of the units alone. That plan is
-        // not used, and its failure would be the same one as below.
-        let (id, _) = self.prepared(store, workspace, manifest, false)?;
+        let id = self.settled(store, workspace, manifest)?;
         let services: Vec<(&String, &Service)> = match &task.services {
             TaskServices::All => manifest.services.iter().collect(),
             TaskServices::Needs(names) => names

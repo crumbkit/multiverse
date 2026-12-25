@@ -334,6 +334,7 @@ fn a_second_run_asks_a_server_its_version_no_more_often_than_exec() {
     let exec = asked(&|| assert_eq!(setup.exec_true(), ""));
     let run = asked(&|| assert_eq!(stderr(&setup.run()), ""));
 
+    assert_eq!(exec, 1);
     assert!(run <= exec, "run asked {run} times and exec {exec} times");
     assert_eq!(setup.count("served"), 1);
 }
