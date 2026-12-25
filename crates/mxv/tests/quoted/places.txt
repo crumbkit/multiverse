@@ -216,9 +216,9 @@ multiverse/src/git/mirror_file.rs | value | 1 | branch
 multiverse/src/git/mirror_file.rs | value | 1 | path
 multiverse/src/git/mirrors.rs | value | 1 | default
 multiverse/src/git/origin_copies.rs | value | 2 | copy.name
-multiverse/src/git/origin_copies.rs | value | 2 | name
+multiverse/src/git/origin_copies.rs | value | 3 | name
 multiverse/src/git/origin_copies.rs | name | 3 | object
-multiverse/src/git/origin_copies.rs | value | 3 | origin
+multiverse/src/git/origin_copies.rs | value | 4 | origin
 multiverse/src/git/settings/config.rs | name | 1 | host
 multiverse/src/git/settings/config.rs | value | 2 | index
 multiverse/src/git/settings/config.rs | name | 1 | name

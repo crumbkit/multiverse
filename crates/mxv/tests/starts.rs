@@ -616,3 +616,46 @@ fn add_works_beside_two_names_that_differ_only_in_letter_case() {
         setup.done(&["remove", name, "--yes"]);
     }
 }
+
+/// Takes the branches `names` from the origin of `api`.
+fn forget(setup: &Setup, names: &[&str]) {
+    let file = setup.origin("api").join("packed-refs");
+    let held = fs::read_to_string(&file).unwrap();
+    let left: String = held
+        .lines()
+        .filter(|line| {
+            !names
+                .iter()
+                .any(|name| line.ends_with(&format!(" refs/heads/{name}")))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(held.lines().count(), left.lines().count() + names.len());
+    fs::write(&file, left).unwrap();
+}
+
+#[test]
+fn new_and_add_work_after_the_origin_lost_names_that_differ_only_in_letter_case() {
+    for names in [&["Fix", "fix"][..], &["Fix"], &["fix"]] {
+        let setup = with_two_names_in_one_file();
+        forget(&setup, names);
+        setup.done(&["new", "three", "--repo", "api", "--no-sweep"]);
+        setup.done(&["new", "four", "--repo", "web", "--no-sweep"]);
+        setup.done(&["add", "-w", "four", "--repo", "api"]);
+        for kept in ["Fix", "fix"].iter().filter(|name| !names.contains(name)) {
+            let started = setup.done(&[
+                "new",
+                "kept",
+                "--repo",
+                "api",
+                "--branch",
+                kept,
+                "--no-sweep",
+            ]);
+            assert_eq!(started["branch"], *kept);
+        }
+        for name in ["one", "two", "three"] {
+            setup.done(&["remove", name, "--yes"]);
+        }
+    }
+}

@@ -9,11 +9,13 @@
 //! case would need one place for both copies, so mxv then names each copy
 //! after its commit. It changes no reference outside the namespace.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::{LOCAL_DEADLINE, MOST_LISTING_BYTES, lines, run_keeping, run_ok, run_with_input};
+use super::shared_names::{Held, delete_each, gone_beside_another, listed, share_a_file};
+use super::{LOCAL_DEADLINE, run_ok, run_with_input};
+use crate::backend::RefHolder;
 use crate::error::Error;
 use crate::host::Host;
 use crate::store;
@@ -50,62 +52,28 @@ pub(super) fn copy_mirror_refs(checkout: &Path, host: &Host) -> Result<(), Error
     if share_a_file(held.iter().map(|copy| copy.name.as_str())) {
         copy_by_commit(checkout, &origin, &held)
     } else {
+        let copied = copy_by_name(checkout, &origin, &mirror);
+        if copied.is_ok() || !delete_gone_copies(checkout, &origin, &held)? {
+            return copied;
+        }
         copy_by_name(checkout, &origin, &mirror)
     }
 }
 
-/// A reference and the object that it names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Held {
-    /// The object's id.
-    object: String,
-    /// The whole name of the reference.
-    name: String,
-}
-
-/// Lists the references of `dir` below `prefixes`, with `options` before the
-/// git command.
-fn listed(dir: &Path, options: &[&str], prefixes: &[String]) -> Result<Vec<Held>, Error> {
-    let mut args: Vec<&str> = options.to_vec();
-    args.extend(["for-each-ref", "--format=%(objectname) %(refname)"]);
-    args.extend(prefixes.iter().map(String::as_str));
-    let printed = run_keeping(
-        dir,
-        args,
-        "for-each-ref",
-        LOCAL_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("for-each-ref", dir)?;
-    Ok(lines(&printed)
+/// Deletes from the namespace `origin` of `checkout` the copies that
+/// [`gone_beside_another`] names, where the mirror holds `held`, and reports
+/// whether it deleted all of them and there was one. Someone can have packed
+/// two copies whose names differ only in letter case, and git cannot remove
+/// both in one fetch.
+fn delete_gone_copies(checkout: &Path, origin: &str, held: &[Held]) -> Result<bool, Error> {
+    let kept: HashSet<String> = held
         .iter()
-        .filter_map(|line| {
-            let (object, name) = line.split_once(' ')?;
-            Some(Held {
-                object: object.to_owned(),
-                name: name.to_owned(),
-            })
-        })
-        .collect())
-}
-
-/// Reports whether two of `names`, up to a `/` or to their ends, differ only in
-/// letter case, as `Fix` and `fix`, `Fix` and `fix/a`, or `Feat/a` and
-/// `feat/b` do, so that a file system that ignores case could need one file or
-/// directory for both. The names tell it on every file system and with every
-/// git, which a message of git would not.
-fn share_a_file<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
-    let mut seen: HashMap<String, &str> = HashMap::new();
-    names.into_iter().any(|name| {
-        name.match_indices('/')
-            .map(|(at, _)| at)
-            .chain([name.len()])
-            .filter_map(|end| name.get(..end))
-            .any(|part| {
-                seen.insert(part.to_lowercase(), part)
-                    .is_some_and(|other| other != part)
-            })
-    })
+        .filter_map(|held| held.name.strip_prefix("refs/"))
+        .map(|name| format!("{origin}{name}"))
+        .collect();
+    let present = listed(checkout, &[], &[origin.to_owned()])?;
+    let gone = gone_beside_another(&present, &kept);
+    Ok(!gone.is_empty() && delete_each(RefHolder::Repository(checkout), &gone).is_ok())
 }
 
 /// Copies each reference of `mirror` into the namespace `origin` of

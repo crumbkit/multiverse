@@ -11,10 +11,11 @@
 //! The listing never uses `--branches` or `--heads`: with either, git asks
 //! the origin for its branches alone, and the pull request is missing.
 
+use std::collections::HashSet;
 use std::num::NonZeroU64;
 use std::path::Path;
 
-use super::contact::contact;
+use super::contact::{Failed, contact};
 use super::{MOST_LISTING_BYTES, mirror_record, run_keeping};
 use crate::backend::OriginHeads;
 use crate::error::Error;
@@ -84,18 +85,9 @@ fn listed_within(
         "refs/heads/*",
     ];
     args.extend(pull.as_deref());
-    // `ls-remote` needs no repository, and the mirror may not exist yet, so
-    // it runs in the root directory.
-    let listed = contact(
-        |dir: &Path, args: Vec<&str>, operation, deadline| {
-            run_keeping(dir, args, operation, deadline, most)
-        },
-        Path::new("/"),
-        args,
-        "ls-remote",
-    )?
-    .map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
-    if u64::try_from(listed.len()).unwrap_or(u64::MAX) >= most {
+    let listed =
+        ask(args, most)?.map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
+    if is_cut(&listed, most) {
         return Err(Error::MirrorFetchFailed {
             origin: Box::new(url.url().clone()),
             mirror: mirror.to_path_buf(),
@@ -106,4 +98,52 @@ fn listed_within(
         });
     }
     Ok(read(&listed, pull.as_deref()))
+}
+
+/// Runs `git ls-remote` with `args` and keeps `most` bytes of what it prints.
+fn ask(args: Vec<&str>, most: u64) -> Result<Result<String, Failed>, Error> {
+    // `ls-remote` needs no repository, and the mirror may not exist yet, so
+    // it runs in the root directory.
+    contact(
+        |dir: &Path, args: Vec<&str>, operation, deadline| {
+            run_keeping(dir, args, operation, deadline, most)
+        },
+        Path::new("/"),
+        args,
+        "ls-remote",
+    )
+}
+
+/// Reports whether `listed`, of which `most` bytes were kept, can lack a line.
+fn is_cut(listed: &str, most: u64) -> bool {
+    u64::try_from(listed.len()).unwrap_or(u64::MAX) >= most
+}
+
+/// Returns the whole name of each branch and tag of the origin at `url`, or
+/// `None` when mxv cannot tell them all: the listing failed, was cut, or names
+/// no branch, which no origin that a mirror was fetched from should do.
+pub(super) fn origin_names(url: &GitRemote) -> Option<HashSet<String>> {
+    let args = vec![
+        "ls-remote",
+        "--refs",
+        "--",
+        url.for_git(),
+        "refs/heads/*",
+        "refs/tags/*",
+    ];
+    let listed = ask(args, MOST_LISTING_BYTES).ok()?.ok()?;
+    if is_cut(&listed, MOST_LISTING_BYTES) {
+        return None;
+    }
+    let names: HashSet<String> = listed
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(_, name)| name)
+        .filter(|name| name.starts_with("refs/heads/") || name.starts_with("refs/tags/"))
+        .map(str::to_owned)
+        .collect();
+    names
+        .iter()
+        .any(|name| name.starts_with("refs/heads/"))
+        .then_some(names)
 }

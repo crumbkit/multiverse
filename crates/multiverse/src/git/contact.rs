@@ -261,6 +261,16 @@ impl Failed {
         }
     }
 
+    /// Reports whether git reached the origin, as far as its words tell, and
+    /// can have failed on the names of the references. git says that a lock
+    /// file exists when two names need one, so such a failure and a lock file
+    /// that is left over read the same.
+    pub(super) const fn can_be_about_names(&self) -> bool {
+        self.signal.is_none()
+            && self.refusal.is_none()
+            && matches!(self.cause, Cause::Locked | Cause::Unknown)
+    }
+
     /// Returns the failure, with `proxy` as the proxy that git's settings
     /// name for the origin.
     pub(super) fn through(self, proxy: Option<Proxy>) -> Self {

@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use tempfile::TempDir;
 
-use super::{copy_mirror_refs, listed, share_a_file};
+use super::copy_mirror_refs;
+use crate::git::shared_names::listed;
 use crate::git::unpushed::unpushed_commits;
 use crate::host::Host;
 use crate::testing::{git, write};
@@ -90,31 +91,6 @@ impl Setup {
 }
 
 const TWINS: &[(&str, usize)] = &[("heads/main", 0), ("heads/Fix", 1), ("heads/fix", 2)];
-
-#[test]
-fn names_that_differ_only_in_letter_case_share_a_file() {
-    for (names, shared) in [
-        (&["refs/heads/Fix", "refs/heads/fix"][..], true),
-        (
-            &["refs/heads/\u{c9}t\u{e9}", "refs/heads/\u{e9}t\u{e9}"],
-            true,
-        ),
-        (
-            &["refs/heads/fix", "refs/tags/fix", "refs/heads/fix-2"],
-            false,
-        ),
-        (&["refs/heads/Fix", "refs/heads/fix/a"], true),
-        (&["refs/heads/fix/a", "refs/heads/Fix"], true),
-        (&["refs/heads/Feat/a", "refs/heads/feat/b"], true),
-        (&["refs/heads/a/B/c", "refs/heads/a/b/d"], true),
-        (&["refs/heads/feat/a", "refs/heads/feat/b"], false),
-        (&["refs/heads/a/fix", "refs/heads/b/Fix"], false),
-        (&["refs/heads/fix", "refs/tags/Fix"], false),
-        (&[], false),
-    ] {
-        assert_eq!(share_a_file(names.iter().copied()), shared, "{names:?}");
-    }
-}
 
 #[test]
 fn two_names_that_differ_only_in_letter_case_are_copied_again_and_again() {
@@ -265,4 +241,47 @@ fn a_commit_that_only_the_clone_holds_counts_beside_two_names_that_share_a_file(
         ("heads/fix-2", 1),
     ]);
     assert_eq!(unpushed(), [own, setup.commits[2].clone()]);
+}
+
+/// A person's `git gc` packs the copies, so two whose names differ only in
+/// letter case can stand there until the origin has lost both.
+#[test]
+fn two_packed_copies_that_the_origin_lost_are_removed() {
+    let setup = Setup::new();
+    let [_, b, c] = &setup.commits;
+    let packed = format!(
+        "{b} refs/mxv/origin/heads/Fix\n{c} refs/mxv/origin/heads/fix\n{c} refs/mxv/origin/tags/V1\n{b} refs/mxv/origin/tags/v1\n"
+    );
+    write(setup.clone().join(".git/packed-refs"), packed);
+    for held in [
+        &[("heads/main", 0), ("heads/fix", 2)][..],
+        &[("heads/main", 0)],
+    ] {
+        setup.hold(held);
+        setup.copied();
+    }
+}
+
+/// mxv deletes names from a mirror that the origin has lost, and can die
+/// before the fetch that follows. A commit that only they held then counts as
+/// unpushed again, and none that is unpushed is left out.
+#[test]
+fn a_mirror_that_lost_names_before_a_fetch_counts_no_commit_too_few() {
+    let setup = Setup::new();
+    let clone = setup.clone();
+    setup.hold(TWINS);
+    git(
+        &clone,
+        &["checkout", "--quiet", "-b", "work", &setup.commits[2]],
+    );
+    git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "Own"]);
+    let own = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+    let unpushed = || unpushed_commits(&clone, &Host::mxv()).unwrap();
+    assert_eq!(unpushed(), std::slice::from_ref(&own));
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 1)]);
+    assert_eq!(unpushed(), [own.clone(), setup.commits[2].clone()]);
+    setup.hold(&[("heads/main", 0)]);
+    let [_, b, c] = setup.commits.clone();
+    assert_eq!(unpushed(), [own, c, b]);
+    git(&clone, &["fsck", "--connectivity-only"]);
 }

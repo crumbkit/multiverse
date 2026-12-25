@@ -29,6 +29,7 @@ mod modules;
 mod origin_copies;
 mod run;
 mod settings;
+mod shared_names;
 mod ssh;
 mod stderr;
 #[cfg(test)]
