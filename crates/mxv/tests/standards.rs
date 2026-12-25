@@ -54,8 +54,7 @@ const RUST_OPT_OUTS: [&str; 1] = ["PROC-1"];
 /// exception may name only files of this list. The list only shrinks: a
 /// change that splits a file below the limit removes it here and from the
 /// exception.
-const OVER_THE_LINE_LIMIT: [&str; 7] = [
-    "crates/multiverse/src/error.rs",
+const OVER_THE_LINE_LIMIT: [&str; 6] = [
     "crates/multiverse/src/phase_plan/provided.rs",
     "crates/multiverse/src/store.rs",
     "crates/mxv/src/proxy.rs",
