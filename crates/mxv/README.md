@@ -931,9 +931,11 @@ new, that adds a `write`, `listen` or `connect` entry, or that loses its
 terminal, mxv lists what each host process asks for and asks
 `Grant them? [y/N]`,
 and a yes widens the grant for every workspace of the repository, which the
-question says. When a unit would run outside the sandbox, the question repeats
+question says. The same question names each secret that no person approved, as
+[Secret variables](#secret-variables) describes. When a unit would run outside
+the sandbox or reads a secret, the question repeats
 the units in short before `Grant them?`, those outside the sandbox first, and
-then their number. After `mxv reclaim`, `mxv up` without
+then their number and that of the secrets. After `mxv reclaim`, `mxv up` without
 names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
 repository fails with `mxv::grants::busy` and starts nothing. Without a
@@ -943,13 +945,18 @@ approves a grant. A change that keeps or narrows permissions asks nothing,
 and the grant keeps its wider value.
 
 `mxv grant --list` prints every repository that a live workspace's units
-wait on, once, with its workspaces and what each unit asks for, and writes
-nothing. `mxv grant --all`, or `mxv grant` with workspace names, asks a
+wait on, once, with its workspaces and the permissions and secrets that each
+unit asks for, and writes nothing. It names each workspace that it could not
+check, such as one whose manifest or grant file it cannot read, and then does
+not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
-each repository's grant with exactly what the question printed. A
+each repository's grants with exactly what the question printed. A secret that
+several sets of repositories share, read by one unit of one repository, is
+printed once. A
 repository that the question did not list, or a unit that asks for more
 afterwards, asks again at `mxv up`. Without a terminal, or when a coding
-agent runs it, it fails with `mxv::permissions::not_granted`, names the
+agent runs it, it fails with `mxv::permissions::not_granted`, or with
+`mxv::secret::not_granted` when only secrets wait, names the
 repositories and writes nothing. `mxv revoke WORKSPACE` removes the permission grant and the secret
 grant of the workspace's current set of checkouts after a question that
 `--yes` answers, and asks nothing when there is no grant to remove; units
@@ -1275,13 +1282,19 @@ bind and a generated variable are unavailable.
 
 mxv reads a 1Password reference or a source table's credential for a unit
 only after a person granted it. When a person runs `up` or `restart` at a
-terminal, each asks about the secret grant after the permission question, naming each unit, variable, store, reference and
+terminal, its one question about permissions and secrets names each unit,
+variable, store, reference and
 the file that chose the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
 table, the manifest that holds it. After that list, the question repeats each
-reference and the unit that reads it in short, and ends with their number and
-`Grant them? [y/N]`. With more than ten, or when they do not fit the terminal, it
-names the first few and says how many more the list holds. A
+unit in short with the number of secrets that it reads, and ends with the
+number of all of them and
+`Grant them? [y/N]`. With more than ten units, or when they do not fit the
+terminal, it
+names the first few and says how many more the list holds. A no grants neither
+the permissions nor the secrets. When only secrets wait, a no leaves out the
+units that need them, and the others start. `mxv grant` asks about the secrets
+of many workspaces at once, and `mxv grant --list` lists them. A
 source table's line names what mxv reads, such as
 "your GitHub login for github.com, through `gh auth token`". A yes records
 the grant for the repository, the unit, the variable, the store and the
