@@ -56,6 +56,8 @@ Create a workspace with its own clone of each repository, on a new branch from t
 
 Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. Every clone is on the branch NAME. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG\_DATA\_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
 
+Unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them. It asks no question first. A dry run names each of these workspaces and archives none.
+
 A --repo that names no directory may name an origin instead: a git URL, such as https://github.com/acme/dispatcher or git@github.com:acme/dispatcher.git, or the short form github.com/acme/dispatcher, which mxv fetches from the URL that its mirror last fetched from, or else from ssh://git@github.com/acme/dispatcher. mxv fetches the origin into its mirror, starts the clone from the origin's default branch, names the folder after the last part of the origin's path, and copies no ignored directories and no .git/info/exclude, because no repository on this machine holds them.
 
 The workspace's directory is \<ROOT\>/\<NAME\>. The root is $MXV\_ROOT when it is set, or else the `root` that the config file $XDG\_CONFIG\_HOME/mxv/config.toml sets, such as `root = "~/work"`, or else $XDG\_DATA\_HOME/mxv/workspaces, which is \~/.local/share/mxv/workspaces when XDG\_DATA\_HOME is unset. The result names the root and where it came from. Each record keeps its workspace's own directory, so changing the root later moves no workspace.
@@ -70,7 +72,7 @@ New holds the workspace's lock from before it writes the record until it has cop
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
-- `--no-sweep`: Skip the sweep of merged workspaces
+- `--no-sweep`: Archive no merged workspace first
 - `--dry-run`: Report what the command would change, and change nothing
 
 ### Examples

@@ -50,7 +50,7 @@ pub(crate) struct NewArgs {
     #[arg(long, value_name = "MOUNT", value_parser = board_mount, action = clap::ArgAction::Append, value_delimiter = ',')]
     pub(crate) board_mount: Vec<multiverse::BoardMount>,
 
-    /// Skip the sweep of merged workspaces
+    /// Archive no merged workspace first
     #[arg(long)]
     pub(crate) no_sweep: bool,
 
