@@ -2158,15 +2158,28 @@ anything starts, and names the file that is missing.
   `postgresql@19` only.
 - mise and other installs: build pgvector from its source with `PG_CONFIG`
   set to the `pg_config` of that PostgreSQL, again for each new version.
-- Postgres.app includes it.
+- Postgres.app includes it, from 2.9.7 on in version 0.8.7. An older
+  Postgres.app includes an affected version, as the next paragraph says.
 
-Use pgvector 0.8.7 or later. mxv does not check the version. In every
-version up to 0.8.6, a database user who can create an IVFFlat index can
-write out of bounds (CVE-2026-103484), and an app's role can create one. A
-hostile app could use that to run code in the PostgreSQL server, which runs
-outside the sandbox with your rights. Versions 0.6.0 to 0.8.1 also have
-CVE-2026-3172. The `default_version` line of the file `vector.control` in
-the PostgreSQL's `extension` directory holds the installed version.
+Use pgvector 0.8.7 or later. In every version up to 0.8.6, a database user
+who can create an IVFFlat index can write out of bounds (CVE-2026-103484),
+and an app's role can create one. A hostile app could use that to run code
+in the PostgreSQL server, which runs outside the sandbox with your rights.
+Versions 0.6.0 to 0.8.1 also have CVE-2026-3172.
+
+While the installed pgvector is older than 0.8.7, each `mxv up` that covers
+the service warns on the row of `mxv-postgres`, also when the server runs
+already. `mxv run` warns on standard error when it starts or restarts the
+server for its task. Both go on: mxv refuses no version. mxv reads the
+version from the `default_version` line of the file `vector.control` in the
+PostgreSQL's `extension` directory, and says nothing when it cannot read or
+compare it.
+
+After an upgrade of pgvector, run `mxv down` and `mxv up` in each workspace
+that uses it. PostgreSQL loads the library once for each connection, so an
+open connection keeps the old code and its faults, and mxv does not restart
+the server for a new pgvector. A database whose `extversion` still names the
+older version runs the new library too, so it does not bring the faults back.
 
 What mxv does not do with an extension:
 

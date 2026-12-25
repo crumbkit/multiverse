@@ -130,10 +130,16 @@ workspace may need to act on.
   process starts. `vector` is the only name that mxv takes.
   - When the PostgreSQL on PATH lacks pgvector, `up` fails with the new code
     `mxv::service::extension_missing` before anything starts.
+  - While the installed pgvector is older than 0.8.7, which fixes
+    CVE-2026-103484, each `mxv up` that covers the service warns on the row
+    of `mxv-postgres`, and `mxv run` warns when it starts the server.
+    Neither refuses.
   - mxv 0.17.0 and earlier refuse a manifest with the key, with
     `mxv::manifest::unknown_key`.
   - The library has `PostgresExtension`, `Service::extensions`,
-    `PostgresSpec::extensions` and `UnrunnableKind::ExtensionMissing`.
+    `PostgresSpec::extensions`, `UnrunnableKind::ExtensionMissing`,
+    `ProcessNote::ExtensionOutdated` and
+    `PreparedTask::outdated_extensions`.
 
 ### Changed
 

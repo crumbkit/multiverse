@@ -17,6 +17,10 @@
 //! for at most its own deadline of 110 seconds. A run in that time fails with
 //! `mxv::process::unstoppable`, as `mxv up` does, and a run after it works.
 //!
+//! A run that starts or restarts PostgreSQL also warns of an extension with a
+//! known fault, as `mxv up` does. A run that finds the server running does not,
+//! so a repeated test run stays quiet.
+//!
 //! A service that this machine cannot start, such as one whose program is not
 //! on `PATH`, stops only the tasks that receive it. The start leaves it out
 //! with a warning, and `mxv exec` and `mxv run --no-services` warn and run.
@@ -27,7 +31,7 @@ use multiverse::{Manifest, PreparedTask, WorkspaceLock, in_quotes};
 
 use super::Context;
 use super::building::{Building, Built, Interrupted};
-use super::started::secret_failure;
+use super::started::{Starter, secret_failure};
 use super::up::start;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -52,6 +56,7 @@ pub(crate) fn start_services(
         return Ok(Ok(()));
     }
     crate::notice(&start_line(context.workspace.name.as_str(), pending, task));
+    crate::warn(&prepared.outdated_extensions(pending));
     // The names say which backends must start. The others start with them.
     context.processes = prepared
         .backends()
@@ -88,7 +93,13 @@ fn started(
         }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
-    let rows = start(context, passed, manifest, &manifest.service_apps(), &["up"]);
+    let rows = start(
+        context,
+        passed,
+        manifest,
+        &manifest.service_apps(),
+        Starter::Run,
+    );
     building.started_for_task(rows.map(drop))
 }
 

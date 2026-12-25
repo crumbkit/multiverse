@@ -23,6 +23,8 @@ use crate::phase_plan::{
     Built, CallerEnvironment, Inputs, MAIN, Unrunnable, UnrunnableKind, build,
 };
 
+mod outdated;
+
 const APP: &str = r#"
 [service.db]
 kind = "postgres"

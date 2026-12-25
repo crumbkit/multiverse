@@ -26,7 +26,7 @@
 //! streamed write and no permission bits other than 0600 and the umask's.
 
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -106,6 +106,22 @@ pub(crate) fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
 )]
 pub(crate) fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
+}
+
+/// Returns the bytes of the regular file at `path`, which something other than
+/// mxv owns, or `None` when it cannot be read, is no regular file or holds more
+/// than `most` bytes. The open waits for no writer, so a FIFO at `path` does
+/// not hold mxv up.
+pub(crate) fn read_regular(path: &Path, most: u64) -> Option<Vec<u8>> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = File::from(rustix::fs::open(path, flags, Mode::empty()).ok()?);
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let read = file.take(most + 1).read_to_end(&mut bytes).ok()?;
+    (u64::try_from(read).ok()? <= most).then_some(bytes)
 }
 
 /// Syncs the directory `dir`, so a rename or a removal in it survives a
