@@ -143,7 +143,6 @@ pub(super) fn restore_steps(failure: &ArchiveFailure) -> Steps {
         | ArchiveFailure::PinsGone { .. }
         | ArchiveFailure::WorkspaceRemoved { .. }
         | ArchiveFailure::RenameUnfinished { .. }
-        | ArchiveFailure::ManifestDisposable { .. }
         | ArchiveFailure::RecordTooLarge { .. }
         | ArchiveFailure::VolumesInUse { .. }
         | ArchiveFailure::Changed { .. }

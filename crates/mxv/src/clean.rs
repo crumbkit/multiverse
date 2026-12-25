@@ -302,6 +302,7 @@ pub(crate) fn run(
         &passes.workspaces,
         &passes.repairs,
         planned,
+        plan.archive == Archiving::Idle,
         served,
     );
     let total = passes.total;

@@ -85,10 +85,57 @@ pub(super) fn with_chosen(name: &str, spec: Spec, chosen: &[Chosen]) -> Result<S
     })
 }
 
+/// Returns `spec` with only the variables that `keep` holds for, so starmap
+/// reads no store for another one. It also drops the `[mode]` table when its
+/// variable goes, and each group that loses a member, because starmap refuses
+/// a table that names a variable the file does not declare. Neither decides a
+/// value: starmap-resolve takes the mode from its caller and reads no group.
+///
+/// starmap 0.4 cannot remove a variable from a parsed [`Spec`], so this edits
+/// the spec's TOML and parses it again, as [`with_chosen`] does.
+///
+/// # Errors
+///
+/// Returns the reason that the spec without the others does not parse, which
+/// names starmap's problem codes and quotes no bind.
+pub(super) fn keeping(spec: Spec, keep: impl Fn(&str) -> bool) -> Result<Spec, String> {
+    let mut table: toml::Table = spec
+        .to_toml()
+        .parse()
+        .map_err(|error: toml::de::Error| in_quotes(error.message()))?;
+    if let Some(declared) = table
+        .get_mut("variables")
+        .and_then(toml::Value::as_table_mut)
+    {
+        declared.retain(|variable, _| keep(variable));
+    }
+    let kept = |name: Option<&toml::Value>| name.and_then(toml::Value::as_str).is_some_and(&keep);
+    if let Some(mode) = table.get("mode")
+        && !kept(mode.get("variable"))
+    {
+        table.remove("mode");
+    }
+    if let Some(groups) = table.get_mut("groups").and_then(toml::Value::as_table_mut) {
+        groups.retain(|_, group| {
+            let members = group.get("variables").and_then(toml::Value::as_array);
+            members.is_some_and(|members| members.iter().all(|member| kept(Some(member))))
+        });
+    }
+    let text = toml::to_string(&table).map_err(|error| error.to_string())?;
+    // starmap's own message may quote a bind's value, so only its codes
+    // reach the failure.
+    Spec::parse(&text).map_err(|error| {
+        format!(
+            "starmap rejected the result ({}); check the manifest's secret sources and the starmap binds",
+            refused_codes(&error)
+        )
+    })
+}
+
 /// Returns the code of each problem that `error` names, each once, in the
 /// order of its first problem, joined with ", ". The text names no line
 /// and no problem's own message.
-pub(super) fn refused_codes(error: &SpecError) -> String {
+fn refused_codes(error: &SpecError) -> String {
     let mut seen = BTreeSet::new();
     let codes: Vec<&str> = error
         .problems()

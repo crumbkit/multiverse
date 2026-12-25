@@ -29,3 +29,8 @@ pub(super) fn port_name(unit: &str, port: &str) -> Result<PortName, Unrunnable> 
         ),
     })
 }
+
+/// Returns the names `units` as text, which the dependency plan holds.
+pub(super) fn texts(units: &[AppName]) -> Vec<String> {
+    units.iter().map(ToString::to_string).collect()
+}

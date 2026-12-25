@@ -18,8 +18,8 @@ repository. Each is a folder in the workspace.
 
 To fix or review work already on origin, run
 `mxv new NAME --repo PATH --branch BRANCH`, or `--pr NUMBER` for a pull request.
-The clone is on that branch, and `git push` updates it. Archive a review
-workspace yourself with `mxv archive -w NAME`, because the sweep keeps a
+The clone is on that branch, and `git push` updates it. Finish a review
+workspace yourself with `mxv archive -w NAME --yes`, because the sweep keeps a
 workspace without commits of its own.
 
 `mxv up`, `mxv run`, `mxv exec`, `mxv status` and `mxv logs` act on the
@@ -30,8 +30,8 @@ workspace that holds the current directory. Pass `-w NAME` elsewhere.
 | Job | Command | Behaviour |
 | --- | --- | --- |
 | Run the app | `mxv up [UNIT]...` | Builds and starts the processes and containers in `mxv.toml`, in dependency order, and returns once each is ready. `mxv restart [UNIT]...` builds, stops and starts them again, and `mxv down` stops them. |
-| Run a job that finishes, such as tests | `mxv run TASK` | Starts the services the task needs, waits for them, runs it, exits with its code. TASK is a `[tasks.<name>]` of `mxv.toml` or a mise task, which needs no file. No TASK lists them. Never start a database yourself. |
-| Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory if that is inside a checkout, or at the top of `--repo FOLDER`. It needs no unit or `mxv.toml`, starts no services, and prints the command that does. |
+| Run a job that finishes, such as tests | `mxv run TASK` | Starts the services the task needs, waits for them, runs it, exits with its code. TASK is a `[tasks.<name>]` of `mxv.toml` or a mise task. No TASK lists them. Never start a database yourself. List its secrets in `secrets`; never fetch or print one. |
+| Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory if inside a checkout or at the top of `--repo FOLDER`. It needs no unit or `mxv.toml`, starts no services, and prints the command that does. |
 | Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory, variables and sandbox, or runs inside the container. |
 
 If old data fails a test, `mxv down` stops the app and clears all
@@ -49,8 +49,8 @@ after they sign in. Only a person approves checks, at a terminal.
 ## Resume a workspace and read its state
 
 - `mxv list` names the workspaces. `mxv cd NAME && cd "$(mxv cd NAME)"` resumes
-  one. A failed `mxv cd` leaves the shell where it was, so join the next command
-  with `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
+  one. A failed `mxv cd` leaves the shell where it was, so join with
+  `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
 - `mxv list --json --fields name,id` lists each id.
 - When `mxv list` or `mxv status` finds a broken record, take the steps
   after `Next:`, or in `next` of `--json`. Leave a step that
@@ -62,12 +62,10 @@ after they sign in. Only a person approves checks, at a terminal.
 
 ## Finish with a workspace
 
-- `mxv archive -w NAME` puts a finished workspace away and keeps each
-  checkout's commit, and `mxv restore NAME` rebuilds it at those commits.
-  `mxv list --archived` lists the archives. `mxv sweep` archives workspaces
-  whose change merged.
-- `mxv remove NAME` removes its clones, branches and record, and refuses while
-  a checkout holds unpushed or uncommitted work.
+`mxv archive -w NAME --yes` finishes a workspace, merged or not. It stops the
+app and services, deletes build and browser-test output, keeps all other work,
+and `mxv restore NAME` brings that back. If it stops partway, run it again.
+Use `mxv remove NAME` only for work to throw away.
 
 ## Complete commands in a shell
 
@@ -83,13 +81,13 @@ light or interactive command, and `mxv exec UNIT -- COMMAND` ask deadband
 nothing, so run a heavy command with `mxv exec -- COMMAND`. Where deadband runs,
 start every other heavy job with `deadband run --label <label> -- <command>`.
 
-## When mxv up asks for permissions or secrets
+## When mxv asks for permissions or secrets
 
 mxv fails with `mxv::permissions::not_granted` and changes nothing, or names
 unapproved secrets and starts the rest. `mxv grant --list NAME` shows both.
 Never retry: only a person approves, at a terminal, with `mxv grant NAME`.
-Quote the list. Go on if it skips nothing and lists only secrets marked
-"it starts without it".
+Quote the list. Go on if it skips only tasks and lists only secrets marked
+"it starts without it" or of tasks. A task stops only itself.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too.
 

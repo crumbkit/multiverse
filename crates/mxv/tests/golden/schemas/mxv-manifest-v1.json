@@ -51,7 +51,7 @@
             "type": "string"
           },
           "env": {
-            "description": "Variables that it receives. `{port.<name>}` in a value is the host port of a name in `ports`, and a literal brace is written twice, `{{` or `}}`. It may not set PATH, HOME or a variable that starts with LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG.",
+            "description": "Variables that it receives. `{port.<name>}` in a value is the host port of a name in `ports`, and a literal brace is written twice, `{{` or `}}`. It may not set PATH, HOME or a variable that starts with LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG. It may set AWS_REGION when it needs no dynamodb, s3, sqs, kms or ses service.",
             "type": "object",
             "additionalProperties": {
               "type": "string"
@@ -399,7 +399,7 @@
             "minItems": 1
           },
           "needs": {
-            "description": "The names in `service` whose variables it receives. mxv does not start them for a task; `mxv up` does.",
+            "description": "The names in `service` whose variables it receives. `mxv run` starts them first.",
             "type": "array",
             "items": {
               "type": "string"
@@ -408,6 +408,17 @@
           "gate": {
             "description": "Whether it waits for a place from deadband, the machine's job limiter. The default is true.",
             "type": "boolean"
+          },
+          "secrets": {
+            "description": "The secrets that `mxv run` gives it, each a variable that its starmap file declares with `source = \"secret\"` and a bind, or with a `source` in `secrets.<NAME>`. A person approves them for the task first. It may not list PATH, HOME, AI_AGENT or a variable that starts with MXV_, LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG. It may list AWS_REGION when it needs no dynamodb, s3, sqs, kms or ses service.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "starmap": {
+            "description": "The starmap file that declares `secrets`, relative to the repository whatever `dir` is, a regular file inside it with no '..'. The default is starmap.toml in `dir`.",
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -417,7 +428,7 @@
       }
     },
     "secrets": {
-      "description": "The credentials that the work needs, by name, under the name rule of `service`. A table holds no secret value. It has `check` and `sign_in`, or it has `source` and is named after the variable that receives the secret. A process receives it only when its starmap.toml declares that variable with `source = \"secret\"`.",
+      "description": "The credentials that the work needs, by name, under the name rule of `service`. A table holds no secret value. It has `check` and `sign_in`, or it has `source` and is named after the variable that receives the secret. A process receives it only when its starmap.toml declares that variable with `source = \"secret\"`, and a task only when its `secrets` lists the variable too.",
       "type": "object",
       "additionalProperties": {
         "type": "object",

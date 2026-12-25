@@ -655,13 +655,13 @@ fn the_dry_run_and_the_question_leave_out_a_workspace_whose_archive_refuses() {
     let checkout = setup.created("spike", &[]);
     write(&checkout.join(".env"), "TOKEN=abc");
     // Only this repository's mxv.toml declares data/ disposable, so the
-    // unattended archive refuses to delete it.
+    // unattended archive keeps it, and it holds a file over the limit.
     let fixtures = setup.created("fixtures", &[]);
     write(&fixtures.join("mxv.toml"), "disposable = [\"data/\"]\n");
     write(&fixtures.join(".gitignore"), "data/\n");
     git(&fixtures, &["add", "mxv.toml", ".gitignore"]);
     git(&fixtures, &["commit", "--quiet", "-m", "Manifest"]);
-    write(&fixtures.join("data/pg.db"), "rows");
+    write(&fixtures.join("data/pg.db"), "many rows");
     setup.created("triage", &[]);
     wait(Duration::from_secs(2));
 
@@ -676,10 +676,7 @@ fn the_dry_run_and_the_question_leave_out_a_workspace_whose_archive_refuses() {
     assert_eq!(row(&document, "fixtures")["state"], "kept", "{document}");
     let why = reason(&document, "fixtures");
     assert!(why.contains("archive refuses"), "{why}");
-    assert!(
-        why.contains("only the repository's mxv.toml declares disposable"),
-        "{why}"
-    );
+    assert!(why.contains("data/pg.db"), "{why}");
     assert_eq!(row(&document, "triage")["state"], "would_archive");
     let question = setup.question(&["clean", "--all"]);
     assert!(question.contains("Archive triage"), "{question}");
@@ -726,4 +723,140 @@ fn a_workspace_whose_archive_refuses_and_that_the_disposable_pass_cleans_names_t
     );
     assert!(!checkout.join("target").exists());
     assert_eq!(setup.live(), ["spike"]);
+}
+
+/// Commits a manifest in `checkout` that declares `declared` disposable, with
+/// `test-results/` and `data/` ignored, and writes a file in each.
+fn with_test_output(checkout: &Path, declared: &str) {
+    write(
+        &checkout.join("mxv.toml"),
+        &format!("disposable = [{declared}]\n"),
+    );
+    write(&checkout.join(".gitignore"), "test-results/\ndata/\n");
+    git(checkout, &["add", "mxv.toml", ".gitignore"]);
+    git(checkout, &["commit", "--quiet", "-m", "Manifest"]);
+    write(&checkout.join("test-results/trace.zip"), "token");
+    write(&checkout.join("data/pg.db"), "rows");
+}
+
+/// Restores the workspace `name`, and returns whether its test output and
+/// its data came back.
+fn restored(setup: &Setup, name: &str) -> (bool, bool) {
+    let (exit, document) = setup.json(&["restore", name, "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    let checkout = setup.checkout(name);
+    (
+        checkout.join("test-results").exists(),
+        checkout.join("data/pg.db").exists(),
+    )
+}
+
+#[test]
+fn clean_all_archives_a_workspace_with_test_output_and_deletes_it() {
+    for declared in ["", "\"test-results/\", \"data/\""] {
+        let setup = Setup::new();
+        setup.config("archive_idle = \"1s\"\n");
+        with_test_output(&setup.created("triage", &[]), declared);
+        wait(Duration::from_secs(2));
+        let question = setup
+            .question(&["clean", "--all"])
+            .replace(['\r', '\n'], "");
+        assert!(
+            question.contains("; volumes are kept)? `mxv restore NAME` brings each one back."),
+            "{question}"
+        );
+        assert!(question.contains("Archive triage (idle for "), "{question}");
+        assert!(!question.contains("test-results"), "{question}");
+
+        let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
+
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(row(&document, "triage")["state"], "archived", "{document}");
+        assert_eq!(restored(&setup, "triage"), (false, true), "{declared}");
+    }
+}
+
+#[test]
+fn clean_all_archives_a_merged_workspace_with_test_output_and_deletes_it() {
+    let setup = Setup::new();
+    let checkout = setup.created("fix-login", &[]);
+    with_test_output(&checkout, "\"test-results/\", \"data/\"");
+    git(
+        &checkout,
+        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+    );
+    let (exit, document) = setup.json(&["clean", "--all", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        row(&document, "fix-login")["state"],
+        "archived",
+        "{document}"
+    );
+    assert_eq!(restored(&setup, "fix-login"), (false, true));
+}
+
+#[test]
+fn reclaim_archives_an_idle_workspace_and_keeps_its_test_output() {
+    for declared in ["", "\"test-results/\", \"data/\""] {
+        let setup = Setup::new();
+        setup.config("clean_idle = \"0s\"\narchive_idle = \"1s\"\n");
+        with_test_output(&setup.created("triage", &[]), declared);
+        wait(Duration::from_secs(2));
+
+        let (exit, document) = setup.json(&["reclaim", "--need", "disk=1GiB"]);
+
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(setup.archived(), ["triage"], "{document}");
+        assert_eq!(restored(&setup, "triage"), (true, true), "{declared}");
+    }
+}
+
+/// Makes the workspace `triage` with the checkouts `app` and `second`, whose
+/// archive stopped after it deleted `app`, and returns `second`, which holds
+/// test output.
+fn stopped_between_checkouts(setup: &Setup) -> PathBuf {
+    setup.created("triage", &["--repo", "app", "--as", "second"]);
+    let second = setup.workspace("triage").join("second");
+    with_test_output(&second, "");
+    let (workspace, saved) = (setup.workspace("triage"), setup.root().join("saved"));
+    let record = setup.root().join("state/mxv/workspaces/triage.json");
+    let mut live: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+    let copied = std::process::Command::new("cp")
+        .arg("-Rp")
+        .args([&workspace, &saved])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let (exit, document) = setup.json(&["archive", "-w", "triage", "--yes"]);
+    assert_eq!(exit, 0, "{document}");
+    let path = setup.root().join("state/mxv/archives/triage/archive.json");
+    let mut archive: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    archive["state"] = Value::from("retiring");
+    live["state"] = serde_json::json!({ "retiring": { "archive": archive["id"] } });
+    write(&path, &archive.to_string());
+    write(&record, &live.to_string());
+    fs::remove_dir_all(saved.join("app")).unwrap();
+    fs::rename(&saved, &workspace).unwrap();
+    second
+}
+
+#[test]
+fn reclaim_that_finishes_a_stopped_archive_keeps_the_test_output_that_still_stands() {
+    for (args, kept) in [
+        (&["reclaim", "--need", "disk=1GiB"][..], true),
+        (&["clean", "--all", "--yes"], false),
+    ] {
+        let setup = Setup::new();
+        let second = stopped_between_checkouts(&setup);
+        let (exit, document) = setup.json(args);
+        assert_eq!(exit, 0, "{document}");
+        assert!(!second.exists(), "{args:?}: {document}");
+        let (exit, document) = setup.json(&["restore", "triage", "--yes"]);
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(
+            second.join("test-results/trace.zip").exists(),
+            kept,
+            "{args:?}"
+        );
+    }
 }

@@ -136,7 +136,7 @@ fn a_build_longer_than_the_wait_takes_nothing_from_a_read_after_it() {
     let withheld: Vec<&str> = passed
         .withheld
         .iter()
-        .map(|one| one.unit.as_str())
+        .map(|one| one.consumer.entry())
         .collect();
     assert_eq!(withheld, ["worker"]);
     assert_eq!(passed.secrets.values.of(&"api".parse().unwrap()).len(), 1);

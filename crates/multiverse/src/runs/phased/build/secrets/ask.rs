@@ -7,11 +7,12 @@ use phase::{AppName, GrantScope, SecretRequest};
 
 use crate::phase_plan::secrets::AskedSecret;
 
-/// The secrets that the host units of a repository read and that no
-/// person has granted, which [`Runs::secret_granting`] returns. Only
-/// [`Runs::grant_secrets`] adds them to the repository's secret grant.
+/// The secrets that the host units or a task of a repository read and that no
+/// person has granted, which [`Runs::secret_granting`] and
+/// [`Runs::task_secret_granting`] return. Only [`Runs::grant_secrets`] adds them to the repository's secret grant.
 ///
 /// [`Runs::secret_granting`]: crate::Runs::secret_granting
+/// [`Runs::task_secret_granting`]: crate::Runs::task_secret_granting
 /// [`Runs::grant_secrets`]: crate::Runs::grant_secrets
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretAsk {
@@ -26,6 +27,22 @@ pub struct SecretAsk {
 }
 
 impl SecretAsk {
+    /// Returns the ask of `secrets` for the repositories of `scope`, named
+    /// `repository`, whose yes grants `reads`.
+    pub(in crate::runs::phased) const fn new(
+        scope: GrantScope,
+        repository: String,
+        reads: BTreeMap<AppName, SecretRequest>,
+        secrets: Vec<AskedSecret>,
+    ) -> Self {
+        Self {
+            scope,
+            repository,
+            reads,
+            secrets,
+        }
+    }
+
     /// Returns the repository's name, such as its folder name.
     #[must_use]
     pub fn repository(&self) -> &str {
@@ -38,7 +55,7 @@ impl SecretAsk {
         self.scope.paths()
     }
 
-    /// Returns each secret that the question names: the unit, the
+    /// Returns each secret that the question names: the unit or task, the
     /// variable, the store, the reference and the file that names it.
     #[must_use]
     pub fn secrets(&self) -> &[AskedSecret] {
@@ -99,11 +116,11 @@ impl SecretAsk {
                 mine.required |= asked.required;
                 continue;
             }
-            // The secrets of one unit stand together.
+            // The secrets of one unit or task stand together.
             let last = self
                 .secrets
                 .iter()
-                .rposition(|mine| mine.unit == asked.unit);
+                .rposition(|mine| mine.consumer == asked.consumer);
             let at = last.map_or(self.secrets.len(), |last| last.saturating_add(1));
             self.secrets.insert(at, asked.clone());
         }

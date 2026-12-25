@@ -157,7 +157,9 @@ impl Runs {
         }
         let blocked = blocked(manifest, &order, withheld);
         let kept = |name: &str| {
-            withheld.iter().any(|failure| failure.unit == name)
+            withheld
+                .iter()
+                .any(|failure| failure.consumer.is_unit(name))
                 || blocked.keys().any(|unit| unit.as_str() == name)
         };
         let rows = self.phase_rows(workspace, Some(manifest))?;

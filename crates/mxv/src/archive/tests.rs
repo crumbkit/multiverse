@@ -143,15 +143,11 @@ pub(crate) fn archive_cases(given: Given) -> Vec<ArchiveFailure> {
             name: name(),
             other: owned("triage-20261114"),
         },
-        ArchiveFailure::ManifestDisposable {
-            name: name(),
-            paths: vec![owned("app/target"), owned("app/node_modules")],
-            given,
-        },
         ArchiveFailure::RecordTooLarge {
             name: name(),
             bytes: 2_000_000,
             most: 1_048_576,
+            largest: Some(owned("app/.venv/")),
             given,
         },
         ArchiveFailure::VolumesInUse {
@@ -374,18 +370,12 @@ mxv::archive::rename_unfinished exits 1
   recovery Run(Call { target: Command { path: ["repair"], args: [Value { id: "name", value: "triage" }] }, slot: None, root: [] })
   field name = Text("triage")
   field other = Text("triage-20261114")
-mxv::archive::manifest_disposable exits 1
-  recovery After { repair: "move the paths that this error lists out of the workspace, to a directory that you keep", then: Retry }
-  alternative After { repair: "check that you need nothing in the paths that this error lists, stop the workspace's units and leave its directory, because the command deletes these paths and every other disposable directory of the workspace, such as target/ and node_modules/, and skips a workspace in use; the archive still follows it", then: Terminal(Call { target: Typed(["clean", "triage", "--disposable", "--idle", "0s"]), slot: None, root: [] }) }
-  alternative After { repair: "check that you need nothing in the paths that this error lists, because the archive deletes them", then: Terminal(Call { target: Typed(["archive", "--workspace", "triage"]), slot: None, root: [] }) }
-  alternative After { repair: "check that you need nothing in the paths that this error lists and nothing else that an archive cannot keep, because the archive deletes both", then: Terminal(Call { target: Typed(["archive", "--workspace", "triage", "--force"]), slot: None, root: [] }) }
-  field name = Text("triage")
-  field paths = List([Text("app/target"), Text("app/node_modules")])
 mxv::archive::record_too_large exits 1
-  recovery After { repair: "move some of the workspace's extra or ignored files out of it", then: Retry }
+  recovery After { repair: "move some of the workspace's extra or ignored files, most of which are in \"app/.venv/\", out of it", then: Retry }
   field name = Text("triage")
   field bytes = Text("2000000")
   field most = Text("1048576")
+  field largest = Text("app/.venv/")
 mxv::archive::volumes_in_use exits 1
   recovery Run(Call { target: Typed(["remove", "--archived", "triage", "--dry-run"]), slot: None, root: [] })
   alternative After { repair: "check that you need nothing that the archive holds, because the command deletes the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain; the docker volumes stay with the workspace triage-2", then: Terminal(Call { target: Typed(["remove", "--archived", "triage"]), slot: None, root: [] }) }

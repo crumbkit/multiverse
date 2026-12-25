@@ -10,7 +10,9 @@ use super::PreparedTask;
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::{self, Built, LeftOut, Unrunnable};
-use crate::service::Backend;
+#[cfg(doc)]
+use crate::runs::ProcessNote;
+use crate::service::{Backend, POSTGRES_APP};
 
 /// The services whose variables a task receives.
 pub(super) struct ReceivedServices {
@@ -82,6 +84,20 @@ impl PreparedTask<'_> {
             .phase
             .pending(&self.built.plan, &self.services.apps)
             .map_err(|error| self.runs.phase_error(&self.id, error))
+    }
+
+    /// Returns the sentences of a [`ProcessNote::ExtensionOutdated`] for each
+    /// extension of the host's PostgreSQL that has a known fault, when the
+    /// start of `pending`, from [`PreparedTask::pending`], starts or restarts
+    /// that server. A server that runs, or that another command is starting,
+    /// gives none.
+    #[must_use]
+    pub fn outdated_extensions(&self, pending: &[Pending]) -> Vec<String> {
+        let starts = pending
+            .iter()
+            .any(|pending| pending.app.as_str() == POSTGRES_APP && pending.why != PendingWhy::Wait);
+        let notes = self.built.extension_notes.iter().filter(|_| starts);
+        notes.map(|note| note.message().to_owned()).collect()
     }
 
     /// Returns the backends that are not running among those of the services

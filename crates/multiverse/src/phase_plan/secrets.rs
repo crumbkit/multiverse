@@ -50,6 +50,7 @@ use crate::manifest::Process;
 use crate::needs::{SecretKind, SecretVariable};
 
 mod applied;
+mod consumer;
 mod declared;
 mod problem;
 mod read_as;
@@ -58,12 +59,15 @@ mod reparsed;
 mod scratch;
 mod sources;
 mod stores;
+mod task;
 #[cfg(test)]
 mod tests;
 mod unit_secrets;
 mod unlock;
+mod withdrawn;
 
 pub(crate) use applied::{SecretValues, WithSecrets};
+pub use consumer::{Consumer, TaskConsumer};
 use declared::of_spec;
 #[cfg(test)]
 use declared::{Chosen, Declared, Fallback};
@@ -82,6 +86,8 @@ pub(crate) use stores::{SecretStores, reads_one_password};
 pub use stores::{forget_keychain, keychain_service};
 #[cfg(test)]
 use stores::{op_program, reference_text};
+pub use task::TaskSecrets;
+pub(crate) use task::of_task;
 pub use unit_secrets::AskedSecret;
 pub(crate) use unit_secrets::{Resolved, UnitSecrets};
 pub(crate) use unlock::Unlock;

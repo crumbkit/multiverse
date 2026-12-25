@@ -1,10 +1,12 @@
-//! Which extensions the host's PostgreSQL lacks, and the refusal of a
-//! postgres service that names one of them.
+//! Which extensions the host's PostgreSQL lacks or has in a version with a
+//! known fault, and the refusal of a postgres service that names one that it
+//! lacks.
 //!
 //! mxv asks the `initdb` beside `postgres` where that PostgreSQL keeps its
 //! files, and looks for the extension's control file there. A lookup that
-//! fails refuses nothing: `mxv-provision` then creates the extension or
-//! fails, before any process of the app starts.
+//! fails refuses nothing and warns of nothing: `mxv-provision` then creates
+//! the extension or fails, before any process of the app starts. The
+//! `outdated` module reads the version and words the warning.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -20,6 +22,10 @@ use crate::printable::in_quotes;
 use crate::process::read_errors;
 use crate::service::{Extension, POSTGRES_APP};
 
+mod outdated;
+
+pub(in crate::phase_plan) use outdated::notes;
+
 /// A data directory that can never exist, because `/dev/null` is no
 /// directory. `initdb --show` wants one and creates nothing.
 const NO_DATA: &str = "/dev/null/mxv";
@@ -28,35 +34,49 @@ const NO_DATA: &str = "/dev/null/mxv";
 /// PostgreSQL's shared files.
 const SHARE_PATH: &[u8] = b"share_path=";
 
-/// Returns the extensions that a service of `manifest` names and `postgres`,
-/// the server that the plan found, lacks, each with the control file that
-/// does not exist. It runs `initdb` in `cwd` with the variables of `env`, as
-/// the version was read, and only when a service names an extension.
-pub(super) fn missing(
+/// What a plan found of the extensions that the services name.
+#[derive(Debug, Default)]
+pub(super) struct Looked {
+    /// Each extension that the PostgreSQL lacks, with the control file that
+    /// does not exist.
+    pub(super) missing: BTreeMap<Extension, PathBuf>,
+    /// Each extension whose installed version has a known fault, with that
+    /// version.
+    pub(super) outdated: BTreeMap<Extension, BinaryVersion>,
+}
+
+/// Looks for the extensions that the services of `manifest` name in
+/// `postgres`, the server that the plan found. It runs `initdb` in `cwd` with
+/// the variables of `env`, as the version was read, and only when a service
+/// names an extension.
+pub(super) fn look(
     manifest: &Manifest,
     postgres: &FoundBinary,
     env: &[(String, String)],
     cwd: &Path,
-) -> BTreeMap<Extension, PathBuf> {
+) -> Looked {
+    let mut looked = Looked::default();
     let named: BTreeSet<Extension> = manifest
         .services
         .values()
         .flat_map(|service| service.extensions.iter().copied())
         .collect();
     if named.is_empty() {
-        return BTreeMap::new();
+        return looked;
     }
     let Some(share) = share_path(postgres, env, cwd) else {
-        return BTreeMap::new();
+        return looked;
     };
-    named
-        .into_iter()
-        .map(|extension| {
-            let file = format!("{}.control", extension.as_str());
-            (extension, share.join("extension").join(file))
-        })
-        .filter(|(_, control)| is_missing(control))
-        .collect()
+    for extension in named {
+        let file = format!("{}.control", extension.as_str());
+        let control = share.join("extension").join(file);
+        if is_missing(&control) {
+            looked.missing.insert(extension, control);
+        } else if let Some(version) = outdated::outdated(extension, &control) {
+            looked.outdated.insert(extension, version);
+        }
+    }
+    looked
 }
 
 /// Reports whether nothing is at `path`. A path that cannot be looked at

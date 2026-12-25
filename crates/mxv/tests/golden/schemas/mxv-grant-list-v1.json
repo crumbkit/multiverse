@@ -647,7 +647,7 @@
           }
         },
         "skipped": {
-          "description": "Each workspace left out, with why, such as a manifest that cannot\nbe read.",
+          "description": "Each workspace left out, with why, such as a manifest that cannot\nbe read, and each task left out alone.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Skipped"
@@ -690,7 +690,7 @@
           }
         },
         "secrets": {
-          "description": "Each secret that a unit reads and no person approved.",
+          "description": "Each secret that a unit or a task reads and no person approved.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SecretRow"
@@ -710,8 +710,25 @@
       "type": "object",
       "properties": {
         "unit": {
-          "description": "The unit that reads it.",
-          "type": "string"
+          "description": "The unit that reads it. A row has this field or `task`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "description": "The task of `mxv run` that reads it, whose approval covers every run of\nit, by anyone in the workspace and with any arguments.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkout": {
+          "description": "The folder of the checkout that declares the task, or null for the\nworkspace manifest of a workspace with several checkouts. Only the row of\na task has it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "variable": {
           "description": "The variable that receives it.",
@@ -730,16 +747,15 @@
           "type": "string"
         },
         "required": {
-          "description": "Whether the unit does not start without it.",
+          "description": "Whether the unit does not start, or the task does not run, without it.",
           "type": "boolean"
         },
         "outside_sandbox": {
-          "description": "Whether any unit that the approval covers is known to run outside the\nsandbox, such as one of another workspace.",
+          "description": "Whether any unit that the approval covers is known to run outside the\nsandbox, such as one of another workspace. Every task does.",
           "type": "boolean"
         }
       },
       "required": [
-        "unit",
         "variable",
         "store",
         "reference",
@@ -749,12 +765,19 @@
       ]
     },
     "Skipped": {
-      "description": "A workspace that `mxv grant` left out, and why.",
+      "description": "A workspace, or one task of it, that `mxv grant` left out, and why.",
       "type": "object",
       "properties": {
         "workspace": {
           "description": "The workspace's name.",
           "type": "string"
+        },
+        "task": {
+          "description": "The task that was left out alone, because its secrets cannot be planned.\nWithout it, the whole workspace was left out.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "reason": {
           "description": "Why it was left out, such as the error of its manifest.",

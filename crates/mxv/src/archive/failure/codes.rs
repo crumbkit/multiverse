@@ -29,10 +29,6 @@ pub const ARCHIVE_WORKSPACE_REMOVED: Code = Code::from_spelling("mxv::archive::w
 /// The code of an archive whose move to a dated name a repair started and
 /// did not finish.
 pub const ARCHIVE_RENAME_UNFINISHED: Code = Code::from_spelling("mxv::archive::rename_unfinished");
-/// The code of `--yes` with paths that only a repository's own `mxv.toml`
-/// declares disposable.
-pub const ARCHIVE_MANIFEST_DISPOSABLE: Code =
-    Code::from_spelling("mxv::archive::manifest_disposable");
 /// The code of an archive whose record would be larger than a record may be.
 pub const ARCHIVE_RECORD_TOO_LARGE: Code = Code::from_spelling("mxv::archive::record_too_large");
 /// The code of `--delete-volumes` for volumes that a live workspace uses.

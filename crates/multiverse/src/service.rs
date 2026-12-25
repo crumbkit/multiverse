@@ -110,7 +110,7 @@ pub const HOST: &str = "127.0.0.1";
 /// process does not need to the discard port on 127.0.0.1, where it fails
 /// locally instead of reaching AWS.
 pub const COMMON_VARIABLES: &[(&str, &str)] = &[
-    ("AWS_REGION", REGION),
+    (AWS_REGION, REGION),
     ("AWS_ACCESS_KEY_ID", "test"),
     ("AWS_SECRET_ACCESS_KEY", "test"),
     ("AWS_EC2_METADATA_DISABLED", "true"),
@@ -120,8 +120,12 @@ pub const COMMON_VARIABLES: &[(&str, &str)] = &[
 ];
 
 /// The prefix of the AWS SDKs' variables. A process that needs a service
-/// receives only the ones mxv sets, and its manifest may set none.
+/// receives only the ones mxv sets, and its manifest may set none, except
+/// `AWS_REGION` when no service that it needs is of an AWS kind.
 pub const AWS_PREFIX: &str = "AWS_";
+
+/// The variable that names the region of the AWS SDKs.
+pub(crate) const AWS_REGION: &str = "AWS_REGION";
 
 /// The type of a key attribute of a table: a string, a number or binary
 /// data, which DynamoDB writes `S`, `N` and `B`.
@@ -279,6 +283,14 @@ impl Service {
     }
 }
 
+/// Reports whether a process that needs `needed` receives the
+/// [`COMMON_VARIABLES`], because one of the services is of an AWS kind.
+pub(crate) fn gives_aws<'a>(needed: impl IntoIterator<Item = &'a Service>) -> bool {
+    needed
+        .into_iter()
+        .any(|service| service.kind.family() == Family::Aws)
+}
+
 /// Returns the variables of a process that needs `needed`, each service
 /// by name, of the workspace's `services`, which logs in with `login`, with
 /// the backends' host ports in `ports` by port name: the
@@ -293,9 +305,7 @@ pub(crate) fn variables<'a>(
     login: &Login,
 ) -> BTreeMap<String, String> {
     let needed: Vec<(&String, &Service)> = needed.into_iter().collect();
-    let aws = needed
-        .iter()
-        .any(|(_, service)| service.kind.family() == Family::Aws);
+    let aws = gives_aws(needed.iter().map(|(_, service)| *service));
     let common = COMMON_VARIABLES.iter().filter(|_| aws);
     let mut variables: BTreeMap<String, String> = common
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))

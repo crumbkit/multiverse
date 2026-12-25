@@ -41,9 +41,9 @@ pub(super) fn unapproved<'a>(
     runs: &[String],
 ) -> Vec<Unapproved<'a>> {
     missing
-        .chunk_by(|one, next| one.unit == next.unit)
+        .chunk_by(|one, next| one.consumer == next.consumer)
         .map(|secrets| {
-            let unit = secrets.first().map_or("", |asked| asked.unit.as_str());
+            let unit = secrets.first().map_or("", |asked| asked.consumer.entry());
             Unapproved {
                 secrets,
                 starts: starts.iter().any(|app| app.as_str() == unit),
@@ -196,7 +196,7 @@ impl Runs {
                 !checked
                     .withheld
                     .iter()
-                    .any(|failure| failure.unit == unit.unit())
+                    .any(|failure| failure.consumer.is_unit(unit.unit()))
             })
             .collect();
         if units.iter().all(|unit| unit.reads().is_empty()) {

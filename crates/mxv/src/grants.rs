@@ -37,6 +37,8 @@ mod secret_tests;
 #[cfg(test)]
 mod stopped_tests;
 #[cfg(test)]
+mod task_tests;
+#[cfg(test)]
 mod tests;
 mod units;
 mod waiting;

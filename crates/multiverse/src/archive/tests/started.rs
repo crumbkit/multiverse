@@ -1,6 +1,7 @@
 //! The tests of an archive of a workspace that started on a branch of its
 //! origin, and of the `AGENTS.md` that an earlier release wrote.
 
+use super::test_output::with_remove_alone;
 use super::*;
 use crate::workspaces::Start;
 
@@ -80,16 +81,16 @@ fn takes_the_text_of_an_earlier_release(setup: &Setup, earlier: impl Fn(&str) ->
     assert_eq!(fs::read_to_string(&agents).unwrap(), now);
 }
 
-/// Returns `text` with the sentence about the branch `login` that releases
-/// up to 0.17.0 wrote.
-fn with_one_start(text: &str) -> String {
-    text.replace(
+/// Returns `text` as mxv 0.18.0 wrote it for a clone: with one start for the
+/// branch `login`, and with `mxv remove` as the only way to finish.
+fn as_0_18_0(text: &str) -> String {
+    with_remove_alone(text, Kind::Clone).replace(
         "`login`. Its base is `refs/remotes/origin/main`.",
         "`login`, which started from `refs/remotes/origin/main`.",
     )
 }
 
-/// Returns `text` with the `mxv cd` command that releases up to 0.16.0 wrote.
+/// Returns `text` with the `mxv cd` command that releases up to 0.17.0 wrote.
 fn with_the_first_cd(text: &str) -> String {
     text.replace(
         "`mxv cd triage && cd \"$(mxv cd triage)\"`",
@@ -98,22 +99,20 @@ fn with_the_first_cd(text: &str) -> String {
 }
 
 #[test]
-fn an_agents_file_that_0_17_0_restored_on_another_branch_is_mxvs_own() {
+fn an_agents_file_that_0_18_0_restored_on_another_branch_is_mxvs_own() {
     let setup = setup(Kind::Clone);
     created_on_login(&setup);
-    takes_the_text_of_an_earlier_release(&setup, with_one_start);
+    takes_the_text_of_an_earlier_release(&setup, as_0_18_0);
 }
 
 #[test]
-fn an_agents_file_that_0_16_0_wrote_is_mxvs_own_on_either_branch() {
+fn an_agents_file_that_0_17_0_wrote_is_mxvs_own_on_either_branch() {
     let on_login = setup(Kind::Clone);
     created_on_login(&on_login);
-    takes_the_text_of_an_earlier_release(&on_login, |text| {
-        with_the_first_cd(&with_one_start(text))
-    });
+    takes_the_text_of_an_earlier_release(&on_login, |text| with_the_first_cd(&as_0_18_0(text)));
     let on_name = setup(Kind::Clone);
     on_name.create();
-    takes_the_text_of_an_earlier_release(&on_name, with_the_first_cd);
+    takes_the_text_of_an_earlier_release(&on_name, |text| with_the_first_cd(&as_0_18_0(text)));
 }
 
 #[test]
@@ -121,7 +120,7 @@ fn an_edit_of_the_text_of_an_earlier_release_is_the_persons() {
     let setup = setup(Kind::Clone);
     created_on_login(&setup);
     let agents = setup.root.join("triage/AGENTS.md");
-    let mut text = with_one_start(&fs::read_to_string(&agents).unwrap());
+    let mut text = as_0_18_0(&fs::read_to_string(&agents).unwrap());
     text.push_str("\nMY NOTES\n");
     write(&agents, &text);
     let archive = setup.archive();

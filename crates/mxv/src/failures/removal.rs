@@ -137,7 +137,7 @@ fn removal_words(name: &str, allow: Allow) -> Vec<String> {
 /// 0s` for the workspace `name`, which deletes the workspace's whole
 /// disposable set, the paths that only a repository's own `mxv.toml`
 /// declares included, and no file outside that set.
-pub(crate) fn clean_words(name: &str) -> Vec<String> {
+fn clean_words(name: &str) -> Vec<String> {
     ["clean", name, "--disposable", "--idle", "0s"]
         .map(str::to_owned)
         .to_vec()

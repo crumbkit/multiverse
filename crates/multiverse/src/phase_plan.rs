@@ -63,7 +63,7 @@ use crate::record::Workspace;
 use crate::redacted::{ExposeSecret, Redacted};
 use crate::runs::ProcessNote;
 pub(crate) use names::app_name;
-use names::port_name;
+use names::{port_name, texts};
 
 mod digest;
 mod environment;
@@ -274,6 +274,9 @@ pub(crate) struct Built {
     /// What the plan found about each unit, by unit name, such as the
     /// provided variables it left unset.
     pub(crate) notes: BTreeMap<String, Vec<ProcessNote>>,
+    /// A warning for each extension of the host's PostgreSQL that a service
+    /// names and that has a known fault, which `up` shows with the server.
+    pub(crate) extension_notes: Vec<ProcessNote>,
     /// The dependency plan of the units, which passed every check of
     /// [`crate::needs::check`], boxed so that the plan stays small.
     pub(crate) needs: Box<needs::Plan>,
@@ -595,11 +598,6 @@ fn app_ports<'n>(
         ports.insert(port_name(unit, name)?, number);
     }
     Ok(ports)
-}
-
-/// Returns the names `units` as text, which the dependency plan holds.
-fn texts(units: &[AppName]) -> Vec<String> {
-    units.iter().map(ToString::to_string).collect()
 }
 
 /// The plan of a host process, the values of its variables, and what the

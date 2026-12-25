@@ -363,9 +363,9 @@ fn changed(code: Code<'_>) -> bool {
 /// workspace that asked for it.
 pub(crate) const fn grant_allows(all: bool) -> &'static str {
     if all {
-        "the command lists what the units of the repositories of every live workspace ask for, and asks that person to grant all of it, and each grant covers every workspace of its repository, later ones included"
+        "the command lists what the units and tasks of the repositories of every live workspace ask for, and asks that person to grant all of it, and each grant covers every workspace of its repository, later ones included"
     } else {
-        "the command lists what the units of the repositories of the workspaces that it names ask for, and asks that person to grant it, and each grant covers every workspace of its repository, later ones included"
+        "the command lists what the units and tasks of the repositories of the workspaces that it names ask for, and asks that person to grant it, and each grant covers every workspace of its repository, later ones included"
     }
 }
 

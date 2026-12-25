@@ -17,6 +17,8 @@
     reason = "the tests print on standard output why they skip, which the test runner shows"
 )]
 
+#[path = "support/fake_postgres.rs"]
+mod fake_postgres;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -2225,6 +2227,52 @@ fn mxv_redis_whose_port_is_taken_fails_up_with_port_taken_and_starts_once_it_is_
 }
 
 #[test]
+fn the_aws_region_that_a_process_beside_a_cache_sets_reaches_it_and_exec_unchanged() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fake_server(
+        bin.path(),
+        "redis-server",
+        "--version",
+        FAKE_REDIS,
+        "echo 'Ready to accept connections'; trap 'exit 0' TERM; sleep 600 & wait",
+    );
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-region";
+    setup.workspace(
+        name,
+        &format!(
+            "{ONLY_CACHE}\n{}[processes.web.env]\nAWS_REGION = \"eu-west-2\"\n",
+            saving_process("web", &["cache"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let aws = |saved: Vec<(String, String)>| -> Vec<(String, String)> {
+        saved
+            .into_iter()
+            .filter(|(variable, _)| variable.starts_with("AWS_"))
+            .collect()
+    };
+    let region = [("AWS_REGION".to_owned(), "eu-west-2".to_owned())];
+    assert_eq!(aws(setup.saved_in(name, "web.env")), region);
+    let output = setup
+        .command(&[
+            "exec",
+            "-w",
+            name,
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "env > exec.env",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(aws(setup.saved_in(name, "exec.env")), region);
+}
+
+#[test]
 fn mxv_smtp_that_exits_before_it_is_ready_fails_up_and_names_its_log() {
     let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     fake_server(
@@ -3388,4 +3436,117 @@ fn a_provisioning_that_ends_before_the_extension_creates_it_at_the_next_up() {
     assert_eq!(exit, 0, "{document}");
     assert_eq!(web(VECTOR).as_deref(), Ok(CREATED));
     assert_eq!(web("SELECT id FROM notes").as_deref(), Ok("7"));
+}
+
+/// The fault that `up` names while pgvector is older than 0.8.7.
+const PGVECTOR_FAULT: &str = "CVE-2026-103484";
+
+/// Returns a setup on a fake PostgreSQL with pgvector of `version`, whose
+/// workspace `name` holds `manifest`, with the directories of its programs and
+/// of its control file.
+fn fake_vector_setup(name: &str, version: &str, manifest: &str) -> (Setup, TempDir, PathBuf) {
+    let host = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let share = host.path().canonicalize().unwrap().join("share");
+    fake_postgres::install(&host.path().join("bin"), &share, version);
+    let setup = Setup::new(&host.path().join("bin"));
+    setup.workspace(name, manifest);
+    (setup, host, share)
+}
+
+#[test]
+fn every_up_warns_once_of_a_pgvector_older_than_0_8_7_until_it_is_upgraded() {
+    let name = "mxvtest-pgvector-old";
+    let (setup, _host, share) = fake_vector_setup(name, "0.8.6", fake_postgres::VECTOR_DB);
+    let mut pids = Vec::new();
+
+    // The second `up` finds the server running and leaves it alone.
+    for _ in 0..2 {
+        let (exit, document, errors) = up_warning(&setup, name);
+
+        assert_eq!(exit, 0, "{document}");
+        let postgres = unit_row(&document, "mxv-postgres");
+        let notes = postgres["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 1, "{document}");
+        assert_eq!(notes[0]["level"], "warning", "{document}");
+        let message = notes[0]["message"].as_str().unwrap();
+        for part in [
+            "\"0.8.6\"",
+            "\"18.6\"",
+            PGVECTOR_FAULT,
+            "0.8.7",
+            "`mxv down`",
+            "`mxv up`",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        assert_eq!(
+            document.to_string().matches(PGVECTOR_FAULT).count(),
+            1,
+            "{document}"
+        );
+        assert_eq!(errors.matches(PGVECTOR_FAULT).count(), 0, "{errors}");
+        pids.push(postgres["pid"].as_u64().unwrap());
+    }
+    assert_eq!(pids[0], pids[1]);
+    let text = setup.command(&["up", "-w", name]).output().unwrap();
+    let text = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert_eq!(text.matches("warning: pgvector").count(), 1, "{text}");
+
+    // The other commands say nothing, also the one that starts the server.
+    for args in [
+        &["status", "-w", name][..],
+        &["exec", "-w", name, "--no-gate", "--", "true"],
+        &["restart", "-w", name],
+        &["down", "-w", name],
+    ] {
+        let output = setup.command(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert!(
+            !format!("{output:?}").contains(PGVECTOR_FAULT),
+            "{args:?}: {output:?}"
+        );
+    }
+
+    fake_postgres::set_pgvector(&share, "0.8.7");
+    let (exit, document, errors) = up_warning(&setup, name);
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        !document.to_string().contains(PGVECTOR_FAULT) && !errors.contains(PGVECTOR_FAULT),
+        "{document}{errors}"
+    );
+}
+
+#[test]
+fn an_up_warns_of_an_old_pgvector_only_when_it_covers_the_service() {
+    let name = "mxvtest-pgvector-other";
+    let manifest = format!(
+        "{}\n[processes.plain]\nargv = [\"sleep\", \"600\"]\n",
+        fake_postgres::VECTOR_DB
+    );
+    let (setup, _host, _share) = fake_vector_setup(name, "0.8.6", &manifest);
+
+    let (exit, document) = setup.json(&["up", "-w", name, "plain"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(row_names(&document), ["plain"]);
+    assert!(!document.to_string().contains(PGVECTOR_FAULT), "{document}");
+
+    let (exit, document) = setup.json(&["up", "-w", name, "db"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(document.to_string().contains(PGVECTOR_FAULT), "{document}");
+}
+
+#[test]
+fn an_up_that_fails_after_it_reached_the_service_warns_of_an_old_pgvector_on_standard_error() {
+    let name = "mxvtest-pgvector-fails";
+    let manifest = format!(
+        "{}\n[processes.web]\nargv = [\"false\"]\nneeds = [\"db\"]\n",
+        fake_postgres::VECTOR_DB
+    );
+    let (setup, _host, _share) = fake_vector_setup(name, "0.8.6", &manifest);
+
+    let (exit, document, errors) = up_warning(&setup, name);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+    assert_eq!(errors.matches(PGVECTOR_FAULT).count(), 1, "{errors}");
 }
