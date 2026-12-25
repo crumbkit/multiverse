@@ -40,7 +40,7 @@ note = "`mxv::run` parses with crumbkit::parse_from and prints every command's r
 
 [[binding]]
 rule = "KIT-3"
-owners = ["crates/mxv/src/failures.rs", "crates/mxv/src/caller.rs", "crates/mxv/src/run_failures/codes.rs", "crates/mxv/src/run_failures/fields.rs", "crates/mxv/src/run_failures/message.rs", "crates/mxv/src/run_failures/transition.rs", "crates/mxv/src/run_failures/grants.rs", "crates/mxv/src/archive/failure/codes.rs", "crates/mxv/src/archive/failure/document.rs", "crates/mxv/src/archive/failure/message.rs", "crates/mxv/src/exec/failure.rs", "crates/mxv/src/run/failure.rs", "crates/mxv/src/needs.rs", "crates/mxv/src/definition/failure.rs", "crates/mxv/src/proxy.rs", "crates/mxv/src/preflight.rs"]
+owners = ["crates/mxv/src/failures/codes.rs", "crates/mxv/src/failures/fields.rs", "crates/mxv/src/failures/library_fields.rs", "crates/mxv/src/failures/message.rs", "crates/mxv/src/caller.rs", "crates/mxv/src/run_failures/codes.rs", "crates/mxv/src/run_failures/fields.rs", "crates/mxv/src/run_failures/message.rs", "crates/mxv/src/run_failures/transition.rs", "crates/mxv/src/run_failures/grants.rs", "crates/mxv/src/archive/failure/codes.rs", "crates/mxv/src/archive/failure/document.rs", "crates/mxv/src/archive/failure/message.rs", "crates/mxv/src/exec/failure.rs", "crates/mxv/src/run/failure.rs", "crates/mxv/src/needs.rs", "crates/mxv/src/definition/failure.rs", "crates/mxv/src/proxy.rs", "crates/mxv/src/preflight.rs"]
 checks = ["check_recoveries and check_twins, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs, and review of each new code's area"]
 note = "Each failure derives or implements crumbkit's Failure, and each new code's area is a noun from mxv's domain, such as archive, checkout, manifest, permissions, process, proxy or workspace. The older areas that name a command or a verb are listed in the exception below."
 
@@ -134,9 +134,9 @@ correction = "a later multiverse change takes crumbkit-child for the unsandboxed
 
 [[exception]]
 rule = "KIT-3"
-paths = ["crates/mxv/src/failures.rs", "crates/mxv/src/failures/unfinished.rs", "crates/mxv/src/exec/failure.rs", "crates/mxv/src/archive/failure/codes.rs", "crates/mxv/src/run_failures/codes.rs"]
+paths = ["crates/mxv/src/failures/codes.rs", "crates/mxv/src/failures/unfinished.rs", "crates/mxv/src/exec/failure.rs", "crates/mxv/src/archive/failure/codes.rs", "crates/mxv/src/run_failures/codes.rs"]
 owner = "the owner"
-reason = "Some codes have an area that names a command or a verb: mxv::remove::in_use, mxv::repair::changed and mxv::repair::names_taken in failures.rs, mxv::remove::unfinished in failures/unfinished.rs, mxv::exec::unstartable and mxv::exec::sandboxed_terminal in exec/failure.rs, the mxv::restore:: codes in failures.rs and archive/failure/codes.rs, and the mxv::build:: codes in run_failures/codes.rs. Callers match on these codes, so renaming them is a breaking change. All of them but mxv::remove::unfinished predate the adoption."
+reason = "Some codes have an area that names a command or a verb: mxv::remove::in_use, mxv::repair::changed and mxv::repair::names_taken in failures/codes.rs, mxv::remove::unfinished in failures/unfinished.rs, mxv::exec::unstartable and mxv::exec::sandboxed_terminal in exec/failure.rs, the mxv::restore:: codes in failures/codes.rs and archive/failure/codes.rs, and the mxv::build:: codes in run_failures/codes.rs. Callers match on these codes, so renaming them is a breaking change. All of them but mxv::remove::unfinished predate the adoption."
 correction = "a later multiverse change renames these areas to nouns from mxv's domain, such as workspace, archive or command, in a breaking release"
 
 [[exception]]

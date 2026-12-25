@@ -5,14 +5,14 @@ use std::fmt;
 use std::path::Path;
 
 use crumbkit::Call;
-use multiverse::{Removal, WorkspaceName, in_quotes, printable};
+use multiverse::{Allow, Removal, WorkspaceName, in_quotes, printable};
 
 use crate::calls;
 use crate::command;
 use crate::failures::RemoveFlags;
 
-use super::{
-    Allow, BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult, commits,
+use super::removal_result::{
+    BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult, commits,
     stashes, unmerged,
 };
 

@@ -3,7 +3,9 @@ use multiverse::printable;
 use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, leaves_out, words};
 use crate::question::results_tests::check_text;
 
-use super::super::{BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult};
+use super::super::removal_result::{
+    BranchState, CheckoutRemovalRow, DirectoryFate, LifecycleState, RemovalResult,
+};
 
 /// A name with a line separator, a format character, an escape sequence and
 /// a line feed, as a repository can choose it.

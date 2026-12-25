@@ -3,10 +3,8 @@ use std::path::PathBuf;
 use multiverse::health::{Problem, Repair};
 use multiverse::{ProcessNote, Workspace};
 
-use super::{
-    KindName, NewRow, NoteRow, ProcessRow, ShowRow, StateName, WorkspaceRow, repair_text,
-    text_of_problem,
-};
+use super::process::{KindName, NoteRow, StateName};
+use super::{NewRow, ProcessRow, ShowRow, WorkspaceRow, repair_text, text_of_problem};
 
 use crate::question::results_tests::check_text;
 
