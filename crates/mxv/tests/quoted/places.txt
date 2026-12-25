@@ -425,6 +425,9 @@ multiverse/src/phase_plan/secrets/declared.rs | name | 1 | variable.name.as_str(
 multiverse/src/phase_plan/secrets/problem.rs | name | 1 | self.account
 multiverse/src/phase_plan/secrets/problem.rs | name | 1 | self.service
 multiverse/src/phase_plan/secrets/problem.rs | words | 1 | spoken(SECRET_WAIT)
+multiverse/src/phase_plan/secrets/renewed.rs | words | 1 | described
+multiverse/src/phase_plan/secrets/renewed.rs | words | 1 | sign_in
+multiverse/src/phase_plan/secrets/renewed.rs | name | 1 | unit
 multiverse/src/phase_plan/secrets/reparsed.rs | name | 2 | chosen.variable.as_str()
 multiverse/src/phase_plan/secrets/reparsed.rs | words | 1 | manifests
 multiverse/src/phase_plan/secrets/reparsed.rs | name | 1 | name

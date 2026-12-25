@@ -20,6 +20,7 @@ use crate::manifest::{AwsField, HostSource, Manifest};
 use crate::name::WorkspaceName;
 use crate::needs::Holder;
 use crate::phase_plan::{CallerEnvironment, Inputs, ProxyUrls};
+use crate::runs::ProcessNote;
 use crate::testing::write;
 
 /// The fake token that the fake `gh` prints.
@@ -1019,8 +1020,9 @@ variables = ["GH_TOKEN", "GH_USER"]
 
 /// Returns what the unit `web` receives, by variable, when `aws` prints `first`
 /// before a build and runs the shell text `then` after it. A session token is
-/// optional.
-fn after_a_build(first: &str, then: &str) -> Vec<(String, String)> {
+/// optional. Beside the values it returns the text of each warning. The second
+/// read has 1 second.
+fn after_a_build(first: &str, then: &str) -> (Vec<(String, String)>, Vec<String>) {
     let profile = |field| HostSource::AwsProfile {
         profile: "deploy".to_owned(),
         field,
@@ -1052,15 +1054,27 @@ fn after_a_build(first: &str, then: &str) -> Vec<(String, String)> {
     fake(bin.path(), "aws", then);
     let caller = caller(bin.path(), &[]);
 
-    renew(&unit, &HostReader::new(&caller), &unit.reads(), &mut values);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let notes = renew(
+        &unit,
+        &HostReader::new(&caller),
+        &unit.reads(),
+        &mut values,
+        deadline,
+    );
 
     let mut values: Vec<(String, String)> = values
         .into_iter()
         .map(|(name, value)| (name, value.expose().to_owned()))
         .collect();
     values.sort();
-    values
+    assert!(notes.iter().all(ProcessNote::is_warning), "{notes:?}");
+    let notes = notes.iter().map(|note| note.message().to_owned());
+    (values, notes.collect())
 }
+
+/// The warning about credentials that could not be read again.
+const KEPT: &str = "could not read the AWS profile deploy again after the builds, so web starts with the credentials read before the builds, which may have expired; `aws sso login --profile deploy` signs in again";
 
 /// Returns the values of [`FAKE_CREDENTIALS`] by variable.
 fn first_credentials() -> Vec<(String, String)> {
@@ -1076,14 +1090,15 @@ fn first_credentials() -> Vec<(String, String)> {
 #[test]
 fn an_expired_aws_profile_after_the_build_keeps_the_first_value() {
     for then in [
-        "exit 255\n",
+        "echo 'session of LEAKED has expired' >&2\nexit 255\n",
+        "/bin/sleep 5\n",
         "printf 'no json'\n",
         // Long-term credentials cannot stand beside the first session token.
         "printf '%s' '{\"AccessKeyId\": \"AKIAOTHER\", \"SecretAccessKey\": \"other\"}'\n",
     ] {
         assert_eq!(
             after_a_build(FAKE_CREDENTIALS, then),
-            first_credentials(),
+            (first_credentials(), vec![KEPT.to_owned()]),
             "{then}"
         );
     }
@@ -1093,20 +1108,22 @@ fn an_expired_aws_profile_after_the_build_keeps_the_first_value() {
 fn the_credentials_that_an_aws_profile_gives_after_the_build_replace_the_first_ones_together() {
     let later = FAKE_CREDENTIALS.replace("0042", "0043");
 
-    let values = after_a_build(FAKE_CREDENTIALS, &format!("printf '%s' '{later}'\n"));
+    let (values, notes) = after_a_build(FAKE_CREDENTIALS, &format!("printf '%s' '{later}'\n"));
 
     let expected: Vec<(String, String)> = first_credentials()
         .into_iter()
         .map(|(name, value)| (name, value.replace("0042", "0043")))
         .collect();
     assert_eq!(values, expected);
+    assert_eq!(notes, Vec::<String>::new());
 }
 
 #[test]
 fn a_session_token_that_only_the_later_credentials_have_replaces_nothing() {
     let first = "{\"AccessKeyId\": \"AKIAFAKE0042\", \"SecretAccessKey\": \"fake-secret-0042\"}";
 
-    let values = after_a_build(first, &format!("printf '%s' '{FAKE_CREDENTIALS}'\n"));
+    let (values, notes) = after_a_build(first, &format!("printf '%s' '{FAKE_CREDENTIALS}'\n"));
 
     assert_eq!(values, first_credentials()[..2]);
+    assert_eq!(notes, [KEPT]);
 }

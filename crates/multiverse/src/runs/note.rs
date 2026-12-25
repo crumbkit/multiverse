@@ -95,6 +95,16 @@ pub enum ProcessNote {
         /// command that stops it.
         message: String,
     },
+    /// `up` or `restart` started the unit with the credentials of an AWS
+    /// profile that it read before the builds, because the profile did not give
+    /// them again after a build ran, so they may have expired.
+    CredentialsKept {
+        /// The profile, such as `deploy`.
+        profile: String,
+        /// mxv's sentence, which names the unit, the profile and its sign-in,
+        /// and holds no value and no text of `aws`.
+        message: String,
+    },
     /// `up` of a service left out the backend of another one, because this
     /// machine cannot start it, such as when its program is not on `PATH`.
     ServiceLeftOut {
@@ -121,6 +131,7 @@ impl ProcessNote {
             | Self::Unconnected { message, .. }
             | Self::NotStarted { message, .. }
             | Self::NotStopped { message, .. }
+            | Self::CredentialsKept { message, .. }
             | Self::ServiceLeftOut { message } => message,
         }
     }
@@ -138,6 +149,7 @@ impl ProcessNote {
                 | Self::Unconnected { .. }
                 | Self::NotStarted { .. }
                 | Self::NotStopped { .. }
+                | Self::CredentialsKept { .. }
                 | Self::ServiceLeftOut { .. }
         )
     }

@@ -11,11 +11,12 @@ use std::time::Duration;
 use phase::{AppName, SecretGrants, SecretRead, SecretRequest, WorkspaceId};
 
 use super::{Admission, BeforeBuilds, BuildsPassed, Starting};
+use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::Built;
 use crate::phase_plan::secrets::{
-    HostReader, Resolved, SecretFailure, SecretValues, UnitSecrets, Unlock, renew,
+    HostReader, Resolved, SECRET_WAIT, SecretFailure, SecretValues, UnitSecrets, Unlock, renew,
 };
 use crate::record::Workspace;
 use crate::runs::phased::grants::place_of;
@@ -278,7 +279,7 @@ impl Runs {
     }
 
     /// Reads the AWS profiles of `units` again, and keeps the first credentials
-    /// of a profile that gives none now.
+    /// of a profile that gives none now, with a warning under the unit.
     fn renew_profiles(
         &self,
         reading: &Reading<'_>,
@@ -296,7 +297,10 @@ impl Runs {
             };
             if let Some(values) = secrets.values.of_mut(&app) {
                 let allowed = allowed(reading, granted.as_ref(), &app, unit);
-                renew(unit, &host, &allowed, values);
+                let deadline = clock::now() + SECRET_WAIT;
+                let kept = renew(unit, &host, &allowed, values, deadline);
+                let notes = secrets.notes.entry(app.as_str().to_owned());
+                notes.or_default().extend(kept);
             }
         }
     }
