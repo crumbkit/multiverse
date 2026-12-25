@@ -647,6 +647,7 @@ bind = { one-password = "op://acme-staging/old/credential", cache = false }
         variable: "CLIENT_SECRET".parse().unwrap(),
         reference: "op://acme-staging/new/credential".parse().unwrap(),
         file: "/work/triage/mxv.toml".into(),
+        bound: true,
     }];
     let rewritten = super::with_chosen("dispatcher", spec, &chosen).unwrap();
     let variable = rewritten
@@ -684,6 +685,7 @@ fn with_chosen_api_token(
         variable: "API_TOKEN".parse().unwrap(),
         reference: reference.parse().unwrap(),
         file: file.into(),
+        bound: true,
     }];
     super::with_chosen("web", spec, &chosen)
 }

@@ -100,6 +100,9 @@ pub struct Exec<'a> {
     process: ProcessName,
     /// Whether the command runs under the unit's sandbox.
     sandboxed: bool,
+    /// The secret and generated variables of the unit, which the command does
+    /// not receive, each with whether a task that lists it can receive it.
+    left_out: Vec<(String, bool)>,
 }
 
 impl fmt::Debug for Exec<'_> {
@@ -234,6 +237,13 @@ impl Runs {
             Err(PhaseError::UnknownTarget { .. }) => return Ok(ExecTarget::UnknownProcess),
             Err(error) => return Err(self.phase_error(&id, error)),
         };
+        let left_out = manifest.processes.get(unit).and_then(|process| {
+            let inputs = self.inputs(workspace, &id, manifest);
+            // The plan read the same file, so a failure here names nothing new.
+            let secrets = phase_plan::secrets::of_unit(&inputs, unit, process);
+            secrets.ok().flatten()
+        });
+        let left_out = left_out.map(|secrets| secrets.for_tasks());
         Ok(ExecTarget::Ready(Exec {
             runs: self,
             id,
@@ -241,20 +251,21 @@ impl Runs {
             app,
             process,
             sandboxed,
+            left_out: left_out.unwrap_or_default(),
         }))
     }
 }
 
 impl Exec<'_> {
     /// Returns each secret and generated variable of the unit that the command
-    /// does not receive, and whether it has a reference, so that a task that
-    /// lists it can receive it.
+    /// does not receive, in name order, and whether a task that lists it can
+    /// receive it: its reference is a bind of the starmap file or a source of a
+    /// `[secrets.<NAME>]` table, and not one of a `[deployed.*]` table alone.
     #[must_use]
     pub fn left_out(&self) -> Vec<(&str, bool)> {
-        let unit = self.built.needs.units.get(self.app.as_str());
-        let secrets = unit.into_iter().flat_map(|unit| &unit.secrets);
+        let secrets = self.left_out.iter();
         secrets
-            .map(|secret| (secret.variable.as_str(), secret.reference.is_some()))
+            .map(|(variable, task)| (variable.as_str(), *task))
             .collect()
     }
 

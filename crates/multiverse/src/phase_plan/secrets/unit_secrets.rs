@@ -97,6 +97,17 @@ impl UnitSecrets {
         self.declared.iter().map(|declared| declared.name.as_str())
     }
 
+    /// Returns the name of each variable, in name order, and whether a task that
+    /// lists it can receive it.
+    pub(crate) fn for_tasks(&self) -> Vec<(String, bool)> {
+        let declared = self.declared.iter();
+        let mut names: Vec<(String, bool)> = declared
+            .map(|declared| (declared.name.as_str().to_owned(), declared.for_tasks))
+            .collect();
+        names.sort();
+        names
+    }
+
     /// Returns each reference that the unit reads, which a person grants.
     pub(crate) fn reads(&self) -> Vec<SecretRead> {
         self.declared.iter().filter_map(Declared::read).collect()
@@ -192,7 +203,7 @@ impl UnitSecrets {
     }
 
     /// Returns the failure of `declared` with `problem`.
-    fn failure(
+    pub(super) fn failure(
         &self,
         declared: &Declared,
         problem: SecretProblem,

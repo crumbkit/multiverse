@@ -1580,6 +1580,45 @@ fn a_deployed_secret_entry_chooses_the_reference_and_names_the_workspace_manifes
     assert_eq!(asked[0].file, Path::new("/repo/mxv.toml"));
 }
 
+/// Returns the secrets of `shelf-web` that a task could list, when its starmap
+/// file is [`SHELF_SPEC`] with `bind` in place of the bind of `API_TOKEN`.
+fn for_tasks(text: &str, bind: &str) -> Vec<(String, bool)> {
+    let own = "bind = { one-password = \"op://acme-staging/shelf/token\" }";
+    assert!(SHELF_SPEC.contains(own));
+    with_needs_inputs(text, |inputs| {
+        let spec = SHELF_SPEC.replace(own, bind);
+        write(inputs.checkout.join("starmap.toml"), spec);
+        let process = &inputs.manifest.processes["shelf-web"];
+        let unit = secrets::of_unit(inputs, "shelf-web", process);
+        unit.unwrap().unwrap().for_tasks()
+    })
+}
+
+#[test]
+fn a_task_can_list_a_secret_that_the_file_binds_or_a_table_sources_and_no_deployed_one() {
+    let bound = "bind = { one-password = \"op://acme-staging/shelf/token\" }";
+    let deployed = deployed_ledger(
+        "\n[deployed.ledger.consumers.\"shelf/web\"]\nAPI_TOKEN = { secret = \"op://acme-staging/ledger/credential\" }\n",
+    );
+    let source = "\n[secrets.API_TOKEN]\nsource = \"env\"\n";
+    for (text, bind, listed) in [
+        (NEEDS_MERGED.to_owned(), bound, true),
+        (NEEDS_MERGED.to_owned(), "", false),
+        (deployed.clone(), "", false),
+        (deployed.clone(), bound, true),
+        (format!("{deployed}{source}"), "", true),
+    ] {
+        assert_eq!(
+            for_tasks(&text, bind),
+            [
+                ("API_TOKEN".to_owned(), listed),
+                ("SESSION_KEY".to_owned(), false)
+            ],
+            "{bind:?}: {text}"
+        );
+    }
+}
+
 #[test]
 fn a_deployed_secret_entry_for_a_variable_the_starmap_file_does_not_declare_a_secret_is_refused() {
     for variable in ["CATALOGUE_URL", "NOT_DECLARED", "SESSION_KEY"] {

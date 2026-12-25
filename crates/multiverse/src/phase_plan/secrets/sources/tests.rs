@@ -1008,6 +1008,7 @@ variables = ["GH_TOKEN", "GH_USER"]
         source: SecretSource::Host(github()),
         fallback: super::super::Fallback::Optional,
         chosen_by: "/work/triage/mxv.toml".into(),
+        for_tasks: true,
     }];
 
     let left = super::without("web", spec, &declared).unwrap();

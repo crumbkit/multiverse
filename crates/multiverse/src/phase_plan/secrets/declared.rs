@@ -53,6 +53,9 @@ pub(super) struct Declared {
     /// The file that chose its reference: the starmap file, or the
     /// workspace manifest for a deployed table's `secret` entry.
     pub(super) chosen_by: PathBuf,
+    /// Whether a task that lists it can receive it: it has a reference that no
+    /// deployed table alone gives, because such a table names a unit.
+    pub(super) for_tasks: bool,
 }
 
 impl Declared {
@@ -77,8 +80,11 @@ impl Declared {
             (None, Some(chosen)) => &chosen.file,
             (None, None) => file,
         };
+        let own = chosen.is_none_or(|chosen| chosen.bound);
+        let referenced = source.reference().is_some();
         Some(Self {
             name: variable.clone(),
+            for_tasks: table.is_some() || (referenced && own),
             source: table.map_or(source, |(table, _)| SecretSource::Host(table.clone())),
             fallback: Fallback::of(declared),
             chosen_by: chosen_by.to_path_buf(),
@@ -104,6 +110,8 @@ pub(super) struct Chosen {
     pub(super) reference: starmap::OnePasswordRef,
     /// The workspace manifest that holds the entry.
     pub(super) file: PathBuf,
+    /// Whether the starmap file gives the variable a bind of its own.
+    pub(super) bound: bool,
 }
 
 /// Returns the secret and generated variables of the starmap file of
@@ -157,7 +165,7 @@ fn chosen(
                 let ConsumerValue::Secret(reference) = value else {
                     continue;
                 };
-                let Some(Source::Secret { .. }) =
+                let Some(Source::Secret { bind }) =
                     spec.variable(variable).map(starmap::Variable::source)
                 else {
                     // The file is named relative to the checkout that
@@ -181,6 +189,7 @@ fn chosen(
                     variable: variable.clone(),
                     reference: reference.clone(),
                     file: deployed.file.clone(),
+                    bound: bind.is_some(),
                 });
             }
         }
@@ -296,6 +305,7 @@ pub(crate) fn set_in_manifest(
                 source: secret_source(declared.source())?,
                 fallback: Fallback::Required,
                 chosen_by: file.clone(),
+                for_tasks: false,
             };
             Some(SecretFailure {
                 consumer: Consumer::Unit(name.to_owned()),
