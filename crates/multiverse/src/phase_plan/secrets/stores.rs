@@ -80,12 +80,17 @@ impl Resolver for Guarded<'_> {
             .filter(|lookup| !self.refuses(lookup) && self.unlock.refuses(lookup).is_none())
             .copied()
             .collect();
-        self.inner.prepare(&allowed, deadline);
         let asked = allowed
             .iter()
             .any(|lookup| matches!(lookup, Lookup::Reference { .. }));
-        if asked && clock::now() >= deadline {
-            self.unlock.ran_out();
+        let started = clock::now();
+        self.inner.prepare(&allowed, deadline);
+        if asked {
+            let ended = clock::now();
+            self.unlock.spent(ended.saturating_duration_since(started));
+            if ended >= deadline {
+                self.unlock.ran_out();
+            }
         }
     }
 
@@ -100,7 +105,12 @@ impl Resolver for Guarded<'_> {
         if let Some(refused) = self.unlock.refuses(&lookup) {
             return Err(refused);
         }
+        let started = clock::now();
         let answer = self.inner.resolve(lookup, deadline);
+        if matches!(lookup, Lookup::Reference { .. }) {
+            let spent = clock::now().saturating_duration_since(started);
+            self.unlock.spent(spent);
+        }
         self.unlock.heard(&lookup, &answer);
         answer
     }

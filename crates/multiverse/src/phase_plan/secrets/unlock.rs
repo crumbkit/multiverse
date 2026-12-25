@@ -2,7 +2,8 @@
 //! asks no more after a refusal.
 //!
 //! The first answer of 1Password can take a person's time, so all units of a
-//! command share one wait for it. Once 1Password answered, each unit has
+//! command share one wait for it. Only the time in which mxv reads 1Password
+//! counts, so neither a slow `aws` nor a build uses it up. Once 1Password answered, each unit has
 //! [`SECRET_WAIT`] of its own. A store that is locked, whose prompt a person
 //! refused, or that did not answer in time is asked no more, because each
 //! further read could show the person another prompt. 1Password and the
@@ -30,6 +31,10 @@ const UNANSWERED: [&str; 5] = [
     "sign in",
     "authorization timeout",
 ];
+
+/// The least of the wait that a person can still use. mxv asks 1Password no more
+/// when less is left, so its line never promises 0 seconds.
+const LEAST: Duration = Duration::from_secs(1);
 
 /// Why a command asks a store no more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,8 +85,8 @@ impl Stop {
 pub(crate) struct Unlock {
     /// How long the first answer of 1Password may take.
     wait: Duration,
-    /// The end of that wait, once a unit began to read 1Password.
-    until: Cell<Option<Instant>>,
+    /// How much of that is left after the reads of 1Password so far.
+    left: Cell<Duration>,
     /// Whether 1Password answered a read.
     answered: Cell<bool>,
     /// Why 1Password is asked no more.
@@ -96,43 +101,44 @@ impl Unlock {
     pub(crate) const fn new(wait: Duration) -> Self {
         Self {
             wait,
-            until: Cell::new(None),
+            left: Cell::new(wait),
             answered: Cell::new(false),
             one_password: Cell::new(None),
             keychain: Cell::new(None),
         }
     }
 
-    /// Returns how long a read of 1Password that begins `now` may take, which is
-    /// what is left of the one wait until it answered, or `None` when the command
-    /// asks it no more.
-    pub(crate) fn wait(&self, now: Instant) -> Option<Duration> {
+    /// Returns how long the next read of 1Password may take, which is what is
+    /// left of the one wait until it answered, or `None` when the command asks it
+    /// no more. It is never less than [`LEAST`].
+    pub(crate) fn wait(&self) -> Option<Duration> {
         if self.one_password.get().is_some() {
             None
         } else if self.answered.get() {
             Some(SECRET_WAIT)
         } else {
-            let left = |until: Instant| until.saturating_duration_since(now);
-            Some(self.until.get().map_or(self.wait, left))
+            Some(self.left.get()).filter(|left| *left >= LEAST)
         }
     }
 
-    /// Returns the deadline of a unit that begins to read its stores `now`, and
-    /// that reads 1Password when `asks` is set. The first such unit starts the
-    /// one wait for the unlock. A unit that needs no unlock, or for which none
-    /// can come any more, has [`SECRET_WAIT`].
+    /// Returns the deadline of a unit that begins `now` to read its stores other
+    /// than `gh` and `aws`, and that reads 1Password when `asks` is set. A unit
+    /// that needs no unlock, or for which none can come any more, has
+    /// [`SECRET_WAIT`].
     pub(super) fn deadline(&self, now: Instant, asks: bool) -> Instant {
-        let own = now + SECRET_WAIT;
         if !asks || self.answered.get() || self.one_password.get().is_some() {
-            return own;
+            return now + SECRET_WAIT;
         }
-        let until = self.until.get().unwrap_or(now + self.wait);
-        self.until.set(Some(until));
-        if now >= until {
+        if self.left.get() < LEAST {
             self.one_password.set(Some(Stop::Deadline));
-            return own;
+            return now + SECRET_WAIT;
         }
-        until
+        now + self.left.get()
+    }
+
+    /// Takes `spent`, the time of one read of 1Password, from the wait.
+    pub(super) fn spent(&self, spent: Duration) {
+        self.left.set(self.left.get().saturating_sub(spent));
     }
 
     /// Returns why `lookup` is not read, when its store is asked no more.
@@ -185,10 +191,10 @@ impl Unlock {
 }
 
 /// Returns `wait` in words: whole minutes, such as `2 minutes`, and otherwise
-/// seconds, such as `20 seconds`.
+/// seconds, such as `20 seconds`. A part of a second counts as a whole one.
 #[must_use]
 pub fn spoken(wait: Duration) -> String {
-    let seconds = wait.as_secs();
+    let seconds = wait.as_millis().div_ceil(1000);
     let (count, unit) = if seconds >= 60 && seconds.is_multiple_of(60) {
         (seconds / 60, "minute")
     } else {

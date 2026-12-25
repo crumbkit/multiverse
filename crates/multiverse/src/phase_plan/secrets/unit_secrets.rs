@@ -208,9 +208,11 @@ impl UnitSecrets {
         unlock: &Unlock,
         manifest: &Manifest,
     ) -> Resolved {
-        let now = clock::now();
-        let deadline = unlock.deadline(now, self.asks_one_password(granted));
-        let mut hosted = sources::read(host, &self.declared, granted, now + SECRET_WAIT);
+        let host_deadline = clock::now() + SECRET_WAIT;
+        let mut hosted = sources::read(host, &self.declared, granted, host_deadline);
+        // The other stores start only now, so a slow `gh` or `aws` takes
+        // nothing from the time that a person has to unlock 1Password.
+        let deadline = unlock.deadline(clock::now(), self.asks_one_password(granted));
         let allowed: BTreeSet<&str> = granted.iter().map(SecretRead::reference).collect();
         let guards: Vec<Guarded<'_>> = resolvers
             .iter()

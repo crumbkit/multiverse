@@ -7,6 +7,7 @@
 )]
 
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,8 +15,10 @@ use std::time::{Duration, Instant};
 
 use starmap::Secret;
 use starmap_resolve::{Lookup, Resolver, SecretError};
+use tempfile::TempDir;
 
 use crate::manifest::Manifest;
+use crate::phase_plan::CallerEnvironment;
 use crate::phase_plan::secrets::{SecretFailure, SecretProblem, SecretStores};
 use crate::record::{Checkout, Workspace};
 use crate::runs::{Admission, Asked, BuildEnd, Granting, Place, Runs, Starting};
@@ -83,6 +86,22 @@ fn built<T>(answers: bool, wait: Duration, check: impl FnOnce(BuildEnd<'_>) -> T
         checkout.join("key.toml"),
         format!("[variables.KEY]\n{head}source = \"generated\"\n"),
     );
+    let runs = Runs::new(dir.path()).with_unlock_wait(wait);
+    built_in(&dir, runs, MANIFEST, answers, check)
+}
+
+/// Runs the builds of `manifest`, which has none, in the workspace `cart` of
+/// `dir`, whose checkout `app` holds the starmap files, with `runs` and a store
+/// that answers or not, as `answers` says, and returns what [`built`] does.
+fn built_in<T>(
+    dir: &TempDir,
+    mut runs: Runs,
+    manifest: &str,
+    answers: bool,
+    check: impl FnOnce(BuildEnd<'_>) -> T,
+) -> (T, usize) {
+    let path = dir.path().join("cart");
+    let checkout = path.join("app");
     let clone = Checkout::new(
         "app".to_owned(),
         Path::new("/nowhere/app"),
@@ -95,7 +114,6 @@ fn built<T>(answers: bool, wait: Duration, check: impl FnOnce(BuildEnd<'_>) -> T
     let store = Store::new(dir.path().join("workspaces"));
     assert_eq!(store.create(&mut workspace).unwrap(), Created::Written);
     let asked = Arc::new(AtomicUsize::new(0));
-    let mut runs = Runs::new(dir.path()).with_unlock_wait(wait);
     let counter = Arc::clone(&asked);
     runs.stores = SecretStores::of(move || {
         vec![Box::new(Slow {
@@ -103,7 +121,7 @@ fn built<T>(answers: bool, wait: Duration, check: impl FnOnce(BuildEnd<'_>) -> T
             answers,
         })]
     });
-    let manifest = Manifest::parse(MANIFEST, Path::new("mxv.toml")).unwrap();
+    let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
     let lock = runs.lock(&workspace.name).unwrap();
     let id = runs.stable_id(&lock, &store, &workspace.name).unwrap();
     if let Granting::Asks(ask) = runs.granting(&id, &workspace, &manifest, &[]).unwrap() {
@@ -171,4 +189,107 @@ fn the_debug_text_of_passed_builds_holds_the_names_of_the_secrets_and_no_value()
     assert_eq!(asked, 2);
     assert!(text.contains("TOKEN"), "the control: {text}");
     assert!(!text.contains(VALUE), "{text}");
+}
+
+#[test]
+fn a_slow_gh_of_one_unit_takes_nothing_from_the_wait_of_the_next_one() {
+    let bin = tempfile::tempdir().unwrap();
+    // `gh` takes longer than the whole wait for the unlock.
+    let gh = bin.path().join("gh");
+    write(&gh, "#!/bin/sh\n/bin/sleep 1.5\necho made-up-token\n");
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cart");
+    let checkout = path.join("app");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let secret = |name: &str, bind: &str| {
+        format!(
+            "[variables.{name}]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n{bind}\n"
+        )
+    };
+    let bound = secret(
+        "TOKEN",
+        "bind = { one-password = \"op://acme-staging/shop/token\" }",
+    );
+    write(
+        checkout.join("both.toml"),
+        format!("{}{bound}", secret("GH_TOKEN", "")),
+    );
+    write(checkout.join("token.toml"), &bound);
+    let manifest = "[processes.api]\nargv = [\"true\"]\nstarmap = \"both.toml\"\n[processes.worker]\nargv = [\"true\"]\nstarmap = \"token.toml\"\n[secrets.GH_TOKEN]\nsource = \"github-login\"\n";
+
+    let caller = CallerEnvironment::from_vars([("PATH".into(), bin.path().into())]);
+    let runs = Runs::new(dir.path())
+        .with_unlock_wait(Duration::from_secs(1))
+        .with_caller(caller);
+    let (withheld, asked) = built_in(&dir, runs, manifest, true, |end| {
+        let BuildEnd::Passed(passed) = end else {
+            panic!("no build runs: {end:?}");
+        };
+        passed.withheld
+    });
+
+    assert_eq!(withheld, Vec::<SecretFailure>::new());
+    assert_eq!(asked, 2, "each unit asks 1Password");
+}
+
+#[test]
+fn gh_and_aws_in_one_unit_never_shorten_its_wait_for_the_unlock() {
+    let bin = tempfile::tempdir().unwrap();
+    let credentials = "{\"AccessKeyId\": \"made-up-id\", \"SecretAccessKey\": \"made-up-key\"}";
+    for (program, printed) in [("gh", "made-up-token"), ("aws", credentials)] {
+        let path = bin.path().join(program);
+        write(
+            &path,
+            format!("#!/bin/sh\n/bin/sleep 0.8\necho '{printed}'\n"),
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("cart/app");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let secret = |name: &str, bind: &str| {
+        format!(
+            "[variables.{name}]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n{bind}\n"
+        )
+    };
+    write(
+        checkout.join("all.toml"),
+        [
+            secret("GH_TOKEN", ""),
+            secret("AWS_ACCESS_KEY_ID", ""),
+            secret(
+                "TOKEN",
+                "bind = { one-password = \"op://acme-staging/shop/token\" }",
+            ),
+        ]
+        .concat(),
+    );
+    let manifest = "[processes.api]\nargv = [\"true\"]\nstarmap = \"all.toml\"\n[secrets.GH_TOKEN]\nsource = \"github-login\"\n[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n";
+    let wait = Duration::from_secs(2);
+    let runs =
+        Runs::new(dir.path())
+            .with_unlock_wait(wait)
+            .with_caller(CallerEnvironment::from_vars([(
+                "PATH".into(),
+                bin.path().into(),
+            )]));
+    let started = Instant::now();
+
+    // The store answers nothing, so it uses up exactly the time that it has.
+    let (withheld, asked) = built_in(&dir, runs, manifest, false, |end| {
+        let BuildEnd::Passed(passed) = end else {
+            panic!("no build runs: {end:?}");
+        };
+        passed.withheld
+    });
+
+    let waited = started.elapsed();
+    assert_eq!(asked, 1);
+    assert_eq!(withheld.len(), 1);
+    assert_eq!(withheld[0].variable, "TOKEN", "gh and aws answered");
+    assert!(
+        waited >= wait + Duration::from_millis(1600),
+        "1Password had less than the whole wait: {waited:?}"
+    );
 }

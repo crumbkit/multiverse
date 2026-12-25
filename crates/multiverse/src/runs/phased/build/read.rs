@@ -11,7 +11,6 @@ use std::time::Duration;
 use phase::{AppName, SecretGrants, SecretRead, SecretRequest, WorkspaceId};
 
 use super::{Admission, BeforeBuilds, BuildsPassed, Starting};
-use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::Built;
@@ -136,7 +135,7 @@ impl Runs {
             .filter(|unit| unit.secrets.asks_one_password(&unit.allowed))
             .map(|unit| unit.app.as_str())
             .collect();
-        if let Some(wait) = read.unlock.wait(clock::now())
+        if let Some(wait) = read.unlock.wait()
             && !asking.is_empty()
         {
             tell(&BeforeBuilds::Unlocking {

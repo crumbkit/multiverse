@@ -29,17 +29,21 @@ fn with_lookups(check: impl FnOnce(&Lookup<'_>, &Lookup<'_>)) {
 fn the_unlock_wait_is_spent_once() {
     let unlock = Unlock::new(PERSON);
     let start = Instant::now();
-    let later = start + Duration::from_secs(50);
 
-    assert_eq!(unlock.deadline(later, false), later + SECRET_WAIT);
+    assert_eq!(unlock.deadline(start, false), start + SECRET_WAIT);
     assert_eq!(unlock.deadline(start, true), start + PERSON);
-    assert_eq!(unlock.deadline(later, true), start + PERSON);
-    assert_eq!(unlock.wait(start), Some(PERSON));
-    assert_eq!(unlock.wait(later), Some(Duration::from_secs(70)));
+    assert_eq!(unlock.wait(), Some(PERSON));
 
-    let after = start + PERSON;
-    assert_eq!(unlock.deadline(after, true), after + SECRET_WAIT);
-    assert_eq!(unlock.wait(after), None, "nobody unlocked it in time");
+    unlock.spent(Duration::from_secs(50));
+    assert_eq!(unlock.wait(), Some(Duration::from_secs(70)));
+    assert_eq!(
+        unlock.deadline(start, true),
+        start + Duration::from_secs(70)
+    );
+
+    unlock.spent(Duration::from_secs(70));
+    assert_eq!(unlock.wait(), None, "nobody unlocked it in time");
+    assert_eq!(unlock.deadline(start, true), start + SECRET_WAIT);
     with_lookups(|reference, saved| {
         assert!(matches!(
             unlock.refuses(reference),
@@ -51,6 +55,28 @@ fn the_unlock_wait_is_spent_once() {
         unlock.not_unlocked().as_deref(),
         Some("1Password was not unlocked within 2 minutes")
     );
+}
+
+#[test]
+fn time_that_no_read_of_1password_takes_leaves_the_whole_wait() {
+    let unlock = Unlock::new(PERSON);
+    let start = Instant::now();
+    assert_eq!(unlock.deadline(start, true), start + PERSON);
+
+    // A build of an hour runs between two reads.
+    let later = start + Duration::from_secs(3600);
+
+    assert_eq!(unlock.wait(), Some(PERSON));
+    assert_eq!(unlock.deadline(later, true), later + PERSON);
+}
+
+#[test]
+fn a_wait_of_less_than_a_second_is_over_so_no_line_names_0_seconds() {
+    let unlock = Unlock::new(SECRET_WAIT);
+
+    unlock.spent(SECRET_WAIT - Duration::from_millis(1));
+
+    assert_eq!(unlock.wait(), None);
 }
 
 #[test]
@@ -66,7 +92,7 @@ fn each_unit_has_its_own_time_once_1password_answered() {
         with_lookups(|reference, _| unlock.heard(reference, &answer));
 
         assert_eq!(unlock.deadline(start, true), start + SECRET_WAIT);
-        assert_eq!(unlock.wait(start), Some(SECRET_WAIT));
+        assert_eq!(unlock.wait(), Some(SECRET_WAIT));
         unlock.ran_out();
         assert_eq!(unlock.not_unlocked(), None, "it was unlocked before");
     }
@@ -135,4 +161,5 @@ fn a_wait_is_spoken_in_whole_minutes_or_in_seconds() {
     assert_eq!(words(90), "90 seconds");
     assert_eq!(words(20), "20 seconds");
     assert_eq!(words(1), "1 second");
+    assert_eq!(spoken(Duration::from_millis(19_400)), "20 seconds");
 }
