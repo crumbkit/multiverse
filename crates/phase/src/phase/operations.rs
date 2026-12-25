@@ -34,8 +34,17 @@ impl Phase {
     /// and waits until the readiness probe passes, before
     /// `deadlines.ready` and the process's ready timeout. A process
     /// without a probe is watched for the start grace instead. A process
-    /// that ends meanwhile fails to start. A process that the run record
-    /// names as running is left alone.
+    /// that ends meanwhile fails to start.
+    ///
+    /// A process that the run record names as running and holds as ready is
+    /// left alone. `up` waits in the same way for a running host process
+    /// that no command has seen ready, such as one whose `up` was killed,
+    /// and starts and stops nothing of it. When that process ends or misses
+    /// its timeout, its app fails with
+    /// [`StartedBy::EarlierOperation`](crate::StartedBy::EarlierOperation),
+    /// and a process that still runs keeps running. When it ended, `up`
+    /// releases the lock and waits until the process's keeper has recorded
+    /// the end, so it can return up to 5 seconds after its deadlines.
     ///
     /// Each container app is one Docker Compose project, and `up` starts
     /// its processes one at a time through `docker compose up`, waits for
