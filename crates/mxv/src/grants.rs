@@ -237,6 +237,7 @@ fn grant_with(
         match waits.grant(runs) {
             Ok(()) => granted.push(name(waits)),
             Err(Unwritten { first, error }) => {
+                let first = *first;
                 let left = std::iter::once(waits).chain(rest).map(name).collect();
                 let Error::GrantsBusy { path } = error else {
                     let error = MxvFailure::from(error);

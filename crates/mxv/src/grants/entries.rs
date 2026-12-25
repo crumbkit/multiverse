@@ -77,6 +77,13 @@ fn marked(asked: &AskedSecret, outside: bool) -> String {
     format!("{}{mark}", asked.unit)
 }
 
+/// Returns the unit that reads `asked` and the word `reads`, with a mark when
+/// the unit runs `outside` the sandbox.
+pub(super) fn reads(asked: &AskedSecret, outside: bool) -> String {
+    let comma = if outside { "," } else { "" };
+    format!("{}{comma} reads", marked(asked, outside))
+}
+
 /// Returns the line of the secrets that stand above for the repositories
 /// `name`, with each unit that reads some of them, marked, and their number.
 fn listed_above(name: &str, units: &[(String, usize)]) -> String {
@@ -102,10 +109,9 @@ fn line(asked: &AskedSecret, outside: bool) -> String {
     } else {
         "; it starts without it"
     };
-    let reads = if outside { ", reads" } else { " reads" };
     format!(
-        "  {}{reads} {} from {}, as {} says{without}",
-        marked(asked, outside),
+        "  {} {} from {}, as {} says{without}",
+        reads(asked, outside),
         asked.variable,
         printable(&asked.source.granted_words()),
         in_quotes(&shown(&asked.file))

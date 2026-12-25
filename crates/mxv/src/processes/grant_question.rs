@@ -104,7 +104,7 @@ pub(super) fn ask_person(
             error: MxvFailure::from(unwritten.error),
             granted: Vec::new(),
             left: vec![waits.repository().to_owned()],
-            first: unwritten.first,
+            first: *unwritten.first,
         });
         return Ok(written?);
     }

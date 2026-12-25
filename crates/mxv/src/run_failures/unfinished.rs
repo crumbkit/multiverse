@@ -2,39 +2,58 @@
 
 use std::fmt;
 
-use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
-use multiverse::in_quotes;
+use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery};
+use multiverse::{in_quotes, printable};
 
 use crate::archive::counted;
 use crate::failures::MxvFailure;
+use crate::question::ending::most_of;
 
-/// What was granted to the one set of repositories whose grant stopped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What was granted to the one set of repositories whose grant stopped. A
+/// secret is its unit and its variable, such as `api reads API_KEY`, with no
+/// reference and no value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Partly {
     /// Whether its permissions were granted by this yes.
     pub(crate) permissions: bool,
-    /// How many of its secrets were granted, in the order of the question.
-    pub(crate) secrets: usize,
-    /// How many of its secrets are left.
-    pub(crate) rest: usize,
+    /// Its secrets that were granted.
+    pub(crate) granted: Vec<String>,
+    /// Its secrets that are left.
+    pub(crate) left: Vec<String>,
+}
+
+/// Returns `secrets` of the repositories `name`: their number and each one, or
+/// the first few of a long list and how many more there are.
+fn named(secrets: &[String], name: &str) -> String {
+    let shown = most_of(secrets.len());
+    let named = secrets.iter().take(shown).map(|secret| printable(secret));
+    let mut words: Vec<String> = named.collect();
+    if shown < secrets.len() {
+        words.push(format!("and {} more", secrets.len().saturating_sub(shown)));
+    }
+    format!(
+        "{} of {name} ({})",
+        counted(secrets.len(), "secret", "secrets"),
+        words.join("; ")
+    )
 }
 
 /// Returns what was granted and what is left, each in words: the repositories
 /// `granted`, and of `left` the first one as `first` says and then the others.
-pub(super) fn parts(granted: &[String], left: &[String], first: Partly) -> (String, String) {
+pub(super) fn parts(granted: &[String], left: &[String], first: &Partly) -> (String, String) {
     let quoted = |names: &[String]| -> Vec<String> { names.iter().map(in_quotes).collect() };
     let (mut done, mut not) = (quoted(granted), quoted(left));
-    if let (Some(stopped), true) = (not.first_mut(), first.permissions || first.secrets > 0) {
+    let some = first.permissions || !first.granted.is_empty();
+    if let (Some(stopped), true) = (not.first_mut(), some) {
         if first.permissions {
             done.push(format!("the permissions of {stopped}"));
         }
-        let secrets = |count| counted(count, "secret", "secrets");
-        if first.secrets > 0 {
-            done.push(format!("the first {} of {stopped}", secrets(first.secrets)));
-            *stopped = format!("the other {} of {stopped}", secrets(first.rest));
+        *stopped = if first.granted.is_empty() {
+            format!("the secrets of {stopped}")
         } else {
-            *stopped = format!("the secrets of {stopped}");
-        }
+            done.push(named(&first.granted, stopped));
+            named(&first.left, stopped)
+        };
     }
     let joined = |words: Vec<String>| {
         if words.is_empty() {
@@ -46,8 +65,14 @@ pub(super) fn parts(granted: &[String], left: &[String], first: Partly) -> (Stri
     (joined(done), joined(not))
 }
 
+/// Returns the step that lists what a yes left.
+pub(super) fn list_left() -> Recovery {
+    Recovery::Run(Call::new(&["grant"]).flag("list"))
+}
+
 /// A yes that mxv could not record in full, with the failure that stopped it.
-/// Its code and its steps are those of that failure. The write that failed may
+/// Its code and its steps are those of that failure, with one more that lists
+/// what is left. The write that failed may
 /// have reached the disk, so the message says that mxv did not finish it.
 #[derive(Debug)]
 pub(crate) struct Unfinished {
@@ -63,7 +88,7 @@ pub(crate) struct Unfinished {
 
 impl fmt::Display for Unfinished {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (done, not) = parts(&self.granted, &self.left, self.first);
+        let (done, not) = parts(&self.granted, &self.left, &self.first);
         write!(
             formatter,
             "{}; mxv granted {done} and did not finish granting {not}",
@@ -92,7 +117,9 @@ impl Failure for Unfinished {
     }
 
     fn alternatives(&self) -> Vec<Recovery> {
-        self.error.alternatives()
+        let mut steps = self.error.alternatives();
+        steps.push(list_left());
+        steps
     }
 
     fn fields(&self) -> Vec<Field<'_>> {
@@ -117,46 +144,65 @@ mod tests {
 
     /// Returns the words of [`parts`] for the repositories `mail`, which was
     /// granted, and `shop` and `zoo`, which are left.
-    fn words(permissions: bool, secrets: usize, rest: usize) -> (String, String) {
+    fn words(first: &Partly) -> (String, String) {
         let names = |names: &[&str]| -> Vec<String> {
             names.iter().map(|name| (*name).to_owned()).collect()
         };
-        let first = Partly {
-            permissions,
-            secrets,
-            rest,
-        };
         parts(&names(&["mail"]), &names(&["shop", "zoo"]), first)
+    }
+
+    /// Returns `count` secrets of the unit `unit`.
+    fn secrets(unit: &str, count: usize) -> Vec<String> {
+        let names = 0..count;
+        names
+            .map(|index| format!("{unit} reads KEY_{index}"))
+            .collect()
     }
 
     #[test]
     fn the_words_name_each_part_of_the_repository_whose_grant_stopped() {
         let said = |done: &str, not: &str| (done.to_owned(), not.to_owned());
         assert_eq!(
-            words(false, 0, 3),
-            said("\"mail\"", "\"shop\", \"zoo\""),
-            "nothing of shop was granted"
+            words(&Partly::default()),
+            said("\"mail\"", "\"shop\", \"zoo\"")
         );
+        let mut first = Partly {
+            permissions: true,
+            granted: Vec::new(),
+            left: secrets("api", 3),
+        };
         assert_eq!(
-            words(true, 0, 3),
+            words(&first),
             said(
                 "\"mail\", the permissions of \"shop\"",
                 "the secrets of \"shop\", \"zoo\""
             )
         );
+        first.granted = secrets("web", 1);
+        first.permissions = false;
         assert_eq!(
-            words(false, 1, 2),
+            words(&first),
             said(
-                "\"mail\", the first 1 secret of \"shop\"",
-                "the other 2 secrets of \"shop\", \"zoo\""
+                "\"mail\", 1 secret of \"shop\" (web reads KEY_0)",
+                "3 secrets of \"shop\" (api reads KEY_0; api reads KEY_1; api reads KEY_2), \"zoo\""
             )
         );
+    }
+
+    #[test]
+    fn a_long_list_names_the_first_few_secrets_and_how_many_more_there_are() {
+        let first = Partly {
+            permissions: false,
+            granted: secrets("web", 10),
+            left: secrets("api", 11),
+        };
+
+        let (done, not) = words(&first);
+
+        assert!(done.ends_with("web reads KEY_9)"), "{done}");
         assert_eq!(
-            words(true, 2, 1),
-            said(
-                "\"mail\", the permissions of \"shop\", the first 2 secrets of \"shop\"",
-                "the other 1 secret of \"shop\", \"zoo\""
-            )
+            not,
+            "11 secrets of \"shop\" (api reads KEY_0; api reads KEY_1; api reads KEY_2; api reads KEY_3; api reads KEY_4; and 6 more), \"zoo\""
         );
     }
 }

@@ -16,6 +16,7 @@ use super::RunFailure;
 use super::hints::volumes_renamed;
 use super::manifest::manifest_steps;
 use super::secrets::secret_recovery;
+use super::unfinished::list_left;
 use super::unrunnable::unrunnable_steps;
 use crate::caller::CONTAINER_GOES;
 use crate::failures::steps::{Steps, retry_after};
@@ -131,7 +132,7 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
         RunFailure::Secret { workspace, failure } => {
             let steps = Steps::from(secret_recovery(workspace, failure));
             if matches!(failure.failure.problem, SecretProblem::NotGranted) {
-                steps.or(list_grants())
+                steps.or(list_left())
             } else {
                 steps
             }
@@ -238,10 +239,5 @@ fn not_granted(
         ),
         Then::Terminal(call),
     ))
-    .or(list_grants())
-}
-
-/// Returns the step that lists what waits for a person's grant.
-fn list_grants() -> Recovery {
-    Recovery::Run(Call::new(&["grant"]).flag("list"))
+    .or(list_left())
 }

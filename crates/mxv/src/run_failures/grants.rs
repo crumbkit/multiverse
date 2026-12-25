@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 
-use super::unfinished::{Partly, parts};
+use super::unfinished::{Partly, list_left, parts};
 use super::{PERMISSIONS_NOT_GRANTED, RunFailure, SECRET_NOT_GRANTED};
 use crate::caller::grant_allows;
 use crate::failures::{GRANTS_BUSY, shown};
@@ -183,7 +183,7 @@ impl fmt::Display for GrantFailure {
                 path,
                 ..
             } => {
-                let (done, not) = parts(granted, left, *first);
+                let (done, not) = parts(granted, left, first);
                 write!(
                     formatter,
                     "another grant held the lock {} for the whole wait, so mxv granted {done} and not {not}",
@@ -220,6 +220,14 @@ impl Failure for GrantFailure {
                 ),
                 Then::Terminal(call.call()),
             ),
+        }
+    }
+
+    fn alternatives(&self) -> Vec<Recovery> {
+        match self {
+            // The message can leave out the end of a long list of secrets.
+            Self::Busy { .. } => vec![list_left()],
+            Self::NeedsPerson { .. } | Self::Declined { .. } => Vec::new(),
         }
     }
 

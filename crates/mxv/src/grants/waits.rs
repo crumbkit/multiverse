@@ -7,8 +7,11 @@ use std::path::PathBuf;
 use multiverse::phase::{GrantPlace, Growth, WorkspaceId};
 use multiverse::{
     AskedSecret, Error, GrantRepository, Manifest, PermissionAsk, Runs, SecretAsk, Unit, Workspace,
+    in_quotes,
 };
 
+use super::entries::reads;
+use crate::failures::shown;
 use crate::run_failures::Partly;
 
 /// The kinds of approval that a list or a question holds.
@@ -50,7 +53,7 @@ pub(crate) struct Waits {
     permissions: Option<PermissionAsk>,
     /// The secrets that they ask for. An ask that names a unit from another
     /// checkout than the same unit here stands beside it, because one request
-    /// names one checkout.
+    /// names one checkout. Each read stands in one of them.
     secrets: Vec<SecretAsk>,
     /// The workspaces, in name order.
     pub(super) workspaces: Vec<String>,
@@ -71,7 +74,7 @@ pub(super) enum Approval<'a> {
 #[derive(Debug)]
 pub(crate) struct Unwritten {
     /// What was granted before it, and what is left.
-    pub(crate) first: Partly,
+    pub(crate) first: Box<Partly>,
     /// Why.
     pub(crate) error: Error,
 }
@@ -122,6 +125,11 @@ impl Waits {
             (Some(_), None) => {}
         }
         for ask in other.secrets {
+            let mut held = self.secrets.iter_mut();
+            let left = held.try_fold(ask, |ask, mine| mine.take_held(ask));
+            let Some(ask) = left else {
+                continue;
+            };
             if !self.secrets.iter_mut().any(|mine| mine.merge(&ask)) {
                 self.secrets.push(ask);
             }
@@ -157,10 +165,14 @@ impl Waits {
     }
 
     /// Reports whether the unit that reads `asked` would run outside the
-    /// sandbox: by the permissions that this list holds, or by the manifest
-    /// that asks for the secret.
+    /// sandbox: by the permissions that this list holds for the unit of the
+    /// same file, or by the manifest that asks for the secret.
     pub(super) fn reads_outside(&self, asked: &AskedSecret) -> bool {
-        self.grows_outside(&asked.unit)
+        let mut grows = self.growth().into_iter().flat_map(|growth| {
+            let outside = growth.unsandboxed_apps();
+            outside.map(|app| (app.as_str(), growth.place(app)))
+        });
+        grows.any(|grows| grows == (asked.unit.as_str(), asked.from.as_ref()))
             || self
                 .outside
                 .contains(&(asked.unit.clone(), asked.from.clone()))
@@ -228,21 +240,55 @@ impl Waits {
         &self,
         write: &mut dyn FnMut(Approval<'_>) -> Result<(), Error>,
     ) -> Result<(), Unwritten> {
-        let mut first = Partly {
-            permissions: false,
-            secrets: 0,
-            rest: self.secrets().count(),
-        };
+        let mut written: usize = 0;
         if let Some(ask) = &self.permissions {
-            write(Approval::Permissions(ask)).map_err(|error| Unwritten { first, error })?;
-            first.permissions = true;
+            write(Approval::Permissions(ask)).map_err(|error| Unwritten {
+                first: Box::default(),
+                error,
+            })?;
         }
         for ask in &self.secrets {
-            write(Approval::Secrets(ask)).map_err(|error| Unwritten { first, error })?;
-            let written = ask.secrets().len();
-            first.secrets = first.secrets.saturating_add(written);
-            first.rest = first.rest.saturating_sub(written);
+            write(Approval::Secrets(ask)).map_err(|error| Unwritten {
+                first: Box::new(self.partly(written)),
+                error,
+            })?;
+            written = written.saturating_add(ask.secrets().len());
         }
         Ok(())
+    }
+
+    /// Returns what was granted once the permissions and the first `written`
+    /// secrets were, and what is left.
+    fn partly(&self, written: usize) -> Partly {
+        let mut granted: Vec<String> = Vec::new();
+        let mut left = Vec::new();
+        for (index, asked) in self.secrets().enumerate() {
+            // Two units of one name can read one variable, each from a file of
+            // its own, and only the file then tells them apart.
+            let words = self.reads_words(asked);
+            let same = self.secrets().filter(|one| self.reads_words(one) == words);
+            let words = if same.count() > 1 {
+                format!("{words}, as {} says", in_quotes(&shown(&asked.file)))
+            } else {
+                words
+            };
+            if index < written {
+                granted.push(words);
+            } else {
+                left.push(words);
+            }
+        }
+        Partly {
+            permissions: self.permissions.is_some(),
+            granted,
+            left,
+        }
+    }
+
+    /// Returns the unit and the variable of `asked`, as the line of the
+    /// question names them, without the reference.
+    fn reads_words(&self, asked: &AskedSecret) -> String {
+        let outside = self.reads_outside(asked);
+        format!("{} {}", reads(asked, outside), asked.variable)
     }
 }

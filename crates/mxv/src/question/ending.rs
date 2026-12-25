@@ -106,6 +106,12 @@ pub(crate) fn brief(text: &str) -> String {
     )
 }
 
+/// Returns how many of `count` entries a text repeats at most: all of them, or
+/// the first few when there are more than [`MOST_ENTRIES`].
+pub(crate) const fn most_of(count: usize) -> usize {
+    if count > MOST_ENTRIES { FEW } else { count }
+}
+
 /// Returns the ending of a question at `screen`: as many of `entries` as fit,
 /// the words that `rest` gives for the number of the others, and `last`, which
 /// holds the line with the number and the words that ask.
@@ -115,11 +121,7 @@ pub(crate) fn ending(
     rest: impl Fn(usize) -> String,
     last: &str,
 ) -> String {
-    let most = if entries.len() > MOST_ENTRIES {
-        FEW
-    } else {
-        entries.len()
-    };
+    let most = most_of(entries.len());
     let fixed = format!("In short:\n{last} [y/N] ");
     let room = screen.rows.saturating_sub(SPARE_ROWS);
     for shown in (1..=most).rev() {
