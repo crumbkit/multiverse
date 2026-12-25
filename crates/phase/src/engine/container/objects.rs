@@ -9,28 +9,39 @@
 //! the log of an object take its handle, so nothing outside this module
 //! acts on an object whose labels it did not check.
 //!
+//! This file inspects containers and images. `stop` stops and removes a
+//! container, `volumes` does the same work for a volume, `logs` reads a
+//! container's log, and `published_port` asks a port that docker publishes.
 
-use std::io::{self, Read as _};
-use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use crate::cancel::Cancel;
-use crate::clock::now;
 use crate::engine::container::ContainerError as Error;
 use crate::engine::container::app::SECRET_FILES;
-use crate::engine::container::command::{DOCKER_DEADLINE, quick, run, run_until};
-use crate::engine::container::compose::ComposeEnv;
-use crate::engine::container::names::{
-    ContainerId, Label, Scope, ServiceName, VolumeKey, VolumeName,
-};
+use crate::engine::container::command::{quick, run_until};
+use crate::engine::container::names::{ContainerId, Label, Scope, ServiceName};
 use crate::engine::container::secrets::{IMAGE_CONFIG_FORMAT, ImageConfig};
-use crate::net;
 use crate::printable::in_quotes;
 
-/// How long a readiness probe waits for a published port to close a
-/// connection, which tells a port that nothing inside the container
-/// listens on from one that something does.
-const PROBE_WAIT: Duration = Duration::from_millis(300);
+mod logs;
+mod published_port;
+mod stop;
+#[cfg(test)]
+mod tests;
+mod volumes;
+
+#[cfg(test)]
+use logs::logs_with;
+pub(crate) use logs::{DOCKER_ERROR_PREFIXES, logs};
+pub(crate) use published_port::answers_within;
+#[cfg(test)]
+pub(super) use stop::{STOP_TIMEOUT_FORMAT, stop_timeout_of};
+pub(crate) use stop::{no_restart, remove, rm_args, stop, stop_seconds, stop_timeout, stop_until};
+#[cfg(test)]
+pub(super) use volumes::mint_volume;
+pub(crate) use volumes::{
+    OwnedVolume, delete_volume, ensure_volume, inspect_volume, reinspect_volume,
+};
 
 /// Returns the Go template that prints the labels at `path`, which differs
 /// between containers and other objects, as one line of JSON for
@@ -146,21 +157,6 @@ pub struct Inspected {
     pub(crate) started: String,
 }
 
-/// A named volume of the scope whose labels name the scope and the
-/// volume, as an inspection found it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OwnedVolume {
-    /// The volume's name.
-    name: VolumeName,
-}
-
-impl OwnedVolume {
-    /// Returns the volume's name.
-    pub(crate) const fn name(&self) -> &VolumeName {
-        &self.name
-    }
-}
-
 /// Returns the Go template of `docker container inspect` that prints what
 /// [`mint_container`] reads.
 fn container_format() -> String {
@@ -264,45 +260,6 @@ fn inspect(scope: &Scope, service: &ServiceName, target: &str) -> Result<Option<
     mint_container(scope, service, target, &printed).map(Some)
 }
 
-/// Returns the seconds that `docker stop` waits after the stop signal for
-/// `container`, as it was created with, or `None` when it has Docker's
-/// default or docker does not say.
-///
-/// Docker omits `StopTimeout` from a container's config when it was
-/// created without one, and a template that names the missing key as a
-/// field fails, so the shared [`container_format`] leaves it out. This
-/// reads the one key through `index`, which prints `null` for a missing
-/// key, and never the rest of the config, which holds the container's
-/// environment values.
-pub(crate) fn stop_timeout(container: &OwnedContainer) -> Option<u64> {
-    let finished = quick(
-        [
-            "container",
-            "inspect",
-            "--format",
-            STOP_TIMEOUT_FORMAT,
-            "--",
-            container.id.as_str(),
-        ],
-        "container inspect",
-    )
-    .ok()?;
-    if !finished.status.success() {
-        return None;
-    }
-    stop_timeout_of(&finished.stdout)
-}
-
-/// The Go template of `docker container inspect` that prints a
-/// container's `StopTimeout` as JSON, or `null` when it has none.
-pub(super) const STOP_TIMEOUT_FORMAT: &str = "{{json (index .Config \"StopTimeout\")}}";
-
-/// Returns the `StopTimeout` that docker printed with
-/// [`STOP_TIMEOUT_FORMAT`] in `printed`.
-pub(super) fn stop_timeout_of(printed: &str) -> Option<u64> {
-    serde_json::from_str::<Option<u64>>(printed.trim()).ok()?
-}
-
 /// Inspects the container with the id `id`, which mxv recorded as the
 /// container of `service` in `scope`, or returns `None` when docker no
 /// longer has it.
@@ -343,50 +300,6 @@ pub(crate) fn inspect_named(
 /// [`Error::Failed`].
 pub fn reinspect(container: &OwnedContainer) -> Result<Option<Inspected>, Error> {
     inspect_id(&container.scope, &container.service, &container.id)
-}
-
-/// Stops `container` with SIGTERM, then SIGKILL after `grace`. A container
-/// that docker no longer has counts as stopped.
-///
-/// # Errors
-///
-/// Returns the errors of `docker version` and [`Error::Failed`].
-pub(crate) fn stop(container: &OwnedContainer, grace: Duration) -> Result<(), Error> {
-    let seconds = stop_seconds(grace);
-    let stopped = run(
-        stop_args(seconds, container),
-        ComposeEnv,
-        "stop",
-        Duration::from_secs(seconds) + DOCKER_DEADLINE,
-    )?;
-    if !stopped.missing() {
-        stopped.checked("stop", Some(container.service.as_str()))?;
-    }
-    Ok(())
-}
-
-/// Stops `container` as [`stop`] does, and stops waiting for docker with
-/// [`Error::Cancelled`] once `cancel` is set.
-///
-/// # Errors
-///
-/// Returns the errors of [`stop`] and [`Error::Cancelled`].
-pub(crate) fn stop_until(
-    container: &OwnedContainer,
-    grace: Duration,
-    cancel: &Cancel,
-) -> Result<(), Error> {
-    let seconds = stop_seconds(grace);
-    let stopped = run_until(
-        stop_args(seconds, container),
-        "stop",
-        Duration::from_secs(seconds) + DOCKER_DEADLINE,
-        cancel,
-    )?;
-    if !stopped.missing() {
-        stopped.checked("stop", Some(container.service.as_str()))?;
-    }
-    Ok(())
 }
 
 /// Pulls `image` unless docker already has it, within `deadline`, and
@@ -443,388 +356,3 @@ pub(crate) fn image_config(image: &str) -> Result<ImageConfig, Error> {
         )
     })
 }
-
-/// Returns the whole seconds that `docker stop --time` gives a container
-/// for `wait`: `wait` rounded up, and at least one second, so a wait under
-/// a second never stops the container at once.
-pub(crate) fn stop_seconds(wait: Duration) -> u64 {
-    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-    seconds.max(1)
-}
-
-/// Turns off Docker's restart policy of `container`, so Docker does not
-/// restart it while phase stops and removes it. A container that docker
-/// no longer has needs nothing.
-///
-/// # Errors
-///
-/// Returns the errors of `docker version` and [`Error::Failed`].
-pub(crate) fn no_restart(container: &OwnedContainer) -> Result<(), Error> {
-    let updated = quick(
-        ["update", "--restart", "no", "--", container.id.as_str()],
-        "update",
-    )?;
-    if !updated.missing() {
-        updated.checked("update", Some(container.service.as_str()))?;
-    }
-    Ok(())
-}
-
-/// Returns the arguments of `docker stop` of `container` that waits
-/// `seconds` after the stop signal.
-fn stop_args(seconds: u64, container: &OwnedContainer) -> [String; 5] {
-    [
-        "stop".to_owned(),
-        "--time".to_owned(),
-        seconds.to_string(),
-        "--".to_owned(),
-        container.id.as_str().to_owned(),
-    ]
-}
-
-/// Returns the arguments of the `docker rm` of the container `id`, which
-/// removes its anonymous volumes with it. A named volume stays.
-pub(crate) fn rm_args(id: &str) -> Vec<&str> {
-    vec!["rm", "--force", "--volumes", "--", id]
-}
-
-/// Removes `container` and its anonymous volumes. Its named volumes
-/// always stay. A container that docker no longer has counts as removed.
-///
-/// # Errors
-///
-/// Returns the errors of `docker version` and [`Error::Failed`].
-pub(crate) fn remove(container: OwnedContainer) -> Result<(), Error> {
-    let removed = quick(rm_args(container.id.as_str()), "rm")?;
-    if !removed.missing() {
-        removed.checked("rm", Some(container.service.as_str()))?;
-    }
-    Ok(())
-}
-
-/// Runs `docker volume inspect` of `name` with `format`, and returns what
-/// it printed, or `None` when the volume does not exist.
-fn inspect_volume_with(name: &VolumeName, format: &str) -> Result<Option<String>, Error> {
-    let finished = quick(
-        ["volume", "inspect", "--format", format, "--", name.as_str()],
-        "volume inspect",
-    )?;
-    if finished.missing() {
-        return Ok(None);
-    }
-    finished.checked("volume inspect", None).map(Some)
-}
-
-/// Returns the named volume `name` of `scope` that `docker volume inspect`
-/// printed as `printed`, with the labels' format of a volume.
-///
-/// # Errors
-///
-/// Returns [`Error::Foreign`] when `name` is not a name of the scope,
-/// or its labels do not name the scope and the volume.
-pub(super) fn mint_volume(
-    scope: &Scope,
-    name: &VolumeName,
-    printed: &str,
-) -> Result<OwnedVolume, Error> {
-    let owned = name
-        .as_str()
-        .strip_prefix(&scope.volume_prefix())
-        .is_some_and(|volume| scope.owns(printed.trim_end_matches('\n'), Label::Volume, volume));
-    if owned {
-        Ok(OwnedVolume { name: name.clone() })
-    } else {
-        Err(Error::Foreign {
-            kind: "volume",
-            name: name.as_str().to_owned(),
-        })
-    }
-}
-
-/// Inspects the named volume `name` and returns it as a volume of `scope`,
-/// or `None` when it does not exist.
-///
-/// # Errors
-///
-/// Returns [`Error::Foreign`] as [`mint_volume`] describes, and the
-/// errors of `docker version` and [`Error::Failed`].
-pub(crate) fn inspect_volume(
-    scope: &Scope,
-    name: &VolumeName,
-) -> Result<Option<OwnedVolume>, Error> {
-    let format = labels_format(".Labels");
-    inspect_volume_with(name, &format)?
-        .map(|printed| mint_volume(scope, name, &printed))
-        .transpose()
-}
-
-/// Inspects `volume` again, and returns it when it still exists and is the
-/// scope's, or `None` when it does not exist.
-///
-/// # Errors
-///
-/// Returns the errors of [`inspect_volume`].
-pub(crate) fn reinspect_volume(
-    scope: &Scope,
-    volume: &OwnedVolume,
-) -> Result<Option<OwnedVolume>, Error> {
-    inspect_volume(scope, &volume.name)
-}
-
-/// Returns the named volume `name` of `scope`, after creating it with the
-/// scope's labels for the volume `key` when it does not exist. The volume
-/// is inspected again after its creation, because `docker volume create`
-/// succeeds for a volume that another program created meanwhile.
-///
-/// # Errors
-///
-/// Returns [`Error::Foreign`] when a volume with the name lacks the
-/// scope's labels, and the errors of `docker version` and
-/// [`Error::Failed`].
-pub(crate) fn ensure_volume(scope: &Scope, key: &VolumeKey) -> Result<OwnedVolume, Error> {
-    let name = scope.volume_name(key);
-    if let Some(volume) = inspect_volume(scope, &name)? {
-        return Ok(volume);
-    }
-    let mut args = vec!["volume".to_owned(), "create".to_owned()];
-    args.extend(scope.labels(Label::Volume, key.as_str()).arguments());
-    args.extend(["--".to_owned(), name.as_str().to_owned()]);
-    quick(args, "volume create")?.checked("volume create", None)?;
-    inspect_volume(scope, &name)?.ok_or_else(|| {
-        Error::unexpected(
-            "volume create",
-            None,
-            format!("docker created the volume {name} and no longer has it"),
-        )
-    })
-}
-
-/// Deletes `volume`. A volume that no longer exists counts as deleted.
-///
-/// # Errors
-///
-/// Returns the errors of `docker version` and
-/// [`Error::Failed`].
-pub(crate) fn delete_volume(volume: OwnedVolume) -> Result<(), Error> {
-    let finished = quick(["volume", "rm", "--", volume.name.as_str()], "volume rm")?;
-    if !finished.missing() {
-        finished.checked("volume rm", None)?;
-    }
-    Ok(())
-}
-
-/// Reports whether something inside a container answers on the host port
-/// `port` within `timeout`. Docker's port proxy accepts a connection to a
-/// published port before anything in the container listens, and then closes
-/// it at once, so the probe counts the port as answering only when a
-/// connection stays open for 300 ms or the container sends data. The connection gets
-/// at most 300 ms, and must then stay open for the full 300 ms or bring
-/// data, so a `timeout` too short to leave 300 ms after the connection
-/// gives no answer. [`crate::plan::probe::LEAST_PUBLISHED_PROBE_TIMEOUT`]
-/// is the shortest timeout that the plan allows for this check. It reports
-/// no answer once `cancel` is set.
-pub(crate) fn answers_within(port: u16, timeout: Duration, cancel: &Cancel) -> bool {
-    let began = now();
-    let connect = PROBE_WAIT.min(timeout.saturating_sub(PROBE_WAIT));
-    if connect.is_zero() {
-        return false;
-    }
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let Ok(mut stream) = net::connect_timeout(&address, connect) else {
-        return false;
-    };
-    if timeout.saturating_sub(began.elapsed()) < PROBE_WAIT {
-        return false;
-    }
-    let hold = PROBE_WAIT;
-    let held = now();
-    let mut byte = [0_u8; 1];
-    loop {
-        if cancel.is_cancelled() {
-            return false;
-        }
-        let left = hold.saturating_sub(held.elapsed());
-        if left.is_zero() {
-            return true;
-        }
-        if stream
-            .set_read_timeout(Some(left.min(ANSWER_POLL)))
-            .is_err()
-        {
-            return false;
-        }
-        match stream.read(&mut byte) {
-            Ok(read) => return read > 0,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) => {}
-            Err(_) => return false,
-        }
-    }
-}
-
-/// The longest that [`answers_within`] reads before it checks its cancel
-/// flag again.
-const ANSWER_POLL: Duration = Duration::from_millis(50);
-
-/// Passes the log of the container `id` to `line`, as `docker logs`
-/// prints it: the request's last `lines` lines, or the whole log when
-/// `lines` is `None`, and with `follow` each later line until the container
-/// stops, `line` breaks or the request's `cancel` is set. `line` receives
-/// whether the container wrote the line to standard error.
-///
-/// docker prints its own errors on standard error, among the container's
-/// lines. phase recognises only the lines that start with one of
-/// [`DOCKER_ERROR_PREFIXES`] as possibly docker's, and a container could
-/// print such a line too. A recognised line waits up to [`HOLD`]. When
-/// docker exits with code 1, as it does after it prints its own error,
-/// and the line is the last of standard error, the line is the failure's
-/// message and never reaches `line`. Otherwise the line reaches `line` as
-/// the container's own: when another line of standard error follows, when
-/// [`HOLD`] passes, or when docker exits in any other way. Every other line
-/// reaches `line` at once.
-///
-/// # Errors
-///
-/// Returns [`Error::Missing`] when no `docker` program is on `PATH`,
-/// [`Error::Cancelled`] once the request's `cancel` is set, and
-/// [`Error::Failed`] when docker cannot start or exits with a failure, such
-/// as for a container that docker no longer has. The failure's message is
-/// a recognised line, under the rule above, or else docker's exit status. A line that does not start with a recognised prefix never
-/// becomes the message, so a line that the container wrote, which may
-/// carry a secret, becomes it only when it imitates docker's own error
-/// and docker then exits with code 1.
-pub(crate) fn logs(
-    id: &crate::record::ContainerId,
-    request: &crate::logs::LogRequest,
-    line: &mut dyn FnMut(bool, &str) -> std::ops::ControlFlow<()>,
-) -> Result<(), Error> {
-    let (lines, follow) = (request.lines, request.follow);
-    let docker = super::command::DOCKER.as_ref();
-    logs_with(docker, id, (lines, follow), request.cancel.as_ref(), line)
-}
-
-/// The starts of the lines that docker prints for its own errors during
-/// `docker logs`, which phase keeps from the container's log when docker
-/// then fails. A line that starts with only `Error:` is not among them,
-/// because containers print such lines too.
-pub(crate) const DOCKER_ERROR_PREFIXES: [&str; 4] = [
-    "Error response from daemon:",
-    "Error: No such container:",
-    "error from daemon in stream:",
-    "Cannot connect to the Docker daemon",
-];
-
-/// The longest that [`logs`] holds back a line that may be docker's own
-/// error before it passes the line as the container's.
-pub(crate) const HOLD: Duration = Duration::from_millis(250);
-
-/// The exit code of the docker client after it prints its own error.
-const DOCKER_ERROR_EXIT: i32 = 1;
-
-/// Runs [`logs`] with `program` as the `docker` program.
-fn logs_with(
-    program: &std::ffi::OsStr,
-    id: &crate::record::ContainerId,
-    (lines, follow): (Option<usize>, bool),
-    cancel: Option<&crate::cancel::Cancel>,
-    line: &mut dyn FnMut(bool, &str) -> std::ops::ControlFlow<()>,
-) -> Result<(), Error> {
-    use std::ops::ControlFlow;
-    let tail = lines.map_or_else(|| "all".to_owned(), |lines| lines.to_string());
-    let mut args = vec!["logs".to_owned(), "--tail".to_owned(), tail];
-    if follow {
-        args.push("--follow".to_owned());
-    }
-    args.extend(["--".to_owned(), id.as_str().to_owned()]);
-    // The recognised line of standard error that may be docker's own
-    // error, with when it arrived.
-    let mut held: Option<(String, std::time::Instant)> = None;
-    // A read without follow ends once docker has printed the log, so a
-    // docker that prints nothing for the deadline of a docker command hangs.
-    let idle = (!follow).then_some(super::command::DOCKER_DEADLINE);
-    let status = {
-        let mut pass = |event: Option<(bool, &str)>| {
-            // A held line that has waited its whole hold is the
-            // container's, and so is one that another line of standard
-            // error follows.
-            let release = match event {
-                Some((true, _)) => true,
-                _ => held
-                    .as_ref()
-                    .is_some_and(|(_, since)| since.elapsed() >= HOLD),
-            };
-            if release
-                && let Some((earlier, _)) = held.take()
-                && line(true, &earlier).is_break()
-            {
-                return ControlFlow::Break(());
-            }
-            match event {
-                None => ControlFlow::Continue(()),
-                Some((false, text)) => line(false, text),
-                Some((true, text)) if is_docker_error(text) => {
-                    held = Some((text.to_owned(), crate::clock::now()));
-                    ControlFlow::Continue(())
-                }
-                Some((true, text)) => line(true, text),
-            }
-        };
-        super::command::stream_with_ticks(
-            program,
-            args,
-            "logs",
-            super::command::Watch {
-                idle,
-                tick: Some(HOLD),
-                cancel,
-            },
-            &mut pass,
-        )
-    };
-    let held = held.map(|(text, _)| text);
-    let status = match status {
-        Ok(status) => status,
-        Err(error) => {
-            if let Some(earlier) = held {
-                let _ = line(true, &earlier);
-            }
-            return Err(error);
-        }
-    };
-    match (status, held) {
-        (Some(status), Some(earlier)) if status.code() == Some(DOCKER_ERROR_EXIT) => {
-            Err(Error::failed("logs", Some(id.as_str()), earlier.clone())
-                .with_docker_line(Some(earlier)))
-        }
-        (Some(status), held) => {
-            if let Some(earlier) = held {
-                let _ = line(true, &earlier);
-            }
-            if status.success() {
-                Ok(())
-            } else {
-                Err(Error::failed(
-                    "logs",
-                    Some(id.as_str()),
-                    format!("docker logs exited with {status}"),
-                ))
-            }
-        }
-        // The sink broke, so it takes no more lines.
-        (None, _) => Ok(()),
-    }
-}
-
-/// Reports whether `text` starts like a line that docker prints for its
-/// own error, as [`DOCKER_ERROR_PREFIXES`] lists.
-fn is_docker_error(text: &str) -> bool {
-    DOCKER_ERROR_PREFIXES
-        .iter()
-        .any(|prefix| text.starts_with(prefix))
-}
-
-#[cfg(test)]
-mod tests;

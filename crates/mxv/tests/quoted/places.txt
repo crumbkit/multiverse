@@ -1512,9 +1512,9 @@ phase/src/engine/container/names/checked.rs | value | 1 | &self.0
 phase/src/engine/container/names/labels.rs | value | 1 | key
 phase/src/engine/container/names/labels.rs | value | 1 | value
 phase/src/engine/container/objects.rs | value | 1 | labels_format(".Config.Labels")
-phase/src/engine/container/objects.rs | value | 1 | name
 phase/src/engine/container/objects.rs | value | 1 | path
-phase/src/engine/container/objects.rs | value | 1 | status
+phase/src/engine/container/objects/logs.rs | value | 1 | status
+phase/src/engine/container/objects/volumes.rs | value | 1 | name
 phase/src/engine/container/runner.rs | number | 5 | code
 phase/src/engine/container/runner.rs | value | 1 | day
 phase/src/engine/container/runner.rs | value | 1 | fraction
