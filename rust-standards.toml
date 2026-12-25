@@ -184,7 +184,8 @@ purpose = "The owner and phase agreed the rule, and crates/phase/docs/design.md 
 realizations = [
     "crates/multiverse/src/lookup.rs",
     "crates/multiverse/src/template.rs",
-    "crates/multiverse/src/manifest.rs",
+    "crates/multiverse/src/manifest/read.rs",
+    "crates/multiverse/src/manifest/top_level.rs",
     "crates/multiverse/src/workspaces/disposable_set.rs",
     "crates/multiverse/src/workspaces/manifest_source.rs",
     "crates/mxv/src/verbs/new.rs",
@@ -205,7 +206,6 @@ correction = "Keep this exception while these questions stay person-only. Delete
 rule = "BASE-21"
 paths = [
   "crates/multiverse/src/error.rs",
-  "crates/multiverse/src/manifest.rs",
   "crates/multiverse/src/phase_plan.rs",
   "crates/multiverse/src/phase_plan/provided.rs",
   "crates/multiverse/src/store.rs",
@@ -215,5 +215,5 @@ paths = [
   "crates/phase/src/sandbox.rs",
 ]
 owner = "the owner"
-reason = "These 9 production files were over 1,000 lines when the exception was written. Splitting each by responsibility is work of its own, and the `file-size-ratchet` decision stops each from growing meanwhile."
+reason = "These 8 production files were over 1,000 lines when the exception was written. Splitting each by responsibility is work of its own, and the `file-size-ratchet` decision stops each from growing meanwhile."
 correction = "Split a file below 1,000 lines and remove it from this list and from OVER_THE_LINE_LIMIT in crates/mxv/tests/standards.rs in the same change. Delete the exception when the list is empty."

@@ -4,7 +4,7 @@
 
 use toml::de::{DeTable, DeValue};
 
-use super::{OWN_KEYS, PHASE_TABLES, RENAMED_TABLES, near_miss};
+use super::top_level::{OWN_KEYS, PHASE_TABLES, RENAMED_TABLES, near_miss};
 use crate::name::is_quotable;
 
 /// A top-level table of a manifest that mxv ignores although its name is

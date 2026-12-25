@@ -7,8 +7,9 @@ use std::fmt;
 use phase::AppName;
 use toml::Spanned;
 
-use super::Manifest;
 use super::raw::RawManifest;
+use super::{Errors, Manifest, ManifestError, ManifestProblem};
+use crate::name::quoted;
 use crate::printable::in_quotes;
 
 #[cfg(test)]
@@ -139,11 +140,33 @@ impl Manifest {
     }
 }
 
+/// Checks that no unit of `raw` depends on itself through a cycle.
+pub(super) fn check_cycle(errors: &Errors<'_>, raw: &RawManifest) -> Result<(), ManifestError> {
+    let Some(name) = raw_cycle(raw) else {
+        return Ok(());
+    };
+    let span = raw
+        .processes
+        .keys()
+        .chain(raw.containers.keys())
+        .find(|key| key.get_ref() == name)
+        .map(Spanned::span);
+    Err(errors.at(
+        span.as_ref(),
+        ManifestProblem::Invalid {
+            message: format!(
+                "{name_q} depends on itself through a dependency cycle",
+                name_q = quoted(name)
+            ),
+        },
+    ))
+}
+
 /// Returns a unit of `raw` that depends on itself, directly or through
 /// other units of the file, or `None`. It reads the names as the file
 /// writes them, before the check that phase accepts each one, because a
 /// cycle is reported first.
-pub(super) fn raw_cycle(raw: &RawManifest) -> Option<&str> {
+fn raw_cycle(raw: &RawManifest) -> Option<&str> {
     let processes = raw
         .processes
         .iter()

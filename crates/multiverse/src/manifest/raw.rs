@@ -20,7 +20,8 @@ use serde::de::IgnoredAny;
 use toml::Spanned;
 
 use super::secret_source::RawSecret;
-use super::{MANIFEST_VERSION, MOST_READY_SECONDS, RENAMED_TABLES, deployed, services};
+use super::top_level::RENAMED_TABLES;
+use super::{MANIFEST_VERSION, MOST_READY_SECONDS, deployed, services};
 use crate::file_schema::file_schema;
 use crate::needs::{NeedTable, ProvideTable};
 

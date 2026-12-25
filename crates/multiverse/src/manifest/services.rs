@@ -7,7 +7,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::{Errors, Manifest, ManifestError, ManifestProblem, Process, check_variable};
+use super::process::check_variable;
+use super::{Errors, Manifest, ManifestError, ManifestProblem, Process};
 use crate::name::{is_unit_name, quoted};
 use crate::phase_plan::PHASE_SETS;
 use crate::service::native::postgres;
