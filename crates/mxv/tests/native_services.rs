@@ -3175,3 +3175,217 @@ fn up_of_a_process_with_a_service_unit_at_a_terminal_asks_what_up_of_the_process
     assert_asks_for_both_kinds(&alone);
     assert_eq!(mixed, alone);
 }
+
+/// Returns what [`postgres_directory`] does, or `None`, and says that the
+/// test skips, when that PostgreSQL lacks pgvector and
+/// `MXV_REQUIRE_HOST_BINARIES` is unset.
+fn vector_directory(test: &str) -> Option<PathBuf> {
+    let postgres = postgres_directory(test)?;
+    let shown = Command::new(postgres.join("initdb"))
+        .args(["--show", "-D", "/dev/null/mxv", "--no-locale"])
+        .env_clear()
+        .env("PATH", PATH)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stderr).into_owned();
+    let share = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("share_path="))
+        .unwrap_or_else(|| panic!("initdb printed no share_path: {shown}"));
+    let control = Path::new(share).join("extension/vector.control");
+    if control.is_file() {
+        return Some(postgres);
+    }
+    assert!(
+        std::env::var_os("MXV_REQUIRE_HOST_BINARIES").is_none(),
+        "{test}: {} does not exist",
+        control.display()
+    );
+    println!("skipping {test}: {} does not exist", control.display());
+    None
+}
+
+/// Returns the postgres service `db`, which names pgvector when `vector` is
+/// set, with the process `web`, which needs it, followed by `rest`.
+fn vector_manifest(vector: bool, rest: &str) -> String {
+    let extensions = if vector {
+        "extensions = [\"vector\"]\n"
+    } else {
+        ""
+    };
+    format!(
+        "[service.db]\nkind = \"postgres\"\n{extensions}env = {{ DB_URL = \"{{url}}\" }}\n\n{}{rest}",
+        saving_process("web", &["db"])
+    )
+}
+
+/// Runs `up` of the workspace `name` with `manifest` as its `mxv.toml`, and
+/// returns the exit code and the document.
+fn up_with(setup: &Setup, name: &str, manifest: &str) -> (i32, Value) {
+    fs::write(setup.checkout(name).join("mxv.toml"), manifest).unwrap();
+    setup.json(&["up", "-w", name])
+}
+
+/// Returns a query of `web` on the database `db` of the workspace `name`,
+/// whose processes run.
+fn as_web(setup: &Setup, postgres: &Path, name: &str) -> impl Fn(&str) -> Result<String, String> {
+    let (port, password) = login(&setup.saved_in(name, "web.env"), "DB_URL");
+    let postgres = postgres.to_path_buf();
+    move |sql| run_as(&postgres, &port, "web", "db", &password, sql)
+}
+
+/// The query of the schema and owner of pgvector, which is empty without it.
+const VECTOR: &str = "SELECT extnamespace::regnamespace || ' ' || extowner::regrole::text FROM pg_extension WHERE extname = 'vector'";
+
+/// The answer to [`VECTOR`] once mxv created pgvector.
+const CREATED: &str = "public \"mxv-admin\"";
+
+#[test]
+fn a_process_uses_a_vector_column_and_its_own_create_extension_succeeds() {
+    let Some(postgres) = vector_directory("a_process_uses_a_vector_column") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-vector";
+    let script = "set -e\npsql -X -q -tA -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector' -c 'CREATE TABLE items (place vector(3))' -c 'CREATE INDEX ON items USING hnsw (place vector_l2_ops)' -c \"INSERT INTO items VALUES ('[1,2,3]'), ('[4,6,3]')\" -c \"SELECT place <-> '[1,2,3]' FROM items ORDER BY 1\" > distances.txt\necho checked\ntrap 'exit 0' TERM\nsleep 600 & wait";
+    let manifest = format!(
+        "[service.db]\nkind = \"postgres\"\nextensions = [\"vector\"]\nenv = {{ DB_URL = \"{{url}}\" }}\n\n[processes.web]\nargv = [\"sh\", \"-c\", {}]\nneeds = [\"db\"]\nready = {{ log = \"^checked$\", timeout_seconds = 120 }}\n",
+        toml_string(script)
+    );
+    setup.workspace(name, &manifest);
+
+    let (exit, document) = setup.json(&["up", "-w", name]);
+
+    assert_eq!(exit, 0, "{document}");
+    let distances = fs::read_to_string(setup.checkout(name).join("distances.txt")).unwrap();
+    assert_eq!(distances, "0\n5\n");
+}
+
+#[test]
+fn naming_an_extension_creates_it_beside_the_rows_and_removing_the_name_keeps_both() {
+    let Some(postgres) = vector_directory("naming_an_extension_creates_it") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-vector-later";
+    setup.workspace(name, &vector_manifest(false, ""));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let web = as_web(&setup, &postgres, name);
+    web("CREATE TABLE notes (id int); INSERT INTO notes VALUES (7)").unwrap();
+    assert_eq!(web(VECTOR).as_deref(), Ok(""));
+    let refused = web("CREATE EXTENSION vector").unwrap_err();
+    assert!(refused.contains("permission denied"), "{refused}");
+
+    let (exit, document) = up_with(&setup, name, &vector_manifest(true, ""));
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(VECTOR).as_deref(), Ok(CREATED));
+    web("ALTER TABLE notes ADD place vector(2); UPDATE notes SET place = '[1,2]'").unwrap();
+    let rows = || web("SELECT id, place FROM notes");
+    assert_eq!(rows().as_deref(), Ok("7|[1,2]"));
+
+    let (exit, document) = up_with(&setup, name, &vector_manifest(false, ""));
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(VECTOR).as_deref(), Ok(CREATED));
+    assert_eq!(rows().as_deref(), Ok("7|[1,2]"));
+}
+
+#[test]
+fn an_app_that_set_a_role_and_read_only_on_its_database_still_gets_the_extension() {
+    let Some(postgres) = vector_directory("an_app_that_set_a_role_and_read_only") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-vector-settings";
+    setup.workspace(name, &vector_manifest(false, ""));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let web = as_web(&setup, &postgres, name);
+    for setting in [
+        "role = 'mxv-db-db'",
+        "search_path = 'nowhere'",
+        "default_transaction_read_only = on",
+    ] {
+        web(&format!("ALTER DATABASE db SET {setting}")).unwrap();
+    }
+
+    let (exit, document) = up_with(&setup, name, &vector_manifest(true, ""));
+
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(VECTOR).as_deref(), Ok(CREATED));
+}
+
+#[test]
+fn a_type_named_like_the_extension_fails_up_and_starts_no_process_until_it_is_gone() {
+    let Some(postgres) = vector_directory("a_type_named_like_the_extension") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-vector-clash";
+    setup.workspace(name, &vector_manifest(false, ""));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    as_web(&setup, &postgres, name)("CREATE TYPE vector AS (x int)").unwrap();
+    let late = saving_process("late", &["db"]);
+
+    let (exit, document) = up_with(&setup, name, &vector_manifest(true, &late));
+
+    assert_eq!(exit, 1, "{document}");
+    assert_exited_naming_the_log(&document, "mxv-provision");
+    let log = fs::read_to_string(document["fields"]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("type \"vector\" already exists"), "{log}");
+    assert!(!setup.checkout(name).join("late.env").exists());
+
+    // Without the name, `up` starts the app, which drops its type.
+    let (exit, document) = up_with(&setup, name, &vector_manifest(false, ""));
+    assert_eq!(exit, 0, "{document}");
+    let web = as_web(&setup, &postgres, name);
+    web("DROP TYPE vector").unwrap();
+    let (exit, document) = up_with(&setup, name, &vector_manifest(true, &late));
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(VECTOR).as_deref(), Ok(CREATED));
+    assert!(setup.checkout(name).join("late.env").exists());
+}
+
+#[test]
+fn a_provisioning_that_ends_before_the_extension_creates_it_at_the_next_up() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let Some(postgres) = vector_directory("a_provisioning_that_ends_before_the_extension") else {
+        return;
+    };
+    // A PostgreSQL whose psql, while the file `dies` exists, runs all but
+    // the extension's statement and then fails.
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    for program in ["postgres", "initdb"] {
+        symlink(postgres.join(program), bin.path().join(program)).unwrap();
+    }
+    let dies = bin.path().join("dies");
+    let psql = bin.path().join("psql");
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{dies}' ]; then /usr/bin/sed '/^CREATE EXTENSION/d' | '{real}' \"$@\" || exit; exit 9; fi\nexec '{real}' \"$@\"\n",
+        dies = dies.display(),
+        real = postgres.join("psql").display()
+    );
+    fs::write(&psql, script).unwrap();
+    fs::set_permissions(&psql, fs::Permissions::from_mode(0o755)).unwrap();
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-pg-vector-dies";
+    setup.workspace(name, &vector_manifest(false, ""));
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let web = as_web(&setup, &postgres, name);
+    web("CREATE TABLE notes (id int); INSERT INTO notes VALUES (7)").unwrap();
+    fs::write(&dies, "").unwrap();
+
+    let (exit, document) = up_with(&setup, name, &vector_manifest(true, ""));
+
+    assert_eq!(exit, 1, "{document}");
+    assert_exited_naming_the_log(&document, "mxv-provision");
+    fs::remove_file(&dies).unwrap();
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(web(VECTOR).as_deref(), Ok(CREATED));
+    assert_eq!(web("SELECT id FROM notes").as_deref(), Ok("7"));
+}

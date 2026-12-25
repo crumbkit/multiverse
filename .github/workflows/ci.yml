@@ -95,7 +95,7 @@ jobs:
           docker pull --quiet busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
           docker tag busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec busybox:1.37.0
       # The host servers that mxv runs from PATH: the PostgreSQL of the
-      # runner's image, Redis 7.2.17, and Mailpit 1.27.6, mxv's floor,
+      # runner's image with the pgvector package of its major version, Redis 7.2.17, and Mailpit 1.27.6, mxv's floor,
       # checked against the sha256 of its GitHub release asset. The step
       # builds redis-server and redis-cli from Redis's release tarball,
       # because Ubuntu 24.04's own redis-server is 7.0, older than mxv's
@@ -112,7 +112,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql
-          ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1 >> "$GITHUB_PATH"
+          bin="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)"
+          echo "$bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y -qq "postgresql-$(basename "$(dirname "$bin")")-pgvector"
           curl -fsSL -o "$RUNNER_TEMP/mailpit.tar.gz" https://github.com/axllent/mailpit/releases/download/v1.27.6/mailpit-linux-amd64.tar.gz
           echo "89ed051c24045f7fd2d6097fa27ae24911ba3408c1fb6c79ebf738321e325f70  $RUNNER_TEMP/mailpit.tar.gz" | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/host-bin" "$RUNNER_TEMP/redis"
@@ -234,7 +236,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -qq postgresql-18
+          sudo apt-get install -y -qq postgresql-18 postgresql-18-pgvector
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: postgresql version
         run: postgres --version | grep -q '(PostgreSQL) 18\.'
@@ -242,6 +244,9 @@ jobs:
         run: >-
           cargo nextest run --locked -p mxv --test native_services
           -E 'not test(/redis|smtp|inbox/)'
+        env:
+          # A PostgreSQL or a pgvector that is missing fails the tests here.
+          MXV_REQUIRE_HOST_BINARIES: "1"
 
   # Reports whether a pull request changes phase's sandbox, whose Seatbelt
   # tests run only on macOS: the sandbox's own files, exec's sandbox and its
