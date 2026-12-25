@@ -28,6 +28,34 @@ workspace may need to act on.
     `Runs::read_task_secrets`, `TaskStart::with_secrets`, `Exec::left_out` and
     `UnrunnableKind::TaskSecret` are new.
 
+### Changed
+
+- `mxv archive -w NAME --yes` is now how to finish with a workspace, and no
+  longer refuses a path that only the repository's `mxv.toml` declares
+  disposable.
+  - It deletes browser-test output as it deletes build output: each ignored
+    directory named `test-results`, `playwright-report` or `blob-report`,
+    declared or not. The result names each one with its size, and restore does
+    not bring it back. Before, an undeclared one was kept and restored.
+  - It keeps every other such path in the archive, and restore writes it back.
+  - `mxv sweep`, the sweep of `mxv new`, and `mxv clean` do the same when they
+    archive, so they no longer skip such a workspace. The archives of `mxv
+    reclaim` keep browser-test output. The questions do not change.
+  - `mxv archive --dry-run --yes` shows what `--yes` does. A dry run without it
+    names what `--yes` would do otherwise, also in the new JSON field `with_yes`.
+  - The code `mxv::archive::manifest_disposable` is gone.
+    `mxv::archive::record_too_large` names the directory with the most files, in
+    the new field `largest`.
+  - The skill, the README, the help and the `AGENTS.md` of a workspace teach
+    `mxv archive` as the way to finish.
+- multiverse: `ArchiveOptions` gains `test_output` and `declared`, whose
+  defaults keep its behaviour, and `ArchiveRefusal::RecordTooLarge` gains
+  `largest`. `TestOutput`, `DeclaredPaths`, `TEST_OUTPUT` and
+  `DisposableSet::test_output` are new.
+- `mxv archive` takes an `AGENTS.md` that an earlier mxv wrote for one that mxv
+  wrote, and `mxv restore` writes the file again. Before, `mxv archive` kept such
+  a file as one that you edited, and `mxv restore` put it back as it was.
+
 ### Fixed
 
 - `mxv up` starts a unit whose starmap file has a `[groups.<name>]` table that

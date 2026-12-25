@@ -21,7 +21,7 @@ mod unkeepable;
 
 pub(crate) use restoring::restore_changed;
 use restoring::restore_steps;
-use unkeepable::{manifest_disposable, new_mirror, unkeepable, unusable};
+use unkeepable::{new_mirror, unkeepable, unusable};
 
 /// What the removal of an archive deletes.
 pub(crate) const ARCHIVE_GOES: &str = "the archive with the commits, the uncommitted work and the files that only it holds, and, when its workspace is gone, the service data of that workspace and the secrets that mxv saved for it in the login Keychain";
@@ -93,12 +93,21 @@ pub(super) fn steps(failure: &ArchiveFailure) -> Steps {
         }
         ArchiveFailure::WorkspaceRemoved { name }
         | ArchiveFailure::RenameUnfinished { name, .. } => Recovery::Run(repair(name)).into(),
-        ArchiveFailure::ManifestDisposable { name, given, .. } => manifest_disposable(name, *given),
-        ArchiveFailure::RecordTooLarge { name, given, .. } => again(
-            "move some of the workspace's extra or ignored files out of it",
-            *given,
-            &archive(name),
-        ),
+        ArchiveFailure::RecordTooLarge {
+            name,
+            largest,
+            given,
+            ..
+        } => {
+            let most = largest.as_ref().map_or_else(String::new, |largest| {
+                format!(", most of which are in {},", in_quotes(largest))
+            });
+            again(
+                format!("move some of the workspace's extra or ignored files{most} out of it"),
+                *given,
+                &archive(name),
+            )
+        }
         ArchiveFailure::VolumesInUse {
             name,
             workspace,

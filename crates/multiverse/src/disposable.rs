@@ -29,8 +29,11 @@ use std::fmt;
 
 use crate::workspaces::DISPOSABLE;
 
+mod test_output;
 #[cfg(test)]
 mod tests;
+
+pub use test_output::TEST_OUTPUT;
 
 /// The name of the directory that a new workspace never clones, because a
 /// build of the checkout's own sources writes it.

@@ -54,6 +54,7 @@ impl ArchiveArgs {
             yes: Yes::default(),
             unattended: true,
             keeps_units: false,
+            keeps_test_output: false,
         }
     }
 }

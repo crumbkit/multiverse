@@ -185,3 +185,28 @@ fn the_skill_checks_the_grants_of_the_agents_workspace_and_passes_optional_secre
     assert!(!text.contains("`mxv grant --list`"), "{text}");
     assert!(text.contains("it starts without it"), "{text}");
 }
+
+#[test]
+fn the_mxv_skill_finishes_with_archive_yes() {
+    let home = home();
+
+    let output = mxv(home.path(), &["skills", "print"]).success();
+
+    let text = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    let (_, finish) = text.split_once("## Finish with a workspace").unwrap();
+    let (finish, _) = finish.split_once("\n## ").unwrap();
+    assert!(
+        finish
+            .trim_start()
+            .starts_with("`mxv archive -w NAME --yes` finishes a workspace"),
+        "{finish}"
+    );
+    for words in [
+        "browser-test output",
+        "`mxv restore NAME`",
+        "run it again",
+        "only for work to throw away",
+    ] {
+        assert!(finish.contains(words), "{words}: {finish}");
+    }
+}

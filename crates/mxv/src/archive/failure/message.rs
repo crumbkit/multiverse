@@ -184,11 +184,6 @@ impl fmt::Display for ArchiveFailure {
                 formatter,
                 "the archive of {name} stopped before it finished, and its workspace was removed, so mxv cannot finish it; a repair moves it aside and deletes nothing, and no restore then brings it back"
             ),
-            Self::ManifestDisposable { name, paths, .. } => write!(
-                formatter,
-                "archiving {name} would delete {}, which only the repository's mxv.toml declares disposable, and --yes alone does not delete such paths",
-                crate::question::listed(paths)
-            ),
             Self::RecordTooLarge {
                 name, bytes, most, ..
             } => write!(

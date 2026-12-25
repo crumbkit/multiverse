@@ -213,13 +213,15 @@ type Repaired = (Vec<(String, Result<CleanRow, crumbkit::Error>)>, u64);
 /// Runs the repair pass that `repairs` planned, or reports it on a dry
 /// run, and returns a row for each archive that it finished, a failure for
 /// each archive or leftover that it could not finish or delete, and the
-/// bytes that the deletions freed.
+/// bytes that the deletions freed. The archives of a `reclaim` keep
+/// browser-test output.
 pub(super) fn run(
     output: &mut crumbkit::Run,
     environment: &Environment,
     workspaces: &Workspaces<Git>,
     repairs: &Repairs,
     planned: bool,
+    reclaim: bool,
     served: &mut Served,
 ) -> Repaired {
     let mut rows = Vec::new();
@@ -234,7 +236,7 @@ pub(super) fn run(
                 ),
             ))
         } else {
-            archive::archive(output, environment, &ArchiveArgs::idle(name), served).map(|_| {
+            archive::archive(output, environment, &ArchiveArgs::idle(name, reclaim), served).map(|_| {
                 finish_row(
                     name,
                     CleanState::Finished,

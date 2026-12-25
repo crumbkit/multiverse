@@ -48,7 +48,7 @@ pub use codes::{
     WORKSPACE_TRANSITION_REFUSED, WORKSPACE_WORKTREE_KIND, WORKSPACE_WRONG_LOCK,
 };
 pub(crate) use recovery::GIT;
-pub(crate) use removal::{RemoveFlags, clean_words, volumes_kept};
+pub(crate) use removal::{RemoveFlags, volumes_kept};
 
 /// Returns what `failure` gives its caller: its code and exit code on the
 /// first line, then its recovery, each alternative and each field on a line

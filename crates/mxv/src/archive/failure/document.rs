@@ -6,9 +6,9 @@ use multiverse::{MirrorLoss, in_quotes};
 
 use super::message::item_line;
 use super::{
-    ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MANIFEST_DISPOSABLE,
-    ARCHIVE_MIRROR_MISSING, ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED,
-    ARCHIVE_PINS_GONE, ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
+    ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
+    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
+    ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
     ArchiveFailure, RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING,
     RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
@@ -31,7 +31,6 @@ impl ArchiveFailure {
         ARCHIVE_PINS_GONE,
         ARCHIVE_WORKSPACE_REMOVED,
         ARCHIVE_RENAME_UNFINISHED,
-        ARCHIVE_MANIFEST_DISPOSABLE,
         ARCHIVE_RECORD_TOO_LARGE,
         ARCHIVE_VOLUMES_IN_USE,
         ARCHIVE_CHANGED,
@@ -63,7 +62,6 @@ impl Failure for ArchiveFailure {
             Self::PinsGone { .. } => ARCHIVE_PINS_GONE,
             Self::WorkspaceRemoved { .. } => ARCHIVE_WORKSPACE_REMOVED,
             Self::RenameUnfinished { .. } => ARCHIVE_RENAME_UNFINISHED,
-            Self::ManifestDisposable { .. } => ARCHIVE_MANIFEST_DISPOSABLE,
             Self::RecordTooLarge { .. } => ARCHIVE_RECORD_TOO_LARGE,
             Self::VolumesInUse { .. } => ARCHIVE_VOLUMES_IN_USE,
             Self::Changed { .. } | Self::WorkspaceChanged { .. } => ARCHIVE_CHANGED,
@@ -138,10 +136,7 @@ impl Failure for ArchiveFailure {
             Self::RenameUnfinished { name: of, other } => {
                 vec![name(of), Field::new("other", other)]
             }
-            Self::ManifestDisposable {
-                name: of, paths, ..
-            }
-            | Self::IgnoredDamaged {
+            Self::IgnoredDamaged {
                 name: of, paths, ..
             }
             | Self::IgnoredTaken {
@@ -156,12 +151,17 @@ impl Failure for ArchiveFailure {
                 name: of,
                 bytes,
                 most,
+                largest,
                 ..
-            } => vec![
-                name(of),
-                Field::new("bytes", bytes.to_string()),
-                Field::new("most", most.to_string()),
-            ],
+            } => {
+                let mut fields = vec![
+                    name(of),
+                    Field::new("bytes", bytes.to_string()),
+                    Field::new("most", most.to_string()),
+                ];
+                fields.extend(largest.iter().map(|largest| Field::new("largest", largest)));
+                fields
+            }
             Self::VolumesInUse {
                 name: of,
                 workspace,

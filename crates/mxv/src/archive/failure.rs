@@ -17,9 +17,9 @@ mod steps;
 pub(crate) use asked::tests::texts as repair_texts;
 pub(crate) use asked::{Asked, Given, lost as lost_holders};
 pub use codes::{
-    ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MANIFEST_DISPOSABLE,
-    ARCHIVE_MIRROR_MISSING, ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED,
-    ARCHIVE_PINS_GONE, ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
+    ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
+    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
+    ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
     RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING,
     RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
@@ -145,16 +145,6 @@ pub(crate) enum ArchiveFailure {
         /// The name of the other record.
         other: String,
     },
-    /// `--yes` with paths that only a repository's `mxv.toml` declares
-    /// disposable.
-    ManifestDisposable {
-        /// The workspace's name.
-        name: String,
-        /// The paths.
-        paths: Vec<String>,
-        /// What the caller gave.
-        given: Given,
-    },
     /// The record would be larger than a record may be.
     RecordTooLarge {
         /// The workspace's name.
@@ -163,6 +153,9 @@ pub(crate) enum ArchiveFailure {
         bytes: u64,
         /// The largest record, in bytes.
         most: u64,
+        /// The directory that holds the most of the files that the record
+        /// lists, relative to the workspace's directory.
+        largest: Option<String>,
         /// What the caller gave.
         given: Given,
     },

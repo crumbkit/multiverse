@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::archive::admit::ArchiveRefusal;
+use crate::archive::admit::{ArchiveRefusal, DeclaredPaths, TestOutput};
 use crate::archive::ignored::{self, IgnoredEntry, IgnoredKind, IgnoredSource};
 use crate::archive::record::now;
 use crate::archive::root::{RootEntry, RootKind, Scanned};
@@ -28,6 +28,11 @@ pub struct ArchiveOptions {
     /// The largest file of a checkout's uncommitted work that the archive
     /// keeps, in bytes. A larger file cannot be kept.
     pub max_file: u64,
+    /// What the archive does with browser-test output.
+    pub test_output: TestOutput,
+    /// What the archive does with each other path that only a repository's
+    /// `mxv.toml` declares disposable.
+    pub declared: DeclaredPaths,
 }
 
 impl Default for ArchiveOptions {
@@ -37,14 +42,18 @@ impl Default for ArchiveOptions {
 }
 
 impl ArchiveOptions {
-    /// Returns the options with `--force` as given, and the largest file
-    /// [`ARCHIVE_MAX_FILE`].
+    /// Returns the options with `--force` as given, the largest file
+    /// [`ARCHIVE_MAX_FILE`], and what a question of `mxv archive` names: no
+    /// browser-test output goes for its name, and each path that only a
+    /// repository's `mxv.toml` declares disposable goes.
     #[must_use]
     pub const fn new(force: bool, containers_ran: bool) -> Self {
         Self {
             force,
             containers_ran,
             max_file: ARCHIVE_MAX_FILE,
+            test_output: TestOutput::AsDeclared,
+            declared: DeclaredPaths::Delete,
         }
     }
 
@@ -53,6 +62,21 @@ impl ArchiveOptions {
     #[must_use]
     pub const fn with_max_file(mut self, bytes: u64) -> Self {
         self.max_file = bytes;
+        self
+    }
+
+    /// Returns the options with `test_output` for browser-test output.
+    #[must_use]
+    pub const fn with_test_output(mut self, test_output: TestOutput) -> Self {
+        self.test_output = test_output;
+        self
+    }
+
+    /// Returns the options with `declared` for each other path that only a
+    /// repository's `mxv.toml` declares disposable.
+    #[must_use]
+    pub const fn with_declared(mut self, declared: DeclaredPaths) -> Self {
+        self.declared = declared;
         self
     }
 }

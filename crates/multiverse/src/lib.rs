@@ -64,13 +64,13 @@ mod workspaces;
 pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveHook, ArchiveId, ArchiveOptions,
     ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState,
-    ArchivedCheckout, ArchivedOrigin, ArchivedRemoval, Archives, FileStatus, HOST_ARCHIVE_VERSION,
-    HookError, HostFile, IgnoredEntry, IgnoredKind, IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash,
-    KeptWip, LostPin, MOST_HOST_FILE_BYTES, MOST_HOST_FILES, MirrorLoss, NO_HOST_ARCHIVE_VERSION,
-    OLDER_ARCHIVE_VERSION, OtherFiles, PortChange, PutBack, RestoreMark, RestoreOptions,
-    RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, RootEntry, RootKind,
-    StoppedBranch, StoppedRestore, Uncommitted, Unkeepable, Unkept, UnkeptKind, Unrestored,
-    UnusableReason, WIP_MESSAGE, path_is_free,
+    ArchivedCheckout, ArchivedOrigin, ArchivedRemoval, Archives, DeclaredPaths, FileStatus,
+    HOST_ARCHIVE_VERSION, HookError, HostFile, IgnoredEntry, IgnoredKind, IgnoredSource,
+    KEPT_NAMESPACE, Kept, KeptStash, KeptWip, LostPin, MOST_HOST_FILE_BYTES, MOST_HOST_FILES,
+    MirrorLoss, NO_HOST_ARCHIVE_VERSION, OLDER_ARCHIVE_VERSION, OtherFiles, PortChange, PutBack,
+    RestoreMark, RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal,
+    Restored, RootEntry, RootKind, StoppedBranch, StoppedRestore, TestOutput, Uncommitted,
+    Unkeepable, Unkept, UnkeptKind, Unrestored, UnusableReason, WIP_MESSAGE, path_is_free,
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames,
@@ -81,6 +81,7 @@ pub use crate::disk::service_data::{ServiceData, ServiceSecret};
 pub use crate::disk::{Cleaned, DiskUsage, DisposablePath, FailedPath, KeptPath};
 pub use crate::disposable::{
     BadGlob, CLONE_NEVER, DEFAULT_CLONE_ON_NEW, DisposableSet, DisposableSource, PathGlob,
+    TEST_OUTPUT,
 };
 pub use crate::error::{Error, SshRefusal};
 pub use crate::file_schema::file_schema;

@@ -55,6 +55,8 @@ pub struct Host {
     labels: LabelPrefix,
     /// The text of a workspace's `AGENTS.md`.
     agents_text: fn(&Workspace, &[String]) -> String,
+    /// The other texts that earlier releases wrote as that `AGENTS.md`.
+    earlier_agents_texts: fn(&Workspace, &[String]) -> Vec<String>,
 }
 
 impl Default for Host {
@@ -75,6 +77,7 @@ impl Host {
             proxy_domain: Cow::Borrowed("mxv.localhost"),
             labels: LabelPrefix::mxv(),
             agents_text: crate::record::agents_text,
+            earlier_agents_texts: crate::record::earlier_agents_texts,
         }
     }
 
@@ -94,6 +97,7 @@ impl Host {
             proxy_domain: Cow::Owned(format!("{name}.localhost")),
             labels,
             agents_text: generic_agents_text,
+            earlier_agents_texts: |_, _| Vec::new(),
             name,
         })
     }
@@ -167,6 +171,7 @@ impl Host {
     #[must_use]
     pub fn with_agents_text(mut self, text: fn(&Workspace, &[String]) -> String) -> Self {
         self.agents_text = text;
+        self.earlier_agents_texts = |_, _| Vec::new();
         self
     }
 
@@ -274,6 +279,19 @@ impl Host {
     #[must_use]
     pub fn agents_text(&self, workspace: &Workspace, origins: &[String]) -> String {
         (self.agents_text)(workspace, origins)
+    }
+
+    /// Returns every text that this release or an earlier one writes as the
+    /// `AGENTS.md` of `workspace`, whose checkouts' origin URLs are
+    /// `origins`. A file that holds any other text is the person's.
+    pub(crate) fn written_agents_texts(
+        &self,
+        workspace: &Workspace,
+        origins: &[String],
+    ) -> Vec<String> {
+        let mut texts = vec![self.agents_text(workspace, origins)];
+        texts.extend((self.earlier_agents_texts)(workspace, origins));
+        texts
     }
 }
 

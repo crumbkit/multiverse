@@ -15,6 +15,7 @@ use crate::failures::MxvFailure;
 
 pub(crate) mod failure;
 mod listing;
+mod options;
 mod outsider;
 mod remove;
 mod restore;
@@ -28,21 +29,22 @@ mod text;
 
 pub(crate) use failure::ArchiveFailure;
 pub use failure::{
-    ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MANIFEST_DISPOSABLE,
-    ARCHIVE_MIRROR_MISSING, ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED,
-    ARCHIVE_PINS_GONE, ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
+    ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MIRROR_MISSING,
+    ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE,
+    ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
     RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING,
     RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
     RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED,
 };
 pub(crate) use listing::{list, row};
+pub(crate) use options::options;
 pub(crate) use outsider::outside_reason;
 pub(crate) use remove::remove;
 pub(crate) use restore::restore;
 use restore_result::RestoreResult;
 use result::ArchiveResult;
-pub(crate) use run::{archive, options};
+pub(crate) use run::archive;
 
 /// The document that `mxv archive` prints.
 pub(crate) const ARCHIVE: Document<Prose<ArchiveResult>> = Document::new(
@@ -92,6 +94,11 @@ pub(crate) struct ArchiveArgs {
     /// stopping the units, as `mxv clean` archives an idle workspace.
     #[arg(skip)]
     pub(crate) keeps_units: bool,
+
+    /// Whether the archive keeps browser-test output that no question names,
+    /// as `mxv reclaim` does, whose run no person confirms.
+    #[arg(skip)]
+    pub(crate) keeps_test_output: bool,
 }
 
 impl ArchiveArgs {

@@ -15,8 +15,10 @@ use crate::workspaces::{Allow, Fate, Mode, Removal, RemovalPlan, Workspaces};
 
 mod checkout;
 mod ignored_files;
+mod largest;
 mod plan;
 mod refusal;
+mod settle;
 mod submodules;
 
 #[cfg(test)]
@@ -24,6 +26,7 @@ pub(super) use plan::RecordStart;
 pub(super) use plan::record_start;
 pub use plan::{ArchiveOptions, ArchivePlan, ArchivePlanned, Uncommitted};
 pub use refusal::{ArchiveRefusal, FileStatus, Unkeepable, Unkept, UnkeptKind};
+pub use settle::{DeclaredPaths, TestOutput};
 pub(super) use submodules::submodule_items;
 
 /// What the records say about an archive of one name.
@@ -138,14 +141,18 @@ impl<B: Backend> Workspaces<B> {
             return Ok(refused);
         }
         let mut warnings = Vec::new();
-        let removal = match self.classify(name)? {
+        let mut removal = match self.classify(name)? {
             Ok(removal) => removal,
             Err(refused) => return Ok(refused),
         };
+        // A refusal offers an archive with `--force`, which deletes each of
+        // these whatever this archive does with them.
+        let declared = removal.manifest.clone();
+        settle::settle(&mut removal, options);
         // The removal plans the disposable directories again after the
         // checkouts are gone and finds none, so the result takes what this
         // plan measures while they stand.
-        let disposable = self.disk_usage(&workspace)?.disposable;
+        let disposable = self.measured(&workspace, &removal)?;
         // The archive record's id comes first, because the pins that an
         // earlier run made carry it, and then the id that the workspace's
         // state names, which a run that stopped before it wrote the record
@@ -206,7 +213,7 @@ impl<B: Backend> Workspaces<B> {
             let kept = self.kept(workspace.kind, planned, head.branch.as_deref())?;
             checkouts.push(self.archived(planned, head, commit, local_only, kept, &id)?);
         }
-        let generated = self.generated_agents(&workspace)?;
+        let generated = self.written_agents(&workspace)?;
         let scanned = root::scan(
             &workspace,
             &generated,
@@ -225,7 +232,7 @@ impl<B: Backend> Workspaces<B> {
             );
         }
         if !options.force && !unkeepable.is_empty() {
-            unkeepable.manifest.clone_from(&removal.manifest);
+            unkeepable.manifest = declared;
             return Ok(ArchivePlanned::Refused(ArchiveRefusal::Unkeepable(
                 Box::new(unkeepable),
             )));
@@ -251,11 +258,13 @@ impl<B: Backend> Workspaces<B> {
             warnings,
             start,
         };
+        let largest = largest::largest(&plan, &scanned);
         let bytes = plan.predicted_bytes(name, scanned)?;
         if bytes > MOST_RECORD_BYTES {
             return Ok(ArchivePlanned::Refused(ArchiveRefusal::RecordTooLarge {
                 bytes,
                 most: MOST_RECORD_BYTES,
+                largest,
             }));
         }
         Ok(ArchivePlanned::Ready(Box::new(plan)))

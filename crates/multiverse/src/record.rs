@@ -22,6 +22,7 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use agents::earlier_agents_texts;
 pub use agents::{AGENTS_FILE, agents_text};
 pub use checkout::{BackendKind, Checkout, Made};
 pub use host_data::{

@@ -804,7 +804,10 @@ fn the_question_of_clean_shows_each_path_it_deletes_without_a_raw_control_or_for
     let question = setup.question(&["clean", "triage", "--idle", "0s"]);
 
     assert_escaped(&question);
-    assert_eq!(question.lines().count(), 1, "{question:?}");
+    // The second line asks about the archive of the merged workspace.
+    let lines: Vec<&str> = question.lines().collect();
+    assert_eq!(lines.len(), 2, "{question:?}");
+    assert!(lines[1].starts_with("Archive triage ("), "{question:?}");
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 
@@ -945,7 +948,7 @@ fn a_write_path_with_an_escape_sequence_is_refused_before_the_grant_question() {
 }
 
 #[test]
-fn the_refusals_of_remove_and_archive_with_yes_escape_a_line_separator_in_a_path() {
+fn a_refused_removal_and_an_archive_with_yes_escape_a_line_separator_in_a_path() {
     let setup = Setup::new();
     let checkout = setup.checkout();
     write(
@@ -961,9 +964,10 @@ fn the_refusals_of_remove_and_archive_with_yes_escape_a_line_separator_in_a_path
     write(&checkout.join(".git/info/exclude"), "li*ne/\n");
     write(&checkout.join("li\u{2028}ne/output"), "built");
 
-    for args in [
-        ["remove", "triage", "--yes"].as_slice(),
-        &["archive", "-w", "triage", "--yes"],
+    // The removal refuses the path, and the archive keeps it.
+    for (args, exit) in [
+        (["remove", "triage", "--yes"].as_slice(), 1),
+        (&["archive", "-w", "triage", "--yes"], 0),
     ] {
         let output = setup
             .with_variables(Command::new(env!("CARGO_BIN_EXE_mxv")))
@@ -971,13 +975,14 @@ fn the_refusals_of_remove_and_archive_with_yes_escape_a_line_separator_in_a_path
             .timeout(DEADLINE)
             .output()
             .unwrap();
-        let refusal = String::from_utf8(output.stderr).unwrap();
-        assert!(!output.status.success(), "{args:?}: {refusal}");
-        assert!(
-            refusal.contains("app: li\\u{2028}ne/"),
-            "{args:?}: {refusal:?}"
+        let printed = format!(
+            "{}{}",
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap()
         );
-        assert!(!refusal.contains('\u{2028}'), "{args:?}: {refusal:?}");
+        assert_eq!(output.status.code(), Some(exit), "{args:?}: {printed}");
+        assert!(printed.contains("li\\u{2028}ne/"), "{args:?}: {printed:?}");
+        assert!(!printed.contains('\u{2028}'), "{args:?}: {printed:?}");
     }
 }
 

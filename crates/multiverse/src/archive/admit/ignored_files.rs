@@ -15,7 +15,10 @@ use crate::workspaces::{CheckoutRemoval, Removal, Workspaces};
 
 /// Returns the items of `listed`, each `<folder>: <item>`, whose folder is
 /// `folder`, without the folder.
-fn of_folder<'a>(listed: &'a [String], folder: &'a str) -> impl Iterator<Item = &'a str> {
+pub(super) fn of_folder<'a>(
+    listed: &'a [String],
+    folder: &'a str,
+) -> impl Iterator<Item = &'a str> {
     listed.iter().filter_map(move |item| {
         item.strip_prefix(folder)
             .and_then(|rest| rest.strip_prefix(": "))

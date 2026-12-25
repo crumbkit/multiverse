@@ -57,11 +57,10 @@ after they sign in. Only a person approves checks, at a terminal.
 
 ## Finish with a workspace
 
-- `mxv archive -w NAME` puts a workspace away and keeps each
-  checkout's commit, and `mxv restore NAME` rebuilds it at those commits.
-  `mxv list --archived` lists the archives. `mxv sweep` archives workspaces
-  whose change merged.
-- `mxv remove NAME` removes a workspace's clones, branches and record. It refuses while a checkout holds unpushed or uncommitted work.
+`mxv archive -w NAME --yes` finishes a workspace, merged or not. It stops the
+app and services, deletes build and browser-test output, keeps all other work,
+and `mxv restore NAME` brings that back. If it stops partway, run it again.
+Use `mxv remove NAME` only for work to throw away.
 
 ## Complete mxv's commands in a shell
 

@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::backend::Backend;
-use crate::disposable::DisposableSource;
+use crate::disposable::{DisposableSet, DisposableSource};
 use crate::error::Error;
 use crate::record::{Checkout, Workspace};
 use crate::workspaces::{Entry, Workspaces};
@@ -140,7 +140,7 @@ impl<B: Backend> Workspaces<B> {
     /// exists, as `git status` reports its ignored paths and the
     /// checkout's disposable set matches them, without their sizes, the
     /// matched paths that hold a nested repository, and the warnings of the
-    /// disposable sets.
+    /// disposable sets. `extra` names more disposable paths than that set.
     #[expect(
         clippy::type_complexity,
         reason = "a private helper returns its three lists to one caller"
@@ -148,6 +148,7 @@ impl<B: Backend> Workspaces<B> {
     fn disposable_paths(
         &self,
         workspace: &Workspace,
+        extra: Option<&DisposableSet>,
     ) -> Result<(Vec<DisposablePath>, Vec<KeptPath>, Vec<String>), Error> {
         let mut found = Vec::new();
         let mut kept = Vec::new();
@@ -161,8 +162,11 @@ impl<B: Backend> Workspaces<B> {
             {
                 continue;
             }
-            let (set, warning) = self.disposable_set(workspace, checkout);
+            let (mut set, warning) = self.disposable_set(workspace, checkout);
             warnings.extend(warning);
+            if let Some(extra) = extra {
+                set = set.and(extra.clone());
+            }
             let changes = self.backend.changes(&checkout.path)?;
             for path in changes.ignored {
                 let Some(source) = set.source(&path) else {
@@ -197,7 +201,18 @@ impl<B: Backend> Workspaces<B> {
     /// [`Error::Inaccessible`] when mxv cannot tell whether a checkout's
     /// directory exists.
     pub fn disk_usage(&self, workspace: &Workspace) -> Result<DiskUsage, Error> {
-        let (mut disposable, kept, warnings) = self.disposable_paths(workspace)?;
+        self.disk_usage_and(workspace, None)
+    }
+
+    /// Returns what [`Workspaces::disk_usage`] returns, with the paths that
+    /// `extra` matches counted as disposable too, for an archive that deletes
+    /// more than the disposable set.
+    pub(crate) fn disk_usage_and(
+        &self,
+        workspace: &Workspace,
+        extra: Option<&DisposableSet>,
+    ) -> Result<DiskUsage, Error> {
+        let (mut disposable, kept, warnings) = self.disposable_paths(workspace, extra)?;
         let checkout_of = |found: &DisposablePath| -> Option<&Checkout> {
             workspace
                 .checkouts
