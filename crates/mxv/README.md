@@ -954,10 +954,13 @@ each repository's grants with exactly what the question printed. A secret that
 several sets of repositories share, read by one unit of one repository, is
 printed once, unless the unit starts without it in one set and not in the
 other. The last lines name each unit once for its set, or twice when two files
-declare a unit of that name and only one of the two runs outside the sandbox. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
+of a set of several checkouts declare a unit of that name. A secret is marked
+`outside the sandbox` when any unit that its approval covers runs there: in a
+manifest that the command read, by the permissions of the question, or by an
+earlier grant. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
 up` and `mxv restart` fail and name each repository that they granted and each
-that is left, and say whether the permissions of the one where they stopped were
-granted. They name secrets, by unit and variable, only when some secrets of that
+that is left, and say whether all of the one where they stopped is left, or its
+secrets alone. They name secrets, by unit and variable, only when some secrets of that
 one were granted and others were not, and only five of more than ten.
 `mxv grant --list` shows what is left. A
 repository that the question did not list, or a unit that asks for more

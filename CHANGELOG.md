@@ -133,8 +133,8 @@ workspace may need to act on.
     only secrets wait, and with `mxv::permissions::not_granted` otherwise.
   - The last lines of a question name each unit once, with the number of secrets
     that it reads, in place of each reference. A name stands there twice when two
-    files declare a unit of it and only one runs outside the sandbox. In the list, the line of a
-    secret says when its unit runs outside the sandbox.
+    files of a set of several checkouts declare a unit of it. The line of a secret
+    says when a unit that its approval covers runs outside the sandbox.
   - A secret that several sets of repositories share is printed once, unless the
     unit starts without it in one set and not in the other.
   - When a grant cannot be written after a yes, the failure names each
@@ -154,8 +154,9 @@ workspace may need to act on.
   that cannot be read, and the unit whose secrets cannot be planned. It returned
   `None` for both. `SecretAsk::merge`, `SecretAsk::take_held`, `GrantRepository::with_id` and
   `AskedSecret::same_read` are new, and `AskedSecret` gains `required` and
-  `from`. mxv-phase: `SecretRequest::place`, `Growth::place`
-  and `GrantScope::entry_place` are new.
+  `from`. `Runs::outside`, `Outside`, `PermissionAsk::units` and
+  `AskedUnit` are new too. mxv-phase: `SecretRequest::place`, `Growth::place`,
+  `GrantScope::entry_place` and `Grants::unsandboxed_apps` are new.
 
 ### Fixed
 
