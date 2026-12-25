@@ -1208,8 +1208,9 @@ fn a_dismissed_prompt_beside_a_not_found_line_runs_op_once_for_a_unit_with_three
     ] {
         let setup = Setup::with_spec(true, THREE_SECRETS_SPEC);
         setup.grant_references(3);
+        // A quoted here-document, because the not-found line holds a `'`.
         setup.fake_op_script(&format!(
-            "echo '{first}' >&2\necho '{second}' >&2\nexit 1\n"
+            "cat >&2 <<'LINES'\n{first}\n{second}\nLINES\nexit 1\n"
         ));
 
         let (exit, document) = setup.json(&["up", "-w", "triage"]);
@@ -1267,7 +1268,8 @@ starmap = "dispatcher/starmap.toml"
 #[test]
 fn a_dismissal_in_one_unit_does_not_stop_the_next_units_read() {
     let setup = Setup::with_files(true, TWO_UNITS_MANIFEST, SPEC);
-    setup.grant_references(1);
+    // One grant for each unit's read of the same reference.
+    setup.grant_references(2);
     setup.fake_op_script(&format!("echo '{PROMPT_DISMISSED}' >&2\nexit 1\n"));
 
     let (exit, document) = setup.json(&["up", "-w", "triage"]);

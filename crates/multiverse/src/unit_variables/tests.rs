@@ -272,17 +272,17 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_u
 #[test]
 fn a_starmap_file_with_a_spec_key_fails_with_pointer_chain_or_pointer_declares_and_never_reads_its_path()
  {
-    // A `spec` path with a control character, which starmap's pointer
-    // parser refuses as a bad path, so the test fails if mxv's parser ever
-    // reads the path of a pointer.
+    // A `spec` path that holds a control character, written as TOML's
+    // `\u0007` escape, which starmap's pointer parser refuses as a bad path,
+    // so the test fails if mxv's parser ever reads the path of a pointer.
     for (text, code, other) in [
         (
-            "spec = \"other\u{7}.toml\"\n",
+            "spec = \"other\\u0007.toml\"\n",
             "starmap::spec::pointer_chain",
             "starmap::spec::pointer_declares",
         ),
         (
-            "spec = \"other\u{7}.toml\"\n\n[variables.X]\npurpose = \"A value.\"\n",
+            "spec = \"other\\u0007.toml\"\n\n[variables.X]\npurpose = \"A value.\"\n",
             "starmap::spec::pointer_declares",
             "starmap::spec::pointer_chain",
         ),
