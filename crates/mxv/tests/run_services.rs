@@ -52,10 +52,10 @@ const CACHE: &str = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{u
 const ASK_STORE: &str = r#"curl -sSf -o /dev/null -X POST "$AWS_ENDPOINT_URL_DYNAMODB" -H 'X-Amz-Date: 20260101T000000Z' -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/dynamodb/aws4_request, SignedHeaders=host, Signature=0' -H 'X-Amz-Target: DynamoDB_20120810.DescribeTable' -H 'Content-Type: application/x-amz-json-1.0' -d "{\"TableName\":\"$STORE_TABLE\"}" && echo reached"#;
 
 /// The line of a run that starts the services of [`STORE`] for `check`.
-const STARTS_STORE: &str = "mxv: starting mxv-services and mxv-provision for the task \"check\"; the services run until `mxv down`.\n";
+const STARTS_STORE: &str = "mxv: starting mxv-services and mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n";
 
 /// The line of a run that starts the services of [`CACHE`] for `check`.
-const STARTS_CACHE: &str = "mxv: starting mxv-redis and mxv-provision for the task \"check\"; the services run until `mxv down`.\n";
+const STARTS_CACHE: &str = "mxv: starting mxv-redis and mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n";
 
 /// Returns the task `check`, which runs `script` and needs `needs`. It asks
 /// deadband nothing, so mxv writes no line about the missing daemon.
@@ -598,7 +598,7 @@ fn a_run_restarts_a_service_whose_settings_changed_and_says_so() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(
         stderr(&output),
-        "mxv: restarting mxv-redis, whose settings changed, and starting mxv-provision for the task \"check\"; the services run until `mxv down`.\n"
+        "mxv: restarting mxv-redis, whose settings changed, and starting mxv-provision for the task \"check\"; the services run until `mxv down --workspace triage`.\n"
     );
     assert!(setup.pid("mxv-redis").is_some());
     assert_ne!(setup.pid("mxv-redis"), before);

@@ -42,7 +42,7 @@ pub(crate) fn start_services(
     if pending.is_empty() {
         return Ok(Ok(()));
     }
-    crate::notice(&start_line(pending, task));
+    crate::notice(&start_line(context.workspace.name.as_str(), pending, task));
     context.processes = manifest.service_apps();
     let started = started(environment, context, lock, manifest);
     if started.is_err() {
@@ -108,8 +108,9 @@ fn named(pending: &[Pending], why: PendingWhy) -> Vec<&str> {
 }
 
 /// Returns the line that says what a run starts and restarts for `task`,
-/// without the full stop.
-fn start_line(pending: &[Pending], task: &str) -> String {
+/// with the command that stops the services of `workspace`, without the full
+/// stop.
+fn start_line(workspace: &str, pending: &[Pending], task: &str) -> String {
     let starting = joined(&named(pending, PendingWhy::Start));
     let restarting = joined(&named(pending, PendingWhy::Restart));
     // A backend that restarts leaves the provisioning to run again, so a
@@ -119,8 +120,9 @@ fn start_line(pending: &[Pending], task: &str) -> String {
     } else {
         format!("restarting {restarting}, whose settings changed, and starting {starting}")
     };
+    let down = crate::calls::ticked(&Call::new(&["down"]).value("workspace", workspace));
     format!(
-        "{doing} for the task {}; the services run until `mxv down`",
+        "{doing} for the task {}; the services run until {down}",
         in_quotes(task)
     )
 }

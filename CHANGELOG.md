@@ -159,7 +159,8 @@ workspace may need to act on.
   `GrantScope::entry_place` and `Grants::unsandboxed_apps` are new.
 - `mxv run TASK` starts the services whose variables the task receives,
   waits until they are ready, and then runs the task. It says so in one line
-  on standard error, and the services run until `mxv down`. Before, it
+  on standard error, which also names the `mxv down --workspace NAME` that
+  stops them. The services run until then. Before, it
   started nothing, and a task failed to connect. A declared task without
   `needs` starts none, and `mxv run --no-services TASK` starts none and
   names each stopped one. While another mxv command holds the workspace,
