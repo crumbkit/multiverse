@@ -85,7 +85,7 @@ A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each wo
 
 1. `processes::sync_proxy` in `crates/mxv/src/processes.rs` runs after `up`, `restart`, `down` and `ports reset`, and `verbs::remove` and `archive` do the same after they change the records.
 2. `proxy::sync` in `crates/mxv/src/proxy.rs` calls `Proxy::sync` in `crates/multiverse/src/proxy.rs` and turns a failure into a warning with an error code.
-3. `Proxy::sync` derives `Route` values from the records (`proxy/routes.rs`), renders Caddy's JSON configuration (`proxy/caddy_config.rs`), starts Caddy through phase when needed (`proxy/process.rs`) and talks to its admin socket (`proxy/admin.rs`).
+3. `Proxy::sync` derives `Route` values from the records (`proxy/routes.rs`), renders Caddy's JSON configuration (`proxy/caddy_config.rs`), starts Caddy through phase when needed (`proxy/running.rs`) and talks to its admin socket (`proxy/admin.rs`).
 
 ## Host profiles
 

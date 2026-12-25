@@ -6,7 +6,8 @@
 use std::io;
 
 use super::hosts::{self, Resolution, Resolver};
-use super::{Proxy, ProxyError, Store, caddy_config, declared, ports, process};
+use super::{Proxy, ProxyError, Store, caddy_config, declared, process};
+use crate::ports;
 use crate::printable::{in_quotes, path_in_quotes};
 
 /// How one check came out.

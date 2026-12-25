@@ -582,15 +582,6 @@ multiverse/src/provision/postgres/rename.rs | value | 6 | new
 multiverse/src/provision/postgres/rename.rs | value | 2 | removed
 multiverse/src/provision/postgres/rename.rs | value | 1 | rest.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | workspace
-multiverse/src/proxy.rs | name | 3 | address
-multiverse/src/proxy.rs | number | 1 | bytes
-multiverse/src/proxy.rs | system | 2 | error
-multiverse/src/proxy.rs | words | 2 | key
-multiverse/src/proxy.rs | words | 2 | message
-multiverse/src/proxy.rs | words | 2 | reason
-multiverse/src/proxy.rs | name | 2 | route.name
-multiverse/src/proxy.rs | name | 1 | route.url(https)
-multiverse/src/proxy.rs | name | 1 | url
 multiverse/src/proxy/admin.rs | value | 1 | method
 multiverse/src/proxy/admin.rs | value | 1 | path
 multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTPS_SOCKET).display()
@@ -612,6 +603,12 @@ multiverse/src/proxy/check.rs | words | 2 | routes
 multiverse/src/proxy/ended.rs | number | 1 | code
 multiverse/src/proxy/ended.rs | system | 1 | ended
 multiverse/src/proxy/ended.rs | number | 1 | signal
+multiverse/src/proxy/error.rs | name | 2 | address
+multiverse/src/proxy/error.rs | number | 1 | bytes
+multiverse/src/proxy/error.rs | system | 1 | error
+multiverse/src/proxy/error.rs | words | 2 | key
+multiverse/src/proxy/error.rs | words | 2 | message
+multiverse/src/proxy/error.rs | words | 2 | reason
 multiverse/src/proxy/forwarding.rs | name | 1 | address
 multiverse/src/proxy/forwarding.rs | name | 3 | domain
 multiverse/src/proxy/forwarding.rs | value | 1 | ip
@@ -631,6 +628,11 @@ multiverse/src/proxy/routes.rs | value | 1 | label
 multiverse/src/proxy/routes.rs | name | 2 | port
 multiverse/src/proxy/routes.rs | value | 2 | self.host
 multiverse/src/proxy/routes.rs | name | 2 | workspace
+multiverse/src/proxy/running.rs | name | 1 | address
+multiverse/src/proxy/running.rs | system | 1 | error
+multiverse/src/proxy/synced.rs | name | 2 | route.name
+multiverse/src/proxy/synced.rs | name | 1 | route.url(https)
+multiverse/src/proxy/synced.rs | name | 1 | url
 multiverse/src/record/agents.rs | value | 1 | checkout.name
 multiverse/src/record/agents.rs | words | 1 | made
 multiverse/src/record/agents.rs | name | 7 | name
