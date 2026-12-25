@@ -479,18 +479,19 @@ multiverse/src/phase_plan/secrets/scratch.rs | name | 1 | workspace.as_str()
 multiverse/src/phase_plan/secrets/sources.rs | words | 5 | command
 multiverse/src/phase_plan/secrets/sources.rs | words | 2 | described
 multiverse/src/phase_plan/secrets/sources.rs | words | 2 | field.described()
-multiverse/src/phase_plan/secrets/sources.rs | name | 3 | name
+multiverse/src/phase_plan/secrets/sources.rs | name | 1 | name
 multiverse/src/phase_plan/secrets/sources.rs | name | 1 | profile
 multiverse/src/phase_plan/secrets/sources.rs | words | 1 | program
-multiverse/src/phase_plan/secrets/sources.rs | words | 1 | reason
 multiverse/src/phase_plan/secrets/sources.rs | name | 2 | self.store()
 multiverse/src/phase_plan/secrets/sources.rs | words | 2 | sign_in
 multiverse/src/phase_plan/secrets/sources.rs | words | 1 | source.described()
 multiverse/src/phase_plan/secrets/sources.rs | words | 1 | source.program().map_or("program", |(program, _)| program)
 multiverse/src/phase_plan/secrets/sources.rs | words | 1 | tool
 multiverse/src/phase_plan/secrets/sources.rs | name | 1 | variable
-multiverse/src/phase_plan/secrets/sources.rs | name | 3 | variable.as_str()
-multiverse/src/phase_plan/secrets/sources.rs | words | 1 | why
+multiverse/src/phase_plan/secrets/sources/tables.rs | name | 2 | name
+multiverse/src/phase_plan/secrets/sources/tables.rs | words | 1 | reason
+multiverse/src/phase_plan/secrets/sources/tables.rs | name | 3 | variable.as_str()
+multiverse/src/phase_plan/secrets/sources/tables.rs | words | 1 | why
 multiverse/src/phase_plan/secrets/stores.rs | name | 1 | app.as_str()
 multiverse/src/phase_plan/secrets/stores.rs | value | 1 | byte
 multiverse/src/phase_plan/secrets/stores.rs | value | 1 | id.as_str()
