@@ -1,12 +1,11 @@
 //! What one set of repositories waits for: the permissions and the secrets
 //! that its units ask for and no person granted.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use multiverse::phase::{GrantPlace, Growth, WorkspaceId};
 use multiverse::{
-    AskedSecret, Error, GrantRepository, Manifest, PermissionAsk, Runs, SecretAsk, Unit, Workspace,
+    AskedSecret, Error, GrantRepository, Outside, PermissionAsk, Runs, SecretAsk, Workspace,
     in_quotes,
 };
 
@@ -57,9 +56,24 @@ pub(crate) struct Waits {
     secrets: Vec<SecretAsk>,
     /// The workspaces, in name order.
     pub(super) workspaces: Vec<String>,
-    /// The units that ask for a secret and that the manifest of one of the
-    /// workspaces runs outside the sandbox, each with the file that declares it.
-    outside: BTreeSet<(String, Option<GrantPlace>)>,
+    /// The entries of which a manifest that the command read, or the
+    /// permission grant on disk, runs a unit outside the sandbox.
+    outside: Outside,
+}
+
+/// One grant entry that a yes writes, as the last lines of a question name it.
+#[derive(Debug)]
+pub(super) struct Entry {
+    /// The unit's name.
+    pub(super) unit: String,
+    /// The file that the entry names.
+    from: Option<GrantPlace>,
+    /// Whether a unit that it covers runs outside the sandbox.
+    pub(super) outside: bool,
+    /// Whether the yes itself lets it leave the sandbox.
+    pub(super) leaves: bool,
+    /// The number of its secrets.
+    pub(super) secrets: usize,
 }
 
 /// One approval that a yes writes.
@@ -80,28 +94,20 @@ pub(crate) struct Unwritten {
 }
 
 impl Waits {
-    /// Returns what the units of `manifest`, which `workspace` with the stable
-    /// id `id` reads, wait for: `permissions` and `secrets`, or `None` when
-    /// both are.
+    /// Returns what the units of `workspace`, whose stable id is `id`, wait
+    /// for: `permissions` and `secrets`, or `None` when both are. `outside` are
+    /// the entries of which the workspace's manifest or the grant on disk runs a
+    /// unit outside the sandbox.
     pub(crate) fn new(
         workspace: &Workspace,
         id: &WorkspaceId,
-        manifest: &Manifest,
+        outside: Outside,
         permissions: Option<PermissionAsk>,
         secrets: Option<SecretAsk>,
     ) -> Option<Self> {
         if permissions.is_none() && secrets.is_none() {
             return None;
         }
-        let readers = secrets.iter().flat_map(SecretAsk::secrets);
-        let outside = readers.filter(|asked| {
-            // A unit whose permissions a person granted before still says that
-            // it runs outside the sandbox when it asks for a secret.
-            matches!(manifest.unit(&asked.unit), Some(Unit::Process(process)) if process.permissions.is_none())
-        });
-        let outside = outside
-            .map(|asked| (asked.unit.clone(), asked.from.clone()))
-            .collect();
         Some(Self {
             repository: GrantRepository::with_id(workspace, id),
             permissions,
@@ -109,6 +115,14 @@ impl Waits {
             workspaces: vec![workspace.name.to_string()],
             outside,
         })
+    }
+
+    /// Adds the entries `outside` of a workspace that the command read, when it
+    /// is of the same repositories. The workspace may wait for nothing itself.
+    pub(super) fn know(&mut self, repository: &GrantRepository, outside: &Outside) {
+        if self.repository.same_grant(repository) {
+            self.outside.extend(outside.clone());
+        }
     }
 
     /// Adds what `other` waits for when it is of the same repositories, and
@@ -164,50 +178,59 @@ impl Waits {
         self.secrets.iter().flat_map(SecretAsk::secrets)
     }
 
-    /// Reports whether a unit that the approval of `asked` covers would run
-    /// outside the sandbox: by the permissions that this list holds for the
-    /// unit of the same file, or by the manifest that asks for the secret. An
-    /// approval that names no file covers each unit of the name.
+    /// Reports whether a unit that the approval of `asked` covers runs outside
+    /// the sandbox, as [`Waits::runs_outside`] says.
     pub(super) fn reads_outside(&self, asked: &AskedSecret) -> bool {
-        let mut grows = self.growth().into_iter().flat_map(|growth| {
-            let outside = growth.unsandboxed_apps();
-            outside.map(|app| (app.as_str(), growth.place(app)))
-        });
-        grows.any(|(app, place)| {
-            app == asked.unit && (asked.from.is_none() || place == asked.from.as_ref())
-        }) || self
-            .outside
-            .contains(&(asked.unit.clone(), asked.from.clone()))
+        self.runs_outside(&asked.unit, asked.from.as_ref())
     }
 
-    /// Reports whether the permissions that this list holds let `unit` run
-    /// outside the sandbox.
-    fn grows_outside(&self, unit: &str) -> bool {
-        let growth = self.growth().into_iter();
-        let mut outside = growth.flat_map(Growth::unsandboxed_apps);
-        outside.any(|app| app.as_str() == unit)
+    /// Reports whether any unit that mxv knows of and that the entry of `unit`
+    /// and `from` covers runs outside the sandbox: in a manifest that the
+    /// command read, by the permissions that this list holds, or by the
+    /// permission grant on disk. Each place that prints the mark reads it here.
+    fn runs_outside(&self, unit: &str, from: Option<&GrantPlace>) -> bool {
+        self.outside.covers(unit, from) || self.leaves(unit, from)
     }
 
-    /// Returns each unit that asks for a permission or a secret, with whether
-    /// it would run outside the sandbox and the number of its secrets. A name
-    /// stands twice when two files declare a unit of it and only one of the
-    /// two units runs outside the sandbox.
-    pub(super) fn units(&self) -> Vec<(String, bool, usize)> {
-        let growth = self.growth().into_iter().flat_map(Growth::apps);
-        let mut units: Vec<(String, bool, usize)> = growth
-            .map(|(app, _)| (app.to_string(), self.grows_outside(app.as_str()), 0))
-            .collect();
+    /// Reports whether a yes to this list lets the unit of the entry of `unit`
+    /// and `from` run outside the sandbox.
+    fn leaves(&self, unit: &str, from: Option<&GrantPlace>) -> bool {
+        let asked = self.permissions.iter().flat_map(PermissionAsk::units);
+        let mut asked = asked.filter(|asked| asked.outside);
+        asked.any(|asked| asked.unit == unit && asked.from.as_ref() == from)
+    }
+
+    /// Returns each entry that a yes writes a permission or a secret for, the
+    /// permissions first.
+    pub(super) fn units(&self) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = Vec::new();
+        let asked = self.permissions.iter().flat_map(PermissionAsk::units);
+        for asked in asked {
+            entries.push(self.entry(asked.unit, asked.from));
+        }
         for asked in self.secrets() {
-            let outside = self.reads_outside(asked);
-            let same = |(unit, out, _): &&mut (String, bool, usize)| {
-                *unit == asked.unit && *out == outside
-            };
-            match units.iter_mut().find(same) {
-                Some((_, _, secrets)) => *secrets = secrets.saturating_add(1),
-                None => units.push((asked.unit.clone(), outside, 1)),
+            let mut listed = entries.iter_mut();
+            let same = |entry: &&mut Entry| entry.unit == asked.unit && entry.from == asked.from;
+            if let Some(entry) = listed.find(same) {
+                entry.secrets = entry.secrets.saturating_add(1);
+            } else {
+                let mut entry = self.entry(asked.unit.clone(), asked.from.clone());
+                entry.secrets = 1;
+                entries.push(entry);
             }
         }
-        units
+        entries
+    }
+
+    /// Returns the entry of `unit` and `from`, with no secret counted.
+    fn entry(&self, unit: String, from: Option<GrantPlace>) -> Entry {
+        Entry {
+            outside: self.runs_outside(&unit, from.as_ref()),
+            leaves: self.leaves(&unit, from.as_ref()),
+            unit,
+            from,
+            secrets: 0,
+        }
     }
 
     /// Returns what the units ask for.

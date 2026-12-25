@@ -418,7 +418,7 @@ fn a_question_about_secrets_alone_names_them_and_the_unit_outside_the_sandbox() 
         "{prompt}"
     );
     assert!(
-        prompt.ends_with("In short:\n  api, outside the sandbox, reads 1 secret\n1 of 1 unit would run outside the sandbox, and a yes lets mxv read 1 secret.\nGrant them? [y/N] "),
+        prompt.ends_with("In short:\n  api, outside the sandbox, reads 1 secret\n1 of 1 unit runs outside the sandbox, and a yes lets mxv read 1 secret.\nGrant them? [y/N] "),
         "{prompt}"
     );
     assert!(!secret_asks(&context));
@@ -514,7 +514,7 @@ fn the_question_names_each_source_by_what_it_reads_and_the_file_that_names_it() 
              \x20 api, outside the sandbox, reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as \"{file}\" says\n\
              In short:\n\
              \x20 api, outside the sandbox, reads 3 secrets\n\
-             1 of 1 unit would run outside the sandbox, and a yes lets mxv read 3 secrets.\n\
+             1 of 1 unit runs outside the sandbox, and a yes lets mxv read 3 secrets.\n\
              Grant them? [y/N] "
         )
     );
@@ -584,6 +584,23 @@ fn up_names_what_it_granted_when_the_secret_grant_cannot_be_written() {
 }
 
 #[test]
+fn up_names_the_secrets_alone_when_the_question_held_no_permission() {
+    let (place, context) = with_secret();
+    let lock = secret_lock(&place, &context);
+    grant_permissions(&context);
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let (_, message) = failed_after_yes(&context);
+
+    assert!(
+        message
+            .ends_with("; mxv granted none and did not finish granting the secrets of \"triage\""),
+        "{message}"
+    );
+}
+
+#[test]
 fn up_names_what_it_granted_when_another_grant_holds_the_lock_of_the_secrets() {
     let (place, mut context) = with_secret();
     let lock = secret_lock(&place, &context);
@@ -599,4 +616,25 @@ fn up_names_what_it_granted_when_another_grant_holds_the_lock_of_the_secrets() {
         message.ends_with("; mxv granted the permissions of \"triage\" and did not finish granting the secrets of \"triage\""),
         "{message}"
     );
+}
+
+/// Returns the question that `mxv up` asks about `workspace`, whose person
+/// answers no.
+pub(crate) fn question_of_up(runs: Runs, store: Store, workspace: Workspace) -> String {
+    let context = Context {
+        store,
+        runs,
+        workspace,
+        processes: Vec::new(),
+        restart: false,
+        approvals: multiverse::Approvals::none(),
+    };
+    let mut asked = Vec::new();
+    let answer = &mut |text: &str| {
+        asked.push(text.to_owned());
+        false
+    };
+    let _ = ask_person(answer, Screen::TESTED, &context, |_| Vec::new());
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    asked.remove(0)
 }

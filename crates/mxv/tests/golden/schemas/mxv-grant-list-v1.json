@@ -734,7 +734,7 @@
           "type": "boolean"
         },
         "outside_sandbox": {
-          "description": "Whether the unit runs outside the sandbox.",
+          "description": "Whether any unit that the approval covers is known to run outside the\nsandbox, such as one of another workspace.",
           "type": "boolean"
         }
       },

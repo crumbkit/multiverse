@@ -5,27 +5,31 @@ use super::waits::Waits;
 use crate::archive::counted;
 use crate::question::ending::{self, Screen};
 
-/// The units of a question, each once for its set of repositories.
+/// The units of a question, one for each grant entry that a yes writes.
 #[derive(Default)]
 pub(super) struct Units {
-    /// Those that would run outside the sandbox.
+    /// Those that run outside the sandbox.
     outside: Vec<String>,
     /// The others.
     inside: Vec<String>,
+    /// How many of `outside` the yes itself lets leave the sandbox.
+    leave: usize,
 }
 
 impl Units {
     /// Returns these units with those of `waits` that ask for a permission or
     /// a secret, each with `of` after its name.
     pub(super) fn with(mut self, waits: &Waits, of: &str) -> Self {
-        for (unit, outside, secrets) in waits.units() {
-            let reads = match secrets {
+        for entry in waits.units() {
+            let unit = &entry.unit;
+            let reads = match entry.secrets {
                 0 => String::new(),
                 count => format!(", reads {}", counted(count, "secret", "secrets")),
             };
-            if outside {
+            if entry.outside {
                 self.outside
                     .push(format!("{unit}{of}, outside the sandbox{reads}"));
+                self.leave = self.leave.saturating_add(usize::from(entry.leaves));
             } else {
                 self.inside
                     .push(format!("{unit}{of}, in the sandbox{reads}"));
@@ -37,14 +41,20 @@ impl Units {
     /// Returns the ending at `screen` of the question that asks with `asks`
     /// and lists `secrets` secrets: the units outside the sandbox before the
     /// others, their number and that of the secrets. It is `asks` alone when no
-    /// unit would run outside the sandbox and none asks for a secret.
+    /// unit runs outside the sandbox and none asks for a secret. It says that
+    /// the units `would run` there only when this yes lets each of them.
     pub(super) fn ending(self, screen: Screen, secrets: usize, asks: &str) -> String {
         let outside = self.outside.len();
+        let verb = match outside {
+            _ if self.leave == outside => "would run",
+            1 => "runs",
+            _ => "run",
+        };
         let mut entries = self.outside;
         entries.extend(self.inside);
         let total = entries.len();
         let out = format!(
-            "{outside} of {} would run outside the sandbox",
+            "{outside} of {} {verb} outside the sandbox",
             counted(total, "unit", "units")
         );
         let read = format!(

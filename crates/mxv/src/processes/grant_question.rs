@@ -3,7 +3,7 @@
 //! lock.
 
 use crumbkit::Run;
-use multiverse::{Granting, Manifest};
+use multiverse::{GrantRepository, Granting, Manifest};
 
 use super::Context;
 use super::manifest::required_manifest;
@@ -96,7 +96,9 @@ pub(super) fn ask_person(
     // that read them, so the question leaves them out.
     let secrets = runs.secret_granting(&id, workspace, &manifest, &names);
     let secrets = secrets.ok().and_then(Result::ok).flatten();
-    let Some(waits) = Waits::new(workspace, &id, &manifest, permissions, secrets) else {
+    let repository = GrantRepository::with_id(workspace, &id);
+    let outside = runs.outside(&repository, workspace, &manifest);
+    let Some(waits) = Waits::new(workspace, &id, outside, permissions, secrets) else {
         return Ok(());
     };
     if answer(&question(screen, &waits)) {

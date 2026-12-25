@@ -28,6 +28,8 @@ use crate::verbs::parse_name;
 mod agreement_tests;
 mod entries;
 mod list;
+#[cfg(test)]
+mod mark_tests;
 mod questions;
 mod revoke;
 #[cfg(test)]

@@ -340,7 +340,7 @@ fn the_ending_names_a_unit_outside_the_sandbox_that_asks_only_for_a_secret() {
 
     assert!(!prompt.contains("a new unit"), "{prompt}");
     assert!(
-        prompt.ends_with("In short:\n  web of \"shop\", outside the sandbox, reads 1 secret\n1 of 1 unit would run outside the sandbox, and a yes lets mxv read 1 secret.\nGrant all of them?"),
+        prompt.ends_with("In short:\n  web of \"shop\", outside the sandbox, reads 1 secret\n1 of 1 unit runs outside the sandbox, and a yes lets mxv read 1 secret.\nGrant all of them?"),
         "{prompt}"
     );
 }

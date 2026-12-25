@@ -67,7 +67,8 @@ pub(super) struct SecretRow {
     file: String,
     /// Whether the unit does not start without it.
     required: bool,
-    /// Whether the unit runs outside the sandbox.
+    /// Whether any unit that the approval covers is known to run outside the
+    /// sandbox, such as one of another workspace.
     outside_sandbox: bool,
 }
 

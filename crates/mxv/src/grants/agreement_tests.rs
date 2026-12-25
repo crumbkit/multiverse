@@ -172,7 +172,13 @@ fn two_units_of_one_name_each_have_their_own_mark_in_both_orders_of_the_workspac
         for entry in [
             "In short:\n  shop-api of \"billing+shop\", outside the sandbox, reads 1 secret\n",
             "  shop-api of \"billing+shop\", in the sandbox, reads 1 secret\n",
-            "1 of 3 units would run outside the sandbox, and a yes lets mxv read 2 secrets.",
+            // The yes lets the unit leave the sandbox only when its request
+            // stands first, because the merge drops the second one.
+            if own == "cart" {
+                "1 of 3 units would run outside the sandbox, and a yes lets mxv read 2 secrets."
+            } else {
+                "1 of 3 units runs outside the sandbox, and a yes lets mxv read 2 secrets."
+            },
         ] {
             assert!(prompt.contains(entry), "{checkout}: {prompt}");
         }

@@ -24,7 +24,7 @@ use crate::testing::write;
 
 /// Writes the approvals of `waits` until the write `stop`, which fails, and
 /// returns the failure, or `None` when there are fewer writes.
-fn stopped(place: &Place, waits: &Waits, stop: usize) -> Option<Unfinished> {
+pub(super) fn stopped(place: &Place, waits: &Waits, stop: usize) -> Option<Unfinished> {
     let (runs, mut writes) = (place.runs(), 0);
     let stopped = waits.grant_with(&mut |approval| {
         writes += 1;
@@ -169,7 +169,7 @@ fn one_approval_of_a_set_with_one_checkout_is_printed_and_written_once_and_keeps
             assert!(!text.contains("starts without it"), "{text}");
         }
         assert!(
-            prompt.contains("In short:\n  api of \"shop\", outside the sandbox, reads 1 secret\n1 of 1 unit would run outside the sandbox, and a yes lets mxv read 1 secret.\n"),
+            prompt.contains("In short:\n  api of \"shop\", outside the sandbox, reads 1 secret\n1 of 1 unit runs outside the sandbox, and a yes lets mxv read 1 secret.\n"),
             "{prompt}"
         );
         let row = &serde_json::to_value(&list).unwrap()["repositories"][0]["secrets"];

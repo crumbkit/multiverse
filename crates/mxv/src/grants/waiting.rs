@@ -1,7 +1,7 @@
 //! Finds the repositories that the selected workspaces wait on, each once,
 //! and the workspaces left out with why.
 
-use multiverse::{Granting, Runs, Store, Workspace, WorkspaceState};
+use multiverse::{GrantRepository, Granting, Outside, Runs, Store, Workspace, WorkspaceState};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -130,14 +130,20 @@ pub(crate) fn waiting(
         repositories: Vec::new(),
         skipped,
     };
+    let mut known = Vec::new();
     for workspace in workspaces {
-        match waits_of(runs, store, &workspace, save_ids)? {
+        match waits_of(runs, store, &workspace, save_ids, &mut known)? {
             Ok(None) => {}
             Ok(Some(waits)) => waiting.add(waits),
             Err(reason) => waiting.skipped.push(Skipped {
                 workspace: workspace.name.to_string(),
                 reason,
             }),
+        }
+    }
+    for waits in &mut waiting.repositories {
+        for (repository, outside) in &known {
+            waits.know(repository, outside);
         }
     }
     waiting.repositories.sort_by(|left, right| {
@@ -149,12 +155,14 @@ pub(crate) fn waiting(
 /// Returns the permissions and the secrets that the units of `workspace` ask
 /// for beyond its repository's grants, `None` when the grants cover them or it
 /// has no manifest, or the reason it is left out, such as a secret grant file
-/// that cannot be read. It reads no secret.
+/// that cannot be read. It adds to `known` which units run outside the sandbox
+/// as soon as it has read the manifest. It reads no secret.
 fn waits_of(
     runs: &Runs,
     store: &Store,
     workspace: &Workspace,
     save_ids: bool,
+    known: &mut Vec<(GrantRepository, Outside)>,
 ) -> Result<Result<Option<Waits>, String>, MxvFailure> {
     if let Err(unfinished) = refuse_unfinished(workspace, runs.mirrors()) {
         return Ok(Err(unfinished.to_string()));
@@ -164,6 +172,10 @@ fn waits_of(
         Ok(None) => return Ok(Ok(None)),
         Err(error) => return Ok(Err(error.to_string())),
     };
+    if let Some(repository) = GrantRepository::of(workspace) {
+        let outside = runs.outside(&repository, workspace, &manifest);
+        known.push((repository, outside));
+    }
     let id = match &workspace.id {
         Some(id) => id.clone(),
         None if save_ids => {
@@ -191,6 +203,11 @@ fn waits_of(
         Ok(Err(unrunnable)) => return Ok(Err(unrunnable.message)),
         Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
     };
-    let waits = Waits::new(workspace, &id, &manifest, permissions, secrets);
+    let outside = runs.outside(
+        &GrantRepository::with_id(workspace, &id),
+        workspace,
+        &manifest,
+    );
+    let waits = Waits::new(workspace, &id, outside, permissions, secrets);
     Ok(Ok(waits))
 }

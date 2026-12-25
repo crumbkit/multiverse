@@ -46,7 +46,9 @@ fn named(secrets: &[(String, bool)], name: &str) -> String {
 pub(super) fn parts(granted: &[String], left: &[String], first: &Partly) -> (String, String) {
     let quoted = |names: &[String]| -> Vec<String> { names.iter().map(in_quotes).collect() };
     let (mut done, mut not) = (quoted(granted), quoted(left));
-    let some = first.permissions || !first.granted.is_empty();
+    // A write of permissions that failed names no secret, so a list of secrets
+    // says that they alone are left.
+    let some = first.permissions || !first.granted.is_empty() || !first.left.is_empty();
     if let (Some(stopped), true) = (not.first_mut(), some) {
         if first.permissions {
             done.push(format!("the permissions of {stopped}"));
@@ -181,8 +183,13 @@ mod tests {
                 "the secrets of \"shop\", \"zoo\""
             )
         );
-        first.granted = secrets("web", 1);
         first.permissions = false;
+        assert_eq!(
+            words(&first),
+            said("\"mail\"", "the secrets of \"shop\", \"zoo\""),
+            "the question held secrets alone"
+        );
+        first.granted = secrets("web", 1);
         assert_eq!(
             words(&first),
             said(
