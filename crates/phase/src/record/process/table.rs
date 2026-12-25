@@ -163,7 +163,8 @@ pub(crate) fn status_resident(text: &str) -> Option<u64> {
 /// no resident bytes yet.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn bsd_info_entry(info: &[u8], pid: u32) -> Option<TableEntry> {
-    use super::{SZOMB, read_i32};
+    use super::members::SZOMB;
+    use super::read_i32;
     if read_i32(info, 4)? == SZOMB {
         return None;
     }

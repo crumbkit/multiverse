@@ -1,0 +1,134 @@
+//! Writes each step of a stop to the record, and removes the record once
+//! everything in it is stopped.
+
+use super::journal::Journal;
+use crate::error::PhaseError;
+use crate::record::run::{Ended, EntryState, ObjectKey, RunRecord};
+
+impl Journal<'_> {
+    /// Records that phase is about to stop or remove the object `key`.
+    /// A stop request causes the end of a host process that phase stops,
+    /// so its entry records the end as requested, as
+    /// [`RunRecord::mark_stop_requested`] says.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn stopping(&mut self, key: &ObjectKey) -> Result<(), PhaseError> {
+        let mut record = self.current(key)?;
+        if matches!(key, ObjectKey::Process(..)) {
+            record
+                .mark_stop_requested(key)
+                .map_err(|unplanned| self.unplanned(&unplanned))?;
+        }
+        record
+            .set_state(key, EntryState::Stopping)
+            .map_err(|unplanned| self.unplanned(&unplanned))?;
+        self.commit(record)
+    }
+
+    /// Records that the host process `key` ended as `ended`, and that its
+    /// keeper is about to stop what is left of its group.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn ending(&mut self, key: &ObjectKey, ended: Ended) -> Result<(), PhaseError> {
+        self.change(key, EntryState::Stopping, Some(ended))
+    }
+
+    /// Records that phase checked that the object `key` is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn stopped(&mut self, key: &ObjectKey) -> Result<(), PhaseError> {
+        self.change(key, EntryState::Stopped, None)
+    }
+
+    /// Records that the host process `key` ended as `ended`, and that its
+    /// group is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn stopped_after(
+        &mut self,
+        key: &ObjectKey,
+        ended: Ended,
+    ) -> Result<(), PhaseError> {
+        self.change(key, EntryState::Stopped, Some(ended))
+    }
+
+    /// Forgets the completion of the oneshot `key`, as
+    /// [`RunRecord::clear_completion`] says, and reports whether it held
+    /// one. A record that held none is left as it is on disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::started`].
+    pub(crate) fn clear_completion(&mut self, key: &ObjectKey) -> Result<bool, PhaseError> {
+        let mut record = self.current(key)?;
+        let cleared = record
+            .clear_completion(key)
+            .map_err(|unplanned| self.unplanned(&unplanned))?;
+        if cleared {
+            self.commit(record)?;
+        }
+        Ok(cleared)
+    }
+
+    /// Deletes the record as [`Journal::finish`] does, unless a host
+    /// process's entry records an end that no stop request caused, which
+    /// `status` shows as exited until `down` or a later start, and reports
+    /// whether it deleted it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Journal::finish`].
+    pub(crate) fn finish_keeping_exits(&mut self) -> Result<bool, PhaseError> {
+        if self.record.as_ref().is_some_and(RunRecord::holds_an_exit) {
+            return Ok(false);
+        }
+        self.finish()
+    }
+
+    /// Deletes the record when every object in it is stopped, apart from
+    /// volumes that outlive the run, and reports whether it did.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::StateUnwritable`] when the record cannot be
+    /// deleted.
+    pub(crate) fn finish(&mut self) -> Result<bool, PhaseError> {
+        match &self.record {
+            Some(record) if record.all_stopped() => {
+                self.store.remove(&self.workspace, &self.lock)?;
+                self.record = None;
+                Ok(true)
+            }
+            Some(_) => Ok(false),
+            None => Ok(true),
+        }
+    }
+
+    /// Sets the state of `key` to `state`, and the end of the host process
+    /// `key` to `ended` when it is given, and writes the record.
+    fn change(
+        &mut self,
+        key: &ObjectKey,
+        state: EntryState,
+        ended: Option<Ended>,
+    ) -> Result<(), PhaseError> {
+        let mut record = self.current(key)?;
+        record
+            .set_state(key, state)
+            .map_err(|unplanned| self.unplanned(&unplanned))?;
+        if let Some(ended) = ended {
+            record
+                .set_ended(key, ended)
+                .map_err(|unplanned| self.unplanned(&unplanned))?;
+        }
+        self.commit(record)
+    }
+}
