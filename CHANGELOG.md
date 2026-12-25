@@ -254,9 +254,9 @@ workspace may need to act on.
 
 ### Fixed
 
-- `mxv up` starts a unit whose starmap file has a `[mode]` or `[groups.<name>]`
-  table that names a variable whose value a `[secrets.<NAME>]` source gives.
-  Before, it refused the manifest with `mxv::manifest::unrunnable`.
+- `mxv up` starts a unit whose starmap file has a `[groups.<name>]` table that
+  names a variable whose value a `[secrets.<NAME>]` source gives. Before, it
+  refused the manifest with `mxv::manifest::unrunnable`.
 - `mxv up` waits for a host process that already runs when no command has seen
   it ready, such as after a `SIGKILL` of the `mxv up` that started it, or
   after its keeper restarted it. Before, it reported the process as running

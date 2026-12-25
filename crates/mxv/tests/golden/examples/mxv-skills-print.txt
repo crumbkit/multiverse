@@ -83,8 +83,8 @@ heavy job with `deadband run --label <label> -- <command>`.
 mxv fails with `mxv::permissions::not_granted` and changes nothing, or names
 unapproved secrets and starts the rest. `mxv grant --list NAME` shows both.
 Never retry: only a person approves, at a terminal, with `mxv grant NAME`.
-Quote the list. Go on if it skips nothing and lists only secrets marked
-"it starts without it" or of tasks, which stop only themselves.
+Quote the list. Go on if it skips only tasks and lists only secrets marked
+"it starts without it" or of tasks. A task stops only itself.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too.
 
