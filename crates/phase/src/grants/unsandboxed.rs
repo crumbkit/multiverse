@@ -1,8 +1,19 @@
-//! The apps of a growth that would run outside the sandbox, which a question
+//! The apps of a grant that run outside the sandbox, and those of a growth that would run outside the sandbox, which a question
 //! repeats after its list, and the checkout that declares each app.
 
-use super::{Asked, Grant, GrantPlace, Growth};
+use super::{Asked, Grant, GrantPlace, Grants, Growth};
 use crate::name::AppName;
+
+impl Grants {
+    /// Returns the apps that these grants let run outside the sandbox, in name
+    /// order, each with the checkout that its entry names.
+    pub fn unsandboxed_apps(&self) -> impl Iterator<Item = (&AppName, Option<&GrantPlace>)> {
+        let entries = self.apps.iter();
+        entries
+            .filter(|(_, entry)| matches!(entry.grant, Grant::Unsandboxed))
+            .map(|(app, entry)| (app, entry.from.as_ref()))
+    }
+}
 
 impl Growth {
     /// Returns the apps that would run outside the sandbox if this growth

@@ -17,8 +17,11 @@ use crate::record::Workspace;
 use crate::runs::{Runs, WorkspaceLock};
 use crate::store::Store;
 
+mod outside;
 #[cfg(test)]
 mod tests;
+
+pub use outside::{AskedUnit, Outside};
 
 /// Permissions that the host units of a repository ask for and a person
 /// has not granted, which [`Runs::granting`] returns. Only
