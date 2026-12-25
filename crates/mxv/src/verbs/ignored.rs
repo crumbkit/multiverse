@@ -6,7 +6,7 @@ use multiverse::{
     in_quotes,
 };
 
-use super::Copied;
+use super::new::Copied;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 

@@ -1,0 +1,228 @@
+//! `mxv new`, which makes a workspace, and the workspace manifest that it
+//! copies into one.
+
+use std::path::PathBuf;
+
+use crumbkit::Run;
+use multiverse::{
+    Checkout, Cloned, Git, Joined, Manifest, Mode, NewOutcome, Repo, Workspace, WorkspaceName,
+    WorkspaceState, Workspaces, checkout_prefix,
+};
+
+use super::ignored::clone_into;
+use super::password_note::password_notes;
+use super::{parse_name, repo_of, workspaces};
+use crate::cli::NewArgs;
+use crate::environment::Environment;
+use crate::failures::MxvFailure;
+use crate::processes;
+use crate::rows::NewRow;
+use crate::run_failures::RunFailure;
+
+/// The workspace manifest that `new` copies into a new workspace, and the
+/// file it comes from.
+pub(super) struct Copied {
+    /// The file: the `--manifest` file or a template.
+    from: PathBuf,
+    /// The text to write, which parses as a manifest.
+    text: String,
+    /// The names of the checkouts that the manifest joins, which its units
+    /// may refer to in a workspace of several repositories.
+    joined: Joined,
+}
+
+/// Returns the repositories that `args` names, each with the folder that
+/// its `--as` gives.
+fn repos(args: &NewArgs) -> Result<Vec<Repo>, MxvFailure> {
+    args.repos
+        .repos
+        .iter()
+        .map(|repo| repo_of(Some(&repo.path), repo.folder.as_deref()))
+        .collect()
+}
+
+/// Returns the names that the checkouts of `repos` declare in their own
+/// `mxv.toml`, prefixed as a workspace with several checkouts prefixes
+/// them, for checking a workspace manifest that refers to them. A
+/// repository whose `mxv.toml` does not parse adds none.
+fn joined_names(workspaces: &Workspaces<Git>, repos: &[Repo]) -> Result<Joined, MxvFailure> {
+    let mut joined = Joined::default();
+    for repo in repos {
+        let (source, folder) = workspaces.resolve(repo)?;
+        joined.add_checkout(&folder);
+        if let Ok(Some(own)) = Manifest::read(&source) {
+            joined.add_prefixed(&own, &checkout_prefix(&folder));
+        }
+    }
+    Ok(joined)
+}
+
+/// Returns the workspace manifest that `new` copies: the `--manifest`
+/// file when `args` names one, or else, for a workspace of one
+/// repository, the template in `$XDG_CONFIG_HOME/mxv/templates` that lists
+/// the repository's origin, or else none. A workspace of several
+/// repositories copies no template, because a template names one origin.
+/// It also returns the warnings to report: the templates that it skipped,
+/// and the tables of the copied manifest that mxv ignores although their
+/// names are close to its own. `root` is the root of the workspaces.
+fn copied(
+    environment: &Environment,
+    workspaces: &Workspaces<Git>,
+    args: &NewArgs,
+    repos: &[Repo],
+    root: &std::path::Path,
+) -> Result<(Option<Copied>, Vec<String>), crumbkit::Error> {
+    let (copied, mut warnings) = if let Some(file) = &args.manifest {
+        // A relative path is shown from the current directory, as the
+        // shell that typed it reads it.
+        let from = match environment.current_dir() {
+            Some(dir) if file.is_relative() => dir.join(file),
+            _ => file.clone(),
+        };
+        let joined = if repos.len() > 1 {
+            joined_names(workspaces, repos)?
+        } else {
+            Joined::default()
+        };
+        // The workspace manifest of several repositories refers to names
+        // that their clones declare, so the library checks it against the
+        // clones once it has made them.
+        let text = if repos.len() > 1 {
+            Manifest::read_named_unchecked(&from)
+        } else {
+            Manifest::read_named(&from)
+        }
+        .map_err(RunFailure::manifest)?;
+        workspaces
+            .check_manifest_source(&from, root)
+            .map_err(MxvFailure::from)?;
+        (Some(Copied { from, text, joined }), Vec::new())
+    } else if let [repo] = repos {
+        let templates = environment.templates()?;
+        let found = workspaces
+            .template(&templates, repo, root)
+            .map_err(MxvFailure::from)?;
+        let copied = found.template.map(|template| Copied {
+            from: template.path,
+            text: template.text,
+            joined: Joined::default(),
+        });
+        (copied, found.skipped)
+    } else {
+        (None, Vec::new())
+    };
+    if let Some(copied) = &copied
+        && let Ok(manifest) = copied.parse()
+    {
+        warnings.extend(manifest.warnings);
+    }
+    Ok((copied, warnings))
+}
+
+impl Copied {
+    /// Returns the copied manifest, parsed with the names of the checkouts
+    /// that it joins.
+    pub(super) fn parse(&self) -> Result<Manifest, multiverse::ManifestError> {
+        Manifest::parse_joining(&self.text, &self.from, &self.joined)
+    }
+}
+
+/// Creates the workspace that `args` names, or plans it on a dry run.
+pub(crate) fn new(
+    output: &Run,
+    environment: &Environment,
+    args: &NewArgs,
+) -> Result<NewRow, crumbkit::Error> {
+    let name = parse_name(&args.name)?;
+    let mode = if output.is_dry_run() {
+        Mode::DryRun
+    } else {
+        Mode::Change
+    };
+    let root = environment.root()?;
+    let mut workspaces = workspaces(environment)?;
+    if output.progress_allowed() {
+        workspaces = workspaces.with_mirror_notice(crate::mirror_wait_notice);
+    }
+    let repos = repos(args)?;
+    let (copied, warnings) = copied(environment, &workspaces, args, &repos, &root.path)?;
+    let text = copied.as_ref().map(|copied| copied.text.as_str());
+    // The lock stays held until the ignored directories are copied, so a
+    // command such as `mxv remove` cannot delete the checkouts while they
+    // are made. A name that a workspace already holds is reported before
+    // the lock, so it does not wait for another command that holds it.
+    let lock = if mode == Mode::Change {
+        if let Some(found) = workspaces.find(&name).map_err(MxvFailure::from)? {
+            return Err(taken(&name, &found).into());
+        }
+        Some(processes::lock(environment, &name)?)
+    } else {
+        None
+    };
+    let outcome = workspaces
+        .create_repos(&root.path, &name, &repos, mode, text)
+        .map_err(MxvFailure::from)?;
+    match outcome {
+        NewOutcome::Created(workspace) | NewOutcome::Planned(workspace) => {
+            let cloned = if args.no_clone {
+                Cloned::default()
+            } else {
+                let checkouts: Vec<&Checkout> = workspace.checkouts.iter().collect();
+                clone_into(
+                    environment,
+                    &workspaces,
+                    &workspace,
+                    &checkouts,
+                    mode,
+                    copied.as_ref(),
+                )?
+            };
+            let from = copied.as_ref().map(|copied| copied.from.as_path());
+            let workspace = if mode == Mode::Change && !args.board_mount.is_empty() {
+                workspaces
+                    .record_board_mounts(&workspace, args.board_mount.clone())
+                    .map_err(MxvFailure::from)?
+            } else {
+                workspace
+            };
+            let notes = password_notes(&workspace.checkouts, mode);
+            let row = NewRow::new(&workspace, &root, cloned, from)
+                .with_warnings(&warnings)
+                .with_notes(&notes);
+            // The checks may take a while, so the lock is released first.
+            drop(lock);
+            crate::say(&notes);
+            if mode == Mode::Change {
+                crate::preflight::announce(environment, &workspace);
+            }
+            Ok(row)
+        }
+        NewOutcome::NameTaken(found) => Err(taken(&name, &found).into()),
+        NewOutcome::PathTaken(path) => Err(MxvFailure::DirectoryTaken { path }.into()),
+        NewOutcome::BranchTaken { repository, branch } => {
+            Err(MxvFailure::BranchExists { repository, branch }.into())
+        }
+        NewOutcome::FolderTaken { folder, repository } => {
+            Err(MxvFailure::FolderTaken { repository, folder }.into())
+        }
+        NewOutcome::BadFolder { folder, reason, .. } => {
+            Err(MxvFailure::BadFolder { folder, reason }.into())
+        }
+        NewOutcome::ManifestRefused(error) => Err(RunFailure::manifest(error).into()),
+    }
+}
+
+/// Returns the failure of `mxv new` for a name that the workspace `found`
+/// holds: `creating` when an earlier `mxv new` did not finish it, so the
+/// hint names `mxv remove`, and `exists` otherwise.
+fn taken(name: &WorkspaceName, found: &Workspace) -> MxvFailure {
+    if found.state() == WorkspaceState::Creating {
+        MxvFailure::Creating {
+            name: name.to_string(),
+        }
+    } else {
+        MxvFailure::Exists {
+            name: name.to_string(),
+        }
+    }
+}

@@ -1422,16 +1422,16 @@ mxv/src/units.rs | name | 1 | name
 mxv/src/units.rs | name | 2 | self.0
 mxv/src/units.rs | number | 1 | tenths % 10
 mxv/src/units.rs | number | 1 | tenths / 10
-mxv/src/verbs.rs | words | 1 | &crate::archive::volumes_clause(&names)
-mxv/src/verbs.rs | words | 1 | &outside_clause(outside.as_deref().map(printable))
-mxv/src/verbs.rs | words | 1 | &services_clause(services.as_deref())
-mxv/src/verbs.rs | words | 1 | &stash_clause(removal)
-mxv/src/verbs.rs | words | 1 | crate::rows::stashes(u32::try_from(stashes).unwrap_or(u32::MAX))
-mxv/src/verbs.rs | system | 2 | error
-mxv/src/verbs.rs | name | 2 | name
-mxv/src/verbs.rs | words | 2 | parts
-mxv/src/verbs.rs | words | 1 | reason
 mxv/src/verbs/ignored.rs | system | 2 | error
+mxv/src/verbs/list.rs | system | 2 | error
+mxv/src/verbs/remove.rs | words | 1 | &crate::archive::volumes_clause(&names)
+mxv/src/verbs/remove.rs | words | 1 | &outside_clause(outside.as_deref().map(printable))
+mxv/src/verbs/remove.rs | words | 1 | &services_clause(services.as_deref())
+mxv/src/verbs/remove.rs | words | 1 | &stash_clause(removal)
+mxv/src/verbs/remove.rs | words | 1 | crate::rows::stashes(u32::try_from(stashes).unwrap_or(u32::MAX))
+mxv/src/verbs/remove.rs | name | 2 | name
+mxv/src/verbs/remove.rs | words | 2 | parts
+mxv/src/verbs/remove.rs | words | 1 | reason
 mxv/src/verbs/services.rs | words | 1 | multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
 mxv/src/verbs/stopped.rs | name | 3 | name
 phase/src/engine/container/app.rs | value | 1 | byte

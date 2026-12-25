@@ -219,7 +219,7 @@ const WRITTEN: &[Prose] = &[
     prose("run_failures/message.rs", "`mxv down`", FAILS),
     prose("run_failures/message.rs", "`mxv up` stopped", FAILS),
     prose("sweep.rs", "`mxv new` names it", TELLS),
-    prose("verbs.rs", "`mxv up` fails with", TELLS),
+    prose("verbs/list.rs", "`mxv up` fails with", TELLS),
 ];
 
 /// Returns each source of the crate below `dir` that is no test.

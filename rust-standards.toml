@@ -182,7 +182,8 @@ realizations = [
     "crates/multiverse/src/template.rs",
     "crates/multiverse/src/manifest.rs",
     "crates/multiverse/src/workspaces.rs",
-    "crates/mxv/src/verbs.rs",
+    "crates/mxv/src/verbs/new.rs",
+    "crates/mxv/src/verbs/add.rs",
     "crates/mxv/src/rows.rs",
 ]
 
