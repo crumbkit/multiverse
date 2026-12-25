@@ -6,13 +6,15 @@
 //! about every checkout before anything runs, so a failure of the lookup
 //! leaves nothing running. When a service whose variables the task receives
 //! is stopped, mxv starts the workspace's services and waits for them, as
-//! `processes::services` says, and then runs the task.
+//! `processes::services` says, and then runs the task. The secrets that a
+//! declared task lists are approved and read before that, as the `secrets`
+//! module says.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crumbkit::{Document, Row, Run, Sink};
-use multiverse::{CommandEnd, TaskEnd, TaskServices, TaskStart};
+use multiverse::{CommandEnd, TaskEnd, TaskSecrets, TaskServices, TaskStart, Workspace};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -20,12 +22,13 @@ use crate::cli::RunArgs;
 use crate::environment::Environment;
 use crate::exec::{ExecFailure, finish};
 use crate::processes::{self, Interrupted};
-use crate::run_failures::MiseTask;
+use crate::run_failures::{RunFailure, TaskCall};
 use crate::signals::Kind;
 
 mod failure;
 mod ready;
 mod resolve;
+mod secrets;
 #[cfg(test)]
 mod tests;
 
@@ -99,12 +102,27 @@ fn list(environment: &Environment, args: &RunArgs) -> Result<Vec<TaskRow>, crumb
     Ok(homes.iter().flat_map(Home::rows).collect())
 }
 
-/// Starts the services that the task `name` receives, when any is stopped,
+/// Returns the secrets that the task `found` of `workspace` lists, or `None`
+/// when it lists none, as every mise task.
+fn secrets_of(
+    workspace: &Workspace,
+    found: &Found<'_>,
+) -> Result<Option<TaskSecrets>, crumbkit::Error> {
+    let TaskRef::Declared(name, task) = &found.reference else {
+        return Ok(None);
+    };
+    let secrets = TaskSecrets::of(workspace, &found.home.tasks, name, task);
+    Ok(secrets
+        .map_err(|unrunnable| RunFailure::unrunnable(workspace.name.to_string(), unrunnable))?)
+}
+
+/// Reads the secrets that the task `name` lists, once a person approved them for
+/// it, starts the services that it receives, when any is stopped,
 /// or only names them with `--no-services`, and runs the task. It returns how the task ended and whether mxv caught a
 /// signal while it ran, or the signal that arrived while the services
 /// started, and then the task did not run.
 fn run_task(
-    output: &Run,
+    output: &mut Run,
     environment: &Environment,
     args: &RunArgs,
     name: &str,
@@ -119,6 +137,12 @@ fn run_task(
     }
     crate::warn(&found.note.iter().cloned().collect::<Vec<_>>());
     let (start, gate) = start_of(&found, args.task_words());
+    let secrets = secrets_of(&context.workspace, &found)?;
+    if let Some(secrets) = &secrets {
+        secrets::ask_first(output, &context, secrets)?;
+        processes::wait_for_person(output, &mut context);
+    }
+    let start = start.with_secrets(secrets.clone());
     // The start of the services changes the context, so the prepared task
     // borrows runs of its own.
     let runs = context.runs.clone();
@@ -127,13 +151,16 @@ fn run_task(
     } else {
         start
     };
-    let mise_task = matches!(found.reference, TaskRef::Mise(_)).then(|| MiseTask {
+    let call = TaskCall {
         repo: args.repo.clone(),
-        words: std::iter::once(name.to_owned())
-            .chain(args.task_words().iter().cloned())
-            .collect(),
-    });
-    let ready = Ready::prepare(&runs, &mut context, environment, start, mise_task)?;
+        no_services: args.no_services,
+        words: args.words.clone(),
+    };
+    let mise_task = matches!(found.reference, TaskRef::Mise(_)).then(|| call.clone());
+    let mut ready = Ready::prepare(&runs, &mut context, environment, start, mise_task)?;
+    if let Some(secrets) = &secrets {
+        ready.read_secrets(&context, secrets, call)?;
+    }
     if args.no_services {
         processes::warn_left_out(&ready.prepared);
         // The person chose to run without the start, so a check that fails
@@ -174,7 +201,7 @@ pub(crate) fn run(mut output: Run, environment: &Environment, args: &RunArgs) ->
     if let Some(code) = output.refuse_fields_for_text(&mut sink, TEXT_ONLY) {
         return code;
     }
-    match run_task(&output, environment, args, name) {
+    match run_task(&mut output, environment, args, name) {
         Ok(Ok((end, caught))) => finish("task", end, caught),
         Ok(Err(interrupted)) => interrupted.finish(),
         Err(error) => output.fail(&mut sink, error.failure()),

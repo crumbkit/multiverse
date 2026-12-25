@@ -353,6 +353,12 @@ pub(super) fn unrunnable_fields<'a>(
         fields.extend(file.map(|file| Field::new("file", shown(file))));
         fields.push(Field::new("message", message));
         fields
+    } else if let UnrunnableKind::TaskSecret { variable, .. } = kind {
+        vec![
+            Field::new("workspace", workspace),
+            Field::new("variable", variable),
+            Field::new("message", message),
+        ]
     } else if let UnrunnableKind::Check(failures) = kind {
         let first = failures.first();
         vec![

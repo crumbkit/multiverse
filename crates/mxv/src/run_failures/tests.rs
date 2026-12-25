@@ -14,8 +14,10 @@ use multiverse::{
 use super::hints::{binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
-use super::{Lacking, MiseTask, RunFailure};
+use super::{Lacking, RunFailure, TaskCall};
 use crate::failures::steps::Steps;
+
+mod task_secrets;
 
 /// Returns `text` as an owned string.
 fn owned(text: &str) -> String {
@@ -162,6 +164,14 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
         UnrunnableKind::ExtensionMissing,
         UnrunnableKind::MysqlSocketPath,
         UnrunnableKind::MysqlDataUnreadable,
+        UnrunnableKind::TaskSecret {
+            variable: owned("API_TOKEN"),
+            file: Some(text.into()),
+        },
+        UnrunnableKind::TaskSecret {
+            variable: owned("API_TOKEN"),
+            file: None,
+        },
     ];
     kinds.extend(
         [
@@ -278,6 +288,7 @@ fn secrets(text: &str) -> Vec<RunFailure> {
                 sign_in,
                 still_runs: false,
                 restart: false,
+                task: None,
             }),
         })
         .collect()
@@ -291,6 +302,7 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
     let mut cases = manifests(text);
     cases.extend(unrunnable(text));
     cases.extend(secrets(text));
+    cases.extend(task_secrets::cases(text));
     for (log, started_by) in [
         (log(), StartedBy::ThisOperation),
         (log(), StartedBy::EarlierOperation),
@@ -565,8 +577,9 @@ fn databases_that_no_server_opens_stay_until_a_person_moves_them_away() {
 
 #[test]
 fn a_mise_task_may_run_without_the_service_at_fault_before_any_step_that_loses_data() {
-    let task = |word: &str| MiseTask {
+    let task = |word: &str| TaskCall {
         repo: Some(owned("api")),
+        no_services: false,
         words: vec![owned("test"), owned(word)],
     };
     let steps = |kind, word| super::unrunnable::unrunnable_steps(&kind, "drive", Some(&task(word)));
@@ -693,6 +706,7 @@ fn with_sign_in(sign_in: Option<&str>) -> Recovery {
             sign_in: sign_in.map(owned),
             still_runs: false,
             restart: false,
+            task: None,
         }),
     };
     failure.recovery()

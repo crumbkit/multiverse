@@ -46,7 +46,7 @@ mod unfinished;
 mod unrunnable;
 
 pub(crate) use unfinished::{Partly, Unfinished};
-pub(crate) use unrunnable::MiseTask;
+pub(crate) use unrunnable::TaskCall;
 
 /// A failure of a process verb.
 #[derive(Debug)]
@@ -245,7 +245,7 @@ pub(crate) enum RunFailure {
         /// The mise task that `mxv run` was asked for, or `None` for any
         /// other command and a declared task. A mise task receives every
         /// service, and mxv cannot know whether it uses the one at fault.
-        mise_task: Option<Box<MiseTask>>,
+        mise_task: Option<Box<TaskCall>>,
     },
     /// A selected host unit is new or asks for more than the grant of the
     /// workspace's repository, and no person at a terminal granted it, so

@@ -106,7 +106,7 @@ impl Rows {
 /// Gives a person at the terminal [`UNLOCK_WAIT`] to unlock 1Password, once for
 /// the whole command. Without one, such as when a coding agent runs mxv or with
 /// `--no-input`, the units together wait as long as one unit's secrets may take.
-fn wait_for_person(output: &Run, context: &mut Context) {
+pub(crate) fn wait_for_person(output: &Run, context: &mut Context) {
     if !output.no_input() && crate::person_can_answer() {
         context.runs = context.runs.clone().with_unlock_wait(UNLOCK_WAIT);
     }

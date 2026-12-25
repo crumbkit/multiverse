@@ -9,8 +9,8 @@ use multiverse::{ProcessNote, ProcessStatus, SecretFailure, SecretProblem};
 
 use super::{Context, Started};
 use crate::rows::ProcessRow;
-use crate::run_failures::RunFailure;
 use crate::run_failures::secrets::Withheld;
+use crate::run_failures::{RunFailure, TaskCall};
 
 /// The command that starts units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +97,27 @@ pub(super) fn secret_failure(
     failure: SecretFailure,
     still_runs: bool,
 ) -> RunFailure {
+    withheld(context, failure, still_runs, None)
+}
+
+/// Returns the failure of the task `task` that the command of `context` did not
+/// run for the reason `failure`.
+pub(crate) fn task_secret_failure(
+    context: &Context,
+    failure: SecretFailure,
+    task: TaskCall,
+) -> RunFailure {
+    withheld(context, failure, false, Some(task))
+}
+
+/// Returns the failure of the unit, or of `task` when it is given, as
+/// [`secret_failure`] and [`task_secret_failure`] do.
+fn withheld(
+    context: &Context,
+    failure: SecretFailure,
+    still_runs: bool,
+    task: Option<TaskCall>,
+) -> RunFailure {
     let sign_in = approved_sign_in(context, &failure);
     RunFailure::Secret {
         workspace: context.workspace.name.to_string(),
@@ -105,6 +126,7 @@ pub(super) fn secret_failure(
             sign_in,
             still_runs,
             restart: context.restart,
+            task,
         }),
     }
 }
