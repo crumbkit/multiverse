@@ -17,6 +17,7 @@ use super::{Engine, Settings};
 
 mod drift;
 mod oneshot;
+mod pending;
 use crate::cancel::Cancel;
 use crate::clock::now;
 use crate::engine::containers::{
