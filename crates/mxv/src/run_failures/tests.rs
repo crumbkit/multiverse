@@ -10,8 +10,10 @@ use multiverse::{
     UnrunnableKind, Waited,
 };
 
+use super::RunFailure;
+use super::hints::{binds_steps, change_binds, joined};
+use super::recovery::steps;
 use super::secrets::Withheld;
-use super::{RunFailure, binds_steps, change_binds, joined, steps};
 use crate::failures::steps::Steps;
 
 /// Returns `text` as an owned string.

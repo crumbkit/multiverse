@@ -1280,25 +1280,6 @@ mxv/src/run/failure.rs | value | 1 | shared
 mxv/src/run/failure.rs | name | 1 | workspace
 mxv/src/run/resolve.rs | words | 1 | message
 mxv/src/run/resolve.rs | words | 1 | place
-mxv/src/run_failures.rs | name | 1 | by.join(", ")
-mxv/src/run_failures.rs | number | 2 | code
-mxv/src/run_failures.rs | name | 1 | holders.join(", ")
-mxv/src/run_failures.rs | words | 2 | message
-mxv/src/run_failures.rs | name | 1 | not_started.join(", ")
-mxv/src/run_failures.rs | number | 5 | number
-mxv/src/run_failures.rs | number | 4 | pid
-mxv/src/run_failures.rs | words | 1 | place
-mxv/src/run_failures.rs | name | 5 | port
-mxv/src/run_failures.rs | words | 1 | printable(reason)
-mxv/src/run_failures.rs | name | 18 | process
-mxv/src/run_failures.rs | name | 1 | processes.join(", ")
-mxv/src/run_failures.rs | number | 1 | seconds
-mxv/src/run_failures.rs | number | 2 | signal
-mxv/src/run_failures.rs | name | 2 | unit
-mxv/src/run_failures.rs | name | 1 | unknown.join(", ")
-mxv/src/run_failures.rs | words | 1 | verb
-mxv/src/run_failures.rs | words | 1 | volumes .iter() .map(|volume| format!( "{} in {}, which becomes {}", in_quotes(&volume.volume), in_quotes(&volume.old), in_quotes(&volume.new) )) .collect::<Vec<_>>() .join(", ")
-mxv/src/run_failures.rs | name | 7 | workspace
 mxv/src/run_failures/grants.rs | number | 1 | count
 mxv/src/run_failures/grants.rs | words | 1 | crate::question::joined(asks, "; ")
 mxv/src/run_failures/grants.rs | words | 1 | grant_allows(*call == GrantCall::All)
@@ -1324,6 +1305,20 @@ mxv/src/run_failures/manifest.rs | words | 3 | key
 mxv/src/run_failures/manifest.rs | name | 2 | name
 mxv/src/run_failures/manifest.rs | name | 1 | section
 mxv/src/run_failures/manifest.rs | words | 2 | why
+mxv/src/run_failures/message.rs | name | 1 | by.join(", ")
+mxv/src/run_failures/message.rs | number | 1 | code
+mxv/src/run_failures/message.rs | name | 1 | holders.join(", ")
+mxv/src/run_failures/message.rs | name | 1 | not_started.join(", ")
+mxv/src/run_failures/message.rs | number | 5 | number
+mxv/src/run_failures/message.rs | number | 4 | pid
+mxv/src/run_failures/message.rs | name | 5 | port
+mxv/src/run_failures/message.rs | name | 13 | process
+mxv/src/run_failures/message.rs | name | 1 | processes.join(", ")
+mxv/src/run_failures/message.rs | number | 1 | signal
+mxv/src/run_failures/message.rs | name | 1 | unit
+mxv/src/run_failures/message.rs | name | 1 | unknown.join(", ")
+mxv/src/run_failures/message.rs | words | 1 | verb
+mxv/src/run_failures/message.rs | name | 6 | workspace
 mxv/src/run_failures/ready.rs | number | 1 | number
 mxv/src/run_failures/ready.rs | name | 1 | port
 mxv/src/run_failures/ready.rs | name | 4 | process
@@ -1350,6 +1345,16 @@ mxv/src/run_failures/secrets.rs | words | 3 | table
 mxv/src/run_failures/secrets.rs | name | 15 | unit
 mxv/src/run_failures/secrets.rs | name | 13 | variable
 mxv/src/run_failures/secrets.rs | name | 2 | workspace
+mxv/src/run_failures/transition.rs | number | 1 | code
+mxv/src/run_failures/transition.rs | words | 2 | message
+mxv/src/run_failures/transition.rs | words | 1 | place
+mxv/src/run_failures/transition.rs | words | 1 | printable(reason)
+mxv/src/run_failures/transition.rs | name | 5 | process
+mxv/src/run_failures/transition.rs | number | 1 | seconds
+mxv/src/run_failures/transition.rs | number | 1 | signal
+mxv/src/run_failures/transition.rs | name | 1 | unit
+mxv/src/run_failures/transition.rs | words | 1 | volumes .iter() .map(|volume| format!( "{} in {}, which becomes {}", in_quotes(&volume.volume), in_quotes(&volume.old), in_quotes(&volume.new) )) .collect::<Vec<_>>() .join(", ")
+mxv/src/run_failures/transition.rs | name | 1 | workspace
 mxv/src/run_failures/unrunnable.rs | words | 1 | directory
 mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( || "(not quoted)".to_owned(), |file| multiverse::quoted_path(file).to_string() )
 mxv/src/run_failures/unrunnable.rs | words | 1 | program

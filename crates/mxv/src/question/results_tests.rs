@@ -214,8 +214,8 @@ const WRITTEN: &[Prose] = &[
     prose("rows.rs", "so mxv reclaim never stops it", TELLS),
     prose("run.rs", "mxv run hands the terminal", FAILS),
     prose("run/failure.rs", "mxv run hands the terminal", FAILS),
-    prose("run_failures.rs", "`mxv down`", FAILS),
-    prose("run_failures.rs", "`mxv up` stopped", FAILS),
+    prose("run_failures/message.rs", "`mxv down`", FAILS),
+    prose("run_failures/message.rs", "`mxv up` stopped", FAILS),
     prose("sweep.rs", "`mxv new` names it", TELLS),
     prose("verbs.rs", "`mxv up` fails with", TELLS),
 ];
