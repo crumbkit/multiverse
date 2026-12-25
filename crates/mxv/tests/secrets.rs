@@ -1167,8 +1167,7 @@ const SPACED_REFERENCES: [&str; 3] = [
 ];
 
 /// The line that `op` prints when it cannot find the partner's item.
-const PARTNER_NOT_FOUND: &str =
-    "[ERROR] 2026/12/24 07:00:00 \"harness-partner\" isn't an item.";
+const PARTNER_NOT_FOUND: &str = "[ERROR] 2026/12/24 07:00:00 \"harness-partner\" isn't an item.";
 
 /// The line that `op` prints when the person dismissed its prompt.
 const PROMPT_DISMISSED: &str =
@@ -1180,9 +1179,9 @@ const PROMPT_DISMISSED: &str =
 /// the variable it could not read.
 fn assert_up_fails_and_prints_none_of(setup: &Setup, references: &[&str], never: &[&str]) {
     let without = |text: &str| {
-        references
-            .iter()
-            .fold(text.to_owned(), |text, reference| text.replace(reference, ""))
+        references.iter().fold(text.to_owned(), |text, reference| {
+            text.replace(reference, "")
+        })
     };
     let (exit, document) = setup.json(&["up", "-w", "triage"]);
     assert_eq!(exit, 1, "{document}");
