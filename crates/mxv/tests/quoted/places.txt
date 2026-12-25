@@ -591,33 +591,18 @@ multiverse/src/provision/mysql/kept.rs | words | 1 | runs
 multiverse/src/provision/mysql/kept.rs | value | 1 | secret.password(ADMIN).expose_secret()
 multiverse/src/provision/mysql/kept.rs | words | 1 | them
 multiverse/src/provision/mysql/kept.rs | name | 2 | user
-multiverse/src/provision/postgres.rs | value | 1 | and
 multiverse/src/provision/postgres.rs | value | 1 | createdb
-multiverse/src/provision/postgres.rs | value | 2 | databases
-multiverse/src/provision/postgres.rs | value | 2 | direct
-multiverse/src/provision/postgres.rs | value | 1 | direct_grants("AND a.is_grantable")
 multiverse/src/provision/postgres.rs | value | 1 | exists
-multiverse/src/provision/postgres.rs | value | 1 | groups
 multiverse/src/provision/postgres.rs | value | 4 | identifier(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | identifier(database)
-multiverse/src/provision/postgres.rs | value | 1 | literal(&name(database))
 multiverse/src/provision/postgres.rs | value | 2 | literal(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | literal(&statement)
-multiverse/src/provision/postgres.rs | value | 1 | literal(GROUP_PREFIX)
-multiverse/src/provision/postgres.rs | value | 1 | literal(RESERVED_ROLE_PREFIX)
 multiverse/src/provision/postgres.rs | value | 1 | literal(database)
-multiverse/src/provision/postgres.rs | value | 2 | literal(role)
-multiverse/src/provision/postgres.rs | value | 2 | logins
-multiverse/src/provision/postgres.rs | value | 1 | logins.join(", ")
-multiverse/src/provision/postgres.rs | value | 2 | memberships
+multiverse/src/provision/postgres.rs | value | 1 | literal(role)
 multiverse/src/provision/postgres.rs | value | 9 | name
 multiverse/src/provision/postgres.rs | value | 2 | owner
-multiverse/src/provision/postgres.rs | value | 1 | pairs.join(", ")
 multiverse/src/provision/postgres.rs | value | 1 | password
-multiverse/src/provision/postgres.rs | value | 2 | sessions
-multiverse/src/provision/postgres.rs | value | 1 | statements
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
-multiverse/src/provision/postgres.rs | value | 1 | then
 multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
 multiverse/src/provision/postgres/extensions.rs | value | 1 | literal(database)
 multiverse/src/provision/postgres/rename.rs | value | 1 | database
@@ -641,6 +626,22 @@ multiverse/src/provision/postgres/rename.rs | value | 6 | new
 multiverse/src/provision/postgres/rename.rs | value | 2 | removed
 multiverse/src/provision/postgres/rename.rs | value | 1 | rest.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | workspace
+multiverse/src/provision/postgres/revoke.rs | value | 1 | and
+multiverse/src/provision/postgres/revoke.rs | value | 2 | databases
+multiverse/src/provision/postgres/revoke.rs | value | 2 | direct
+multiverse/src/provision/postgres/revoke.rs | value | 1 | direct_grants("AND a.is_grantable")
+multiverse/src/provision/postgres/revoke.rs | value | 1 | groups
+multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(&name(database))
+multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(GROUP_PREFIX)
+multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(RESERVED_ROLE_PREFIX)
+multiverse/src/provision/postgres/revoke.rs | value | 1 | literal(role)
+multiverse/src/provision/postgres/revoke.rs | value | 2 | logins
+multiverse/src/provision/postgres/revoke.rs | value | 1 | logins.join(", ")
+multiverse/src/provision/postgres/revoke.rs | value | 2 | memberships
+multiverse/src/provision/postgres/revoke.rs | value | 1 | pairs.join(", ")
+multiverse/src/provision/postgres/revoke.rs | value | 2 | sessions
+multiverse/src/provision/postgres/revoke.rs | value | 1 | statements
+multiverse/src/provision/postgres/revoke.rs | value | 1 | then
 multiverse/src/provision/postgres/run.rs | value | 1 | failed
 multiverse/src/provision/postgres/run.rs | value | 1 | spec.databases .iter() .cloned() .collect::<Vec<_>>() .join(", ")
 multiverse/src/proxy/admin.rs | value | 1 | method
