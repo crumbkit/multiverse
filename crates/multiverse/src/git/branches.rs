@@ -1,0 +1,203 @@
+//! The git commands that read and change a repository's branches, and the
+//! fetch that brings its copies of `origin`'s branches up to date.
+
+use std::path::Path;
+
+use super::contact::contact;
+use super::{LOCAL_DEADLINE, run, run_ok, settings, trimmed};
+use crate::error::Error;
+use crate::repo_url::{GitRemote, RepoUrl};
+
+pub(super) fn fetch(repository: &Path) -> Result<(), Error> {
+    let operation = "fetch origin";
+    // The merged check needs only origin's refs, and a submodule's
+    // origin is another host than the one an error names. A proxy that
+    // the clone's own config names gives way to the person's, as
+    // `settings` describes.
+    let proxy =
+        settings::proxy(repository).map_err(|unknown| unknown.error(operation, repository))?;
+    let Err(failed) = contact(
+        |dir: &Path, args: [&str; 4], operation, deadline| {
+            proxy.run(dir, args, operation, deadline)
+        },
+        repository,
+        ["fetch", "--quiet", "--no-recurse-submodules", "origin"],
+        operation,
+    )?
+    else {
+        return Ok(());
+    };
+    // The URL is read only after a failure, so a fetch that succeeds
+    // costs no second command. An error about a URL that cannot be read
+    // names no host.
+    let url = run(
+        repository,
+        ["remote", "get-url", "origin"],
+        "remote get-url",
+        LOCAL_DEADLINE,
+    )
+    .ok()
+    .filter(|origin| origin.status.success())
+    .and_then(|origin| RepoUrl::from_remote(&trimmed(&origin.stdout)).ok());
+    let url = url.as_ref().map(GitRemote::url);
+    let failed = failed.through(url.and_then(|url| proxy.named_for(repository, url)));
+    Err(failed.about(url, |message| Error::CommandFailed {
+        operation,
+        dir: repository.to_path_buf(),
+        code: failed.code,
+        message,
+    }))
+}
+
+pub(super) fn base(repository: &Path) -> Result<String, Error> {
+    let head = run(
+        repository,
+        ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        "symbolic-ref",
+        LOCAL_DEADLINE,
+    )?;
+    if head.status.success() {
+        let base = trimmed(&head.stdout);
+        if !base.is_empty() {
+            return Ok(base);
+        }
+    }
+    for candidate in ["main", "master"] {
+        let reference = format!("refs/remotes/origin/{candidate}");
+        let found = run(
+            repository,
+            ["rev-parse", "--verify", "--quiet", reference.as_str()],
+            "rev-parse",
+            LOCAL_DEADLINE,
+        )?;
+        if found.status.success() {
+            return Ok(reference);
+        }
+    }
+    let branches = run_ok(
+        repository,
+        [
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "refs/remotes/origin/",
+        ],
+        "for-each-ref",
+        LOCAL_DEADLINE,
+    )?;
+    let repository = repository.to_path_buf();
+    if branches.trim().is_empty() {
+        Err(Error::EmptyOrigin { repository })
+    } else {
+        Err(Error::NoDefaultBranch { repository })
+    }
+}
+
+pub(super) fn branch_tip(repository: &Path, branch: &str) -> Result<Option<String>, Error> {
+    let reference = format!("refs/heads/{branch}");
+    let found = run(
+        repository,
+        ["rev-parse", "--verify", "--quiet", reference.as_str()],
+        "rev-parse",
+        LOCAL_DEADLINE,
+    )?;
+    Ok(found
+        .status
+        .success()
+        .then(|| trimmed(&found.stdout))
+        .filter(|tip| !tip.is_empty()))
+}
+
+pub(super) fn create_branch(
+    repository: &Path,
+    branch: &str,
+    base: &str,
+) -> Result<Option<String>, Error> {
+    let target = format!("{base}^{{commit}}");
+    let commit = run_ok(
+        repository,
+        ["rev-parse", "--verify", "--quiet", target.as_str()],
+        "rev-parse",
+        LOCAL_DEADLINE,
+    )?;
+    let commit = trimmed(&commit);
+    let reference = format!("refs/heads/{branch}");
+    // An empty old value makes `update-ref` refuse when the reference
+    // already exists, so creating the branch and checking that it is
+    // new happen in one step.
+    let created = run(
+        repository,
+        ["update-ref", reference.as_str(), commit.as_str(), ""],
+        "update-ref",
+        LOCAL_DEADLINE,
+    )?;
+    if created.status.success() {
+        return Ok(Some(commit));
+    }
+    if branch_tip(repository, branch)?.is_some() {
+        return Ok(None);
+    }
+    Err(created.failure("update-ref", repository))
+}
+
+pub(super) fn unmerged_commits(
+    repository: &Path,
+    revision: &str,
+    base: &str,
+) -> Result<Option<u32>, Error> {
+    let target = format!("{base}^{{commit}}");
+    let found = run(
+        repository,
+        ["rev-parse", "--verify", "--quiet", target.as_str()],
+        "rev-parse",
+        LOCAL_DEADLINE,
+    )?;
+    if !found.status.success() {
+        return Ok(None);
+    }
+    let range = format!("{base}..{revision}");
+    let counted = run_ok(
+        repository,
+        ["rev-list", "--count", range.as_str(), "--"],
+        "rev-list",
+        LOCAL_DEADLINE,
+    )?;
+    Ok(Some(count(&counted)))
+}
+
+pub(super) fn stray_commits(dir: &Path, revision: &str) -> Result<u32, Error> {
+    let counted = run_ok(
+        dir,
+        [
+            "rev-list",
+            "--count",
+            revision,
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+            "--",
+        ],
+        "rev-list",
+        LOCAL_DEADLINE,
+    )?;
+    Ok(count(&counted))
+}
+
+pub(super) fn delete_branch_at(repository: &Path, branch: &str, commit: &str) -> Result<(), Error> {
+    let reference = format!("refs/heads/{branch}");
+    run_ok(
+        repository,
+        ["update-ref", "-d", reference.as_str(), commit],
+        "update-ref -d",
+        LOCAL_DEADLINE,
+    )
+    .map(drop)
+}
+
+/// Returns the number that `git rev-list --count` printed, or `u32::MAX`
+/// when git printed something else, so a caller that guards commits treats
+/// an unreadable count as commits that would be lost.
+fn count(printed: &str) -> u32 {
+    printed.trim().parse().unwrap_or(u32::MAX)
+}
