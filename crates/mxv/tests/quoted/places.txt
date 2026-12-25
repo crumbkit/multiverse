@@ -169,13 +169,13 @@ multiverse/src/forward/relay.rs | number | 1 | mode
 multiverse/src/forward/relay.rs | name | 1 | self.uid
 multiverse/src/forward/relay.rs | number | 1 | stat.st_uid
 multiverse/src/forward/relay.rs | words | 1 | why
-multiverse/src/git/archive.rs | value | 4 | branch
 multiverse/src/git/archive.rs | value | 3 | commit
 multiverse/src/git/archive.rs | value | 1 | host.origin_namespace()
 multiverse/src/git/archive.rs | value | 1 | object
 multiverse/src/git/archive.rs | value | 1 | reference
 multiverse/src/git/archive.rs | value | 1 | revision
-multiverse/src/git/archive.rs | value | 1 | time
+multiverse/src/git/archive/upstream.rs | value | 4 | branch
+multiverse/src/git/archive/wip.rs | value | 1 | time
 multiverse/src/git/branches.rs | value | 3 | base
 multiverse/src/git/branches.rs | value | 3 | branch
 multiverse/src/git/branches.rs | value | 1 | candidate

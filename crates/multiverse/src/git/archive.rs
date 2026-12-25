@@ -1,20 +1,25 @@
-//! The git commands that only `mxv archive` and `mxv restore` run.
+//! The git commands that only `mxv archive` and `mxv restore` run: the ones
+//! for the references and commits that an archive pins and the checkouts
+//! that a restore makes from them. [`wip`] and [`upstream`](mod@upstream)
+//! hold the others.
 
 use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
 use super::{
-    CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, MOST_OUTPUT_BYTES, concealed, detached,
-    lines, origin_refs, run, run_in_holder, run_in_mirror, run_ok, run_with, run_with_input,
-    trimmed,
+    CHECKOUT_DEADLINE, FETCH_DEADLINE, LOCAL_DEADLINE, detached, lines, origin_refs, run,
+    run_in_holder, run_in_mirror, run_ok, run_with_input, trimmed,
 };
-use crate::backend::{RefHolder, StashEntry, WipCommits, WipTrees};
+use crate::backend::{RefHolder, StashEntry};
 use crate::error::Error;
 use crate::host::Host;
 use crate::printable::in_quotes;
+
+mod upstream;
+mod wip;
+
+pub(super) use upstream::{remove_origin, set_upstream, upstream, upstream_remote};
+pub(super) use wip::{apply_wip, wip_trees, write_wip};
 
 /// The configuration that makes git sync references and loose objects before
 /// it reports success, so a pin survives a power cut. The components add to
@@ -221,234 +226,6 @@ pub(super) fn orphans(
     Ok(found)
 }
 
-/// Returns the path of the index file of `checkout`.
-fn index_file(checkout: &Path) -> Result<PathBuf, Error> {
-    let path = run_ok(
-        checkout,
-        ["rev-parse", "--git-path", "index"],
-        "rev-parse",
-        LOCAL_DEADLINE,
-    )?;
-    // git prints the path relative to the directory it ran in, unless it
-    // is absolute.
-    Ok(checkout.join(trimmed(&path)))
-}
-
-/// Runs `args` in `checkout` with `index` as git's index file, and returns
-/// what it printed.
-fn with_index(
-    checkout: &Path,
-    index: &Path,
-    args: &[&str],
-    operation: &'static str,
-    deadline: Duration,
-) -> Result<String, Error> {
-    run_with(
-        checkout,
-        args,
-        &[("GIT_INDEX_FILE", index.as_os_str())],
-        operation,
-        deadline,
-        MOST_OUTPUT_BYTES,
-    )?
-    .ok(operation, checkout)
-}
-
-/// Returns each path of `checkout` that `index` holds unmerged, once.
-fn unmerged_paths(checkout: &Path, index: &Path) -> Result<Vec<String>, Error> {
-    let listed = with_index(
-        checkout,
-        index,
-        &["ls-files", "--unmerged", "-z"],
-        "ls-files",
-        LOCAL_DEADLINE,
-    )?;
-    let mut paths: Vec<String> = listed
-        .split('\0')
-        .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path.to_owned()))
-        .collect();
-    paths.dedup();
-    Ok(paths)
-}
-
-/// Sets each of `paths` in `index` to its entry in `HEAD`, or takes it out
-/// when `HEAD` lacks it.
-fn reset_to_head(checkout: &Path, index: &Path, paths: &[String]) -> Result<(), Error> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let mut args = vec!["--literal-pathspecs", "reset", "--quiet", "HEAD", "--"];
-    args.extend(paths.iter().map(String::as_str));
-    with_index(checkout, index, &args, "reset", LOCAL_DEADLINE).map(drop)
-}
-
-/// Returns the trees of the index and the working files of `checkout`,
-/// written through `index`, which starts as a copy of the checkout's own
-/// index file and is deleted afterwards. Each of `left_out` keeps its
-/// entry in `HEAD` in both trees, so its uncommitted content is not
-/// written. A path that a paused merge, rebase, cherry-pick or revert left
-/// unmerged takes its entry in `HEAD` in the tree of the index, and its
-/// working file, conflict markers included, in the tree of the working
-/// files. The objects are synced before git reports success.
-pub(super) fn wip_trees(
-    checkout: &Path,
-    index: &Path,
-    left_out: &[String],
-) -> Result<WipTrees, Error> {
-    let own = index_file(checkout)?;
-    match fs::remove_file(index) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(source) => {
-            return Err(Error::Unwritable {
-                path: index.to_path_buf(),
-                source,
-            });
-        }
-    }
-    // A checkout without an index file has nothing staged.
-    if own.is_file() {
-        crate::store::copy_file(&own, index, 0o600)?;
-    }
-    // A repository inside the checkout that git does not track would be
-    // added as a commit id without its files. The archive refuses it, and
-    // with `--force` loses it, so the commit of the working files leaves it
-    // out. A pathspec on `add` itself would make git refuse a checkout with
-    // skip-worktree entries, so the commit ids are taken out afterwards.
-    let nested = concealed::nested(checkout)?;
-    let mut unstage = vec![
-        "--literal-pathspecs",
-        "rm",
-        "--cached",
-        "--force",
-        "-r",
-        "--quiet",
-        "--ignore-unmatch",
-        "--",
-    ];
-    unstage.extend(nested.iter().map(|path| path.trim_end_matches('/')));
-    let read = || -> Result<WipTrees, Error> {
-        // write-tree refuses an index with unmerged entries.
-        let mut back = unmerged_paths(checkout, index)?;
-        back.extend(left_out.iter().cloned());
-        reset_to_head(checkout, index, &back)?;
-        let staged = with_index(
-            checkout,
-            index,
-            &["-c", DURABLE, "write-tree"],
-            "write-tree",
-            LOCAL_DEADLINE,
-        )?;
-        with_index(
-            checkout,
-            index,
-            &["-c", DURABLE, "add", "--all"],
-            "add",
-            CHECKOUT_DEADLINE,
-        )?;
-        if !nested.is_empty() {
-            with_index(checkout, index, &unstage, "rm", CHECKOUT_DEADLINE)?;
-        }
-        reset_to_head(checkout, index, left_out)?;
-        let worktree = with_index(
-            checkout,
-            index,
-            &["-c", DURABLE, "write-tree"],
-            "write-tree",
-            LOCAL_DEADLINE,
-        )?;
-        Ok(WipTrees {
-            index: trimmed(&staged),
-            worktree: trimmed(&worktree),
-        })
-    };
-    let trees = read();
-    // The copy holds nothing that the trees do not, so a failure to delete
-    // it leaves only a file that the next run replaces.
-    let _ = fs::remove_file(index);
-    trees
-}
-
-/// Writes the commit of `tree` with `parents` and `message` in
-/// `checkout`, dated `time`, and returns it. `identity` gives the commit an
-/// author and a committer when git has none.
-fn commit_tree(
-    checkout: &Path,
-    identity: &[String],
-    tree: &str,
-    parents: &[&str],
-    message: &str,
-    time: u64,
-) -> Result<String, Error> {
-    let mut args: Vec<String> = identity.to_vec();
-    // A signature can wait for a passphrase that nobody is there to give,
-    // and a signed commit would differ on a rerun.
-    // The commit is synced, because for a worktree nothing copies it
-    // before the checkout is deleted.
-    args.extend(
-        [
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            DURABLE,
-            "commit-tree",
-            tree,
-        ]
-        .map(str::to_owned),
-    );
-    for parent in parents {
-        args.extend(["-p".to_owned(), (*parent).to_owned()]);
-    }
-    args.extend(["-m".to_owned(), message.to_owned()]);
-    let date = format!("@{time} +0000");
-    let written = run_with(
-        checkout,
-        &args,
-        &[
-            ("GIT_AUTHOR_DATE", OsStr::new(&date)),
-            ("GIT_COMMITTER_DATE", OsStr::new(&date)),
-        ],
-        "commit-tree",
-        LOCAL_DEADLINE,
-        MOST_OUTPUT_BYTES,
-    )?
-    .ok("commit-tree", checkout)?;
-    Ok(trimmed(&written))
-}
-
-/// Writes the commits of the uncommitted work of `checkout`, as
-/// [`Backend::write_wip`](crate::backend::Backend::write_wip) describes.
-pub(super) fn write_wip(
-    checkout: &Path,
-    index: &Path,
-    left_out: &[String],
-    time: u64,
-    message: &str,
-    host: &Host,
-) -> Result<WipCommits, Error> {
-    let trees = wip_trees(checkout, index, left_out)?;
-    let head = trimmed(&run_ok(
-        checkout,
-        ["rev-parse", "--verify", "HEAD"],
-        "rev-parse",
-        LOCAL_DEADLINE,
-    )?);
-    let identity = concealed::identity(checkout, host)?;
-    let staged = commit_tree(checkout, &identity, &trees.index, &[&head], message, time)?;
-    let worktree = commit_tree(
-        checkout,
-        &identity,
-        &trees.worktree,
-        &[&head, &staged],
-        message,
-        time,
-    )?;
-    Ok(WipCommits {
-        index: staged,
-        worktree,
-    })
-}
-
 /// Returns the tree of `commit` in the repository at `dir`.
 pub(super) fn tree_of(dir: &Path, commit: &str) -> Result<String, Error> {
     let target = format!("{commit}^{{tree}}");
@@ -459,27 +236,6 @@ pub(super) fn tree_of(dir: &Path, commit: &str) -> Result<String, Error> {
         LOCAL_DEADLINE,
     )?;
     Ok(trimmed(&tree))
-}
-
-/// Puts the work of `wip` back into the clean checkout at `checkout`.
-pub(super) fn apply_wip(checkout: &Path, wip: &WipCommits) -> Result<(), Error> {
-    // The first read writes the working files and the index of the commit
-    // of the working files, and the second puts back the index alone, so a
-    // file that was only in the working files reads as unstaged or
-    // untracked again.
-    run_ok(
-        checkout,
-        ["read-tree", "-u", "--reset", wip.worktree.as_str()],
-        "read-tree",
-        CHECKOUT_DEADLINE,
-    )?;
-    run_ok(
-        checkout,
-        ["read-tree", wip.index.as_str()],
-        "read-tree",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
 }
 
 /// Adds `commit` to the stash of `checkout` as its newest entry.
@@ -551,17 +307,6 @@ pub(super) fn resolve_commit(
         .filter(|commit| !commit.is_empty()))
 }
 
-/// Deletes the remote `origin` of `checkout`.
-pub(super) fn remove_origin(checkout: &Path) -> Result<(), Error> {
-    run_ok(
-        checkout,
-        ["remote", "remove", "origin"],
-        "remote remove",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
-}
-
 /// Returns the commits of `revision` in `dir` that `origin` does not hold.
 pub(super) fn local_only_commits(
     dir: &Path,
@@ -583,42 +328,6 @@ pub(super) fn local_only_commits(
         LOCAL_DEADLINE,
     )?;
     Ok(lines(&listed))
-}
-
-/// Returns the value of the configuration key `key` in `checkout`, or
-/// `None` when it has none.
-fn config_value(checkout: &Path, key: &str) -> Result<Option<String>, Error> {
-    let found = run(checkout, ["config", "--get", key], "config", LOCAL_DEADLINE)?;
-    Ok(found
-        .status
-        .success()
-        .then(|| trimmed(&found.stdout))
-        .filter(|value| !value.is_empty()))
-}
-
-/// Returns the remote branch that `branch` of `checkout` tracks.
-pub(super) fn upstream(checkout: &Path, branch: &str) -> Result<Option<String>, Error> {
-    config_value(checkout, &format!("branch.{branch}.merge"))
-}
-
-/// Returns the remote that `branch` of `checkout` tracks a branch of.
-pub(super) fn upstream_remote(checkout: &Path, branch: &str) -> Result<Option<String>, Error> {
-    config_value(checkout, &format!("branch.{branch}.remote"))
-}
-
-/// Makes `branch` of `checkout` track the branch `merge` of `remote`.
-pub(super) fn set_upstream(
-    checkout: &Path,
-    branch: &str,
-    remote: &str,
-    merge: &str,
-) -> Result<(), Error> {
-    let remote_key = format!("branch.{branch}.remote");
-    let merge_key = format!("branch.{branch}.merge");
-    for (key, value) in [(remote_key.as_str(), remote), (merge_key.as_str(), merge)] {
-        run_ok(checkout, ["config", key, value], "config", LOCAL_DEADLINE)?;
-    }
-    Ok(())
 }
 
 /// Points the entry of `repository` for the worktree at `checkout` at that
