@@ -127,3 +127,17 @@ fn service_data_names_postgresql_alone_until_it_holds_mysql_data() {
     fs::create_dir_all(data.postgres()).unwrap();
     assert_eq!(data.database_servers(), "PostgreSQL and MySQL");
 }
+
+#[test]
+fn floci_gets_private_state_and_temporary_directories_inside_the_service_data() {
+    let (_dir, data) = data();
+    assert!(!data.aws().exists());
+    let made = data.ensure_aws().unwrap();
+    assert_eq!(made, data.dir().join("aws"));
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(data.dir()), 0o700);
+    assert_eq!(mode(&made), 0o700);
+    assert_eq!(mode(&made.join("tmp")), 0o700);
+    assert_eq!(mode(&made.join("state")), 0o700);
+    assert_eq!(data.ensure_aws().unwrap(), made);
+}

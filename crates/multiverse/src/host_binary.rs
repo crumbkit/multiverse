@@ -1,11 +1,11 @@
 //! The servers that mxv runs from the host's PATH, and the oldest version
 //! of each that mxv drives.
 //!
-//! mxv pins no version and downloads no binary. [`find`] looks for a
-//! server's program in the directories of the PATH that host processes
-//! receive, runs it in the checkout's directory to read its version, so a
-//! version manager such as mise picks the checkout's version, and compares
-//! the version with the server's floor:
+//! mxv downloads no binary, and pins no version other than Floci's.
+//! [`find`] looks for a server's program in the directories of the PATH
+//! that host processes receive, runs it in the checkout's directory to read
+//! its version, so a version manager such as mise picks the checkout's
+//! version, and compares the version with the server's floor:
 //!
 //! | Server | Programs | Version command | Oldest |
 //! | --- | --- | --- | --- |
@@ -13,6 +13,7 @@
 //! | [`HostServer::Redis`] | `redis-server` or `valkey-server` | `--version` | 7.2 |
 //! | [`HostServer::Mailpit`] | `mailpit` | `mailpit version --no-release-check` | 1.27.6 |
 //! | [`HostServer::Rustack`] | `rustack` | `rustack --version` | 0.12.2 |
+//! | [`HostServer::Floci`] | `floci-aws` | none: its file's SHA-256 | 2.7.0 |
 //! | [`HostServer::Mysql`] | `mysqld`, with `mysql` beside it | `mysqld --version` | 9.7 |
 //!
 //! From PostgreSQL 15 the `public` schema belongs to the database's owner
@@ -25,6 +26,8 @@
 //! object that changed after the client read it. MySQL 9.7 starts the
 //! newest long-term support line. MariaDB installs a program named
 //! `mysqld` too, and mxv refuses it by the word `MariaDB` in its version.
+//! mxv admits Floci by the digests of its 2.7.0 builds, which
+//! `host_binary/pinned.rs` lists.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -34,9 +37,10 @@ use std::time::Duration;
 use crate::printable::in_quotes;
 use crate::process::{Ran, run_command_in};
 
-use self::facts::{Facts, MAILPIT, MYSQL, POSTGRES, Program, REDIS, RUSTACK};
+use self::facts::{FLOCI, Facts, MAILPIT, MYSQL, POSTGRES, Program, REDIS, RUSTACK};
 
 mod facts;
+mod pinned;
 #[cfg(test)]
 mod tests;
 
@@ -57,6 +61,8 @@ pub enum HostServer {
     Rustack,
     /// Oracle's MySQL: `mysqld`, with `mysql` in its directory.
     Mysql,
+    /// Floci 2.7.0, which stands in for S3, SQS, KMS and SES: `floci-aws`.
+    Floci,
 }
 
 impl HostServer {
@@ -68,6 +74,7 @@ impl HostServer {
             Self::Mailpit => &MAILPIT,
             Self::Rustack => &RUSTACK,
             Self::Mysql => &MYSQL,
+            Self::Floci => &FLOCI,
         }
     }
 
@@ -256,7 +263,11 @@ pub(crate) fn find_in(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let version = version(server, program, &path, env, cwd)?;
+    let version = if facts.pins.is_empty() {
+        version(server, program, &path, env, cwd)?
+    } else {
+        pinned::check(&path, facts.pins, facts)?
+    };
     Ok(FoundBinary {
         server,
         program: program.name,

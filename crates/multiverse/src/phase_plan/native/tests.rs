@@ -23,7 +23,7 @@ use crate::phase_plan::{
     Built, CallerEnvironment, Inputs, MAIN, Unrunnable, UnrunnableKind, build,
 };
 
-const APP: &str = r#"
+pub(super) const APP: &str = r#"
 [service.db]
 kind = "postgres"
 env = { DATABASE_URL = "{url}" }
@@ -35,25 +35,25 @@ needs = ["db"]
 
 /// A temporary directory with a checkout `work`, a PATH directory `bin`
 /// and the service data `data`.
-struct Host {
+pub(super) struct Host {
     dir: tempfile::TempDir,
 }
 
 impl Host {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("work")).unwrap();
         fs::create_dir_all(dir.path().join("bin")).unwrap();
         Self { dir }
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
 
     /// Writes a fake `postgres` that prints `version` when its environment
     /// holds `MISE_DATA_DIR=/mise`, with `initdb` and `psql` beside it.
-    fn postgres(&self, version: &str) {
+    pub(super) fn postgres(&self, version: &str) {
         for (name, body) in [
             ("initdb", "exit 0".to_owned()),
             ("psql", "exit 0".to_owned()),
@@ -71,7 +71,7 @@ impl Host {
     }
 
     /// Writes a fake program `name` into `bin` that prints `line`.
-    fn program(&self, name: &str, line: &str) {
+    pub(super) fn program(&self, name: &str, line: &str) {
         let path = self.path("bin").join(name);
         fs::write(&path, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -79,7 +79,7 @@ impl Host {
 
     /// Writes a fake `mysqld` whose version line names `server`, with
     /// `mysql` beside it.
-    fn mysql(&self, server: &str) {
+    pub(super) fn mysql(&self, server: &str) {
         self.program("mysql", "mysql  Ver 9.7.4 for macos15 on arm64");
         self.program(
             "mysqld",
@@ -88,7 +88,7 @@ impl Host {
     }
 
     /// Writes a fake `redis-server` of `version`.
-    fn redis(&self, version: &str) {
+    pub(super) fn redis(&self, version: &str) {
         self.program(
             "redis-server",
             &format!("Redis server v={version} sha=00000000:0 malloc=libc bits=64"),
@@ -96,12 +96,12 @@ impl Host {
     }
 
     /// Writes a fake `rustack` of `version`.
-    fn rustack(&self, version: &str) {
+    pub(super) fn rustack(&self, version: &str) {
         self.program("rustack", &format!("rustack {version}"));
     }
 
     /// Writes a fake `mailpit` of `version`.
-    fn mailpit(&self, version: &str) {
+    pub(super) fn mailpit(&self, version: &str) {
         let path = self.path("bin/mailpit");
         self.program(
             "mailpit",
@@ -113,7 +113,7 @@ impl Host {
     }
 
     /// Returns what a plan of `text` needs of this host.
-    fn native_of(&self, text: &str) -> Native {
+    pub(super) fn native_of(&self, text: &str) -> Native {
         self.native_on(text, "bin")
     }
 
@@ -144,7 +144,7 @@ impl Host {
         ])
     }
 
-    fn data(&self) -> ServiceData {
+    pub(super) fn data(&self) -> ServiceData {
         ServiceData::at(self.path("data"))
     }
 
@@ -163,7 +163,7 @@ fn plan(native: Native) -> Result<Built, Unrunnable> {
     plan_of(APP, native)
 }
 
-fn plan_of(text: &str, native: Native) -> Result<Built, Unrunnable> {
+pub(super) fn plan_of(text: &str, native: Native) -> Result<Built, Unrunnable> {
     let manifest = Manifest::parse(text, Path::new("/repo/mxv.toml")).unwrap();
     let ports = BTreeMap::from([
         ("mxv-postgres".to_owned(), 41_002),
@@ -193,19 +193,30 @@ fn plan_of(text: &str, native: Native) -> Result<Built, Unrunnable> {
     })
 }
 
-fn app(name: &str) -> AppName {
+pub(super) fn app(name: &str) -> AppName {
     AppName::try_from(name.to_owned()).unwrap()
 }
 
 /// Returns the variables that `built` resolves for the app `name`.
-fn resolved(built: &Built, name: &str) -> BTreeMap<String, String> {
+pub(super) fn resolved(built: &Built, name: &str) -> BTreeMap<String, String> {
+    resolved_process(
+        built,
+        name,
+        &ProcessName::try_from(MAIN.to_owned()).unwrap(),
+    )
+}
+
+/// Returns the variables that `built` resolves for the process `process`
+/// of the app `name`, which phase's keeper receives as the process's
+/// resolved environment.
+pub(super) fn resolved_process(
+    built: &Built,
+    name: &str,
+    process: &ProcessName,
+) -> BTreeMap<String, String> {
     let applied = built
         .environment
-        .resolve(
-            &app(name),
-            &ProcessName::try_from(MAIN.to_owned()).unwrap(),
-            Instant::now(),
-        )
+        .resolve(&app(name), process, Instant::now())
         .unwrap();
     let mut command = Command::new("true");
     command.env_clear();
@@ -219,19 +230,19 @@ fn resolved(built: &Built, name: &str) -> BTreeMap<String, String> {
 /// Returns the plan of the main process of the app `name` in `built`,
 /// which phase compares with the running process's to decide whether `up`
 /// restarts it.
-fn main_of<'a>(built: &'a Built, name: &str) -> &'a phase::ProcessPlan {
+pub(super) fn main_of<'a>(built: &'a Built, name: &str) -> &'a phase::ProcessPlan {
     &built.plan.app(&app(name)).unwrap().processes[0]
 }
 
 /// Returns the input `key` of the main process of the app `name`.
-fn input<'a>(built: &'a Built, name: &str, key: &str) -> &'a str {
+pub(super) fn input<'a>(built: &'a Built, name: &str, key: &str) -> &'a str {
     main_of(built, name)
         .inputs
         .get(key)
         .unwrap_or_else(|| panic!("{name} has no input {key}"))
 }
 
-fn refusal(built: Result<Built, Unrunnable>) -> Unrunnable {
+pub(super) fn refusal(built: Result<Built, Unrunnable>) -> Unrunnable {
     match built {
         Ok(_) => panic!("the plan was built"),
         Err(unrunnable) => unrunnable,
@@ -522,7 +533,7 @@ fn turning_createdb_on_changes_the_plan_part_of_mxv_provision() {
 
 /// A manifest with the redis services `cache` and `sessions`, the smtp
 /// service `mail`, and the process `web`, which needs them.
-const CACHE_AND_MAIL: &str = r#"
+pub(super) const CACHE_AND_MAIL: &str = r#"
 [service.sessions]
 kind = "redis"
 env = { SESSIONS_URL = "{url}" }
@@ -547,7 +558,7 @@ const CACHE: &str = "[service.cache]\nkind = \"redis\"\nenv = { CACHE_URL = \"{u
 const MAIL: &str = "[service.mail]\nkind = \"smtp\"\nenv = { SMTP_URL = \"{url}\" }\n";
 
 /// Returns the code and program of a refusal of a host binary.
-fn binary_refusal(unrunnable: &Unrunnable) -> (BinaryRefusalCode, &'static str) {
+pub(super) fn binary_refusal(unrunnable: &Unrunnable) -> (BinaryRefusalCode, &'static str) {
     let UnrunnableKind::HostBinary { code, program } = unrunnable.kind else {
         panic!("not a refusal of a host binary: {:?}", unrunnable.kind);
     };
@@ -830,7 +841,7 @@ fn a_plan_without_a_host_lookup_stands_in_each_server_at_its_floor() {
     assert_eq!(input(&built, "mxv-redis", "version"), "7.2");
 }
 
-const OBJECTS: &str = r#"
+pub(super) const OBJECTS: &str = r#"
 [service.files]
 kind = "s3"
 buckets = ["uploads"]
@@ -989,7 +1000,7 @@ fn a_user_container_still_plans_one() {
 }
 
 /// A manifest with the mysql service `db` that `web` needs.
-const SHOP: &str = r#"
+pub(super) const SHOP: &str = r#"
 [service.db]
 kind = "mysql"
 env = { DATABASE_URL = "{url}", DATABASE_NAME = "{database}" }

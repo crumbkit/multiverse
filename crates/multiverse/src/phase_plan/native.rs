@@ -3,7 +3,8 @@
 //! with the host's `postgres`, the workspace's service data and its port,
 //! `mxv-redis`, which runs the host's `redis-server` or `valkey-server`,
 //! `mxv-smtp`, which runs the host's `mailpit`, and `mxv-aws`, which runs
-//! the host's `rustack` for every s3, sqs, kms and ses service.
+//! the host's `floci-aws`, or its `rustack` without one, for every s3, sqs,
+//! kms and ses service.
 //!
 //! Each server is looked up while the plan is built, before any unit
 //! starts, with the PATH and the other variables that host processes
@@ -76,9 +77,9 @@ pub(crate) struct Native {
     /// The `mailpit` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
     pub(crate) mailpit: Lookup,
-    /// The `rustack` found on PATH or why it was refused, or `None` when
-    /// the plan did not look.
-    pub(crate) rustack: Lookup,
+    /// The `floci-aws`, or without one the `rustack`, found on PATH or why it
+    /// was refused, or `None` when the plan did not look.
+    pub(crate) aws: Lookup,
     /// The `mysqld` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
     pub(crate) mysql: Lookup,
@@ -131,7 +132,9 @@ impl Native {
             postgres,
             redis: look(Backend::Redis),
             mailpit: look(Backend::Smtp),
-            rustack: look(Backend::Rustack),
+            aws: backends
+                .contains(&Backend::Rustack)
+                .then(|| aws::lookup(&caller.path_dirs(), &env, cwd)),
             mysql: look(Backend::Mysql),
             missing_extensions,
             data,

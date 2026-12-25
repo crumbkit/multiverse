@@ -1,5 +1,6 @@
 //! What a workspace needs before its plan is built: its stable id, its host
-//! ports, its services' secret and Redis's directory. All of them come from
+//! ports, its services' secret, Redis's directory and Floci's directories.
+//! All of them come from
 //! the whole manifest, so a plan that leaves a service out changes none.
 
 use std::collections::BTreeSet;
@@ -61,6 +62,12 @@ impl Runs {
             && let Some(data) = self.service_data(&id)
         {
             data.ensure_redis()?;
+        }
+        // Floci needs its state and temporary directories before it starts.
+        if manifest.backends().contains(&Backend::Rustack)
+            && let Some(data) = self.service_data(&id)
+        {
+            data.ensure_aws()?;
         }
         let running = manifest.backends().into_iter().filter(|backend| {
             rows.get(backend.app())

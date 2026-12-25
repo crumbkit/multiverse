@@ -1872,7 +1872,7 @@ services, and starts them before any process that needs them.
 | App | What it runs |
 | --- | --- |
 | `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.9.1, which mxv embeds as dynoxide-rs 5.0.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
-| `mxv-aws` | A host process that runs the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms` and `ses` services. It needs no Docker. It always serves all four, so a kind of the four added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
+| `mxv-aws` | A host process that runs the `floci-aws` on PATH, Floci 2.7.0, or without one the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms` and `ses` services. It needs no Docker. It always serves all four, so a kind of the four added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
 | `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key. It runs once and exits. |
 
 A workspace runs one `mxv-services` and one `mxv-aws`, which every
@@ -1882,10 +1882,79 @@ workspace's port ledger: `mxv-dynamodb` for the `dynamodb` services and
 backends keep them across runs. `mxv up` waits up to 180 seconds for each
 backend to answer, and up to 120 seconds for `mxv-provision`; a backend or
 provisioning that takes longer fails `up`. `mxv-services` is ready once it
-listens, and `mxv-aws` once `/_localstack/health` answers, each well under
-a second.
+listens, and `mxv-aws` once `/_floci/health` answers on Floci or
+`/_localstack/health` on Rustack, each well under a second.
 
-mxv runs the `rustack` that it finds on PATH, from `cargo install
+##### Floci
+
+When a `floci-aws` is on PATH, `mxv-aws` runs it in place of Rustack. mxv
+runs only Floci 2.7.0, and checks the SHA-256 digest of the `floci-aws` file
+against the four builds that the release's `sha256sums.txt` lists:
+`floci-aws-darwin-arm64`, `floci-aws-darwin-amd64`, `floci-aws-linux-amd64`
+and `floci-aws-linux-arm64`. It never runs `floci-aws` to read a version,
+because the program starts its server when it runs. mxv ignores a program
+named `floci`, which is Floci's command-line client. A `floci-aws` of any
+other build, another version included, fails `up` with
+`mxv::service::binary_too_old` before any unit starts when the command
+needs the service, and the message names Floci 2.7.0 and where to download
+it; mxv then does not fall back to Rustack. A command that does not need
+it leaves `mxv-aws` out with a warning, as for any other service that this
+machine cannot start. mxv downloads nothing. Floci is under the MIT licence.
+
+To install Floci, download the file for your platform from
+<https://github.com/floci-io/floci/releases/tag/2.7.0>, check it against
+that release's `sha256sums.txt`, and put it on PATH as `floci-aws` with its
+execute bit set:
+
+```sh
+curl -fsSLO https://github.com/floci-io/floci/releases/download/2.7.0/floci-aws-darwin-arm64
+curl -fsSLO https://github.com/floci-io/floci/releases/download/2.7.0/sha256sums.txt
+shasum -a 256 --check --ignore-missing sha256sums.txt
+install -m 0755 floci-aws-darwin-arm64 ~/.local/bin/floci-aws
+```
+
+The file is about 325 MB, and `up` reads all of it to check its digest.
+
+`mxv-aws` runs Floci on 127.0.0.1 and the `mxv-aws` port, with its EC2
+service turned off, so that its metadata server does not listen on every
+interface at port 9169, which it always uses, where a second workspace
+would clash with it. `DOCKER_HOST` names a socket that does not exist, so Floci starts
+no container. Floci's state directory, which
+`FLOCI_STORAGE_PERSISTENT_PATH` names, and its `TMPDIR` lie in the
+workspace's service data, so a Floci writes nothing in your home folder,
+and `mxv remove` deletes what it wrote. Floci keeps every S3, SQS, KMS and SES
+resource in memory, so a Floci that exits or restarts comes back empty, and `mxv-provision`
+creates the declared resources again. The first `up` that moves a
+workspace from Rustack to Floci, or back, restarts `mxv-aws`, which
+empties it once.
+
+A queue URL that Floci returns names the workspace's `mxv-aws` port.
+
+Floci serves SES's first API and SESv2. A sender must be verified before
+it sends, as on AWS. `VerifyEmailIdentity` verifies an address at once.
+`VerifyDomainIdentity` leaves a domain pending, and its sends fail with
+`MessageRejected`; Floci keeps one list of identities for both APIs, so
+SESv2 `CreateEmailIdentity` then refuses that domain with
+`AlreadyExistsException`. A domain sends once the program creates it with
+SESv2 `CreateEmailIdentity` and puts the three DKIM records that the answer
+lists in Floci's own Route 53, as a program does on AWS:
+
+1. Call SESv2 `CreateEmailIdentity` with the domain, such as
+   `example.test`, and read the three tokens in `DkimAttributes.Tokens`.
+2. Create a hosted zone for the domain with Route 53 `CreateHostedZone`
+   on the same endpoint.
+3. Put one `CNAME` record for each token with Route 53
+   `ChangeResourceRecordSets`: the name `<token>._domainkey.example.test`
+   and the value `<token>.dkim.amazonses.com`.
+
+After that, sends from the domain succeed with either API.
+`GET /_aws/ses` on the `mxv-aws` port lists every message that Floci
+accepted. A raw message's `RawData` there is the whole MIME message in
+base64; under Rustack 0.12.2 it is plain text.
+
+##### Rustack
+
+With no `floci-aws` on PATH, mxv runs the `rustack` that it finds on PATH, from `cargo install
 rustack-cli`, mise's `cargo:rustack-cli` or any other install, and
 downloads nothing. Without one, `up` fails with
 `mxv::service::binary_missing` before any unit starts, and its message

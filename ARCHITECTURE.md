@@ -63,11 +63,12 @@ A manifest's `redis` services are database indexes of one Redis or Valkey for ea
 
 ## AWS services
 
-A manifest's `s3`, `sqs`, `kms` and `ses` services share one Rustack for each workspace, which phase runs from the host's PATH with no `mxv phase` command in between.
+A manifest's `s3`, `sqs`, `kms` and `ses` services share one Floci, or without a `floci-aws` on PATH one Rustack, for each workspace, which phase runs from the host's PATH with no `mxv phase` command in between.
 
-1. `phase_plan::native::aws_app` in `crates/multiverse/src/phase_plan/native/aws.rs`, which `native.rs` re-exports, plans the host app `mxv-aws`, which runs `rustack` with `GATEWAY_LISTEN` on 127.0.0.1 and the ledger port `mxv-aws`, `SERVICES` set to all four kinds whichever the manifest declares, and the caller's `TMPDIR`, and waits for `/_localstack/health`. Its `inputs` hold the version of `rustack`.
-2. `mxv phase provision` creates the buckets, queues and keys with unsigned HTTP requests (`crates/multiverse/src/provision.rs`), and nothing for an `ses` service.
-3. `service::variables` in `crates/multiverse/src/service.rs` gives a process each needed kind's endpoint variables, which `ServiceKind::endpoint_variables` names, two for `ses`.
+1. `phase_plan::native::aws::lookup` chooses the server: the `floci-aws` of PATH when there is one, which `host_binary` admits only by the digest of a Floci 2.7.0 build (`crates/multiverse/src/host_binary/pinned.rs`), and otherwise the `rustack` of PATH. On Floci, `aws_app` gives it 127.0.0.1 and the ledger port `mxv-aws`, its EC2 service off, an unreachable `DOCKER_HOST`, and a state directory (`FLOCI_STORAGE_PERSISTENT_PATH`) and temporary directory (`TMPDIR`) in the workspace's service data, and waits for `/_floci/health`. It sets no `HOME`: phase passes mxv's own `HOME` to every host process, and its keeper refuses a plan that sets one.
+2. `phase_plan::native::aws_app` in `crates/multiverse/src/phase_plan/native/aws.rs`, which `native.rs` re-exports, plans the host app `mxv-aws`; on Rustack it runs `rustack` with `GATEWAY_LISTEN` on 127.0.0.1 and the ledger port `mxv-aws`, `SERVICES` set to all four kinds whichever the manifest declares, and the caller's `TMPDIR`, and waits for `/_localstack/health`. Its `inputs` hold the version of `rustack`.
+3. `mxv phase provision` creates the buckets, queues and keys with unsigned HTTP requests (`crates/multiverse/src/provision.rs`), and nothing for an `ses` service.
+4. `service::variables` in `crates/multiverse/src/service.rs` gives a process each needed kind's endpoint variables, which `ServiceKind::endpoint_variables` names, two for `ses`.
 
 ## `mxv run`
 

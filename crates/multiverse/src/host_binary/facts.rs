@@ -2,6 +2,8 @@
 //! programs, how each prints its version, the programs that must sit
 //! beside it, its floor and how to install it.
 
+use super::pinned::{FLOCI_PINS, Pin};
+
 /// A program that serves a [`HostServer`], and how mxv reads its version.
 pub(super) struct Program {
     /// The program's file name.
@@ -31,6 +33,9 @@ pub(super) struct Facts {
     /// Another server whose program has the same name, which mxv refuses,
     /// or `None`.
     pub(super) lookalike: Option<Lookalike>,
+    /// The builds that mxv admits by their file's digest, without running
+    /// the program, or none for a server whose version mxv reads.
+    pub(super) pins: &'static [Pin],
 }
 
 /// Another server that installs a program of the same name, as MariaDB
@@ -89,6 +94,7 @@ pub(super) const POSTGRES: Facts = Facts {
     floor_numbers: [15, 0, 0],
     install: "install PostgreSQL 15 or later with `brew install postgresql@18` followed by `brew link --force postgresql@18`, because that formula is keg-only and puts nothing on PATH until it is linked, or with any tool that puts `postgres`, `initdb` and `psql` in one directory of PATH",
     lookalike: None,
+    pins: &[],
 };
 
 /// The facts of Redis and Valkey.
@@ -100,6 +106,7 @@ pub(super) const REDIS: Facts = Facts {
     floor_numbers: [7, 2, 0],
     install: "install Redis or Valkey 7.2 or later with `brew install redis` or `brew install valkey`, or with any tool that puts `redis-server` or `valkey-server` on PATH",
     lookalike: None,
+    pins: &[],
 };
 
 /// The facts of Mailpit.
@@ -116,6 +123,7 @@ pub(super) const MAILPIT: Facts = Facts {
     floor_numbers: [1, 27, 6],
     install: "install Mailpit 1.27.6 or later with `brew install mailpit`, or with any tool that puts `mailpit` on PATH",
     lookalike: None,
+    pins: &[],
 };
 
 /// The word after `rustack`, as in `rustack 0.12.2`.
@@ -139,6 +147,7 @@ pub(super) const RUSTACK: Facts = Facts {
     floor_numbers: [0, 12, 2],
     install: "install Rustack 0.12.2 or later with `cargo install rustack-cli`, or with mise as `cargo:rustack-cli`, or with any tool that puts `rustack` on PATH",
     lookalike: None,
+    pins: &[],
 };
 
 /// The word after `Ver`, as in `/usr/sbin/mysqld  Ver 9.7.4 for Linux on
@@ -187,4 +196,28 @@ pub(super) const MYSQL: Facts = Facts {
         wanted: "Oracle's MySQL",
         install: "install it with `brew unlink mariadb` followed by `brew install mysql`, or with any tool that puts `mysqld` and `mysql` in one directory of PATH",
     }),
+    pins: &[],
+};
+
+/// The facts of Floci, the local stand-in for S3, SQS, KMS and SES that
+/// mxv runs in place of Rustack when a `floci-aws` is on PATH. mxv admits
+/// only the four builds of 2.7.0 by their digests, and never runs
+/// `floci-aws` to read a version, because the program starts its server
+/// when it runs. mxv ignores a program named `floci`, which is Floci's
+/// command-line client, not its server (Floci's
+/// `docs/getting-started/installation.md` at 2.7.0).
+pub(super) const FLOCI: Facts = Facts {
+    title: "Floci",
+    programs: &[Program {
+        name: "floci-aws",
+        version_args: &[],
+        version_word: |_| None,
+        on_error: "",
+    }],
+    companions: &[],
+    floor: "2.7.0",
+    floor_numbers: [2, 7, 0],
+    install: "download Floci 2.7.0 for this platform, such as `floci-aws-darwin-arm64`, from https://github.com/floci-io/floci/releases/tag/2.7.0, check it against that release's `sha256sums.txt`, and put it on PATH as `floci-aws` with its execute bit set",
+    lookalike: None,
+    pins: FLOCI_PINS,
 };

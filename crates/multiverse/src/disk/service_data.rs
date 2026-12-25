@@ -44,6 +44,17 @@ const POSTGRES_DIR: &str = "postgres";
 /// The working directory of `mxv-redis`.
 const REDIS_DIR: &str = "redis";
 
+/// The directory of the service data that holds Floci's state directory
+/// and temporary directory in `mxv-aws`.
+const AWS_DIR: &str = "aws";
+
+/// The temporary directory of Floci, inside [`AWS_DIR`].
+pub(crate) const AWS_TMP_DIR: &str = "tmp";
+
+/// The directory, inside [`AWS_DIR`], where Floci writes every file of
+/// its state, which `FLOCI_STORAGE_PERSISTENT_PATH` names.
+pub(crate) const AWS_STATE_DIR: &str = "state";
+
 /// The directory that `initdb` writes before it is renamed to
 /// [`POSTGRES_DIR`].
 pub(crate) const POSTGRES_INIT_DIR: &str = "postgres.init";
@@ -176,6 +187,31 @@ impl ServiceData {
                 source,
             },
         )?;
+        Ok(dir)
+    }
+
+    /// Returns the directory of Floci in `mxv-aws`, which holds its state
+    /// directory and its temporary directory.
+    #[must_use]
+    pub fn aws(&self) -> PathBuf {
+        self.dir.join(AWS_DIR)
+    }
+
+    /// Creates the directory of Floci in `mxv-aws`, with its state
+    /// directory `state` and its temporary directory `tmp` inside, each
+    /// with the mode 0700, inside the service data's directory, which gets
+    /// the mode 0700.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unwritable`] when a directory cannot be created or
+    /// its mode cannot be set.
+    pub fn ensure_aws(&self) -> Result<PathBuf, Error> {
+        store::private_dir(&self.dir)?;
+        let dir = self.aws();
+        store::private_dir(&dir)?;
+        store::private_dir(&dir.join(AWS_TMP_DIR))?;
+        store::private_dir(&dir.join(AWS_STATE_DIR))?;
         Ok(dir)
     }
 
