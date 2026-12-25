@@ -1074,3 +1074,181 @@ fn a_mysql_socket_path_over_103_bytes_refuses_before_anything_starts() {
     assert_eq!(unrunnable.kind, UnrunnableKind::MysqlSocketPath);
     assert_eq!(unrunnable.unit.as_deref(), Some("mxv-mysql"));
 }
+
+/// Returns [`APP`] whose service `db` names pgvector.
+fn vector_app() -> String {
+    APP.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\nextensions = [\"vector\"]\n",
+    )
+}
+
+/// What the fake `initdb` prints before it exits with 0.
+fn shown(share: &Path) -> String {
+    format!(
+        "echo 'The files belonging to this database system'\necho 'share_path=/wrong'\nprintf 'VERSION=18.6\\nshare_path=%s\\nPGPATH=/bin\\n' '{}' >&2",
+        share.display()
+    )
+}
+
+impl Host {
+    /// Writes a fake `postgres` 18.6 whose `initdb` appends its directory
+    /// and arguments to `initdb.txt` and then runs `body`, when it has the
+    /// variables that host processes receive.
+    fn postgres_with(&self, body: &str) {
+        self.postgres("18.6");
+        let script = format!(
+            "#!/bin/sh\n[ \"$MISE_DATA_DIR\" = /mise ] || exit 1\necho \"$PWD $*\" >> '{}'\n{body}\n",
+            self.path("initdb.txt").display()
+        );
+        fs::write(self.path("bin/initdb"), script).unwrap();
+    }
+
+    /// Returns the lines that the fake `initdb` saved, one for each run.
+    fn initdb_runs(&self) -> Vec<String> {
+        fs::read_to_string(self.path("initdb.txt"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Returns the plan of `text` on this host.
+    fn planned(&self, text: &str) -> Result<Built, Unrunnable> {
+        plan_of(text, self.native_of(text))
+    }
+}
+
+#[test]
+fn an_extension_that_the_postgres_on_path_has_plans() {
+    let host = Host::new();
+    let share = host.path("share dir");
+    host.postgres_with(&shown(&share));
+    fs::create_dir_all(share.join("extension")).unwrap();
+    fs::write(share.join("extension/vector.control"), "").unwrap();
+
+    assert!(host.planned(&vector_app()).is_ok());
+
+    let work = host.path("work").canonicalize().unwrap();
+    assert_eq!(
+        host.initdb_runs(),
+        [format!(
+            "{} --show -D /dev/null/mxv --no-locale",
+            work.display()
+        )]
+    );
+}
+
+#[test]
+fn an_extension_that_the_postgres_on_path_lacks_is_refused_and_names_every_service() {
+    let host = Host::new();
+    let share = host.path("share");
+    host.postgres_with(&shown(&share));
+
+    let one = refusal(host.planned(&vector_app()));
+
+    let lacks = format!(
+        "and the PostgreSQL \"18.6\" at \"{}\" does not have it: \"{}\" does not exist; for Homebrew's postgresql@18 or postgresql@19, install it with `brew install pgvector`; for any other PostgreSQL, such as one from mise, build pgvector from its source with PG_CONFIG set to the pg_config of that PostgreSQL",
+        host.path("bin/postgres").display(),
+        share.join("extension/vector.control").display()
+    );
+    assert_eq!(one.kind, UnrunnableKind::ExtensionMissing);
+    assert_eq!(one.unit.as_deref(), Some("mxv-postgres"));
+    assert_eq!(
+        one.message,
+        format!("the postgres service `db` names the extension `vector`, {lacks}")
+    );
+
+    let service = "kind = \"postgres\"\nextensions = [\"vector\"]\n";
+    let three = format!(
+        "{}[service.audit]\n{service}[service.log]\n{service}[service.plain]\nkind = \"postgres\"\n",
+        vector_app()
+    );
+    assert_eq!(
+        refusal(host.planned(&three)).message,
+        format!(
+            "the postgres services `audit`, `db` and `log` name the extension `vector`, {lacks}"
+        )
+    );
+}
+
+#[test]
+fn a_share_path_with_a_control_character_is_escaped_in_the_refusal() {
+    let host = Host::new();
+    host.postgres_with("printf 'share_path=/tmp/no\\033[2J\\n' >&2");
+
+    let message = refusal(host.planned(&vector_app())).message;
+
+    assert!(!message.contains('\u{1b}'), "{message:?}");
+    assert!(message.contains("does not have it"), "{message}");
+}
+
+#[test]
+fn a_lookup_that_fails_refuses_nothing() {
+    let missing = "printf 'share_path=/tmp/mxv-no-such-share\\n' >&2";
+    for body in [
+        "exit 1",
+        &format!("{missing}; exit 1"),
+        "exit 0",
+        "echo 'share_path=/tmp/mxv-no-such-share'",
+        "echo 'share_path=' >&2",
+        "echo 'share_path=share' >&2",
+        &format!("{missing}; exec sleep 20"),
+    ] {
+        let host = Host::new();
+        host.postgres_with(body);
+        assert!(host.planned(&vector_app()).is_ok(), "{body}");
+        assert_eq!(host.initdb_runs().len(), 1, "{body}");
+    }
+}
+
+#[test]
+fn a_manifest_that_names_no_extension_runs_no_initdb() {
+    let host = Host::new();
+    host.postgres_with("exit 1");
+    let empty = APP.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\nextensions = []\n",
+    );
+    for text in [APP, &empty] {
+        assert!(host.planned(text).is_ok());
+    }
+    assert_eq!(host.initdb_runs(), [""; 0]);
+}
+
+#[test]
+fn a_cluster_of_another_major_version_is_refused_before_a_missing_extension() {
+    let host = Host::new();
+    host.postgres_with(&shown(&host.path("share")));
+    let cluster = host.data().postgres();
+    fs::create_dir_all(&cluster).unwrap();
+    fs::write(cluster.join("PG_VERSION"), "17\n").unwrap();
+    assert_eq!(
+        refusal(host.planned(&vector_app())).kind,
+        UnrunnableKind::ClusterVersion
+    );
+}
+
+#[test]
+fn adding_an_extension_changes_the_plan_part_of_mxv_provision_and_not_of_mxv_postgres() {
+    let host = Host::new();
+    host.postgres_with("exit 1");
+    host.data().ensure_secret().unwrap();
+    let before = host.planned(APP).unwrap();
+    let after = host.planned(&vector_app()).unwrap();
+    let again = host.planned(&vector_app()).unwrap();
+    let empty = APP.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\nextensions = []\n",
+    );
+    let empty = host.planned(&empty).unwrap();
+    let provision = |built| main_of(built, "mxv-provision").clone();
+    assert_ne!(provision(&before), provision(&after));
+    assert_eq!(provision(&after), provision(&again));
+    assert_eq!(provision(&before), provision(&empty));
+    // phase takes the digest of the whole plan.
+    assert_eq!(before.plan, empty.plan);
+    for name in ["mxv-postgres", "web"] {
+        assert_eq!(main_of(&before, name), main_of(&after, name), "{name}");
+    }
+}

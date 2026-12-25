@@ -41,7 +41,7 @@ mod facts;
 mod tests;
 
 /// How many seconds a program may take to print its version; tests wait 2.
-const VERSION_SECS: u64 = if cfg!(test) { 2 } else { 10 };
+pub(crate) const VERSION_SECS: u64 = if cfg!(test) { 2 } else { 10 };
 
 /// A server that mxv runs from the host's PATH.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -15,6 +15,7 @@ use super::{PostgresSpec, provision};
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::provision::ProvisionError;
+use crate::service::Extension;
 
 const MANIFEST: &str = r#"
 [service.db]
@@ -691,4 +692,106 @@ fn a_former_database_left_beside_its_new_name_is_named_in_a_warning() {
             "the database `store` still exists beside `admin-store`, which took its place as the database of a checkout's postgres service, so mxv did not rename it and `admin-store` holds none of its data. The database `store` keeps its data and no process uses it; `mxv remove shop` deletes it with the workspace"
         ]
     );
+}
+
+/// Returns the spec of [`MANIFEST`] whose service `audit` names pgvector.
+fn vector_spec() -> PostgresSpec {
+    let text = MANIFEST.replace(
+        "[service.audit]\nkind = \"postgres\"\n",
+        "[service.audit]\nkind = \"postgres\"\nextensions = [\"vector\"]\n",
+    );
+    let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+    let ports = BTreeMap::from([("mxv-postgres".to_owned(), 41_002)]);
+    PostgresSpec::of(&manifest, &ports, Path::new("/bin/psql")).unwrap()
+}
+
+#[test]
+fn a_spec_names_the_extensions_of_each_database_whose_service_declares_one() {
+    let vector = || BTreeSet::from([Extension::Vector]);
+    assert_eq!(
+        vector_spec().extensions,
+        BTreeMap::from([("audit".to_owned(), vector())])
+    );
+}
+
+#[test]
+fn a_checkouts_extensions_follow_its_prefixed_database() {
+    let text = "[service.db]\nkind = \"postgres\"\nextensions = [\"vector\"]\n";
+    let plain = "[service.db]\nkind = \"postgres\"\n";
+    let mut manifests = [("api", text), ("web", plain)].map(|(prefix, text)| {
+        Manifest::parse(text, Path::new("/repo/mxv.toml"))
+            .unwrap()
+            .services_renamed(&|name| format!("{prefix}-{name}"))
+    });
+    let web = std::mem::take(&mut manifests[1].services);
+    manifests[0].services.extend(web);
+    let spec = PostgresSpec::of(&manifests[0], &BTreeMap::new(), Path::new("/bin/psql")).unwrap();
+    assert_eq!(spec.databases, set(&["api-db", "web-db"]));
+    assert_eq!(
+        spec.extensions,
+        BTreeMap::from([("api-db".to_owned(), BTreeSet::from([Extension::Vector]))])
+    );
+}
+
+#[test]
+fn the_sql_creates_each_extension_last_and_after_set_role_none() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let mut spec = vector_spec();
+    // The rename's own session in the database comes first.
+    spec.renamed = BTreeMap::from([("audit".to_owned(), "old".to_owned())]);
+    let sql = spec.sql(&secret);
+    let last = [
+        "\\endif",
+        "\\connect 'audit'",
+        "SET ROLE NONE;",
+        "SET default_transaction_read_only = off;",
+        "SET log_min_error_statement = panic;",
+        "\\set VERBOSITY terse",
+        "SET client_min_messages = warning;",
+        "SET search_path = pg_catalog, pg_temp;",
+        "SET statement_timeout = '30s';",
+        "SET lock_timeout = '5s';",
+        "SET temp_file_limit = '64MB';",
+        "CREATE EXTENSION IF NOT EXISTS \"vector\" SCHEMA \"public\";\n",
+    ]
+    .join("\n");
+    assert!(sql.ends_with(&last), "{sql}");
+    assert_eq!(sql.matches("CREATE EXTENSION").count(), 1, "{sql}");
+}
+
+#[test]
+fn the_sql_of_a_removed_extension_drops_nothing() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let (named, removed) = (vector_spec(), spec(Path::new("/bin/psql")));
+    let (with, without) = (named.sql(&secret), removed.sql(&secret));
+    assert!(!without.contains("EXTENSION"), "{without}");
+    // The run with the name adds one session, which only creates.
+    let session = with.strip_prefix(&without).unwrap();
+    for word in ["DROP", "ALTER", "UPDATE", "CASCADE", "VERSION"] {
+        assert!(!session.contains(word), "{word} is in\n{session}");
+    }
+}
+
+#[test]
+fn a_provision_argument_without_extensions_is_unchanged() {
+    let value = serde_json::to_value(spec(Path::new("/bin/psql"))).unwrap();
+    let keys: BTreeSet<String> = value.as_object().unwrap().keys().cloned().collect();
+    assert_eq!(
+        keys,
+        set(&["databases", "logins", "port", "psql", "renamed"])
+    );
+    let read: PostgresSpec = serde_json::from_value(value).unwrap();
+    assert!(read.extensions.is_empty());
+
+    let named = serde_json::to_value(vector_spec()).unwrap();
+    assert_eq!(
+        named["extensions"],
+        serde_json::json!({ "audit": ["vector"] })
+    );
+    let read: PostgresSpec = serde_json::from_value(named.clone()).unwrap();
+    assert_eq!(read, vector_spec());
+    // An argument cannot carry a name that is off the list into the SQL.
+    let mut other = named;
+    other["extensions"]["audit"][0] = "plpython3u".into();
+    assert!(serde_json::from_value::<PostgresSpec>(other).is_err());
 }

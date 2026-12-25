@@ -69,6 +69,7 @@ owners = [
   "crates/multiverse/src/provision/mysql/kept.rs",
   "crates/multiverse/src/provision/postgres.rs",
   "crates/multiverse/src/provision/postgres/rename.rs",
+  "crates/multiverse/src/provision/postgres/run.rs",
   "crates/multiverse/src/runs/phased/task/listing.rs",
   "crates/multiverse/src/service/native.rs",
   "crates/multiverse/src/service/native/mysql/server.rs",

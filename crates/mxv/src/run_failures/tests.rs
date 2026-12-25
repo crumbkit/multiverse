@@ -154,6 +154,7 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
         )),
         UnrunnableKind::ClusterVersion,
         UnrunnableKind::ClusterUnreadable,
+        UnrunnableKind::ExtensionMissing,
         UnrunnableKind::MysqlSocketPath,
         UnrunnableKind::MysqlDataUnreadable,
     ];

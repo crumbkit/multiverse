@@ -356,6 +356,16 @@
             "description": "Whether the service's role may create databases. The default is false. Only for postgres.",
             "type": "boolean"
           },
+          "extensions": {
+            "description": "The PostgreSQL extensions that mxv creates in the service's database before any process starts. mxv creates only the ones listed here; an app creates an extension that PostgreSQL trusts itself. Only for postgres.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "vector"
+              ]
+            }
+          },
           "env": {
             "description": "Variables that each process or task that needs the service receives. A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs, kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres and mysql `{database}`; for smtp `{inbox_url}`; and for a declared resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`, `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written twice. No variable starts with AWS_ or PG, or is PATH or HOME.",
             "type": "object",

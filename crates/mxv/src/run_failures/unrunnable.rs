@@ -13,7 +13,7 @@ use crate::{
     MANIFEST_PROVIDED_UNKNOWN, MANIFEST_STARMAP_INVALID, MANIFEST_UNRUNNABLE,
     MYSQL_DATA_UNREADABLE, MYSQL_SOCKET_PATH, PLAN_CHECK, POSTGRES_CLUSTER_UNREADABLE,
     POSTGRES_CLUSTER_VERSION, SERVICE_BINARY_MISSING, SERVICE_BINARY_TOO_OLD,
-    SERVICE_BINARY_WRONG_SERVER,
+    SERVICE_BINARY_WRONG_SERVER, SERVICE_EXTENSION_MISSING,
 };
 
 /// Returns the code of a plan that phase cannot run, by its `kind`.
@@ -34,6 +34,7 @@ pub(super) fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
         UnrunnableKind::HostBinary { .. } => SERVICE_BINARY_TOO_OLD,
         UnrunnableKind::ClusterVersion => POSTGRES_CLUSTER_VERSION,
         UnrunnableKind::ClusterUnreadable => POSTGRES_CLUSTER_UNREADABLE,
+        UnrunnableKind::ExtensionMissing => SERVICE_EXTENSION_MISSING,
         UnrunnableKind::MysqlSocketPath => MYSQL_SOCKET_PATH,
         UnrunnableKind::MysqlDataUnreadable => MYSQL_DATA_UNREADABLE,
         // The library marks the kind non-exhaustive, so a kind that a
@@ -182,6 +183,9 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
             "make the cluster's PG_VERSION that this error names readable by this user, or put it back when it is not there",
         ))
         .or(emptied(workspace, "cluster", "PostgreSQL")),
+        UnrunnableKind::ExtensionMissing => {
+            retry_after("install the extension that the message names for that PostgreSQL").into()
+        }
         UnrunnableKind::MysqlSocketPath => Recovery::after(
             format!(
                 "push what a new workspace needs of {workspace}, because a new one has only what origin holds; choose its name, and set XDG_DATA_HOME to a directory with a shorter path for each command on it"
@@ -231,6 +235,7 @@ pub(super) fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
         | UnrunnableKind::HostBinary { .. }
         | UnrunnableKind::ClusterVersion
         | UnrunnableKind::ClusterUnreadable
+        | UnrunnableKind::ExtensionMissing
         | UnrunnableKind::MysqlSocketPath
         | UnrunnableKind::MysqlDataUnreadable
         | UnrunnableKind::Plan => Vec::new(),

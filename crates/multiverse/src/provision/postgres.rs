@@ -21,7 +21,8 @@
 //! takes it from every other owner role. It never drops a role or a
 //! database. Before it creates any database, it renames each database
 //! that a checkout's postgres service had under its former name, as the
-//! `rename` module describes. The SQL
+//! `rename` module describes, and it creates the extensions that a service
+//! names last, as the `extensions` module describes. The SQL
 //! first sets `log_min_error_statement` to `panic`, so a statement that
 //! fails leaves its text, and any password in it, out of the log of
 //! `mxv-postgres`, sets psql's errors to terse, which print no statement
@@ -31,31 +32,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 
-use super::ProvisionError;
-use crate::clock;
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
-use crate::printable::in_quotes;
-use crate::process::{self, Ran};
 use crate::service::native::postgres::{
-    GROUP_PREFIX, RESERVED_ROLE_PREFIX, SECRET_VARIABLE, SUPERUSER, TASK_ROLE, group, identifier,
-    literal,
+    GROUP_PREFIX, RESERVED_ROLE_PREFIX, TASK_ROLE, group, identifier, literal,
 };
-use crate::service::{HOST, ServiceKind};
+use crate::service::{Extension, ServiceKind};
 
+mod extensions;
 mod rename;
+mod run;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use rename::{existing_databases, warnings as database_warnings};
-
-/// How long `psql` may wait to connect.
-const CONNECT_SECONDS: &str = "10";
+pub(crate) use run::provision;
 
 /// How long the provisioning waits, in all, for the sessions it ends at
 /// once to exit.
@@ -133,6 +128,11 @@ pub struct PostgresSpec {
     /// keeps the plan it had.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub createdb: BTreeSet<String>,
+    /// The extensions of each database whose postgres service names one. It
+    /// is left out of the argument of `mxv-provision` when empty, so a
+    /// workspace that names no extension keeps the plan it had.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, BTreeSet<Extension>>,
 }
 
 impl PostgresSpec {
@@ -173,6 +173,12 @@ impl PostgresSpec {
             .filter(|(name, service)| service.createdb && databases.contains(*name))
             .map(|(name, _)| name.clone())
             .collect();
+        let extensions = manifest
+            .services
+            .iter()
+            .filter(|(name, service)| !service.extensions.is_empty() && databases.contains(*name))
+            .map(|(name, service)| (name.clone(), service.extensions.clone()))
+            .collect();
         let renamed = manifest
             .former_databases
             .renamed
@@ -187,13 +193,15 @@ impl PostgresSpec {
             logins,
             renamed,
             createdb,
+            extensions,
         })
     }
 
     /// Returns the SQL that renames each database of [`Self::renamed`],
     /// creates the databases and roles, gives CREATEDB to each owner role
-    /// of [`Self::createdb`] and takes it from every other, and sets every
-    /// login role's password from `secret`, for `psql`'s standard input.
+    /// of [`Self::createdb`] and takes it from every other, sets every login
+    /// role's password from `secret`, and creates [`Self::extensions`], for
+    /// `psql`'s standard input.
     pub(crate) fn sql(&self, secret: &ServiceSecret) -> String {
         let mut sql = String::new();
         session_settings(&mut sql);
@@ -269,6 +277,7 @@ impl PostgresSpec {
             }
         }
         rename::reassign(&self.renamed, &mut sql);
+        extensions::create(&self.extensions, &mut sql);
         sql
     }
 
@@ -475,74 +484,4 @@ fn direct_grants(and: &str) -> String {
     format!(
         "FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor = d.datdba AND NOT r.rolsuper AND r.oid <> d.datdba {and}"
     )
-}
-
-/// Creates the databases and roles of `spec` with `psql`, whose output
-/// lands in the log of `mxv-provision`, and logs one line.
-///
-/// # Errors
-///
-/// Returns [`ProvisionError::NoBackend`] when the spec has no port,
-/// [`ProvisionError::NoSecret`] without a secret, and
-/// [`ProvisionError::Postgres`] when `psql` fails or the deadline passes.
-pub(crate) fn provision(
-    spec: &PostgresSpec,
-    secret: Option<&ServiceSecret>,
-    deadline: Instant,
-    log: &mut dyn FnMut(&str),
-) -> Result<(), ProvisionError> {
-    let resource = "postgres databases and roles".to_owned();
-    let port = spec.port.ok_or_else(|| ProvisionError::NoBackend {
-        resource: resource.clone(),
-    })?;
-    let secret = secret.ok_or(ProvisionError::NoSecret)?;
-    let words: Vec<String> = [
-        spec.psql.display().to_string().as_str(),
-        "-X",
-        "-q",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-f",
-        "-",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    let (port, password) = (port.to_string(), secret.password(SUPERUSER));
-    let set = [
-        ("PGHOST", HOST),
-        ("PGPORT", port.as_str()),
-        ("PGUSER", SUPERUSER),
-        ("PGDATABASE", "postgres"),
-        ("PGPASSWORD", password.expose_secret()),
-        ("PGCONNECT_TIMEOUT", CONNECT_SECONDS),
-    ];
-    let wait = deadline
-        .saturating_duration_since(clock::now())
-        .max(Duration::from_secs(1));
-    let ran = process::run_logged(
-        &words,
-        &set,
-        &[SECRET_VARIABLE],
-        spec.sql(secret).into_bytes(),
-        wait,
-    );
-    let failed = match ran {
-        Ran::Exited { success: true, .. } => {
-            log(&format!(
-                "databases {} and their roles exist",
-                spec.databases
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-            return Ok(());
-        }
-        Ran::Exited { .. } => "exited with an error, which it wrote above",
-        Ran::Unstartable => "could not be started",
-        Ran::TimedOut => "did not finish before the deadline",
-    };
-    Err(ProvisionError::Postgres {
-        message: format!("{} {failed}", in_quotes(&spec.psql.display())),
-    })
 }

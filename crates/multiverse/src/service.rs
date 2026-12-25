@@ -67,6 +67,7 @@ pub(crate) use native::Login;
 pub use native::Urls;
 pub use native::mysql::MYSQL_APP;
 pub use native::postgres::POSTGRES_APP;
+pub use native::postgres::extension::Extension;
 pub use native::redis::REDIS_APP;
 pub use native::smtp::SMTP_APP;
 pub use value::{Placeholder, ServiceValue};
@@ -216,14 +217,17 @@ pub struct Service {
     /// Whether the owner role of a postgres service may create databases
     /// in the workspace's cluster. It is `false` for every other kind.
     pub createdb: bool,
+    /// The extensions that mxv creates in the database of a postgres
+    /// service. It is empty for every other kind.
+    pub extensions: BTreeSet<Extension>,
     /// The variables that each process that needs the service receives,
     /// whose values may name the service's endpoint and resources.
     pub env: BTreeMap<String, ServiceValue>,
 }
 
 impl Service {
-    /// Returns an empty service of `kind`, with no resources, no `env` and
-    /// no `createdb`.
+    /// Returns an empty service of `kind`, with no resources, no `env`, no
+    /// `extensions` and no `createdb`.
     #[must_use]
     pub const fn new(kind: ServiceKind) -> Self {
         Self {
@@ -233,6 +237,7 @@ impl Service {
             queues: BTreeMap::new(),
             keys: BTreeSet::new(),
             createdb: false,
+            extensions: BTreeSet::new(),
             env: BTreeMap::new(),
         }
     }

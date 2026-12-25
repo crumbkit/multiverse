@@ -123,6 +123,18 @@ workspace may need to act on.
   checkout whose merged name phase cannot run, such as one over 64 bytes.
   Before, they kept the name.
 
+### Added
+
+- A `postgres` service of `mxv.toml` takes `extensions = ["vector"]`, and
+  `mxv up` then creates pgvector in the service's database before any
+  process starts. `vector` is the only name that mxv takes.
+  - When the PostgreSQL on PATH lacks pgvector, `up` fails with the new code
+    `mxv::service::extension_missing` before anything starts.
+  - mxv 0.17.0 and earlier refuse a manifest with the key, with
+    `mxv::manifest::unknown_key`.
+  - The library has `PostgresExtension`, `Service::extensions`,
+    `PostgresSpec::extensions` and `UnrunnableKind::ExtensionMissing`.
+
 ### Changed
 
 - `mxv grant` asks for the secrets that units read as well as for their

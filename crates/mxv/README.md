@@ -1808,6 +1808,7 @@ needs = ["store", "mail", "jobs", "keys"]
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
 | `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
+| `service.<name>.extensions` | The PostgreSQL extensions that mxv creates in the service's database, only for `postgres`, none when missing. The one name that mxv takes is `vector`, which is pgvector. [PostgreSQL extensions](#postgresql-extensions) describes it. |
 | `service.<name>.env` | Variables that each process that needs the service receives. A value is text with placeholders. |
 | `processes.<name>.needs` | The services that the process uses, by name. |
 
@@ -2124,6 +2125,74 @@ manifest that sets a variable that starts with `PG` fails with
 `{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<database>`. The
 password reaches the process only through its environment, and `mxv show`
 prints `<password>` in its place.
+
+#### PostgreSQL extensions
+
+PostgreSQL lets only a superuser create pgvector, and mxv gives an app no
+superuser. A service that names it in `extensions` has it before any
+process of the app starts:
+
+```toml
+[service.db]
+kind = "postgres"
+extensions = ["vector"]
+env = { DATABASE_URL = "{url}" }
+```
+
+`mxv-provision` creates it in the schema `public` of the service's
+database, in the version that the PostgreSQL has installed. An app's own
+`CREATE EXTENSION IF NOT EXISTS vector` then succeeds and changes nothing.
+The key also works for a database that holds data: the next `up` creates
+the extension there and keeps the rows.
+
+mxv creates only `vector`, and refuses any other name with
+`mxv::manifest::invalid` and its line. An app needs no key for an extension
+that PostgreSQL trusts, such as `pg_trgm` or `pgcrypto`: it creates one
+itself, for example in a migration.
+
+mxv downloads nothing, so pgvector must be installed for the PostgreSQL on
+PATH. Without it, `up` fails with `mxv::service::extension_missing` before
+anything starts, and names the file that is missing.
+
+- Homebrew: `brew install pgvector`, which supports `postgresql@18` and
+  `postgresql@19` only.
+- mise and other installs: build pgvector from its source with `PG_CONFIG`
+  set to the `pg_config` of that PostgreSQL, again for each new version.
+- Postgres.app includes it.
+
+Use pgvector 0.8.7 or later. mxv does not check the version. In every
+version up to 0.8.6, a database user who can create an IVFFlat index can
+write out of bounds (CVE-2026-103484), and an app's role can create one. A
+hostile app could use that to run code in the PostgreSQL server, which runs
+outside the sandbox with your rights. Versions 0.6.0 to 0.8.1 also have
+CVE-2026-3172. The `default_version` line of the file `vector.control` in
+the PostgreSQL's `extension` directory holds the installed version.
+
+What mxv does not do with an extension:
+
+- It never updates one. After an upgrade of pgvector, a database keeps the
+  old definitions, and a new workspace gets the new ones.
+- It never drops one. When you remove the name from `extensions`, the
+  extension and the columns that use it stay.
+- It creates none in a database that the app creates. An app whose tests
+  need a second database with pgvector declares a second service for them,
+  such as `[service.db-test]` with the same `extensions`. An app with
+  `createdb = true` can instead copy its database with `CREATE DATABASE
+  db_test TEMPLATE db`, which PostgreSQL refuses while another session uses
+  `db`.
+
+`DROP SCHEMA public CASCADE` removes the extension too, and mxv does not
+notice. Create the schema again with `CREATE SCHEMA public`, and then run
+`mxv down` and `mxv up`, which create the extension again. The order
+matters: once the services have stopped, every `up` fails while the schema
+is missing. An object of the app with the name of one of pgvector's, such
+as a type `vector`, makes `up` fail the same way. In both cases, remove the
+name from `extensions`, run `mxv up`, create the schema or drop the object,
+name the extension again and run `mxv up`.
+
+A plain `pg_dump` file sets the extension's comment, which only the
+extension's owner may do, so loading it fails there. Make the dump with
+`pg_dump --no-comments`.
 
 A workspace's service data, in
 `$XDG_DATA_HOME/mxv/services/<workspace id>/`, holds its cluster and secret. `mxv archive` and `mxv restore` keep

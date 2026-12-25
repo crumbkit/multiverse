@@ -9,7 +9,8 @@
 //! starts, with the PATH and the other variables that host processes
 //! receive, in the checkout's directory, so a version manager such as mise
 //! picks the checkout's version. A server that is missing or older than its
-//! floor makes the plan unrunnable with its code. The plan names the
+//! floor makes the plan unrunnable with its code, and so does a PostgreSQL
+//! without an extension that a service names. The plan names the
 //! server's absolute path in the app's command and its version in the
 //! inputs of the app's process, which phase compares with the running
 //! process's, so a server that moves or changes version restarts the app
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 use phase::{AppPlan, Probe, ProbeCheck, ProcessPlan, RunnerKind, Source, StopSignal};
 use secrecy::ExposeSecret;
 
-use super::services::{BACKEND_READY_TIMEOUT, Planned, own_command};
+use super::services::{BACKEND_READY_TIMEOUT, Planned};
 use super::{
     CallerEnvironment, Inputs, Unrunnable, UnrunnableKind, app_name, app_ports, main_process,
     port_name,
@@ -29,31 +30,27 @@ use super::{
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostServer};
 use crate::manifest::Manifest;
-use crate::redacted::Redacted;
-use crate::service::native::postgres::{
-    self, ClusterError, ClusterState, PASSWORD_VARIABLE, POSTGRES_APP, READY_LINE, SUPERUSER,
-};
 use crate::service::native::{redis, smtp};
-use crate::service::{Backend, HOST, REDIS_APP, SMTP_APP, ServiceKind};
+use crate::service::{Backend, Extension, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
 mod aws;
+mod extensions;
 mod mysql;
+mod postgres;
 #[cfg(test)]
 mod tests;
 
 pub(super) use aws::aws_app;
 pub(super) use mysql::mysql_app;
 pub(crate) use mysql::mysql_client;
-
-/// The word that follows the own command on the command line of
-/// [`POSTGRES_APP`].
-const POSTGRES_WORD: &str = "postgres";
+pub(super) use postgres::postgres_app;
+pub(crate) use postgres::psql;
 
 /// The input of a server's app that holds the server's version.
 const VERSION_INPUT: &str = "version";
 
 /// The input that holds the fingerprint of the workspace's secret, in
-/// [`POSTGRES_APP`], `mxv-mysql`, [`crate::service::PROVISION_APP`] and
+/// [`crate::service::POSTGRES_APP`], `mxv-mysql`, [`crate::service::PROVISION_APP`] and
 /// each process that needs a postgres or mysql service.
 const SECRET_INPUT: &str = "secret-fingerprint";
 
@@ -85,6 +82,9 @@ pub(crate) struct Native {
     /// The `mysqld` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
     pub(crate) mysql: Lookup,
+    /// The extensions that the services name and [`Self::postgres`] lacks,
+    /// each with the control file that does not exist.
+    pub(crate) missing_extensions: BTreeMap<Extension, PathBuf>,
     /// The workspace's service data, or `None` without a workspace.
     pub(crate) data: Option<ServiceData>,
     /// The workspace's secret, or `None` before its first `up`.
@@ -122,23 +122,22 @@ impl Native {
             .as_ref()
             .filter(|_| needs_secret)
             .and_then(|data| data.secret().ok().flatten());
+        let postgres = look(Backend::Postgres);
+        let missing_extensions = match &postgres {
+            Some(Ok(found)) => extensions::missing(manifest, found, &env, cwd),
+            Some(Err(_)) | None => BTreeMap::new(),
+        };
         Self {
-            postgres: look(Backend::Postgres),
+            postgres,
             redis: look(Backend::Redis),
             mailpit: look(Backend::Smtp),
             rustack: look(Backend::Rustack),
             mysql: look(Backend::Mysql),
+            missing_extensions,
             data,
             secret,
         }
     }
-}
-
-/// Returns the major number of `version`, such as 18 for `18.6`.
-fn major(version: &BinaryVersion) -> u32 {
-    let text = version.to_string();
-    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().unwrap_or_default()
 }
 
 /// Returns the program of `server` that the app `app` runs: the one that
@@ -171,84 +170,9 @@ fn binary(
     }
 }
 
-/// Returns the host app [`POSTGRES_APP`], which runs `mxv phase postgres`
-/// with the server's path, the service data's directory, the port and the
-/// server's major version. It is ready once PostgreSQL writes that it
-/// accepts connections, and stops with SIGINT, PostgreSQL's fast shutdown.
-/// It receives the superuser's password, and its process's inputs hold the
-/// server's version.
-///
-/// # Errors
-///
-/// Returns [`Unrunnable`] when the server was refused, the cluster was made
-/// by another major version or its version cannot be read, or the
-/// workspace holds no port for the app.
-pub(super) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let (program, version) = binary(&inputs.native.postgres, HostServer::Postgres, POSTGRES_APP)?;
-    let major = major(&version);
-    let data = inputs.native.data.as_ref();
-    if let Some(data) = data {
-        let refusal = match postgres::cluster_state(&data.postgres()) {
-            ClusterState::Major(cluster) if cluster != major.to_string() => Some((
-                UnrunnableKind::ClusterVersion,
-                ClusterError::Version {
-                    dir: data.postgres(),
-                    cluster,
-                    server: major,
-                },
-            )),
-            ClusterState::Unreadable(error) => Some((UnrunnableKind::ClusterUnreadable, error)),
-            ClusterState::Major(_) | ClusterState::Absent => None,
-        };
-        if let Some((kind, refusal)) = refusal {
-            return Err(Unrunnable {
-                kind,
-                unit: Some(POSTGRES_APP.to_owned()),
-                message: refusal.to_string(),
-            });
-        }
-    }
-    let ledger = ServiceKind::Postgres.port();
-    let port = inputs.ports.get(ledger).copied().unwrap_or_default();
-    let dir = data.map_or_else(
-        || PathBuf::from("/services"),
-        |data| data.dir().to_path_buf(),
-    );
-    let arguments = [
-        program.display().to_string(),
-        dir.display().to_string(),
-        port.to_string(),
-        major.to_string(),
-    ];
-    let run = own_command(inputs, POSTGRES_APP, POSTGRES_WORD, arguments)?;
-    let mut plan = AppPlan::new(
-        app_name(POSTGRES_APP)?,
-        RunnerKind::Host,
-        Source::checkout(inputs.checkout.to_path_buf(), None),
-    );
-    plan.ports = app_ports(inputs, POSTGRES_APP, [ledger])?;
-    let vars: Vec<(String, Redacted)> = inputs
-        .native
-        .secret
-        .iter()
-        .map(|secret| (PASSWORD_VARIABLE.to_owned(), secret.password(SUPERUSER)))
-        .collect();
-    let mut main = ProcessPlan::new(main_process()?, run);
-    main.port = Some(port_name(POSTGRES_APP, ledger)?);
-    main.ready = Some(Probe::new(ProbeCheck::log(READY_LINE.to_owned())));
-    main.ready_timeout = BACKEND_READY_TIMEOUT;
-    main.stop.signal = StopSignal::Int;
-    main.stop.grace = inputs.grace;
-    main.env = vars.iter().map(|(variable, _)| variable.clone()).collect();
-    main.inputs = version_input(&version);
-    main.inputs.extend(secret_input(inputs));
-    plan.processes = vec![main];
-    Ok((plan, vars))
-}
-
 /// Returns the input that holds the fingerprint of the workspace's secret,
 /// or none before the secret is written. A secret deleted while
-/// [`POSTGRES_APP`] runs is replaced at the next `up`, and the changed
+/// [`crate::service::POSTGRES_APP`] runs is replaced at the next `up`, and the changed
 /// fingerprint restarts the server, which sets the superuser's new
 /// password, the provisioning, which sets every role's, and each process
 /// that logs in, which receives its own.
@@ -264,20 +188,6 @@ pub(super) fn secret_input(inputs: &Inputs<'_>) -> BTreeMap<String, String> {
 /// Returns the inputs of a server's process that hold its `version`.
 fn version_input(version: &BinaryVersion) -> BTreeMap<String, String> {
     BTreeMap::from([(VERSION_INPUT.to_owned(), version.to_string())])
-}
-
-/// Returns the absolute path of the `psql` beside the plan's `postgres`, or
-/// a stand-in when the plan did not look.
-pub(crate) fn psql(inputs: &Inputs<'_>) -> PathBuf {
-    match &inputs.native.postgres {
-        Some(Ok(found)) => found
-            .companions
-            .iter()
-            .find(|path| path.ends_with("psql"))
-            .cloned()
-            .unwrap_or_else(|| found.path.with_file_name("psql")),
-        Some(Err(_)) | None => PathBuf::from("/psql"),
-    }
 }
 
 /// Returns a host app of `backend` that runs `run` in the checkout, with

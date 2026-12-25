@@ -25,6 +25,7 @@ use crate::process::{self, Ran};
 use crate::redacted::Redacted;
 use crate::store;
 
+pub(crate) mod extension;
 #[cfg(test)]
 mod tests;
 

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Ran, run_command};
+use super::{Ran, read_errors, run_command};
 
 /// Returns the words of a `/bin/sh -c` that runs `script`.
 fn shell(script: &str) -> Vec<String> {
@@ -90,4 +90,33 @@ fn a_program_that_does_not_exist_is_unstartable() {
         run_command(&[], dir.path(), Duration::from_secs(10), false),
         Ran::Unstartable
     );
+}
+
+#[test]
+fn the_standard_error_of_a_program_is_read_only_when_it_exits_with_0() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = [("SHOWN".to_owned(), "from env".to_owned())];
+    let read = |script: &str, wait| {
+        read_errors(
+            &shell(script),
+            dir.path(),
+            &env,
+            Duration::from_millis(wait),
+        )
+    };
+    let kept = read("echo out; echo \"$SHOWN\" \"$HOME\" >&2", 10_000);
+    assert_eq!(kept.as_deref(), Some(b"from env \n".as_slice()));
+    assert_eq!(read("echo wrong >&2; exit 3", 10_000), None);
+    assert_eq!(read("echo wrong >&2; exec sleep 20", 300), None);
+    assert_eq!(
+        read_errors(
+            &["mxv-no-such-program".to_owned()],
+            dir.path(),
+            &env,
+            Duration::from_secs(10)
+        ),
+        None
+    );
+    let long = read("head -c 100000 /dev/zero >&2", 10_000).unwrap();
+    assert_eq!(long.len(), 64 * 1024);
 }
