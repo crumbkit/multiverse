@@ -926,3 +926,272 @@ fn startable_after_reclaim_treats_the_marked_units_as_named() {
     assert_eq!(up.states(), running(&["cache", "web"]));
     assert_eq!(setup.events(), ["build cache", "build web"]);
 }
+
+/// The verbs that start units.
+const VERBS: [&str; 2] = ["up", "restart"];
+
+/// The secret of `api` in [`changed_during_a_build`].
+const ONE: [(&str, &str); 1] = [("DATABASE_URL", "required")];
+
+/// The two units `api`, which reads the secrets of `secrets` and whose build
+/// waits for the file `go`, and `web`, which reads none.
+fn gated(secrets: String) -> Setup {
+    let api = reader("api", "").replace(
+        "echo build",
+        "touch building; while [ ! -e go ]; do sleep 0.05; done; echo build",
+    );
+    Setup::new(&[api, unit("web", "")].concat(), &[("api", secrets)])
+}
+
+/// Runs `mxv` with `verb` in `setup`, of [`gated`], and `act` while the build of
+/// `api` waits. A `restart` finds both units running. Returns what the run gave
+/// and the process id that `api` had before.
+fn changed_during_a_build(setup: &Setup, verb: &str, act: impl FnOnce()) -> (Ran, Option<u64>) {
+    let file = |name: &str| setup.checkout().join(name);
+    let before = (verb == "restart").then(|| {
+        fs::write(file("go"), "").unwrap();
+        let up = setup.mxv(&["up", "-w", NAME]);
+        assert_eq!(up.code, 0, "{}", up.document);
+        for name in ["go", "building", "api.env"] {
+            fs::remove_file(file(name)).unwrap();
+        }
+        setup.pid("api")
+    });
+    setup.forget_events();
+    let args = [verb, "-w", NAME, "--json"];
+    grants::before(&setup.root().join("state/mxv"), &args);
+    let mut command = setup.command(&args);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = command.spawn().unwrap();
+    until("the build runs", || file("building").exists());
+    act();
+    fs::write(file("go"), "").unwrap();
+    (ran(&child.wait_with_output().unwrap()), before)
+}
+
+/// Asserts that the run of `verb` left out `api` alone, for want of an approval
+/// of `missing`, and that `api` received nothing. A unit that ran before keeps
+/// the process id `before`.
+fn api_is_not_granted(
+    setup: &Setup,
+    verb: &str,
+    (run, before): &(Ran, Option<u64>),
+    missing: &str,
+) {
+    assert_eq!(run.code, 1, "{verb}: {}", run.document);
+    assert_eq!(run.states(), running(&["web"]), "{verb}");
+    assert_eq!(
+        run.failures(),
+        failed("mxv::secret::not_granted", &["api"]),
+        "{verb}"
+    );
+    let line = format!(
+        "warning: no person approved 1 secret of api, so it does not {}: {missing} from ",
+        if verb == "up" { "start" } else { "restart" }
+    );
+    assert!(run.stderr.contains(&line), "{verb}: {}", run.stderr);
+    assert!(!setup.checkout().join("api.env").exists(), "{verb}");
+    if let Some(before) = before {
+        assert_eq!(setup.pid("api"), *before, "{verb}: api kept running");
+    }
+}
+
+#[test]
+fn an_approval_revoked_during_a_build_keeps_the_unit_from_starting() {
+    for verb in VERBS {
+        let setup = gated(spec(&ONE));
+        setup.approve(&[]);
+
+        let run = changed_during_a_build(&setup, verb, || {
+            let revoked = setup.command(&["revoke", NAME, "--yes"]).output();
+            assert!(revoked.as_ref().unwrap().status.success(), "{revoked:?}");
+        });
+
+        api_is_not_granted(&setup, verb, &run, "DATABASE_URL");
+        assert_eq!(setup.events(), ["op", "build api", "build web"], "{verb}");
+    }
+}
+
+#[test]
+fn a_reference_that_changes_during_a_build_without_an_approval_keeps_the_unit_from_starting() {
+    for verb in VERBS {
+        let setup = gated(spec(&ONE));
+        setup.approve(&[]);
+
+        let run = changed_during_a_build(&setup, verb, || {
+            let other = spec(&ONE).replace("/shop/", "/other/");
+            fs::write(setup.checkout().join("api.toml"), other).unwrap();
+        });
+
+        api_is_not_granted(&setup, verb, &run, "DATABASE_URL");
+        assert!(
+            run.0
+                .stderr
+                .contains("op://acme-staging/other/DATABASE_URL")
+        );
+        assert_eq!(setup.events(), ["op", "build api", "build web"], "{verb}");
+    }
+}
+
+#[test]
+fn a_required_secret_that_a_build_adds_without_an_approval_keeps_the_unit_from_starting() {
+    for verb in VERBS {
+        let setup = gated(spec(&ONE));
+        setup.approve(&[]);
+
+        let run = changed_during_a_build(&setup, verb, || {
+            let more = spec(&[("DATABASE_URL", "required"), ("NEW_SECRET", "required")]);
+            fs::write(setup.checkout().join("api.toml"), more).unwrap();
+        });
+
+        api_is_not_granted(&setup, verb, &run, "NEW_SECRET");
+    }
+}
+
+#[test]
+fn an_approved_reference_that_changes_during_a_build_is_read_again_and_no_other() {
+    for verb in VERBS {
+        let both = spec(&[("DATABASE_URL", "required"), ("STRIPE_KEY", "required")]);
+        let other = both.replace("/shop/DATABASE_URL", "/other/DATABASE_URL");
+        let setup = gated(other.clone());
+        setup.approve(&[]);
+        let file = setup.checkout().join("api.toml");
+        fs::write(&file, &both).unwrap();
+        setup.approve(&[]);
+
+        let (run, _) = changed_during_a_build(&setup, verb, || {
+            fs::write(&file, &other).unwrap();
+            // A read of any other reference fails.
+            setup.op("case \"$4\" in\n  op://acme-staging/other/DATABASE_URL) printf 'the-later-value' ;;\n  *) exit 1 ;;\nesac");
+        });
+
+        assert_eq!(run.code, 0, "{verb}: {}", run.document);
+        let seen = fs::read_to_string(setup.checkout().join("api.env")).unwrap();
+        assert!(seen.contains("DATABASE_URL=the-later-value\n"), "{seen}");
+        assert!(seen.contains("STRIPE_KEY=made-up-value-"), "{seen}");
+        assert_eq!(
+            setup.events(),
+            ["op", "build api", "build web", "op"],
+            "{verb}"
+        );
+    }
+}
+
+#[test]
+fn a_starmap_file_that_changes_while_a_restart_stops_the_unit_keeps_it_from_starting() {
+    // `api` writes another file over its starmap file when it is stopped.
+    let api = "[processes.api]\nargv = [\"sh\", \"-c\", \"trap 'cp other.toml api.toml; exit 0' TERM; env > api.env; echo ready; while :; do sleep 0.05; done\"]\nready = { log = \"^ready$\" }\nstarmap = \"api.toml\"\n";
+    let other = spec(&ONE).replace("/shop/", "/other/");
+    let setup = Setup::new(api, &[("api", other.clone()), ("other", other)]);
+    setup.approve(&[]);
+    let env = setup.checkout().join("api.env");
+    fs::write(setup.checkout().join("api.toml"), spec(&ONE)).unwrap();
+    setup.approve(&[]);
+    let up = setup.mxv(&["up", "-w", NAME]);
+    assert_eq!(up.code, 0, "{}", up.document);
+    fs::remove_file(&env).unwrap();
+
+    let restart = setup.mxv(&["restart", "-w", NAME]);
+
+    assert_eq!(restart.code, 1, "{}", restart.document);
+    assert_eq!(
+        restart.failures(),
+        failed("mxv::secret::unavailable", &["api"])
+    );
+    let failure = &restart.document["failures"][0];
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("changed after mxv read them, so mxv did not start api"),
+        "{message}"
+    );
+    assert_eq!(failure["recovery"]["then"]["kind"], "run", "{failure}");
+    assert!(!env.exists());
+    let again = setup.mxv(&["up", "-w", NAME]);
+    assert_eq!(again.code, 0, "{}", again.document);
+}
+
+#[test]
+fn a_unit_that_starts_with_the_first_aws_credentials_has_a_warning() {
+    let source = "[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n";
+    let spec = "[variables.AWS_ACCESS_KEY_ID]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n";
+    let setup = Setup::new(
+        &[&reader("api", ""), source].concat(),
+        &[("api", spec.to_owned())],
+    );
+    setup.approve(&[]);
+    // The profile fails once a build has run.
+    let (aws, events) = (setup.root().join("bin/aws"), setup.root().join("events"));
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{}' ]; then echo LEAKED >&2; exit 255; fi\nprintf '{{\"AccessKeyId\": \"key-1\", \"SecretAccessKey\": \"none\"}}'\n",
+        events.display()
+    );
+    fs::write(&aws, script).unwrap();
+    fs::set_permissions(&aws, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let up = setup.mxv(&["up", "-w", NAME]);
+
+    assert_eq!(up.code, 0, "{}", up.document);
+    let notes = up.document["data"][0]["notes"].to_string();
+    assert!(
+        notes.contains("could not read the AWS profile deploy again after the builds, so api starts with the credentials read before the builds")
+            && notes.contains("`aws sso login --profile deploy`"),
+        "{}",
+        up.document
+    );
+    assert!(!up.document.to_string().contains("LEAKED"));
+    let seen = fs::read_to_string(setup.checkout().join("api.env")).unwrap();
+    assert!(seen.contains("AWS_ACCESS_KEY_ID=key-1\n"), "{seen}");
+}
+
+#[test]
+fn the_warning_of_a_missing_approval_says_what_becomes_of_the_unit() {
+    let setup = Setup::new(
+        &[
+            reader("db", ""),
+            reader("api", "\"db\""),
+            reader("jobs", "\"api\""),
+        ]
+        .concat(),
+        &[
+            ("db", spec(&[("DB_NOTE", "optional")])),
+            ("api", spec(&ONE)),
+            ("jobs", spec(&[("JOBS_NOTE", "optional")])),
+        ],
+    );
+
+    let named = setup.mxv(&["up", "-w", NAME, "api"]);
+    let every = setup.mxv(&["up", "-w", NAME]);
+
+    let says = |run: &Ran, line: &str| assert!(run.stderr.contains(line), "{}", run.stderr);
+    says(
+        &named,
+        "1 secret of db, which does not start for another reason: ",
+    );
+    says(&named, "1 secret of api, so it does not start: ");
+    says(&every, "1 secret of db, so it starts without it: ");
+    says(
+        &every,
+        "1 secret of jobs, which does not start for another reason: ",
+    );
+}
+
+#[test]
+fn the_warning_of_a_unit_that_keeps_running_says_so() {
+    let setup = Setup::new(&reader("api", ""), &[("api", spec(&ONE))]);
+    setup.approve(&[]);
+    let up = setup.mxv(&["up", "-w", NAME]);
+    assert_eq!(up.code, 0, "{}", up.document);
+    let before = setup.pid("api");
+    let more = spec(&[("DATABASE_URL", "required"), ("NEW_SECRET", "required")]);
+    fs::write(setup.checkout().join("api.toml"), more).unwrap();
+
+    let up = setup.mxv(&["up", "-w", NAME]);
+
+    assert!(
+        up.stderr
+            .contains("1 secret of api, so it keeps running as it is: NEW_SECRET from "),
+        "{}",
+        up.stderr
+    );
+    assert_eq!(setup.pid("api"), before);
+}

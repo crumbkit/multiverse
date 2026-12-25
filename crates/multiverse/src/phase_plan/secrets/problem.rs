@@ -32,6 +32,10 @@ pub enum SecretProblem {
     /// unit's starmap file declares `source = "secret"`, so mxv neither
     /// reads the secret nor lets the value stand in for it.
     SetInManifest,
+    /// The unit's starmap file or its approvals changed after mxv read its
+    /// secrets and right before the start, so the values may not be the ones
+    /// that the unit declares now.
+    Changed,
     /// A `[secrets.*]` table's source that a person granted gave no value.
     Source(SourceFailure),
 }

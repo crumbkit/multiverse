@@ -12,8 +12,8 @@ use super::declared::{Declared, Fallback};
 use super::problem::{describe, sign_in_table};
 use super::stores::{Guarded, keychain_app, keychain_workspace};
 use super::{
-    HostReader, KeychainItem, SECRET_WAIT, SecretFailure, SecretProblem, SecretSource, Unlock,
-    sources,
+    Allowed, HostReader, KeychainItem, SECRET_WAIT, SecretFailure, SecretProblem, SecretSource,
+    Unlock, sources,
 };
 use crate::clock;
 use crate::manifest::Manifest;
@@ -120,13 +120,25 @@ impl UnitSecrets {
             .collect()
     }
 
-    /// Reports whether the unit reads a 1Password reference that `granted`
-    /// holds.
-    pub(crate) fn asks_one_password(&self, granted: &[SecretRead]) -> bool {
+    /// Reports whether the unit reads a 1Password reference that `allowed`
+    /// grants and whose value mxv does not hold.
+    pub(crate) fn asks_one_password(&self, allowed: &Allowed) -> bool {
+        let to_read = allowed.to_read();
         self.declared.iter().any(|declared| {
             matches!(declared.source, SecretSource::Reference { .. })
-                && declared.read().is_some_and(|read| granted.contains(&read))
+                && declared.read().is_some_and(|read| to_read.contains(&read))
         })
+    }
+
+    /// Returns the failure of a unit whose starmap file or approvals changed
+    /// after its secrets were read and right before its start, for its first
+    /// required variable, or else its first one.
+    pub(crate) fn changed(&self, manifest: &Manifest) -> Option<SecretFailure> {
+        let required = |declared: &&Declared| matches!(declared.fallback, Fallback::Required);
+        let first = self.declared.iter().find(required);
+        first
+            .or_else(|| self.declared.first())
+            .map(|declared| self.failure(declared, SecretProblem::Changed, manifest))
     }
 
     /// Returns the failure of the first required variable of `missing`,
@@ -191,10 +203,12 @@ impl UnitSecrets {
     }
 
     /// Reads the value of each variable through `resolvers` by the deadline
-    /// that `unlock` gives, and a host's source within [`SECRET_WAIT`],
+    /// that `unlock` gives once every source of the host was read, which has
+    /// [`SECRET_WAIT`],
     /// for the workspace whose stable id is `id`. A reference that
-    /// `granted` lacks is never read, and a variable receives a value only
-    /// when `granted` names that variable with its store and reference. A
+    /// `allowed` does not grant is never read, and a variable receives a value
+    /// only when `allowed` grants that variable with its store and reference. A
+    /// value that `allowed` holds is not read again. A
     /// variable whose value cannot be read
     /// takes its default, or stays unset when it is optional, with a
     /// warning that names it; any other fails the unit. `manifest` gives
@@ -204,21 +218,23 @@ impl UnitSecrets {
         id: &WorkspaceId,
         resolvers: &[&dyn Resolver],
         host: &HostReader<'_>,
-        granted: &[SecretRead],
+        allowed: &Allowed,
         unlock: &Unlock,
         manifest: &Manifest,
     ) -> Resolved {
+        let (granted, held) = (&allowed.granted, &allowed.held);
+        let to_read = allowed.to_read();
         let host_deadline = clock::now() + SECRET_WAIT;
-        let mut hosted = sources::read(host, &self.declared, granted, host_deadline);
+        let mut hosted = sources::read(host, &self.declared, &to_read, host_deadline);
         // The other stores start only now, so a slow `gh` or `aws` takes
         // nothing from the time that a person has to unlock 1Password.
-        let deadline = unlock.deadline(clock::now(), self.asks_one_password(granted));
-        let allowed: BTreeSet<&str> = granted.iter().map(SecretRead::reference).collect();
+        let deadline = unlock.deadline(clock::now(), self.asks_one_password(allowed));
+        let references: BTreeSet<&str> = to_read.iter().map(SecretRead::reference).collect();
         let guards: Vec<Guarded<'_>> = resolvers
             .iter()
             .map(|inner| Guarded {
                 inner: *inner,
-                allowed: &allowed,
+                allowed: &references,
                 unlock,
             })
             .collect();
@@ -238,6 +254,10 @@ impl UnitSecrets {
         let mut values = Vec::new();
         let mut notes = self.notes.clone();
         for declared in &self.declared {
+            if let Some(value) = held.get(declared.name.as_str()) {
+                values.push((declared.name.as_str().to_owned(), value.duplicate()));
+                continue;
+            }
             let problem = if let Some(read) = hosted.remove(declared.name.as_str()) {
                 match read {
                     Ok(secret) => {

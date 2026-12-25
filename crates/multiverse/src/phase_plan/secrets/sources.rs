@@ -224,14 +224,14 @@ impl SecretFailure {
 }
 
 impl SecretProblem {
-    /// Returns why a variable whose value comes from `source` has none, in
-    /// a clause that holds no value.
+    /// Returns why a variable from `source` has no value, in a clause without one.
     pub(super) fn why(&self, source: &SecretSource) -> String {
         match (self, source) {
             (Self::NotGranted, _) => "no person granted it".to_owned(),
             (Self::Unavailable { reason }, _) => reason.clone(),
             (Self::SetInManifest, _) => "the manifest's env writes a value for it".to_owned(),
             (Self::Source(failure), SecretSource::Host(host)) => failure.reason(host),
+            (Self::Changed, _) => "its starmap file or approval changed".to_owned(),
             (Self::Source(_), _) => "the source gave no value".to_owned(),
         }
     }

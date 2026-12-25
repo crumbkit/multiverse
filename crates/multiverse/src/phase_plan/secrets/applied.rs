@@ -39,6 +39,11 @@ impl SecretValues {
         self.values.get_mut(app)
     }
 
+    /// Returns the values of `app`, or none.
+    pub(crate) fn of(&self, app: &AppName) -> &[(String, Secret)] {
+        self.values.get(app).map_or(&[], Vec::as_slice)
+    }
+
     /// Drops the values of each app that `starts` leaves out.
     pub(crate) fn keep(&mut self, starts: &[AppName]) {
         self.values.retain(|app, _| starts.contains(app));

@@ -52,6 +52,7 @@ use crate::needs::{SecretKind, SecretVariable};
 mod applied;
 mod declared;
 mod problem;
+mod read_as;
 mod renewed;
 mod reparsed;
 mod scratch;
@@ -70,6 +71,7 @@ pub(crate) use declared::{of_unit, set_in_manifest};
 #[cfg(test)]
 use problem::describe;
 pub use problem::{KeychainItem, SecretFailure, SecretProblem};
+pub(crate) use read_as::{Allowed, ReadAs};
 pub(crate) use renewed::renew;
 #[cfg(test)]
 use reparsed::with_chosen;
@@ -85,8 +87,8 @@ pub(crate) use unit_secrets::{Resolved, UnitSecrets};
 pub(crate) use unlock::Unlock;
 pub use unlock::spoken;
 
-/// How long the secrets of one unit may take to resolve, from the first
-/// store's read to the last one's answer, once 1Password answered the
+/// How long `gh` and `aws` together may take to give one unit its secrets,
+/// and then how long the other stores may take, once 1Password answered the
 /// command. A unit whose secrets pass it fails alone. It is also how long
 /// all units together wait for the unlock of 1Password when no person can
 /// answer at the terminal.

@@ -78,16 +78,18 @@ mod admission;
 mod commands;
 mod output;
 mod read;
+mod refresh;
 mod secrets;
 #[cfg(test)]
 mod tests;
 
-pub use admission::{Admission, Asked, BeforeBuilds, BuildEnd, BuildStop, Place, Starting};
+pub use admission::{
+    Admission, Asked, BeforeBuilds, BuildEnd, BuildStop, Place, Starting, Unapproved,
+};
 use commands::{Builds, Step, job_text};
-pub(super) use read::ReadSecrets;
-use read::Reading;
-use secrets::Checked;
+pub(super) use read::{ReadSecrets, Reading};
 pub use secrets::SecretAsk;
+use secrets::{Checked, unapproved};
 
 /// The proof that every build of one command passed, while it holds the
 /// workspace's lock. Only [`Runs::build`] makes one, and [`Runs::up`] takes
@@ -135,8 +137,8 @@ impl Runs {
     /// secret has no grant or cannot be read is neither built nor started, and
     /// neither is a unit that depends on it, nor, when `starting` names units, a
     /// dependency that only such units need. A unit that keeps running is not
-    /// read. [`Runs::refresh_secrets`] reads after the builds what changed
-    /// meanwhile.
+    /// read. [`Runs::refresh_secrets`] compares after the builds what was read
+    /// with the units' files and approvals, and reads what changed.
     ///
     /// All the builds share one place from `admission`, which ends once,
     /// after the last build. With no `build` declared, `admission` is not
@@ -191,9 +193,6 @@ impl Runs {
         // are read, before any build. Both can leave a unit out.
         let Checked { withheld, missing } =
             self.secrets_checked(workspace, &id, manifest, &selected.units);
-        if !missing.is_empty() {
-            admission.before_builds(&BeforeBuilds::NotGranted(&missing), true);
-        }
         let mut ready = Ready {
             startable: startable(manifest, starting.names, &selected.units, &withheld),
             withheld,
@@ -208,7 +207,16 @@ impl Runs {
                 Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),
             }
         };
-        if let Some(built) = built.as_ref().filter(|_| !units.is_empty()) {
+        let left = built.as_ref().map(|built| self.left_alone(built, starting));
+        let left = left.unwrap_or_default();
+        if !missing.is_empty() {
+            let runs = self.running(workspace)?;
+            let mut starts = ready.startable.clone();
+            starts.retain(|app| !left.contains(app));
+            let missing = unapproved(&missing, &starts, &runs);
+            admission.before_builds(&BeforeBuilds::NotGranted(&missing), true);
+        }
+        if !units.is_empty() {
             let reading = Reading {
                 workspace,
                 id: &id,
@@ -220,7 +228,7 @@ impl Runs {
             self.read_secrets(
                 &reading,
                 units,
-                &self.left_alone(built, starting),
+                &left,
                 &mut ready.secrets,
                 &mut ready.withheld,
                 |told| admission.before_builds(told, builds),

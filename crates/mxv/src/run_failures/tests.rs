@@ -246,8 +246,12 @@ fn secrets(text: &str) -> Vec<RunFailure> {
         (failure(reference(), unavailable()), None),
     ];
     cases.extend(
-        [SecretProblem::NotGranted, SecretProblem::SetInManifest]
-            .map(|problem| (failure(reference(), problem), None)),
+        [
+            SecretProblem::NotGranted,
+            SecretProblem::SetInManifest,
+            SecretProblem::Changed,
+        ]
+        .map(|problem| (failure(reference(), problem), None)),
     );
     cases.extend(
         [

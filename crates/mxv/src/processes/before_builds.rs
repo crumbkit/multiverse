@@ -1,8 +1,9 @@
-//! The lines that `mxv up` and `mxv restart` print before their first build:
+//! The lines that `mxv up` and `mxv restart` print before their first build,
+//! and once more after the builds when an approval is gone or a file changed:
 //! each secret that no person approved, and that 1Password may ask for its
 //! unlock. A person who reads them can answer and then leave.
 
-use multiverse::{AskedSecret, BeforeBuilds, SecretSource, printable, spoken};
+use multiverse::{AskedSecret, BeforeBuilds, SecretSource, Unapproved, printable, spoken};
 
 use crate::archive::counted;
 use crate::run_failures::hints::joined;
@@ -11,7 +12,7 @@ use crate::run_failures::hints::joined;
 /// follow, and `restart` whether the command stops the units first.
 pub(crate) fn tell(told: &BeforeBuilds<'_>, builds: bool, restart: bool) {
     match told {
-        BeforeBuilds::NotGranted(secrets) => crate::warn(&not_approved(secrets, restart)),
+        BeforeBuilds::NotGranted(units) => crate::warn(&not_approved(units, restart)),
         BeforeBuilds::Unlocking { units, wait } => {
             let when = if builds { " before the builds" } else { "" };
             crate::notice(&format!(
@@ -26,28 +27,40 @@ pub(crate) fn tell(told: &BeforeBuilds<'_>, builds: bool, restart: bool) {
     }
 }
 
-/// Returns one warning for each unit of `secrets`, which stand together, with
-/// every secret of it that no person approved. A unit that requires one of them
-/// does not start, or does not `restart`.
-fn not_approved(secrets: &[AskedSecret], restart: bool) -> Vec<String> {
-    secrets
-        .chunk_by(|one, next| one.unit == next.unit)
-        .map(|secrets| {
+/// Returns one warning for each of `units`, with every secret of it that no
+/// person approved and what becomes of the unit. `restart` says that the
+/// command stops the units first.
+fn not_approved(units: &[Unapproved<'_>], restart: bool) -> Vec<String> {
+    units
+        .iter()
+        .map(|unapproved| {
+            let secrets = unapproved.secrets;
             let unit = secrets.first().map_or("", |asked| asked.unit.as_str());
-            let so = match (secrets.iter().any(|asked| asked.required), secrets.len()) {
-                (true, _) if restart => "it does not restart",
-                (true, _) => "it does not start",
-                (false, 1) => "it starts without it",
-                (false, _) => "it starts without them",
-            };
             let listed: Vec<String> = secrets.iter().map(wanted).collect();
             format!(
-                "no person approved {} of {unit}, so {so}: {}",
+                "no person approved {} of {unit}, {}: {}",
                 counted(secrets.len(), "secret", "secrets"),
+                becomes(unapproved, restart),
                 listed.join("; ")
             )
         })
         .collect()
+}
+
+/// Returns what becomes of the unit of `unapproved`, in a clause. A unit that
+/// requires none of the secrets can stay out for another reason, such as a unit
+/// that it depends on.
+fn becomes(unapproved: &Unapproved<'_>, restart: bool) -> &'static str {
+    let required = unapproved.secrets.iter().any(|asked| asked.required);
+    match (required, unapproved.starts, unapproved.runs) {
+        (false, true, _) if unapproved.secrets.len() == 1 => "so it starts without it",
+        (false, true, _) => "so it starts without them",
+        (true, _, true) if restart => "so it does not restart",
+        (true, _, true) => "so it keeps running as it is",
+        (true, _, false) => "so it does not start",
+        (false, false, true) => "which keeps running as it is",
+        (false, false, false) => "which does not start for another reason",
+    }
 }
 
 /// Returns the variable of `asked` and where its value comes from, such as

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use phase::{AppName, SecretRequest, WorkspaceId};
 
+use super::Unapproved;
 use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
@@ -29,6 +30,27 @@ pub(super) struct Checked {
     /// Every secret that no person granted, optional ones included, with the
     /// secrets of one unit together, in start order.
     pub(super) missing: Vec<AskedSecret>,
+}
+
+/// Returns `missing`, in which the secrets of one unit stand together, by unit,
+/// with whether the command starts the unit, as `starts` says, and whether it
+/// runs, as `runs` says.
+pub(super) fn unapproved<'a>(
+    missing: &'a [AskedSecret],
+    starts: &[AppName],
+    runs: &[String],
+) -> Vec<Unapproved<'a>> {
+    missing
+        .chunk_by(|one, next| one.unit == next.unit)
+        .map(|secrets| {
+            let unit = secrets.first().map_or("", |asked| asked.unit.as_str());
+            Unapproved {
+                secrets,
+                starts: starts.iter().any(|app| app.as_str() == unit),
+                runs: runs.iter().any(|name| name == unit),
+            }
+        })
+        .collect()
 }
 
 impl Runs {

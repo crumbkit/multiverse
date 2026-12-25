@@ -14,8 +14,8 @@ use tempfile::TempDir;
 use super::problem::{keychain_refused, sign_in_table};
 use super::stores::keychain_app;
 use super::{
-    KeychainItem, Resolved, SECRET_WAIT, SecretProblem, SecretSource, SecretValues, UnitSecrets,
-    Unlock, WithSecrets, keychain_service, of_unit,
+    Allowed, KeychainItem, Resolved, SECRET_WAIT, SecretProblem, SecretSource, SecretValues,
+    UnitSecrets, Unlock, WithSecrets, keychain_service, of_unit,
 };
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
@@ -235,7 +235,10 @@ fn resolve_with(unit: &UnitSecrets, fake: &Fake, granted: &[SecretRead]) -> Reso
         &id(),
         &[fake],
         &super::HostReader::new(&caller),
-        granted,
+        &Allowed {
+            granted: granted.to_vec(),
+            ..Allowed::default()
+        },
         &Unlock::new(SECRET_WAIT),
         &manifest(),
     )

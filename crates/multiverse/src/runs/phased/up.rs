@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use phase::{Note, Report, RunnerKind, Selection, UpDeadlines};
 
-use super::build::ReadSecrets;
+use super::build::{ReadSecrets, Reading, Starting};
 use super::selection::{blocked, selection, startable};
 use super::{BUILD_WAIT, BuildsPassed};
 use crate::clock;
@@ -73,7 +73,9 @@ impl Runs {
     /// `PATH`. Any other `up` needs every backend.
     ///
     /// The secrets come from `passed`, which read them before the builds, and
-    /// go when `up` returns.
+    /// go when `up` returns. Before phase starts anything, `up` compares them
+    /// with each unit's starmap file and approvals, and leaves out a unit that
+    /// lost an approval or whose file changed.
     ///
     /// phase starts each unit after the units it depends on are ready, and
     /// leaves one that already runs alone. A host process with a readiness
@@ -115,14 +117,8 @@ impl Runs {
         // that `up` holds until it returns.
         let BuildsPassed {
             lock,
-            withheld,
-            secrets:
-                ReadSecrets {
-                    values: secrets,
-                    notes: fell_back,
-                    unread,
-                    ..
-                },
+            mut withheld,
+            mut secrets,
             cancel,
             built: _,
         } = passed;
@@ -143,9 +139,24 @@ impl Runs {
             Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
         };
         earlier.extend(services_left_out);
-        // The secrets were read before the builds, so a unit whose required
+        // The secrets were read before the builds, so they are compared once
+        // more with the units' files and approvals. A unit whose required
         // secret has no value is left out, with the units that depend on it,
         // and every other unit starts.
+        let reading = Reading {
+            workspace,
+            id: &id,
+            manifest,
+            starting: &Starting::up(names),
+            order,
+        };
+        self.recheck_secrets(&reading, &mut secrets, &mut withheld);
+        let ReadSecrets {
+            values: secrets,
+            notes: fell_back,
+            unread,
+            ..
+        } = secrets;
         let blocked = blocked(manifest, order, &withheld);
         let starting = startable(manifest, names, order, &withheld);
         // A command line that names no unit, or names a service, starts

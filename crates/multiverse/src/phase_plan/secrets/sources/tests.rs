@@ -13,7 +13,8 @@ use phase::{SecretRead, WorkspaceId};
 use tempfile::TempDir;
 
 use super::super::{
-    Resolved, SECRET_WAIT, SecretProblem, SecretSource, UnitSecrets, Unlock, of_unit, renew,
+    Allowed, Resolved, SECRET_WAIT, SecretProblem, SecretSource, UnitSecrets, Unlock, of_unit,
+    renew,
 };
 use super::{HostReader, SourceFailure};
 use crate::manifest::{AwsField, HostSource, Manifest};
@@ -454,7 +455,10 @@ fn resolve(unit: &UnitSecrets, bin: &Path, granted: &[SecretRead]) -> Resolved {
         &id(),
         &[],
         &reader,
-        granted,
+        &Allowed {
+            granted: granted.to_vec(),
+            ..Allowed::default()
+        },
         &Unlock::new(SECRET_WAIT),
         &manifest,
     )

@@ -95,6 +95,10 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
                 Then::Run(up),
             );
         }
+        // The next command reads the file and the approvals as they are now.
+        (SecretProblem::Changed, ..) => {
+            return Recovery::after(CONTAINER_GOES.to_owned(), Then::Run(up));
+        }
         _ if failure.lacks_program() => {
             "install the 1Password CLI, `op`, so that it is on PATH, and sign in to it".to_owned()
         }
@@ -226,6 +230,11 @@ pub(super) fn fmt_secret(formatter: &mut fmt::Formatter<'_>, withheld: &Withheld
             }
             write!(formatter, ", so {left}")
         }
+        SecretProblem::Changed => write!(
+            formatter,
+            "the secrets that {} declares for the unit {unit}, or their approvals, changed after mxv read them, so {left}",
+            seen(file)
+        ),
         SecretProblem::Unavailable { reason } => write!(
             formatter,
             "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {}, so {left}",

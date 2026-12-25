@@ -78,7 +78,7 @@ pub(super) fn secret_failure(
 fn approved_sign_in(context: &Context, failure: &SecretFailure) -> Option<String> {
     if matches!(
         failure.problem,
-        SecretProblem::NotGranted | SecretProblem::SetInManifest
+        SecretProblem::NotGranted | SecretProblem::SetInManifest | SecretProblem::Changed
     ) {
         return None;
     }

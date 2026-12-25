@@ -68,14 +68,26 @@ impl<'a> Starting<'a> {
     }
 }
 
+/// The secrets of one unit that no person granted, and what becomes of the unit.
+#[derive(Clone, Copy, Debug)]
+pub struct Unapproved<'a> {
+    /// The secrets, at least one.
+    pub secrets: &'a [AskedSecret],
+    /// Whether the command starts the unit without them, as far as it knows
+    /// before it reads the other secrets.
+    pub starts: bool,
+    /// Whether the unit runs, so that it keeps running when the command does not
+    /// start it.
+    pub runs: bool,
+}
+
 /// What a command found about its units' secrets, which a person reads before
 /// the command goes on. It holds no value.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum BeforeBuilds<'a> {
-    /// No person granted these secrets, those of one unit together. A unit
-    /// that requires one of its own does not start.
-    NotGranted(&'a [AskedSecret]),
+    /// No person granted these secrets, by unit, in start order.
+    NotGranted(&'a [Unapproved<'a>]),
     /// The command reads the secrets of `units` from 1Password now, and a
     /// person may have to unlock it.
     Unlocking {
