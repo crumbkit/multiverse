@@ -13,7 +13,7 @@ use super::down::stop_every;
 use super::ending::end;
 use super::grant_question::ask_first;
 use super::manifest::{required_manifest, start_warnings};
-use super::started::{not_started, started};
+use super::started::{Starter, not_started, started};
 use super::{Context, Started, context, sync_proxy};
 use crate::cli::ProcessesArgs;
 use crate::environment::Environment;
@@ -143,7 +143,13 @@ pub(crate) fn up(
         }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
-    let started = start(&mut context, passed, &manifest, &args.processes, &["up"]);
+    let started = start(
+        &mut context,
+        passed,
+        &manifest,
+        &args.processes,
+        Starter::Up,
+    );
     let rows = match building.started(started)? {
         Ok(rows) => rows,
         Err(interrupted) => return Ok(Err(interrupted)),
@@ -158,14 +164,14 @@ pub(crate) fn up(
 /// secret is a failure of the batch, a unit that depends on it is a row
 /// whose note says why it did not start, and every other unit starts.
 /// `passed` proves that their builds passed. `named` is what the command
-/// line named, which narrows the reclaim mark once they start. `command`
-/// is the command that starts them, `up` or `restart`.
+/// line named, which narrows the reclaim mark once they start. `by` is the
+/// command that starts them.
 pub(super) fn start(
     context: &mut Context,
     passed: BuildsPassed<'_>,
     manifest: &Manifest,
     named: &[String],
-    command: &'static [&'static str],
+    by: Starter,
 ) -> Result<Rows, crumbkit::Error> {
     let workspace = context.workspace.name.to_string();
     let mut earlier = Vec::new();
@@ -177,17 +183,23 @@ pub(super) fn start(
         &context.processes,
         &mut earlier,
     );
+    by.keep_own(&mut earlier);
     let messages: Vec<String> = earlier
         .iter()
         .map(|note| note.message().to_owned())
         .collect();
     crate::warn(&messages);
     match outcome.map_err(MxvFailure::from)? {
-        UpOutcome::Up(statuses) => {
+        UpOutcome::Up(mut statuses) => {
+            by.keep_own_of(&mut statuses);
             context.forget_reclaim(named)?;
-            Ok(Rows::new(command, context, &statuses, Vec::new()))
+            Ok(Rows::new(by.command(), context, &statuses, Vec::new()))
         }
-        UpOutcome::Withheld { statuses, withheld } => {
+        UpOutcome::Withheld {
+            mut statuses,
+            withheld,
+        } => {
+            by.keep_own_of(&mut statuses);
             // The units that did not start stay in the reclaim mark.
             let ran: Vec<String> = statuses
                 .iter()
@@ -197,7 +209,7 @@ pub(super) fn start(
             if !ran.is_empty() {
                 context.forget_reclaim(&ran)?;
             }
-            Ok(Rows::new(command, context, &statuses, withheld))
+            Ok(Rows::new(by.command(), context, &statuses, withheld))
         }
         UpOutcome::Left {
             unstoppable,
@@ -365,5 +377,5 @@ fn replace(
         Some(names) if names.is_empty() => {}
         Some(names) => stop_every(context, lock, Some(manifest), &names)?,
     }
-    start(context, passed, manifest, named, &["restart"])
+    start(context, passed, manifest, named, Starter::Restart)
 }

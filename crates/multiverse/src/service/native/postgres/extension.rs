@@ -21,6 +21,17 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
+/// A known fault of an extension's older versions, through which an app could
+/// run code in the server.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fault {
+    /// The fault's public name.
+    pub(crate) name: &'static str,
+    /// The oldest version that has neither this fault nor an older known one.
+    /// `mxv up` warns of an installed version that is older.
+    pub(crate) fixed_in: &'static str,
+}
+
 /// An extension that mxv creates in the database of a postgres service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,6 +59,25 @@ impl Extension {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Vector => "vector",
+        }
+    }
+
+    /// Returns the name of the software that holds the extension, as a person
+    /// installs and upgrades it.
+    pub(crate) const fn product(self) -> &'static str {
+        match self {
+            Self::Vector => "pgvector",
+        }
+    }
+
+    /// Returns the newest known fault through which an app could run code in
+    /// the server.
+    pub(crate) const fn fault(self) -> Fault {
+        match self {
+            Self::Vector => Fault {
+                name: "CVE-2026-103484",
+                fixed_in: "0.8.7",
+            },
         }
     }
 

@@ -15,6 +15,8 @@
     reason = "a test holds the mxv that it started, so that it can signal it and read what it wrote"
 )]
 
+#[path = "support/fake_postgres.rs"]
+mod fake_postgres;
 #[path = "support/grants.rs"]
 mod grants;
 #[path = "support/git.rs"]
@@ -718,4 +720,77 @@ fn a_run_after_a_kill_during_the_start_waits_until_the_server_is_ready_and_resta
     assert_eq!(setup.count("served"), 2);
     // The record holds the readiness now, so the next run waits for nothing.
     assert_eq!(stderr(&setup.run()), "");
+}
+
+/// The fault that a run names when it starts a PostgreSQL whose pgvector is
+/// older than 0.8.7.
+const PGVECTOR_FAULT: &str = "CVE-2026-103484";
+
+/// Returns a setup whose task `check` needs a postgres service with pgvector
+/// 0.8.6, from a fake PostgreSQL.
+fn old_pgvector() -> Setup {
+    let setup = Setup::new(&format!(
+        "{}{}",
+        fake_postgres::VECTOR_DB,
+        check("true", "\"db\"")
+    ));
+    let root = setup.root();
+    fake_postgres::install(&root.join("bin"), &root.join("share"), "0.8.6");
+    setup
+}
+
+#[test]
+fn a_run_warns_once_of_an_old_pgvector_when_it_starts_the_server_and_not_when_it_runs() {
+    let setup = old_pgvector();
+    // A command that starts no service says nothing about it.
+    assert!(!setup.exec_true().contains(PGVECTOR_FAULT));
+    assert!(!stderr(&run_without_services(&setup)).contains(PGVECTOR_FAULT));
+
+    let first = setup.run();
+
+    assert_eq!(first.status.code(), Some(0), "{first:?}");
+    let shown = stderr(&first);
+    assert_eq!(shown.matches(PGVECTOR_FAULT).count(), 1, "{shown}");
+    assert!(shown.contains("\nwarning: pgvector "), "{shown}");
+    assert_eq!(stdout(&first), "");
+
+    let second = setup.run();
+    assert_eq!(second.status.code(), Some(0), "{second:?}");
+    assert_eq!(stderr(&second), "");
+}
+
+#[test]
+fn a_run_that_starts_another_service_beside_a_running_server_says_nothing_of_an_old_pgvector() {
+    let setup = old_pgvector();
+    setup.run();
+    let before = setup.pid("mxv-postgres");
+    setup.fake_redis("exit 3");
+    let task = check("true", "\"db\", \"cache\"");
+    setup.write_manifest("app", &format!("{}{CACHE}{task}", fake_postgres::VECTOR_DB));
+
+    // The start of Redis fails, and then it works.
+    let failed = setup.run();
+    setup.fake_redis(SERVES);
+    let worked = setup.run();
+
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert_eq!(worked.status.code(), Some(0), "{worked:?}");
+    for output in [failed, worked] {
+        let shown = stderr(&output);
+        assert!(shown.contains("starting mxv-redis"), "{shown}");
+        assert!(!shown.contains(PGVECTOR_FAULT), "{shown}");
+    }
+    assert_eq!(setup.pid("mxv-postgres"), before);
+}
+
+#[test]
+fn a_run_whose_server_does_not_start_warns_once_of_an_old_pgvector() {
+    let setup = old_pgvector();
+    setup.fake("psql", "exit 1");
+
+    let output = setup.run();
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let shown = stderr(&output);
+    assert_eq!(shown.matches(PGVECTOR_FAULT).count(), 1, "{shown}");
 }

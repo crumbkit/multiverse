@@ -16,6 +16,7 @@ use crate::phase_plan;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::record::Workspace;
 use crate::runs::{ProcessNote, ProcessStatus, Runs, UpOutcome};
+use crate::service::POSTGRES_APP;
 use crate::store::Store;
 
 /// How long `up` gives phase beyond the selected units' readiness
@@ -100,7 +101,9 @@ impl Runs {
     /// fails. When `up` fails after phase ran, it also receives the notes of the
     /// apps it reached, such as the processes it restarted, which keep
     /// running, and a warning for each app that it started and could not
-    /// stop again. An `up` that succeeds puts its notes on each status.
+    /// stop again. An `up` that succeeds puts its notes on each status. A
+    /// [`ProcessNote::ExtensionOutdated`] is among the notes of either when
+    /// phase reached the PostgreSQL server, whether or not it ran already.
     /// When the cancel flag that `passed` carries from [`Runs::build`] is
     /// set, phase stops what it started, and `up` returns [`Error::Phase`]
     /// with the code `phase::up::cancelled`.
@@ -231,6 +234,10 @@ impl Runs {
         for (name, notes) in fell_back {
             planned.entry(name).or_default().extend(notes);
         }
+        let reached: BTreeSet<&str> = report.apps.iter().map(|app| app.app.as_str()).collect();
+        if reached.contains(POSTGRES_APP) {
+            planned.insert(POSTGRES_APP.to_owned(), built.extension_notes);
+        }
         let failed = if cancel.is_cancelled() {
             Some(Err(Error::Phase {
                 code: "phase::up::cancelled",
@@ -248,7 +255,6 @@ impl Runs {
         let rows = self.phase_rows(workspace, Some(manifest))?;
         let mut notes = notes_of(&report);
         // The apps of the services come first, when this `up` reached them.
-        let reached: BTreeSet<&str> = report.apps.iter().map(|app| app.app.as_str()).collect();
         let mut shown: Vec<String> = manifest
             .service_apps()
             .into_iter()

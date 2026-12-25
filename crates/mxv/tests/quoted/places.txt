@@ -391,6 +391,9 @@ multiverse/src/phase_plan/native/extensions.rs | name | 1 | last
 multiverse/src/phase_plan/native/extensions.rs | name | 1 | name
 multiverse/src/phase_plan/native/extensions.rs | words | 1 | names
 multiverse/src/phase_plan/native/extensions.rs | name | 1 | one
+multiverse/src/phase_plan/native/extensions/outdated.rs | words | 1 | fault.fixed_in
+multiverse/src/phase_plan/native/extensions/outdated.rs | words | 1 | fault.name
+multiverse/src/phase_plan/native/extensions/outdated.rs | words | 3 | product
 multiverse/src/phase_plan/permissions.rs | name | 2 | name
 multiverse/src/phase_plan/provided.rs | value | 1 | checkout
 multiverse/src/phase_plan/provided.rs | name | 1 | contract

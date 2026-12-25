@@ -12,7 +12,8 @@ use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
 
 /// Returns the plan of `apps`, whose variables' values `values` holds,
-/// with the notes `notes` and the dependency plan `dependencies`.
+/// with the notes `notes`, the dependency plan `dependencies` and the
+/// warnings about the extensions of the host's PostgreSQL.
 pub(super) fn finish(
     inputs: &Inputs<'_>,
     apps: Vec<AppPlan>,
@@ -44,6 +45,7 @@ pub(super) fn finish(
         plan,
         environment: ManifestEnvironment { values },
         notes,
+        extension_notes: inputs.native.extension_notes(),
         needs: Box::new(dependencies),
     })
 }

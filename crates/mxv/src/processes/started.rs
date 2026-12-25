@@ -12,6 +12,45 @@ use crate::rows::ProcessRow;
 use crate::run_failures::RunFailure;
 use crate::run_failures::secrets::Withheld;
 
+/// The command that starts units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Starter {
+    /// `mxv up`.
+    Up,
+    /// `mxv restart`.
+    Restart,
+    /// `mxv run`, which starts the services of its task.
+    Run,
+}
+
+impl Starter {
+    /// Returns the words of the command whose document the rows belong to. A
+    /// run prints no rows.
+    pub(super) const fn command(self) -> &'static [&'static str] {
+        match self {
+            Self::Up | Self::Run => &["up"],
+            Self::Restart => &["restart"],
+        }
+    }
+
+    /// Takes out of `notes` those that this command does not show: only
+    /// `mxv up` shows an outdated extension here. `mxv run` says it itself,
+    /// before the start, and `mxv restart` does not say it.
+    pub(super) fn keep_own(self, notes: &mut Vec<ProcessNote>) {
+        if self != Self::Up {
+            notes.retain(|note| !matches!(note, ProcessNote::ExtensionOutdated { .. }));
+        }
+    }
+
+    /// Does what [`Starter::keep_own`] does to the notes of each of
+    /// `statuses`.
+    pub(super) fn keep_own_of(self, statuses: &mut [ProcessStatus]) {
+        for status in statuses {
+            self.keep_own(&mut status.notes);
+        }
+    }
+}
+
 /// Reports whether `status` is of a unit that did not start because a unit
 /// it depends on lacks a secret.
 pub(super) fn not_started(status: &ProcessStatus) -> bool {
