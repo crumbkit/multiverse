@@ -977,7 +977,8 @@ names asks only about the processes that it starts again. A grant that
 waits more than 5 seconds for another mxv command's grant of the same
 repository fails with `mxv::grants::busy` and starts nothing. Without a
 terminal, with `--no-input`, or when a coding agent runs it, the command
-fails with `mxv::permissions::not_granted` and changes nothing, and `mxv exec` refuses the same way. No flag or variable
+fails with `mxv::permissions::not_granted`, whose message and `secrets` field name
+the missing secrets too, and changes nothing, and `mxv exec` refuses the same way. No flag or variable
 approves a grant. A change that keeps or narrows permissions asks nothing,
 and the grant keeps its wider value.
 
@@ -1277,9 +1278,9 @@ A failed `up` leaves every process that it restarted running and prints a
 #### Secret variables
 
 A host process also receives each variable of its starmap file whose
-`source` is `secret` or `generated`. mxv reads the values when `up` or
-`restart` starts the process, after the builds pass, and gives them only to
-that process:
+`source` is `secret` or `generated`. `up` and `restart` read the values
+before the first build, hold them in memory while the builds run, and give
+each only to its process:
 
 - A secret whose bind names a 1Password reference, such as
   `bind = { one-password = "op://acme-staging/auth-client-dispatcher/credential" }`,
@@ -1353,17 +1354,48 @@ yes, and never a value. The grant covers every workspace of the repository,
 and a changed reference asks again. Generated and Keychain values need no
 grant, because mxv reads no reference for them.
 
-Each unit's secrets have 20 seconds to be read, which includes the time a
-person takes to answer 1Password's own unlock prompt. A secret that no
-person granted, that the store cannot give, or that passes the 20 seconds
-affects only its unit:
+Before the first build, `up` and `restart` print a `warning:` line for each
+unit with a secret that no person granted, and then a line that says whose
+secrets they read from 1Password:
+
+```text
+warning: no person approved 2 secrets of api, so it does not start: DATABASE_URL from "op://acme-staging/shop/url" in 1password; STRIPE_KEY from "op://acme-staging/shop/stripe" in 1password.
+mxv: reading the secrets of worker before the builds; 1Password may ask you to unlock it within 2 minutes.
+```
+
+A person at a terminal has 2 minutes to unlock 1Password, once for the whole
+command, and can then leave. Ctrl-C ends that wait at once. Without a
+terminal, with `--no-input`, or when a coding agent runs mxv, all units
+together wait 20 seconds. Once 1Password answered, and for every other store,
+each unit's secrets have 20 seconds. After an unlock that was refused or that
+did not come in time, mxv runs `op` no more in that command. 1Password keeps an
+unlock for about 10 minutes in one terminal, so start several workspaces one
+after another in the same terminal.
+
+A unit that stops while the builds run has its secrets read after them, before
+anything stops or starts. When a build ran, mxv also reads each AWS profile
+again, because its credentials expire, and keeps the first ones when that fails.
+
+When the command names units, or starts those that `mxv reclaim` stopped, mxv
+neither builds nor starts a dependency that only units without their secret
+need. When no named unit is left, it builds, stops and starts nothing. A
+`restart` leaves a unit whose secret it cannot read running, with the units that
+depend on it, and restarts the others. A command that left a unit out ends with
+what runs and how to stop it:
+
+```text
+mxv: api did not start. db and web run, and `mxv down --workspace cart db web` stops them.
+```
+
+A secret that no person granted, that the store cannot give, or that comes too
+late affects only its unit:
 
 - A variable whose `unset` is `optional` stays unset, and the unit starts
   with a `warning:` line that names the variable and why.
 - Any other variable keeps the unit from starting. The unit is a failure of
   the document, `mxv::secret::not_granted` or `mxv::secret::unavailable`,
   whose fields name the unit, the variable, the store, the reference, the
-  file and, as `sign_in_table`, the name of the manifest's `[secrets.*]`
+  file, as `missing` each variable of the unit that no person granted, and, as `sign_in_table`, the name of the manifest's `[secrets.*]`
   table whose name is the variable's, in any case. mxv matches the table
   by its name only, so a table of another variable never gives this one
   its sign-in. The recovery of `not_granted` is `mxv up` for a person at a

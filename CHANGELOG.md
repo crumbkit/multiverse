@@ -185,6 +185,24 @@ workspace may need to act on.
   started keeps running. Once this mxv has written its workspace's record,
   the record no longer hears how that process ends, until mxv starts it
   again.
+- `mxv up` and `mxv restart` read secrets before the first build, so 1Password
+  asks for its unlock at the start. A restart that cannot read a secret leaves
+  that unit running. At a terminal you have 2 minutes to unlock it, once for the
+  whole command. Before, each unit had 20 seconds after the builds. Without a
+  person, all units now share 20 seconds. After a refused or late unlock, mxv
+  runs `op` no more in that command.
+- `mxv up` names every secret that no person approved before the first build.
+  When you name units, it no longer builds or starts a dependency that only
+  refused units need. It ends with what runs and the `mxv down` that stops it.
+  - `mxv::permissions::not_granted` names the missing secrets too, in its message
+    and in a new `secrets` field. `mxv::secret::not_granted` names all of the
+    unit's, and lists the variables in a new `missing` field.
+- multiverse: `Runs::build` takes a `Starting` in place of the names, reads the
+  secrets, and can end as `BuildEnd::Refused`. `BuildEnd::NotGranted` has the
+  fields `permissions` and `secrets`. `Runs::refresh_secrets`,
+  `Runs::stopped_by_restart`, `Runs::with_unlock_wait`, `UNLOCK_WAIT`,
+  `Admission::before_builds`, `BeforeBuilds`, `SecretFailure::missing` and
+  `spoken` are new.
 - mxv takes starmap 0.4.11. After you dismiss the 1Password prompt or `op` says you are signed out, `mxv up` stops running `op` for that unit's other secrets in more cases.
 
 ### Fixed

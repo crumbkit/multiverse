@@ -66,9 +66,12 @@ never has to sit in a manifest.
 - The plan names each such variable as optional and holds no value, so
   the plan is the same whether or not the value can be read. A sandboxed
   process's `permissions.secrets` names each one.
-- mxv reads the values through starmap-resolve when `up` or `restart`
-  starts the process, after the builds pass, with 20 seconds for each
-  unit. A second environment source gives them to phase with the
+- mxv reads the values through starmap-resolve before the first build of
+  `up` or `restart`, and holds them in memory until phase starts the
+  process. A person at a terminal has 2 minutes to unlock 1Password, once
+  for the command; without one, all units share 20 seconds. After the first
+  answer each unit has 20 seconds. Amended 25 December 2026: before, mxv
+  read them after the builds. A second environment source gives them to phase with the
   manifest's values, and they never enter the plan, the run record, the
   logs or `ManifestEnvironment`.
 - mxv keeps the variables `OP_ACCOUNT`, `OP_SERVICE_ACCOUNT_TOKEN` and
