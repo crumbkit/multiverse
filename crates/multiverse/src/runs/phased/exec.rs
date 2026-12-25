@@ -246,6 +246,18 @@ impl Runs {
 }
 
 impl Exec<'_> {
+    /// Returns each secret and generated variable of the unit that the command
+    /// does not receive, and whether it has a reference, so that a task that
+    /// lists it can receive it.
+    #[must_use]
+    pub fn left_out(&self) -> Vec<(&str, bool)> {
+        let unit = self.built.needs.units.get(self.app.as_str());
+        let secrets = unit.into_iter().flat_map(|unit| &unit.secrets);
+        secrets
+            .map(|secret| (secret.variable.as_str(), secret.reference.is_some()))
+            .collect()
+    }
+
     /// Reports whether the command runs under the unit's sandbox, in a
     /// session of its own. The terminal's Ctrl-C then reaches only the
     /// caller, which sets the cancel flag that it passes to

@@ -742,6 +742,54 @@ fn an_optional_secret_without_a_grant_stays_unset_with_a_warning() {
 }
 
 #[test]
+fn exec_of_a_unit_with_secrets_names_them_and_passes_none() {
+    let setup = Setup::new(&api(), "");
+    let starmap = [
+        secret("DATABASE_URL", "required"),
+        secret("STRIPE_KEY", "required"),
+        variable("MADE_KEY", "required", "source = \"generated\""),
+    ];
+    setup.write("app/api.toml", &starmap[..1].concat());
+    setup.approve();
+    let up = setup.run(&["up", "-w", NAME]);
+    assert_eq!(up.code, 0, "{}", up.text);
+    let exec = || {
+        setup.run(&[
+            "exec",
+            "-w",
+            NAME,
+            "api",
+            "--",
+            "sh",
+            "-c",
+            "env > exec.env",
+        ])
+    };
+
+    let one = exec();
+    assert_eq!(one.code, 0, "{}", one.text);
+    assert_eq!(
+        one.text,
+        "mxv: this command does not receive DATABASE_URL, a secret of api. A task in mxv.toml with secrets = [\"DATABASE_URL\"] does.\n"
+    );
+    let env = setup.lines("app/exec.env");
+    assert!(!env.is_empty());
+    assert!(
+        !env.iter().any(|line| line.starts_with("DATABASE_URL")),
+        "{env:?}"
+    );
+
+    setup.write("app/api.toml", &starmap.concat());
+    let several = exec();
+    assert_eq!(
+        several.text,
+        "mxv: this command does not receive DATABASE_URL, MADE_KEY and STRIPE_KEY, secrets of api. A task in mxv.toml with secrets = [\"DATABASE_URL\", \"STRIPE_KEY\"] receives DATABASE_URL and STRIPE_KEY.\n"
+    );
+    let without = setup.run(&["exec", "-w", NAME, "--no-gate", "--", "true"]);
+    assert_eq!(without.text, "");
+}
+
+#[test]
 fn a_build_receives_no_secret() {
     let setup = Setup::new(
         &[api(), report("\"DATABASE_URL\"")].concat(),

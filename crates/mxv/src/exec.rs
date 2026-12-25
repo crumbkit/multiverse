@@ -6,7 +6,8 @@
 //! of `mxv run`, so it receives the workspace's ports and every service's
 //! variables, and takes a place from deadband unless `--no-gate` is given.
 //! A host process's command runs in the process's directory with its
-//! variables and its sandbox. A container's command runs inside the
+//! variables and its sandbox, and mxv says which secrets of the process it does
+//! not receive. A container's command runs inside the
 //! container through `docker exec`. mxv exits with the command's exit
 //! code, or with 128 plus the number of the signal that ended it.
 
@@ -30,6 +31,7 @@ use crate::signals::{Cancelling, Kind};
 
 mod end;
 mod failure;
+mod left_out;
 #[cfg(test)]
 mod tests;
 
@@ -237,6 +239,7 @@ fn run_in_process(
     let _toucher = context
         .runs
         .keep_touched(&context.workspace.name, processes::TOUCH_EVERY);
+    left_out::say(process, &exec.left_out());
     let (end, caught) = hand_over(exec, args.command.clone()).map_err(MxvFailure::from)?;
     Ok((ended(&workspace, process, end)?, caught))
 }
