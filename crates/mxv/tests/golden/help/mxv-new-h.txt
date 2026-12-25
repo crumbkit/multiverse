@@ -11,7 +11,7 @@ Options:
       --no-clone             Clone no ignored directory, such as node_modules/
       --manifest <FILE>      Copy FILE in as the workspace manifest
       --board-mount <MOUNT>  Update board mount BOARD:PATH when swept
-      --no-sweep             Skip the sweep of merged workspaces
+      --no-sweep             Archive no merged workspace first
       --dry-run              Report what the command would change, and change nothing
   -h, --help                 Print help (see more with '--help')
 

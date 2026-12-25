@@ -1486,15 +1486,19 @@ mxv/src/sweep.rs | words | 1 | reason
 mxv/src/sweep.rs | words | 1 | warning
 mxv/src/sweep/row.rs | number | 1 | Size(*bytes)
 mxv/src/sweep/row.rs | number | 1 | Size(self.freed)
+mxv/src/sweep/row.rs | number | 1 | count
+mxv/src/sweep/row.rs | words | 1 | counted(self.archived)
+mxv/src/sweep/row.rs | words | 1 | counted(unchecked)
 mxv/src/sweep/row.rs | name | 1 | name
 mxv/src/sweep/row.rs | words | 1 | noun
 mxv/src/sweep/row.rs | words | 1 | retry(mount)
-mxv/src/sweep/row.rs | name | 1 | row.name
-mxv/src/sweep/row.rs | number | 1 | self.archived
+mxv/src/sweep/row.rs | number | 1 | row.freed
+mxv/src/sweep/row.rs | name | 2 | row.name
 mxv/src/sweep/row.rs | words | 1 | text
+mxv/src/sweep/row.rs | words | 1 | them
+mxv/src/sweep/row.rs | words | 1 | those
 mxv/src/sweep/row.rs | words | 1 | verb
 mxv/src/sweep/row.rs | words | 1 | why
-mxv/src/sweep/row.rs | name | 1 | workspaces
 mxv/src/units.rs | name | 1 | name
 mxv/src/units.rs | name | 2 | self.0
 mxv/src/units.rs | number | 1 | tenths % 10

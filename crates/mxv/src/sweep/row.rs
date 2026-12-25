@@ -111,7 +111,8 @@ impl SweepRow {
 }
 
 /// The note that `mxv sweep` prints after its rows, and that `mxv new`
-/// prints after its sweep.
+/// prints after its sweep. A dry run of `mxv new` prints
+/// [`planned_before_new`].
 pub(crate) struct Summary {
     /// The workspaces that the run archived, or would archive.
     pub(super) archived: usize,
@@ -152,13 +153,64 @@ impl Summary {
         } else {
             ("archived", "freed")
         };
-        let workspaces = if self.archived == 1 {
-            "1 workspace".to_owned()
-        } else {
-            format!("{} workspaces", self.archived)
-        };
-        format!("mxv {verb} {workspaces} and {noun} {}.", Size(self.freed))
+        format!(
+            "mxv {verb} {} and {noun} {}.",
+            counted(self.archived),
+            Size(self.freed)
+        )
     }
+}
+
+/// Returns the words for `count` workspaces, such as `2 workspaces`.
+fn counted(count: usize) -> String {
+    if count == 1 {
+        "1 workspace".to_owned()
+    } else {
+        format!("{count} workspaces")
+    }
+}
+
+/// Returns the lines that a dry run of `mxv new` prints about the sweep that
+/// the run starts with: one for each workspace of `rows` that it would
+/// archive, the total of `summary`, how many workspaces the dry run left
+/// `unchecked` because its time ran out, and the flag that leaves them all
+/// alone. It returns no line when the sweep would archive nothing and
+/// checked every workspace.
+pub(super) fn planned_before_new(
+    rows: &[SweepRow],
+    summary: &Summary,
+    unchecked: usize,
+) -> Vec<String> {
+    let mut lines: Vec<String> = rows
+        .iter()
+        .filter(|row| row.state == SweepState::WouldArchive)
+        .map(|row| {
+            format!(
+                "mxv would first archive the merged workspace {}, which frees {} and deletes its docker volumes with the data in them.",
+                row.name, row.freed
+            )
+        })
+        .collect();
+    let told = lines.len() + unchecked;
+    if !lines.is_empty() {
+        lines.push(summary.total());
+    }
+    if unchecked > 0 {
+        let those = if unchecked == 1 { "it" } else { "those" };
+        lines.push(format!(
+            "mxv ran out of time to check {}, and the run without --dry-run may archive {those} too.",
+            counted(unchecked)
+        ));
+    }
+    if told > 0 {
+        let them = if told == 1 {
+            "it as it is"
+        } else {
+            "them as they are"
+        };
+        lines.push(format!("With --no-sweep, mxv new leaves {them}."));
+    }
+    lines
 }
 
 /// The most rows of a sweep that have a next step each.

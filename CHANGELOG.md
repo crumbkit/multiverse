@@ -168,6 +168,10 @@ workspace may need to act on.
   place of 5.
 - `mxv exec -- COMMAND` still starts no services, and now names a stopped
   one and the command that starts it.
+- `mxv new --dry-run` names on standard error each merged workspace that
+  `mxv new` would first archive, with the space that this frees, and says that
+  `--no-sweep` leaves them as they are. The help of `mxv new` describes that
+  archive too. The JSON document is the same as before.
 - A service whose program is missing or too old no longer stops every
   `mxv run` and `mxv exec`. `mxv run TASK` needs only the programs of the
   services that the task receives. `mxv exec -- COMMAND` and

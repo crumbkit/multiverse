@@ -222,6 +222,7 @@ const WRITTEN: &[Prose] = &[
     prose("run_failures/message.rs", "`mxv down`", FAILS),
     prose("run_failures/message.rs", "`mxv up` stopped", FAILS),
     prose("sweep.rs", "`mxv new` names it", TELLS),
+    prose("sweep/row.rs", "mxv new leaves {them}", TELLS),
     prose("verbs/list.rs", "`mxv up` fails with", TELLS),
 ];
 

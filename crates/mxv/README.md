@@ -137,8 +137,8 @@ names the mirror as its source. No repository on this machine holds the
 origin's ignored directories or `.git/info/exclude`, so mxv copies neither,
 and `mxv new` prints a note when the manifest names `clone_on_new` globs. An
 origin without a default branch fails with `mxv::origin::no_default_branch`,
-which names the origin and leaves no workspace. A dry run fetches nothing:
-it reads the default branch from an existing mirror, or asks the origin.
+which names the origin and leaves no workspace. A dry run fetches nothing into a
+mirror: it reads the default branch from an existing mirror, or asks the origin.
 
 `--repo` refuses a URL that can carry a credential, with
 `mxv::origin::refused`, before it prepares a mirror: a user name or a
@@ -3621,9 +3621,14 @@ command to run again, and the row's `mount_failures` lists the mounts.
 
 `mxv new` runs the same sweep first, without a question, so a person who starts
 the next task frees the last one's disk. `mxv new --no-sweep` skips it, and a
-sweep that fails only warns, so it never stops a new workspace. The sweep
-before `mxv new` keeps the workspace whose name `mxv new` was given, so
-`mxv new` refuses a name that a workspace holds, as it does without the
+sweep that fails only warns, so it never stops a new workspace. `mxv new
+--dry-run` makes the same decisions, with the same `git fetch` in each checkout
+that holds commits of its own, and archives nothing. It names on standard error
+each workspace that the run would archive, with the space that this frees, and
+says how many workspaces it had no time to check.
+
+The sweep before `mxv new` keeps the workspace whose name `mxv new` was given,
+so `mxv new` refuses a name that a workspace holds, as it does without the
 sweep. That sweep starts no new decision 45 seconds after it began. Each
 workspace that it has not reached by then stays, with the reason that mxv ran
 out of time to check it, and a later `mxv sweep` decides it. A decision that

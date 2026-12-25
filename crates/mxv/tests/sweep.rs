@@ -461,6 +461,151 @@ fn mxv_new_with_no_sweep_leaves_a_merged_workspace_alone() {
     assert_eq!(setup.live().len(), 2);
 }
 
+/// Returns the names in the lines of `printed` that start with `start`, in
+/// order.
+fn named_after(printed: &str, start: &str) -> Vec<String> {
+    let mut names: Vec<String> = printed
+        .lines()
+        .filter_map(|line| line.strip_prefix(start))
+        .map(|rest| rest.split([' ', ',']).next().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The start of the line in which a dry run of `mxv new` names a workspace
+/// that the run would archive.
+const WOULD_ARCHIVE: &str = "mxv would first archive the merged workspace ";
+
+/// Words that each line about the sweep in a dry run of `mxv new` has one of.
+const ABOUT_THE_SWEEP: &[&str] = &["archive", "--no-sweep", "sweep"];
+
+#[test]
+fn a_dry_run_of_mxv_new_names_the_workspaces_that_the_real_run_archives() {
+    let setup = Setup::new();
+    setup.workspace("merged", true, &[]);
+    setup.workspace("dirty", true, &[]);
+    setup.workspace("own", true, &[]);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test writes a file that a person would edit"
+    )]
+    fs::write(setup.checkout("dirty").join("scratch.md"), "more").unwrap();
+
+    let (dry_exit, _, dry) = setup.text(&["new", "own", "--repo", "app", "--dry-run"]);
+    assert_eq!(setup.live().len(), 3, "the dry run archived one: {dry}");
+    let (exit, _, real) = setup.text(&["new", "own", "--repo", "app"]);
+
+    let planned = named_after(&dry, WOULD_ARCHIVE);
+    assert_eq!(planned, ["merged"], "{dry}");
+    let archived = named_after(&real, "mxv archived the workspace ");
+    assert_eq!(planned, archived, "{dry}{real}");
+    assert_eq!(dry_exit, exit, "{dry}{real}");
+    let mut live = setup.live();
+    live.sort();
+    assert_eq!(live, ["dirty", "own"]);
+}
+
+#[test]
+fn a_dry_run_of_mxv_new_gives_the_space_the_volumes_the_total_and_the_flag_that_keeps_them() {
+    let setup = Setup::new();
+    setup.workspace("first", true, &[]);
+    setup.workspace("second", true, &[]);
+
+    let (exit, _, stderr) = setup.text(&["new", "fresh", "--repo", "app", "--dry-run"]);
+
+    assert_eq!(exit, 0, "{stderr}");
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| ABOUT_THE_SWEEP.iter().any(|word| line.contains(word)))
+        .collect();
+    assert_eq!(lines.len(), 4, "{stderr}");
+    for name in ["first", "second"] {
+        let start = format!("{WOULD_ARCHIVE}{name}, which frees ");
+        let end = " and deletes its docker volumes with the data in them.";
+        assert!(
+            lines[..2]
+                .iter()
+                .any(|line| line.starts_with(&start) && line.ends_with(end)),
+            "{stderr}"
+        );
+    }
+    let total = lines[2];
+    assert!(
+        total.starts_with("mxv would archive 2 workspaces and would free "),
+        "{stderr}"
+    );
+    let (_, stdout, swept) = setup.text(&["sweep", "--dry-run"]);
+    assert!(
+        format!("{stdout}{swept}").contains(total),
+        "{stdout}{swept}"
+    );
+    assert_eq!(
+        lines[3],
+        "With --no-sweep, mxv new leaves them as they are."
+    );
+    assert_eq!(setup.live().len(), 2);
+}
+
+#[test]
+fn a_dry_run_of_mxv_new_that_would_archive_nothing_says_nothing_about_it() {
+    let setup = Setup::new();
+    setup.empty_gh();
+    setup.workspace("open", false, &[]);
+    let silent = |args: &[&str]| {
+        let (exit, _, stderr) = setup.text(args);
+        assert_eq!(exit, 0, "{stderr}");
+        for word in ABOUT_THE_SWEEP {
+            assert!(!stderr.contains(word), "{args:?}: {stderr}");
+        }
+    };
+    silent(&["new", "fresh", "--repo", "app", "--dry-run"]);
+    setup.workspace("merged", true, &[]);
+    silent(&["new", "fresh", "--repo", "app", "--dry-run", "--no-sweep"]);
+}
+
+#[test]
+fn the_document_of_a_dry_run_of_mxv_new_does_not_name_what_it_would_archive() {
+    let setup = Setup::new();
+    setup.workspace("merged", true, &[]);
+    let run = |extra: &[&str]| {
+        let output = setup
+            .command()
+            .args(["new", "fresh", "--repo", "app", "--dry-run", "--json"])
+            .args(extra)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), output.stdout, stderr)
+    };
+
+    let (exit, document, stderr) = run(&[]);
+    let (exit_without, document_without, _) = run(&["--no-sweep"]);
+
+    assert_eq!(named_after(&stderr, WOULD_ARCHIVE), ["merged"], "{stderr}");
+    assert_eq!(exit, Some(0), "{stderr}");
+    assert_eq!(exit, exit_without);
+    assert_eq!(document, document_without);
+}
+
+#[test]
+fn a_dry_run_of_mxv_new_warns_and_prints_its_result_when_the_sweep_itself_fails() {
+    let setup = Setup::new();
+    setup.workspace("merged", true, &[]);
+    let records = setup.root().join("state/mxv/workspaces");
+    // Without read permission the sweep cannot list the records.
+    set_mode(&records, 0o333);
+    let (exit, stdout, stderr) = setup.text(&["new", "fresh", "--repo", "app", "--dry-run"]);
+    set_mode(&records, 0o755);
+    assert_eq!(exit, 0, "{stderr}");
+    assert!(
+        stderr.contains("mxv could not sweep merged workspaces"),
+        "{stderr}"
+    );
+    assert!(stdout.contains("fresh"), "{stdout}");
+    assert_eq!(setup.live(), ["merged"]);
+}
+
 /// What the retry of an `mxv new` that sweeps first says.
 const SWEEPS_FIRST: &str =
     "unless it has --no-sweep, the command first archives each merged workspace";
