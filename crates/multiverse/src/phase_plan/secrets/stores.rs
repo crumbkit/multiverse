@@ -12,8 +12,10 @@ use starmap::{Secret, SecretRef};
 use starmap_resolve::{Keychain, Lookup, Resolver, SecretError};
 
 use super::KeychainPlace;
+use super::Unlock;
 use super::problem::keychain_refused;
 use super::scratch::ScratchKeychain;
+use crate::clock;
 use crate::error::Error;
 use crate::phase_plan::CallerEnvironment;
 
@@ -37,12 +39,15 @@ pub(crate) fn reads_one_password(name: &str) -> bool {
 
 /// A resolver that hands each lookup to `inner`, except a reference that
 /// `allowed` lacks, which it refuses without reading, so an ungranted
-/// reference never reaches a store.
+/// reference never reaches a store, and one whose store `unlock` asks no
+/// more.
 pub(super) struct Guarded<'a> {
     /// The resolver that reads.
     pub(super) inner: &'a dyn Resolver,
     /// The references that a person granted.
     pub(super) allowed: &'a BTreeSet<&'a str>,
+    /// The command's wait for the unlock, and the stores it asks no more.
+    pub(super) unlock: &'a Unlock,
 }
 
 impl Guarded<'_> {
@@ -72,10 +77,16 @@ impl Resolver for Guarded<'_> {
     fn prepare(&self, lookups: &[Lookup<'_>], deadline: Instant) {
         let allowed: Vec<Lookup<'_>> = lookups
             .iter()
-            .filter(|lookup| !self.refuses(lookup))
+            .filter(|lookup| !self.refuses(lookup) && self.unlock.refuses(lookup).is_none())
             .copied()
             .collect();
         self.inner.prepare(&allowed, deadline);
+        let asked = allowed
+            .iter()
+            .any(|lookup| matches!(lookup, Lookup::Reference { .. }));
+        if asked && clock::now() >= deadline {
+            self.unlock.ran_out();
+        }
     }
 
     fn finish(&self) {
@@ -86,7 +97,12 @@ impl Resolver for Guarded<'_> {
         if self.refuses(&lookup) {
             return Err(SecretError::Denied);
         }
-        self.inner.resolve(lookup, deadline)
+        if let Some(refused) = self.unlock.refuses(&lookup) {
+            return Err(refused);
+        }
+        let answer = self.inner.resolve(lookup, deadline);
+        self.unlock.heard(&lookup, &answer);
+        answer
     }
 }
 

@@ -14,8 +14,8 @@ use tempfile::TempDir;
 use super::problem::{keychain_refused, sign_in_table};
 use super::stores::keychain_app;
 use super::{
-    KeychainItem, Resolved, SecretProblem, SecretSource, SecretValues, UnitSecrets, WithSecrets,
-    keychain_service, of_unit,
+    KeychainItem, Resolved, SECRET_WAIT, SecretProblem, SecretSource, SecretValues, UnitSecrets,
+    Unlock, WithSecrets, keychain_service, of_unit,
 };
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
@@ -236,7 +236,7 @@ fn resolve_with(unit: &UnitSecrets, fake: &Fake, granted: &[SecretRead]) -> Reso
         &[fake],
         &super::HostReader::new(&caller),
         granted,
-        Instant::now() + Duration::from_secs(5),
+        &Unlock::new(SECRET_WAIT),
         &manifest(),
     )
 }
@@ -737,7 +737,11 @@ fn described(spec: &str, name: &str, error: SecretError) -> String {
         .iter()
         .find(|declared| declared.name.as_str() == name)
         .unwrap();
-    super::describe(&ResolveProblem::Secret(error), declared)
+    super::describe(
+        &ResolveProblem::Secret(error),
+        declared,
+        &Unlock::new(SECRET_WAIT),
+    )
 }
 
 /// The reason mxv gives when the 1Password CLI fails for a reason it does

@@ -112,7 +112,8 @@ pub use crate::name::{
 };
 pub use crate::phase_plan::secrets::{
     AskedSecret, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT, SecretFailure,
-    SecretProblem, SecretSource, SourceFailure, forget_keychain, keychain_service,
+    SecretProblem, SecretSource, SourceFailure, UNLOCK_WAIT, forget_keychain, keychain_service,
+    spoken,
 };
 pub use crate::phase_plan::{
     BindTarget, CallerEnvironment, MAIN, MissingRepo, NeedTarget, PASSED_THROUGH, PHASE_SETS,

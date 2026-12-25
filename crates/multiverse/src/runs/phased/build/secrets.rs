@@ -10,7 +10,7 @@ use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::secrets::{
-    HostReader, Resolved, SECRET_WAIT, SecretFailure, SecretValues, UnitSecrets,
+    HostReader, Resolved, SecretFailure, SecretValues, UnitSecrets, Unlock,
 };
 use crate::phase_plan::{self, Unrunnable};
 use crate::record::Workspace;
@@ -218,8 +218,8 @@ impl Runs {
 
     /// Reads the secret and generated variables of each host unit of
     /// `order`, the full start order, that `withheld` does not name, each
-    /// unit under its own deadline of [`SECRET_WAIT`], and returns their
-    /// values. A unit whose required secret cannot be read is added to
+    /// unit under the deadline that the command's one [`Unlock`] gives, and
+    /// returns their values. A unit whose required secret cannot be read is added to
     /// `withheld`, and each variable that fell back adds a warning under
     /// its unit. A unit that depends on a withheld unit, directly or
     /// through other units of `order`, will not start, so its secrets are
@@ -253,6 +253,7 @@ impl Runs {
         // One reader for every unit, so `up` runs `gh` or `aws` at most once
         // for a host or profile that several units read.
         let host = HostReader::new(&self.caller);
+        let unlock = Unlock::new(self.unlock_wait);
         for unit in &units {
             let Some(app) = app(unit.unit()) else {
                 continue;
@@ -293,8 +294,7 @@ impl Runs {
                     Vec::new()
                 }
             };
-            let deadline = clock::now() + SECRET_WAIT;
-            match unit.resolve(id, &resolvers, &host, &allowed, deadline, manifest) {
+            match unit.resolve(id, &resolvers, &host, &allowed, &unlock, manifest) {
                 Resolved::Ready {
                     values: found,
                     notes: fell_back,

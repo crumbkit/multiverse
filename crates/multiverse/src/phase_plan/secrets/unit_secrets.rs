@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::Instant;
 
 use phase::{GrantPlace, SecretRead, SecretRequest, WorkspaceId};
 use starmap::{Bindings, Bound, Mode, Secret, Spec};
@@ -12,7 +11,11 @@ use starmap_resolve::{Context, Places, Resolver, resolve};
 use super::declared::{Declared, Fallback};
 use super::problem::{describe, sign_in_table};
 use super::stores::{Guarded, keychain_app, keychain_workspace};
-use super::{HostReader, KeychainItem, SecretFailure, SecretProblem, SecretSource, sources};
+use super::{
+    HostReader, KeychainItem, SECRET_WAIT, SecretFailure, SecretProblem, SecretSource, Unlock,
+    sources,
+};
+use crate::clock;
 use crate::manifest::Manifest;
 use crate::runs::ProcessNote;
 
@@ -117,6 +120,15 @@ impl UnitSecrets {
             .collect()
     }
 
+    /// Reports whether the unit reads a 1Password reference that `granted`
+    /// holds.
+    pub(crate) fn asks_one_password(&self, granted: &[SecretRead]) -> bool {
+        self.declared.iter().any(|declared| {
+            matches!(declared.source, SecretSource::Reference { .. })
+                && declared.read().is_some_and(|read| granted.contains(&read))
+        })
+    }
+
     /// Returns the failure of the first required variable of `missing`,
     /// the reads that no person granted, or `None` when each of them falls
     /// back to a default or may stay unset. `manifest` gives the sign-in.
@@ -173,7 +185,8 @@ impl UnitSecrets {
         }
     }
 
-    /// Reads the value of each variable through `resolvers` by `deadline`,
+    /// Reads the value of each variable through `resolvers` by the deadline
+    /// that `unlock` gives, and a host's source within [`SECRET_WAIT`],
     /// for the workspace whose stable id is `id`. A reference that
     /// `granted` lacks is never read, and a variable receives a value only
     /// when `granted` names that variable with its store and reference. A
@@ -187,16 +200,19 @@ impl UnitSecrets {
         resolvers: &[&dyn Resolver],
         host: &HostReader<'_>,
         granted: &[SecretRead],
-        deadline: Instant,
+        unlock: &Unlock,
         manifest: &Manifest,
     ) -> Resolved {
-        let mut hosted = sources::read(host, &self.declared, granted, deadline);
+        let now = clock::now();
+        let deadline = unlock.deadline(now, self.asks_one_password(granted));
+        let mut hosted = sources::read(host, &self.declared, granted, now + SECRET_WAIT);
         let allowed: BTreeSet<&str> = granted.iter().map(SecretRead::reference).collect();
         let guards: Vec<Guarded<'_>> = resolvers
             .iter()
             .map(|inner| Guarded {
                 inner: *inner,
                 allowed: &allowed,
+                unlock,
             })
             .collect();
         let caller = Bindings::new();
@@ -237,7 +253,11 @@ impl UnitSecrets {
                     .position(|failure| failure.name == declared.name);
                 match index {
                     Some(index) => SecretProblem::Unavailable {
-                        reason: describe(&resolution.failures.swap_remove(index).problem, declared),
+                        reason: describe(
+                            &resolution.failures.swap_remove(index).problem,
+                            declared,
+                            unlock,
+                        ),
                     },
                     // An optional variable that no store holds stays
                     // unset, as starmap leaves it.

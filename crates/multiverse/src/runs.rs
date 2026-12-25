@@ -18,7 +18,7 @@ use phase::Phase;
 use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
-use crate::phase_plan::secrets::{KeychainPlace, SecretStores};
+use crate::phase_plan::secrets::{KeychainPlace, SECRET_WAIT, SecretStores};
 use crate::ports::DEFAULT_PORT_RANGE;
 use crate::store::LOCK_WAIT;
 pub use activity::Toucher;
@@ -94,6 +94,9 @@ pub struct Runs {
     /// How long [`Runs::build`] lets a command's builds run, from the
     /// moment they are admitted.
     build_wait: Duration,
+    /// How long all units of a command together wait for 1Password's first
+    /// answer.
+    unlock_wait: Duration,
     /// The environment that mxv's `main` read, which phase's keepers and
     /// host processes receive part of.
     caller: CallerEnvironment,
@@ -134,6 +137,7 @@ impl Runs {
             port_range: DEFAULT_PORT_RANGE,
             lock_wait: LOCK_WAIT,
             build_wait: phased::BUILD_WAIT,
+            unlock_wait: SECRET_WAIT,
             caller: CallerEnvironment::default(),
             own_command: None,
             proxy_urls: None,
@@ -239,6 +243,17 @@ impl Runs {
     #[must_use]
     pub const fn with_build_wait(mut self, wait: Duration) -> Self {
         self.build_wait = wait;
+        self
+    }
+
+    /// Returns these run files with `wait` as how long all units of a command
+    /// together wait for the first answer of 1Password, which a person may
+    /// have to unlock. The default is [`SECRET_WAIT`]. A host sets
+    /// [`UNLOCK_WAIT`](crate::UNLOCK_WAIT) when a person can answer at the
+    /// terminal. Once 1Password answered, each unit has [`SECRET_WAIT`].
+    #[must_use]
+    pub const fn with_unlock_wait(mut self, wait: Duration) -> Self {
+        self.unlock_wait = wait;
         self
     }
 

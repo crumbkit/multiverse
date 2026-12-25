@@ -16,9 +16,9 @@
 //! [`HostSource::withheld_variables`] names, so `gh` reads only its stored
 //! login, with standard input closed, standard error discarded and
 //! standard output held in memory, in a process group that it kills at the
-//! unit's deadline. It runs each once per `up` for one host or profile,
-//! and keeps the answer in memory, zeroed on drop, until the `up` ends; a
-//! read that the deadline stopped before it started is not kept.
+//! unit's deadline. One reader runs each once for one host or profile, and
+//! keeps the answer in memory, zeroed on drop. A command makes one before
+//! its builds and one after them; a read that never started is not kept.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -408,10 +408,10 @@ struct AwsCredentials {
 /// The fields of one profile's credentials, each zeroed on drop.
 type Fields = BTreeMap<AwsField, Secret>;
 
-/// The reader of the host's sources for one `up`, which runs `gh` and
+/// The reader of the host's sources for one round of reads, which runs `gh` and
 /// `aws` from the caller's `PATH` and reads variables of the caller's
 /// environment. It keeps what each host and profile gave, a timeout of a
-/// program that ran included, so `up` runs each program at most once for
+/// program that ran included, so it runs each program at most once for
 /// it.
 pub(crate) struct HostReader<'a> {
     /// The environment that mxv's `main` read.

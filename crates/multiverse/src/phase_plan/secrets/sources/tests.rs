@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use phase::{SecretRead, WorkspaceId};
 use tempfile::TempDir;
 
-use super::super::{Resolved, SecretProblem, SecretSource, UnitSecrets, of_unit};
+use super::super::{
+    Resolved, SECRET_WAIT, SecretProblem, SecretSource, UnitSecrets, Unlock, of_unit,
+};
 use super::{HostReader, SourceFailure};
 use crate::manifest::{AwsField, HostSource, Manifest};
 use crate::name::WorkspaceName;
@@ -447,7 +449,14 @@ fn resolve(unit: &UnitSecrets, bin: &Path, granted: &[SecretRead]) -> Resolved {
     let caller = caller(bin, &[]);
     let reader = HostReader::new(&caller);
     let manifest = Manifest::default();
-    unit.resolve(&id(), &[], &reader, granted, soon(), &manifest)
+    unit.resolve(
+        &id(),
+        &[],
+        &reader,
+        granted,
+        &Unlock::new(SECRET_WAIT),
+        &manifest,
+    )
 }
 
 #[test]

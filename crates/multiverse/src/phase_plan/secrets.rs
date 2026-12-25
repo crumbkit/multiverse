@@ -19,9 +19,9 @@
 //! Keychain.
 //!
 //! [`UnitSecrets::resolve`] reads a unit's values through starmap-resolve
-//! under one deadline of [`SECRET_WAIT`], before phase starts anything.
-//! The values stay in memory, in [`SecretValues`], until phase starts the
-//! unit through [`WithSecrets`], the environment source that adds them to
+//! before phase starts anything, under the deadline that the command's
+//! [`Unlock`] gives. The values stay in memory, in
+//! [`SecretValues`], until phase starts the unit through [`WithSecrets`], the environment source that adds them to
 //! the manifest's own. A value that cannot be read leaves only its unit
 //! out: a variable that is optional stays unset, with a warning, and any
 //! other fails the unit with a [`SecretFailure`]. A secret that the
@@ -59,6 +59,7 @@ mod stores;
 #[cfg(test)]
 mod tests;
 mod unit_secrets;
+mod unlock;
 
 pub(crate) use applied::{SecretValues, WithSecrets};
 use declared::of_spec;
@@ -79,12 +80,21 @@ pub use stores::{forget_keychain, keychain_service};
 use stores::{op_program, reference_text};
 pub use unit_secrets::AskedSecret;
 pub(crate) use unit_secrets::{Resolved, UnitSecrets};
+pub(crate) use unlock::Unlock;
+pub use unlock::spoken;
 
 /// How long the secrets of one unit may take to resolve, from the first
-/// store's read to the last one's answer. A 1Password prompt that waits
-/// for the person counts against it, and a unit whose secrets pass it
-/// fails alone.
+/// store's read to the last one's answer, once 1Password answered the
+/// command. A unit whose secrets pass it fails alone. It is also how long
+/// all units together wait for the unlock of 1Password when no person can
+/// answer at the terminal.
 pub const SECRET_WAIT: Duration = Duration::from_secs(20);
+
+/// How long all units of a command together wait for a person at the
+/// terminal to unlock 1Password. A host passes it to
+/// [`Runs::with_unlock_wait`](crate::Runs::with_unlock_wait) when a person
+/// can answer.
+pub const UNLOCK_WAIT: Duration = Duration::from_secs(120);
 
 /// The store of a secret whose bind names a 1Password reference.
 pub const ONE_PASSWORD: &str = "1password";

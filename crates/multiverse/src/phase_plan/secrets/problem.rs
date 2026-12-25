@@ -8,7 +8,7 @@ use phase::WorkspaceId;
 use starmap_resolve::{ResolveProblem, SecretError};
 
 use super::declared::Declared;
-use super::{SECRET_WAIT, SecretSource, SourceFailure, keychain_service, sources};
+use super::{SECRET_WAIT, SecretSource, SourceFailure, Unlock, keychain_service, sources, spoken};
 use crate::error::Error;
 use crate::manifest::Manifest;
 
@@ -20,8 +20,7 @@ pub enum SecretProblem {
     /// terminal could ask, `--no-input` was given, or the answer was not
     /// yes.
     NotGranted,
-    /// The store could not give the value, or did not answer within
-    /// [`SECRET_WAIT`].
+    /// The store could not give the value, or did not answer in time.
     Unavailable {
         /// Why, in a clause that holds no value.
         reason: String,
@@ -88,18 +87,28 @@ impl KeychainItem {
 }
 
 /// Returns why `problem` left `declared` without a value, in a clause that
-/// holds no value.
-pub(super) fn describe(problem: &ResolveProblem, declared: &Declared) -> String {
+/// holds no value. `unlock` says whether a reference that timed out waited for
+/// the unlock of 1Password.
+pub(super) fn describe(problem: &ResolveProblem, declared: &Declared, unlock: &Unlock) -> String {
     let keychain = !matches!(declared.source, SecretSource::Reference { .. });
+    let late = matches!(
+        problem,
+        ResolveProblem::Deadline | ResolveProblem::Secret(SecretError::Deadline)
+    );
+    if late
+        && !keychain
+        && let Some(reason) = unlock.not_unlocked()
+    {
+        return reason;
+    }
     match problem {
         ResolveProblem::NoResolver if keychain && !cfg!(target_os = "macos") => {
             KEYCHAIN_ONLY_ON_MACOS.to_owned()
         }
         ResolveProblem::Secret(error) => describe_secret(error, keychain).to_owned(),
-        ResolveProblem::Deadline => format!(
-            "the stores did not answer within {} seconds",
-            SECRET_WAIT.as_secs()
-        ),
+        ResolveProblem::Deadline => {
+            format!("the stores did not answer within {}", spoken(SECRET_WAIT))
+        }
         ResolveProblem::Unbound => "the login Keychain holds no value saved for it".to_owned(),
         ResolveProblem::NoResolver => "no store reads it".to_owned(),
         // A problem of providers or places, or one that a later

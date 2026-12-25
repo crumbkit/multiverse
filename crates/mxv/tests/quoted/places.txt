@@ -424,6 +424,7 @@ multiverse/src/phase_plan/secrets/declared.rs | words | 1 | table_name(&deployed
 multiverse/src/phase_plan/secrets/declared.rs | name | 1 | variable.name.as_str()
 multiverse/src/phase_plan/secrets/problem.rs | name | 1 | self.account
 multiverse/src/phase_plan/secrets/problem.rs | name | 1 | self.service
+multiverse/src/phase_plan/secrets/problem.rs | words | 1 | spoken(SECRET_WAIT)
 multiverse/src/phase_plan/secrets/reparsed.rs | name | 2 | chosen.variable.as_str()
 multiverse/src/phase_plan/secrets/reparsed.rs | words | 1 | manifests
 multiverse/src/phase_plan/secrets/reparsed.rs | name | 1 | name
@@ -457,6 +458,10 @@ multiverse/src/phase_plan/secrets/unit_secrets.rs | words | 1 | did
 multiverse/src/phase_plan/secrets/unit_secrets.rs | name | 1 | from
 multiverse/src/phase_plan/secrets/unit_secrets.rs | words | 1 | why
 multiverse/src/phase_plan/secrets/unit_secrets.rs | name | 1 | workspace.as_str()
+multiverse/src/phase_plan/secrets/unlock.rs | number | 1 | count
+multiverse/src/phase_plan/secrets/unlock.rs | words | 1 | plural
+multiverse/src/phase_plan/secrets/unlock.rs | words | 1 | spoken(self.wait)
+multiverse/src/phase_plan/secrets/unlock.rs | words | 1 | unit
 multiverse/src/phase_plan/services.rs | name | 1 | app
 multiverse/src/phase_plan/services.rs | words | 1 | kind
 multiverse/src/phase_plan/services.rs | name | 1 | kind.port()
