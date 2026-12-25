@@ -96,9 +96,12 @@ pub(super) fn ask_person(
         }
         context.runs.grant(&ask).map_err(MxvFailure::from)?;
     }
-    if let Some(ask) = context
-        .runs
-        .secret_granting(&id, &context.workspace, &manifest, &names)
+    // Secrets that cannot be compared ask nothing here, because the check
+    // under the lock reports them.
+    if let Ok(Ok(Some(ask))) =
+        context
+            .runs
+            .secret_granting(&id, &context.workspace, &manifest, &names)
     {
         let text = secret_question(screen, &ask, &manifest);
         if answer(&text) {

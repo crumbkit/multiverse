@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use phase::{SecretRead, WorkspaceId};
+use phase::{GrantPlace, SecretRead, SecretRequest, WorkspaceId};
 use starmap::{Bindings, Bound, Mode, Secret, Spec};
 use starmap_resolve::{Context, Places, Resolver, resolve};
 
@@ -36,6 +36,24 @@ pub struct AskedSecret {
     /// the workspace manifest whose `[deployed.*]` table gives it, or the
     /// `mxv.toml` whose `[secrets.*]` table names its source.
     pub file: PathBuf,
+    /// Whether the unit does not start without the value.
+    pub required: bool,
+    /// The checkout or the workspace manifest that declares the unit, or
+    /// `None` when no file is known to declare it.
+    pub from: Option<GrantPlace>,
+}
+
+impl AskedSecret {
+    /// Reports whether `other` reads the same reference from the same store
+    /// into the same variable of a unit of the same name and checkout.
+    #[must_use]
+    pub fn same_read(&self, other: &Self) -> bool {
+        self.unit == other.unit
+            && self.variable == other.variable
+            && self.store == other.store
+            && self.reference == other.reference
+            && self.from == other.from
+    }
 }
 
 /// The secret and generated variables of one host process's starmap file.
@@ -70,10 +88,11 @@ impl UnitSecrets {
         self.declared.iter().filter_map(Declared::read).collect()
     }
 
-    /// Returns the secret of `reads`, which no person granted, as a person
-    /// is asked about it.
-    pub(crate) fn asked(&self, reads: &[SecretRead]) -> Vec<AskedSecret> {
-        reads
+    /// Returns each secret of `missing`, which no person granted, as a
+    /// person is asked about it.
+    pub(crate) fn asked(&self, missing: &SecretRequest) -> Vec<AskedSecret> {
+        missing
+            .reads()
             .iter()
             .filter_map(|read| {
                 let declared = self
@@ -87,6 +106,8 @@ impl UnitSecrets {
                     reference: read.reference().to_owned(),
                     source: declared.source.clone(),
                     file: declared.chosen_by.clone(),
+                    required: matches!(declared.fallback, Fallback::Required),
+                    from: missing.place().cloned(),
                 })
             })
             .collect()

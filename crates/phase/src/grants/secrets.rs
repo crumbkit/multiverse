@@ -83,6 +83,12 @@ impl SecretRequest {
     pub fn reads(&self) -> &[SecretRead] {
         &self.reads
     }
+
+    /// Returns the checkout of the app, or `None` when the host knows none.
+    #[must_use]
+    pub const fn place(&self) -> Option<&GrantPlace> {
+        self.from.as_ref()
+    }
 }
 
 impl From<Vec<SecretRead>> for SecretRequest {

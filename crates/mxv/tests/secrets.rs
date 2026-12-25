@@ -274,11 +274,15 @@ impl Setup {
         let manifest = workspace.manifest().unwrap().unwrap();
         let ask = runs
             .secret_granting(&id, &workspace, &manifest, &[])
+            .unwrap()
+            .unwrap()
             .expect("the dispatcher reads a reference that no person granted");
         assert_eq!(ask.secrets().len(), count, "{:?}", ask.secrets());
         runs.grant_secrets(&ask).unwrap();
         assert!(
             runs.secret_granting(&id, &workspace, &manifest, &[])
+                .unwrap()
+                .unwrap()
                 .is_none(),
             "the grant covers the reference"
         );
@@ -777,6 +781,8 @@ fn a_deployed_tables_secret_entry_chooses_the_reference_that_the_dispatcher_read
     let manifest = workspace.manifest().unwrap().unwrap();
     let ask = runs
         .secret_granting(&id, &workspace, &manifest, &[])
+        .unwrap()
+        .unwrap()
         .expect("the dispatcher reads the chosen reference");
     assert_eq!(ask.secrets().len(), 1, "{:?}", ask.secrets());
     assert_eq!(ask.secrets()[0].reference, REFERENCE);

@@ -375,6 +375,8 @@ fn secret_asks(context: &Context) -> bool {
     context
         .runs
         .secret_granting(&id, &context.workspace, &manifest, &[])
+        .unwrap()
+        .unwrap()
         .is_some()
 }
 

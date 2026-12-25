@@ -10,7 +10,7 @@ use super::{GrantRepository, Granting, PermissionAsk};
 use crate::manifest::Manifest;
 use crate::needs::Holder;
 use crate::record::{Checkout, Workspace};
-use crate::runs::Runs;
+use crate::runs::{Runs, SecretAsk};
 use crate::testing::unmade_clone;
 
 /// A unit that runs outside the sandbox.
@@ -98,6 +98,18 @@ fn ask(runs: &Runs, workspace: &Workspace, manifest: &str) -> Option<PermissionA
         Granting::Asks(ask) => Some(ask),
         other @ (Granting::UnknownProcess(_) | Granting::Unrunnable(_)) => panic!("{other:?}"),
     }
+}
+
+/// A starmap file with one secret, whose reference is made up.
+const SECRET_SPEC: &str = "[variables.TOKEN]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\nbind = { one-password = \"op://library/shelf/token\" }\n";
+
+/// Returns the secrets that `workspace`'s `manifest` asks for beyond its
+/// repository's secret grant, or `None` when the grant covers them.
+fn secrets(runs: &Runs, workspace: &Workspace, manifest: &str) -> Option<SecretAsk> {
+    let manifest = Manifest::parse(manifest, Path::new("mxv.toml")).unwrap();
+    let id = WorkspaceId::mint().unwrap();
+    let asked = runs.secret_granting(&id, workspace, &manifest, &[]);
+    asked.unwrap().unwrap()
 }
 
 /// Returns what the units of `manifest` ask of `workspace`, as [`ask`]
@@ -211,14 +223,23 @@ fn a_grant_that_stops_after_some_repositories_asks_only_for_the_rest() {
     let runs = place.runs();
     let web = place.workspace("shop", "web");
     let mail = place.workspace("mail", "mail");
+    for workspace in [&web, &mail] {
+        let file = workspace.checkouts[0].path.join("starmap.toml");
+        crate::testing::write(file, SECRET_SPEC);
+    }
     let first = ask(&runs, &web, UNSANDBOXED).unwrap();
+    let first_secrets = secrets(&runs, &web, UNSANDBOXED).unwrap();
     let _second = ask(&runs, &mail, UNSANDBOXED).unwrap();
+    let _second_secrets = secrets(&runs, &mail, UNSANDBOXED).unwrap();
 
-    // The batch wrote the first repository's grant and stopped.
+    // The batch wrote both grants of the first repository and stopped.
     runs.grant(&first).unwrap();
+    runs.grant_secrets(&first_secrets).unwrap();
 
     assert_eq!(ask(&runs, &web, UNSANDBOXED), None);
+    assert_eq!(secrets(&runs, &web, UNSANDBOXED), None);
     assert!(ask(&runs, &mail, UNSANDBOXED).is_some());
+    assert!(secrets(&runs, &mail, UNSANDBOXED).is_some());
 }
 
 #[test]

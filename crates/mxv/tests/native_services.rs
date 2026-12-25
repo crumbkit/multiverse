@@ -3056,12 +3056,12 @@ fn up_of_a_process_with_a_service_unit_asks_what_up_of_the_process_alone_asks() 
         granting(&alone)
     );
     assert_eq!(granting(&mixed), granting(&alone));
-    let secrets = runs.secret_granting(&id, &workspace, &manifest, &alone);
-    assert!(secrets.is_some());
-    assert_eq!(
-        runs.secret_granting(&id, &workspace, &manifest, &mixed),
-        secrets
-    );
+    let secrets = |names: &[String]| {
+        let asked = runs.secret_granting(&id, &workspace, &manifest, names);
+        asked.unwrap().unwrap()
+    };
+    assert!(secrets(&alone).is_some());
+    assert_eq!(secrets(&mixed), secrets(&alone));
 }
 
 /// The variable of the caller's environment that the secret `WEB_TOKEN`

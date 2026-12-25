@@ -196,6 +196,8 @@ impl Setup {
         let manifest = workspace.manifest().unwrap().unwrap();
         let ask = runs
             .secret_granting(&id, &workspace, &manifest, &[])
+            .unwrap()
+            .unwrap()
             .expect("a unit reads a reference that no person granted");
         runs.grant_secrets(&ask).unwrap();
     }
