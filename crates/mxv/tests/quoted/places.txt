@@ -1403,21 +1403,22 @@ mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( ||
 mxv/src/run_failures/unrunnable.rs | words | 1 | program
 mxv/src/run_failures/unrunnable.rs | words | 1 | server
 mxv/src/run_failures/unrunnable.rs | name | 1 | workspace
-mxv/src/sweep.rs | number | 1 | Size(*bytes)
-mxv/src/sweep.rs | number | 1 | Size(self.freed)
 mxv/src/sweep.rs | system | 4 | error
 mxv/src/sweep.rs | name | 1 | merged.join(", ")
-mxv/src/sweep.rs | name | 4 | name
-mxv/src/sweep.rs | words | 1 | noun
+mxv/src/sweep.rs | name | 3 | name
 mxv/src/sweep.rs | words | 1 | reason
-mxv/src/sweep.rs | words | 1 | retry(mount)
-mxv/src/sweep.rs | name | 1 | row.name
-mxv/src/sweep.rs | number | 1 | self.archived
-mxv/src/sweep.rs | words | 1 | text
-mxv/src/sweep.rs | words | 1 | verb
 mxv/src/sweep.rs | words | 1 | warning
-mxv/src/sweep.rs | words | 1 | why
-mxv/src/sweep.rs | name | 1 | workspaces
+mxv/src/sweep/row.rs | number | 1 | Size(*bytes)
+mxv/src/sweep/row.rs | number | 1 | Size(self.freed)
+mxv/src/sweep/row.rs | name | 1 | name
+mxv/src/sweep/row.rs | words | 1 | noun
+mxv/src/sweep/row.rs | words | 1 | retry(mount)
+mxv/src/sweep/row.rs | name | 1 | row.name
+mxv/src/sweep/row.rs | number | 1 | self.archived
+mxv/src/sweep/row.rs | words | 1 | text
+mxv/src/sweep/row.rs | words | 1 | verb
+mxv/src/sweep/row.rs | words | 1 | why
+mxv/src/sweep/row.rs | name | 1 | workspaces
 mxv/src/units.rs | name | 1 | name
 mxv/src/units.rs | name | 2 | self.0
 mxv/src/units.rs | number | 1 | tenths % 10

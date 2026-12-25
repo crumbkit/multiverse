@@ -1,4 +1,4 @@
-use super::{MOST_STEPS, Summary, SweepRow, SweepState, steps};
+use super::row::{MOST_STEPS, Summary, SweepRow, SweepState, steps};
 use crate::next::tests::lines;
 use crate::question::results_tests::{check_steps, check_text};
 use crate::units::Size;
