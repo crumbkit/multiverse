@@ -246,28 +246,6 @@ multiverse/src/lookup.rs | words | 2 | clash.what
 multiverse/src/lookup.rs | words | 1 | crate::manifest::reserved_message(&name, prefix)
 multiverse/src/lookup.rs | name | 3 | name
 multiverse/src/lookup.rs | value | 1 | prefix
-multiverse/src/manifest.rs | words | 2 | checkouts .iter() .map(crate::printable::in_quotes) .collect::<Vec<_>>() .join(", ")
-multiverse/src/manifest.rs | words | 1 | crate::printable::inside_first(granted.checkouts, "target")
-multiverse/src/manifest.rs | words | 1 | crate::printable::inside_first(root.checkouts, "starmap.toml")
-multiverse/src/manifest.rs | words | 1 | elsewhere
-multiverse/src/manifest.rs | number | 1 | errors.line(&key.span())
-multiverse/src/manifest.rs | words | 1 | key
-multiverse/src/manifest.rs | words | 3 | kind
-multiverse/src/manifest.rs | value | 2 | line
-multiverse/src/manifest.rs | name | 1 | listen
-multiverse/src/manifest.rs | value | 1 | lower
-multiverse/src/manifest.rs | words | 3 | message
-multiverse/src/manifest.rs | name | 1 | own
-multiverse/src/manifest.rs | value | 1 | own_domain
-multiverse/src/manifest.rs | words | 10 | place
-multiverse/src/manifest.rs | name | 1 | placeholder
-multiverse/src/manifest.rs | name | 1 | port
-multiverse/src/manifest.rs | words | 4 | reason
-multiverse/src/manifest.rs | name | 1 | refusal.code.as_str()
-multiverse/src/manifest.rs | words | 1 | refusal.message
-multiverse/src/manifest.rs | words | 2 | rule
-multiverse/src/manifest.rs | number | 1 | version
-multiverse/src/manifest.rs | words | 1 | what
 multiverse/src/manifest/command.rs | words | 1 | article
 multiverse/src/manifest/command.rs | words | 2 | holder
 multiverse/src/manifest/command.rs | words | 2 | key
@@ -291,6 +269,11 @@ multiverse/src/manifest/env_value.rs | words | 1 | problem
 multiverse/src/manifest/env_value.rs | words | 1 | process_q
 multiverse/src/manifest/env_value.rs | words | 1 | text
 multiverse/src/manifest/env_value.rs | words | 1 | variable_q
+multiverse/src/manifest/error.rs | value | 1 | line
+multiverse/src/manifest/error.rs | words | 2 | message
+multiverse/src/manifest/error.rs | words | 9 | place
+multiverse/src/manifest/error.rs | number | 1 | version
+multiverse/src/manifest/error.rs | words | 1 | what
 multiverse/src/manifest/ignored.rs | words | 2 | meant
 multiverse/src/manifest/ignored.rs | name | 1 | name
 multiverse/src/manifest/not_parsed.rs | value | 1 | index
@@ -304,8 +287,25 @@ multiverse/src/manifest/other_units.rs | name | 1 | name
 multiverse/src/manifest/other_units.rs | words | 1 | place
 multiverse/src/manifest/other_units.rs | value | 1 | self.checkout
 multiverse/src/manifest/other_units.rs | name | 1 | self.unit
+multiverse/src/manifest/parse.rs | words | 1 | elsewhere
+multiverse/src/manifest/parse.rs | words | 1 | key
+multiverse/src/manifest/parse.rs | value | 1 | line
+multiverse/src/manifest/parse.rs | words | 1 | place
+multiverse/src/manifest/parse.rs | words | 1 | reason
+multiverse/src/manifest/parse.rs | name | 1 | refusal.code.as_str()
+multiverse/src/manifest/parse.rs | words | 1 | refusal.message
+multiverse/src/manifest/permissions.rs | words | 1 | checkouts .iter() .map(crate::printable::in_quotes) .collect::<Vec<_>>() .join(", ")
+multiverse/src/manifest/permissions.rs | words | 1 | crate::printable::inside_first(granted.checkouts, "target")
+multiverse/src/manifest/permissions.rs | name | 1 | listen
+multiverse/src/manifest/permissions.rs | words | 1 | reason
+multiverse/src/manifest/permissions.rs | words | 1 | rule
+multiverse/src/manifest/process.rs | name | 1 | placeholder
+multiverse/src/manifest/process.rs | name | 1 | port
 multiverse/src/manifest/renamed.rs | words | 1 | &literal.replace('{', "{{").replace('}', "}}")
 multiverse/src/manifest/renamed.rs | name | 1 | &port
+multiverse/src/manifest/routes.rs | words | 3 | kind
+multiverse/src/manifest/routes.rs | value | 1 | own_domain
+multiverse/src/manifest/routes.rs | words | 1 | reason
 multiverse/src/manifest/secret_source.rs | value | 1 | field.key()
 multiverse/src/manifest/secret_source.rs | name | 2 | host
 multiverse/src/manifest/secret_source.rs | words | 1 | if key == "profile" { " and '_'" } else { "" }
@@ -315,18 +315,26 @@ multiverse/src/manifest/secret_source.rs | name | 4 | profile
 multiverse/src/manifest/secret_source.rs | words | 8 | secret
 multiverse/src/manifest/secret_source.rs | words | 1 | source.get_ref()
 multiverse/src/manifest/secret_source.rs | name | 2 | variable
-multiverse/src/manifest/services.rs | name | 1 | clash.name
 multiverse/src/manifest/services.rs | words | 2 | clash.what
 multiverse/src/manifest/services.rs | words | 1 | declares
 multiverse/src/manifest/services.rs | words | 3 | kind
 multiverse/src/manifest/services.rs | words | 1 | kinds.join(", ")
 multiverse/src/manifest/services.rs | number | 1 | postgres::most_service_bytes()
-multiverse/src/manifest/services.rs | words | 1 | problem
-multiverse/src/manifest/services.rs | words | 1 | rule
-multiverse/src/manifest/services.rs | words | 3 | what
+multiverse/src/manifest/services/needs.rs | name | 1 | clash.name
+multiverse/src/manifest/services/needs.rs | words | 1 | problem
+multiverse/src/manifest/services/resources.rs | words | 1 | rule
+multiverse/src/manifest/services/resources.rs | words | 3 | what
+multiverse/src/manifest/starmap_file.rs | words | 1 | checkouts .iter() .map(crate::printable::in_quotes) .collect::<Vec<_>>() .join(", ")
+multiverse/src/manifest/starmap_file.rs | words | 1 | crate::printable::inside_first(root.checkouts, "starmap.toml")
+multiverse/src/manifest/starmap_file.rs | words | 1 | reason
+multiverse/src/manifest/starmap_file.rs | words | 1 | rule
 multiverse/src/manifest/task_name.rs | name | 1 | &self.0
 multiverse/src/manifest/task_name.rs | words | 1 | broken
 multiverse/src/manifest/task_name.rs | words | 1 | task_q
+multiverse/src/manifest/top_level.rs | number | 1 | errors.line(&key.span())
+multiverse/src/manifest/top_level.rs | value | 1 | lower
+multiverse/src/manifest/top_level.rs | words | 1 | message
+multiverse/src/manifest/top_level.rs | name | 1 | own
 multiverse/src/merged.rs | value | 1 | branch
 multiverse/src/merged.rs | words | 1 | cause
 multiverse/src/merged.rs | system | 1 | error

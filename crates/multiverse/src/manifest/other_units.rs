@@ -25,7 +25,9 @@ use phase::AppName;
 use toml::Spanned;
 
 use super::deployed::{consumer_shown, is_folder};
-use super::{Errors, Granted, ManifestError, RawProcess};
+use super::permissions::Granted;
+use super::raw::RawProcess;
+use super::{Errors, ManifestError};
 use crate::name::{is_unit_name, quoted, quoted_path};
 
 #[cfg(test)]

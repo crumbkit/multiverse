@@ -6,7 +6,8 @@ use schemars::JsonSchema as _;
 use serde_json::{Map, Value};
 
 use super::{ManifestFile, RawManifest};
-use crate::manifest::{Manifest, ManifestError, ManifestProblem, OWN_KEYS, RENAMED_TABLES};
+use crate::manifest::top_level::{OWN_KEYS, RENAMED_TABLES};
+use crate::manifest::{Manifest, ManifestError, ManifestProblem};
 use crate::needs::{NEED_KEYS, PROVIDE_KEYS};
 
 /// A manifest that holds each table of the schema.
