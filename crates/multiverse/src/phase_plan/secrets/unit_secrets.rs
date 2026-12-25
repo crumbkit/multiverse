@@ -67,13 +67,7 @@ impl UnitSecrets {
 
     /// Returns each reference that the unit reads, which a person grants.
     pub(crate) fn reads(&self) -> Vec<SecretRead> {
-        self.declared
-            .iter()
-            .filter_map(|declared| {
-                let (store, reference) = (declared.source.store(), declared.source.reference()?);
-                Some(SecretRead::new(declared.name.as_str(), store, &reference))
-            })
-            .collect()
+        self.declared.iter().filter_map(Declared::read).collect()
     }
 
     /// Returns the secret of `reads`, which no person granted, as a person
@@ -156,7 +150,9 @@ impl UnitSecrets {
 
     /// Reads the value of each variable through `resolvers` by `deadline`,
     /// for the workspace whose stable id is `id`. A reference that
-    /// `granted` lacks is never read. A variable whose value cannot be read
+    /// `granted` lacks is never read, and a variable receives a value only
+    /// when `granted` names that variable with its store and reference. A
+    /// variable whose value cannot be read
     /// takes its default, or stays unset when it is optional, with a
     /// warning that names it; any other fails the unit. `manifest` gives
     /// the sign-in of a failure.
@@ -202,15 +198,13 @@ impl UnitSecrets {
                     }
                     Err(problem) => problem,
                 }
+            } else if declared.read().is_some_and(|read| !granted.contains(&read)) {
+                // Another variable may have the same reference with a grant,
+                // so starmap may hold a value for this one.
+                SecretProblem::NotGranted
             } else if let Some(Bound::Secret(secret)) = resolution.bindings.get(&declared.name) {
                 values.push((declared.name.as_str().to_owned(), secret.duplicate()));
                 continue;
-            } else if declared
-                .source
-                .reference()
-                .is_some_and(|reference| !allowed.contains(&*reference))
-            {
-                SecretProblem::NotGranted
             } else {
                 let index = resolution
                     .failures

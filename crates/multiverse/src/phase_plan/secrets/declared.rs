@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use phase::SecretRead;
 use starmap::{Mode, Name, Secret, SecretRef, Source, Spec, Unset};
 
 use super::problem::sign_in_table;
@@ -49,6 +50,16 @@ pub(super) struct Declared {
     /// The file that chose its reference: the starmap file, or the
     /// workspace manifest for a deployed table's `secret` entry.
     pub(super) chosen_by: PathBuf,
+}
+
+impl Declared {
+    /// Returns the read of its reference, which a person grants, or `None`
+    /// for a value that the Keychain keeps.
+    pub(super) fn read(&self) -> Option<SecretRead> {
+        let reference = self.source.reference()?;
+        let store = self.source.store();
+        Some(SecretRead::new(self.name.as_str(), store, &reference))
+    }
 }
 
 /// A reference that a deployed table's `secret` entry chooses for a

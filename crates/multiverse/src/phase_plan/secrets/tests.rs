@@ -426,6 +426,39 @@ fn an_optional_secret_without_a_grant_stays_unset_with_a_warning_that_names_it()
 }
 
 #[test]
+fn an_optional_secret_that_shares_the_reference_of_a_granted_one_stays_unset_until_it_is_granted() {
+    let bind = format!("source = \"secret\"\nbind = {{ one-password = \"{REFERENCE}\" }}");
+    let spec = variable("CLIENT_SECRET", &bind, "\"required\"")
+        + &variable("SECOND_SECRET", &bind, "\"optional\"");
+    let (unit, _dir) = dispatcher(&spec);
+    let fake = Fake::holding(&[(REFERENCE, "fake-client-secret")]);
+    let first = SecretRead::new("CLIENT_SECRET", "1password", REFERENCE);
+    let second = SecretRead::new("SECOND_SECRET", "1password", REFERENCE);
+    let received = |granted: &[SecretRead]| {
+        let Resolved::Ready { values, notes } = resolve_with(&unit, &fake, granted) else {
+            panic!("the required secret is granted");
+        };
+        let names: Vec<String> = values.into_iter().map(|(name, _)| name).collect();
+        (names, notes)
+    };
+
+    let (names, notes) = received(std::slice::from_ref(&first));
+
+    assert_eq!(names, ["CLIENT_SECRET"]);
+    let [ProcessNote::SecretDefaulted { variable, message }] = notes.as_slice() else {
+        panic!("one warning: {notes:?}");
+    };
+    assert_eq!(variable, "SECOND_SECRET");
+    assert!(
+        message.ends_with("because no person granted it, so mxv left it unset"),
+        "{message}"
+    );
+    let (names, notes) = received(&[first, second]);
+    assert_eq!(names, ["CLIENT_SECRET", "SECOND_SECRET"]);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
 fn only_the_table_named_after_the_variable_gives_its_sign_in() {
     let other = Manifest::parse(
         r#"

@@ -144,6 +144,9 @@ workspace may need to act on.
   `mxv skills install` updates an installed copy of the skill.
 - The next step after `mxv::build::failed` says that mxv, and not the
   repository's build command, writes the line about processes that it stopped.
+- An optional secret that no person approved stays unset, with a warning, also
+  when another variable of its unit has the same reference and an approval. It
+  received the value of that variable before.
 
 ## [0.17.0] - 2026-12-24
 
