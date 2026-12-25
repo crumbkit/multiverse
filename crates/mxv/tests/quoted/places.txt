@@ -977,18 +977,18 @@ mxv/src/exec/failure.rs | words | 2 | printable(reason)
 mxv/src/exec/failure.rs | name | 1 | process
 mxv/src/exec/failure.rs | name | 2 | workspace
 mxv/src/exec/end.rs | words | 1 | what
-mxv/src/failures.rs | words | 1 | &add_message(self)
-mxv/src/failures.rs | number | 1 | commits
-mxv/src/failures.rs | name | 1 | id
-mxv/src/failures.rs | words | 1 | if *commits == 1 { "commit" } else { "commits" }
-mxv/src/failures.rs | words | 1 | if *stashes == 1 { "entry" } else { "entries" }
-mxv/src/failures.rs | words | 1 | if changes.len() == 1 { "change" } else { "changes" }
-mxv/src/failures.rs | words | 1 | if paths.len() == 1 { "path" } else { "paths" }
-mxv/src/failures.rs | words | 1 | if reason.is_empty() { "git gives no reason".to_owned() } else { in_quotes(reason) }
-mxv/src/failures.rs | name | 22 | name
-mxv/src/failures.rs | words | 4 | printable(reason)
-mxv/src/failures.rs | system | 1 | source
-mxv/src/failures.rs | number | 1 | stashes
+mxv/src/failures/message.rs | words | 1 | &add_message(self)
+mxv/src/failures/message.rs | number | 1 | commits
+mxv/src/failures/message.rs | name | 1 | id
+mxv/src/failures/message.rs | words | 1 | if *commits == 1 { "commit" } else { "commits" }
+mxv/src/failures/message.rs | words | 1 | if *stashes == 1 { "entry" } else { "entries" }
+mxv/src/failures/message.rs | words | 1 | if changes.len() == 1 { "change" } else { "changes" }
+mxv/src/failures/message.rs | words | 1 | if paths.len() == 1 { "path" } else { "paths" }
+mxv/src/failures/message.rs | words | 1 | if reason.is_empty() { "git gives no reason".to_owned() } else { in_quotes(reason) }
+mxv/src/failures/message.rs | name | 22 | name
+mxv/src/failures/message.rs | words | 4 | printable(reason)
+mxv/src/failures/message.rs | system | 1 | source
+mxv/src/failures/message.rs | number | 1 | stashes
 mxv/src/failures/origin.rs | words | 1 | crate::command::git_in( repository, &[&"remote", &"set-url", &"origin"], "<url>", "remote set-url origin" )
 mxv/src/failures/origin.rs | words | 1 | match refusal { RepoUrlError::Query => "the origin without the query", RepoUrlError::UserInfo => "the origin without the user name and password", RepoUrlError::Host => { "the origin with its host in ASCII form, such as xn--bcher-kva.example, or use a host name in place of an IPv6 address with a zone," } RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => { "an ssh, git, http or https origin, or a path on this machine," } }
 mxv/src/failures/origin.rs | words | 1 | refusal
