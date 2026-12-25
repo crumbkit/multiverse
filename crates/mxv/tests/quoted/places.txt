@@ -182,13 +182,13 @@ multiverse/src/git/branches.rs | value | 1 | candidate
 multiverse/src/git/branches.rs | value | 1 | revision
 multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed.rs | value | 1 | email
-multiverse/src/git/concealed.rs | value | 1 | entry.path
 multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()
-multiverse/src/git/concealed.rs | value | 1 | key
 multiverse/src/git/concealed.rs | name | 1 | name
 multiverse/src/git/concealed.rs | value | 2 | path
 multiverse/src/git/concealed.rs | value | 2 | prefix
 multiverse/src/git/concealed.rs | value | 1 | submodule
+multiverse/src/git/concealed/index.rs | value | 1 | entry.path
+multiverse/src/git/concealed/index.rs | value | 1 | key
 multiverse/src/git/contact.rs | name | 1 | host
 multiverse/src/git/contact.rs | words | 3 | named
 multiverse/src/git/contact.rs | name | 14 | origin

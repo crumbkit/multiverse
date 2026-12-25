@@ -2,8 +2,7 @@
 //! files of its uncommitted work. `mxv archive` deletes the checkout, so it
 //! reads all of this first.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,135 +11,19 @@ use super::{
     CHECKOUT_DEADLINE, Git, LOCAL_DEADLINE, MOST_LISTING_BYTES, lines, module_dirs, run,
     run_keeping, run_ok, trimmed,
 };
-use crate::backend::{
-    Backend, Concealed, Hidden, LargeFile, LocalNames, Operation, Paused, SubmoduleWork,
-};
+use crate::backend::{Backend, Concealed, LargeFile, Operation, Paused, SubmoduleWork};
 use crate::error::Error;
 use crate::host::Host;
-use crate::store;
+
+mod clone_state;
+mod index;
+
+pub(super) use clone_state::{CLONE_OPTIONS, local_names};
+pub(super) use index::nested;
+use index::{GITLINK, IndexEntry, accounted, hidden, index, walk};
 
 /// The most levels of nested submodules that mxv reads.
 const MOST_SUBMODULE_DEPTH: usize = 8;
-
-/// The file mode that git gives a gitlink, an entry that names a commit of
-/// a submodule.
-const GITLINK: &str = "160000";
-
-/// The file mode that git gives a symbolic link.
-const SYMLINK: &str = "120000";
-
-/// One entry of git's index.
-struct IndexEntry {
-    /// The status letter that `git ls-files -v` prints.
-    tag: String,
-    /// The file mode.
-    mode: String,
-    /// The object that the index holds.
-    object: String,
-    /// The path.
-    path: String,
-}
-
-impl IndexEntry {
-    /// Reports whether `git status` does not compare the file with the
-    /// index: skip-worktree has the tag `S`, and assume-unchanged has a
-    /// lowercase tag.
-    fn is_hidden(&self) -> bool {
-        self.tag == "S" || self.tag.chars().all(|letter| letter.is_ascii_lowercase())
-    }
-}
-
-/// Returns each entry of the index of the checkout at `checkout`.
-fn index(checkout: &Path) -> Result<Vec<IndexEntry>, Error> {
-    let listed = run_keeping(
-        checkout,
-        ["ls-files", "-z", "-v", "-s"],
-        "ls-files",
-        CHECKOUT_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("ls-files", checkout)?;
-    Ok(listed
-        .split('\0')
-        .filter_map(|entry| {
-            let (fields, path) = entry.split_once('\t')?;
-            let mut fields = fields.split(' ');
-            Some(IndexEntry {
-                tag: fields.next()?.to_owned(),
-                mode: fields.next()?.to_owned(),
-                object: fields.next()?.to_owned(),
-                path: path.to_owned(),
-            })
-        })
-        .collect())
-}
-
-/// Returns each repository inside the checkout at `checkout` that git does
-/// not track. `git ls-files` ends the name of such a directory with `/`,
-/// and lists every other untracked path as a file.
-pub(super) fn nested(checkout: &Path) -> Result<Vec<String>, Error> {
-    let listed = run_keeping(
-        checkout,
-        ["ls-files", "-z", "-o", "--exclude-standard"],
-        "ls-files",
-        CHECKOUT_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("ls-files", checkout)?;
-    Ok(listed
-        .split('\0')
-        .filter(|path| path.ends_with('/'))
-        .map(str::to_owned)
-        .collect())
-}
-
-/// Reports whether the file at `path` in the checkout, which `entry`
-/// describes, holds what the index holds.
-fn matches_index(checkout: &Path, entry: &IndexEntry) -> Result<bool, Error> {
-    if entry.mode == SYMLINK {
-        let target = run_ok(
-            checkout,
-            ["cat-file", "blob", entry.object.as_str()],
-            "cat-file",
-            LOCAL_DEADLINE,
-        )?;
-        return Ok(fs::read_link(checkout.join(&entry.path))
-            .is_ok_and(|found| found.as_os_str() == OsStr::new(&target)));
-    }
-    let named = format!("--path={}", entry.path);
-    let written = run(
-        checkout,
-        ["hash-object", named.as_str(), "--", entry.path.as_str()],
-        "hash-object",
-        CHECKOUT_DEADLINE,
-    )?;
-    Ok(written.status.success() && trimmed(&written.stdout) == entry.object)
-}
-
-/// Returns each path among `entries` that the index hides from `git status`
-/// and whose file differs from the index. A file that is absent from the
-/// disk, as in a sparse checkout, holds no work.
-fn hidden(checkout: &Path, entries: &[IndexEntry]) -> Result<Vec<Hidden>, Error> {
-    let mut found = Vec::new();
-    for entry in entries.iter().filter(|entry| entry.is_hidden()) {
-        if entry.mode == GITLINK {
-            continue;
-        }
-        let path = checkout.join(&entry.path);
-        match fs::symlink_metadata(&path) {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(source) => return Err(Error::Inaccessible { path, source }),
-        }
-        if !matches_index(checkout, entry)? {
-            found.push(Hidden {
-                path: entry.path.clone(),
-                skip_worktree: entry.tag == "S",
-            });
-        }
-    }
-    Ok(found)
-}
 
 /// Returns the absolute path of the git directory of the checkout at `dir`,
 /// which holds the state of a paused operation and the submodules' git
@@ -153,107 +36,6 @@ fn git_dir(dir: &Path) -> Result<PathBuf, Error> {
         LOCAL_DEADLINE,
     )?;
     Ok(PathBuf::from(trimmed(&printed)))
-}
-
-/// Returns each name that git accounts for below the checkout at `checkout`,
-/// whose index holds `entries`: tracked files, untracked files and ignored
-/// paths. A directory that git reports as a whole, an ignored one or a
-/// nested repository, ends with `/`.
-///
-/// Git runs with `core.precomposeunicode` off, so on macOS it prints a
-/// name as the disk holds it. Each name is folded with
-/// [`listing_key`].
-fn accounted(checkout: &Path, entries: &[IndexEntry]) -> Result<HashSet<String>, Error> {
-    const RAW_NAMES: &str = "core.precomposeunicode=false";
-    let untracked = run_keeping(
-        checkout,
-        [
-            "-c",
-            RAW_NAMES,
-            "ls-files",
-            "-z",
-            "-o",
-            "--exclude-standard",
-        ],
-        "ls-files",
-        CHECKOUT_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("ls-files", checkout)?;
-    let status = run_keeping(
-        checkout,
-        [
-            "-c",
-            RAW_NAMES,
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=normal",
-            "--ignored=matching",
-            "-z",
-        ],
-        "status",
-        LOCAL_DEADLINE,
-        MOST_LISTING_BYTES,
-    )?
-    .ok("status", checkout)?;
-    let tracked = entries
-        .iter()
-        .filter(|entry| entry.mode != GITLINK)
-        .map(|entry| entry.path.as_str());
-    Ok(tracked
-        .chain(untracked.split('\0'))
-        .chain(
-            status
-                .split('\0')
-                .filter_map(|entry| entry.strip_prefix("!! ")),
-        )
-        .map(listing_key)
-        .collect())
-}
-
-/// Returns the form of `path` that the comparison of the disk with git's
-/// listings uses. Letters are folded to lowercase because a case-insensitive
-/// file system can hold a tracked file under another case than the index,
-/// and git counts that as the same file. The folding stops at ASCII, and
-/// a file that differs from a listed one only in case would count as
-/// listed. Nothing is tracked below a submodule directory that is not
-/// initialised, so that file cannot be one this comparison exists to find.
-fn listing_key(path: &str) -> String {
-    path.to_ascii_lowercase()
-}
-
-/// Adds to `found` each file below `dir` that is not in `listed`. A
-/// directory in `listed`, or one of `submodules`, is left alone, because
-/// git reported it as a whole or its own reading covers it. An empty
-/// directory holds no work and is not reported. `root` is the checkout.
-fn walk(
-    root: &Path,
-    dir: &Path,
-    listed: &HashSet<String>,
-    submodules: &BTreeSet<String>,
-    found: &mut Vec<String>,
-) -> Result<(), Error> {
-    let unreadable = |source| Error::Inaccessible {
-        path: dir.to_path_buf(),
-        source,
-    };
-    for entry in store::read_dir(dir).map_err(unreadable)? {
-        let entry = entry.map_err(unreadable)?;
-        let path = entry.path();
-        let Some(relative) = store::relative_entry(root, &path) else {
-            continue;
-        };
-        let key = listing_key(&relative);
-        if entry.file_type().map_err(unreadable)?.is_dir() {
-            if !listed.contains(&format!("{key}/")) && !submodules.contains(&relative) {
-                walk(root, &path, listed, submodules, found)?;
-            }
-        } else if !listed.contains(&key) {
-            found.push(relative);
-        }
-    }
-    Ok(())
 }
 
 /// The operation that each file or directory of a git directory says
@@ -547,133 +329,4 @@ pub(super) fn submodule_paths(checkout: &Path) -> Result<Vec<String>, Error> {
         .filter(|entry| entry.mode == GITLINK)
         .map(|entry| entry.path)
         .collect())
-}
-
-/// Returns the directory of each linked worktree that the repository of
-/// the clone at `checkout` lists, leaving out the clone itself.
-fn linked_worktrees(checkout: &Path) -> Result<Vec<String>, Error> {
-    let listed = run_ok(
-        checkout,
-        ["worktree", "list", "--porcelain"],
-        "worktree list",
-        LOCAL_DEADLINE,
-    )?;
-    Ok(listed
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .skip(1)
-        .map(str::to_owned)
-        .collect())
-}
-
-/// The configuration key that every clone made from a mirror sets to
-/// false. Git ends a commit, fetch, merge or pull by starting `git
-/// maintenance run --auto --detach`, which runs in the clone for a moment
-/// after that command returns, and the in-use check of `mxv remove` and
-/// `mxv archive` would count it. The clone reads most of its objects from
-/// the mirror, and a person can still run `git maintenance run` there.
-const MAINTENANCE_AUTO: &str = "maintenance.auto";
-
-/// The options of the `git clone` that makes a clone from a mirror, after
-/// `clone` and before the paths.
-pub(super) const CLONE_OPTIONS: [&str; 5] = [
-    "--quiet",
-    "--shared",
-    "--no-checkout",
-    "--template=",
-    "--config=maintenance.auto=false",
-];
-
-/// Reports whether a new clone writes the local configuration key `key`, or
-/// another report names what it holds, as for a remote or a branch.
-fn rebuilt_key(key: &str) -> bool {
-    key == MAINTENANCE_AUTO
-        || key.starts_with("remote.")
-        || key.starts_with("branch.")
-        || matches!(
-            key,
-            "core.repositoryformatversion"
-                | "core.filemode"
-                | "core.bare"
-                | "core.logallrefupdates"
-                | "core.ignorecase"
-                | "core.precomposeunicode"
-                | "core.symlinks"
-        )
-}
-
-/// Returns each hook in the git directory `dir`. Git's own examples end
-/// with `.sample` and do nothing.
-fn hooks(dir: &Path) -> Result<Vec<String>, Error> {
-    let hooks = dir.join("hooks");
-    let entries = store::entries_if_present(&hooks).map_err(|source| Error::Inaccessible {
-        path: hooks,
-        source,
-    })?;
-    let mut names = Vec::new();
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".sample") {
-            names.push(name);
-        }
-    }
-    names.sort_unstable();
-    Ok(names)
-}
-
-/// Returns the rules of the exclude file at `path`, without its comments.
-fn exclude_rules(path: &Path) -> Result<Vec<String>, Error> {
-    let text = match store::read(path) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(Error::Inaccessible {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-    };
-    Ok(lines(&text)
-        .into_iter()
-        .filter(|rule| !rule.starts_with('#'))
-        .collect())
-}
-
-/// Returns what the clone at `checkout` holds that a clone rebuilt from its
-/// mirror at `mirror` and the person's repository at `source` would not.
-/// A clone made from an origin has no `source`, and a rebuilt clone copies
-/// no exclude rules into it.
-pub(super) fn local_names(checkout: &Path, source: Option<&Path>) -> Result<LocalNames, Error> {
-    let remotes = run_ok(checkout, ["remote"], "remote", LOCAL_DEADLINE)?;
-    let config = run_ok(
-        checkout,
-        ["config", "--local", "--name-only", "--list"],
-        "config",
-        LOCAL_DEADLINE,
-    )?;
-    let mut config: Vec<String> = lines(&config)
-        .into_iter()
-        .filter(|key| !rebuilt_key(key))
-        .collect();
-    config.sort_unstable();
-    config.dedup();
-    let copied = if let Some(source) = source.filter(|source| source.is_dir()) {
-        exclude_rules(&Git.exclude_file(source)?)?
-    } else {
-        Vec::new()
-    };
-    let excludes = exclude_rules(&Git.exclude_file(checkout)?)?
-        .into_iter()
-        .filter(|rule| !copied.contains(rule))
-        .collect();
-    Ok(LocalNames {
-        hooks: hooks(&git_dir(checkout)?)?,
-        config,
-        excludes,
-        worktrees: linked_worktrees(checkout)?,
-        remotes: lines(&remotes)
-            .into_iter()
-            .filter(|remote| remote != "origin")
-            .collect(),
-    })
 }
