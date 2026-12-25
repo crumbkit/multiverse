@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::branch_name::BranchName;
-
 /// A repository that a workspace can check out: its top-level directory
 /// and the name that its checkout directory takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,7 +237,8 @@ pub const INITIALIZING: &str = "initializing";
 
 /// The branches of an origin, as one listing of its references gave them.
 /// The names are the origin's own text, which other people wrote, so a name
-/// reaches git, a printed command or a file only as a [`BranchName`].
+/// reaches git, a printed command or a file only as a
+/// [`BranchName`](crate::BranchName).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OriginHeads {
@@ -254,14 +253,6 @@ pub struct OriginHeads {
 }
 
 impl OriginHeads {
-    /// Reports whether the origin holds `branch`.
-    #[must_use]
-    pub fn holds(&self, branch: &BranchName) -> bool {
-        self.branches
-            .iter()
-            .any(|(name, _)| name == branch.as_str())
-    }
-
     /// Returns the name of each branch at the commit `id`, in the order of
     /// the listing.
     pub fn at<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {

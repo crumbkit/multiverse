@@ -200,6 +200,7 @@ mxv run --json -w both check
 
 codes that no start provokes:
   mxv::branch::not_found: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
+  mxv::branch::shared_name: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
   mxv::pull_request::not_found: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
   mxv::pull_request::no_branch: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
   mxv::pull_request::several_branches: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.

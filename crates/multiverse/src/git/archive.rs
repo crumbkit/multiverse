@@ -26,7 +26,7 @@ pub(super) use wip::{apply_wip, wip_trees, write_wip};
 /// git's default, which syncs packs and leaves out both of these. The
 /// components are named because git documents the aggregate `committed` as
 /// covering only objects.
-const DURABLE: &str = "core.fsync=reference,loose-object";
+pub(super) const DURABLE: &str = "core.fsync=reference,loose-object";
 
 /// Points `reference` in `repository` at `commit`, durably.
 pub(super) fn write_ref(repository: &Path, reference: &str, commit: &str) -> Result<(), Error> {

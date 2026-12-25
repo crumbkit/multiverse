@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::archive::DURABLE;
 use super::contact::contact;
 use super::{
     CHECKOUT_DEADLINE, LOCAL_DEADLINE, MIRROR_ORIGIN_KEY, concealed, mirror_record, run,
@@ -105,6 +106,17 @@ pub(super) fn prepare_mirror(mirror: &Path) -> Result<(), Error> {
 
 pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error> {
     mirror_record::forget_refused_address(mirror, url)?;
+    // A file system that ignores case keeps the references `Fix` and `fix`
+    // in one file, so a fetch that brings `fix` would silently move `Fix` to
+    // its commit. Once `Fix` stands in the one file of packed references, the
+    // two names stay apart. A fetch that writes both at once fails.
+    run_in_mirror(
+        mirror,
+        ["-c", DURABLE, "pack-refs", "--all"],
+        "pack-refs",
+        LOCAL_DEADLINE,
+    )?
+    .ok("pack-refs", mirror)?;
     contact(
         run_in_mirror,
         mirror,

@@ -38,8 +38,6 @@ fn one_listing_gives_the_default_branch_the_branches_and_the_head_of_the_pull_re
         ]
     );
     assert_eq!(heads.pull_request, Some(login));
-    assert!(heads.holds(&"fix/login".parse().unwrap()));
-    assert!(!heads.holds(&"login".parse().unwrap()));
 }
 
 #[test]

@@ -66,6 +66,10 @@ pub(crate) fn start_cases(text: &str) -> Vec<StartFailure> {
         github(StartRefused::BranchNotFound(branch("login"))),
         github(StartRefused::DefaultBranch(branch("main"))),
         github(named(text)),
+        github(StartRefused::SharedName {
+            branch: branch("fix"),
+            other: text.to_owned(),
+        }),
         github(StartRefused::PullRequestNotFound(seven())),
         github(StartRefused::NoBranchOfPullRequest(seven())),
         github(several(&["login", text, "login-2"])),

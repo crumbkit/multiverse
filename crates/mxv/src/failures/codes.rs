@@ -74,6 +74,9 @@ pub const BRANCH_NOT_FOUND: Code = Code::from_spelling("mxv::branch::not_found")
 pub const BRANCH_IS_DEFAULT: Code = Code::from_spelling("mxv::branch::is_default");
 /// The code of a branch whose name mxv does not take.
 pub const BRANCH_INVALID: Code = Code::from_spelling("mxv::branch::invalid");
+/// The code of a branch whose name is that of another branch of the origin
+/// but for letter case.
+pub const BRANCH_SHARED_NAME: Code = Code::from_spelling("mxv::branch::shared_name");
 /// The code of a `--pr` that the origin does not list.
 pub const PULL_REQUEST_NOT_FOUND: Code = Code::from_spelling("mxv::pull_request::not_found");
 /// The code of a pull request whose head no branch of the origin is at.
@@ -260,6 +263,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     BRANCH_NOT_FOUND,
     BRANCH_IS_DEFAULT,
     BRANCH_INVALID,
+    BRANCH_SHARED_NAME,
     PULL_REQUEST_NOT_FOUND,
     PULL_REQUEST_NO_BRANCH,
     PULL_REQUEST_SEVERAL_BRANCHES,

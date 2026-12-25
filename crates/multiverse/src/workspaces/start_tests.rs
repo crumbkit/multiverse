@@ -512,6 +512,155 @@ fn a_branch_that_another_fetch_drops_after_the_check_fails_the_clone() {
     assert_eq!(checkout.commit, None);
 }
 
+/// On a file system that ignores case, git reads the branch `head` of a
+/// clone's origin from the file of its `HEAD`, which names the default branch.
+#[test]
+fn a_pull_request_whose_branch_is_head_in_any_letter_case_is_refused() {
+    let setup = setup();
+    let tip = push_branch(&setup.api, "login");
+    git(&setup.api.origin, &["branch", "-m", "login", "Head"]);
+    open_pull_request(&setup.api, 7, &tip);
+    let repo = Repo::new(&setup.api.clone).starting_on(pull(7));
+    assert_eq!(
+        refused(&setup, &[repo], 0),
+        StartRefused::BranchInvalid {
+            branch: "Head".to_owned(),
+            rule: crate::BadBranchName::Reserved,
+        }
+    );
+}
+
+#[test]
+fn a_branch_in_another_letter_case_is_not_the_branch() {
+    let setup = setup();
+    push_branch(&setup.api, "login");
+    for repo in [Repo::new(&setup.api.clone), origin_of(&setup.api)] {
+        for text in ["LOGIN", "Main"] {
+            let repo = repo.clone().starting_on(on(text));
+            assert_eq!(
+                refused(&setup, &[repo], 0),
+                StartRefused::BranchNotFound(branch(text))
+            );
+        }
+    }
+    let before = created(&setup, "triage", &[Repo::new(&setup.web.clone)]);
+    for mode in [Mode::DryRun, Mode::Change] {
+        let repo = Repo::new(&setup.api.clone).starting_on(on("LOGIN"));
+        let outcome = add(&setup, &repo, mode);
+        let AddOutcome::StartRefused(refusal) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(
+            refusal.reason,
+            StartRefused::BranchNotFound(branch("LOGIN"))
+        );
+    }
+    assert_eq!(
+        setup.workspaces.find(&name("triage")).unwrap(),
+        Some(before)
+    );
+}
+
+/// Gives the origin of `fixture` the branch `name` at `commit` in the one
+/// file that holds many references, where names that differ only in letter
+/// case stay apart on every file system.
+fn packed_branch(fixture: &Fixture, name: &str, commit: &str) {
+    git(&fixture.origin, &["pack-refs", "--all"]);
+    let file = fixture.origin.join("packed-refs");
+    let held = fs::read_to_string(&file).unwrap();
+    // Without the header, git does not take the lines for sorted.
+    let mut lines: Vec<&str> = held.lines().filter(|line| !line.starts_with('#')).collect();
+    let added = format!("{commit} refs/heads/{name}");
+    lines.push(&added);
+    write(&file, lines.join("\n") + "\n");
+}
+
+/// Returns a setup whose mirror of `api` holds the branch `Fix`, and whose
+/// origin has since gained the branch `fix` with another commit, which pull
+/// request 8 has at its head. Pull request 7 is at `Fix`.
+fn with_a_shared_name() -> Setup {
+    let setup = setup();
+    let first = push_branch(&setup.api, "Fix");
+    let repo = Repo::new(&setup.api.clone).starting_on(on("Fix"));
+    created(&setup, "warm", &[repo]);
+    let second = push_branch(&setup.api, "other");
+    packed_branch(&setup.api, "fix", &second);
+    git(&setup.api.origin, &["update-ref", "-d", "refs/heads/other"]);
+    open_pull_request(&setup.api, 7, &first);
+    open_pull_request(&setup.api, 8, &second);
+    setup
+}
+
+#[test]
+fn a_branch_whose_name_another_has_but_for_letter_case_is_refused() {
+    for (start, taken, other) in [
+        (on("Fix"), "Fix", "fix"),
+        (on("fix"), "fix", "Fix"),
+        (pull(7), "Fix", "fix"),
+        (pull(8), "fix", "Fix"),
+    ] {
+        for named_by_url in [false, true] {
+            let setup = with_a_shared_name();
+            let repo = if named_by_url {
+                origin_of(&setup.api)
+            } else {
+                Repo::new(&setup.api.clone)
+            };
+            assert_eq!(
+                refused(&setup, &[repo.starting_on(start.clone())], 0),
+                StartRefused::SharedName {
+                    branch: branch(taken),
+                    other: other.to_owned(),
+                },
+                "{start:?}"
+            );
+        }
+    }
+}
+
+/// An older mxv fetched `fix` into the file of `Fix`, so the mirror holds one
+/// name with the commit of the other. git then refuses the fetch where the
+/// file system ignores case, and mxv refuses the branch elsewhere.
+#[test]
+fn a_mirror_that_merged_two_names_never_starts_a_clone() {
+    let setup = with_a_shared_name();
+    let warm = setup.workspaces.find(&name("warm")).unwrap().unwrap();
+    let mirror = warm.checkouts[0].mirror().unwrap();
+    git(
+        mirror,
+        &[
+            "--git-dir=.",
+            "update-ref",
+            "refs/heads/Fix",
+            "refs/heads/main",
+        ],
+    );
+    let repo = Repo::new(&setup.api.clone).starting_on(on("Fix"));
+    let ran =
+        setup
+            .workspaces
+            .create_repos(&setup.root, &name("triage"), &[repo], Mode::Change, None);
+    match ran {
+        Ok(NewOutcome::StartRefused(refusal)) => {
+            assert!(matches!(refusal.reason, StartRefused::SharedName { .. }));
+        }
+        Err(Error::MirrorFetchFailed { message, .. }) => {
+            assert!(message.contains("letter case"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(setup.workspaces.find(&name("triage")).unwrap(), None);
+}
+
+#[test]
+fn two_names_that_differ_in_letter_case_stop_no_workspace_on_a_new_branch() {
+    let setup = with_a_shared_name();
+    for text in ["one", "two"] {
+        let workspace = created(&setup, text, &[Repo::new(&setup.api.clone)]);
+        assert_eq!(head_branch(&workspace.checkouts[0].path), text);
+    }
+}
+
 #[test]
 fn an_origin_without_a_default_branch_fails_with_a_start_too() {
     let setup = setup();

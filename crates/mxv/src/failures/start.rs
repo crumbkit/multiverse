@@ -12,8 +12,8 @@ use multiverse::{
 };
 
 use super::codes::{
-    BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, PULL_REQUEST_NO_BRANCH,
-    PULL_REQUEST_NOT_FOUND, PULL_REQUEST_SEVERAL_BRANCHES,
+    BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
+    PULL_REQUEST_NO_BRANCH, PULL_REQUEST_NOT_FOUND, PULL_REQUEST_SEVERAL_BRANCHES,
 };
 use super::recovery::ls_remote;
 use super::steps::Steps;
@@ -101,7 +101,7 @@ impl StartFailure {
             StartRefused::DefaultBranch(_) => {
                 Recovery::Run(self.given.starting_on(self.index, None)).into()
             }
-            StartRefused::BranchInvalid { .. } => Recovery::after(
+            StartRefused::BranchInvalid { .. } | StartRefused::SharedName { .. } => Recovery::after(
                 "push the commits under another name with `git push origin <OLD>:refs/heads/<NEW>`",
                 Then::Run(self.given.with_another_branch(self.index)),
             )
@@ -181,6 +181,12 @@ impl fmt::Display for StartFailure {
                 "mxv does not take the branch name {}: {rule}",
                 in_quotes(branch)
             ),
+            StartRefused::SharedName { branch, other } => write!(
+                formatter,
+                "the origin {origin} also has the branch {}, whose name is {} but for letter case. A file system that ignores case keeps both in one file, so mxv starts on neither",
+                in_quotes(other),
+                in_quotes(branch)
+            ),
             StartRefused::PullRequestNotFound(number) => write!(
                 formatter,
                 "the origin {origin} lists no pull request {number}, so check the number, or name the branch"
@@ -215,6 +221,7 @@ impl Failure for StartFailure {
         match &self.reason {
             StartRefused::DefaultBranch(_) => BRANCH_IS_DEFAULT,
             StartRefused::BranchInvalid { .. } => BRANCH_INVALID,
+            StartRefused::SharedName { .. } => BRANCH_SHARED_NAME,
             StartRefused::PullRequestNotFound(_) => PULL_REQUEST_NOT_FOUND,
             StartRefused::NoBranchOfPullRequest(_) => PULL_REQUEST_NO_BRANCH,
             StartRefused::SeveralBranches { .. } => PULL_REQUEST_SEVERAL_BRANCHES,
@@ -244,6 +251,10 @@ impl Failure for StartFailure {
                 // name than this one as its `--branch`.
                 fields.push(Field::new("refused_branch", branch));
                 fields.push(Field::new("rule", rule.to_string()));
+            }
+            StartRefused::SharedName { branch, other } => {
+                fields.push(Field::new("refused_branch", branch.as_str()));
+                fields.push(Field::new("other", other));
             }
             StartRefused::PullRequestNotFound(number)
             | StartRefused::NoBranchOfPullRequest(number) => {

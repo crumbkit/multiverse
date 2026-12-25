@@ -30,12 +30,6 @@ impl BranchName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// Returns the branch's reference in the repository that holds it, such
-    /// as `refs/heads/fix/login`.
-    pub(crate) fn reference(&self) -> String {
-        format!("refs/heads/{}", self.0)
-    }
 }
 
 impl fmt::Display for BranchName {
@@ -57,7 +51,10 @@ pub enum BadBranchName {
     Character,
     /// The text starts with `-`, so git would read it as an option.
     Dash,
-    /// The text is `HEAD` or `@`, which git reads as another name.
+    /// The text is `@`, or `HEAD` in any letter case, which git reads as
+    /// another name. On a file system that ignores case, a clone's
+    /// `refs/remotes/origin/head` is the file of `origin/HEAD`, which names
+    /// the default branch.
     Reserved,
     /// The text holds `..` or ends with `.`.
     Dots,
@@ -101,7 +98,7 @@ fn broken_rule(text: &str) -> Option<BadBranchName> {
         Some(BadBranchName::Character)
     } else if text.starts_with('-') {
         Some(BadBranchName::Dash)
-    } else if text == "HEAD" || text == "@" {
+    } else if text.eq_ignore_ascii_case("HEAD") || text == "@" {
         Some(BadBranchName::Reserved)
     } else if text.contains("..") || text.ends_with('.') {
         Some(BadBranchName::Dots)

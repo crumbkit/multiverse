@@ -65,6 +65,15 @@ pub enum StartRefused {
     BranchNotFound(BranchName),
     /// The branch is the origin's default branch.
     DefaultBranch(BranchName),
+    /// Another branch of the origin has the same name but for letter case.
+    /// On a file system that ignores case, git keeps both in one file, so a
+    /// clone could hold the commit of the other one.
+    SharedName {
+        /// The branch.
+        branch: BranchName,
+        /// The name of the other branch, which is the origin's own text.
+        other: String,
+    },
     /// The branch at the head of the pull request has a name that mxv does
     /// not take. The name is the origin's own text.
     BranchInvalid {
@@ -125,6 +134,27 @@ fn branch_of(
     }
 }
 
+/// Checks that `held`, the name and commit of each branch that the origin or
+/// its mirror lists, holds `branch` by its exact name, and no other name that
+/// differs from it only in letter case. A lookup of the one reference would
+/// not tell, because the file system can answer it with another file. mxv
+/// refuses the second case on every file system, so a branch starts a
+/// workspace on every machine or on none.
+fn check_name(held: &[(String, String)], branch: &BranchName) -> Result<(), StartRefused> {
+    let wanted = branch.as_str();
+    if !held.iter().any(|(name, _)| name == wanted) {
+        return Err(StartRefused::BranchNotFound(branch.clone()));
+    }
+    let mut others = held.iter().filter(|(name, _)| name != wanted);
+    match others.find(|(name, _)| name.eq_ignore_ascii_case(wanted)) {
+        Some((other, _)) => Err(StartRefused::SharedName {
+            branch: branch.clone(),
+            other: other.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
 impl<B: Backend> Workspaces<B> {
     /// Returns the branch that `start` names on the origin at `url`, or why
     /// mxv refuses it. `base` is the default branch as the person's
@@ -180,23 +210,25 @@ impl<B: Backend> Workspaces<B> {
         if branch.as_str() == default {
             return Ok(Err(StartRefused::DefaultBranch(branch)));
         }
-        let held = if mode == Mode::DryRun {
-            heads.is_some_and(|heads| heads.holds(&branch))
-        } else {
+        if let Some(heads) = &heads
+            && let Err(refused) = check_name(&heads.branches, &branch)
+        {
+            return Ok(Err(refused));
+        }
+        if mode == Mode::Change {
             let _lock = self.lock_mirror(mirror)?;
             if !fetched {
                 self.backend.prepare_mirror(mirror)?;
                 self.backend.fetch_mirror(mirror, url, &default)?;
             }
-            self.backend
-                .resolve_commit(RefHolder::Mirror(mirror), &branch.reference())?
-                .is_some()
-        };
-        Ok(if held {
-            Ok(Existing { base, branch })
-        } else {
-            Err(StartRefused::BranchNotFound(branch))
-        })
+            let held = self
+                .backend
+                .refs_under(RefHolder::Mirror(mirror), "refs/heads/")?;
+            if let Err(refused) = check_name(&held, &branch) {
+                return Ok(Err(refused));
+            }
+        }
+        Ok(Ok(Existing { base, branch }))
     }
 
     /// Returns the refusal of the first of `placed` that has a start, for

@@ -16,7 +16,9 @@ fn a_name_that_people_and_bots_give_a_branch_is_taken() {
         "issue#12",
         "a=b",
         "v1.2_rc",
-        "Head",
+        "ahead",
+        "HEAD-1",
+        "fix/head",
         &"b".repeat(MOST_BRANCH_BYTES),
     ] {
         let name: BranchName = text.parse().unwrap();
@@ -65,6 +67,9 @@ fn a_name_that_breaks_a_rule_of_git_is_refused_with_that_rule() {
         ("-f", BadBranchName::Dash),
         ("--upload-pack=x", BadBranchName::Dash),
         ("HEAD", BadBranchName::Reserved),
+        ("head", BadBranchName::Reserved),
+        ("Head", BadBranchName::Reserved),
+        ("hEaD", BadBranchName::Reserved),
         ("@", BadBranchName::Reserved),
         ("a..b", BadBranchName::Dots),
         ("a.", BadBranchName::Dots),
@@ -93,6 +98,5 @@ fn git_takes_each_name_that_mxv_takes() {
         let name: BranchName = text.parse().unwrap();
         let printed = crate::testing::git(dir.path(), &["check-ref-format", "--branch", text]);
         assert_eq!(printed.trim(), name.as_str());
-        assert_eq!(name.reference(), format!("refs/heads/{text}"));
     }
 }
