@@ -3,7 +3,11 @@
 
 use std::path::Path;
 
-use super::{Archive, Error, Host, HostName, RestoreMark, in_quotes, stays_inside};
+use super::read::stays_inside;
+use super::{Archive, RestoreMark};
+use crate::error::Error;
+use crate::host::{Host, HostName};
+use crate::printable::in_quotes;
 
 /// Returns the first start that `mark` gives for a branch and that is not the
 /// archived commit of the checkout, because a restore creates a branch only
