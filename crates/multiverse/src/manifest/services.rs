@@ -11,17 +11,19 @@ use super::process::check_variable;
 use super::{Errors, Manifest, ManifestError, ManifestProblem, Process};
 use crate::name::{is_unit_name, quoted};
 use crate::phase_plan::PHASE_SETS;
-use crate::service::native::postgres;
+use crate::service::native::postgres::PG_PREFIX;
 use crate::service::{
     AWS_PREFIX, Service, ServiceKind, ServiceValue, check_resources, is_bucket_name, is_key_name,
 };
 
 mod needs;
+mod postgres;
 mod resources;
 #[cfg(test)]
 mod tests;
 
 pub(super) use needs::check_needs;
+use postgres::{check_createdb, check_name};
 use resources::{RawQueue, RawTable, check_queue, check_table, names};
 
 /// One service as TOML holds it.
@@ -127,25 +129,8 @@ fn check_service(
             ),
         )
     })?;
-    if kind == ServiceKind::Postgres && service.len() > postgres::most_service_bytes() {
-        return Err(errors.invalid(
-            &name.span(),
-            format!(
-                "the postgres service {service_q} has a name of more than {} bytes, which with its role's prefix would pass PostgreSQL's limit of {} bytes",
-                postgres::most_service_bytes(),
-                postgres::MOST_NAME_BYTES,
-                service_q = quoted(service)
-            ),
-        ));
-    }
-    if kind == ServiceKind::Postgres && postgres::CLUSTER_DATABASES.contains(&service.as_str()) {
-        return Err(errors.invalid(
-            &name.span(),
-            format!(
-                "the postgres service {service_q} has the name of a database that every PostgreSQL cluster holds for itself; rename the service",
-                service_q = quoted(service)
-            ),
-        ));
+    if kind == ServiceKind::Postgres {
+        check_name(errors, name)?;
     }
     let present = [
         ("tables", raw.tables.as_ref().map(Spanned::span)),
@@ -170,22 +155,8 @@ fn check_service(
             ));
         }
     }
-    if let Some(createdb) = &raw.createdb
-        && kind != ServiceKind::Postgres
-    {
-        return Err(errors.invalid(
-            &createdb.span(),
-            format!(
-                "the service {service_q} of kind {kind} declares `createdb`, and only a postgres service declares `createdb`",
-                service_q = quoted(service)
-            ),
-        ));
-    }
     let mut checked = Service::new(kind);
-    checked.createdb = raw
-        .createdb
-        .as_ref()
-        .is_some_and(|createdb| *createdb.get_ref());
+    checked.createdb = check_createdb(errors, service, kind, raw.createdb.as_ref())?;
     if let Some(tables) = &raw.tables {
         for (table, raw_table) in tables.get_ref() {
             checked.tables.insert(
@@ -236,7 +207,7 @@ fn check_service_env(
         check_variable(errors, service, variable)?;
         let name = variable.get_ref();
         if name.starts_with(AWS_PREFIX)
-            || name.starts_with(postgres::PG_PREFIX)
+            || name.starts_with(PG_PREFIX)
             || PHASE_SETS.contains(&name.as_str())
         {
             return Err(errors.invalid(

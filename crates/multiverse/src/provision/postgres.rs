@@ -31,31 +31,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 
-use super::ProvisionError;
-use crate::clock;
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
-use crate::printable::in_quotes;
-use crate::process::{self, Ran};
+use crate::service::ServiceKind;
 use crate::service::native::postgres::{
-    GROUP_PREFIX, RESERVED_ROLE_PREFIX, SECRET_VARIABLE, SUPERUSER, TASK_ROLE, group, identifier,
-    literal,
+    GROUP_PREFIX, RESERVED_ROLE_PREFIX, TASK_ROLE, group, identifier, literal,
 };
-use crate::service::{HOST, ServiceKind};
 
 mod rename;
+mod run;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use rename::{existing_databases, warnings as database_warnings};
-
-/// How long `psql` may wait to connect.
-const CONNECT_SECONDS: &str = "10";
+pub(crate) use run::provision;
 
 /// How long the provisioning waits, in all, for the sessions it ends at
 /// once to exit.
@@ -475,74 +468,4 @@ fn direct_grants(and: &str) -> String {
     format!(
         "FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee WHERE a.privilege_type IN ('CONNECT', 'TEMPORARY') AND a.grantor = d.datdba AND NOT r.rolsuper AND r.oid <> d.datdba {and}"
     )
-}
-
-/// Creates the databases and roles of `spec` with `psql`, whose output
-/// lands in the log of `mxv-provision`, and logs one line.
-///
-/// # Errors
-///
-/// Returns [`ProvisionError::NoBackend`] when the spec has no port,
-/// [`ProvisionError::NoSecret`] without a secret, and
-/// [`ProvisionError::Postgres`] when `psql` fails or the deadline passes.
-pub(crate) fn provision(
-    spec: &PostgresSpec,
-    secret: Option<&ServiceSecret>,
-    deadline: Instant,
-    log: &mut dyn FnMut(&str),
-) -> Result<(), ProvisionError> {
-    let resource = "postgres databases and roles".to_owned();
-    let port = spec.port.ok_or_else(|| ProvisionError::NoBackend {
-        resource: resource.clone(),
-    })?;
-    let secret = secret.ok_or(ProvisionError::NoSecret)?;
-    let words: Vec<String> = [
-        spec.psql.display().to_string().as_str(),
-        "-X",
-        "-q",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-f",
-        "-",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    let (port, password) = (port.to_string(), secret.password(SUPERUSER));
-    let set = [
-        ("PGHOST", HOST),
-        ("PGPORT", port.as_str()),
-        ("PGUSER", SUPERUSER),
-        ("PGDATABASE", "postgres"),
-        ("PGPASSWORD", password.expose_secret()),
-        ("PGCONNECT_TIMEOUT", CONNECT_SECONDS),
-    ];
-    let wait = deadline
-        .saturating_duration_since(clock::now())
-        .max(Duration::from_secs(1));
-    let ran = process::run_logged(
-        &words,
-        &set,
-        &[SECRET_VARIABLE],
-        spec.sql(secret).into_bytes(),
-        wait,
-    );
-    let failed = match ran {
-        Ran::Exited { success: true, .. } => {
-            log(&format!(
-                "databases {} and their roles exist",
-                spec.databases
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-            return Ok(());
-        }
-        Ran::Exited { .. } => "exited with an error, which it wrote above",
-        Ran::Unstartable => "could not be started",
-        Ran::TimedOut => "did not finish before the deadline",
-    };
-    Err(ProvisionError::Postgres {
-        message: format!("{} {failed}", in_quotes(&spec.psql.display())),
-    })
 }

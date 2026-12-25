@@ -322,11 +322,12 @@ multiverse/src/manifest/secret_source.rs | words | 1 | source.get_ref()
 multiverse/src/manifest/secret_source.rs | name | 2 | variable
 multiverse/src/manifest/services.rs | words | 2 | clash.what
 multiverse/src/manifest/services.rs | words | 1 | declares
-multiverse/src/manifest/services.rs | words | 3 | kind
+multiverse/src/manifest/services.rs | words | 2 | kind
 multiverse/src/manifest/services.rs | words | 1 | kinds.join(", ")
-multiverse/src/manifest/services.rs | number | 1 | postgres::most_service_bytes()
 multiverse/src/manifest/services/needs.rs | name | 1 | clash.name
 multiverse/src/manifest/services/needs.rs | words | 1 | problem
+multiverse/src/manifest/services/postgres.rs | words | 1 | kind
+multiverse/src/manifest/services/postgres.rs | number | 1 | postgres::most_service_bytes()
 multiverse/src/manifest/services/resources.rs | words | 1 | rule
 multiverse/src/manifest/services/resources.rs | words | 3 | what
 multiverse/src/manifest/starmap_file.rs | words | 1 | checkouts .iter() .map(crate::printable::in_quotes) .collect::<Vec<_>>() .join(", ")
@@ -549,7 +550,6 @@ multiverse/src/provision/postgres.rs | value | 2 | databases
 multiverse/src/provision/postgres.rs | value | 2 | direct
 multiverse/src/provision/postgres.rs | value | 1 | direct_grants("AND a.is_grantable")
 multiverse/src/provision/postgres.rs | value | 1 | exists
-multiverse/src/provision/postgres.rs | value | 1 | failed
 multiverse/src/provision/postgres.rs | value | 1 | groups
 multiverse/src/provision/postgres.rs | value | 4 | identifier(&owner)
 multiverse/src/provision/postgres.rs | value | 1 | identifier(database)
@@ -568,7 +568,6 @@ multiverse/src/provision/postgres.rs | value | 2 | owner
 multiverse/src/provision/postgres.rs | value | 1 | pairs.join(", ")
 multiverse/src/provision/postgres.rs | value | 1 | password
 multiverse/src/provision/postgres.rs | value | 2 | sessions
-multiverse/src/provision/postgres.rs | value | 1 | spec.databases .iter() .cloned() .collect::<Vec<_>>() .join(", ")
 multiverse/src/provision/postgres.rs | value | 1 | statements
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
 multiverse/src/provision/postgres.rs | value | 1 | then
@@ -593,6 +592,8 @@ multiverse/src/provision/postgres/rename.rs | value | 6 | new
 multiverse/src/provision/postgres/rename.rs | value | 2 | removed
 multiverse/src/provision/postgres/rename.rs | value | 1 | rest.join(", ")
 multiverse/src/provision/postgres/rename.rs | value | 1 | workspace
+multiverse/src/provision/postgres/run.rs | value | 1 | failed
+multiverse/src/provision/postgres/run.rs | value | 1 | spec.databases .iter() .cloned() .collect::<Vec<_>>() .join(", ")
 multiverse/src/proxy/admin.rs | value | 1 | method
 multiverse/src/proxy/admin.rs | value | 1 | path
 multiverse/src/proxy/caddy_config.rs | value | 1 | dir.join(HTTPS_SOCKET).display()
