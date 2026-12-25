@@ -141,7 +141,8 @@ fn run(environment: &Environment, args: &ExecArgs) -> Result<(CommandEnd, bool),
 
 /// Runs the command that `args` names on the host in its workspace, through
 /// the path of a mise task of `mxv run`. It starts no unit and no service,
-/// and names the services that are stopped.
+/// names the services that are stopped and warns of those that this machine
+/// cannot start.
 fn run_in_workspace(
     environment: &Environment,
     args: &ExecArgs,
@@ -161,10 +162,12 @@ fn run_in_workspace(
         args.command.clone(),
         TaskServices::All,
     )
-    .with_own_ports(place.own_ports);
+    .with_own_ports(place.own_ports)
+    .without_starting_services();
     let workspace = context.workspace.name.to_string();
     let runs = context.runs.clone();
     let ready = Ready::prepare(&runs, &mut context, environment, start)?;
+    processes::warn_left_out(&ready.prepared);
     // The command may need none of the services, so a check that fails says
     // nothing and does not stop it.
     processes::name_stopped(

@@ -16,34 +16,47 @@
 //! An mxv that `SIGKILL` ends while `mxv-provision` runs leaves it running,
 //! for at most its own deadline of 110 seconds. A run in that time fails with
 //! `mxv::process::unstoppable`, as `mxv up` does, and a run after it works.
+//!
+//! A service that this machine cannot start, such as one whose program is not
+//! on `PATH`, stops only the tasks that receive it. The start leaves it out
+//! with a warning, and `mxv exec` and `mxv run --no-services` warn and run.
 
 use crumbkit::Call;
 use multiverse::phase::{AppName, Pending, PendingWhy};
-use multiverse::{Manifest, WorkspaceLock, in_quotes};
+use multiverse::{Manifest, PreparedTask, WorkspaceLock, in_quotes};
 
 use super::Context;
 use super::building::{Building, Interrupted};
 use super::up::start;
 use crate::environment::Environment;
+use crate::failures::MxvFailure;
 use crate::run_failures::hints::joined;
 
-/// Starts the services of `manifest` for the task `task` when `pending`, what
-/// a start would change, names any, waits until they are ready, and returns
-/// the signal that arrived meanwhile. After a signal or a failure, what this
-/// start began is stopped and the task must not run.
+/// Starts the services of `manifest` for the task `task`, planned as
+/// `prepared`, when a start would change any, waits until they are ready, and
+/// returns the signal that arrived meanwhile. After a signal or a failure,
+/// what this start began is stopped and the task must not run. It leaves out,
+/// with a warning, each service that this machine cannot start and that the
+/// task does not receive.
 pub(crate) fn start_services(
     environment: &Environment,
     context: &mut Context,
     lock: &WorkspaceLock,
     manifest: &Manifest,
-    pending: &[Pending],
+    prepared: &PreparedTask<'_>,
     task: &str,
 ) -> Result<Result<(), Interrupted>, crumbkit::Error> {
+    let pending = &prepared.pending().map_err(MxvFailure::from)?;
     if pending.is_empty() {
         return Ok(Ok(()));
     }
     crate::notice(&start_line(context.workspace.name.as_str(), pending, task));
-    context.processes = manifest.service_apps();
+    // The names say which backends must start. The others start with them.
+    context.processes = prepared
+        .backends()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     let started = started(environment, context, lock, manifest);
     if started.is_err() {
         crate::notice(&format!(
@@ -67,9 +80,14 @@ fn started(
         Ok(passed) => passed,
         Err(interrupted) => return Ok(Err(interrupted)),
     };
-    let names = context.processes.clone();
-    let rows = start(context, passed, manifest, &names, &["up"]);
+    let rows = start(context, passed, manifest, &manifest.service_apps(), &["up"]);
     building.started_for_task(rows.map(drop))
+}
+
+/// Warns on standard error of each service that the task `prepared` receives
+/// and that this machine cannot start, for a caller that starts none.
+pub(crate) fn warn_left_out(prepared: &PreparedTask<'_>) {
+    crate::warn(prepared.left_out());
 }
 
 /// Says in one line on standard error that the backends `stopped` of the
