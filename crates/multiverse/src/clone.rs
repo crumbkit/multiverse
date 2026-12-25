@@ -39,8 +39,9 @@ pub struct Cloned {
     /// Each directory that was cloned, with the checkout's name in front,
     /// such as `app: web/node_modules/`.
     pub paths: Vec<String>,
-    /// Why the cloning stopped before every directory was cloned, or
-    /// `None` when nothing stopped it.
+    /// Why mxv left a directory out of a checkout that has a link in its
+    /// path or does not ignore it, and why the cloning stopped before every
+    /// directory was cloned, or `None` when neither happened.
     pub warning: Option<String>,
 }
 
@@ -87,6 +88,21 @@ fn warning(checkout: &Path, path: &str, error: &io::Error) -> String {
     }
 }
 
+/// Reports whether a component of `body`, a path relative to `checkout`, is a
+/// symbolic link there, so a copy to it could land outside the checkout.
+fn crosses_a_link(checkout: &Path, body: &str) -> Result<bool, Error> {
+    let mut at = checkout.to_path_buf();
+    for component in Path::new(body).components() {
+        at.push(component);
+        match Entry::at(&at)? {
+            Entry::Link => return Ok(true),
+            Entry::Absent => return Ok(false),
+            Entry::Present => {}
+        }
+    }
+    Ok(false)
+}
+
 impl<B: Backend> Workspaces<B> {
     /// Clones into each checkout of `workspace` the ignored directories of
     /// its repository that `globs` match, such as `node_modules/`, as the
@@ -97,8 +113,12 @@ impl<B: Backend> Workspaces<B> {
     /// receives none. A directory is cloned only when `git status` in the
     /// repository reports it as a whole ignored directory, it is not a symbolic link,
     /// its name is not `target`, nothing is at its place in the checkout,
-    /// and its parent directory exists there. The first clone that fails
-    /// stops the cloning with a warning, and its partial copy is deleted.
+    /// and its parent directory exists there. It must also stay inside the
+    /// checkout and out of its commits, so a directory is left out, with a
+    /// warning, when a component of its path in the checkout is a symbolic
+    /// link and when the checkout's own ignore rules do not cover it. A dry
+    /// run has no checkout to ask. The first clone that fails stops the
+    /// cloning with a warning, and its partial copy is deleted.
     ///
     /// # Errors
     ///
@@ -131,6 +151,7 @@ impl<B: Backend> Workspaces<B> {
         mode: Mode,
     ) -> Result<Cloned, Error> {
         let mut cloned = Cloned::default();
+        let mut warnings: Vec<String> = Vec::new();
         for (checkout, globs) in each {
             // A clone made from an origin has no working tree to clone
             // ignored directories from.
@@ -159,20 +180,36 @@ impl<B: Backend> Workspaces<B> {
                     cloned.paths.push(named);
                     continue;
                 }
+                if crosses_a_link(&checkout.path, body)? {
+                    warnings.push(format!(
+                        "mxv did not clone {}, because a symbolic link stands in its path in the new checkout",
+                        in_quotes(&named)
+                    ));
+                    continue;
+                }
                 let parent_present = to.parent().is_some_and(Path::is_dir);
                 if !parent_present || Entry::at(&to)? != Entry::Absent {
+                    continue;
+                }
+                if !self.backend.ignores(&checkout.path, &path)? {
+                    warnings.push(format!(
+                        "mxv did not clone {}, because the new checkout does not ignore it, so git could commit it",
+                        in_quotes(&named)
+                    ));
                     continue;
                 }
                 if let Err(error) = clone_directory(&from, &to) {
                     if Entry::at(&to)? != Entry::Absent {
                         let _ = fs::remove_dir_all(&to);
                     }
-                    cloned.warning = Some(warning(&checkout.path, &path, &error));
+                    warnings.push(warning(&checkout.path, &path, &error));
+                    cloned.warning = Some(warnings.join("; "));
                     return Ok(cloned);
                 }
                 cloned.paths.push(named);
             }
         }
+        cloned.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
         Ok(cloned)
     }
 }

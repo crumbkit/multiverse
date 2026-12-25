@@ -185,6 +185,24 @@ pub(super) fn tracks(checkout: &Path, path: &str) -> Result<bool, Error> {
     Ok(!listed.is_empty())
 }
 
+pub(super) fn ignores(checkout: &Path, path: &str) -> Result<bool, Error> {
+    // The `./` keeps git from reading a name that starts with `:` as a
+    // pattern, and the `/` that ends a directory's path makes its rules apply
+    // to a directory that is not there yet.
+    let named = format!("./{path}");
+    let asked = run(
+        checkout,
+        ["check-ignore", "--quiet", "--", named.as_str()],
+        "check-ignore",
+        LOCAL_DEADLINE,
+    )?;
+    match asked.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(asked.failure("check-ignore", checkout)),
+    }
+}
+
 pub(super) fn remove_checkout(
     repository: &Path,
     checkout: &Path,

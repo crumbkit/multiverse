@@ -514,3 +514,31 @@ fn the_sweep_before_mxv_new_names_and_archives_the_same_with_a_start() {
         "{listed}"
     );
 }
+
+/// The branch of the origin decides what the clone holds, and the copy of the
+/// person's ignored directories stays inside it.
+#[test]
+fn the_copy_of_ignored_directories_never_leaves_a_clone_whose_branch_holds_a_link() {
+    let setup = Setup::new();
+    let outside = setup.root().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let work = setup.work("api");
+    std::os::unix::fs::symlink(&outside, work.join("web")).unwrap();
+    git(&work, &["add", "web"]);
+    setup.push("api", "evil", "clone_on_new = [\".secrets/\"]\n");
+    let own = setup.root().join("api");
+    fs::write(own.join("mxv.toml"), "clone_on_new = [\".secrets/\"]\n").unwrap();
+    fs::write(own.join(".gitignore"), "node_modules/\n.secrets/\n").unwrap();
+    for dir in ["web/node_modules", ".secrets"] {
+        fs::create_dir_all(own.join(dir)).unwrap();
+        fs::write(own.join(dir).join("file"), "text\n").unwrap();
+    }
+    let new = setup.done(&["new", "triage", "--repo", "api", "--branch", "evil"]);
+    assert_eq!(new["cloned"], json!([]), "{new}");
+    let warning = new["clone_warning"].as_str().unwrap();
+    assert!(warning.contains("web/node_modules/"), "{warning}");
+    assert!(warning.contains(".secrets/"), "{warning}");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    let status = git(&setup.checkout("triage", "api"), &["status", "--porcelain"]);
+    assert_eq!(status, "");
+}

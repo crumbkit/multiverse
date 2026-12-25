@@ -883,6 +883,9 @@ impl Backend for Scripted {
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
         Git.tracks(checkout, path)
     }
+    fn ignores(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
+        Git.ignores(checkout, path)
+    }
     fn remove_checkout(
         &self,
         repository: &Path,

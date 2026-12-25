@@ -13,7 +13,7 @@ use crate::git::Git;
 use crate::name::WorkspaceName;
 use crate::record::Workspace;
 use crate::store::Store;
-use crate::testing::{Fixture, fixture, write};
+use crate::testing::{Fixture, fixture, git, write};
 use crate::workspaces::{Mode, NewOutcome, Workspaces};
 
 use super::{Cloned, UNSUPPORTED};
@@ -148,4 +148,84 @@ fn a_clone_that_fails_with_enotsup_warns_that_the_file_system_cannot_clone() {
     let error = std::io::Error::from_raw_os_error(libc::ENOTSUP);
     let text = super::warning(std::path::Path::new("/w/app"), "node_modules/", &error);
     assert!(text.contains(super::UNSUPPORTED), "{text}");
+}
+
+/// Returns the warning of `cloned`, or `None` when the file system cannot
+/// clone, in which case the test has nothing to check.
+fn skipped(cloned: &Cloned) -> Option<&str> {
+    (!unsupported(cloned)).then(|| cloned.warning.as_deref().unwrap())
+}
+
+#[test]
+fn a_directory_below_a_symbolic_link_of_the_checkout_is_not_cloned() {
+    let setup = setup();
+    let source = setup.fixture.clone.join("web/node_modules/x");
+    fs::create_dir_all(&source).unwrap();
+    write(source.join("i.js"), "x");
+    let workspace = created(&setup, Mode::Change);
+    let checkout = &workspace.checkouts[0].path;
+    let outside = setup.root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, checkout.join("web")).unwrap();
+    let cloned = setup
+        .workspaces
+        .clone_ignored(&workspace, &globs(&["node_modules/"]), Mode::Change)
+        .unwrap();
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{cloned:?}");
+    let Some(warning) = skipped(&cloned) else {
+        return;
+    };
+    assert_eq!(cloned.paths, ["app: node_modules/"]);
+    assert!(warning.contains("\"app: web/node_modules/\""), "{warning}");
+    assert!(warning.contains("symbolic link"), "{warning}");
+}
+
+#[test]
+fn a_directory_that_the_checkout_does_not_ignore_is_not_cloned() {
+    let setup = setup();
+    write(setup.fixture.clone.join(".gitignore"), ".secrets/\n");
+    fs::create_dir_all(setup.fixture.clone.join(".secrets")).unwrap();
+    write(setup.fixture.clone.join(".secrets/key"), "k");
+    let workspace = created(&setup, Mode::Change);
+    let cloned = setup
+        .workspaces
+        .clone_ignored(
+            &workspace,
+            &globs(&["node_modules/", ".secrets/"]),
+            Mode::Change,
+        )
+        .unwrap();
+    let checkout = &workspace.checkouts[0].path;
+    assert!(!checkout.join(".secrets").exists(), "{cloned:?}");
+    assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+    let Some(warning) = skipped(&cloned) else {
+        return;
+    };
+    assert_eq!(cloned.paths, ["app: node_modules/"]);
+    assert!(warning.contains("\"app: .secrets/\""), "{warning}");
+    assert!(warning.contains("does not ignore"), "{warning}");
+}
+
+#[test]
+fn a_name_that_git_reads_as_a_pattern_is_cloned_by_its_own_name() {
+    let setup = setup();
+    write(setup.fixture.clone.join(".git/info/exclude"), "vendor/\n");
+    for dir in [":!odd/vendor", "-x/vendor"] {
+        fs::create_dir_all(setup.fixture.clone.join(dir)).unwrap();
+        write(setup.fixture.clone.join(dir).join("a"), "a");
+    }
+    let workspace = created(&setup, Mode::Change);
+    let checkout = &workspace.checkouts[0].path;
+    for dir in [":!odd", "-x"] {
+        fs::create_dir_all(checkout.join(dir)).unwrap();
+    }
+    let cloned = setup
+        .workspaces
+        .clone_ignored(&workspace, &globs(&["vendor/"]), Mode::Change)
+        .unwrap();
+    if unsupported(&cloned) {
+        return;
+    }
+    assert_eq!(cloned.paths, ["app: -x/vendor/", "app: :!odd/vendor/"]);
+    assert_eq!(cloned.warning, None);
 }

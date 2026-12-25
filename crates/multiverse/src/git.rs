@@ -128,6 +128,10 @@ impl Backend for Git {
         checkouts::tracks(checkout, path)
     }
 
+    fn ignores(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
+        checkouts::ignores(checkout, path)
+    }
+
     fn remove_checkout(
         &self,
         repository: &Path,
