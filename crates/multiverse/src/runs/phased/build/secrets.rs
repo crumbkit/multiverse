@@ -9,7 +9,7 @@ use phase::{AppName, SecretRequest, WorkspaceId};
 use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
-use crate::phase_plan::secrets::{SecretFailure, UnitSecrets};
+use crate::phase_plan::secrets::{AskedSecret, SecretFailure, UnitSecrets};
 use crate::phase_plan::{self, Unrunnable};
 use crate::record::Workspace;
 use crate::runs::Runs;
@@ -21,6 +21,15 @@ mod ask;
 mod tests;
 
 pub use ask::SecretAsk;
+
+/// What the check of a start's secret grants found.
+pub(super) struct Checked {
+    /// The failure of each unit that does not start.
+    pub(super) withheld: Vec<SecretFailure>,
+    /// Every secret that no person granted, optional ones included, with the
+    /// secrets of one unit together, in start order.
+    pub(super) missing: Vec<AskedSecret>,
+}
 
 impl Runs {
     /// Returns the secret and generated variables of each host unit of
@@ -137,41 +146,51 @@ impl Runs {
     /// `env` writes a value for one of its secrets, then of each other
     /// unit whose required secret no person granted, or of every other
     /// unit that reads a reference when the secret grant file cannot be
-    /// read. It writes nothing.
+    /// read. Beside them it returns every secret that no person granted. It
+    /// writes nothing.
     pub(super) fn secrets_checked(
         &self,
         workspace: &Workspace,
         id: &WorkspaceId,
         manifest: &Manifest,
         order: &[AppName],
-    ) -> Vec<SecretFailure> {
+    ) -> Checked {
         let inputs = self.inputs(workspace, id, manifest);
-        let mut withheld: Vec<SecretFailure> = order
+        let withheld = order
             .iter()
             .filter_map(|name| {
                 let process = manifest.processes.get(name)?;
                 phase_plan::secrets::set_in_manifest(&inputs, name.as_str(), process, manifest)
             })
             .collect();
+        let mut checked = Checked {
+            withheld,
+            missing: Vec::new(),
+        };
         let units: Vec<UnitSecrets> = self
             .unit_secrets(workspace, id, manifest, order)
             .into_iter()
-            .filter(|unit| !withheld.iter().any(|failure| failure.unit == unit.unit()))
+            .filter(|unit| {
+                !checked
+                    .withheld
+                    .iter()
+                    .any(|failure| failure.unit == unit.unit())
+            })
             .collect();
         if units.iter().all(|unit| unit.reads().is_empty()) {
-            return withheld;
+            return checked;
         }
         let (scope, _) = grant_scope(workspace, id);
         let granted = match self.phase.secrets_granted(&scope) {
             Ok(granted) => granted.unwrap_or_default(),
             Err(error) => {
                 let reason = format!("the secret grant file cannot be read: {error}");
-                withheld.extend(
+                checked.withheld.extend(
                     units
                         .iter()
                         .filter_map(|unit| unit.unreadable(&reason, manifest)),
                 );
-                return withheld;
+                return checked;
             }
         };
         for unit in &units {
@@ -185,8 +204,9 @@ impl Runs {
             };
             let missing = unit.asked(&missing);
             let failure = unit.not_granted(&missing, manifest);
-            withheld.extend(failure);
+            checked.withheld.extend(failure);
+            checked.missing.extend(missing);
         }
-        withheld
+        checked
     }
 }

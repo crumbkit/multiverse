@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use phase::{Cancel, VariableName};
 
-use super::BuildsPassed;
+use super::{BuildsPassed, SecretAsk};
 use crate::name::WorkspaceName;
 use crate::phase_plan::Unrunnable;
-use crate::phase_plan::secrets::SecretFailure;
+use crate::phase_plan::secrets::{AskedSecret, SecretFailure};
 use crate::runs::{PermissionAsk, ProcessStatus};
 
 /// What [`Admission::admit`] asks for: one place for all of a command's
@@ -73,6 +73,9 @@ impl<'a> Starting<'a> {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum BeforeBuilds<'a> {
+    /// No person granted these secrets, those of one unit together. A unit
+    /// that requires one of its own does not start.
+    NotGranted(&'a [AskedSecret]),
     /// The command reads the secrets of `units` from 1Password now, and a
     /// person may have to unlock it.
     Unlocking {
@@ -134,7 +137,13 @@ pub enum BuildEnd<'lock> {
     Unrunnable(Unrunnable),
     /// A selected host unit is new or asks for more than the grant of the
     /// workspace's repository, so nothing was built, stopped or started.
-    NotGranted(PermissionAsk),
+    NotGranted {
+        /// What the units ask for.
+        permissions: PermissionAsk,
+        /// The secrets of the selected units that no person granted either,
+        /// or `None` when there is none or they cannot be compared.
+        secrets: Option<SecretAsk>,
+    },
     /// Every unit that the command names lacks a secret or depends on a unit
     /// that does, so nothing was built, stopped or started.
     Refused {

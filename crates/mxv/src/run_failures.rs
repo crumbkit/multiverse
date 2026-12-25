@@ -26,7 +26,7 @@ pub use codes::{
     SERVICE_BINARY_WRONG_SERVER, TASK_AMBIGUOUS, TASK_UNKNOWN, VOLUME_RENAMED,
     WORKSPACE_NOT_CURRENT, WORKSPACE_RUNNING, WORKSPACE_VOLUMES,
 };
-pub(crate) use grants::{GrantCall, GrantFailure, RevokeFailure, Start};
+pub(crate) use grants::{GrantCall, GrantFailure, Lacking, RevokeFailure, Start};
 use secrets::Withheld;
 
 mod binds;
@@ -257,8 +257,8 @@ pub(crate) enum RunFailure {
         repository: String,
         /// The repository's source directories.
         paths: Vec<PathBuf>,
-        /// One sentence for each unit that asks for more, in plain words.
-        asks: Vec<String>,
+        /// What no person granted, boxed so that the failure stays small.
+        lacking: Box<Lacking>,
         /// Whether a person at a terminal answered something other than
         /// yes, rather than no person being able to answer.
         declined: bool,

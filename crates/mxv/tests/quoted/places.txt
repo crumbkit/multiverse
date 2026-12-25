@@ -1196,8 +1196,14 @@ mxv/src/preflight.rs | name | 1 | variable
 mxv/src/processes.rs | system | 1 | error
 mxv/src/processes.rs | name | 1 | name
 mxv/src/processes.rs | words | 1 | reason
+mxv/src/processes/before_builds.rs | name | 1 | asked.variable
+mxv/src/processes/before_builds.rs | number | 1 | counted(secrets.len(), "secret", "secrets")
 mxv/src/processes/before_builds.rs | name | 1 | joined(units)
+mxv/src/processes/before_builds.rs | words | 1 | listed.join("; ")
+mxv/src/processes/before_builds.rs | words | 1 | origin(&asked.source)
+mxv/src/processes/before_builds.rs | words | 1 | so
 mxv/src/processes/before_builds.rs | words | 1 | spoken(*wait)
+mxv/src/processes/before_builds.rs | name | 1 | unit
 mxv/src/processes/before_builds.rs | words | 1 | when
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process
@@ -1362,9 +1368,11 @@ mxv/src/run/ready.rs | words | 1 | printable(note)
 mxv/src/run/ready.rs | name | 1 | printable(unit)
 mxv/src/run/resolve.rs | words | 1 | message
 mxv/src/run/resolve.rs | words | 1 | place
+mxv/src/run_failures/grants.rs | name | 1 | asked.unit
 mxv/src/run_failures/grants.rs | words | 1 | asked.words()
 mxv/src/run_failures/grants.rs | number | 1 | count
 mxv/src/run_failures/grants.rs | words | 1 | crate::question::joined(asks, "; ")
+mxv/src/run_failures/grants.rs | words | 1 | crate::question::joined(secrets, "; ")
 mxv/src/run_failures/grants.rs | words | 1 | done
 mxv/src/run_failures/grants.rs | words | 1 | grant_allows(*call == GrantCall::All)
 mxv/src/run_failures/grants.rs | words | 1 | joined(left)
@@ -1373,6 +1381,7 @@ mxv/src/run_failures/grants.rs | words | 1 | joined(revoked)
 mxv/src/run_failures/grants.rs | words | 1 | not
 mxv/src/run_failures/grants.rs | words | 2 | paths.join(", ")
 mxv/src/run_failures/grants.rs | words | 1 | waits(repositories.len())
+mxv/src/run_failures/grants.rs | words | 1 | wanted(asked)
 mxv/src/run_failures/hints.rs | words | 2 | change_binds(&others)
 mxv/src/run_failures/hints.rs | words | 1 | copies.join("; ")
 mxv/src/run_failures/hints.rs | words | 1 | copy
@@ -1419,6 +1428,7 @@ mxv/src/run_failures/recovery.rs | name | 8 | process
 mxv/src/run_failures/recovery.rs | value | 1 | repair
 mxv/src/run_failures/recovery.rs | words | 1 | why
 mxv/src/run_failures/recovery.rs | name | 1 | workspace
+mxv/src/run_failures/secrets.rs | name | 1 | asked.variable
 mxv/src/run_failures/secrets.rs | name | 6 | from
 mxv/src/run_failures/secrets.rs | words | 1 | gives
 mxv/src/run_failures/secrets.rs | name | 1 | item.account
@@ -1427,13 +1437,16 @@ mxv/src/run_failures/secrets.rs | name | 1 | item.service
 mxv/src/run_failures/secrets.rs | words | 1 | kind.reason(host)
 mxv/src/run_failures/secrets.rs | words | 6 | left
 mxv/src/run_failures/secrets.rs | words | 1 | named
+mxv/src/run_failures/secrets.rs | words | 1 | origin(&asked.source)
 mxv/src/run_failures/secrets.rs | words | 1 | printable(reason)
+mxv/src/run_failures/secrets.rs | words | 1 | printable(store)
 mxv/src/run_failures/secrets.rs | words | 1 | sign_in
 mxv/src/run_failures/secrets.rs | name | 1 | source.store()
-mxv/src/run_failures/secrets.rs | name | 4 | store
+mxv/src/run_failures/secrets.rs | name | 3 | store
 mxv/src/run_failures/secrets.rs | words | 3 | table
 mxv/src/run_failures/secrets.rs | name | 11 | unit
 mxv/src/run_failures/secrets.rs | name | 13 | variable
+mxv/src/run_failures/secrets.rs | words | 1 | withheld.wanted()
 mxv/src/run_failures/secrets.rs | name | 2 | workspace
 mxv/src/run_failures/transition.rs | number | 1 | code
 mxv/src/run_failures/transition.rs | words | 2 | message

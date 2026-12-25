@@ -229,7 +229,7 @@ fn run_in_process(
                 units: &[process.to_owned()],
                 restart: false,
             };
-            return Err(RunFailure::not_granted(&workspace, &ask, false, start).into());
+            return Err(RunFailure::not_granted(&workspace, &ask, None, false, start).into());
         }
     };
     // A person who runs a command in a workspace is using it, so mxv

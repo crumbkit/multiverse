@@ -113,7 +113,7 @@ pub(super) fn ask_person(
     match waits.permissions() {
         Some(ask) => {
             let name = workspace.name.as_str();
-            Err(RunFailure::not_granted(name, ask, true, context.starting()).into())
+            Err(RunFailure::not_granted(name, ask, None, true, context.starting()).into())
         }
         // Only the units that need a secret stay out, as without a person.
         None => Ok(()),

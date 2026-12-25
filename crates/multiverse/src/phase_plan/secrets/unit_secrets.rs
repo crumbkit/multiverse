@@ -131,7 +131,8 @@ impl UnitSecrets {
 
     /// Returns the failure of the first required variable of `missing`,
     /// the secrets that no person granted, or `None` when each of them falls
-    /// back to a default or may stay unset. `manifest` gives the sign-in.
+    /// back to a default or may stay unset. The failure names each of
+    /// `missing`. `manifest` gives the sign-in.
     pub(crate) fn not_granted(
         &self,
         missing: &[AskedSecret],
@@ -145,7 +146,10 @@ impl UnitSecrets {
                     .iter()
                     .any(|asked| asked.variable == declared.name.as_str())
             })
-            .map(|declared| self.failure(declared, SecretProblem::NotGranted, manifest))
+            .map(|declared| SecretFailure {
+                missing: missing.to_vec(),
+                ..self.failure(declared, SecretProblem::NotGranted, manifest)
+            })
     }
 
     /// Returns the failure of every required variable that `reason`
@@ -182,6 +186,7 @@ impl UnitSecrets {
             problem,
             sign_in_table: sign_in_table(manifest, declared.name.as_str()),
             keychain: None,
+            missing: Vec::new(),
         }
     }
 

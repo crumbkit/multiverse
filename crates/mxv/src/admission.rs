@@ -84,6 +84,9 @@ pub(crate) struct Deadband {
     /// The kind of work that holds the place, which says which caught
     /// signal sets the cancel flag.
     kind: Kind,
+    /// Whether the builds are of `mxv restart`, which the lines before them
+    /// say.
+    restart: bool,
 }
 
 impl Deadband {
@@ -97,7 +100,15 @@ impl Deadband {
             asks: true,
             lowers: false,
             kind: Kind::Build,
+            restart: false,
         }
+    }
+
+    /// Returns the admission of [`Deadband::new`] for the builds of
+    /// `mxv restart` when `restart` is set.
+    pub(crate) const fn restarting(mut self, restart: bool) -> Self {
+        self.restart = restart;
+        self
     }
 
     /// Returns the admission of one `mxv run` task, or of one `mxv exec`
@@ -160,7 +171,7 @@ impl Admission for Deadband {
     }
 
     fn before_builds(&mut self, told: &BeforeBuilds<'_>, builds: bool) {
-        crate::processes::before_builds::tell(told, builds);
+        crate::processes::before_builds::tell(told, builds, self.restart);
     }
 }
 

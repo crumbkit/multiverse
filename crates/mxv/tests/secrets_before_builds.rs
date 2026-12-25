@@ -437,6 +437,60 @@ fn the_build_receives_no_secret_variable() {
 }
 
 #[test]
+fn up_names_every_missing_secret_of_every_unit_before_the_first_build() {
+    let setup = Setup::new(
+        &[
+            reader("api", ""),
+            reader("worker", ""),
+            unit("web", "").replace("echo build", "echo BUILDING >&2; echo build"),
+        ]
+        .concat(),
+        &[
+            (
+                "api",
+                spec(&[("DATABASE_URL", "required"), ("STRIPE_KEY", "optional")]),
+            ),
+            ("worker", spec(&[("QUEUE_TOKEN", "optional")])),
+        ],
+    );
+
+    let up = setup.mxv(&["up", "-w", NAME]);
+
+    assert_eq!(up.code, 1, "{}", up.document);
+    let expected = "warning: no person approved 2 secrets of api, so it does not start: DATABASE_URL from \"op://acme-staging/shop/DATABASE_URL\" in 1password; STRIPE_KEY from \"op://acme-staging/shop/STRIPE_KEY\" in 1password.\nwarning: no person approved 1 secret of worker, so it starts without it: QUEUE_TOKEN from \"op://acme-staging/shop/QUEUE_TOKEN\" in 1password.\n";
+    let (before, _) = up.stderr.split_once("BUILDING").unwrap();
+    assert!(before.contains(expected), "{}", up.stderr);
+    assert_eq!(setup.events(), ["build web", "build worker"]);
+    assert_eq!(up.states(), running(&["web", "worker"]));
+    assert_eq!(up.failures(), failed("mxv::secret::not_granted", &["api"]));
+    let failure = &up.document["failures"][0];
+    for variable in ["DATABASE_URL", "STRIPE_KEY"] {
+        let message = failure["message"].as_str().unwrap();
+        assert!(message.contains(variable), "{message}");
+    }
+    let repair = failure["recovery"]["repair"].as_str().unwrap();
+    assert!(
+        repair.starts_with("only a person can do this, so do not retry: let a person at a terminal read and answer it, because "),
+        "{repair}"
+    );
+    assert_eq!(
+        failure["recovery"]["then"]["call"], "mxv up --workspace cart api",
+        "{failure}"
+    );
+}
+
+#[test]
+fn a_missing_approval_prints_the_escapes_of_its_reference() {
+    let spec = spec(&[("DATABASE_URL", "required")]).replace("shop", "sh\\u202Eop");
+    let setup = Setup::new(&reader("api", ""), &[("api", spec)]);
+
+    let up = setup.mxv(&["up", "-w", NAME]);
+
+    assert!(up.stderr.contains("sh\\u{202e}op"), "{}", up.stderr);
+    assert!(!up.stderr.contains('\u{202e}'), "{:?}", up.stderr);
+}
+
+#[test]
 fn up_of_a_refused_unit_starts_none_of_its_dependencies_and_builds_nothing() {
     let setup = two_with_dependencies();
 
@@ -484,6 +538,24 @@ fn up_without_names_still_starts_every_other_unit() {
     states.sort();
     assert_eq!(states, running(&["cache", "db", "web"]));
     assert_eq!(up.failures(), failed("mxv::secret::not_granted", &["api"]));
+}
+
+#[test]
+fn a_permission_refusal_lists_the_missing_secrets_too() {
+    let setup = two_with_dependencies();
+
+    let up = setup.ungranted(&["up", "-w", NAME, "api"]);
+
+    assert_eq!(up.code, 1, "{}", up.document);
+    assert_eq!(up.document["code"], "mxv::permissions::not_granted");
+    let message = up.document["message"].as_str().unwrap();
+    let secret = "api reads DATABASE_URL from \"op://acme-staging/shop/DATABASE_URL\" in 1password";
+    assert!(message.contains(secret), "{message}");
+    assert_eq!(
+        up.document["fields"]["secrets"],
+        serde_json::json!([secret])
+    );
+    assert_eq!(setup.events(), Vec::<String>::new());
 }
 
 #[test]

@@ -76,7 +76,7 @@ fn started(
     lock: &WorkspaceLock,
     manifest: &Manifest,
 ) -> Result<Result<(), Interrupted>, crumbkit::Error> {
-    let mut building = Building::new(environment);
+    let mut building = Building::new(environment, context);
     let passed = match building.build(context, lock, manifest)? {
         Ok(Built::Passed(passed)) => passed,
         // mxv's own apps read no secret, so the builds refuse none of them.

@@ -247,19 +247,28 @@ impl RunFailure {
                 workspace,
                 repository,
                 paths,
-                asks,
+                lacking,
                 declined,
                 ..
-            } => vec![
-                Field::new("workspace", workspace),
-                Field::new("repository", repository),
-                Field::new(
-                    "paths",
-                    FieldValue::list(paths.iter().map(|path| shown(path))),
-                ),
-                Field::new("asks", FieldValue::list(asks.iter())),
-                Field::new("declined", *declined),
-            ],
+            } => {
+                let mut fields = vec![
+                    Field::new("workspace", workspace),
+                    Field::new("repository", repository),
+                    Field::new(
+                        "paths",
+                        FieldValue::list(paths.iter().map(|path| shown(path))),
+                    ),
+                    Field::new("asks", FieldValue::list(lacking.asks.iter())),
+                    Field::new("declined", *declined),
+                ];
+                if !lacking.secrets.is_empty() {
+                    fields.push(Field::new(
+                        "secrets",
+                        FieldValue::list(lacking.secrets.iter()),
+                    ));
+                }
+                fields
+            }
             Self::StillNeeded {
                 workspace,
                 unit,

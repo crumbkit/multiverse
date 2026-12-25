@@ -14,7 +14,7 @@ use multiverse::{
 use super::hints::{binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
-use super::{MiseTask, RunFailure};
+use super::{Lacking, MiseTask, RunFailure};
 use crate::failures::steps::Steps;
 
 /// Returns `text` as an owned string.
@@ -356,7 +356,12 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
             workspace: owned("triage"),
             repository: owned(text),
             paths: vec![text.into()],
-            asks: vec![owned("web, a new unit, asks to connect to db")],
+            lacking: Box::new(Lacking {
+                asks: vec![owned("web, a new unit, asks to connect to db")],
+                secrets: vec![owned(
+                    "web reads TOKEN from \"op://acme/web/token\" in 1password",
+                )],
+            }),
             declined: restart,
             units,
             restart,

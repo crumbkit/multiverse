@@ -96,7 +96,7 @@ pub(crate) fn up(
     context.processes = selection(&context.workspace, &manifest, &context.processes);
     // The warnings come first, so a long or failing build cannot hide them.
     crate::warn(&start_warnings(&context.workspace, &manifest));
-    let mut building = Building::new(environment);
+    let mut building = Building::new(environment, &context);
     let passed = match building.build(&mut context, &lock, &manifest)? {
         Ok(Built::Passed(passed)) => passed,
         Ok(Built::Refused { statuses, withheld }) => {
@@ -286,7 +286,7 @@ pub(crate) fn restart(
     context.mark(&lock)?;
     // The warnings come first, so a long or failing build cannot hide them.
     crate::warn(&start_warnings(&context.workspace, &manifest));
-    let mut building = Building::new(environment);
+    let mut building = Building::new(environment, &context);
     let passed = match building.build(&mut context, &lock, &manifest)? {
         Ok(Built::Passed(passed)) => passed,
         Ok(Built::Refused { statuses, withheld }) => {

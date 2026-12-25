@@ -8,7 +8,10 @@ use phase::WorkspaceId;
 use starmap_resolve::{ResolveProblem, SecretError};
 
 use super::declared::Declared;
-use super::{SECRET_WAIT, SecretSource, SourceFailure, Unlock, keychain_service, sources, spoken};
+use super::{
+    AskedSecret, SECRET_WAIT, SecretSource, SourceFailure, Unlock, keychain_service, sources,
+    spoken,
+};
 use crate::error::Error;
 use crate::manifest::Manifest;
 
@@ -58,6 +61,10 @@ pub struct SecretFailure {
     /// The Keychain item that holds the value of a secret without a bind,
     /// where a person saves it, or `None` for any other variable.
     pub keychain: Option<KeychainItem>,
+    /// Every secret of the unit that no person granted, optional ones
+    /// included, when `problem` is [`SecretProblem::NotGranted`], and
+    /// otherwise none.
+    pub missing: Vec<AskedSecret>,
 }
 
 /// The login Keychain item of a secret without a bind: a generic password

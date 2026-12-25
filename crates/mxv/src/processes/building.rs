@@ -80,10 +80,10 @@ pub(super) struct Building {
 }
 
 impl Building {
-    /// Returns the builds of a command run in `environment`.
-    pub(super) fn new(environment: &Environment) -> Self {
+    /// Returns the builds of the command of `context`, run in `environment`.
+    pub(super) fn new(environment: &Environment, context: &Context) -> Self {
         Self {
-            admission: Deadband::new(environment),
+            admission: Deadband::new(environment).restarting(context.restart),
         }
     }
 
@@ -149,10 +149,19 @@ impl Building {
             BuildEnd::Unrunnable(unrunnable) => {
                 return Err(RunFailure::unrunnable(workspace, unrunnable).into());
             }
-            BuildEnd::NotGranted(ask) => {
-                return Err(
-                    RunFailure::not_granted(&workspace, &ask, false, context.starting()).into(),
+            BuildEnd::NotGranted {
+                permissions,
+                secrets,
+            } => {
+                let start = context.starting();
+                let refused = RunFailure::not_granted(
+                    &workspace,
+                    &permissions,
+                    secrets.as_ref(),
+                    false,
+                    start,
                 );
+                return Err(refused.into());
             }
         };
         let interrupted = self.admission.interrupted();

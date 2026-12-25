@@ -206,7 +206,7 @@ impl World {
             BuildEnd::UnknownProcess(_) | BuildEnd::Unrunnable(_) | BuildEnd::Refused { .. } => {
                 BuildEnded::Refused
             }
-            BuildEnd::NotGranted(_) => BuildEnded::NotGranted,
+            BuildEnd::NotGranted { .. } => BuildEnded::NotGranted,
         }
     }
 }

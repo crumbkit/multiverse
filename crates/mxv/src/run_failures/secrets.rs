@@ -3,12 +3,15 @@
 
 use std::fmt;
 
-use crumbkit::{Call, Field, Recovery, Then};
+use crumbkit::{Call, Field, FieldValue, Recovery, Then};
 use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, in_quotes, printable};
 
 use crate::caller::CONTAINER_GOES;
 use crate::failures::shown;
+use crate::processes::before_builds::origin;
 use crate::question::seen;
+
+use super::hints::joined;
 
 /// A unit that `up` or `restart` left out because one of its secrets could
 /// not be read, with the `sign_in` of the `[secrets.*]` table named after
@@ -48,6 +51,21 @@ impl Withheld {
             .value("workspace", workspace)
             .value("processes", &self.failure.unit)
     }
+
+    /// Returns each variable whose approval the unit lacks with its store, for
+    /// a sentence, such as `TOKEN from 1password`.
+    fn wanted(&self) -> String {
+        let failure = &self.failure;
+        let wanted = |variable: &str, store: &str| format!("{variable} from {}", printable(store));
+        let missing = failure.missing.iter();
+        let missing: Vec<String> = missing
+            .map(|asked| wanted(&asked.variable, &asked.store))
+            .collect();
+        if missing.is_empty() {
+            return wanted(&failure.variable, failure.source.store());
+        }
+        joined(&missing.iter().map(String::as_str).collect::<Vec<_>>())
+    }
 }
 
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
@@ -83,7 +101,8 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
         (SecretProblem::NotGranted, ..) => {
             return Recovery::after(
                 format!(
-                    "let a person at a terminal read and answer it, because the command asks that person to let mxv read {variable} from {store} for the unit {unit} in every workspace of the repository, later ones included, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}"
+                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for the unit {unit} in every workspace of the repository, later ones included, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}",
+                    withheld.wanted()
                 ),
                 Then::Terminal(up),
             );
@@ -159,6 +178,10 @@ pub(super) fn secret_fields<'a>(workspace: &'a str, withheld: &'a Withheld) -> V
         fields.push(Field::new("keychain_service", &item.service));
         fields.push(Field::new("keychain_account", &item.account));
     }
+    if !failure.missing.is_empty() {
+        let missing = failure.missing.iter().map(|asked| &asked.variable);
+        fields.push(Field::new("missing", FieldValue::list(missing)));
+    }
     fields
 }
 
@@ -191,6 +214,16 @@ pub(super) fn fmt_secret(formatter: &mut fmt::Formatter<'_>, withheld: &Withheld
                 "no person granted the unit {unit} the secret {variable} from {from}, which {} names",
                 seen(file)
             )?;
+            let others = failure.missing.iter();
+            for asked in others.filter(|asked| asked.variable != *variable) {
+                write!(
+                    formatter,
+                    ", or the secret {} from {}, which {} names",
+                    asked.variable,
+                    origin(&asked.source),
+                    seen(&asked.file)
+                )?;
+            }
             write!(formatter, ", so {left}")
         }
         SecretProblem::Unavailable { reason } => write!(

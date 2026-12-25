@@ -12,7 +12,8 @@
 //! `up` and a restart's stop are reached only after a build has passed, and
 //! a build that fails stops, starts and replaces nothing.
 //!
-//! The secrets are read before the first build, so a person unlocks 1Password at the start and can then leave. The
+//! The missing approvals are named and the secrets are read before the first
+//! build, so a person unlocks 1Password at the start and can then leave. The
 //! [`BuildsPassed`] carries the values to `up`, and no build receives one.
 //!
 //! These are the limits that this design accepts. Each says what it misses
@@ -85,6 +86,7 @@ pub use admission::{Admission, Asked, BeforeBuilds, BuildEnd, BuildStop, Place, 
 use commands::{Builds, Step, job_text};
 pub(super) use read::ReadSecrets;
 use read::Reading;
+use secrets::Checked;
 pub use secrets::SecretAsk;
 
 /// The proof that every build of one command passed, while it holds the
@@ -128,8 +130,8 @@ impl Runs {
     /// it runs, because phase decides which running units it replaces
     /// inside `up`.
     ///
-    /// Before the first build it reads the secrets that a person granted, and
-    /// it tells `admission` when 1Password may ask for its unlock. A unit whose required
+    /// Before the first build it names each secret that no person granted and
+    /// reads the others, and it tells `admission` of both. A unit whose required
     /// secret has no grant or cannot be read is neither built nor started, and
     /// neither is a unit that depends on it, nor, when `starting` names units, a
     /// dependency that only such units need. A unit that keeps running is not
@@ -176,12 +178,22 @@ impl Runs {
         workspace.id = Some(id.clone());
         match self.ask_of(workspace, &id, manifest, &selected.units)? {
             Ok(None) => {}
-            Ok(Some(ask)) => return Ok(BuildEnd::NotGranted(ask)),
+            Ok(Some(permissions)) => {
+                let secrets = self.secret_granting(&id, workspace, manifest, starting.names);
+                return Ok(BuildEnd::NotGranted {
+                    permissions,
+                    secrets: secrets.ok().and_then(Result::ok).flatten(),
+                });
+            }
             Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),
         }
         // The secret grants are checked again under the lock, and the secrets
         // are read, before any build. Both can leave a unit out.
-        let withheld = self.secrets_checked(workspace, &id, manifest, &selected.units);
+        let Checked { withheld, missing } =
+            self.secrets_checked(workspace, &id, manifest, &selected.units);
+        if !missing.is_empty() {
+            admission.before_builds(&BeforeBuilds::NotGranted(&missing), true);
+        }
         let mut ready = Ready {
             startable: startable(manifest, starting.names, &selected.units, &withheld),
             withheld,

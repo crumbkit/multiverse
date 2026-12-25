@@ -33,7 +33,9 @@ use crate::needs::NeedsFailure;
 use crate::preflight::ApprovalsBusy;
 use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
-use crate::run_failures::{GrantCall, GrantFailure, Partly, RevokeFailure, RunFailure, Unfinished};
+use crate::run_failures::{
+    GrantCall, GrantFailure, Lacking, Partly, RevokeFailure, RunFailure, Unfinished,
+};
 
 /// A name with a line feed, a line separator, two format characters, a
 /// quotation mark and a backtick.
@@ -171,7 +173,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }
             Unrunnable { kind = Box::new(UnrunnableKind::Plan), workspace, unit = Some(unusual()), message = "the library".to_owned(), mise_task = None }
-            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], asks = vec![told()], declined = false, units = vec![checked::<AppName>()], restart = false }
+            PermissionsNotGranted { workspace: WorkspaceName, repository, paths = vec![unusual()], lacking = Box::new(Lacking { asks: vec![told()], secrets: vec![told()] }), declined = false, units = vec![checked::<AppName>()], restart = false }
             StillNeeded { workspace: WorkspaceName, unit: AppName, by = vec![checked::<AppName>()], unknown = vec![checked::<AppName>()] }
             Volumes { workspace: WorkspaceName, volumes = vec![unusual()], flags = none() } ; Manifest { error, workspace }
             ; VolumeRenamed { workspace, volumes, given } ; Secret { workspace, failure }
