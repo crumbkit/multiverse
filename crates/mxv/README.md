@@ -1366,15 +1366,24 @@ mxv: reading the secrets of worker before the builds; 1Password may ask you to u
 A person at a terminal has 2 minutes to unlock 1Password, once for the whole
 command, and can then leave. Ctrl-C ends that wait at once. Without a
 terminal, with `--no-input`, or when a coding agent runs mxv, all units
-together wait 20 seconds. Once 1Password answered, and for every other store,
-each unit's secrets have 20 seconds. After an unlock that was refused or that
+together wait 20 seconds. Only the time in which mxv reads 1Password counts, so
+neither a slow `aws` nor a build uses it up. Once 1Password answered, each unit
+has 20 seconds. `gh` and `aws` have 20 seconds of their own for each unit, before
+the other stores. After an unlock that was refused or that
 did not come in time, mxv runs `op` no more in that command. 1Password keeps an
 unlock for about 10 minutes in one terminal, so start several workspaces one
 after another in the same terminal.
 
-A unit that stops while the builds run has its secrets read after them, before
-anything stops or starts. When a build ran, mxv also reads each AWS profile
-again, because its credentials expire, and keeps the first ones when that fails.
+After the builds, and before anything stops or starts, mxv compares each unit's
+starmap file and approvals with those that it read the secrets for. It reads
+again only what changed. A unit whose approval a person revoked meanwhile, or
+whose file now names a required secret that no person approved, does not start,
+and its values are dropped. mxv compares once more right before the start, and
+leaves out a unit that changed since. A unit that stops while the builds run has
+its secrets read after them. When a build ran, mxv also reads each AWS profile
+again, because its credentials expire. When the profile does not give them again,
+the unit starts with the first ones, and a `warning:` line names the profile and
+its `aws sso login`.
 
 When the command names units, or starts those that `mxv reclaim` stopped, mxv
 neither builds nor starts a dependency that only units without their secret
@@ -2499,7 +2508,7 @@ them in `/` with `PATH` reduced to its absolute directories, so a helper
 that they start by name, such as an AWS profile's `credential_process`,
 is not found in a repository either, with standard input closed and
 standard error discarded, holds at most 64 KiB of their standard output in
-memory, and stops them when the unit's 20 seconds run out. Because they run
+memory, and stops them when the unit's 20 seconds for them run out. Because they run
 in `/`, a relative `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` or
 `GH_CONFIG_DIR` resolves against `/`, so set these to absolute paths, and a
 `PATH` entry that is not absolute, such as an unexpanded `~/bin`, is

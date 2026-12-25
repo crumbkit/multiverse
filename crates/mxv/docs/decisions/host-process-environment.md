@@ -70,7 +70,9 @@ never has to sit in a manifest.
   `up` or `restart`, and holds them in memory until phase starts the
   process. A person at a terminal has 2 minutes to unlock 1Password, once
   for the command; without one, all units share 20 seconds. After the first
-  answer each unit has 20 seconds. Amended 25 December 2026: before, mxv
+  answer each unit has 20 seconds. Only the reads of 1Password count, and
+  `gh` and `aws` have 20 seconds of their own. Right before the start mxv
+  compares each unit's starmap file and approvals with the read. Amended 25 December 2026: before, mxv
   read them after the builds. A second environment source gives them to phase with the
   manifest's values, and they never enter the plan, the run record, the
   logs or `ManifestEnvironment`.
