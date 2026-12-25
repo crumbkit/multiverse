@@ -9,7 +9,7 @@ use super::Context;
 use super::manifest::required_manifest;
 use crate::failures::MxvFailure;
 use crate::grants::{Waits, question};
-use crate::run_failures::RunFailure;
+use crate::run_failures::{RunFailure, Unfinished};
 
 /// Asks the person at the terminal to grant the permissions that the units
 /// `units` returns for the workspace's manifest ask for beyond the grant of
@@ -55,8 +55,9 @@ pub(super) fn ask_first(
 /// and the question held permissions, with nothing granted,
 /// [`MxvFailure::NotFound`] when the
 /// record is gone once it holds the lock, the other failures of taking the
-/// lock and saving the id, and the failures of reading the permission grant
-/// and of writing either grant. An answer that is not yes to a question that
+/// lock and saving the id, the failures of reading the permission grant, and
+/// [`Unfinished`], which names what was granted, when either grant cannot be
+/// written. An answer that is not yes to a question that
 /// held only secrets fails nothing here; the units that need the secrets fail
 /// alone under the lock.
 pub(super) fn ask_person(
@@ -99,8 +100,13 @@ pub(super) fn ask_person(
         return Ok(());
     };
     if answer(&question(screen, &waits)) {
-        let written = waits.grant(runs);
-        return Ok(written.map_err(|unwritten| MxvFailure::from(unwritten.error))?);
+        let written = waits.grant(runs).map_err(|unwritten| Unfinished {
+            error: MxvFailure::from(unwritten.error),
+            granted: Vec::new(),
+            left: vec![waits.repository().to_owned()],
+            first: unwritten.first,
+        });
+        return Ok(written?);
     }
     match waits.permissions() {
         Some(ask) => {

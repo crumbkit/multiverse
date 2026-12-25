@@ -8,10 +8,11 @@ use std::path::PathBuf;
 
 use crumbkit::{Call, Code, Failure, Field, FieldValue, Recovery, Then};
 
+use super::unfinished::{Partly, parts};
 use super::{PERMISSIONS_NOT_GRANTED, RunFailure, SECRET_NOT_GRANTED};
 use crate::caller::grant_allows;
 use crate::failures::{GRANTS_BUSY, shown};
-use crate::grants::{Asked, Left, in_quotes};
+use crate::grants::{Asked, in_quotes};
 use crate::question::seen;
 
 /// The command that a person runs to grant what units ask for: the `mxv up`
@@ -128,8 +129,8 @@ pub(crate) enum GrantFailure {
         /// The repositories that mxv did not grant all that they wait for, the
         /// busy one first.
         left: Vec<String>,
-        /// What is left of the busy one.
-        first: Left,
+        /// What was granted of the busy one.
+        first: Partly,
         /// The lock file that another grant held.
         path: PathBuf,
         /// The command that a person runs.
@@ -137,25 +138,14 @@ pub(crate) enum GrantFailure {
     },
 }
 
-/// Returns each of `repositories` in quotation marks, with its control
-/// characters escaped.
-fn named(repositories: &[String]) -> Vec<String> {
-    repositories.iter().map(in_quotes).collect()
-}
-
-/// Returns `words` joined by commas, or `none` when it is empty.
-fn all_of(words: &[String]) -> String {
-    if words.is_empty() {
+/// Returns `repositories` joined by commas, each with its control
+/// characters escaped, or `none` when it is empty.
+fn joined(repositories: &[String]) -> String {
+    if repositories.is_empty() {
         "none".to_owned()
     } else {
-        words.join(", ")
+        crate::question::listed(repositories)
     }
-}
-
-/// Returns `repositories`, as [`named`] shows them, joined by commas, or
-/// `none` when it is empty.
-fn joined(repositories: &[String]) -> String {
-    all_of(&named(repositories))
 }
 
 /// Returns `1 repository waits` or `<n> repositories wait`.
@@ -193,17 +183,11 @@ impl fmt::Display for GrantFailure {
                 path,
                 ..
             } => {
-                let (mut done, mut not) = (named(granted), named(left));
-                if let (Left::Secrets, Some(busy)) = (first, not.first_mut()) {
-                    done.push(format!("the permissions of {busy}"));
-                    *busy = format!("the secrets of {busy}");
-                }
+                let (done, not) = parts(granted, left, *first);
                 write!(
                     formatter,
-                    "another grant held the lock {} for the whole wait, so mxv granted {} and not {}",
-                    seen(path),
-                    all_of(&done),
-                    all_of(&not)
+                    "another grant held the lock {} for the whole wait, so mxv granted {done} and not {not}",
+                    seen(path)
                 )
             }
         }

@@ -41,7 +41,10 @@ pub(crate) mod secrets;
 #[cfg(test)]
 pub(crate) mod tests;
 mod transition;
+mod unfinished;
 mod unrunnable;
+
+pub(crate) use unfinished::{Partly, Unfinished};
 
 /// A failure of a process verb.
 #[derive(Debug)]

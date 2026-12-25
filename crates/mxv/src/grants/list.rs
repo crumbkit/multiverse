@@ -67,11 +67,13 @@ pub(super) struct SecretRow {
     file: String,
     /// Whether the unit does not start without it.
     required: bool,
+    /// Whether the unit runs outside the sandbox.
+    outside_sandbox: bool,
 }
 
 impl SecretRow {
-    /// Returns the row of `asked`.
-    fn of(asked: &AskedSecret) -> Self {
+    /// Returns the row of `asked`, whose unit runs `outside_sandbox`.
+    fn of(asked: &AskedSecret, outside_sandbox: bool) -> Self {
         Self {
             unit: asked.unit.clone(),
             variable: asked.variable.clone(),
@@ -79,6 +81,7 @@ impl SecretRow {
             reference: asked.reference.clone(),
             file: shown(&asked.file),
             required: asked.required,
+            outside_sandbox,
         }
     }
 }
@@ -97,7 +100,10 @@ impl GrantList {
                     repository: waits.repository().to_owned(),
                     paths: waits.paths().iter().map(|path| shown(path)).collect(),
                     asks: waits.growth().map(Growth::sentences).unwrap_or_default(),
-                    secrets: waits.secrets().map(SecretRow::of).collect(),
+                    secrets: {
+                        let row = |asked| SecretRow::of(asked, waits.reads_outside(asked));
+                        waits.secrets().map(row).collect()
+                    },
                     workspaces: waits.workspaces,
                     lines,
                 })

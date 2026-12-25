@@ -732,6 +732,10 @@
         "required": {
           "description": "Whether the unit does not start without it.",
           "type": "boolean"
+        },
+        "outside_sandbox": {
+          "description": "Whether the unit runs outside the sandbox.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -740,7 +744,8 @@
         "store",
         "reference",
         "file",
-        "required"
+        "required",
+        "outside_sandbox"
       ]
     },
     "Skipped": {

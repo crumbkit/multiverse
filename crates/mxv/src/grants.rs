@@ -21,9 +21,11 @@ use crate::caller::Caller;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::question::ending::Screen;
-use crate::run_failures::{GrantCall, GrantFailure};
+use crate::run_failures::{GrantCall, GrantFailure, Unfinished};
 use crate::verbs::parse_name;
 
+#[cfg(test)]
+mod agreement_tests;
 mod entries;
 mod list;
 mod questions;
@@ -45,7 +47,7 @@ pub(crate) use questions::question;
 pub(crate) use revoke::{REVOKE, RevokeArgs, finish_revoke};
 use waiting::waiting;
 use waits::Unwritten;
-pub(crate) use waits::{Asked, Left, Waits};
+pub(crate) use waits::{Asked, Waits};
 
 /// The document that `mxv grant` prints, with or without `--list`.
 pub(crate) const GRANT: Document<Prose<GrantList>> = Document::new(
@@ -194,8 +196,9 @@ pub(crate) fn finish_grant(
 /// Returns [`GrantFailure::NeedsPerson`] without a person,
 /// [`GrantFailure::Declined`] when the answer is not yes, with nothing
 /// written, [`GrantFailure::Busy`] when another grant holds the lock of one of
-/// a repository's grants, with the grants before it written, and the failures
-/// of reading the workspaces and writing a grant.
+/// a repository's grants, with the grants before it written, [`Unfinished`]
+/// when a grant cannot be written for another reason, and the failures of
+/// reading the workspaces.
 fn grant_with(
     ask: &mut dyn FnMut(&str) -> bool,
     screen: Screen,
@@ -233,20 +236,27 @@ fn grant_with(
         let name = |waits: &Waits| waits.repository().to_owned();
         match waits.grant(runs) {
             Ok(()) => granted.push(name(waits)),
-            Err(Unwritten {
-                left: first,
-                error: Error::GrantsBusy { path },
-            }) => {
+            Err(Unwritten { first, error }) => {
+                let left = std::iter::once(waits).chain(rest).map(name).collect();
+                let Error::GrantsBusy { path } = error else {
+                    let error = MxvFailure::from(error);
+                    return Err(Unfinished {
+                        error,
+                        granted,
+                        left,
+                        first,
+                    }
+                    .into());
+                };
                 return Err(GrantFailure::Busy {
                     granted,
-                    left: std::iter::once(waits).chain(rest).map(name).collect(),
+                    left,
                     first,
                     path,
                     call: selected.call(),
                 }
                 .into());
             }
-            Err(Unwritten { error, .. }) => return Err(MxvFailure::from(error).into()),
         }
     }
     Ok(Prose::new(GrantList::new(waiting, true, selected)))

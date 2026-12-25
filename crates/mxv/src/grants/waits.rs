@@ -4,10 +4,12 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use multiverse::phase::{Growth, WorkspaceId};
+use multiverse::phase::{GrantPlace, Growth, WorkspaceId};
 use multiverse::{
     AskedSecret, Error, GrantRepository, Manifest, PermissionAsk, Runs, SecretAsk, Unit, Workspace,
 };
+
+use crate::run_failures::Partly;
 
 /// The kinds of approval that a list or a question holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,24 +54,24 @@ pub(crate) struct Waits {
     secrets: Vec<SecretAsk>,
     /// The workspaces, in name order.
     pub(super) workspaces: Vec<String>,
-    /// The units that would run outside the sandbox in one of the workspaces.
-    outside: BTreeSet<String>,
+    /// The units that ask for a secret and that the manifest of one of the
+    /// workspaces runs outside the sandbox, each with the file that declares it.
+    outside: BTreeSet<(String, Option<GrantPlace>)>,
 }
 
-/// What a grant that could not be written leaves of one [`Waits`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Left {
-    /// All that it waits for.
-    Everything,
-    /// Its secrets, because its permissions were granted before.
-    Secrets,
+/// One approval that a yes writes.
+pub(super) enum Approval<'a> {
+    /// A permission grant.
+    Permissions(&'a PermissionAsk),
+    /// A secret grant.
+    Secrets(&'a SecretAsk),
 }
 
 /// The grant that [`Waits::grant`] could not write.
 #[derive(Debug)]
 pub(crate) struct Unwritten {
-    /// What is left to grant.
-    pub(super) left: Left,
+    /// What was granted before it, and what is left.
+    pub(crate) first: Partly,
     /// Why.
     pub(crate) error: Error,
 }
@@ -88,18 +90,14 @@ impl Waits {
         if permissions.is_none() && secrets.is_none() {
             return None;
         }
-        let growth = permissions.iter().flat_map(|ask| {
-            let outside = ask.growth().unsandboxed_apps();
-            outside.map(ToString::to_string)
-        });
         let readers = secrets.iter().flat_map(SecretAsk::secrets);
-        let readers = readers.filter(|asked| {
+        let outside = readers.filter(|asked| {
             // A unit whose permissions a person granted before still says that
             // it runs outside the sandbox when it asks for a secret.
             matches!(manifest.unit(&asked.unit), Some(Unit::Process(process)) if process.permissions.is_none())
         });
-        let outside = growth
-            .chain(readers.map(|asked| asked.unit.clone()))
+        let outside = outside
+            .map(|asked| (asked.unit.clone(), asked.from.clone()))
             .collect();
         Some(Self {
             repository: GrantRepository::with_id(workspace, id),
@@ -158,9 +156,44 @@ impl Waits {
         self.secrets.iter().flat_map(SecretAsk::secrets)
     }
 
-    /// Reports whether `unit` would run outside the sandbox.
-    pub(super) fn runs_outside(&self, unit: &str) -> bool {
-        self.outside.contains(unit)
+    /// Reports whether the unit that reads `asked` would run outside the
+    /// sandbox: by the permissions that this list holds, or by the manifest
+    /// that asks for the secret.
+    pub(super) fn reads_outside(&self, asked: &AskedSecret) -> bool {
+        self.grows_outside(&asked.unit)
+            || self
+                .outside
+                .contains(&(asked.unit.clone(), asked.from.clone()))
+    }
+
+    /// Reports whether the permissions that this list holds let `unit` run
+    /// outside the sandbox.
+    fn grows_outside(&self, unit: &str) -> bool {
+        let growth = self.growth().into_iter();
+        let mut outside = growth.flat_map(Growth::unsandboxed_apps);
+        outside.any(|app| app.as_str() == unit)
+    }
+
+    /// Returns each unit that asks for a permission or a secret, with whether
+    /// it would run outside the sandbox and the number of its secrets. A name
+    /// stands twice when two files declare a unit of it and only one of the
+    /// two units runs outside the sandbox.
+    pub(super) fn units(&self) -> Vec<(String, bool, usize)> {
+        let growth = self.growth().into_iter().flat_map(Growth::apps);
+        let mut units: Vec<(String, bool, usize)> = growth
+            .map(|(app, _)| (app.to_string(), self.grows_outside(app.as_str()), 0))
+            .collect();
+        for asked in self.secrets() {
+            let outside = self.reads_outside(asked);
+            let same = |(unit, out, _): &&mut (String, bool, usize)| {
+                *unit == asked.unit && *out == outside
+            };
+            match units.iter_mut().find(same) {
+                Some((_, _, secrets)) => *secrets = secrets.saturating_add(1),
+                None => units.push((asked.unit.clone(), outside, 1)),
+            }
+        }
+        units
     }
 
     /// Returns what the units ask for.
@@ -180,19 +213,35 @@ impl Waits {
     /// Returns the first grant that could not be written. The grants before
     /// it are written.
     pub(crate) fn grant(&self, runs: &Runs) -> Result<(), Unwritten> {
-        if let Some(ask) = &self.permissions {
-            runs.grant(ask).map_err(|error| Unwritten {
-                left: Left::Everything,
-                error,
-            })?;
-        }
-        let left = match &self.permissions {
-            Some(_) => Left::Secrets,
-            None => Left::Everything,
+        self.grant_with(&mut |approval| match approval {
+            Approval::Permissions(ask) => runs.grant(ask),
+            Approval::Secrets(ask) => runs.grant_secrets(ask),
+        })
+    }
+
+    /// Passes each approval to `write`, as [`Waits::grant`] writes them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first one that `write` refuses.
+    pub(super) fn grant_with(
+        &self,
+        write: &mut dyn FnMut(Approval<'_>) -> Result<(), Error>,
+    ) -> Result<(), Unwritten> {
+        let mut first = Partly {
+            permissions: false,
+            secrets: 0,
+            rest: self.secrets().count(),
         };
+        if let Some(ask) = &self.permissions {
+            write(Approval::Permissions(ask)).map_err(|error| Unwritten { first, error })?;
+            first.permissions = true;
+        }
         for ask in &self.secrets {
-            runs.grant_secrets(ask)
-                .map_err(|error| Unwritten { left, error })?;
+            write(Approval::Secrets(ask)).map_err(|error| Unwritten { first, error })?;
+            let written = ask.secrets().len();
+            first.secrets = first.secrets.saturating_add(written);
+            first.rest = first.rest.saturating_sub(written);
         }
         Ok(())
     }

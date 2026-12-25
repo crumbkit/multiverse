@@ -393,7 +393,7 @@ fn up_asks_one_question_for_both_kinds() {
         format!(
             "  api, a new unit:\n\
              \x20   run outside the sandbox, with everything your account can reach\n\
-             \x20 api reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password, as \"{}\" says\n\
+             \x20 api, outside the sandbox, reads CLIENT_SECRET from \"op://acme-staging/client/credential\" in 1password, as \"{}\" says\n\
              In short:\n\
              \x20 api, outside the sandbox, reads 1 secret\n\
              1 of 1 unit would run outside the sandbox, and a yes lets mxv read 1 secret.\n\
@@ -414,7 +414,7 @@ fn a_question_about_secrets_alone_names_them_and_the_unit_outside_the_sandbox() 
 
     assert_eq!(code, None, "{prompt}");
     assert!(
-        prompt.contains(" asks for these secrets, which a yes grants in every workspace of the repository, later ones included:\n  api reads CLIENT_SECRET from "),
+        prompt.contains(" asks for these secrets, which a yes grants in every workspace of the repository, later ones included:\n  api, outside the sandbox, reads CLIENT_SECRET from "),
         "{prompt}"
     );
     assert!(
@@ -509,9 +509,9 @@ fn the_question_names_each_source_by_what_it_reads_and_the_file_that_names_it() 
     assert_eq!(
         secrets,
         format!(
-            "  api reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as \"{file}\" says\n\
-             \x20 api reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as \"{file}\" says\n\
-             \x20 api reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as \"{file}\" says\n\
+            "  api, outside the sandbox, reads GH_TOKEN from your GitHub login for github.com, through `gh auth token`, as \"{file}\" says\n\
+             \x20 api, outside the sandbox, reads AWS_ACCESS_KEY_ID from the access key id of the AWS profile deploy, through `aws configure export-credentials`, as \"{file}\" says\n\
+             \x20 api, outside the sandbox, reads NPM_TOKEN from the variable NPM_TOKEN of the environment mxv runs in, as \"{file}\" says\n\
              In short:\n\
              \x20 api, outside the sandbox, reads 3 secrets\n\
              1 of 1 unit would run outside the sandbox, and a yes lets mxv read 3 secrets.\n\
@@ -539,4 +539,64 @@ fn the_question_shows_an_escape_sequence_in_a_checkout_path_as_its_unicode_escap
     assert!(prompt.contains("GH_TOKEN"), "{prompt:?}");
     assert!(!prompt.contains('\u{1b}'), "{prompt:?}");
     assert!(prompt.contains("shop\\u{1b}[2J"), "{prompt:?}");
+}
+
+/// Asks the person who answers yes, and returns the code and the message of
+/// the failure.
+fn failed_after_yes(context: &Context) -> (String, String) {
+    let asked = ask_person(&mut |_| true, Screen::TESTED, context, |_| Vec::new());
+    let error = asked.unwrap_err();
+    let failure = error.failure();
+    (failure.code().as_str().to_owned(), failure.to_string())
+}
+
+/// Returns the lock of the secret grant of the workspace of `place`, after a
+/// yes that wrote both grants, whose files are gone again.
+fn secret_lock(place: &Place, context: &Context) -> PathBuf {
+    let (code, _) = asked(context, "y\n");
+    assert_eq!(code, None);
+    let mut lock = None;
+    for entry in fs::read_dir(place.dir.path().join("phase/grants")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.to_string_lossy().ends_with(".secrets.json.lock") {
+            lock = Some(path);
+        } else {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    lock.unwrap()
+}
+
+#[test]
+fn up_names_what_it_granted_when_the_secret_grant_cannot_be_written() {
+    let (place, context) = with_secret();
+    let lock = secret_lock(&place, &context);
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let (_, message) = failed_after_yes(&context);
+
+    assert!(
+        message.ends_with("; mxv granted the permissions of \"triage\" and did not finish granting the secrets of \"triage\""),
+        "{message}"
+    );
+    assert!(!permissions_ask(&context));
+}
+
+#[test]
+fn up_names_what_it_granted_when_another_grant_holds_the_lock_of_the_secrets() {
+    let (place, mut context) = with_secret();
+    let lock = secret_lock(&place, &context);
+    let held = fs::OpenOptions::new().append(true).open(&lock).unwrap();
+    held.lock().unwrap();
+    context.runs = place.runs().with_lock_wait(Duration::from_millis(20));
+
+    let (code, message) = failed_after_yes(&context);
+    drop(held);
+
+    assert_eq!(code, "mxv::grants::busy");
+    assert!(
+        message.ends_with("; mxv granted the permissions of \"triage\" and did not finish granting the secrets of \"triage\""),
+        "{message}"
+    );
 }

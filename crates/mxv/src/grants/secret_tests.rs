@@ -18,15 +18,15 @@ use crate::testing::write;
 
 /// The unit `api`, which writes `target` inside the sandbox and reads the
 /// secrets of `starmap.toml`.
-const SANDBOXED: &str =
+pub(super) const SANDBOXED: &str =
     "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"target\"] }\n";
 
 /// The reference of a secret of the shop.
-const URL: &str = "op://acme-staging/shop/url";
+pub(super) const URL: &str = "op://acme-staging/shop/url";
 
 /// Returns a starmap file with a secret for each of `secrets`: a variable, its
 /// reference, and whether the unit needs it.
-fn spec(secrets: &[(&str, &str, bool)]) -> String {
+pub(super) fn spec(secrets: &[(&str, &str, bool)]) -> String {
     let secret = |(variable, reference, required): &(&str, &str, bool)| {
         let unset = if *required { "required" } else { "optional" };
         format!(
@@ -39,36 +39,36 @@ fn spec(secrets: &[(&str, &str, bool)]) -> String {
 impl Place {
     /// Returns the path of the file `file` in the checkout `repository` of the
     /// workspace `name`.
-    fn file(&self, name: &str, repository: &str, file: &str) -> PathBuf {
+    pub(super) fn file(&self, name: &str, repository: &str, file: &str) -> PathBuf {
         let workspace = self.dir.path().join("mxv").join(name);
         workspace.join(repository).join(file)
     }
 
     /// Writes the starmap file of the checkout `repository` of the workspace
     /// `name`, with `secrets` as [`spec`] writes them.
-    fn secrets(&self, name: &str, repository: &str, secrets: &[(&str, &str, bool)]) {
+    pub(super) fn secrets(&self, name: &str, repository: &str, secrets: &[(&str, &str, bool)]) {
         write(self.file(name, repository, "starmap.toml"), spec(secrets));
     }
 
     /// Returns what every live workspace waits for.
-    fn waiting(&self) -> Waiting {
+    pub(super) fn waiting(&self) -> Waiting {
         waiting(&self.runs(), &self.store(), &Selected::All, true).unwrap()
     }
 
     /// Returns the list of what every live workspace waits for.
-    fn listed(&self) -> GrantList {
+    pub(super) fn listed(&self) -> GrantList {
         GrantList::new(self.waiting(), false, &Selected::All)
     }
 
     /// Grants the permissions of every live workspace and no secret.
-    fn grant_permissions(&self) {
+    pub(super) fn grant_permissions(&self) {
         for waits in &self.waiting().repositories {
             self.runs().grant(waits.permissions().unwrap()).unwrap();
         }
     }
 
     /// Returns the secret grant files among [`Place::grant_files`].
-    fn secret_files(&self) -> Vec<PathBuf> {
+    pub(super) fn secret_files(&self) -> Vec<PathBuf> {
         let mut files = self.grant_files();
         files.retain(|path| path.to_string_lossy().ends_with(".secrets.json"));
         files
@@ -103,6 +103,7 @@ fn the_list_names_each_missing_secret_when_every_permission_is_granted() {
             "reference": URL,
             "file": file.to_string(),
             "required": true,
+            "outside_sandbox": false,
         }])
     );
 }
@@ -224,7 +225,7 @@ fn two_workspaces_of_one_repository_with_different_references_list_both() {
 /// Returns the place with the workspaces `cart`, of the repositories `shop`
 /// and `billing`, and `find`, of `shop` and `search`. The unit `api` of `shop`
 /// reads `cart` in the first and `find` in the second.
-fn two_sets(cart: &[(&str, &str, bool)], find: &[(&str, &str, bool)]) -> Place {
+pub(super) fn two_sets(cart: &[(&str, &str, bool)], find: &[(&str, &str, bool)]) -> Place {
     let place = Place::new();
     for (name, second, secrets) in [("cart", "billing", cart), ("find", "search", find)] {
         place.workspace_of(
@@ -251,7 +252,9 @@ fn a_secret_that_two_sets_of_repositories_share_is_printed_once_and_written_to_b
         assert_eq!(text.matches(URL).count(), 1, "{text}");
         assert_eq!(text.matches(key).count(), 1, "{text}");
         assert!(
-            text.contains("    and the 2 secrets listed above for \"billing+shop\"\n"),
+            text.contains(
+                "    and the 2 secrets listed above for \"billing+shop\": 2 for shop-api\n"
+            ),
             "{text}"
         );
     }
@@ -317,7 +320,9 @@ fn units_of_two_workspace_manifests_with_one_name_and_one_reference_are_printed_
     let prompt = batch_question(Screen::TESTED, &place.waiting());
 
     assert_eq!(
-        prompt.matches("tool reads DATABASE_URL").count(),
+        prompt
+            .matches("tool, outside the sandbox, reads DATABASE_URL")
+            .count(),
         2,
         "{prompt}"
     );

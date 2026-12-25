@@ -18,20 +18,12 @@ impl Units {
     /// Returns these units with those of `waits` that ask for a permission or
     /// a secret, each with `of` after its name.
     pub(super) fn with(mut self, waits: &Waits, of: &str) -> Self {
-        let growth = waits.growth().into_iter().flat_map(|growth| growth.apps());
-        let mut units: Vec<String> = growth.map(|(app, _)| app.to_string()).collect();
-        for asked in waits.secrets() {
-            if !units.contains(&asked.unit) {
-                units.push(asked.unit.clone());
-            }
-        }
-        for unit in units {
-            let secrets = waits.secrets().filter(|asked| asked.unit == unit).count();
+        for (unit, outside, secrets) in waits.units() {
             let reads = match secrets {
                 0 => String::new(),
                 count => format!(", reads {}", counted(count, "secret", "secrets")),
             };
-            if waits.runs_outside(&unit) {
+            if outside {
                 self.outside
                     .push(format!("{unit}{of}, outside the sandbox{reads}"));
             } else {

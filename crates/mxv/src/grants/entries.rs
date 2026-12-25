@@ -21,7 +21,7 @@ impl Entries {
     /// Returns the lines of `waits`: for each set of repositories what each
     /// unit asks for beyond its permission grant, and then each secret in the
     /// units' start order. A secret that an earlier set has too stands there
-    /// alone, and the later set gives the number of them.
+    /// alone, and the later set gives the number of them for each unit.
     pub(super) fn of(waits: &[Waits]) -> Self {
         let mut entries = Self::default();
         // Each secret with a line, and the name of the set that has it.
@@ -30,27 +30,28 @@ impl Entries {
             let growth = waits.growth().map(multiverse::phase::Growth::lines);
             let growth = growth.unwrap_or_default();
             let mut lines: Vec<String> = growth.iter().map(|line| printable(line)).collect();
-            let mut above: Vec<(&str, usize)> = Vec::new();
+            let mut above: Vec<(&str, Vec<(String, usize)>)> = Vec::new();
             let mut added = Vec::new();
             for asked in waits.secrets() {
                 let before = listed.iter().find(|(secret, _)| shared(secret, asked));
                 let Some((_, name)) = before else {
-                    lines.push(line(asked));
+                    lines.push(line(asked, waits.reads_outside(asked)));
                     added.push((asked, waits.repository()));
                     continue;
                 };
-                match above.iter_mut().find(|(set, _)| set == name) {
-                    Some((_, count)) => *count = count.saturating_add(1),
-                    None => above.push((name, 1)),
+                if !above.iter().any(|(set, _)| set == name) {
+                    above.push((name, Vec::new()));
+                }
+                let units = above.iter_mut().filter(|(set, _)| set == name);
+                let marked = marked(asked, waits.reads_outside(asked));
+                for (_, units) in units {
+                    match units.iter_mut().find(|(unit, _)| *unit == marked) {
+                        Some((_, count)) => *count = count.saturating_add(1),
+                        None => units.push((marked.clone(), 1)),
+                    }
                 }
             }
-            for (name, count) in above {
-                lines.push(format!(
-                    "  and the {} listed above for {}",
-                    counted(count, "secret", "secrets"),
-                    in_quotes(name)
-                ));
-            }
+            lines.extend(above.iter().map(|(name, units)| listed_above(name, units)));
             listed.extend(added);
             entries.lines.push(lines);
         }
@@ -61,24 +62,50 @@ impl Entries {
 
 /// Reports whether `asked`, of one set of repositories, is the secret `listed`
 /// of another: the same unit of the same checkout reads the same reference
-/// into the same variable. Units of two workspace manifests, and units whose
+/// into the same variable, and needs it or not as the line says. Units of two workspace manifests, and units whose
 /// checkout is not known, are different ones.
 fn shared(listed: &AskedSecret, asked: &AskedSecret) -> bool {
-    matches!(asked.from, Some(GrantPlace::Checkout(_))) && listed.same_read(asked)
+    matches!(asked.from, Some(GrantPlace::Checkout(_)))
+        && listed.same_read(asked)
+        && listed.required == asked.required
 }
 
-/// Returns the line of `asked`, which names no value: its unit, its variable,
-/// where the value comes from and the file that says so. The unit and the
+/// Returns the unit that reads `asked`, with a mark when it runs `outside` the
+/// sandbox.
+fn marked(asked: &AskedSecret, outside: bool) -> String {
+    let mark = if outside { ", outside the sandbox" } else { "" };
+    format!("{}{mark}", asked.unit)
+}
+
+/// Returns the line of the secrets that stand above for the repositories
+/// `name`, with each unit that reads some of them, marked, and their number.
+fn listed_above(name: &str, units: &[(String, usize)]) -> String {
+    let count = units.iter().map(|(_, count)| count).sum();
+    let units: Vec<String> = units
+        .iter()
+        .map(|(unit, count)| format!("{count} for {unit}"))
+        .collect();
+    format!(
+        "  and the {} listed above for {}: {}",
+        counted(count, "secret", "secrets"),
+        in_quotes(name),
+        units.join("; ")
+    )
+}
+
+/// Returns the line of `asked`, which names no value: its unit, whether that
+/// runs `outside` the sandbox, its variable, where the value comes from and the file that says so. The unit and the
 /// variable are validated names.
-fn line(asked: &AskedSecret) -> String {
+fn line(asked: &AskedSecret, outside: bool) -> String {
     let without = if asked.required {
         ""
     } else {
         "; it starts without it"
     };
+    let reads = if outside { ", reads" } else { " reads" };
     format!(
-        "  {} reads {} from {}, as {} says{without}",
-        asked.unit,
+        "  {}{reads} {} from {}, as {} says{without}",
+        marked(asked, outside),
         asked.variable,
         printable(&asked.source.granted_words()),
         in_quotes(&shown(&asked.file))

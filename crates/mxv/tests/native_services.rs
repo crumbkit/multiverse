@@ -3088,7 +3088,7 @@ source = "secret"
 /// for the secret of `web`.
 const QUESTION: [&str; 2] = [
     "asks for these permissions and secrets",
-    "web reads WEB_TOKEN",
+    "web, outside the sandbox, reads WEB_TOKEN",
 ];
 
 /// Creates the workspace `name` whose `web` reads the secret `WEB_TOKEN`.
