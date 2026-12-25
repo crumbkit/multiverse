@@ -1200,40 +1200,22 @@ mxv/src/processes/services.rs | name | 1 | joined(&stopped)
 mxv/src/processes/services.rs | words | 1 | last
 mxv/src/processes/services.rs | words | 1 | rest.join(", ")
 mxv/src/processes/services.rs | words | 1 | them
-mxv/src/proxy.rs | words | 1 | about
-mxv/src/proxy.rs | value | 1 | about.join(", ")
 mxv/src/proxy.rs | words | 1 | advice
-mxv/src/proxy.rs | system | 2 | ended
-mxv/src/proxy.rs | system | 1 | error
-mxv/src/proxy.rs | number | 1 | failing
 mxv/src/proxy.rs | words | 1 | failure
 mxv/src/proxy.rs | name | 2 | found.detail(&name)
-mxv/src/proxy.rs | name | 1 | hidden.by
-mxv/src/proxy.rs | name | 1 | hidden.host
-mxv/src/proxy.rs | name | 1 | hidden.workspace
-mxv/src/proxy.rs | number | 3 | http
-mxv/src/proxy.rs | number | 3 | https
-mxv/src/proxy.rs | words | 1 | if self.routes == 1 { "route" } else { "routes" }
-mxv/src/proxy.rs | words | 1 | if self.routes == 1 { "s" } else { "" }
 mxv/src/proxy.rs | words | 1 | init.join(", ")
 mxv/src/proxy.rs | words | 1 | join(&urls)
 mxv/src/proxy.rs | words | 1 | join(urls)
 mxv/src/proxy.rs | words | 1 | last
-mxv/src/proxy.rs | name | 1 | multiverse::hosts_line(name)
-mxv/src/proxy.rs | name | 1 | name
-mxv/src/proxy.rs | number | 1 | pid
-mxv/src/proxy.rs | words | 2 | problem
-mxv/src/proxy.rs | name | 1 | route.name
-mxv/src/proxy.rs | number | 1 | self.http
-mxv/src/proxy.rs | number | 1 | self.https
-mxv/src/proxy.rs | number | 1 | self.routes
-mxv/src/proxy.rs | name | 2 | shadowed.by
-mxv/src/proxy.rs | name | 1 | shadowed.label
-mxv/src/proxy.rs | name | 1 | shadowed.route.workspace
-mxv/src/proxy.rs | number | 1 | total
-mxv/src/proxy.rs | name | 2 | url
+mxv/src/proxy.rs | words | 1 | problem
+mxv/src/proxy/failure.rs | system | 2 | ended
+mxv/src/proxy/failure.rs | system | 1 | error
+mxv/src/proxy/failure.rs | number | 1 | failing
+mxv/src/proxy/failure.rs | number | 1 | total
 mxv/src/proxy/forward.rs | words | 2 | check()
 mxv/src/proxy/forward.rs | words | 2 | state
+mxv/src/proxy/install.rs | number | 3 | http
+mxv/src/proxy/install.rs | number | 3 | https
 mxv/src/proxy/lines.rs | name | 1 | code.unwrap_or_default()
 mxv/src/proxy/lines.rs | words | 1 | failure
 mxv/src/proxy/lines.rs | name | 2 | name
@@ -1253,6 +1235,25 @@ mxv/src/proxy/recovery.rs | words | 2 | key
 mxv/src/proxy/recovery.rs | words | 1 | match words { ["proxy", "start"] => "starts the one proxy that serves every workspace of this machine", ["proxy", "install"] => "starts the one proxy that serves every workspace of this machine, and asks that person to let this machine trust its certificate authority, for every app", _ => "asks that person to let this machine trust the certificate authority of mxv's proxy, for every app", }
 mxv/src/proxy/recovery.rs | words | 3 | repair
 mxv/src/proxy/recovery.rs | words | 1 | why
+mxv/src/proxy/status.rs | words | 1 | about
+mxv/src/proxy/status.rs | value | 1 | about.join(", ")
+mxv/src/proxy/status.rs | name | 1 | hidden.by
+mxv/src/proxy/status.rs | name | 1 | hidden.host
+mxv/src/proxy/status.rs | name | 1 | hidden.workspace
+mxv/src/proxy/status.rs | words | 1 | if self.routes == 1 { "route" } else { "routes" }
+mxv/src/proxy/status.rs | words | 1 | if self.routes == 1 { "s" } else { "" }
+mxv/src/proxy/status.rs | name | 1 | multiverse::hosts_line(name)
+mxv/src/proxy/status.rs | name | 1 | name
+mxv/src/proxy/status.rs | number | 1 | pid
+mxv/src/proxy/status.rs | words | 1 | problem
+mxv/src/proxy/status.rs | name | 1 | route.name
+mxv/src/proxy/status.rs | number | 1 | self.http
+mxv/src/proxy/status.rs | number | 1 | self.https
+mxv/src/proxy/status.rs | number | 1 | self.routes
+mxv/src/proxy/status.rs | name | 2 | shadowed.by
+mxv/src/proxy/status.rs | name | 1 | shadowed.label
+mxv/src/proxy/status.rs | name | 1 | shadowed.route.workspace
+mxv/src/proxy/status.rs | name | 2 | url
 mxv/src/question/ending.rs | words | 1 | entry
 mxv/src/question/ending.rs | words | 2 | last
 mxv/src/question/ending.rs | number | 2 | left

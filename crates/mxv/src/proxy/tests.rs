@@ -2,10 +2,9 @@ use std::net::SocketAddr;
 
 use multiverse::{ProxyError, SyncMode, WorkspaceName};
 
-use super::{
-    AuthorityState, InstallSteps, Installed, ProxyFailure, ProxySummary, Served, displaced_lines,
-    extra_lines, install_with, join, ran_line, start_step, warning,
-};
+use super::install::{InstallSteps, Installed, install_with, ran_line};
+use super::status::{AuthorityState, start_step};
+use super::{ProxyFailure, ProxySummary, Served, displaced_lines, extra_lines, join, warning};
 
 use crate::question::results_tests::{check_steps, check_text};
 
