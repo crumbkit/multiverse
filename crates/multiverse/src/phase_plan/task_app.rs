@@ -8,9 +8,13 @@ use std::path::Path;
 use phase::{AppName, AppPlan, ProcessName, ProcessPlan, RunnerKind, Source};
 
 use super::environment::name_variables;
+use super::left_out::{LeftOut, left_out, narrowed};
 use super::{Built, Inputs, TASK_APP, Unrunnable, app_name, assemble, main_process};
 use crate::redacted::Redacted;
-use crate::service::Service;
+use crate::service::{Backend, Service};
+
+#[cfg(test)]
+mod tests;
 
 /// The prefix of the variable that gives a task the host port of one of the
 /// workspace's named ports.
@@ -39,25 +43,40 @@ pub(crate) struct BuiltTask {
     pub(crate) app: AppName,
     /// The process that runs the task.
     pub(crate) process: ProcessName,
+    /// The backends that the plan leaves out, because this machine cannot
+    /// start them.
+    pub(crate) left_out: Vec<LeftOut>,
 }
 
-/// Returns the plan that [`build`] returns, with the app [`TASK_APP`] added
-/// for `task`.
+/// Returns the plan that [`build`](super::build) returns, with the app
+/// [`TASK_APP`] added for `task`. It leaves out the backends that this
+/// machine cannot start and that are not in `needed`, and the task still
+/// receives the variables of their services.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`build`].
+/// Returns the errors of [`left_out`] and [`build`](super::build).
 pub(crate) fn build_with_task(
     inputs: &Inputs<'_>,
     task: &TaskEntry<'_>,
+    needed: &BTreeSet<Backend>,
 ) -> Result<BuiltTask, Unrunnable> {
+    let left_out = left_out(inputs, needed)?;
     let app = app_name(TASK_APP)?;
     let process = main_process()?;
+    // The variables come from the whole manifest: a service's place among
+    // the others decides its URL.
     let entry = task_app(inputs, task, app.clone(), process.clone());
+    let manifest = narrowed(inputs.manifest, &left_out);
+    let inputs = Inputs {
+        manifest: &manifest,
+        ..inputs.clone()
+    };
     Ok(BuiltTask {
-        built: assemble(inputs, Some(entry))?,
+        built: assemble(&inputs, Some(entry))?,
         app,
         process,
+        left_out,
     })
 }
 

@@ -186,7 +186,7 @@ impl Runs {
                 cancel: cancel.clone(),
             }));
         };
-        let (id, built) = self.prepared(store, workspace, manifest, false)?;
+        let (id, built) = self.prepared(store, workspace, manifest)?;
         let built = match built {
             Ok(built) => built,
             Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),

@@ -58,6 +58,19 @@ impl Manifest {
         apps
     }
 
+    /// Returns a copy of the manifest without the services that `backends`
+    /// serve. A unit that needs one of them still names it, and
+    /// [`Manifest::needed`] leaves it out. The copy lacks the ports of those
+    /// services, so a workspace's ports never come from it.
+    #[must_use]
+    pub(crate) fn without_backends(&self, backends: &BTreeSet<Backend>) -> Self {
+        let mut narrowed = self.clone();
+        narrowed
+            .services
+            .retain(|_, service| !backends.contains(&service.kind.backend()));
+        narrowed
+    }
+
     /// Returns what `names` select, as the module docs say. Empty `names`
     /// select every process and container and the services. A process or
     /// container wins over a service of the same name.

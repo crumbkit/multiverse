@@ -68,6 +68,7 @@ use names::port_name;
 mod digest;
 mod environment;
 mod finish;
+mod left_out;
 mod names;
 mod native;
 mod origins;
@@ -85,6 +86,7 @@ mod urls;
 use digest::keyed_digest;
 use environment::name_variables;
 use finish::finish;
+pub(crate) use left_out::LeftOut;
 pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 use permissions::app_permissions;
@@ -357,6 +359,7 @@ pub(crate) struct Built {
 }
 
 /// What [`build`] builds the plan from.
+#[derive(Clone)]
 pub(crate) struct Inputs<'a> {
     /// The manifest.
     pub(crate) manifest: &'a Manifest,

@@ -6,6 +6,7 @@
 //! [`PROVISION_APP`], which creates the services' resources once the
 //! backends are ready.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use phase::{AppName, AppPlan, Probe, ProbeCheck, ProcessKind, ProcessPlan, RunnerKind, Source};
@@ -13,6 +14,7 @@ use phase::{AppName, AppPlan, Probe, ProbeCheck, ProcessKind, ProcessPlan, Runne
 #[cfg(test)]
 mod tests;
 
+use super::left_out::{LeftOut, left_out, narrowed};
 use super::{Inputs, Unrunnable, UnrunnableKind, app_name, app_ports, main_process, port_name};
 use crate::manifest::{Manifest, Process};
 use crate::provision::Spec;
@@ -52,44 +54,67 @@ pub(super) fn service_apps(inputs: &Inputs<'_>) -> Result<Vec<Planned>, Unrunnab
     if backends.is_empty() {
         return Ok(Vec::new());
     }
-    let mut apps = Vec::new();
-    for backend in &backends {
-        apps.push(match backend {
-            Backend::Services => services_app(inputs)?,
-            Backend::Rustack => super::native::aws_app(inputs)?,
-            Backend::Postgres => super::native::postgres_app(inputs)?,
-            Backend::Redis => super::native::redis_app(inputs)?,
-            Backend::Smtp => super::native::smtp_app(inputs)?,
-            Backend::Mysql => super::native::mysql_app(inputs)?,
-        });
-    }
+    let mut apps = backends
+        .into_iter()
+        .map(|backend| backend_app(inputs, backend))
+        .collect::<Result<Vec<_>, _>>()?;
     apps.push(provision_app(inputs)?);
     Ok(apps)
 }
 
-/// Returns the plan of the apps of the manifest's services alone, and the
-/// values of their variables, which an `up` that selects the services and
-/// no process or container runs. It plans no process or container, so no
-/// process's needs are checked and no other checkout is read.
+/// Returns the app of `backend`, which serves every service of its kinds in
+/// the manifest.
 ///
 /// # Errors
 ///
-/// Returns the errors of [`service_apps`], and [`Unrunnable`] when the
-/// apps break one of phase's plan rules.
-pub(crate) fn build_services(inputs: &Inputs<'_>) -> Result<super::Built, Unrunnable> {
+/// Returns [`Unrunnable`] when this machine cannot start the backend, such
+/// as when its program is not on `PATH`, and as [`service_apps`] does.
+pub(super) fn backend_app(inputs: &Inputs<'_>, backend: Backend) -> Result<Planned, Unrunnable> {
+    match backend {
+        Backend::Services => services_app(inputs),
+        Backend::Rustack => super::native::aws_app(inputs),
+        Backend::Postgres => super::native::postgres_app(inputs),
+        Backend::Redis => super::native::redis_app(inputs),
+        Backend::Smtp => super::native::smtp_app(inputs),
+        Backend::Mysql => super::native::mysql_app(inputs),
+    }
+}
+
+/// Returns the plan of the apps of the manifest's services alone, and the
+/// values of their variables, which an `up` that selects the services and
+/// no process or container runs, and the backends that the plan leaves out:
+/// those that this machine cannot start and that are not in `needed`. It
+/// plans no process or container, so no process's needs are checked and no
+/// other checkout is read.
+///
+/// # Errors
+///
+/// Returns the errors of [`left_out`] and [`service_apps`], and
+/// [`Unrunnable`] when the apps break one of phase's plan rules.
+pub(crate) fn build_services(
+    inputs: &Inputs<'_>,
+    needed: &BTreeSet<Backend>,
+) -> Result<(super::Built, Vec<LeftOut>), Unrunnable> {
+    let left = left_out(inputs, needed)?;
+    let manifest = narrowed(inputs.manifest, &left);
+    let inputs = &Inputs {
+        manifest: &manifest,
+        ..inputs.clone()
+    };
     let mut apps = Vec::new();
     let mut values = std::collections::BTreeMap::new();
     for (plan, vars) in service_apps(inputs)? {
         values.insert(plan.name.clone(), vars);
         apps.push(plan);
     }
-    super::finish(
+    let built = super::finish(
         inputs,
         apps,
         values,
         std::collections::BTreeMap::new(),
         crate::needs::Plan::default(),
-    )
+    )?;
+    Ok((built, left))
 }
 
 /// Returns the apps that `process` depends on for the services it needs:
@@ -188,7 +213,7 @@ pub(super) fn own_command(
 /// is ready once it writes [`SERVICES_READY`], after every listener is
 /// bound, and it receives no variable.
 fn services_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
-    let kinds: std::collections::BTreeSet<ServiceKind> = inputs
+    let kinds: BTreeSet<ServiceKind> = inputs
         .manifest
         .services
         .values()

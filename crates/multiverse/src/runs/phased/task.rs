@@ -1,5 +1,6 @@
 //! `mxv run`: prepares one task and runs it under one place from the
-//! machine's job limiter. The `listing` module lists a checkout's mise tasks.
+//! machine's job limiter. The `listing` module lists a checkout's mise tasks,
+//! and the `services` module says what the task's services need.
 //!
 //! [`Runs::prepare_task`] adds the task to the workspace's plan under the
 //! reserved app [`TASK_APP`](crate::phase_plan::TASK_APP), while the caller
@@ -38,12 +39,11 @@
 //!   by the limiter, and no record names the task. A record of the running
 //!   task, which a later mxv could end, would replace this.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use phase::{
-    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, Pending, PendingWhy, PhaseError,
-    ProcessName, WorkspaceId,
+    AppName, Cancel, ChildStatus, ExecIo, ExecRequest, PhaseError, ProcessName, WorkspaceId,
 };
 
 use super::exec::{AgentMarker, CommandEnd, EXEC_WAIT};
@@ -58,11 +58,13 @@ use crate::service::Service;
 use crate::store::Store;
 
 mod listing;
+mod services;
 #[cfg(test)]
 mod tests;
 
 use listing::MISE;
 pub use listing::{MiseListing, MiseTaskName};
+use services::ReceivedServices;
 
 /// Which services' variables a task receives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +92,10 @@ pub struct TaskStart {
     /// merged manifest, as [`TaskHome::own_ports`](crate::TaskHome) holds
     /// them.
     pub own_ports: BTreeMap<String, String>,
+    /// Whether the caller starts the services that the task receives, and
+    /// so needs each of their backends. It is true unless
+    /// [`TaskStart::without_starting_services`] is called.
+    pub starts_services: bool,
 }
 
 impl TaskStart {
@@ -108,7 +114,17 @@ impl TaskStart {
             argv,
             services,
             own_ports: BTreeMap::new(),
+            starts_services: true,
         }
+    }
+
+    /// Returns this task for a caller that starts no service. The task then
+    /// runs also when this machine cannot start a service whose variables it
+    /// receives.
+    #[must_use]
+    pub const fn without_starting_services(mut self) -> Self {
+        self.starts_services = false;
+        self
     }
 
     /// Returns this task with the ports `own_ports` of its own checkout.
@@ -162,11 +178,8 @@ pub struct PreparedTask<'a> {
     /// What the plan found about each unit, by unit name, such as the
     /// provided variables it left unset.
     notes: BTreeMap<String, Vec<ProcessNote>>,
-    /// The apps of the manifest's services when the task receives the
-    /// variables of at least one, and none otherwise.
-    services: Vec<AppName>,
-    /// The backends of the services whose variables the task receives.
-    backends: Vec<AppName>,
+    /// The services whose variables the task receives.
+    services: ReceivedServices,
 }
 
 impl std::fmt::Debug for PreparedTask<'_> {
@@ -187,45 +200,6 @@ impl PreparedTask<'_> {
     #[must_use]
     pub const fn notes(&self) -> &BTreeMap<String, Vec<ProcessNote>> {
         &self.notes
-    }
-
-    /// Returns what [`Runs::up`] would start or restart of the services
-    /// before the task can use them, in start order, and nothing when it
-    /// would change nothing or the task receives no service's variables. The
-    /// provisioning needs every backend of the workspace, so a task that
-    /// receives one service waits for all of them. It reads phase's run
-    /// record and the process table, and starts nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Busy`] when another command holds phase's lock, and
-    /// [`Error::Phase`] for another failure of phase.
-    pub fn pending(&self) -> Result<Vec<Pending>, Error> {
-        if self.services.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.runs
-            .phase
-            .pending(&self.built.plan, &self.services)
-            .map_err(|error| self.runs.phase_error(&self.id, error))
-    }
-
-    /// Returns the backends that are not running among those of the services
-    /// whose variables the task receives, in start order, for a caller that
-    /// names them and starts nothing. It leaves out a backend that runs from
-    /// older settings.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of [`PreparedTask::pending`].
-    pub fn stopped(&self) -> Result<Vec<AppName>, Error> {
-        Ok(self
-            .pending()?
-            .into_iter()
-            .filter(|pending| pending.why == PendingWhy::Start)
-            .map(|pending| pending.app)
-            .filter(|app| self.backends.contains(app))
-            .collect())
     }
 
     /// Waits for a place from `admission`, runs the task with the caller's
@@ -296,6 +270,11 @@ impl Runs {
     /// workspace's lock until this returns, and may release it before it
     /// runs the task.
     ///
+    /// The plan leaves out a backend that this machine cannot start, such as
+    /// one whose program is not on `PATH`, unless `task` receives one of its
+    /// services and the caller starts them. The ports and the task's
+    /// variables are those of the whole manifest.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::WrongLock`] when `lock` is not the lock of
@@ -311,7 +290,7 @@ impl Runs {
         task: TaskStart,
     ) -> Result<Result<PreparedTask<'_>, Unrunnable>, Error> {
         lock.check(&workspace.name)?;
-        let id = self.settled(store, workspace, manifest)?;
+        let settled = self.settled(store, workspace, manifest)?;
         let services: Vec<(&String, &Service)> = match &task.services {
             TaskServices::All => manifest.services.iter().collect(),
             TaskServices::Needs(names) => names
@@ -319,21 +298,11 @@ impl Runs {
                 .filter_map(|name| manifest.services.get_key_value(name))
                 .collect(),
         };
-        let backends = crate::service::backends(services.iter().map(|(_, service)| *service))
-            .into_iter()
-            .map(|backend| phase_plan::app_name(backend.app()))
-            .collect::<Result<Vec<_>, _>>();
-        let backends = match backends {
-            Ok(backends) => backends,
-            Err(unrunnable) => return Ok(Err(unrunnable)),
-        };
-        let received = if services.is_empty() {
-            Vec::new()
+        let received = crate::service::backends(services.iter().map(|(_, service)| *service));
+        let needed = if task.starts_services {
+            received.clone()
         } else {
-            match phase_plan::service_app_names(manifest) {
-                Ok(apps) => apps,
-                Err(unrunnable) => return Ok(Err(unrunnable)),
-            }
+            BTreeSet::new()
         };
         let entry = TaskEntry {
             root: &task.root,
@@ -342,19 +311,25 @@ impl Runs {
             services,
             own_ports: &task.own_ports,
         };
-        let inputs = self.inputs(workspace, &id, manifest);
+        let inputs = self.inputs(workspace, &settled.id, manifest);
         let BuiltTask {
             built,
             app,
             process,
-        } = match phase_plan::build_with_task(&inputs, &entry) {
+            left_out,
+        } = match phase_plan::build_with_task(&inputs, &entry, &needed) {
             Ok(built) => built,
+            Err(unrunnable) => return Ok(Err(unrunnable)),
+        };
+        let left_out = settled.stopped(left_out);
+        let services = match ReceivedServices::of(manifest, &received, &built, left_out) {
+            Ok(services) => services,
             Err(unrunnable) => return Ok(Err(unrunnable)),
         };
         let notes = built.notes.clone();
         Ok(Ok(PreparedTask {
             runs: self,
-            id,
+            id: settled.id,
             notes,
             built,
             app,
@@ -362,8 +337,7 @@ impl Runs {
             directory: task.root.join(&task.dir),
             argv: task.argv,
             workspace: workspace.name.clone(),
-            services: received,
-            backends,
+            services,
         }))
     }
 }

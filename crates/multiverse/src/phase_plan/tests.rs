@@ -1026,6 +1026,7 @@ fn task_plan_with(dir: &Path, own_ports: &BTreeMap<String, String>) -> Built {
             services: Vec::new(),
             own_ports,
         },
+        &BTreeSet::new(),
     )
     .unwrap()
     .built
@@ -1284,6 +1285,7 @@ fn a_task_receives_the_domain_and_each_route_but_no_host_or_url_of_its_own() {
             services: Vec::new(),
             own_ports: &own,
         },
+        &BTreeSet::new(),
     )
     .unwrap()
     .built;

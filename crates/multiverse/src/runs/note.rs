@@ -95,12 +95,19 @@ pub enum ProcessNote {
         /// command that stops it.
         message: String,
     },
+    /// `up` of a service left out the backend of another one, because this
+    /// machine cannot start it, such as when its program is not on `PATH`.
+    ServiceLeftOut {
+        /// mxv's sentence, which names the backend's app and why.
+        message: String,
+    },
 }
 
 impl ProcessNote {
     /// Returns the note's sentence, which phase writes for each note but
-    /// [`ProcessNote::ProvidedSkipped`], [`ProcessNote::DeployedUnreachable`]
-    /// and [`ProcessNote::Unconnected`], whose sentences mxv writes.
+    /// [`ProcessNote::ProvidedSkipped`], [`ProcessNote::DeployedUnreachable`],
+    /// [`ProcessNote::Unconnected`] and [`ProcessNote::ServiceLeftOut`], whose
+    /// sentences mxv writes.
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
@@ -113,7 +120,8 @@ impl ProcessNote {
             | Self::DeployedUnreachable { message, .. }
             | Self::Unconnected { message, .. }
             | Self::NotStarted { message, .. }
-            | Self::NotStopped { message, .. } => message,
+            | Self::NotStopped { message, .. }
+            | Self::ServiceLeftOut { message } => message,
         }
     }
 
@@ -130,6 +138,7 @@ impl ProcessNote {
                 | Self::Unconnected { .. }
                 | Self::NotStarted { .. }
                 | Self::NotStopped { .. }
+                | Self::ServiceLeftOut { .. }
         )
     }
 }

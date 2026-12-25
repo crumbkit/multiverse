@@ -67,6 +67,9 @@ impl Runs {
     /// says, so a service's name starts the services. When they select the
     /// services and no unit, phase runs a plan of mxv's own apps alone,
     /// which plans no process, and leaves every running process as it is.
+    /// That plan leaves out a backend that this machine cannot start and
+    /// that `names` do not select, such as one whose program is not on
+    /// `PATH`. Any other `up` needs every backend.
     ///
     /// phase starts each unit after the units it depends on are ready, and
     /// leaves one that already runs alone. A host process with a readiness
@@ -86,7 +89,9 @@ impl Runs {
     /// for a process that cannot start, and [`Error::Phase`] for another
     /// failure of phase.
     ///
-    /// When `up` fails after phase ran, `earlier` receives the notes of the
+    /// `earlier` receives a [`ProcessNote::ServiceLeftOut`] for each backend
+    /// that `up` left out and that does not run, whether `up` succeeds or
+    /// fails. When `up` fails after phase ran, it also receives the notes of the
     /// apps it reached, such as the processes it restarted, which keep
     /// running, and a warning for each app that it started and could not
     /// stop again. An `up` that succeeds puts its notes on each status.
@@ -116,12 +121,17 @@ impl Runs {
             Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown.into_name())),
         };
         let order = &selected.units;
-        let alone = selected.services_alone();
-        let (id, built) = self.prepared(store, workspace, manifest, alone)?;
-        let built = match built {
+        let (id, built) = if selected.services_alone() {
+            self.prepared_services(store, workspace, manifest, &selected.backends)?
+        } else {
+            let (id, built) = self.prepared(store, workspace, manifest)?;
+            (id, built.map(|built| (built, Vec::new())))
+        };
+        let (built, services_left_out) = match built {
             Ok(built) => built,
             Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
         };
+        earlier.extend(services_left_out);
         // Each unit's secrets are read before phase starts anything, so a
         // unit whose required secret has no value is left out, with the
         // units that depend on it, and every other unit starts. phase
@@ -145,11 +155,14 @@ impl Runs {
             .cloned()
             .collect();
         // A command line that names no unit, or names a service, starts
-        // mxv's own apps too, as `Selection::All` would.
+        // mxv's own apps too, as `Selection::All` would, but for a backend
+        // that the plan leaves out.
         let mut chosen = starting.clone();
         if !selected.backends.is_empty() {
             match phase_plan::service_app_names(manifest) {
-                Ok(apps) => chosen.extend(apps),
+                Ok(apps) => {
+                    chosen.extend(apps.into_iter().filter(|app| built.plan.app(app).is_some()));
+                }
                 Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
             }
         }
