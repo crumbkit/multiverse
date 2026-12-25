@@ -105,7 +105,8 @@ impl UnitSecrets {
                     store: read.store().to_owned(),
                     reference: read.reference().to_owned(),
                     source: declared.source.clone(),
-                    file: declared.chosen_by.clone(),
+                    // The person reads the path without the `.` of a `cwd`.
+                    file: declared.chosen_by.components().collect(),
                     required: matches!(declared.fallback, Fallback::Required),
                     from: missing.place().cloned(),
                 })
