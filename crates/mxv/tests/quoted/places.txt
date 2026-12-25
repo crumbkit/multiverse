@@ -890,15 +890,11 @@ mxv/src/calls.rs | value | 1 | words.first().map_or("", String::as_str)
 mxv/src/clean.rs | name | 1 | candidate.workspace.name
 mxv/src/clean.rs | words | 1 | declared.join(", ")
 mxv/src/clean.rs | number | 1 | workspaces_text(picked.len())
-mxv/src/clean/archiving.rs | number | 1 | Age::compact(*after)
-mxv/src/clean/archiving.rs | number | 1 | Age::compact(*age)
 mxv/src/clean/archiving.rs | number | 1 | Size(derived)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.archived_bytes)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.cleaned)
 mxv/src/clean/archiving.rs | number | 1 | Size(total)
-mxv/src/clean/archiving.rs | words | 1 | bases
 mxv/src/clean/archiving.rs | name | 1 | candidate.workspace.name
-mxv/src/clean/archiving.rs | system | 1 | error
 mxv/src/clean/archiving.rs | words | 1 | failure
 mxv/src/clean/archiving.rs | words | 1 | first.join(", ")
 mxv/src/clean/archiving.rs | words | 1 | frees
@@ -907,10 +903,14 @@ mxv/src/clean/archiving.rs | number | 1 | line
 mxv/src/clean/archiving.rs | name | 1 | names.join(", ")
 mxv/src/clean/archiving.rs | words | 1 | one
 mxv/src/clean/archiving.rs | words | 1 | reason
-mxv/src/clean/archiving.rs | words | 2 | self.short()
 mxv/src/clean/archiving.rs | number | 1 | super::workspaces_text(self.archived)
 mxv/src/clean/archiving.rs | words | 1 | why
-mxv/src/clean/archiving.rs | words | 1 | why.short()
+mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*after)
+mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*age)
+mxv/src/clean/archiving/plan.rs | words | 1 | bases
+mxv/src/clean/archiving/plan.rs | system | 1 | error
+mxv/src/clean/archiving/plan.rs | words | 2 | self.short()
+mxv/src/clean/archiving/plan.rs | words | 1 | why.short()
 mxv/src/clean/candidate.rs | number | 1 | Age::compact(elapsed)
 mxv/src/clean/candidate.rs | number | 1 | Age::compact(idle)
 mxv/src/clean/candidate.rs | number | 2 | Size(limit)
