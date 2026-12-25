@@ -4,14 +4,17 @@
 
 #![expect(clippy::disallowed_methods, reason = "the tests read the real clock")]
 
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::oneshot::provisioning_app;
 use super::{Env, World, container_app, host_app, name, outcome, plan};
+use crate::cancel::Cancel;
 use crate::engine::run::recorded_end::MOST_WAIT;
 use crate::engine::run::{Pending, PendingWhy};
 use crate::error::PhaseError;
 use crate::name::AppName;
+use crate::phase::UpDeadlines;
 use crate::plan::probe::{Probe, ProbeCheck};
 use crate::plan::{AppPlan, Plan};
 use crate::record::run::{Ended, EntryState, Exit, ObjectKey};
@@ -350,26 +353,40 @@ fn patient_db() -> Plan {
 #[test]
 fn up_returns_the_failure_of_a_process_that_ended_once_its_keeper_has_recorded_the_end() {
     let world = cut_off_start_of(&patient_db());
-    world.host.ends_after_looks("db/server", 20, true);
+    world.host.ends_after_looks("db/server", 10, true);
     let state = world.state.path().to_path_buf();
-    // The keeper's writer waits for the lock that `up` holds, and is slow.
+    let (follows, followed) = mpsc::channel();
+    world.host.state.borrow_mut().follows = Some(follows);
+    // The keeper's writer waits for the lock that `up` holds, and is slow. It
+    // asks for the lock only once `up` has it, and ends when `up` returned
+    // without following the log.
     let keeper = std::thread::spawn(move || {
-        let store = RunStore::new(&state);
-        while Journal::open(&store, &workspace(), Duration::ZERO).is_ok() {
-            std::thread::yield_now();
+        if followed.recv().is_err() {
+            return;
         }
+        let store = RunStore::new(&state);
         let mut journal = Journal::open(&store, &workspace(), Duration::from_secs(60)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let key = ObjectKey::Process(name("db"), name("server"));
         let ended = Ended::by_itself(Some(Exit::Code(7)));
         journal.stopped_after(&key, ended).unwrap();
     });
+    let mut engine = world.engine();
+    engine.settings.lock_wait = Duration::from_secs(60);
+    let late = Instant::now() + Duration::from_secs(60);
 
-    let report = world
-        .up(&patient_db(), &Selection::All, &Env::default())
+    let report = engine
+        .up(
+            &patient_db(),
+            &Selection::All,
+            &Env::default(),
+            UpDeadlines::new(late, late),
+            &Cancel::new(),
+        )
         .unwrap();
     let record = world.record().unwrap();
 
+    world.host.state.borrow_mut().follows = None;
     keeper.join().unwrap();
     assert_eq!(
         outcome(&report, "db"),

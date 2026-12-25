@@ -9,6 +9,7 @@ use std::io;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime};
 
 use tempfile::TempDir;
@@ -118,6 +119,9 @@ struct HostState {
     gone_after_looks: Option<(u32, BTreeSet<u32>)>,
     /// The position of each log that the engine followed from one.
     followed_after: Vec<u64>,
+    /// Hears of each follow of a log, which the engine makes only while it
+    /// holds the lifecycle lock.
+    follows: Option<Sender<()>>,
     /// What listens on each port.
     listeners: BTreeMap<u16, Listener>,
     /// The run record as it was at each launch.
@@ -335,6 +339,9 @@ impl HostRunner for FakeHost {
 
     fn follow_log(&self, log: &Path, position: u64) -> Result<FollowedLog, PhaseError> {
         self.state.borrow_mut().followed_after.push(position);
+        if let Some(follows) = &self.state.borrow().follows {
+            follows.send(()).unwrap();
+        }
         let name = log.file_name().unwrap().to_string_lossy().into_owned();
         let lines = self
             .state
