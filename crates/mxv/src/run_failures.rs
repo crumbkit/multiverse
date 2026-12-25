@@ -156,6 +156,8 @@ pub(crate) enum RunFailure {
         log: Option<Box<Path>>,
         /// Which operation started the process.
         started_by: StartedBy,
+        /// The running units that depend on it, or none when mxv stopped it.
+        needed_by: Vec<String>,
     },
     /// Another program answered on a process's readiness port.
     ForeignListener {
@@ -175,6 +177,8 @@ pub(crate) enum RunFailure {
         log: Option<Box<Path>>,
         /// Which operation started the process.
         started_by: StartedBy,
+        /// The running units that depend on it, or none when mxv stopped it.
+        needed_by: Vec<String>,
     },
     /// A descendant of a process that left the process's group held its
     /// listen port, so `up` stopped both.

@@ -25,6 +25,8 @@ pub(super) struct Failed<'a> {
     pub(super) started_by: StartedBy,
     /// Its log file, or `None` for a container.
     pub(super) log: Option<PathBuf>,
+    /// The running units that depend on it, or none when phase stopped it.
+    pub(super) needed_by: Vec<String>,
 }
 
 impl Runs {
@@ -40,6 +42,7 @@ impl Runs {
             problem,
             started_by,
             log,
+            needed_by,
         } = failed;
         let number = |port: &str| workspace.ports.get(port).copied().unwrap_or_default();
         Ok(match problem {
@@ -73,6 +76,7 @@ impl Runs {
                 pid: holders.first().copied(),
                 log,
                 started_by,
+                needed_by,
             },
             StartProblem::NotReady { waited, .. } => {
                 let ready = manifest.unit(unit).and_then(Unit::ready);
@@ -82,6 +86,7 @@ impl Runs {
                     timeout: ready.map_or(*waited, |ready| ready.timeout),
                     log,
                     started_by,
+                    needed_by,
                 }
             }
             _ => {

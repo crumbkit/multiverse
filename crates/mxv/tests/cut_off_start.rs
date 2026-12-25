@@ -169,6 +169,24 @@ fn runs(pid: u64) -> bool {
         .success()
 }
 
+/// Sends `SIGKILL` to the process `pid`.
+fn kill(pid: u64) {
+    let killed = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+}
+
+/// Waits until `done` holds, and fails with `what` after [`MOST_WAIT`].
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + MOST_WAIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Returns what `output` wrote to standard error.
 fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap()
@@ -275,7 +293,7 @@ fn an_exit_during_the_wait_for_a_process_from_a_cut_off_start_names_no_signal_an
     let pid = setup.cut_off(&["up", "-w", NAME], "api");
 
     let output = setup.mxv(&["up", "-w", NAME]);
-    // The step works at the moment the person can first run it.
+    // The first `mxv status` after the failure already shows the exit.
     let row = setup.row("api");
 
     let shown = stderr(&output);
@@ -320,4 +338,39 @@ fn a_service_from_a_cut_off_run_that_exits_during_the_wait_runs_no_task_and_name
     assert!(!shown.contains("signal"), "{shown}");
     assert!(!setup.checkout().join("ran").exists());
     assert!(!runs(pid));
+}
+
+#[test]
+fn the_printed_mxv_down_names_the_running_units_that_depend_on_the_process_and_stops_them_all() {
+    let ready = |name: &str| format!("echo ready; touch ../../../{name}; exec sleep 300");
+    let setup = Setup::new(&format!(
+        "[processes.db]\nargv = [\"sh\", \"-c\", \". ./db.sh\"]\nready = {{ log = \"^ready$\", timeout_seconds = 3 }}\n[processes.web]\nargv = [\"sh\", \"-c\", \"{}\"]\nready = {{ log = \"^ready$\", timeout_seconds = 20 }}\ndepends_on = [\"db\"]\n",
+        ready("web")
+    ));
+    let script = setup.checkout().join("db.sh");
+    fs::write(&script, ready("db")).unwrap();
+    let output = setup.mxv(&["up", "-w", NAME]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let web = setup.row("web")["pid"].as_u64().unwrap();
+    let first = setup.row("db")["pid"].as_u64().unwrap();
+    // db ends while web runs, and its next start never becomes ready.
+    fs::write(&script, "touch ../../../runs; exec sleep 300").unwrap();
+    kill(first);
+    wait_for("db still runs", || !runs(first));
+    let db = setup.cut_off(&["up", "-w", NAME], "db");
+    assert_ne!(db, first);
+
+    let output = setup.mxv(&["up", "-w", NAME]);
+
+    let shown = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{shown}");
+    assert!(shown.contains("mxv::process::not_ready"), "{shown}");
+    assert!(shown.contains("web, stop"), "{shown}");
+    assert!(runs(db) && runs(web), "{shown}");
+    let line = format!("mxv down --workspace {NAME} web db");
+    assert!(shown.contains(&format!("`{line}`")), "{shown}");
+    let words: Vec<&str> = line.split(' ').skip(1).collect();
+    let output = setup.mxv(&words);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!runs(db) && !runs(web));
 }

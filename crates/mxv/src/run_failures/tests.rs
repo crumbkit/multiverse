@@ -297,9 +297,17 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
             seconds: 60,
             log,
             started_by,
+            needed_by: Vec::new(),
         });
     }
-    for started_by in [StartedBy::ThisOperation, StartedBy::EarlierOperation] {
+    for (started_by, needed_by) in [
+        (StartedBy::ThisOperation, vec![]),
+        (StartedBy::EarlierOperation, vec![]),
+        (
+            StartedBy::EarlierOperation,
+            vec![owned("api"), owned("worker")],
+        ),
+    ] {
         for pid in [None, Some(42)] {
             cases.push(RunFailure::ForeignListener {
                 workspace: owned("triage"),
@@ -309,6 +317,7 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
                 pid,
                 log: log(),
                 started_by,
+                needed_by: needed_by.clone(),
             });
         }
     }
@@ -589,6 +598,7 @@ fn a_oneshot_past_its_limit_is_named_with_the_limit_and_its_log_and_no_port() {
         seconds: 60,
         log: Some(Path::new("/state/logs/drive/app-seed.main.log").into()),
         started_by: StartedBy::ThisOperation,
+        needed_by: Vec::new(),
     };
 
     assert_eq!(failure.code().as_str(), "mxv::process::not_ready");
@@ -677,6 +687,7 @@ fn not_ready(waited: Waited, started_by: StartedBy) -> String {
         seconds: 180,
         log: Some(Path::new("/state/redis.log").into()),
         started_by,
+        needed_by: Vec::new(),
     }
     .to_string()
 }
@@ -705,6 +716,7 @@ fn a_foreign_listener_message_says_that_a_process_of_an_earlier_command_keeps_ru
                 pid,
                 log: None,
                 started_by,
+                needed_by: Vec::new(),
             }
             .to_string()
         };

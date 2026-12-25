@@ -94,12 +94,13 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             process,
             log,
             started_by,
+            needed_by,
             ..
         } => left_running(
             start_failed(workspace, process, log.as_deref()),
             *started_by,
             workspace,
-            process,
+            (process, needed_by),
         ),
         RunFailure::ForeignListener {
             workspace,
@@ -107,12 +108,13 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             number,
             pid,
             started_by,
+            needed_by,
             ..
         } => left_running(
             foreign_listener(process, *number, *pid),
             *started_by,
             workspace,
-            process,
+            (process, needed_by),
         ),
         RunFailure::DetachedListener { process, .. } => retry_after(format!(
             "make {process} keep the program that listens in its own process group, such as by running the program in the foreground without detaching it"
@@ -211,20 +213,35 @@ fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
 
 /// Returns `steps`, and after them the `mxv down` of the unit `process` of
 /// `workspace` when an earlier command started it, because it keeps running.
-/// The stop loses what the unit holds in memory, so a person decides on it.
-fn left_running(steps: Steps, started_by: StartedBy, workspace: &str, process: &str) -> Steps {
+/// The command names the running units `needed_by` that depend on it too, as
+/// the refusal of a `mxv down` without them does. The stop loses what the
+/// units hold in memory, so a person decides on it.
+fn left_running(
+    steps: Steps,
+    started_by: StartedBy,
+    workspace: &str,
+    (process, needed_by): (&String, &[String]),
+) -> Steps {
     if started_by != StartedBy::EarlierOperation {
         return steps;
     }
-    steps.or(Recovery::after(
+    let why = if needed_by.is_empty() {
         format!(
-            "let a person decide whether {process} stops, because the command stops it and what it holds only in memory goes; {CONTAINER_GOES}"
-        ),
-        Then::Terminal(
-            Call::new(&["down"])
-                .value("workspace", workspace)
-                .value("processes", process),
-        ),
+            "let a person decide whether {process} stops, because the command stops it and what it holds only in memory goes"
+        )
+    } else {
+        format!(
+            "let a person decide whether {process} and the running units that depend on it, {}, stop, because the command stops them all and what they hold only in memory goes",
+            needed_by.join(", ")
+        )
+    };
+    let down = needed_by.iter().chain([process]).fold(
+        Call::new(&["down"]).value("workspace", workspace),
+        |call, unit| call.value("processes", unit),
+    );
+    steps.or(Recovery::after(
+        format!("{why}; {CONTAINER_GOES}"),
+        Then::Terminal(down),
     ))
 }
 

@@ -180,6 +180,7 @@ pub(super) fn start(
             pid,
             log,
             started_by,
+            needed_by,
         } => Err(RunFailure::ForeignListener {
             workspace,
             process,
@@ -188,6 +189,7 @@ pub(super) fn start(
             pid,
             log: log.map(PathBuf::into_boxed_path),
             started_by,
+            needed_by,
         }
         .into()),
         UpOutcome::DetachedListener {
@@ -211,6 +213,7 @@ pub(super) fn start(
             timeout,
             log,
             started_by,
+            needed_by,
         } => Err(RunFailure::NotReady {
             workspace,
             process,
@@ -218,6 +221,7 @@ pub(super) fn start(
             seconds: timeout.as_secs(),
             log: log.map(PathBuf::into_boxed_path),
             started_by,
+            needed_by,
         }
         .into()),
     }

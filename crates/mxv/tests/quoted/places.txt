@@ -651,6 +651,10 @@ multiverse/src/runs/phased/needs_met.rs | value | 1 | authority.get(at + 1..).un
 multiverse/src/runs/phased/needs_met.rs | value | 1 | number
 multiverse/src/runs/phased/needs_met.rs | value | 1 | scheme
 multiverse/src/runs/phased/needs_met.rs | value | 1 | tail
+multiverse/src/runs/phased/rollback.rs | name | 1 | by.join(" ")
+multiverse/src/runs/phased/rollback.rs | name | 1 | by.join(", ")
+multiverse/src/runs/phased/rollback.rs | name | 1 | named
+multiverse/src/runs/phased/rollback.rs | words | 1 | stops
 multiverse/src/runs/phased/rollback.rs | words | 1 | printable(&reason)
 multiverse/src/runs/phased/rollback.rs | name | 2 | unit
 multiverse/src/runs/phased/rollback.rs | name | 1 | workspace
@@ -1380,10 +1384,12 @@ mxv/src/run_failures/ready.rs | words | 4 | then
 mxv/src/run_failures/ready.rs | name | 2 | unit
 mxv/src/run_failures/recovery.rs | name | 1 | holders.join(" and ")
 mxv/src/run_failures/recovery.rs | words | 1 | if declined { "its question" } else { "this error" }
+mxv/src/run_failures/recovery.rs | name | 1 | needed_by.join(", ")
 mxv/src/run_failures/recovery.rs | number | 2 | number
 mxv/src/run_failures/recovery.rs | number | 6 | pid
-mxv/src/run_failures/recovery.rs | name | 7 | process
+mxv/src/run_failures/recovery.rs | name | 8 | process
 mxv/src/run_failures/recovery.rs | value | 1 | repair
+mxv/src/run_failures/recovery.rs | words | 1 | why
 mxv/src/run_failures/recovery.rs | name | 1 | workspace
 mxv/src/run_failures/secrets.rs | name | 6 | from
 mxv/src/run_failures/secrets.rs | words | 1 | gives

@@ -55,6 +55,7 @@ const CONTAINERS_RAN: &str = ".containers";
 
 mod build;
 mod databases;
+mod dependants;
 mod exec;
 mod grants;
 mod needs_met;
@@ -903,7 +904,7 @@ impl Runs {
         if let Some(failed) = failed {
             earlier.extend(planned.into_values().flatten());
             earlier.extend(notes_of(&report).into_values().flatten());
-            earlier.extend(self.roll_back_phase(&workspace.name, &id, &report));
+            earlier.extend(self.roll_back_phase(workspace, manifest, &id, &report));
             return failed;
         }
         let rows = self.phase_rows(workspace, Some(manifest))?;
@@ -995,11 +996,17 @@ impl Runs {
                     ..
                 } => {
                     let log = self.phase_log(id, manifest, unit);
+                    let needed_by = if started_by.is_this_operation() {
+                        Vec::new()
+                    } else {
+                        self.dependants(workspace, manifest, id, unit)
+                    };
                     let failed = Failed {
                         unit,
                         problem,
                         started_by: *started_by,
                         log,
+                        needed_by,
                     };
                     return Ok(Some(self.start_problem(workspace, manifest, failed)?));
                 }
@@ -1195,15 +1202,7 @@ impl Runs {
         rows: &BTreeMap<String, StatusRow>,
         names: &[String],
     ) -> Result<BTreeMap<String, StillNeeded>, Error> {
-        let running: BTreeSet<AppName> = rows
-            .iter()
-            .filter(|(_, row)| row.state.may_run())
-            .filter_map(|(name, _)| app(name))
-            .collect();
-        let needed = self
-            .phase
-            .needed_by(id, &running)
-            .map_err(|error| self.phase_error(id, error))?;
+        let needed = self.needed_by_running(id, rows)?;
         let named: BTreeSet<&str> = names.iter().map(String::as_str).collect();
         // The running units that need `name` and that `down` does not stop
         // while it keeps `kept`.

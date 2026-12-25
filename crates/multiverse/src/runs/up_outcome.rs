@@ -77,6 +77,9 @@ pub enum UpOutcome {
         /// Which operation started the process. `up` stopped one that it
         /// started, and one from an earlier operation keeps running.
         started_by: StartedBy,
+        /// The running units that depend on it, which a `mxv down` of it has
+        /// to name too, or none when `up` stopped it.
+        needed_by: Vec<String>,
     },
     /// The listen port answered, and the process that holds it descends
     /// from the process's shell but left the process group, as a daemon
@@ -109,6 +112,9 @@ pub enum UpOutcome {
         log: Option<PathBuf>,
         /// Which operation started the process.
         started_by: StartedBy,
+        /// The running units that depend on it, which a `mxv down` of it has
+        /// to name too, or none when `up` stopped it.
+        needed_by: Vec<String>,
     },
     /// phase cannot run the manifest.
     Unrunnable(crate::phase_plan::Unrunnable),

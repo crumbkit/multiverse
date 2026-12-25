@@ -165,8 +165,8 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             PortTaken { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, holders = vec![checked::<AppName>()] }
             UnknownPort { workspace: WorkspaceName, port }
             Exited { workspace: WorkspaceName, process: AppName, code = Some(1), signal = none(), log = none(), started_by = StartedBy::EarlierOperation }
-            NotReady { workspace: WorkspaceName, process: AppName, waited = Box::new(Waited::Log { pattern: unusual() }), seconds = 1, log = none(), started_by = StartedBy::EarlierOperation }
-            ForeignListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = none(), log = none(), started_by = StartedBy::EarlierOperation }
+            NotReady { workspace: WorkspaceName, process: AppName, waited = Box::new(Waited::Log { pattern: unusual() }), seconds = 1, log = none(), started_by = StartedBy::EarlierOperation, needed_by = vec![checked::<AppName>()] }
+            ForeignListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = none(), log = none(), started_by = StartedBy::EarlierOperation, needed_by = vec![checked::<AppName>()] }
             DetachedListener { workspace: WorkspaceName, process: AppName, port: PortName, number = 1, pid = 1, log = none() }
             Unstoppable { process: AppName, pid = 1, unverified = true, not_started = vec![checked::<AppName>()] }
             Running { workspace: WorkspaceName, processes = vec![checked::<AppName>()] }

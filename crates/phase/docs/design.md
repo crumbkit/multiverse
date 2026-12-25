@@ -1211,7 +1211,10 @@ environment value.
   the probe or the start grace, records the readiness and starts nothing.
   A `log` probe then reads the log from `log_start`, so a line of an
   earlier start does not count. A process that does not become ready
-  fails the `up` and keeps running. A container is not waited for again.
+  fails the `up` and keeps running. When it ends during the wait, only its
+  keeper can read how. `up` then releases the lock and waits at most 5
+  seconds until the keeper has recorded the end, so `status` shows it once
+  `up` has failed. A container is not waited for again.
 - phase's own start of a process or a container clears it, and so does a
   keeper's restart. A keeper does not run the readiness probe, so a
   process that has one counts as not ready after a restart until the next
