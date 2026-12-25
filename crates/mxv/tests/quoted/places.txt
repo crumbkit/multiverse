@@ -637,20 +637,20 @@ multiverse/src/repo_url.rs | value | 1 | separator
 multiverse/src/repo_url.rs | value | 1 | user
 multiverse/src/runs.rs | name | 1 | name
 multiverse/src/runs.rs | name | 1 | port
-multiverse/src/runs/phased.rs | name | 1 | item.app
-multiverse/src/runs/phased.rs | name | 1 | item.process
-multiverse/src/runs/phased.rs | name | 1 | name
-multiverse/src/runs/phased.rs | name | 2 | needs
 multiverse/src/runs/phased.rs | words | 1 | reason
-multiverse/src/runs/phased.rs | name | 2 | unit
-multiverse/src/runs/phased.rs | words | 2 | what
 multiverse/src/runs/phased/build/commands.rs | value | 1 | step.command.words().join(" ")
 multiverse/src/runs/phased/build/commands.rs | name | 2 | step.process
 multiverse/src/runs/phased/build/secrets.rs | system | 2 | error
+multiverse/src/runs/phased/down.rs | name | 1 | name
+multiverse/src/runs/phased/forget.rs | name | 1 | item.app
+multiverse/src/runs/phased/forget.rs | name | 1 | item.process
+multiverse/src/runs/phased/forget.rs | words | 2 | what
 multiverse/src/runs/phased/needs_met.rs | value | 1 | authority.get(at + 1..).unwrap_or_default()
 multiverse/src/runs/phased/needs_met.rs | value | 1 | number
 multiverse/src/runs/phased/needs_met.rs | value | 1 | scheme
 multiverse/src/runs/phased/needs_met.rs | value | 1 | tail
+multiverse/src/runs/phased/not_started.rs | name | 2 | needs
+multiverse/src/runs/phased/not_started.rs | name | 2 | unit
 multiverse/src/runs/phased/rollback.rs | name | 1 | by.join(" ")
 multiverse/src/runs/phased/rollback.rs | name | 1 | by.join(", ")
 multiverse/src/runs/phased/rollback.rs | name | 1 | named

@@ -3,13 +3,25 @@
 
 use phase::{AppOutcome, Report, Selection, Target, WorkspaceId};
 
-use super::started_from_nothing;
 use crate::clock;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::printable::printable;
 use crate::record::Workspace;
 use crate::runs::{ProcessNote, Runs};
+
+/// Returns the apps of `report` that a failed `up` rolls back.
+pub(super) fn started_from_nothing(report: &Report) -> Vec<Target> {
+    report
+        .apps
+        .iter()
+        .filter(|app| matches!(app.outcome, AppOutcome::Started))
+        .map(|app| Target {
+            app: app.app.clone(),
+            process: None,
+        })
+        .collect()
+}
 
 impl Runs {
     /// Stops the apps that a failed `up` started from nothing, as its
