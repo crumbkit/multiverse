@@ -269,6 +269,46 @@ fn a_starmap_file_that_does_not_parse_fails_with_starmap_invalid_and_names_its_u
     assert_eq!(failure.unit.as_deref(), Some("web"));
 }
 
+#[test]
+fn a_starmap_file_with_a_spec_key_fails_with_pointer_chain_or_pointer_declares_and_never_reads_its_path()
+ {
+    // A `spec` path with a control character, which starmap's pointer
+    // parser refuses as a bad path, so the test fails if mxv's parser ever
+    // reads the path of a pointer.
+    for (text, code, other) in [
+        (
+            "spec = \"other\u{7}.toml\"\n",
+            "starmap::spec::pointer_chain",
+            "starmap::spec::pointer_declares",
+        ),
+        (
+            "spec = \"other\u{7}.toml\"\n\n[variables.X]\npurpose = \"A value.\"\n",
+            "starmap::spec::pointer_declares",
+            "starmap::spec::pointer_chain",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = checkout(
+            dir.path(),
+            &[
+                (
+                    "mxv.toml",
+                    "version = 1\n[processes.web]\nargv = [\"true\"]\n",
+                ),
+                ("starmap.toml", text),
+            ],
+        );
+        let failure = unit_variables(&manifest, dir.path(), Mode::Local).unwrap_err();
+        assert!(
+            matches!(&failure.kind, crate::UnrunnableKind::StarmapInvalid { .. }),
+            "{failure:?}"
+        );
+        assert!(failure.message.contains(code), "{failure:?}");
+        assert!(!failure.message.contains(other), "{failure:?}");
+        assert!(!failure.message.contains("bad_path"), "{failure:?}");
+    }
+}
+
 /// Binds that name a unit and one of its ports: the server's own admin
 /// port, a unit of another checkout, a unit of the workspace's manifest and
 /// a port that the named unit does not have.
