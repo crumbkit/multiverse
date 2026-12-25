@@ -99,20 +99,29 @@ workspace may need to act on.
   - The other accessors, the constructors and the printed text stay.
 - mxv-phase: `AppName` implements `Borrow<str>`, so a map keyed by app names
   is read with a text.
+- mxv-phase: `app_volume_labels` returns the volume's own label first in every
+  build. A build without the `sandbox` feature returned the labels in the
+  order of their names before.
 - multiverse: the names of processes and containers are `phase::AppName` in
   place of `String`: the keys of `Manifest::processes`, `containers` and
   `declared_by`, the `depends_on` of `Process`, `Container` and `Unit`,
   `Permissions::connect` and `Selected::units`.
-- multiverse: `Manifest::start_order` and `Manifest::selection` fail with
-  `UnknownUnit`, whose `name` is the name as the caller gave it, in place of a
-  `String`. `Manifest::units_in_order` returns every unit in start order and
+- multiverse: `Manifest::start_order` returns a `Vec<AppName>` in place of a
+  `Vec<String>`. It and `Manifest::selection` fail with `UnknownUnit`, whose
+  `name` is the name as the caller gave it, in place of a `String`.
+  `Manifest::units_in_order` returns every unit in start order and
   cannot fail.
 - multiverse: `Manifest::renamed` is gone. `Joined::add_prefixed` adds the
   names of a checkout's manifest with the prefix of its folder.
 - multiverse: `Workspace::manifest` of a workspace with several checkouts
   fails with `ManifestProblem::Unrunnable` when a merged name of a unit is one
   that phase cannot run, such as `_web-api` of a checkout in the folder
-  `_web`. mxv makes no such folder, and `mxv up` refused the name before.
+  `_web`. mxv makes no workspace of several checkouts with such a folder, and
+  `mxv up` refused the name before.
+- multiverse: `Manifest::parse_joining` and `Workspace::workspace_manifest`
+  leave out of `depends_on` and `Permissions::connect` a unit of another
+  checkout whose merged name phase cannot run, such as one over 64 bytes.
+  Before, they kept the name.
 
 ### Fixed
 
