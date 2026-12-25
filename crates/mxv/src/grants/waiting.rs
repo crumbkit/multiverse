@@ -1,11 +1,13 @@
 //! Finds the repositories that the selected workspaces wait on, each once,
 //! and the workspaces left out with why.
 
-use multiverse::{Granting, PermissionAsk, Runs, Store, Workspace, WorkspaceState};
+use multiverse::{Granting, Runs, Store, Workspace, WorkspaceState};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::Selected;
+use super::waits::Waits;
+use crate::clean::record_name;
 use crate::failures::MxvFailure;
 use crate::processes::refuse_unfinished;
 
@@ -19,15 +21,6 @@ pub(crate) struct Waiting {
     pub(super) skipped: Vec<Skipped>,
 }
 
-/// One repository that waits, with the workspaces that wait on it.
-#[derive(Debug)]
-pub(super) struct Waits {
-    /// What the units of every listed workspace of the repository ask for.
-    pub(super) ask: PermissionAsk,
-    /// The workspaces, in name order.
-    pub(super) workspaces: Vec<String>,
-}
-
 /// A workspace that `mxv grant` left out, and why.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct Skipped {
@@ -38,26 +31,21 @@ pub(crate) struct Skipped {
 }
 
 impl Waiting {
-    /// Adds the ask of `workspace` to the repository it names, or lists
-    /// the repository when it is new.
-    fn add(&mut self, ask: PermissionAsk, workspace: String) {
-        for waits in &mut self.repositories {
-            if waits.ask.merge(&ask) {
-                waits.workspaces.push(workspace);
-                return;
-            }
+    /// Adds `waits` to that of the same repositories, or lists it when they
+    /// are new.
+    fn add(&mut self, waits: Waits) {
+        let mut waits = Some(waits);
+        for listed in &mut self.repositories {
+            waits = waits.and_then(|waits| listed.merge(waits));
         }
-        self.repositories.push(Waits {
-            ask,
-            workspaces: vec![workspace],
-        });
+        self.repositories.extend(waits);
     }
 
     /// Returns the names of the repositories, in order.
     pub(super) fn names(&self) -> Vec<String> {
         self.repositories
             .iter()
-            .map(|waits| waits.ask.repository().to_owned())
+            .map(|waits| waits.repository().to_owned())
             .collect()
     }
 
@@ -66,7 +54,8 @@ impl Waiting {
     pub(super) fn sentences(&self) -> Vec<String> {
         self.repositories
             .iter()
-            .flat_map(|waits| waits.ask.growth().sentences())
+            .filter_map(Waits::growth)
+            .flat_map(multiverse::phase::Growth::sentences)
             .collect()
     }
 
@@ -81,20 +70,30 @@ impl Waiting {
 }
 
 /// Returns the workspaces that `selected` names, each read from `store`:
-/// every live workspace, or each named one.
+/// every live workspace, or each named one, and for every live workspace each
+/// record that cannot be read, which may be one's, with why.
 ///
 /// # Errors
 ///
 /// Returns [`MxvFailure::NotFound`] when a named workspace has no record,
 /// and the failure of a record that cannot be read.
-fn selected_workspaces(store: &Store, selected: &Selected) -> Result<Vec<Workspace>, MxvFailure> {
-    match selected {
-        Selected::All => Ok(store
-            .list()?
-            .workspaces
-            .into_iter()
-            .filter(|workspace| workspace.state() == WorkspaceState::Live)
-            .collect()),
+fn selected_workspaces(
+    store: &Store,
+    selected: &Selected,
+) -> Result<(Vec<Workspace>, Vec<Skipped>), MxvFailure> {
+    let workspaces: Result<Vec<Workspace>, MxvFailure> = match selected {
+        Selected::All => {
+            let records = store.list()?;
+            let live = records
+                .workspaces
+                .into_iter()
+                .filter(|workspace| workspace.state() == WorkspaceState::Live);
+            let unread = records.problems.into_iter().map(|problem| Skipped {
+                workspace: record_name(&problem),
+                reason: MxvFailure::from(problem).to_string(),
+            });
+            return Ok((live.collect(), unread.collect()));
+        }
         Selected::Named(names) => names
             .iter()
             .map(|name| {
@@ -103,7 +102,8 @@ fn selected_workspaces(store: &Store, selected: &Selected) -> Result<Vec<Workspa
                 })
             })
             .collect(),
-    }
+    };
+    Ok((workspaces?, Vec::new()))
 }
 
 /// Returns the repositories that the workspaces of `selected` wait on, each
@@ -123,36 +123,39 @@ pub(crate) fn waiting(
     selected: &Selected,
     save_ids: bool,
 ) -> Result<Waiting, MxvFailure> {
-    let mut waiting = Waiting::default();
-    for workspace in selected_workspaces(store, selected)? {
-        let name = workspace.name.to_string();
-        match ask_of(runs, store, &workspace, save_ids)? {
+    let (mut workspaces, skipped) = selected_workspaces(store, selected)?;
+    // The first workspace of each repository names the files of its secrets.
+    workspaces.sort_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
+    let mut waiting = Waiting {
+        repositories: Vec::new(),
+        skipped,
+    };
+    for workspace in workspaces {
+        match waits_of(runs, store, &workspace, save_ids)? {
             Ok(None) => {}
-            Ok(Some(ask)) => waiting.add(ask, name),
+            Ok(Some(waits)) => waiting.add(waits),
             Err(reason) => waiting.skipped.push(Skipped {
-                workspace: name,
+                workspace: workspace.name.to_string(),
                 reason,
             }),
         }
     }
-    for waits in &mut waiting.repositories {
-        waits.workspaces.sort();
-    }
     waiting.repositories.sort_by(|left, right| {
-        (left.ask.repository(), left.ask.paths()).cmp(&(right.ask.repository(), right.ask.paths()))
+        (left.repository(), left.paths()).cmp(&(right.repository(), right.paths()))
     });
     Ok(waiting)
 }
 
-/// Returns what the units of `workspace` ask for beyond its repository's
-/// grant, `None` when the grant covers them or it has no manifest, or the
-/// reason it is left out.
-fn ask_of(
+/// Returns the permissions and the secrets that the units of `workspace` ask
+/// for beyond its repository's grants, `None` when the grants cover them or it
+/// has no manifest, or the reason it is left out, such as a secret grant file
+/// that cannot be read. It reads no secret.
+fn waits_of(
     runs: &Runs,
     store: &Store,
     workspace: &Workspace,
     save_ids: bool,
-) -> Result<Result<Option<PermissionAsk>, String>, MxvFailure> {
+) -> Result<Result<Option<Waits>, String>, MxvFailure> {
     if let Err(unfinished) = refuse_unfinished(workspace, runs.mirrors()) {
         return Ok(Err(unfinished.to_string()));
     }
@@ -174,13 +177,20 @@ fn ask_of(
             ));
         }
     };
-    Ok(match runs.granting(&id, workspace, &manifest, &[]) {
-        Ok(Granting::Covered) => Ok(None),
-        Ok(Granting::Asks(ask)) => Ok(Some(ask)),
-        Ok(Granting::Unrunnable(unrunnable)) => Err(unrunnable.message),
+    let permissions = match runs.granting(&id, workspace, &manifest, &[]) {
+        Ok(Granting::Covered) => None,
+        Ok(Granting::Asks(ask)) => Some(ask),
+        Ok(Granting::Unrunnable(unrunnable)) => return Ok(Err(unrunnable.message)),
         Ok(Granting::UnknownProcess(unit)) => {
-            Err(format!("the manifest declares no unit named {unit}"))
+            return Ok(Err(format!("the manifest declares no unit named {unit}")));
         }
-        Err(error) => Err(MxvFailure::from(error).to_string()),
-    })
+        Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
+    };
+    let secrets = match runs.secret_granting(&id, workspace, &manifest, &[]) {
+        Ok(Ok(secrets)) => secrets,
+        Ok(Err(unrunnable)) => return Ok(Err(unrunnable.message)),
+        Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
+    };
+    let waits = Waits::new(workspace, &id, &manifest, permissions, secrets);
+    Ok(Ok(waits))
 }

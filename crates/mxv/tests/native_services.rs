@@ -3084,11 +3084,12 @@ show = "withheld"
 source = "secret"
 "#;
 
-/// The text of the permission question.
-const PERMISSIONS_QUESTION: &str = "asks for these permissions";
-
-/// The text of the secret question, and its line for `web`.
-const SECRETS_QUESTION: [&str; 2] = ["asks mxv to read these secrets", "web reads WEB_TOKEN"];
+/// The text of the one question about permissions and secrets, and its line
+/// for the secret of `web`.
+const QUESTION: [&str; 2] = [
+    "asks for these permissions and secrets",
+    "web reads WEB_TOKEN",
+];
 
 /// Creates the workspace `name` whose `web` reads the secret `WEB_TOKEN`.
 fn with_token(setup: &Setup, name: &str) {
@@ -3096,13 +3097,13 @@ fn with_token(setup: &Setup, name: &str) {
     fs::write(setup.checkout(name).join("starmap.toml"), TOKEN_SPEC).unwrap();
 }
 
-/// Checks that `shown` holds the permission question and the secret
-/// question of `web`.
-fn assert_asks_both_questions(shown: &str) {
-    assert!(shown.contains(PERMISSIONS_QUESTION), "{shown}");
-    for text in SECRETS_QUESTION {
+/// Checks that `shown` holds one question, about the permissions and the
+/// secret of `web`.
+fn assert_asks_for_both_kinds(shown: &str) {
+    for text in QUESTION {
         assert!(shown.contains(text), "{shown}");
     }
+    assert_eq!(shown.matches("[y/N] ").count(), 1, "{shown}");
 }
 
 #[test]
@@ -3119,7 +3120,7 @@ fn a_full_up_after_up_of_the_services_alone_still_asks_every_question_of_the_pro
     let (exit, shown) = setup.typed_yes(&["up", "-w", name], &[(TOKEN_VARIABLE, TOKEN)]);
 
     assert_eq!(exit, 0, "{shown}");
-    assert_asks_both_questions(&shown);
+    assert_asks_for_both_kinds(&shown);
     assert_eq!(value(&setup.saved(name), "WEB_TOKEN"), TOKEN);
 }
 
@@ -3144,6 +3145,6 @@ fn up_of_a_process_with_a_service_unit_at_a_terminal_asks_what_up_of_the_process
     let alone = asked(&["web"]);
     let mixed = asked(&["web", "mxv-postgres"]);
 
-    assert_asks_both_questions(&alone);
+    assert_asks_for_both_kinds(&alone);
     assert_eq!(mixed, alone);
 }

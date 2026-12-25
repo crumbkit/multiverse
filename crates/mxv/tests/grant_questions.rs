@@ -242,39 +242,23 @@ fn secrets(count: usize, words: &str) -> [(&'static str, String); 3] {
 }
 
 #[test]
-fn the_last_rows_of_a_secret_question_name_the_unit_outside_the_sandbox_first() {
+fn the_last_rows_of_a_question_with_many_secrets_name_the_unit_outside_the_sandbox_first() {
     for words in WORDS {
         for (count, total) in [(8, 9), (12, 13)] {
             let setup = Setup::new(&secrets(count, words));
             for columns in WIDTHS {
-                let up = ["up", "--workspace", "triage"];
-                // The first question grants the permissions, once.
-                let first = columns == WIDTHS[0];
-                let answers: &[&str] = if first { &["y", "n"] } else { &["n"] };
-                let shown = setup.questions(columns, &up, answers).pop().unwrap();
+                for (args, of) in [
+                    (["up", "--workspace", "triage"].as_slice(), ""),
+                    (&["grant", "--all"], " of \"app\""),
+                ] {
+                    let shown = setup.questions(columns, args, &["n"]).remove(0);
 
-                assert!(!shown.contains("these secrets"), "{shown}");
-                let line = unbroken(&shown);
-                assert!(
-                    line.contains(&format!(
-                        "In short:  zoo, outside the sandbox, reads \"{REFERENCE}\" in 1password"
-                    )),
-                    "{columns}: {shown}"
-                );
-                let ending = line.split("In short:").last().unwrap();
-                let named = ending.matches("  web reads ").count();
-                assert!(
-                    named + 1 == total
-                        || line.contains(&format!(
-                            "  and {} more, which the list above names",
-                            total - named - 1
-                        )),
-                    "{columns}: {shown}"
-                );
-                assert!(
-                    line.contains(&format!("A yes lets mxv read {total} secrets.Grant them?")),
-                    "{columns}: {shown}"
-                );
+                    assert!(!shown.contains("these permissions"), "{shown}");
+                    let ending = format!(
+                        "In short:  zoo{of}, outside the sandbox, reads 1 secret  web{of}, in the sandbox, reads {count} secrets1 of 2 units would run outside the sandbox, and a yes lets mxv read {total} secrets.Grant"
+                    );
+                    assert!(unbroken(&shown).contains(&ending), "{columns}: {shown}");
+                }
             }
         }
     }

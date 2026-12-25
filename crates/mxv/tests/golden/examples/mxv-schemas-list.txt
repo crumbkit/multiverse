@@ -14,7 +14,7 @@ mxv/restart/v1                output  document  The restarted units and their de
 mxv/status/v1                 output  document  Each unit of the workspace's manifest in start order, then each other unit that its run record holds, with its state, and the manifest's error when it does not parse.
 mxv/logs/v1                   output  stream    The last lines of a unit's log, then with --follow each line that the unit writes.
 mxv/run/v1                    output  document  Each task of the workspace: those that a manifest declares, then those that mise lists, by checkout.
-mxv/grant-list/v1             output  document  Each repository that waits for a person's grant of its units' permissions, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.
+mxv/grant-list/v1             output  document  Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.
 mxv/revoke/v1                 output  document  Each repository whose grants the run removed, with its workspaces and whether it held a permission grant and a secret grant.
 mxv/ports-reset/v1            output  document  Each port of the workspace's manifest and the host port that it holds after the reset.
 mxv/proxy-status/v1           output  document  Whether the proxy runs, its addresses and certificate authority, and each route that a workspace declares with the unit behind it.

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "mxv/grant-list/v1",
-  "description": "Each repository that waits for a person's grant of its units' permissions, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.",
+  "description": "Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.",
   "type": "object",
   "properties": {
     "schema": {
@@ -683,10 +683,17 @@
           }
         },
         "asks": {
-          "description": "One sentence for each unit that asks for more, in plain words.",
+          "description": "One sentence for each unit that asks for more permissions, in plain\nwords. It is empty for a repository that waits only for secrets.",
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "secrets": {
+          "description": "Each secret that a unit reads and no person approved.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SecretRow"
           }
         }
       },
@@ -694,7 +701,46 @@
         "repository",
         "paths",
         "workspaces",
-        "asks"
+        "asks",
+        "secrets"
+      ]
+    },
+    "SecretRow": {
+      "description": "One secret that no person approved, or that the run granted. It holds no\nvalue.",
+      "type": "object",
+      "properties": {
+        "unit": {
+          "description": "The unit that reads it.",
+          "type": "string"
+        },
+        "variable": {
+          "description": "The variable that receives it.",
+          "type": "string"
+        },
+        "store": {
+          "description": "The store that holds it, such as `1password`.",
+          "type": "string"
+        },
+        "reference": {
+          "description": "The reference that the store reads, such as `op://vault/item/field`.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The file that names the reference, in the first workspace that waits.",
+          "type": "string"
+        },
+        "required": {
+          "description": "Whether the unit does not start without it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unit",
+        "variable",
+        "store",
+        "reference",
+        "file",
+        "required"
       ]
     },
     "Skipped": {

@@ -16,7 +16,7 @@ use super::{GrantList, Selected, batch_question, grant_with, question, waiting};
 use crate::testing::{Answers, write};
 
 /// A unit that runs outside the sandbox.
-const UNSANDBOXED: &str = "[processes.web]\nargv = [\"true\"]\n";
+pub(super) const UNSANDBOXED: &str = "[processes.web]\nargv = [\"true\"]\n";
 
 /// A unit that writes `target` in its checkout, inside the sandbox.
 const WRITES_TARGET: &str =
@@ -28,29 +28,29 @@ const WRITES_TARGET_AND_CACHE: &str =
 
 /// A state directory with workspace records, each of one checkout of a
 /// repository under `/nowhere`.
-struct Place {
+pub(super) struct Place {
     /// The temporary directory.
-    dir: tempfile::TempDir,
+    pub(super) dir: tempfile::TempDir,
 }
 
 impl Place {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             dir: tempfile::tempdir().unwrap(),
         }
     }
 
-    fn store(&self) -> Store {
+    pub(super) fn store(&self) -> Store {
         Store::new(self.dir.path().join("workspaces"))
     }
 
-    fn runs(&self) -> Runs {
+    pub(super) fn runs(&self) -> Runs {
         Runs::new(self.dir.path())
     }
 
     /// Creates the live workspace `name` of the repository `repository`,
     /// whose checkout's mxv.toml is `manifest`.
-    fn workspace(&self, name: &str, repository: &str, manifest: &str) {
+    pub(super) fn workspace(&self, name: &str, repository: &str, manifest: &str) {
         self.workspace_at(name, repository, repository, manifest);
     }
 
@@ -58,20 +58,33 @@ impl Place {
     /// the source directory `/nowhere/<folder>`, which names the
     /// repository that its grant belongs to.
     fn workspace_at(&self, name: &str, repository: &str, folder: &str, manifest: &str) {
+        self.workspace_of(name, &[(repository, folder, manifest)]);
+    }
+
+    /// Creates the live workspace `name` with a checkout for each of
+    /// `checkouts`: its folder, the folder below `/nowhere` that is its source
+    /// directory, and its mxv.toml.
+    pub(super) fn workspace_of(&self, name: &str, checkouts: &[(&str, &str, &str)]) {
         let path = self.dir.path().join("mxv").join(name);
-        let checkout_path = path.join(repository);
-        fs::create_dir_all(&checkout_path).unwrap();
-        write(checkout_path.join("mxv.toml"), manifest);
-        let mut checkout = Checkout::new(
-            repository.to_owned(),
-            &Path::new("/nowhere").join(folder),
-            checkout_path,
-            name.to_owned(),
-            "origin/main".to_owned(),
-            Made::clone_of(PathBuf::from(format!("/nowhere/mirrors/{repository}.git"))),
-        );
-        checkout.commit = Some("0".repeat(40));
-        let mut workspace = Workspace::new(name.parse().unwrap(), path, vec![checkout]);
+        let checkouts = checkouts
+            .iter()
+            .map(|(repository, folder, manifest)| {
+                let checkout_path = path.join(repository);
+                fs::create_dir_all(&checkout_path).unwrap();
+                write(checkout_path.join("mxv.toml"), manifest);
+                let mut checkout = Checkout::new(
+                    (*repository).to_owned(),
+                    &Path::new("/nowhere").join(folder),
+                    checkout_path,
+                    name.to_owned(),
+                    "origin/main".to_owned(),
+                    Made::clone_of(PathBuf::from(format!("/nowhere/mirrors/{repository}.git"))),
+                );
+                checkout.commit = Some("0".repeat(40));
+                checkout
+            })
+            .collect();
+        let mut workspace = Workspace::new(name.parse().unwrap(), path, checkouts);
         let store = self.store();
         store.create(&mut workspace).unwrap();
         store.advance(&mut workspace, WorkspaceState::Live).unwrap();
@@ -79,7 +92,7 @@ impl Place {
 
     /// Rewrites the mxv.toml of the workspace `name`'s checkout
     /// `repository`.
-    fn rewrite(&self, name: &str, repository: &str, manifest: &str) {
+    pub(super) fn rewrite(&self, name: &str, repository: &str, manifest: &str) {
         write(
             self.dir
                 .path()
@@ -93,7 +106,7 @@ impl Place {
 
     /// Rewrites the record of `name` as an earlier mxv wrote it, without a
     /// stable id.
-    fn without_id(&self, name: &str) {
+    pub(super) fn without_id(&self, name: &str) {
         let path = self.store().path(&name.parse().unwrap());
         let mut record: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -103,7 +116,7 @@ impl Place {
     }
 
     /// Returns the grant files that phase holds.
-    fn grant_files(&self) -> Vec<PathBuf> {
+    pub(super) fn grant_files(&self) -> Vec<PathBuf> {
         let Ok(entries) = fs::read_dir(self.dir.path().join("phase/grants")) else {
             return Vec::new();
         };
@@ -120,7 +133,7 @@ impl Place {
 
     /// Reports whether `mxv up` of the workspace `name` would start
     /// without asking a person.
-    fn covered(&self, name: &str) -> bool {
+    pub(super) fn covered(&self, name: &str) -> bool {
         let store = self.store();
         let workspace = store.read(&name.parse().unwrap()).unwrap().unwrap();
         let manifest = workspace.manifest().unwrap().unwrap();
@@ -136,7 +149,7 @@ impl Place {
     /// Runs `mxv grant --all` with `can_answer` and `reply`, and returns
     /// the code of its failure, or `None`, with what it wrote to the
     /// person.
-    fn grant_all(&self, can_answer: bool, reply: &str) -> (Option<String>, String) {
+    pub(super) fn grant_all(&self, can_answer: bool, reply: &str) -> (Option<String>, String) {
         self.grant(&Selected::All, can_answer, reply, &self.runs())
     }
 
@@ -186,7 +199,7 @@ impl Place {
         held
     }
 
-    fn grant(
+    pub(super) fn grant(
         &self,
         selected: &Selected,
         can_answer: bool,
@@ -545,9 +558,8 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
         workspace: "mail".to_owned(),
         reason: "its manifest says \u{1b}[2J".to_owned(),
     });
-    let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let one = question(Screen::TESTED, &listed.repositories[0]);
     let batch = batch_question(Screen::TESTED, &listed);
 
     for text in [&one, &batch] {
@@ -565,9 +577,7 @@ fn the_questions_print_a_zero_width_space_in_a_repository_folder_as_its_code() {
     let place = Place::new();
     place.workspace_at("shop", "copy", "co\u{200b}py", UNSANDBOXED);
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    let ask = &listed.repositories.first().unwrap().ask;
-
-    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let one = question(Screen::TESTED, &listed.repositories[0]);
     let batch = batch_question(Screen::TESTED, &listed);
 
     assert!(
@@ -591,9 +601,7 @@ fn the_questions_and_the_list_print_a_hostile_write_path_escaped_and_json_keeps_
         "[processes.api]\nargv = [\"true\"]\npermissions = { write = [\"co\\u200Bpy\", \"re\\u202Everse\"] }\n",
     );
     let listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    let ask = &listed.repositories.first().unwrap().ask;
-
-    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let one = question(Screen::TESTED, &listed.repositories[0]);
     let batch = batch_question(Screen::TESTED, &listed);
     let list = GrantList::new(listed, false, &Selected::All);
 
@@ -618,9 +626,8 @@ fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
         workspace: "mail".to_owned(),
         reason: "its manifest says \"no\"".to_owned(),
     });
-    let ask = &listed.repositories.first().unwrap().ask;
 
-    let one = question(Screen::TESTED, ask.repository(), ask.paths(), ask.growth());
+    let one = question(Screen::TESTED, &listed.repositories[0]);
     let batch = batch_question(Screen::TESTED, &listed);
 
     assert!(

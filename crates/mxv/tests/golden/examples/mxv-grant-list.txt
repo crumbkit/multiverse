@@ -1,1 +1,1 @@
-No repository waits for a person's grant.
+No repository waits for a person's grant of permissions or secrets.

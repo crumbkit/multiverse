@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
-use multiverse::{MANIFEST_FILE, in_quotes};
+use multiverse::{MANIFEST_FILE, SecretProblem, in_quotes};
 
 use super::RunFailure;
 use super::hints::volumes_renamed;
@@ -128,7 +128,14 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             by,
             ..
         } => down(workspace, by.iter().chain([unit])).into(),
-        RunFailure::Secret { workspace, failure } => secret_recovery(workspace, failure).into(),
+        RunFailure::Secret { workspace, failure } => {
+            let steps = Steps::from(secret_recovery(workspace, failure));
+            if matches!(failure.failure.problem, SecretProblem::NotGranted) {
+                steps.or(list_grants())
+            } else {
+                steps
+            }
+        }
     }
 }
 
@@ -231,5 +238,10 @@ fn not_granted(
         ),
         Then::Terminal(call),
     ))
-    .or(Recovery::Run(Call::new(&["grant"]).flag("list")))
+    .or(list_grants())
+}
+
+/// Returns the step that lists what waits for a person's grant.
+fn list_grants() -> Recovery {
+    Recovery::Run(Call::new(&["grant"]).flag("list"))
 }

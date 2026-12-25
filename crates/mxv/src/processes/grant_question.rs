@@ -8,7 +8,7 @@ use multiverse::{Granting, Manifest};
 use super::Context;
 use super::manifest::required_manifest;
 use crate::failures::MxvFailure;
-use crate::grants::{question, secret_question};
+use crate::grants::{Waits, question};
 use crate::run_failures::RunFailure;
 
 /// Asks the person at the terminal to grant the permissions that the units
@@ -38,12 +38,12 @@ pub(super) fn ask_first(
     )
 }
 
-/// Asks a person, by passing each question to `answer`, to grant the
+/// Asks a person one question, by passing it to `answer`: to grant the
 /// permissions that the units `units` returns for the workspace's manifest
-/// ask for beyond the grant of the workspace's repository, and adds them
-/// to the grant on yes. Then it asks, in a second question, to let mxv
-/// read each secret reference of those units that no person granted, and
-/// adds them to the repository's secret grant on yes. It runs before the
+/// ask for beyond the grant of the workspace's repository, and to let mxv
+/// read each secret reference of those units that no person granted. On yes it
+/// adds the permissions to the repository's grant, and then the references to
+/// its secret grant. It runs before the
 /// command takes the workspace's lock for its builds and starts, so a
 /// person who walks away from the question keeps no other command of the
 /// workspace waiting. A workspace whose record holds no stable id gets one
@@ -51,12 +51,14 @@ pub(super) fn ask_first(
 ///
 /// # Errors
 ///
-/// Returns [`RunFailure::PermissionsNotGranted`] when the answer to the
-/// permission question is not yes, [`MxvFailure::NotFound`] when the
+/// Returns [`RunFailure::PermissionsNotGranted`] when the answer is not yes
+/// and the question held permissions, with nothing granted,
+/// [`MxvFailure::NotFound`] when the
 /// record is gone once it holds the lock, the other failures of taking the
-/// lock and saving the id, and the failures of reading or writing either
-/// grant. An answer to the secret question that is not yes fails nothing
-/// here; the units that need the secrets fail alone under the lock.
+/// lock and saving the id, and the failures of reading the permission grant
+/// and of writing either grant. An answer that is not yes to a question that
+/// held only secrets fails nothing here; the units that need the secrets fail
+/// alone under the lock.
 pub(super) fn ask_person(
     answer: &mut dyn FnMut(&str) -> bool,
     screen: crate::question::ending::Screen,
@@ -79,34 +81,33 @@ pub(super) fn ask_person(
         }
     };
     let names = units(&manifest);
-    let granting = context
-        .runs
-        .granting(&id, &context.workspace, &manifest, &names)
-        .map_err(MxvFailure::from)?;
-    if let Granting::Asks(ask) = granting {
-        let text = question(screen, ask.repository(), ask.paths(), ask.growth());
-        if !answer(&text) {
-            return Err(RunFailure::not_granted(
-                context.workspace.name.as_str(),
-                &ask,
-                true,
-                context.starting(),
-            )
-            .into());
-        }
-        context.runs.grant(&ask).map_err(MxvFailure::from)?;
-    }
-    // Secrets that cannot be compared ask nothing here, because the check
-    // under the lock reports them.
-    if let Ok(Ok(Some(ask))) =
-        context
-            .runs
-            .secret_granting(&id, &context.workspace, &manifest, &names)
+    let (runs, workspace) = (&context.runs, &context.workspace);
+    let permissions = match runs
+        .granting(&id, workspace, &manifest, &names)
+        .map_err(MxvFailure::from)?
     {
-        let text = secret_question(screen, &ask, &manifest);
-        if answer(&text) {
-            context.runs.grant_secrets(&ask).map_err(MxvFailure::from)?;
-        }
+        Granting::Covered => None,
+        Granting::Asks(ask) => Some(ask),
+        // The command fails under the lock, so a yes would start nothing.
+        Granting::Unrunnable(_) | Granting::UnknownProcess(_) => return Ok(()),
+    };
+    // Secrets that mxv cannot compare fail under the lock too, for the units
+    // that read them, so the question leaves them out.
+    let secrets = runs.secret_granting(&id, workspace, &manifest, &names);
+    let secrets = secrets.ok().and_then(Result::ok).flatten();
+    let Some(waits) = Waits::new(workspace, &id, &manifest, permissions, secrets) else {
+        return Ok(());
+    };
+    if answer(&question(screen, &waits)) {
+        let written = waits.grant(runs);
+        return Ok(written.map_err(|unwritten| MxvFailure::from(unwritten.error))?);
     }
-    Ok(())
+    match waits.permissions() {
+        Some(ask) => {
+            let name = workspace.name.as_str();
+            Err(RunFailure::not_granted(name, ask, true, context.starting()).into())
+        }
+        // Only the units that need a secret stay out, as without a person.
+        None => Ok(()),
+    }
 }

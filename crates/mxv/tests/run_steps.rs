@@ -527,8 +527,15 @@ fn a_secret_that_no_person_granted_is_granted_only_at_a_terminal() {
     let failure = &document["failures"][0];
     assert_eq!(failure["code"], "mxv::secret::not_granted", "{document}");
     let steps = crate::driver::steps(failure);
-    assert_eq!(lines(&steps), ["mxv up --workspace triage web"]);
+    assert_eq!(
+        lines(&steps),
+        ["mxv up --workspace triage web", "mxv grant --list"]
+    );
     for_a_person(&steps[0]);
+    let (exit, listed) = units.take(&steps[1], UP, &[]);
+    assert_eq!(exit, 0, "{listed}");
+    let secret = &listed["data"]["repositories"][0]["secrets"][0];
+    assert_eq!(secret["variable"], "API_TOKEN", "{listed}");
     let text = repair(&steps[0]);
     for named in [
         "API_TOKEN",
