@@ -315,15 +315,15 @@ multiverse/src/manifest/secret_source.rs | name | 4 | profile
 multiverse/src/manifest/secret_source.rs | words | 8 | secret
 multiverse/src/manifest/secret_source.rs | words | 1 | source.get_ref()
 multiverse/src/manifest/secret_source.rs | name | 2 | variable
-multiverse/src/manifest/services.rs | name | 1 | clash.name
 multiverse/src/manifest/services.rs | words | 2 | clash.what
 multiverse/src/manifest/services.rs | words | 1 | declares
 multiverse/src/manifest/services.rs | words | 3 | kind
 multiverse/src/manifest/services.rs | words | 1 | kinds.join(", ")
 multiverse/src/manifest/services.rs | number | 1 | postgres::most_service_bytes()
-multiverse/src/manifest/services.rs | words | 1 | problem
-multiverse/src/manifest/services.rs | words | 1 | rule
-multiverse/src/manifest/services.rs | words | 3 | what
+multiverse/src/manifest/services/needs.rs | name | 1 | clash.name
+multiverse/src/manifest/services/needs.rs | words | 1 | problem
+multiverse/src/manifest/services/resources.rs | words | 1 | rule
+multiverse/src/manifest/services/resources.rs | words | 3 | what
 multiverse/src/manifest/starmap_file.rs | words | 1 | checkouts .iter() .map(crate::printable::in_quotes) .collect::<Vec<_>>() .join(", ")
 multiverse/src/manifest/starmap_file.rs | words | 1 | crate::printable::inside_first(root.checkouts, "starmap.toml")
 multiverse/src/manifest/starmap_file.rs | words | 1 | reason
