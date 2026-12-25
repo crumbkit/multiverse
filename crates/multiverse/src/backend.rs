@@ -131,13 +131,13 @@ pub trait Backend {
     /// Returns the failure of the listing.
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error>;
 
-    /// Reports whether the ignore rules that apply in `checkout` cover `path`,
-    /// relative to it, which need not exist. A directory ends with `/`.
+    /// Reports whether the ignore rules that apply in `checkout` cover each of
+    /// `paths`, relative to it. A file among them need not exist.
     ///
     /// # Errors
     ///
     /// Returns the failure of the check.
-    fn ignores(&self, checkout: &Path, path: &str) -> Result<bool, Error>;
+    fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error>;
 
     /// Removes the checkout at `checkout` from the repository and deletes
     /// its directory. With `force`, it also deletes uncommitted and

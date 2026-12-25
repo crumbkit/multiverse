@@ -2,11 +2,12 @@
 //! repository whose files a directory holds.
 
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use super::{
-    CHECKOUT_DEADLINE, Finished, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_keeping, run_ok,
-    trimmed,
+    CHECKOUT_DEADLINE, Finished, LOCAL_DEADLINE, MOST_LISTING_BYTES, run, run_fed, run_keeping,
+    run_ok, trimmed,
 };
 use crate::backend::{Changes, Head, Listed, Repository};
 use crate::error::Error;
@@ -185,20 +186,31 @@ pub(super) fn tracks(checkout: &Path, path: &str) -> Result<bool, Error> {
     Ok(!listed.is_empty())
 }
 
-pub(super) fn ignores(checkout: &Path, path: &str) -> Result<bool, Error> {
+pub(super) fn ignores(checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error> {
+    if paths.is_empty() {
+        return Ok(true);
+    }
     // The `./` keeps git from reading a name that starts with `:` as a
-    // pattern, and the `/` that ends a directory's path makes its rules apply
-    // to a directory that is not there yet.
-    let named = format!("./{path}");
-    let asked = run(
+    // pattern. `-z` ends each path with NUL, so no name is quoted.
+    let mut input = Vec::new();
+    for path in paths {
+        input.extend_from_slice(b"./");
+        input.extend_from_slice(path.as_os_str().as_bytes());
+        input.push(0);
+    }
+    let asked = run_fed(
         checkout,
-        ["check-ignore", "--quiet", "--", named.as_str()],
+        ["check-ignore", "-z", "--stdin"],
+        &[],
+        Some(input),
         "check-ignore",
         LOCAL_DEADLINE,
+        MOST_LISTING_BYTES,
     )?;
     match asked.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
+        // git prints each path that a rule ignores, and exits with 1 when it
+        // prints none.
+        Some(0 | 1) => Ok(asked.stdout.matches('\0').count() == paths.len()),
         _ => Err(asked.failure("check-ignore", checkout)),
     }
 }

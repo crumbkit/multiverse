@@ -232,7 +232,7 @@ where
 
 /// Runs `git -C <dir> <args>` as [`run_with`] does, with `input`, when
 /// given, written to its standard input.
-fn run_fed<I, S>(
+pub(super) fn run_fed<I, S>(
     dir: &Path,
     args: I,
     env: &[(&str, &OsStr)],

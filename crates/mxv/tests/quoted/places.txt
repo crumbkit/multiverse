@@ -101,6 +101,7 @@ multiverse/src/canonical.rs | value | 1 | match self { Self::Fraction => { "the 
 multiverse/src/clone.rs | item | 1 | checkout.name
 multiverse/src/clone.rs | system | 1 | error
 multiverse/src/clone.rs | item | 1 | path
+multiverse/src/clone.rs | words | 1 | why.reason()
 multiverse/src/disk/service_data.rs | value | 1 | secret.hex().expose_secret()
 multiverse/src/disk/tree.rs | words | 1 | body
 multiverse/src/disk/tree.rs | system | 4 | error
@@ -186,7 +187,7 @@ multiverse/src/git/branches.rs | value | 3 | base
 multiverse/src/git/branches.rs | value | 3 | branch
 multiverse/src/git/branches.rs | value | 1 | candidate
 multiverse/src/git/branches.rs | value | 1 | revision
-multiverse/src/git/checkouts.rs | value | 2 | path
+multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed.rs | value | 1 | email
 multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()
 multiverse/src/git/concealed.rs | name | 1 | name
@@ -206,7 +207,10 @@ multiverse/src/git/heads.rs | number | 1 | number
 multiverse/src/git/mirror_file.rs | value | 1 | branch
 multiverse/src/git/mirror_file.rs | value | 1 | path
 multiverse/src/git/mirrors.rs | value | 1 | default
-multiverse/src/git/mirrors.rs | name | 2 | origin
+multiverse/src/git/origin_copies.rs | value | 2 | copy.name
+multiverse/src/git/origin_copies.rs | value | 2 | name
+multiverse/src/git/origin_copies.rs | name | 3 | object
+multiverse/src/git/origin_copies.rs | value | 3 | origin
 multiverse/src/git/settings/config.rs | name | 1 | host
 multiverse/src/git/settings/config.rs | value | 2 | index
 multiverse/src/git/settings/config.rs | name | 1 | name

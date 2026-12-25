@@ -37,7 +37,7 @@ mod unpushed;
 
 use modules::module_dirs;
 use run::{
-    Finished, lines, run, run_in_holder, run_in_mirror, run_keeping, run_ok, run_with,
+    Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_with,
     run_with_input, trimmed,
 };
 pub(crate) use stderr::explanation;
@@ -129,8 +129,8 @@ impl Backend for Git {
         checkouts::tracks(checkout, path)
     }
 
-    fn ignores(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
-        checkouts::ignores(checkout, path)
+    fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error> {
+        checkouts::ignores(checkout, paths)
     }
 
     fn remove_checkout(
