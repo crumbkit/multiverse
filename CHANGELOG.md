@@ -175,6 +175,11 @@ workspace may need to act on.
   started keeps running. Once this mxv has written its workspace's record,
   the record no longer hears how that process ends, until mxv starts it
   again.
+- mxv takes starmap and starmap-resolve 0.4.11 in place of 0.4.6. When a
+  person dismisses the 1Password prompt during `mxv up`, or `op` reports that
+  they are signed out, mxv recognizes more of `op`'s messages and runs `op` no
+  more for the other secrets of that unit, and `mxv up` asks again at the next
+  unit that has a 1Password secret.
 
 ### Fixed
 

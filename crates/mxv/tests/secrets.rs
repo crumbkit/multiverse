@@ -1159,6 +1159,13 @@ source = "secret"
 bind = { one-password = "op://acme-staging/harness partner three/credential" }
 "#;
 
+/// The references of [`THREE_SPACED_SECRETS_SPEC`].
+const SPACED_REFERENCES: [&str; 3] = [
+    "op://acme-staging/harness partner one/credential",
+    "op://acme-staging/harness partner two/credential",
+    "op://acme-staging/harness partner three/credential",
+];
+
 /// The line that `op` prints when it cannot find the partner's item.
 const PARTNER_NOT_FOUND: &str =
     "[ERROR] 2026/12/24 07:00:00 \"harness-partner\" isn't an item.";
@@ -1168,13 +1175,21 @@ const PROMPT_DISMISSED: &str =
     "[ERROR] 2026/12/24 07:00:00 authorization prompt dismissed, please try again";
 
 /// Runs `mxv up` for the workspace of `setup`, with `--json` and without,
-/// and asserts that it fails and that no output holds any of `never`.
-fn assert_up_fails_and_prints_none_of(setup: &Setup, never: &[&str]) {
+/// and asserts that it fails and that no output holds any of `never` once
+/// each of `references` is taken out, because mxv names the reference of
+/// the variable it could not read.
+fn assert_up_fails_and_prints_none_of(setup: &Setup, references: &[&str], never: &[&str]) {
+    let without = |text: &str| {
+        references
+            .iter()
+            .fold(text.to_owned(), |text, reference| text.replace(reference, ""))
+    };
     let (exit, document) = setup.json(&["up", "-w", "triage"]);
     assert_eq!(exit, 1, "{document}");
     let mut found = Vec::new();
     strings(&document, &mut found);
     for text in found {
+        let text = without(text);
         for leaked in never {
             assert!(!text.contains(leaked), "{leaked} in {document}");
         }
@@ -1182,11 +1197,11 @@ fn assert_up_fails_and_prints_none_of(setup: &Setup, never: &[&str]) {
 
     let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let both = format!(
+    let both = without(&format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
-    );
+    ));
     for leaked in never {
         assert!(!both.contains(leaked), "{leaked} in {both}");
     }
@@ -1221,7 +1236,18 @@ fn a_dismissed_prompt_beside_a_not_found_line_runs_op_once_for_a_unit_with_three
             ["inject"],
             "the lines in the order {first:?}, {second:?}: {document}"
         );
-        assert_up_fails_and_prints_none_of(&setup, &["harness-partner", "[ERROR]", "op read"]);
+        assert_up_fails_and_prints_none_of(
+            &setup,
+            &[REFERENCE],
+            &[
+                "harness-partner",
+                "[ERROR]",
+                "2026/12/24",
+                "isn't an item",
+                "authorization prompt dismissed",
+                "op read",
+            ],
+        );
         assert_eq!(op_runs(&setup), ["inject", "inject"]);
     }
 }
@@ -1236,7 +1262,17 @@ fn a_sign_in_message_runs_op_once_for_references_that_op_reads_one_by_one() {
 
     assert_eq!(exit, 1, "{document}");
     assert_eq!(op_runs(&setup), ["read"], "{document}");
-    assert_up_fails_and_prints_none_of(&setup, &["harness partner", "[ERROR]", "op read"]);
+    assert_up_fails_and_prints_none_of(
+        &setup,
+        &SPACED_REFERENCES,
+        &[
+            "harness partner",
+            "[ERROR]",
+            "2026/12/24",
+            "sign in to continue",
+            "op read",
+        ],
+    );
     assert_eq!(op_runs(&setup), ["read", "read"]);
 }
 
