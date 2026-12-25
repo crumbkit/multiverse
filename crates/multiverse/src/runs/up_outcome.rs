@@ -9,7 +9,7 @@ use phase::StartedBy;
 use super::{ProcessStatus, Unstoppable};
 use crate::phase_plan::secrets::SecretFailure;
 
-/// The outcome of [`Runs::up`].
+/// The outcome of [`Runs::up`](crate::Runs::up).
 #[derive(Debug)]
 pub enum UpOutcome {
     /// Every selected process runs. It holds the selected processes in the
