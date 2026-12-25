@@ -728,9 +728,10 @@ multiverse/src/service/native/redis.rs | name | 1 | port
 multiverse/src/service/native/smtp.rs | name | 2 | port
 multiverse/src/service/value.rs | name | 7 | name
 multiverse/src/service/value.rs | name | 3 | port
-multiverse/src/store.rs | name | 4 | name
-multiverse/src/store.rs | number | 3 | std::process::id()
 multiverse/src/store/digest.rs | value | 1 | byte
+multiverse/src/store/records.rs | name | 1 | name
+multiverse/src/store/replace.rs | name | 3 | name
+multiverse/src/store/replace.rs | number | 3 | std::process::id()
 multiverse/src/template.rs | number | 1 | line
 multiverse/src/template.rs | words | 1 | message
 multiverse/src/template.rs | name | 1 | other

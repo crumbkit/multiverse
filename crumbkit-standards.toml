@@ -103,9 +103,9 @@ note = "mxv mounts crumbkit-usage's four commands under `self`, and `self usage`
 
 [[binding]]
 rule = "KIT-DUR-1"
-owners = ["crates/multiverse/src/store.rs", "crates/phase/src/record/store.rs"]
+owners = ["crates/multiverse/src/store.rs", "crates/multiverse/src/store/records.rs", "crates/multiverse/src/store/replace.rs", "crates/phase/src/record/store.rs"]
 checks = ["the KIT-DUR-1 entries of clippy.toml, which DUR-1's entries and the std::fs::hard_link entry make up"]
-note = "Both store modules replace a file whose bytes they hold through crumbkit_durable::write_atomically: multiverse's in replace_file and phase's in its record writes. multiverse's copy_file, write_from and write_file_with stream their bytes, so they replace the file through their own temporary file, sync and rename, as the exception below says. store.rs and crates/phase/src/env/digest.rs create a file only when none exists with a hard link. Each of these calls carries #[expect] with a reason."
+note = "Both store modules replace a file whose bytes they hold through crumbkit_durable::write_atomically: multiverse's in replace_file (store/replace.rs) and phase's in its record writes. multiverse's copy_file, write_from and write_file_with stream their bytes, so they replace the file through their own temporary file, sync and rename, as the exception below says. store/records.rs and crates/phase/src/env/digest.rs create a file only when none exists with a hard link. Each of these calls carries #[expect] with a reason."
 
 [[binding]]
 rule = "KIT-DUR-2"
@@ -148,7 +148,7 @@ correction = "a later multiverse change moves each one-shot start here to crumbk
 
 [[exception]]
 rule = "KIT-DUR-1"
-paths = ["crates/multiverse/src/store.rs"]
+paths = ["crates/multiverse/src/store/replace.rs"]
 owner = "the owner"
 reason = "copy_file, write_from and write_file_with replace a file through their own temporary file, sync, rename and directory sync, each under #[expect] with a reason, because they stream the bytes and hash them as they go, and crumbkit_durable::write_atomically takes the whole file as one byte slice."
 correction = "a later multiverse change moves these writes to crumbkit-durable once it offers a streamed atomic write, or crumbkit's standard comes to cover one"
