@@ -21,7 +21,7 @@
 //! program that the app command names, the launcher execs that file by its
 //! canonical path, with the name the command gave as the app's first
 //! argument, so a symbolic link that changed since phase built the spec
-//! cannot make it run another file with the grant. [`super::verify`]
+//! cannot make it run another file with the grant. [`super::verify()`]
 //! checks first that the path is still that granted regular file, and the
 //! launcher refuses to start the app when the command's program no longer
 //! resolves to it. A link that changes after that check changes nothing,

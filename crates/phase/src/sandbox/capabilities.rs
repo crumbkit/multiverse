@@ -21,7 +21,7 @@ const DEV_WRITE: &[&str] = &["/dev/null", "/dev/zero", "/dev/tty"];
 /// launcher's own checks, so a path that a sandboxed process replaced with
 /// a symbolic link since then would grant the link's target. Each read and
 /// write capability must therefore resolve to the very path that the spec
-/// names, which [`super::verify`] checked, or the set is refused.
+/// names, which [`super::verify()`] checked, or the set is refused.
 ///
 /// # Errors
 ///
