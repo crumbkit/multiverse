@@ -113,8 +113,9 @@ struct HostState {
     /// The log lines that each log file's follower hands over, by file name.
     logs: BTreeMap<String, Vec<String>>,
     /// How many looks at a process from now find every process that runs
-    /// now still running, or `None` when a look ends nothing.
-    gone_after_looks: Option<u32>,
+    /// now still running, and the pids that are gone after them, or `None`
+    /// when a look ends nothing.
+    gone_after_looks: Option<(u32, BTreeSet<u32>)>,
     /// The position of each log that the engine followed from one.
     followed_after: Vec<u64>,
     /// What listens on each port.
@@ -142,6 +143,19 @@ impl FakeHost {
         let mut state = self.state.borrow_mut();
         let (_, app) = state.pids[name];
         state.alive.remove(&app);
+    }
+
+    /// Ends the app of `name`, and its keeper too unless `keep_keeper`, once
+    /// `looks` more looks at a process have found them running.
+    fn ends_after_looks(&self, name: &str, looks: u32, keep_keeper: bool) {
+        let mut state = self.state.borrow_mut();
+        let (keeper, app) = state.pids[name];
+        let gone = if keep_keeper {
+            BTreeSet::from([app])
+        } else {
+            BTreeSet::from([app, keeper])
+        };
+        state.gone_after_looks = Some((looks, gone));
     }
 
     /// Ends the app of `name` and leaves members in its group, and ends
@@ -305,12 +319,9 @@ impl HostRunner for FakeHost {
 
     fn identity(&self, process: &HostProcess) -> Result<Identity, PhaseError> {
         let mut state = self.state.borrow_mut();
-        match state.gone_after_looks {
-            Some(0) => {
-                state.gone_after_looks = None;
-                state.alive.clear();
-            }
-            Some(looks) => state.gone_after_looks = Some(looks - 1),
+        match state.gone_after_looks.take() {
+            Some((0, gone)) => state.alive.retain(|pid| !gone.contains(pid)),
+            Some((looks, gone)) => state.gone_after_looks = Some((looks - 1, gone)),
             None => {}
         }
         Ok(if state.alive.contains(&process.pid) {

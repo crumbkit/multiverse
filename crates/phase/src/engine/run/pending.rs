@@ -150,6 +150,7 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            ended: Vec::new(),
         };
         read(&op)
     }

@@ -53,6 +53,7 @@ mod pending;
 mod ports;
 mod process_sandbox;
 mod ready;
+mod recorded_end;
 mod restart;
 mod start_containers;
 mod start_process;
@@ -132,8 +133,14 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            ended: Vec::new(),
         };
-        op.up(plan, &chosen)
+        let report = op.up(plan, &chosen);
+        let ended = std::mem::take(&mut op.ended);
+        // The keepers write the ends once this operation holds no lock.
+        drop(op);
+        self.await_recorded_ends(&store, plan.id(), &ended, cancel);
+        report
     }
 
     /// Resolves the environment of each selected process that runs again,
@@ -167,6 +174,7 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            ended: Vec::new(),
         };
         op.restart(&chosen)
     }
@@ -217,6 +225,9 @@ struct Op<'e, 's> {
     /// The workspace's own directory and protected paths, which the
     /// sandbox of each app keeps it out of.
     workspace_paths: WorkspacePaths,
+    /// The processes that this operation waited for, did not start and saw
+    /// end, whose keepers have yet to record how.
+    ended: Vec<Target>,
 }
 
 /// Something that an operation started, which it stops again when the

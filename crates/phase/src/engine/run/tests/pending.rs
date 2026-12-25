@@ -2,16 +2,21 @@
 //! runners of the run tests. Each test also runs the `up`, so an answer that
 //! `up` contradicts fails.
 
-use std::time::Duration;
+#![expect(clippy::disallowed_methods, reason = "the tests read the real clock")]
+
+use std::time::{Duration, Instant};
 
 use super::oneshot::provisioning_app;
 use super::{Env, World, container_app, host_app, name, outcome, plan};
+use crate::engine::run::recorded_end::MOST_WAIT;
 use crate::engine::run::{Pending, PendingWhy};
 use crate::error::PhaseError;
 use crate::name::AppName;
 use crate::plan::probe::{Probe, ProbeCheck};
 use crate::plan::{AppPlan, Plan};
-use crate::record::run::{EntryState, Exit};
+use crate::record::run::{Ended, EntryState, Exit, ObjectKey};
+use crate::record::store::{Journal, RunStore};
+use crate::record::testing::workspace;
 use crate::report::{AppOutcome, StartProblem};
 use crate::select::Selection;
 use crate::source::Source;
@@ -190,10 +195,15 @@ fn logs(world: &World, line: &str) {
 /// Returns a world whose record is the one that a start of `logging_db` that
 /// died during the readiness wait leaves.
 fn cut_off() -> World {
+    cut_off_start_of(&plan(vec![logging_db()]))
+}
+
+/// Returns a world whose record is the one that a start of `plan`, which holds
+/// a `logging_db`, leaves when it dies during the readiness wait.
+fn cut_off_start_of(plan: &Plan) -> World {
     let world = World::new();
     logs(&world, "ready");
-    let plan = plan(vec![logging_db()]);
-    world.up(&plan, &Selection::All, &Env::default()).unwrap();
+    world.up(plan, &Selection::All, &Env::default()).unwrap();
     world.edit(|record| {
         record.processes[0].ready = None;
         record.processes[0].log_start = Some(7);
@@ -321,11 +331,90 @@ fn up_starts_a_process_again_when_the_keeper_that_the_record_names_ends_without_
     });
     // The keeper still runs when `up` reads the record and is gone at the
     // next look, as one that was never told to go.
-    world.host.state.borrow_mut().gone_after_looks = Some(2);
+    world.host.ends_after_looks("db/server", 2, false);
     let plan = plan(vec![logging_db()]);
 
     let report = world.up(&plan, &Selection::All, &Env::default()).unwrap();
 
     assert_eq!(world.host.launches(), ["db/server", "db/server"]);
     assert_ne!(outcome(&report, "db"), &AppOutcome::AlreadyRunning);
+}
+
+/// Returns `logging_db` with a timeout that no test reaches.
+fn patient_db() -> Plan {
+    let mut db = logging_db();
+    db.processes[0].ready_timeout = Duration::from_secs(60);
+    plan(vec![db])
+}
+
+#[test]
+fn up_returns_the_failure_of_a_process_that_ended_once_its_keeper_has_recorded_the_end() {
+    let world = cut_off_start_of(&patient_db());
+    world.host.ends_after_looks("db/server", 20, true);
+    let state = world.state.path().to_path_buf();
+    // The keeper's writer waits for the lock that `up` holds, and is slow.
+    let keeper = std::thread::spawn(move || {
+        let store = RunStore::new(&state);
+        while Journal::open(&store, &workspace(), Duration::ZERO).is_ok() {
+            std::thread::yield_now();
+        }
+        let mut journal = Journal::open(&store, &workspace(), Duration::from_secs(60)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let key = ObjectKey::Process(name("db"), name("server"));
+        let ended = Ended::by_itself(Some(Exit::Code(7)));
+        journal.stopped_after(&key, ended).unwrap();
+    });
+
+    let report = world
+        .up(&patient_db(), &Selection::All, &Env::default())
+        .unwrap();
+    let record = world.record().unwrap();
+
+    keeper.join().unwrap();
+    assert_eq!(
+        outcome(&report, "db"),
+        &AppOutcome::failed_earlier(name("server"), StartProblem::exited(None, None))
+    );
+    let ended = record.host_pair(&name("db"), &name("server")).1.unwrap();
+    assert_eq!(ended.ended, Some(Ended::by_itself(Some(Exit::Code(7)))));
+}
+
+#[test]
+fn up_returns_the_same_failure_when_the_keeper_records_no_end_in_time() {
+    let world = cut_off_start_of(&patient_db());
+    world.host.ends_after_looks("db/server", 10, true);
+    let begun = Instant::now();
+
+    let report = world
+        .up(&patient_db(), &Selection::All, &Env::default())
+        .unwrap();
+
+    assert_eq!(
+        outcome(&report, "db"),
+        &AppOutcome::failed_earlier(name("server"), StartProblem::exited(None, None))
+    );
+    assert!(begun.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn up_waits_for_no_keeper_when_the_process_still_runs_or_the_keeper_is_gone() {
+    let world = cut_off();
+    let begun = Instant::now();
+    // The process keeps running, and `up` gives up after its 200 ms.
+    world
+        .up(&plan(vec![logging_db()]), &Selection::All, &Env::default())
+        .unwrap();
+    assert!(begun.elapsed() < MOST_WAIT, "{:?}", begun.elapsed());
+
+    let world = cut_off_start_of(&patient_db());
+    world.host.ends_after_looks("db/server", 10, false);
+    let begun = Instant::now();
+    let report = world
+        .up(&patient_db(), &Selection::All, &Env::default())
+        .unwrap();
+    assert!(
+        matches!(outcome(&report, "db"), AppOutcome::Failed { .. }),
+        "{report:?}"
+    );
+    assert!(begun.elapsed() < MOST_WAIT, "{:?}", begun.elapsed());
 }

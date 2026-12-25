@@ -111,13 +111,17 @@ impl Op<'_, '_> {
             Err(error) => return Ok(Some(Step::Errored(error))),
         };
         // The keeper gave its end line to the operation that started it. It
-        // records the end itself once this operation releases the lock.
+        // records the end itself once this operation releases the lock, as
+        // the `recorded_end` module says.
         let end = AppEnd::default();
         let step = self.await_ready(app, process, &target, environment.as_ref(), end, lines);
         if target.host.is_none() && matches!(step, Step::Failed(StartProblem::Exited { .. })) {
             return Ok(None);
         }
         if let Step::Failed(problem) = step {
+            if matches!(problem, StartProblem::Exited { .. }) {
+                self.ended.push(target);
+            }
             return Ok(Some(Step::Unready(problem)));
         }
         if !matches!(step, Step::Ready) {
