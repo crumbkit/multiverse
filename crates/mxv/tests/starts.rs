@@ -542,3 +542,77 @@ fn the_copy_of_ignored_directories_never_leaves_a_clone_whose_branch_holds_a_lin
     let status = git(&setup.checkout("triage", "api"), &["status", "--porcelain"]);
     assert_eq!(status, "");
 }
+
+/// Returns a setup in which the origin of `api` holds the branches `Fix` and
+/// `fix`, each with a commit of its own, and the mirror holds both. The
+/// workspaces `one` and `two` are on new branches of `api`.
+fn with_two_names_in_one_file() -> Setup {
+    let setup = Setup::new();
+    setup.push("api", "Fix", "# Fix\n");
+    setup.done(&["new", "one", "--repo", "api", "--no-sweep"]);
+    let other = setup.push("api", "other", "# fix\n");
+    let origin = setup.origin("api");
+    git(&origin, &["pack-refs", "--all"]);
+    let file = origin.join("packed-refs");
+    let held = fs::read_to_string(&file).unwrap();
+    // Without the header, git does not take the lines for sorted.
+    let mut lines: Vec<&str> = held.lines().filter(|line| !line.starts_with('#')).collect();
+    let added = format!("{other} refs/heads/fix");
+    lines.push(&added);
+    fs::write(&file, lines.join("\n") + "\n").unwrap();
+    setup.done(&["new", "two", "--repo", "api", "--no-sweep"]);
+    setup
+}
+
+#[test]
+fn remove_works_beside_two_names_that_differ_only_in_letter_case_and_protects_a_commit() {
+    let setup = with_two_names_in_one_file();
+    // Each count of the unpushed commits copies the mirror's names again.
+    for _ in 0..2 {
+        setup.done(&["remove", "one", "--dry-run"]);
+    }
+    setup.done(&["remove", "one", "--yes"]);
+    assert!(!setup.checkout("one", "api").exists());
+
+    // `FIX` differs from both pushed names only in letter case.
+    let checkout = setup.checkout("two", "api");
+    git(&checkout, &["switch", "--quiet", "-c", "FIX"]);
+    commit(&checkout, "own.md");
+    for flags in [&["--yes"][..], &["--yes", "--force"]] {
+        let (exit, refused) = setup.json(&[&["remove", "two"][..], flags].concat());
+        assert_eq!(exit, 1, "{refused}");
+        assert_eq!(
+            refused["code"], "mxv::checkout::unpushed_commits",
+            "{refused}"
+        );
+        assert_eq!(refused["fields"]["commits"], 1, "{refused}");
+        assert!(checkout.join("own.md").exists());
+    }
+    setup.done(&["remove", "two", "--yes", "--delete-unmerged"]);
+    assert!(!checkout.exists());
+}
+
+#[test]
+fn archive_and_restore_keep_a_commit_beside_two_names_that_differ_only_in_letter_case() {
+    let setup = with_two_names_in_one_file();
+    setup.done(&["archive", "-w", "one", "--yes"]);
+    let checkout = setup.checkout("two", "api");
+    git(&checkout, &["switch", "--quiet", "-c", "FIX"]);
+    let own = commit(&checkout, "own.md");
+    setup.done(&["archive", "-w", "two", "--yes"]);
+    assert!(!checkout.exists());
+    setup.done(&["restore", "two", "--yes"]);
+    assert_eq!(git(&checkout, &["rev-parse", "HEAD"]).trim(), own);
+    assert_eq!(git(&checkout, &["branch", "--show-current"]).trim(), "FIX");
+}
+
+#[test]
+fn add_works_beside_two_names_that_differ_only_in_letter_case() {
+    let setup = with_two_names_in_one_file();
+    setup.done(&["add", "-w", "two", "--repo", "web"]);
+    setup.done(&["new", "three", "--repo", "web", "--no-sweep"]);
+    setup.done(&["add", "-w", "three", "--repo", "api"]);
+    for name in ["two", "three"] {
+        setup.done(&["remove", name, "--yes"]);
+    }
+}

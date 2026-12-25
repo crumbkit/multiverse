@@ -1,0 +1,268 @@
+//! The tests of a clone's copies of its mirror's heads and tags.
+
+use std::fs;
+use std::path::PathBuf;
+
+use tempfile::TempDir;
+
+use super::{copy_mirror_refs, listed, share_a_file};
+use crate::git::unpushed::unpushed_commits;
+use crate::host::Host;
+use crate::testing::{git, write};
+
+/// A bare mirror that holds the commits A, B and C, and a clone of it that
+/// borrows its objects.
+struct Setup {
+    dir: TempDir,
+    commits: [String; 3],
+}
+
+impl Setup {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        git(&root, &["init", "--quiet", "--initial-branch=main", "seed"]);
+        let commits = ["A", "B", "C"].map(|name| {
+            let seed = root.join("seed");
+            git(&seed, &["commit", "--quiet", "--allow-empty", "-m", name]);
+            git(&seed, &["rev-parse", "HEAD"]).trim().to_owned()
+        });
+        git(&root, &["clone", "--quiet", "--bare", "seed", "mirror"]);
+        let setup = Self { dir, commits };
+        setup.hold(&[("heads/main", 0)]);
+        git(&root, &["clone", "--quiet", "--shared", "mirror", "clone"]);
+        setup
+    }
+
+    fn mirror(&self) -> PathBuf {
+        self.dir.path().join("mirror")
+    }
+
+    fn clone(&self) -> PathBuf {
+        self.dir.path().join("clone")
+    }
+
+    /// Makes `held` the references of the mirror, each with the index of its
+    /// commit. They stand in one file, where names that differ only in letter
+    /// case stay apart on every file system.
+    fn hold(&self, held: &[(&str, usize)]) {
+        for kind in ["heads", "tags"] {
+            let dir = self.mirror().join("refs").join(kind);
+            fs::remove_dir_all(&dir).unwrap();
+            fs::create_dir(&dir).unwrap();
+        }
+        let lines: String = held
+            .iter()
+            .map(|(name, commit)| format!("{} refs/{name}\n", self.commits[*commit]))
+            .collect();
+        write(self.mirror().join("packed-refs"), lines);
+    }
+
+    /// Copies the references, and checks that the copies name exactly the
+    /// commits that the mirror holds.
+    fn copied(&self) {
+        copy_mirror_refs(&self.clone(), &Host::mxv()).unwrap();
+        let objects = |dir: &PathBuf, options: &[&str], prefix: &str| {
+            let mut objects: Vec<String> = listed(dir, options, &[prefix.to_owned()])
+                .unwrap()
+                .into_iter()
+                .map(|held| held.object)
+                .collect();
+            objects.sort_unstable();
+            objects.dedup();
+            objects
+        };
+        assert_eq!(
+            objects(&self.clone(), &[], "refs/mxv/origin/"),
+            objects(&self.mirror(), &["--git-dir=."], "refs/")
+        );
+    }
+
+    /// Returns every reference of the clone outside mxv's own namespace.
+    fn own(&self) -> Vec<String> {
+        listed(&self.clone(), &[], &["refs/".to_owned()])
+            .unwrap()
+            .into_iter()
+            .filter(|held| !held.name.starts_with("refs/mxv/"))
+            .map(|held| format!("{} {}", held.object, held.name))
+            .collect()
+    }
+}
+
+const TWINS: &[(&str, usize)] = &[("heads/main", 0), ("heads/Fix", 1), ("heads/fix", 2)];
+
+#[test]
+fn names_that_differ_only_in_letter_case_share_a_file() {
+    for (names, shared) in [
+        (&["refs/heads/Fix", "refs/heads/fix"][..], true),
+        (
+            &["refs/heads/\u{c9}t\u{e9}", "refs/heads/\u{e9}t\u{e9}"],
+            true,
+        ),
+        (
+            &["refs/heads/fix", "refs/tags/fix", "refs/heads/fix-2"],
+            false,
+        ),
+        (&["refs/heads/Fix", "refs/heads/fix/a"], true),
+        (&["refs/heads/fix/a", "refs/heads/Fix"], true),
+        (&["refs/heads/Feat/a", "refs/heads/feat/b"], true),
+        (&["refs/heads/a/B/c", "refs/heads/a/b/d"], true),
+        (&["refs/heads/feat/a", "refs/heads/feat/b"], false),
+        (&["refs/heads/a/fix", "refs/heads/b/Fix"], false),
+        (&["refs/heads/fix", "refs/tags/Fix"], false),
+        (&[], false),
+    ] {
+        assert_eq!(share_a_file(names.iter().copied()), shared, "{names:?}");
+    }
+}
+
+#[test]
+fn two_names_that_differ_only_in_letter_case_are_copied_again_and_again() {
+    let setup = Setup::new();
+    let before = setup.own();
+    setup.hold(TWINS);
+    for _ in 0..3 {
+        setup.copied();
+    }
+    // origin moves both, and then gives one up.
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 2), ("heads/fix", 0)]);
+    setup.copied();
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 1)]);
+    setup.copied();
+    setup.hold(&[("heads/main", 0), ("tags/V1", 1), ("tags/v1", 2)]);
+    setup.copied();
+    assert_eq!(setup.own(), before);
+}
+
+#[test]
+fn copies_under_their_own_names_give_way_to_copies_by_commit_and_come_back() {
+    let setup = Setup::new();
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 1), ("tags/v1", 1)]);
+    setup.copied();
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 2), ("heads/fix", 0)]);
+    setup.copied();
+    setup.hold(&[("heads/main", 0), ("heads/fix", 2)]);
+    setup.copied();
+    let names: Vec<String> = listed(&setup.clone(), &[], &["refs/mxv/origin/".to_owned()])
+        .unwrap()
+        .into_iter()
+        .map(|held| held.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["refs/mxv/origin/heads/fix", "refs/mxv/origin/heads/main"]
+    );
+}
+
+/// A Mac needs a file for the copy of `Fix` and a directory for that of
+/// `fix/a`, at one place.
+#[test]
+fn a_name_that_is_the_directory_of_another_but_for_letter_case_is_copied_and_counted() {
+    let setup = Setup::new();
+    let clone = setup.clone();
+    git(
+        &clone,
+        &["checkout", "--quiet", "-b", "work", &setup.commits[2]],
+    );
+    let unpushed = || unpushed_commits(&clone, &Host::mxv()).unwrap();
+    // The first copy has one of the names, under its own name.
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 1)]);
+    setup.copied();
+    assert_eq!(unpushed(), [setup.commits[2].clone()]);
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 1), ("heads/fix/a", 2)]);
+    for _ in 0..3 {
+        setup.copied();
+        assert_eq!(unpushed(), Vec::<String>::new());
+    }
+    git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "Own"]);
+    let own = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+    assert_eq!(unpushed(), [own]);
+}
+
+/// An archive takes the person's tag for origin's when a copy has its name
+/// and its commit, and then does not keep the name.
+#[test]
+fn no_copy_shows_a_tag_of_the_person_as_origins() {
+    let setup = Setup::new();
+    let clone = setup.clone();
+    let [a, b, _] = &setup.commits;
+    // origin gives up `v1` and `v2`, and branches still hold the commits
+    // that the person's tags of these names have.
+    setup.hold(&[
+        ("heads/main", 0),
+        ("tags/v1", 1),
+        ("tags/v2", 2),
+        ("tags/v3", 0),
+    ]);
+    setup.copied();
+    for (tag, commit) in [("v1", b), ("v2", a), ("v3", a)] {
+        git(&clone, &["tag", "--force", tag, commit]);
+    }
+    setup.hold(&[
+        ("heads/main", 0),
+        ("heads/Fix", 1),
+        ("heads/fix", 1),
+        ("tags/v3", 0),
+    ]);
+    setup.copied();
+    let copies = listed(&clone, &[], &["refs/mxv/origin/tags/".to_owned()]).unwrap();
+    let shown = |tag: &str, commit: &String| {
+        copies.iter().any(|copy| {
+            copy.name == format!("refs/mxv/origin/tags/{tag}") && copy.object == *commit
+        })
+    };
+    assert!(!shown("v1", b), "{copies:?}");
+    assert!(!shown("v2", a), "{copies:?}");
+    assert!(shown("v3", a), "{copies:?}");
+}
+
+/// An earlier git, or a person, can have packed two copies that share a file.
+#[test]
+fn packed_copies_that_share_a_file_and_are_out_of_date_are_removed() {
+    let setup = Setup::new();
+    let [_, b, c] = &setup.commits;
+    write(
+        setup.clone().join(".git/packed-refs"),
+        format!("{b} refs/mxv/origin/heads/Fix\n{c} refs/mxv/origin/heads/fix\n"),
+    );
+    setup.hold(&[("heads/main", 0), ("heads/Login", 0), ("heads/login", 0)]);
+    setup.copied();
+}
+
+/// A killed git can leave the lock of the packed references. It stopped no
+/// copy before, and it stops none of these.
+#[test]
+fn a_leftover_lock_of_the_packed_references_stops_no_copy() {
+    let setup = Setup::new();
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 1)]);
+    setup.copied();
+    write(setup.clone().join(".git/packed-refs.lock"), "");
+    setup.hold(TWINS);
+    setup.copied();
+    setup.hold(&[("heads/main", 0), ("heads/Fix", 2), ("heads/fix", 0)]);
+    setup.copied();
+}
+
+#[test]
+fn a_commit_that_only_the_clone_holds_counts_beside_two_names_that_share_a_file() {
+    let setup = Setup::new();
+    let clone = setup.clone();
+    setup.hold(TWINS);
+    let unpushed = || unpushed_commits(&clone, &Host::mxv()).unwrap();
+    git(
+        &clone,
+        &["checkout", "--quiet", "-b", "FIX", &setup.commits[2]],
+    );
+    assert_eq!(unpushed(), Vec::<String>::new());
+    git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "Own"]);
+    let own = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+    assert_eq!(unpushed(), std::slice::from_ref(&own));
+    // origin gives up `fix`, so its commit is only in the clone again.
+    setup.hold(&[
+        ("heads/main", 0),
+        ("heads/Fix", 1),
+        ("heads/FIX-2", 1),
+        ("heads/fix-2", 1),
+    ]);
+    assert_eq!(unpushed(), [own, setup.commits[2].clone()]);
+}

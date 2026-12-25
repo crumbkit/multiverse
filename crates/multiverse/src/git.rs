@@ -26,6 +26,7 @@ mod mirror_file;
 mod mirror_record;
 mod mirrors;
 mod modules;
+mod origin_copies;
 mod run;
 mod settings;
 mod ssh;

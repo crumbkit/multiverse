@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use super::mirrors::copy_mirror_refs;
 use super::modules::git_dirs;
+use super::origin_copies::copy_mirror_refs;
 use super::{LOCAL_DEADLINE, detached, lines, run, run_ok};
 use crate::error::Error;
 use crate::host::Host;
@@ -11,7 +11,7 @@ use crate::host::Host;
 /// Returns the pattern of the copies of the heads and tags of a clone's
 /// mirror below `host`'s origin namespace, such as
 /// `--glob=refs/mxv/origin/*`, as the mirror held them when the clone was
-/// last counted. Earlier versions of mxv also kept copies of origin's tags
+/// last counted, as [`copy_mirror_refs`] writes them. Earlier versions of mxv also kept copies of origin's tags
 /// and notes there.
 pub(super) fn origin_refs(host: &Host) -> String {
     format!("--glob={}*", host.origin_namespace())
