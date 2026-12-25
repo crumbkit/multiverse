@@ -25,7 +25,7 @@ profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills
 
 [[binding]]
 rule = "KIT-1"
-owners = ["crates/mxv/src/lib.rs", "crates/mxv/src/cli.rs"]
+owners = ["crates/mxv/src/lib.rs", "crates/mxv/src/cli.rs", "crates/mxv/src/cli/help.rs"]
 checks = [
   "check_mounts, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs",
   "`mxv commands list --json --full --all --no-input`, `mxv schemas list --json --full --all --no-input` and `mxv schemas show --json --no-input -- <id>...` exit with 0, and `flightdeck open mxv` loads mxv",
@@ -52,7 +52,7 @@ note = "Each document's schema is pinned in a golden file under crates/mxv/tests
 
 [[binding]]
 rule = "KIT-5"
-owners = ["crates/mxv/src/cli.rs"]
+owners = ["crates/mxv/src/cli/help.rs"]
 checks = ["check_help, check_effects and check_examples, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs"]
 note = "mxv's Help gives every visible leaf an example, its effects and its document. The examples that need a live checkout, a terminal or the machine's usage log are opt-outs with a reason in tests/conventions.rs."
 
@@ -94,7 +94,7 @@ note = "main.rs starts the log through mxv::start_usage_log before it parses. mx
 
 [[binding]]
 rule = "KIT-USE-2"
-owners = ["crates/mxv/src/cli.rs", "crates/mxv/src/cli/usage.rs", "crates/mxv/src/lib.rs"]
+owners = ["crates/mxv/src/cli.rs", "crates/mxv/src/cli/help.rs", "crates/mxv/src/cli/usage.rs", "crates/mxv/src/lib.rs"]
 checks = [
   "check_mounts, through crumbkit_test::conventions! in crates/mxv/tests/conventions.rs",
   "crates/mxv/tests/usage.rs runs `mxv self usage`, `mxv self figures list`, `mxv self runs list` and `mxv self runs export`, each with `--json --no-input`, and each exits with 0",
