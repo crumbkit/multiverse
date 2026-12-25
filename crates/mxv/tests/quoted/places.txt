@@ -216,13 +216,13 @@ multiverse/src/health/repair.rs | value | 1 | month
 multiverse/src/health/repair.rs | value | 2 | stem
 multiverse/src/health/repair.rs | value | 1 | suffix
 multiverse/src/health/repair.rs | value | 1 | year
-multiverse/src/host.rs | name | 1 | &self.0
 multiverse/src/host.rs | value | 1 | checkout.name
 multiverse/src/host.rs | name | 2 | name
-multiverse/src/host.rs | words | 1 | self.field
 multiverse/src/host.rs | name | 10 | self.name
-multiverse/src/host.rs | words | 1 | self.reason
 multiverse/src/host.rs | name | 1 | workspace.name
+multiverse/src/host/name.rs | name | 1 | &self.0
+multiverse/src/host/name.rs | words | 1 | self.field
+multiverse/src/host/name.rs | words | 1 | self.reason
 multiverse/src/host_binary.rs | words | 1 | &self.text
 multiverse/src/host_binary.rs | words | 1 | args
 multiverse/src/host_binary.rs | words | 1 | did
