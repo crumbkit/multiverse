@@ -9,7 +9,7 @@ Options:
       --repo <PATH|ORIGIN>   A git repository, a directory in it, or an origin URL; repeat it or use commas
       --as <FOLDER>          The folder of the --repo before it, which defaults to the repository's name
       --branch <BRANCH>      Start on this branch of the origin of the --repo before it, instead of on a new branch
-      --pr <NUMBER>          Start on the branch of this pull request of the --repo before it; one from a fork is refused
+      --pr <NUMBER>          Start on the branch of the origin at the head of this pull request of the --repo before it
       --no-clone             Clone no ignored directory, such as node_modules/
       --manifest <FILE>      Copy FILE in as the workspace manifest
       --board-mount <MOUNT>  Update board mount BOARD:PATH when swept

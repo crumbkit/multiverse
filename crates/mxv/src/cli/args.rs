@@ -92,7 +92,9 @@ pub(crate) struct AddArgs {
     #[arg(long, value_name = "BRANCH", conflicts_with = "pr")]
     pub(crate) branch: Option<String>,
 
-    /// Start on the branch of this pull request of --repo; one from a fork is refused
+    /// Start on the branch of the origin at the head of this pull request of --repo
+    ///
+    /// A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it.
     #[arg(long, value_name = "NUMBER")]
     pub(crate) pr: Option<std::num::NonZeroU64>,
 

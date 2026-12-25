@@ -54,7 +54,7 @@ Create, archive and restore task workspaces that span several git repositories
 
 Create a workspace with its own clone of each repository, on a new branch or an existing one.
 
-Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. A clone is on the new branch NAME, unless a --branch or --pr right after its --repo names an existing branch. Then the clone is on that branch and tracks it, so `git push` updates it. --pr asks the origin which branch is at the head of the pull request. It refuses a pull request from a fork, because a person's grant covers only the origin. With either flag, a dry run asks the origin for its branches and fetches nothing. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG\_DATA\_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
+Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. A clone is on the new branch NAME, unless a --branch or --pr right after its --repo names an existing branch. Then the clone is on that branch and tracks it, so `git push` updates it. --pr asks the origin which branch is at the head of the pull request. It refuses a pull request from a fork, because a person's grant covers only the origin, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. With either flag, a dry run asks the origin for its branches and fetches nothing. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG\_DATA\_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
 
 Unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them. It asks no question first. A dry run names each of these workspaces and archives none.
 
@@ -70,7 +70,7 @@ New holds the workspace's lock from before it writes the record until it has cop
 - `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin URL; repeat it or use commas. Required. Takes more than one value.
 - `--as <FOLDER>`: The folder of the --repo before it, which defaults to the repository's name. Takes more than one value.
 - `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
-- `--pr <NUMBER>`: Start on the branch of this pull request of the --repo before it; one from a fork is refused. Takes more than one value.
+- `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
@@ -128,7 +128,9 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
 - `--repo <PATH|ORIGIN>`: The git repository to check out, any directory inside it, or an origin URL
 - `--as <FOLDER>`: The checkout's folder, which defaults to the repository's name
 - `--branch <BRANCH>`: Start on this branch of the origin of --repo, instead of on a new branch
-- `--pr <NUMBER>`: Start on the branch of this pull request of --repo; one from a fork is refused
+- `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of --repo
+
+  A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it.
 - `--no-clone`: Clone none of the repository's ignored directories, such as node\_modules/, into the new checkout
 - `--manifest <FILE>`: Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
 - `--needed`: Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added

@@ -7,7 +7,7 @@ Options:
       --repo <PATH|ORIGIN>     The git repository to check out, any directory inside it, or an origin URL
       --as <FOLDER>            The checkout's folder, which defaults to the repository's name
       --branch <BRANCH>        Start on this branch of the origin of --repo, instead of on a new branch
-      --pr <NUMBER>            Start on the branch of this pull request of --repo; one from a fork is refused
+      --pr <NUMBER>            Start on the branch of the origin at the head of this pull request of --repo
       --no-clone               Clone none of the repository's ignored directories, such as node_modules/, into the new checkout
       --manifest <FILE>        Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
       --needed                 Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added

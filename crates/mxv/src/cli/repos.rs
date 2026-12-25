@@ -178,7 +178,8 @@ impl clap::Args for Repos {
                     .value_parser(clap::value_parser!(NonZeroU64))
                     .action(clap::ArgAction::Append)
                     .requires("repo")
-                    .help("Start on the branch of this pull request of the --repo before it; one from a fork is refused"),
+                    .help("Start on the branch of the origin at the head of this pull request of the --repo before it")
+                    .long_help("Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it"),
             )
     }
 

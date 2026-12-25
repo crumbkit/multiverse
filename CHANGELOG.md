@@ -142,7 +142,9 @@ workspace may need to act on.
   head of a pull request. Each applies to the `--repo` right before it. The
   clone tracks the branch, so `git push` updates it.
   - The refusals are `mxv::branch::not_found`, `mxv::branch::is_default`,
-    `mxv::branch::invalid`, `mxv::pull_request::not_found`,
+    `mxv::branch::invalid`, `mxv::branch::shared_name`, which a name that
+    differs from another branch only in letter case gives,
+    `mxv::pull_request::not_found`,
     `mxv::pull_request::no_branch`, which a pull request from a fork gives, and
     `mxv::pull_request::several_branches`. None leaves a workspace.
   - The branch of a workspace can now differ from its name. The JSON results
@@ -150,7 +152,8 @@ workspace may need to act on.
   - `AGENTS.md` no longer says that a branch with another name than the
     workspace started from the default branch.
 - multiverse: `Start`, `StartRefusal`, `StartRefused`, `BranchName`,
-  `BadBranchName`, `OriginHeads` and `Repo::starting_on` are new.
+  `BadBranchName`, `OriginHeads`, `Repo::starting_on` and `Backend::ignores`
+  are new.
 
 ### Changed
 
@@ -248,6 +251,12 @@ workspace may need to act on.
 
 ### Fixed
 
+- `mxv new` and `mxv add` no longer copy an ignored directory through a
+  symbolic link of the new checkout, or into a checkout that does not ignore
+  it. `clone_warning` names each directory that they leave out.
+- On a file system that ignores letter case, `mxv new` no longer fails once the
+  origin gains a branch whose name differs from a fetched one only in case. When
+  git cannot fetch such names, `mxv::mirror::fetch_failed` says why.
 - `mxv archive` no longer keeps a copy of an `AGENTS.md` that mxv 0.16.0 or
   older wrote, as if a person had edited it, so `mxv restore` writes the
   current text.

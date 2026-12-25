@@ -60,7 +60,8 @@ tracks it, so `git push` updates it. `--pr 42` finds the branch of pull
 request 42 and does the same. Each applies to the `--repo` right before it,
 and a `--repo` without one gets the new branch `fix-login`. `mxv add` takes
 both. `--pr` refuses a pull request from a fork, because a person's grant
-covers only the origin. Two workspaces can be on one branch. Git then refuses
+covers only the origin, unless its head is the tip of a branch of the origin.
+Then mxv starts on that branch, and a push updates it. Two workspaces can be on one branch. Git then refuses
 the second push until that workspace pulls.
 
 mxv finds the branch before it writes the workspace's record, so a refusal
@@ -70,10 +71,17 @@ leaves no workspace, also when it is about the second repository of two:
 | --- | --- |
 | `mxv::branch::not_found` | The origin has no such branch. |
 | `mxv::branch::is_default` | The branch is the origin's default branch, which every new branch starts from. |
-| `mxv::branch::invalid` | The name holds a character other than ASCII letters, digits and `/ . _ - + @ # =`, or breaks a rule of git. |
+| `mxv::branch::invalid` | The name holds a character other than ASCII letters, digits and `/ . _ - + @ # =`, or breaks a rule of git, or is `HEAD` in any letter case. |
+| `mxv::branch::shared_name` | Another branch of the origin has the same name but for letter case, such as `Fix` and `fix`, which a file system that ignores case keeps in one file. mxv refuses both on every file system. |
 | `mxv::pull_request::not_found` | The origin lists no such pull request. |
 | `mxv::pull_request::no_branch` | No branch of the origin, leaving out its default branch, is at the head of the pull request, as for one from a fork. |
 | `mxv::pull_request::several_branches` | Several branches are at its head, so `--branch` has to name one. |
+
+Known limit: mxv takes the default branch from what the person's repository
+names as `origin/HEAD`. When that is still an old default branch, `--branch`
+accepts the origin's new default branch, and a plain `git push` updates it.
+`git remote set-head origin --auto` in that repository brings the name up to
+date.
 
 `mxv add -w triage --repo ~/src/docs` adds a clone to an existing
 workspace under the same rules, on the workspace's branch, and takes
@@ -4129,6 +4137,12 @@ checkout's own sources writes it, and a glob that names `target` fails as
 invalid. mxv clones only a directory that `git status` reports as ignored
 as a whole, that is not a symbolic link, and whose place in the checkout is
 empty. `new` prints the cloned directories in `cloned`.
+
+A clone stays inside the checkout and out of its commits. mxv leaves a
+directory out when a part of its path in the checkout is a symbolic link, or
+when the checkout's own ignore rules do not cover it, as on a branch without
+the rule. `clone_warning` names each one. A dry run has no checkout to ask, so
+it lists such a directory in `cloned`.
 
 A clone copies symbolic links as they are. An absolute link inside a
 cloned `node_modules/`, such as one that a package manager wrote for a

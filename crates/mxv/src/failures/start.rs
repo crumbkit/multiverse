@@ -94,7 +94,7 @@ impl StartFailure {
             StartRefused::BranchNotFound(_) => {
                 let new = Recovery::hint("leave out `--branch` to start a new branch");
                 match &self.origin {
-                    Some(origin) => ls_remote(&origin.to_string(), &["--branches"], &[], new),
+                    Some(origin) => ls_remote(&origin.to_string(), &[], &["refs/heads/*"], new),
                     None => new.into(),
                 }
             }

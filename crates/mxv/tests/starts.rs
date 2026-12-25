@@ -303,8 +303,8 @@ fn a_branch_that_the_origin_lacks_names_the_listing_of_its_branches() {
         json!({
             "kind": "program",
             "program": "git",
-            "args": ["ls-remote", "--branches", origin],
-            "run": format!("git ls-remote --branches {origin}"),
+            "args": ["ls-remote", origin, "refs/heads/*"],
+            "run": format!("git ls-remote {origin} 'refs/heads/*'"),
         })
     );
     assert_eq!(
