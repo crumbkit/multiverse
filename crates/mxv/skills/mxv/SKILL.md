@@ -6,11 +6,11 @@ description: Create and operate mxv task workspaces. Use when starting isolated 
 # Working in mxv workspaces
 
 An mxv workspace gives a task its own clone of each repository, on a new branch
-from the freshly fetched origin, and its own host ports. Work in one workspace
+from the fetched origin, and its own host ports. Work in one workspace
 cannot change the source repository or another workspace.
 
 Create a workspace when a task changes code, or runs an app that another
-session may also be running. A task that only reads can use the existing
+session may also run. A task that only reads can use the existing
 checkout.
 
 Create one with `mxv new NAME --repo PATH`, repeating `--repo` for each
@@ -25,8 +25,8 @@ workspace that holds the current directory. Pass `-w NAME` elsewhere.
 | Job | Command | Behaviour |
 | --- | --- | --- |
 | Run the app | `mxv up [UNIT]...` | Builds and starts the processes and containers in `mxv.toml`, in dependency order, and returns once each is ready. `mxv restart [UNIT]...` builds, stops and starts them again, and `mxv down` stops them. |
-| Run a job that finishes, such as tests | `mxv run TASK` | Starts the services the task needs, waits for them, runs it, exits with its code. TASK is a `[tasks.<name>]` of `mxv.toml` or a mise task, which needs no file. No TASK lists them. Never start a database yourself. |
-| Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory if that is inside a checkout, or at the top of `--repo FOLDER`. It needs no unit or `mxv.toml`, starts no services, and prints the command that does. |
+| Run a job that finishes, such as tests | `mxv run TASK` | Starts the services the task needs, waits for them, runs it, exits with its code. TASK is a `[tasks.<name>]` of `mxv.toml` or a mise task. No TASK lists them. Never start a database yourself. List its secrets in `secrets`; never fetch or print one. |
+| Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory if inside a checkout or at the top of `--repo FOLDER`. It needs no unit or `mxv.toml`, starts no services, and prints the command that does. |
 | Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory, variables and sandbox, or runs inside the container. |
 
 If old data fails a test, `mxv down` stops the app and clears all
@@ -44,8 +44,8 @@ after they sign in. Only a person approves checks, at a terminal.
 ## Resume a workspace and read its state
 
 - `mxv list` names the workspaces. `mxv cd NAME && cd "$(mxv cd NAME)"` resumes
-  one. A failed `mxv cd` leaves the shell where it was, so join the next command
-  with `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
+  one. A failed `mxv cd` leaves the shell where it was, so join with
+  `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
 - `mxv list --json --fields name,id` lists each id.
 - When `mxv list` or `mxv status` finds a broken record, take the steps that
   it prints as `Next:`, or that `--json` holds in `next`. Leave a step that
@@ -53,7 +53,7 @@ after they sign in. Only a person approves checks, at a terminal.
 - `mxv status` reports each unit's state and the ports it receives or
   publishes. `mxv show NAME` reports the host port for each named port.
 - `mxv logs UNIT` prints a unit's last 50 log lines, and
-  `--follow` keeps printing new ones.
+  `--follow` prints new ones.
 
 ## Finish with a workspace
 
@@ -77,15 +77,15 @@ nothing, for a light or interactive command.
 `mxv exec -- COMMAND` instead. Where deadband runs, start every other
 heavy job with `deadband run --label <label> -- <command>`.
 
-## When mxv up asks for permissions or secrets
+## When mxv asks for permissions or secrets
 
 mxv fails with `mxv::permissions::not_granted` and changes nothing, or names
 unapproved secrets and starts the rest. `mxv grant --list NAME` shows both.
 Never retry: only a person approves, at a terminal, with `mxv grant NAME`.
-Quote the list. Go on if it skips nothing and lists only secrets marked
-"it starts without it".
+Quote the list. Go on if it skips only tasks and lists only secrets marked
+"it starts without it" or of tasks. A task stops only itself.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
-depends on UNIT; name the dependants too to stop them all.
+depends on UNIT; name the dependants too.
 
 ## Keep this skill current
 

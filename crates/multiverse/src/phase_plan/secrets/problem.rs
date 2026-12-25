@@ -9,8 +9,8 @@ use starmap_resolve::{ResolveProblem, SecretError};
 
 use super::declared::Declared;
 use super::{
-    AskedSecret, SECRET_WAIT, SecretSource, SourceFailure, Unlock, keychain_service, sources,
-    spoken,
+    AskedSecret, Consumer, SECRET_WAIT, SecretSource, SourceFailure, Unlock, keychain_service,
+    sources, spoken,
 };
 use crate::error::Error;
 use crate::manifest::Manifest;
@@ -40,13 +40,13 @@ pub enum SecretProblem {
     Source(SourceFailure),
 }
 
-/// A unit that `up` left out because of one of its secret variables, which
-/// is required and declares no default.
+/// A unit that `up` left out, or a task that did not run, because of one of its
+/// secret variables, which is required and declares no default.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SecretFailure {
-    /// The unit.
-    pub unit: String,
+    /// The unit or the task.
+    pub consumer: Consumer,
     /// The variable.
     pub variable: String,
     /// Where its value comes from.
@@ -65,7 +65,7 @@ pub struct SecretFailure {
     /// The Keychain item that holds the value of a secret without a bind,
     /// where a person saves it, or `None` for any other variable.
     pub keychain: Option<KeychainItem>,
-    /// Every secret of the unit that no person granted, optional ones
+    /// Every secret of the unit or task that no person granted, optional ones
     /// included, when `problem` is [`SecretProblem::NotGranted`], and
     /// otherwise none.
     pub missing: Vec<AskedSecret>,

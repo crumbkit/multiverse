@@ -91,7 +91,8 @@ pub enum BeforeBuilds<'a> {
     /// The command reads the secrets of `units` from 1Password now, and a
     /// person may have to unlock it.
     Unlocking {
-        /// The units, in start order.
+        /// The units, in start order, or the one task, such as `the task
+        /// report`.
         units: &'a [&'a str],
         /// How long 1Password may take to answer.
         wait: Duration,

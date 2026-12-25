@@ -7,6 +7,65 @@ workspace may need to act on.
 
 ### Breaking
 
+- multiverse: `AskedSecret` and `SecretFailure` have the field `consumer`, a
+  `Consumer`, in place of `unit`, because a task can read a secret too.
+
+### Added
+
+- A task in `mxv.toml` can name secrets of its starmap file in `secrets`, and
+  `mxv run` gives them to it once a person approved them for that task.
+  `mxv grant` asks about tasks and units in one question. Builds and `mxv exec`
+  still receive no secret, and `mxv exec UNIT` now says which ones it leaves out.
+  - The key `starmap` of a task names its starmap file, whose default is
+    `<dir>/starmap.toml`.
+  - A row of `mxv grant --list --json` for a task has the fields `task` and
+    `checkout` in place of `unit`. A failure of its secret has `task`.
+  - `mxv grant` leaves out a task whose secrets it cannot work out, and still asks
+    about the rest of the workspace.
+  - `mxv definition` prints `secrets` and `starmap` of a task that has them. The
+    digest of any other definition stays the same.
+  - multiverse: `TaskSecrets`, `Runs::task_secret_granting`,
+    `Runs::read_task_secrets`, `TaskStart::with_secrets`, `Exec::left_out` and
+    `UnrunnableKind::TaskSecret` are new.
+
+### Changed
+
+- `mxv archive -w NAME --yes` is now how to finish with a workspace, and no
+  longer refuses a path that only the repository's `mxv.toml` declares
+  disposable.
+  - It deletes browser-test output as it deletes build output: each ignored
+    directory named `test-results`, `playwright-report` or `blob-report`,
+    declared or not. The result names each one with its size, and restore does
+    not bring it back. Before, an undeclared one was kept and restored.
+  - It keeps every other such path in the archive, and restore writes it back.
+  - `mxv sweep`, the sweep of `mxv new`, and `mxv clean` do the same when they
+    archive, so they no longer skip such a workspace. The archives of `mxv
+    reclaim` keep browser-test output. The questions do not change.
+  - `mxv archive --dry-run --yes` shows what `--yes` does. A dry run without it
+    names what `--yes` would do otherwise, also in the new JSON field `with_yes`.
+  - The code `mxv::archive::manifest_disposable` is gone.
+    `mxv::archive::record_too_large` names the directory with the most files, in
+    the new field `largest`.
+  - The skill, the README, the help and the `AGENTS.md` of a workspace teach
+    `mxv archive` as the way to finish.
+- multiverse: `ArchiveOptions` gains `test_output` and `declared`, whose
+  defaults keep its behaviour, and `ArchiveRefusal::RecordTooLarge` gains
+  `largest`. `TestOutput`, `DeclaredPaths`, `TEST_OUTPUT` and
+  `DisposableSet::test_output` are new.
+- `mxv archive` takes an `AGENTS.md` that an earlier mxv wrote for one that mxv
+  wrote, and `mxv restore` writes the file again. Before, `mxv archive` kept such
+  a file as one that you edited, and `mxv restore` put it back as it was.
+
+### Fixed
+
+- `mxv up` starts a unit whose starmap file has a `[groups.<name>]` table that
+  names a variable whose value a `[secrets.<NAME>]` source gives. Before, it
+  refused the manifest with `mxv::manifest::unrunnable`.
+
+## [0.18.0] - 2026-12-25
+
+### Breaking
+
 - A background process that an unsandboxed command of `mxv exec` or a
   task of `mxv run` starts no longer outlives the command when mxv's
   standard input, output and error are not terminals and mxv has no
@@ -143,28 +202,6 @@ workspace may need to act on.
 
 ### Changed
 
-- `mxv archive -w NAME --yes` is now how to finish with a workspace, and no
-  longer refuses a path that only the repository's `mxv.toml` declares
-  disposable.
-  - It deletes browser-test output as it deletes build output: each ignored
-    directory named `test-results`, `playwright-report` or `blob-report`,
-    declared or not. The result names each one with its size, and restore does
-    not bring it back. Before, an undeclared one was kept and restored.
-  - It keeps every other such path in the archive, and restore writes it back.
-  - `mxv sweep`, the sweep of `mxv new`, and `mxv clean` do the same when they
-    archive, so they no longer skip such a workspace. The archives of `mxv
-    reclaim` keep browser-test output. The questions do not change.
-  - `mxv archive --dry-run --yes` shows what `--yes` does. A dry run without it
-    names what `--yes` would do otherwise, also in the new JSON field `with_yes`.
-  - The code `mxv::archive::manifest_disposable` is gone.
-    `mxv::archive::record_too_large` names the directory with the most files, in
-    the new field `largest`.
-  - The skill, the README, the help and the `AGENTS.md` of a workspace teach
-    `mxv archive` as the way to finish.
-- multiverse: `ArchiveOptions` gains `test_output` and `declared`, whose
-  defaults keep its behaviour, and `ArchiveRefusal::RecordTooLarge` gains
-  `largest`. `TestOutput`, `DeclaredPaths`, `TEST_OUTPUT` and
-  `DisposableSet::test_output` are new.
 - `mxv grant` asks for the secrets that units read as well as for their
   permissions, for all named workspaces in one question, and a yes grants both.
   `mxv up` and `mxv restart` also ask one question in place of two. A no to a
@@ -278,8 +315,9 @@ workspace may need to act on.
   there. `mxv cd` itself does not change.
   - The new line stands in `mxv cd --help`, the mxv skill, the README and the
     `AGENTS.md` that mxv writes into a workspace. The `AGENTS.md` of an existing
-    workspace keeps the old line until `mxv add` or `mxv restore` writes the
-    file again. `mxv archive` takes such a file for one that mxv wrote.
+    workspace keeps the old line until `mxv add` writes the file again. `mxv
+    archive` keeps that file as one that you edited, and `mxv restore` puts it
+    back as it was.
   - The help and the skill say to join the next command with `&&` too.
   - The summary of `mxv cd` and the description of `mxv/cd/v1` say what the
     command prints, and show no shell line.

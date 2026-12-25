@@ -8,7 +8,10 @@ use starmap::{Mode, Name, Secret, SecretRef, Source, Spec, Unset};
 
 use super::problem::sign_in_table;
 use super::reparsed::with_chosen;
-use super::{ONE_PASSWORD, SecretFailure, SecretProblem, SecretSource, UnitSecrets, sources};
+use super::sources::SourceTables;
+use super::{
+    Consumer, ONE_PASSWORD, SecretFailure, SecretProblem, SecretSource, UnitSecrets, sources,
+};
 use crate::manifest::deployed::{ConsumerValue, consumer_shown, table_name};
 use crate::manifest::{Manifest, Process};
 use crate::name::quoted;
@@ -50,9 +53,44 @@ pub(super) struct Declared {
     /// The file that chose its reference: the starmap file, or the
     /// workspace manifest for a deployed table's `secret` entry.
     pub(super) chosen_by: PathBuf,
+    /// Whether a task that lists it can receive it: it has a reference that no
+    /// deployed table alone gives, because such a table names a unit.
+    pub(super) for_tasks: bool,
 }
 
 impl Declared {
+    /// Returns the variable `variable`, which the starmap file `file` declares
+    /// as `declared`, or `None` when it is neither a secret nor generated. A
+    /// source of `tables` replaces a secret's bind, as a reference of `chosen`
+    /// does; a generated value keeps its own.
+    pub(super) fn of(
+        variable: &Name,
+        declared: &starmap::Variable,
+        tables: &SourceTables,
+        chosen: &[Chosen],
+        file: &Path,
+    ) -> Option<Self> {
+        let source = secret_source(declared.source())?;
+        let table = tables
+            .get(variable.as_str())
+            .filter(|_| source != SecretSource::Generated);
+        let chosen = chosen.iter().find(|chosen| chosen.variable == *variable);
+        let chosen_by = match (table, chosen) {
+            (Some((_, file)), _) => file,
+            (None, Some(chosen)) => &chosen.file,
+            (None, None) => file,
+        };
+        let own = chosen.is_none_or(|chosen| chosen.bound);
+        let referenced = source.reference().is_some();
+        Some(Self {
+            name: variable.clone(),
+            for_tasks: table.is_some() || (referenced && own),
+            source: table.map_or(source, |(table, _)| SecretSource::Host(table.clone())),
+            fallback: Fallback::of(declared),
+            chosen_by: chosen_by.to_path_buf(),
+        })
+    }
+
     /// Returns the read of its reference, which a person grants, or `None`
     /// for a value that the Keychain keeps.
     pub(super) fn read(&self) -> Option<SecretRead> {
@@ -72,6 +110,8 @@ pub(super) struct Chosen {
     pub(super) reference: starmap::OnePasswordRef,
     /// The workspace manifest that holds the entry.
     pub(super) file: PathBuf,
+    /// Whether the starmap file gives the variable a bind of its own.
+    pub(super) bound: bool,
 }
 
 /// Returns the secret and generated variables of the starmap file of
@@ -125,7 +165,7 @@ fn chosen(
                 let ConsumerValue::Secret(reference) = value else {
                     continue;
                 };
-                let Some(Source::Secret { .. }) =
+                let Some(Source::Secret { bind }) =
                     spec.variable(variable).map(starmap::Variable::source)
                 else {
                     // The file is named relative to the checkout that
@@ -149,6 +189,7 @@ fn chosen(
                     variable: variable.clone(),
                     reference: reference.clone(),
                     file: deployed.file.clone(),
+                    bound: bind.is_some(),
                 });
             }
         }
@@ -172,7 +213,11 @@ pub(super) fn of_spec(
 ) -> Result<Option<UnitSecrets>, Unrunnable> {
     let chosen = chosen(inputs, name, process, &spec, &file)?;
     let spec = with_chosen(name, spec, &chosen)?;
-    let tables = sources::tables(inputs, name, process)?;
+    let tables = if inputs.manifest.secret_sources.is_empty() {
+        SourceTables::new()
+    } else {
+        sources::tables(inputs, &placed(inputs, name, process)?.0)
+    };
     let notes = sources::ignored(name, &spec, &tables);
     let declared: Vec<Declared> = spec
         .variables()
@@ -181,26 +226,7 @@ pub(super) fn of_spec(
                 && !process.ports.contains_key(variable.as_str())
         })
         .filter_map(|(variable, declared)| {
-            let source = secret_source(declared.source())?;
-            // A table's source replaces a secret's bind, as a deployed
-            // table's reference does; a generated value keeps its own.
-            let table = tables
-                .get(variable.as_str())
-                .filter(|_| source != SecretSource::Generated);
-            Some(Declared {
-                name: variable.clone(),
-                source: table.map_or(source, |(table, _)| SecretSource::Host(table.clone())),
-                fallback: Fallback::of(declared),
-                chosen_by: table
-                    .map(|(_, file)| file.clone())
-                    .or_else(|| {
-                        chosen
-                            .iter()
-                            .find(|chosen| chosen.variable == *variable)
-                            .map(|chosen| chosen.file.clone())
-                    })
-                    .unwrap_or_else(|| file.clone()),
-            })
+            Declared::of(variable, declared, &tables, &chosen, &file)
         })
         .collect();
     let spec = sources::without(name, spec, &declared)?;
@@ -222,7 +248,7 @@ pub(super) fn of_spec(
     }
     let (source, _) = placed(inputs, name, process)?;
     Ok(Some(UnitSecrets {
-        unit: name.to_owned(),
+        consumer: Consumer::Unit(name.to_owned()),
         spec,
         source,
         declared,
@@ -279,9 +305,10 @@ pub(crate) fn set_in_manifest(
                 source: secret_source(declared.source())?,
                 fallback: Fallback::Required,
                 chosen_by: file.clone(),
+                for_tasks: false,
             };
             Some(SecretFailure {
-                unit: name.to_owned(),
+                consumer: Consumer::Unit(name.to_owned()),
                 variable: variable.as_str().to_owned(),
                 sign_in_table: sign_in_table(manifest, variable.as_str()),
                 source: declared.source,

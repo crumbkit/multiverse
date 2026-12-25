@@ -40,7 +40,7 @@ mod port_assignment;
 mod tests;
 mod up_outcome;
 
-pub(crate) use phased::Forgotten;
+pub(crate) use phased::{AI_AGENT, Forgotten};
 
 pub use phased::{
     Admission, AgentMarker, Asked, AskedUnit, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed,

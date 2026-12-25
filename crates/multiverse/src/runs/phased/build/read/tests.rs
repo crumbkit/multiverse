@@ -162,7 +162,7 @@ fn without_a_person_all_units_share_one_20_second_wait() {
     };
     let failed: Vec<(&str, &SecretProblem)> = withheld
         .iter()
-        .map(|SecretFailure { unit, problem, .. }| (unit.as_str(), problem))
+        .map(|failure| (failure.consumer.entry(), &failure.problem))
         .collect();
     assert_eq!(
         failed,

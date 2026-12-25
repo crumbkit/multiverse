@@ -33,6 +33,9 @@ pub(crate) struct TaskEntry<'a> {
     /// The ports of its own checkout whose names differ in the merged
     /// manifest: each name in the checkout's file, with its merged name.
     pub(crate) own_ports: &'a BTreeMap<String, String>,
+    /// The secret variables that it receives, which the plan names and gives
+    /// no value.
+    pub(crate) secrets: &'a [String],
 }
 
 /// The plan that [`build_with_task`] returns, and the task's place in it.
@@ -154,6 +157,9 @@ fn task_app(
             set.insert(variable);
         }
     }
+    for variable in task.secrets {
+        vars.remove(variable);
+    }
     let mut plan = AppPlan::new(
         app,
         RunnerKind::Host,
@@ -162,7 +168,7 @@ fn task_app(
     let mut main = ProcessPlan::new(process, task.argv.clone());
     main.cwd =
         (task.dir != Path::new(".") && task.dir != Path::new("")).then(|| task.dir.to_path_buf());
-    name_variables(&mut main, &vars, &set, &[]);
+    name_variables(&mut main, &vars, &set, task.secrets);
     main.stop.grace = inputs.grace;
     plan.processes = vec![main];
     (plan, vars.into_iter().collect())

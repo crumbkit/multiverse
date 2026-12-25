@@ -86,10 +86,9 @@ pub fn agents_text(workspace: &Workspace, origins: &[String]) -> String {
 }
 
 /// Returns each other text that a released mxv wrote as the `AGENTS.md` of
-/// `workspace`, whose checkouts' origins are `origins`. mxv 0.17.0 and
-/// earlier named `mxv remove` alone as the way to finish, and also wrote
-/// another `mxv cd` command, which a build between the releases had already
-/// replaced.
+/// `workspace`, whose checkouts' origins are `origins`. mxv 0.18.0 and
+/// earlier named `mxv remove` alone as the way to finish, and mxv 0.17.0 and
+/// earlier also wrote another `mxv cd` command.
 pub(crate) fn earlier_agents_texts(workspace: &Workspace, origins: &[String]) -> Vec<String> {
     let name = workspace.name.as_str();
     let last = agents_text(workspace, origins).replace(&finish(name), &remove_alone(workspace));
@@ -109,7 +108,7 @@ fn finish(name: &str) -> String {
     )
 }
 
-/// Returns the item that releases up to 0.17.0 wrote in place of
+/// Returns the item that releases up to 0.18.0 wrote in place of
 /// [`finish`], which named `mxv remove` alone.
 fn remove_alone(workspace: &Workspace) -> String {
     let name = workspace.name.as_str();

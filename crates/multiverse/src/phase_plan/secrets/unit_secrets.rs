@@ -1,4 +1,4 @@
-//! The secrets of one unit: what a person is asked to grant, what fails
+//! The secrets of one unit or task: what a person is asked to grant, what fails
 //! when no one did, and the values once they are read.
 
 use std::collections::BTreeSet;
@@ -12,21 +12,21 @@ use super::declared::{Declared, Fallback};
 use super::problem::{describe, sign_in_table};
 use super::stores::{Guarded, keychain_app, keychain_workspace};
 use super::{
-    Allowed, HostReader, KeychainItem, SECRET_WAIT, SecretFailure, SecretProblem, SecretSource,
-    Unlock, sources,
+    Allowed, Consumer, HostReader, KeychainItem, SECRET_WAIT, SecretFailure, SecretProblem,
+    SecretSource, Unlock, sources,
 };
 use crate::clock;
 use crate::manifest::Manifest;
 use crate::runs::ProcessNote;
 
-/// One secret that a person is asked to let mxv read: the unit that reads
-/// it, the variable, the store and the reference, and the file that names
+/// One secret that a person is asked to let mxv read: the unit or task that
+/// reads it, the variable, the store and the reference, and the file that names
 /// it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AskedSecret {
-    /// The unit.
-    pub unit: String,
+    /// The unit or the task that reads it.
+    pub consumer: Consumer,
     /// The variable.
     pub variable: String,
     /// The store, such as `1password`.
@@ -39,9 +39,10 @@ pub struct AskedSecret {
     /// the workspace manifest whose `[deployed.*]` table gives it, or the
     /// `mxv.toml` whose `[secrets.*]` table names its source.
     pub file: PathBuf,
-    /// Whether the unit does not start without the value.
+    /// Whether the unit does not start, or the task does not run, without the
+    /// value.
     pub required: bool,
-    /// The checkout or the workspace manifest that declares the unit, as its
+    /// The checkout or the workspace manifest that declares it, as its
     /// grant entry names it, or `None` when the entry names none, as in a set
     /// of one checkout, or when no file is known to declare it.
     pub from: Option<GrantPlace>,
@@ -50,11 +51,11 @@ pub struct AskedSecret {
 impl AskedSecret {
     /// Reports whether `other`, an ask of the same repositories, needs the same
     /// approval: it reads the same reference from the same store into the same
-    /// variable of a unit of the same name, whose grant entry names the same
+    /// variable of a unit or a task of the same name, whose grant entry names the same
     /// file.
     #[must_use]
     pub fn same_read(&self, other: &Self) -> bool {
-        self.unit == other.unit
+        self.consumer == other.consumer
             && self.variable == other.variable
             && self.store == other.store
             && self.reference == other.reference
@@ -62,14 +63,15 @@ impl AskedSecret {
     }
 }
 
-/// The secret and generated variables of one host process's starmap file.
+/// The secret and generated variables of one host process's starmap file, or
+/// those that a task lists.
 #[derive(Debug)]
 pub(crate) struct UnitSecrets {
-    /// The unit.
-    pub(super) unit: String,
+    /// The unit or the task.
+    pub(super) consumer: Consumer,
     /// The file's spec.
     pub(super) spec: Spec,
-    /// The directory that the unit's source is.
+    /// The directory that its source is.
     pub(super) source: PathBuf,
     /// Each variable, in the spec's order.
     pub(super) declared: Vec<Declared>,
@@ -79,14 +81,31 @@ pub(crate) struct UnitSecrets {
 }
 
 impl UnitSecrets {
-    /// Returns the unit.
+    /// Returns the unit's name, or for a task the name of its grant entries,
+    /// which no unit has.
     pub(crate) fn unit(&self) -> &str {
-        &self.unit
+        self.consumer.entry()
+    }
+
+    /// Returns the unit or the task.
+    pub(crate) const fn consumer(&self) -> &Consumer {
+        &self.consumer
     }
 
     /// Returns the names of the variables.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.declared.iter().map(|declared| declared.name.as_str())
+    }
+
+    /// Returns the name of each variable, in name order, and whether a task that
+    /// lists it can receive it.
+    pub(crate) fn for_tasks(&self) -> Vec<(String, bool)> {
+        let declared = self.declared.iter();
+        let mut names: Vec<(String, bool)> = declared
+            .map(|declared| (declared.name.as_str().to_owned(), declared.for_tasks))
+            .collect();
+        names.sort();
+        names
     }
 
     /// Returns each reference that the unit reads, which a person grants.
@@ -106,7 +125,7 @@ impl UnitSecrets {
                     .iter()
                     .find(|declared| declared.name.as_str() == read.variable())?;
                 Some(AskedSecret {
-                    unit: self.unit.clone(),
+                    consumer: self.consumer.clone(),
                     variable: read.variable().to_owned(),
                     store: read.store().to_owned(),
                     reference: read.reference().to_owned(),
@@ -184,14 +203,14 @@ impl UnitSecrets {
     }
 
     /// Returns the failure of `declared` with `problem`.
-    fn failure(
+    pub(super) fn failure(
         &self,
         declared: &Declared,
         problem: SecretProblem,
         manifest: &Manifest,
     ) -> SecretFailure {
         SecretFailure {
-            unit: self.unit.clone(),
+            consumer: self.consumer.clone(),
             variable: declared.name.as_str().to_owned(),
             source: declared.source.clone(),
             file: declared.chosen_by.clone(),
@@ -240,7 +259,7 @@ impl UnitSecrets {
             .collect();
         let caller = Bindings::new();
         let workspace = keychain_workspace(id);
-        let app = keychain_app(&self.unit);
+        let app = keychain_app(self.unit());
         let places = Places::new(self.source.clone()).workspace(
             workspace.clone(),
             app.clone(),

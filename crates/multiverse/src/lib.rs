@@ -112,9 +112,9 @@ pub use crate::name::{
     BadName, MOST_NAME_BYTES, Quoted, QuotedPath, WorkspaceName, is_quotable, quoted, quoted_path,
 };
 pub use crate::phase_plan::secrets::{
-    AskedSecret, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT, SecretFailure,
-    SecretProblem, SecretSource, SourceFailure, UNLOCK_WAIT, forget_keychain, keychain_service,
-    spoken,
+    AskedSecret, Consumer, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT,
+    SecretFailure, SecretProblem, SecretSource, SourceFailure, TaskConsumer, TaskSecrets,
+    UNLOCK_WAIT, forget_keychain, keychain_service, spoken,
 };
 pub use crate::phase_plan::{
     BindTarget, CallerEnvironment, MAIN, MissingRepo, NeedTarget, PASSED_THROUGH, PHASE_SETS,

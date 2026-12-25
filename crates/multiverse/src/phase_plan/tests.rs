@@ -1025,6 +1025,7 @@ fn task_plan_with(dir: &Path, own_ports: &BTreeMap<String, String>) -> Built {
             argv: vec!["mise".to_owned(), "run".to_owned(), "test".to_owned()],
             services: Vec::new(),
             own_ports,
+            secrets: &[],
         },
         &BTreeSet::new(),
     )
@@ -1284,6 +1285,7 @@ fn a_task_receives_the_domain_and_each_route_but_no_host_or_url_of_its_own() {
             argv: vec!["mise".to_owned(), "run".to_owned(), "test".to_owned()],
             services: Vec::new(),
             own_ports: &own,
+            secrets: &[],
         },
         &BTreeSet::new(),
     )
@@ -1494,7 +1496,7 @@ fn a_manifest_value_for_a_secret_of_the_starmap_file_fails_only_its_unit_without
     });
     assert!(built.is_ok(), "the plan of the other units failed");
     let failure = failure.expect("the unit with the value did not fail");
-    assert_eq!(failure.unit, "shelf-web");
+    assert!(failure.consumer.is_unit("shelf-web"));
     assert_eq!(failure.variable, "API_TOKEN");
     assert_eq!(failure.problem, SecretProblem::SetInManifest);
     assert!(!format!("{failure:?}").contains(LITERAL), "{failure:?}");
@@ -1576,6 +1578,45 @@ fn a_deployed_secret_entry_chooses_the_reference_and_names_the_workspace_manifes
         "op://acme-staging/ledger-client-shelf/credential"
     );
     assert_eq!(asked[0].file, Path::new("/repo/mxv.toml"));
+}
+
+/// Returns the secrets of `shelf-web` that a task could list, when its starmap
+/// file is [`SHELF_SPEC`] with `bind` in place of the bind of `API_TOKEN`.
+fn for_tasks(text: &str, bind: &str) -> Vec<(String, bool)> {
+    let own = "bind = { one-password = \"op://acme-staging/shelf/token\" }";
+    assert!(SHELF_SPEC.contains(own));
+    with_needs_inputs(text, |inputs| {
+        let spec = SHELF_SPEC.replace(own, bind);
+        write(inputs.checkout.join("starmap.toml"), spec);
+        let process = &inputs.manifest.processes["shelf-web"];
+        let unit = secrets::of_unit(inputs, "shelf-web", process);
+        unit.unwrap().unwrap().for_tasks()
+    })
+}
+
+#[test]
+fn a_task_can_list_a_secret_that_the_file_binds_or_a_table_sources_and_no_deployed_one() {
+    let bound = "bind = { one-password = \"op://acme-staging/shelf/token\" }";
+    let deployed = deployed_ledger(
+        "\n[deployed.ledger.consumers.\"shelf/web\"]\nAPI_TOKEN = { secret = \"op://acme-staging/ledger/credential\" }\n",
+    );
+    let source = "\n[secrets.API_TOKEN]\nsource = \"env\"\n";
+    for (text, bind, listed) in [
+        (NEEDS_MERGED.to_owned(), bound, true),
+        (NEEDS_MERGED.to_owned(), "", false),
+        (deployed.clone(), "", false),
+        (deployed.clone(), bound, true),
+        (format!("{deployed}{source}"), "", true),
+    ] {
+        assert_eq!(
+            for_tasks(&text, bind),
+            [
+                ("API_TOKEN".to_owned(), listed),
+                ("SESSION_KEY".to_owned(), false)
+            ],
+            "{bind:?}: {text}"
+        );
+    }
 }
 
 #[test]
