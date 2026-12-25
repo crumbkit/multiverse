@@ -175,6 +175,7 @@ workspace may need to act on.
   started keeps running. Once this mxv has written its workspace's record,
   the record no longer hears how that process ends, until mxv starts it
   again.
+- mxv takes starmap 0.4.11. After you dismiss the 1Password prompt or `op` says you are signed out, `mxv up` stops running `op` for that unit's other secrets in more cases.
 
 ### Fixed
 

@@ -1103,6 +1103,216 @@ fn a_failing_op_inject_of_two_references_names_neither_beyond_its_from_clause() 
     assert!(!ran.lines().any(|line| line == "read"), "{ran}");
 }
 
+/// The dispatcher's starmap file with three required secrets from
+/// 1Password, each of which a template can hold, so that starmap-resolve
+/// reads all three with one `op inject`.
+const THREE_SECRETS_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/auth-client-dispatcher/credential" }
+
+[variables.PARTNER_TOKEN]
+purpose = "The token that the dispatcher calls a partner with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-partner/credential" }
+
+[variables.COURIER_TOKEN]
+purpose = "The token that the dispatcher calls a courier with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness-courier/credential" }
+"#;
+
+/// The dispatcher's starmap file with three required secrets from
+/// 1Password whose item names hold a space, which no `op inject` template
+/// holds, so that starmap-resolve reads each with its own `op read`.
+const THREE_SPACED_SECRETS_SPEC: &str = r#"[variables.CLIENT_SECRET]
+purpose = "The client secret that the dispatcher signs in with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness partner one/credential" }
+
+[variables.PARTNER_TOKEN]
+purpose = "The token that the dispatcher calls a partner with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness partner two/credential" }
+
+[variables.COURIER_TOKEN]
+purpose = "The token that the dispatcher calls a courier with."
+type = "string"
+unset = "required"
+show = "withheld"
+source = "secret"
+bind = { one-password = "op://acme-staging/harness partner three/credential" }
+"#;
+
+/// The references of [`THREE_SPACED_SECRETS_SPEC`].
+const SPACED_REFERENCES: [&str; 3] = [
+    "op://acme-staging/harness partner one/credential",
+    "op://acme-staging/harness partner two/credential",
+    "op://acme-staging/harness partner three/credential",
+];
+
+/// The line that `op` prints when it cannot find the partner's item.
+const PARTNER_NOT_FOUND: &str = "[ERROR] 2026/12/24 07:00:00 \"harness-partner\" isn't an item.";
+
+/// The line that `op` prints when the person dismissed its prompt.
+const PROMPT_DISMISSED: &str =
+    "[ERROR] 2026/12/24 07:00:00 authorization prompt dismissed, please try again";
+
+/// Runs `mxv up` for the workspace of `setup`, with `--json` and without,
+/// and asserts that it fails and that no output holds any of `never` once
+/// each of `references` is taken out, because mxv names the reference of
+/// the variable it could not read.
+fn assert_up_fails_and_prints_none_of(setup: &Setup, references: &[&str], never: &[&str]) {
+    let without = |text: &str| {
+        references.iter().fold(text.to_owned(), |text, reference| {
+            text.replace(reference, "")
+        })
+    };
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 1, "{document}");
+    let mut found = Vec::new();
+    strings(&document, &mut found);
+    for text in found {
+        let text = without(text);
+        for leaked in never {
+            assert!(!text.contains(leaked), "{leaked} in {document}");
+        }
+    }
+
+    let output = setup.command(&["up", "-w", "triage"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let both = without(&format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ));
+    for leaked in never {
+        assert!(!both.contains(leaked), "{leaked} in {both}");
+    }
+}
+
+/// Returns each line of the fake `op`'s log, one for each run of `op`, and
+/// removes the log, so that the next run of `mxv up` starts a new one.
+fn op_runs(setup: &Setup) -> Vec<String> {
+    let ran = fs::read_to_string(setup.op_log()).unwrap_or_default();
+    fs::remove_file(setup.op_log()).ok();
+    ran.lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn a_dismissed_prompt_beside_a_not_found_line_runs_op_once_for_a_unit_with_three_secrets() {
+    for (first, second) in [
+        (PARTNER_NOT_FOUND, PROMPT_DISMISSED),
+        (PROMPT_DISMISSED, PARTNER_NOT_FOUND),
+    ] {
+        let setup = Setup::with_spec(true, THREE_SECRETS_SPEC);
+        setup.grant_references(3);
+        // A quoted here-document, because the not-found line holds a `'`.
+        setup.fake_op_script(&format!(
+            "cat >&2 <<'LINES'\n{first}\n{second}\nLINES\nexit 1\n"
+        ));
+
+        let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+        assert_eq!(exit, 1, "{document}");
+        assert_eq!(
+            op_runs(&setup),
+            ["inject"],
+            "the lines in the order {first:?}, {second:?}: {document}"
+        );
+        assert_up_fails_and_prints_none_of(
+            &setup,
+            &[REFERENCE],
+            &[
+                "harness-partner",
+                "[ERROR]",
+                "2026/12/24",
+                "isn't an item",
+                "authorization prompt dismissed",
+                "op read",
+            ],
+        );
+        assert_eq!(op_runs(&setup), ["inject", "inject"]);
+    }
+}
+
+#[test]
+fn a_sign_in_message_runs_op_once_for_references_that_op_reads_one_by_one() {
+    let setup = Setup::with_spec(true, THREE_SPACED_SECRETS_SPEC);
+    setup.grant_references(3);
+    setup.fake_op_script("echo '[ERROR] 2026/12/24 07:00:00 sign in to continue' >&2\nexit 1\n");
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(op_runs(&setup), ["read"], "{document}");
+    assert_up_fails_and_prints_none_of(
+        &setup,
+        &SPACED_REFERENCES,
+        &[
+            "harness partner",
+            "[ERROR]",
+            "2026/12/24",
+            "sign in to continue",
+            "op read",
+        ],
+    );
+    assert_eq!(op_runs(&setup), ["read", "read"]);
+}
+
+#[test]
+fn a_plain_dismissal_runs_op_once() {
+    let setup = Setup::with_spec(true, THREE_SECRETS_SPEC);
+    setup.grant_references(3);
+    setup.fake_op_script(&format!("echo '{PROMPT_DISMISSED}' >&2\nexit 1\n"));
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(op_runs(&setup), ["inject"], "{document}");
+}
+
+/// A manifest with two units, `dispatcher` and `notes`, that each read the
+/// dispatcher's starmap file and that do not depend on each other.
+const TWO_UNITS_MANIFEST: &str = r#"[processes.dispatcher]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+ready = { log = "^ready$" }
+starmap = "dispatcher/starmap.toml"
+
+[processes.notes]
+argv = ["sh", "-c", "echo ready; exec sleep 60"]
+ready = { log = "^ready$" }
+starmap = "dispatcher/starmap.toml"
+"#;
+
+#[test]
+fn a_dismissal_in_one_unit_does_not_stop_the_next_units_read() {
+    let setup = Setup::with_files(true, TWO_UNITS_MANIFEST, SPEC);
+    // One grant for each unit's read of the same reference.
+    setup.grant_references(2);
+    setup.fake_op_script(&format!("echo '{PROMPT_DISMISSED}' >&2\nexit 1\n"));
+
+    let (exit, document) = setup.json(&["up", "-w", "triage"]);
+
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(op_runs(&setup), ["read", "read"], "{document}");
+}
+
 /// A manifest whose `[secrets.client_secret]` table gives `check` as one
 /// string where a list of words belongs, and whose string names a fake
 /// reference, so serde's message would quote it.

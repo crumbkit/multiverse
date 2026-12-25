@@ -17,15 +17,18 @@ repository = "https://github.com/crumbkit/multiverse"
 # find its provided variables, and mxv's tests check a spec with it. It needs
 # no feature. 0.4.5 is the first release whose parse failures never quote a
 # 1Password reference that is malformed or still ends in the guess mark `?`.
-starmap = { version = "0.4.5", default-features = false }
+starmap = { version = "0.4.11", default-features = false }
 
 # starmap-resolve resolves the variables of a process's `starmap.toml`:
 # multiverse implements its `Provider` trait for the kinds `multiverse/port`
 # and `multiverse/url`, and resolves a process's secret and generated
 # variables with its 1Password, Keychain and agent resolvers. The workspace
 # entry turns off its default features, and multiverse turns on the three
-# resolvers it uses. It moves with starmap.
-starmap-resolve = { version = "0.4.5", default-features = false }
+# resolvers it uses. It moves with starmap. 0.4.11 stops the 1Password reads
+# of a unit after more of op's messages that say a person dismissed its
+# prompt or is signed out, and brings crumbkit-process 0.9 beside the copy
+# that multiverse and phase use.
+starmap-resolve = { version = "0.4.11", default-features = false }
 
 # secrecy holds the secrets that multiverse and phase pass to a process or a
 # container (BASE-24): a `SecretString` or `SecretBox` prints a placeholder

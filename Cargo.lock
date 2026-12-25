@@ -517,9 +517,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-process"
-version = "0.6.17"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ed903ec55ece2964f116d314fe5e5eaa694a6975891d81b4e535419478b6881"
+checksum = "1b537b444e068e4d5dc7ae4f54a90c1c2ad13f81d9bb8043d0e947cb12a0f2ed"
 dependencies = [
  "process-wrap",
  "rustix",
@@ -528,9 +528,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-process"
-version = "0.7.1"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b537b444e068e4d5dc7ae4f54a90c1c2ad13f81d9bb8043d0e947cb12a0f2ed"
+checksum = "1e38135b7bcd89e90dacef653a6aec1169eb3445a08a215be0bb3d135471628e"
 dependencies = [
  "process-wrap",
  "rustix",
@@ -2731,9 +2731,9 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "starmap"
-version = "0.4.6"
+version = "0.4.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce83652f7c709373f06bc8cec92d35566d0a474e4d44ab0b7f29f286f74ac65e"
+checksum = "f75b22e375c8af80404b1f13f6cf0b706ada82166b2bf10acb64c8528bf3c859"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -2746,12 +2746,12 @@ dependencies = [
 
 [[package]]
 name = "starmap-resolve"
-version = "0.4.6"
+version = "0.4.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc9bf68bbf0e3f9d77aa734d6dd42dc01a7f8d1e185fdc62c4ea316dd71e870a"
+checksum = "60ad658c844ef7e15c12a0e35cf6cfc43531d09cdc4cba8a8536f3b66a930924"
 dependencies = [
  "core-foundation",
- "crumbkit-process 0.6.17",
+ "crumbkit-process 0.9.0",
  "getrandom 0.4.3",
  "landlock",
  "nix 0.32.0",
