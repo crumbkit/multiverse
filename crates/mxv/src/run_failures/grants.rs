@@ -59,7 +59,7 @@ impl RunFailure {
                 secrets: secrets
                     .into_iter()
                     .flat_map(multiverse::SecretAsk::secrets)
-                    .map(|asked| format!("{} reads {}", asked.unit, wanted(asked)))
+                    .map(|asked| format!("{} reads {}", asked.consumer, wanted(asked)))
                     .collect(),
             }),
             declined,

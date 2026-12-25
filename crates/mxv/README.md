@@ -430,7 +430,7 @@ explain the others:
 | `processes.<name>.ready` | `port` or `log`, and `timeout_seconds`, from 1 to 3600 with a default of 60. `port` defaults to the listen port, and it must be the listen port or a port the process receives; the process is ready when a TCP connection to 127.0.0.1 or `::1` on that port succeeds. `log` is a regular expression; the process is ready when it writes a log line that matches, after this `up` started it. An empty `log` pattern fails with `mxv::manifest::invalid` and the line of the key. A table may not set both. |
 | `processes.<name>.depends_on` | Units that start, and are ready, before this one. A cycle fails. In a workspace with several checkouts it may name a unit of another checkout as `<checkout>/<unit>`, as [Manifests of several checkouts](#manifests-of-several-checkouts) describes. |
 | `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
-| `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. Containers and tasks do not take the key. |
+| `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. Containers do not take the key, and [Tasks](#tasks) says what it does for a task. |
 | `processes.<name>.permissions` | Runs the process under phase's sandbox, with the grants of `write`, `listen` and `connect`. An empty table runs it sandboxed with no grants, and a process without the table runs unsandboxed. [Sandboxed processes](#sandboxed-processes) describes it. |
 | `processes.<name>.permissions.write` | Paths that the process may write: `$STATE`, the process's own state directory, or a path relative to the repository root without `..`, such as `target`. An absolute path, a path with `..`, the root itself, a path inside `.git` in any case, and any other `$` name fail with `mxv::manifest::invalid` and the path's line. |
 | `processes.<name>.permissions.listen` | Ports that the process may listen on. Each is its `listen` port or a port it receives, and a process with a `listen` port must name it here. A port that another process listens on or a container publishes fails with `mxv::manifest::invalid` and its line. |
@@ -686,7 +686,8 @@ whether it is a secret, whether the unit needs it and what feeds it:
 `port:<port>`, `need:<need>.<output>`, `constant` or `environment`. The
 variables that mxv adds for a local stand-in, such as the AWS SDKs' and
 libpq's, are left out. `checkout_needs` names the needs that only tasks
-list. `--unit` prints only those units and the needs they use, and no
+list. A task that lists `secrets` has their names there, and never a value.
+`--unit` prints only those units and the needs they use, and no
 tasks. Whether the unit needs a variable is the unset rule of its starmap
 file in the mode that `--mode` picks, `local` or `production`, which
 defaults to production, the mode a deployed service runs in; a variable
@@ -734,6 +735,51 @@ needs = ["queues"]
 `argv`, and the words after the name are added to it. `mxv up` never starts a
 task.
 
+A task that needs a secret lists the variable in `secrets`:
+
+```toml
+[tasks.report]
+argv = ["cargo", "run", "--bin", "report"]
+secrets = ["DATABASE_URL"]
+```
+
+`<dir>/starmap.toml` declares the variable with `source = "secret"`, or the file
+that the key `starmap` names, relative to the checkout whatever `dir` is. The
+key has the checks of a process's `starmap`. The variable has a reference: a
+1Password bind in the file, or a `source` in a `[secrets.<NAME>]` table, which
+applies as for a unit of the same checkout. mxv refuses a generated variable and
+a secret without a bind, because the Keychain keeps those for one unit, and it
+refuses a name that the file does not declare. A
+[deployed provider](#deployed-providers)'s `secret` entry names a unit, so it
+changes nothing for a task. `secrets` may not list `PATH`, `HOME`, `AI_AGENT` or
+a name that starts with `MXV_`, `LD_` or `DYLD_`, nor, beside `needs`, one that a service sets or
+that starts with `AWS_`, or with `PG` when a postgres service is among them. The
+task receives only the secrets that it lists. To give a mise task a secret,
+declare a task whose `argv` is `["mise", "run", "report"]`.
+
+A person approves the secrets of each task, at the question that `mxv run TASK`
+asks at a terminal or at `mxv grant`. The approval of a unit does not cover a
+task, that of a task covers neither a unit nor a task of another checkout, and
+`mxv up` does not ask about tasks. An approval covers every run of the task in
+every workspace of the repository, whoever starts it and with any arguments, and
+it does not fix the task's `argv`. A task runs outside the sandbox, so approve
+only a task that does not print its secrets.
+
+`mxv run` compares the approvals under the workspace's lock and then reads the
+values, before it starts a service or asks deadband for a place. Without an
+approval of a required secret it runs nothing, starts nothing and fails with
+`mxv::secret::not_granted`, whose next step is `mxv grant WORKSPACE` for a person
+at a terminal. A required secret that the store cannot give fails with
+`mxv::secret::unavailable`. An optional one stays unset, with a warning. A person
+at a terminal has 2 minutes to unlock 1Password, and any other run 20 seconds.
+mxv holds the values in memory until the task ends, and gives them to the task
+alone. Every run reads them again. When the task has its place, mxv compares the
+approvals once more, and one that a person revoked meanwhile stops the run with
+`mxv::secret::not_granted`. A revoke does not reach a task that runs.
+
+When `mxv grant` cannot work out the secrets of one task, such as one that lists
+a name that its starmap file lacks, it leaves out that task alone and prints why.
+
 A repository that uses mise needs no entry and no `mxv.toml`. mxv asks
 `mise tasks ls --json` in each checkout, outside any sandbox, and reads only
 each entry's `name`. It runs a mise task as `mise run <name> [args]`. mxv
@@ -770,8 +816,8 @@ as described below.
 
 mxv starts those services when they are stopped, waits until they are ready,
 and then runs the task, so `mxv run test` is the only command a repository's
-tests need. It asks no grant or secret question, because it starts no process
-and no container; run `mxv up` first when a task talks to one of those. The
+tests need. It asks about no permission and no unit's secret, because it starts
+no process and no container; run `mxv up` first when a task talks to one of those. The
 backends of a workspace start together, so a task that needs one service
 starts them all. A mise task names no service, so it starts every one. To run
 a mise task without them, declare it with no `needs`:
@@ -983,8 +1029,10 @@ approves a grant. A change that keeps or narrows permissions asks nothing,
 and the grant keeps its wider value.
 
 `mxv grant --list` prints every repository that a live workspace's units
-wait on, once, with its workspaces and the permissions and secrets that each
-unit asks for, and writes nothing. It names each workspace that it could not
+wait on, once, with its workspaces, the permissions and secrets that each
+unit asks for and the secrets that each task lists, and writes nothing. A JSON row
+of a secret has the field `unit`, or `task` with the folder of its `checkout`,
+which is null for the workspace manifest of several checkouts. It names each workspace that it could not
 check, such as one whose manifest or grant file it cannot read, and then does
 not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
@@ -1349,7 +1397,10 @@ source table's line names what mxv reads, such as
 the grant for the repository, the unit, the variable, the store and the
 reference in
 `$XDG_STATE_HOME/mxv/phase/grants/<repository>-<hash>.secrets.json`, beside
-the permission grant. The file holds the references and the time of each
+the permission grant. The approval of a task has the name `mxv-task-<task>`
+there, which no unit can have. A name with an upper-case letter, one that is too
+long and one that several checkouts of one repository share also has 32 hex
+digits of a hash. The file holds the references and the time of each
 yes, and never a value. The grant covers every workspace of the repository,
 and a changed reference asks again. Generated and Keychain values need no
 grant, because mxv reads no reference for them.
@@ -1455,8 +1506,8 @@ document that `up` prints. The plan names each secret variable as
 optional, and a sandboxed process's `permissions.secrets` names each one,
 so phase delivers it as it delivers other secrets. A changed value alone
 does not restart a running process; `mxv restart` starts it with the value
-that it reads then. Builds, tasks, `mxv run` and `mxv exec` receive no
-secret variable.
+that it reads then. A build and a command of `mxv exec` receive no secret
+variable, and a task receives only those that it lists, as [Tasks](#tasks) says.
 
 #### The checks of a start
 
@@ -1654,7 +1705,8 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   command is the words after `--`, which no shell reads, so write
   `mxv exec -- sh -c '...'` for a shell. With a UNIT the command runs in the
   context of that running unit, so `mxv exec api -- env` prints the
-  variables that `api` receives. `--repo` and `--no-gate` are refused
+  variables that `api` receives, without its secrets. mxv names those on
+  standard error, and the task that can receive them. `--repo` and `--no-gate` are refused
   beside a UNIT.
   - With no UNIT the command runs on the host in the workspace, with no
     running unit and no `mxv.toml` needed. mxv runs it at the top of the
@@ -2561,8 +2613,8 @@ that does, a key of another source, a `host` or `profile` that is not
 plain text, and an `env` variable that phase sets, such as `PATH` and
 `HOME`, or whose name starts with `OP_`, as every variable that `op` reads
 does, or with `MXV_`. A checkout's table
-applies only to the units of that checkout, and the workspace manifest's
-table applies to every unit; when both name a variable, the checkout's
+applies only to the units and tasks of that checkout, and the workspace
+manifest's table applies to every unit and task; when both name a variable, the checkout's
 table wins. A source table also wins over a deployed provider's `secret`
 entry for the same variable. A generated variable keeps its own source, and
 a variable that the unit's starmap file declares but not as a secret, such

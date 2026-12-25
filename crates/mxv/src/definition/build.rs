@@ -200,12 +200,7 @@ fn tasks_of(manifest: &Manifest, used: &BTreeSet<&String>) -> (Vec<Task>, Vec<St
     let tasks: Vec<Task> = manifest
         .tasks
         .iter()
-        .map(|(name, task)| Task {
-            name: name.to_string(),
-            argv: task.argv.words().to_vec(),
-            dir: task.dir.display().to_string(),
-            needs: sorted(&task.needs),
-        })
+        .map(|(name, task)| Task::of(name.as_str(), task))
         .collect();
     let only: BTreeSet<String> = tasks
         .iter()

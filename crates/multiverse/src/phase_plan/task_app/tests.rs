@@ -60,6 +60,7 @@ fn task_on(native: Native) -> (BTreeMap<String, String>, Vec<Backend>, Vec<Strin
             argv: vec!["true".to_owned()],
             services: manifest.services.iter().collect(),
             own_ports: &BTreeMap::new(),
+            secrets: &[],
         },
         &[Backend::Services].into(),
     )

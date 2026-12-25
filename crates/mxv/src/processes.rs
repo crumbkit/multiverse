@@ -25,13 +25,15 @@ use crate::run_failures::{RunFailure, Start};
 use crate::verbs;
 pub(crate) use building::{Interrupted, finish_interruptible};
 pub(crate) use down::{down, reclaim_stop};
+pub(crate) use grant_question::saved_id;
 pub(crate) use lock::{lock, lock_workspace};
 pub(crate) use logs::logs;
 pub(crate) use manifest::{refuse_unfinished, required_manifest};
 pub(crate) use ports_reset::ports_reset;
 pub(crate) use services::{name_stopped, start_services, warn_left_out};
+pub(crate) use started::task_secret_failure;
 pub(crate) use status::status;
-pub(crate) use up::{restart, up};
+pub(crate) use up::{restart, up, wait_for_person};
 
 pub(crate) mod before_builds;
 mod building;

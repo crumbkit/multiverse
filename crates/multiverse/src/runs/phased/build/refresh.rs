@@ -148,7 +148,11 @@ impl Runs {
             });
         }
         // What an unchanged unit lacks was told before the builds.
-        missing.retain(|asked| changed.iter().any(|unit| unit.app.as_str() == asked.unit));
+        missing.retain(|asked| {
+            changed
+                .iter()
+                .any(|unit| asked.consumer.is_unit(unit.app.as_str()))
+        });
         withheld.extend(lacking);
         let starts = reading.startable(withheld);
         changed.retain(|unit| starts.contains(&unit.app));
@@ -213,7 +217,10 @@ impl Runs {
             let Some(app) = app(unit.unit()) else {
                 continue;
             };
-            if withheld.iter().any(|failure| failure.unit == unit.unit()) {
+            if withheld
+                .iter()
+                .any(|failure| failure.consumer.is_unit(unit.unit()))
+            {
                 continue;
             }
             let granted = granted_reads(reading, granted.as_ref(), &app, &unit);

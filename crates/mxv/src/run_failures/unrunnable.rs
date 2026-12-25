@@ -22,6 +22,7 @@ pub(super) fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
         UnrunnableKind::ProvidedUnknown(_) => MANIFEST_PROVIDED_UNKNOWN,
         UnrunnableKind::StarmapInvalid { .. } => MANIFEST_STARMAP_INVALID,
         UnrunnableKind::ProvidedUnassigned(_) => MANIFEST_UNRUNNABLE,
+        UnrunnableKind::TaskSecret { .. } => MANIFEST_UNRUNNABLE,
         UnrunnableKind::Check(_) => PLAN_CHECK,
         UnrunnableKind::HostBinary {
             code: BinaryRefusalCode::Missing,
@@ -45,32 +46,45 @@ pub(super) fn unrunnable_code(kind: &UnrunnableKind) -> Code<'static> {
     }
 }
 
-/// A mise task as the caller of `mxv run` named it.
-#[derive(Debug)]
-pub(crate) struct MiseTask {
+/// A task as the caller of `mxv run` named it.
+#[derive(Clone, Debug)]
+pub(crate) struct TaskCall {
     /// The folder that `--repo` gave, which a task that several checkouts
     /// have needs.
     pub(crate) repo: Option<String>,
+    /// Whether the caller gave `--no-services`.
+    pub(crate) no_services: bool,
     /// The task's name and the words after it, which belong to the task.
     pub(crate) words: Vec<String>,
 }
 
-impl MiseTask {
+impl TaskCall {
+    /// Returns the call that runs the task again in `workspace`, with
+    /// `--no-services` when the caller gave it, because a run without the flag
+    /// starts the services.
+    pub(super) fn again(&self, workspace: &str) -> Call {
+        self.call(workspace, self.no_services)
+    }
+
+    /// Returns the call that runs the task in `workspace`, and that starts no
+    /// service when `no_services` is set.
+    fn call(&self, workspace: &str, no_services: bool) -> Call {
+        let mut run = Call::new(&["run"]).value("workspace", workspace);
+        if let Some(repo) = &self.repo {
+            run = run.value("repo", repo);
+        }
+        if no_services {
+            run = run.flag("no_services");
+        }
+        let words = self.words.iter();
+        words.fold(run, |run, word| run.value("words", word))
+    }
+
     /// Returns the step that runs the task in `workspace` and starts no
     /// service, or `None` when a word holds a character that no command line
     /// prints.
     fn without_services(&self, workspace: &str) -> Option<Recovery> {
-        let run = Call::new(&["run"]).value("workspace", workspace);
-        let run = match &self.repo {
-            Some(repo) => run.value("repo", repo),
-            None => run,
-        };
-        let run = self
-            .words
-            .iter()
-            .fold(run.flag("no_services"), |run, word| {
-                run.value("words", word)
-            });
+        let run = self.call(workspace, true);
         crate::calls::prints(&run).then(|| {
             Recovery::after(
                 "check that the task uses none of the workspace's services",
@@ -92,7 +106,7 @@ impl RunFailure {
     pub(crate) fn unrunnable_task(
         workspace: String,
         unrunnable: Unrunnable,
-        task: Option<MiseTask>,
+        task: Option<TaskCall>,
     ) -> Self {
         Self::Unrunnable {
             kind: Box::new(unrunnable.kind),
@@ -111,7 +125,7 @@ impl RunFailure {
 pub(super) fn unrunnable_steps(
     kind: &UnrunnableKind,
     workspace: &str,
-    mise_task: Option<&MiseTask>,
+    mise_task: Option<&TaskCall>,
 ) -> Steps {
     let mut steps = steps_of(kind, workspace);
     let step = mise_task
@@ -197,6 +211,14 @@ fn steps_of(kind: &UnrunnableKind, workspace: &str) -> Steps {
             "make the directory that this error names readable by this user",
         ))
         .or(emptied(workspace, "data directory", "MySQL")),
+        UnrunnableKind::TaskSecret { variable, file } => retry_after(format!(
+            "declare {variable} with source = \"secret\" in {}, and give it a bind there or a source in `[secrets.{variable}]`",
+            file.as_deref().map_or_else(
+                || "the starmap file".to_owned(),
+                |file| multiverse::quoted_path(file).to_string()
+            )
+        ))
+        .into(),
         UnrunnableKind::Plan | _ => {
             retry_after("fix what the message names in the manifest").into()
         }
@@ -238,6 +260,7 @@ pub(super) fn unrunnable_causes(kind: &UnrunnableKind) -> Vec<String> {
         | UnrunnableKind::ExtensionMissing
         | UnrunnableKind::MysqlSocketPath
         | UnrunnableKind::MysqlDataUnreadable
+        | UnrunnableKind::TaskSecret { .. }
         | UnrunnableKind::Plan => Vec::new(),
         _ => Vec::new(),
     }

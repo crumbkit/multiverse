@@ -12,7 +12,7 @@ use crate::service::{AWS_PREFIX, Service, ServiceKind, check_bindings};
 
 /// Checks the `needs` of the process or task `process`: each names a
 /// service of `services` or of `joined`, once, and no variable that the
-/// process sets itself in `own` starts with `AWS_`, starts with `PG` when it
+/// process sets itself, or the task lists as a secret, in `own` starts with `AWS_`, starts with `PG` when it
 /// needs a postgres service, or is one that a needed service binds. Two
 /// needed services may not bind one variable to different values. A
 /// process, which `logs_in` marks, logs in to a postgres service as a role
@@ -69,13 +69,18 @@ pub(in crate::manifest) fn check_needs(
     if postgres_needed && logs_in {
         check_role(errors, process, first)?;
     }
+    let (kind, sets) = if logs_in {
+        ("process", "sets")
+    } else {
+        ("task", "lists the secret")
+    };
     for variable in own {
         let name = variable.get_ref();
         if postgres_needed && name.starts_with(postgres::PG_PREFIX) {
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process {process_q} sets {name_q}, and a process that needs a postgres service receives only the PG variables that mxv sets",
+                    "the {kind} {process_q} {sets} {name_q}, and a {kind} that needs a postgres service receives only the PG variables that mxv sets",
                     process_q = quoted(process), name_q = quoted(name)
                 ),
             ));
@@ -84,7 +89,7 @@ pub(in crate::manifest) fn check_needs(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process {process_q} sets {name_q}, and a process that needs a service receives only the AWS_ variables that mxv sets",
+                    "the {kind} {process_q} {sets} {name_q}, and a {kind} that needs a service receives only the AWS_ variables that mxv sets",
                 process_q = quoted(process), name_q = quoted(name)
                 ),
             ));
@@ -96,7 +101,7 @@ pub(in crate::manifest) fn check_needs(
             return Err(errors.invalid(
                 &variable.span(),
                 format!(
-                    "the process {process_q} sets {name_q}, which the service {service_q} that it needs also sets",
+                    "the {kind} {process_q} {sets} {name_q}, which the service {service_q} that it needs also sets",
                 process_q = quoted(process), service_q = quoted(service), name_q = quoted(name)
                 ),
             ));

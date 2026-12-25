@@ -1,7 +1,8 @@
 //! A task of `mxv run`, or a command of `mxv exec` with no unit, from the
 //! workspace's lock to its end: [`Ready::prepare`] gives the workspace its
 //! ports and plans the task under the lock, and [`Ready::run`] releases the
-//! lock and runs the task through deadband. Between the two, `mxv run` starts
+//! lock and runs the task through deadband. Between the two, `mxv run` reads the
+//! secrets that the task lists, as the `secrets` module does, and then starts
 //! the services that the task receives, and `mxv exec` and
 //! `mxv run --no-services` name those that are stopped.
 
@@ -14,7 +15,7 @@ use crate::environment::Environment;
 use crate::exec::agent_marker;
 use crate::failures::MxvFailure;
 use crate::processes::{self, Context};
-use crate::run_failures::{MiseTask, RunFailure};
+use crate::run_failures::{RunFailure, TaskCall};
 use crate::signals::Kind;
 
 /// A task that is planned and has not started, and the workspace's lock.
@@ -37,7 +38,7 @@ impl<'runs> Ready<'runs> {
         context: &mut Context,
         environment: &Environment,
         start: TaskStart,
-        mise_task: Option<MiseTask>,
+        mise_task: Option<TaskCall>,
     ) -> Result<Self, crumbkit::Error> {
         let lock = context.lock_live_waiting()?;
         context.mark(&lock)?;

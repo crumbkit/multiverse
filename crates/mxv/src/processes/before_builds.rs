@@ -35,7 +35,7 @@ fn not_approved(units: &[Unapproved<'_>], restart: bool) -> Vec<String> {
         .iter()
         .map(|unapproved| {
             let secrets = unapproved.secrets;
-            let unit = secrets.first().map_or("", |asked| asked.unit.as_str());
+            let unit = secrets.first().map_or("", |asked| asked.consumer.entry());
             let listed: Vec<String> = secrets.iter().map(wanted).collect();
             format!(
                 "no person approved {} of {unit}, {}: {}",
