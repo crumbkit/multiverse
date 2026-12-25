@@ -182,6 +182,44 @@ fn merge_refuses_an_app_from_another_checkout() {
 }
 
 #[test]
+fn an_ask_beside_another_gives_up_the_reads_that_the_other_holds_and_no_other() {
+    let place = Place::new();
+    let runs = place.runs();
+    let token = ("TOKEN", "op://library/shelf/token");
+    let key = ("KEY", "op://library/shelf/key");
+    let changed = ("KEY", "op://library/other/key");
+    let both = ["auth", "web"];
+    let one = place.workspace("cart", &both, &spec(&[token, key], "optional"));
+    let two = place.workspace("find", &both, &spec(&[token, changed], "required"));
+    let mut held = ask(&runs, &one, Some("auth")).unwrap();
+    let from_auth = ask(&runs, &two, Some("auth")).unwrap();
+    let from_web = ask(&runs, &two, Some("web")).unwrap();
+
+    assert_eq!(held.take_held(from_web.clone()), Some(from_web));
+    let left = held.take_held(from_auth.clone()).unwrap();
+
+    assert_eq!(reads(&left), [changed]);
+    let required = |ask: &SecretAsk| -> Vec<(String, bool)> {
+        let secrets = ask.secrets().iter();
+        secrets
+            .map(|secret| (secret.variable.clone(), secret.required))
+            .collect()
+    };
+    let mut kept = required(&held);
+    kept.sort();
+    assert_eq!(
+        kept,
+        [("KEY".to_owned(), false), ("TOKEN".to_owned(), true)]
+    );
+    runs.grant_secrets(&held).unwrap();
+    assert!(ask(&runs, &two, Some("auth")).is_some());
+    runs.grant_secrets(&left).unwrap();
+    assert_eq!(ask(&runs, &one, Some("auth")), None);
+    assert_eq!(ask(&runs, &two, Some("auth")), None);
+    assert_eq!(held.take_held(held.clone()), None);
+}
+
+#[test]
 fn secret_granting_returns_the_error_of_an_unreadable_file() {
     let place = Place::new();
     let runs = place.runs();

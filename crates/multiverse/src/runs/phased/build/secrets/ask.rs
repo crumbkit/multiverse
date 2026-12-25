@@ -45,6 +45,34 @@ impl SecretAsk {
         &self.secrets
     }
 
+    /// Returns `other` without each read that this ask already holds, for the
+    /// same app of the same checkout, or `None` when it holds them all. Such a
+    /// read is required when either of the two requires it. An ask of other
+    /// repositories comes back whole.
+    #[must_use]
+    pub fn take_held(&mut self, mut other: Self) -> Option<Self> {
+        if self.scope != other.scope {
+            return Some(other);
+        }
+        other.secrets.retain(|asked| {
+            let held = self.secrets.iter_mut().find(|mine| mine.same_read(asked));
+            held.is_none_or(|mine| {
+                mine.required |= asked.required;
+                false
+            })
+        });
+        other.reads.retain(|app, request| {
+            let mine = self.reads.get(app);
+            let mine = mine.filter(|mine| mine.place() == request.place());
+            let mine = mine.map_or(&[][..], SecretRequest::reads);
+            let left = request.reads().iter().filter(|read| !mine.contains(read));
+            let left: Vec<_> = left.cloned().collect();
+            *request = SecretRequest::new(left, request.place().cloned());
+            !request.reads().is_empty()
+        });
+        (!other.reads.is_empty()).then_some(other)
+    }
+
     /// Adds each read of `other` that this ask lacks when `other` is the ask
     /// of the same repositories, such as that of another workspace of them,
     /// and reports whether it did. A secret that either of the two requires
