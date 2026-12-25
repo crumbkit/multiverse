@@ -168,11 +168,12 @@ multiverse/src/forward/launchd.rs | value | 2 | label
 multiverse/src/forward/main.rs | system | 1 | error
 multiverse/src/forward/main.rs | words | 1 | message
 multiverse/src/forward/relay.rs | name | 1 | address
-multiverse/src/forward/relay.rs | system | 3 | error
-multiverse/src/forward/relay.rs | number | 1 | mode
-multiverse/src/forward/relay.rs | name | 1 | self.uid
-multiverse/src/forward/relay.rs | number | 1 | stat.st_uid
+multiverse/src/forward/relay.rs | system | 2 | error
 multiverse/src/forward/relay.rs | words | 1 | why
+multiverse/src/forward/relay/socket_dir.rs | system | 1 | error
+multiverse/src/forward/relay/socket_dir.rs | number | 1 | mode
+multiverse/src/forward/relay/socket_dir.rs | name | 1 | self.uid
+multiverse/src/forward/relay/socket_dir.rs | number | 1 | stat.st_uid
 multiverse/src/git/archive.rs | value | 3 | commit
 multiverse/src/git/archive.rs | value | 1 | host.origin_namespace()
 multiverse/src/git/archive.rs | value | 1 | object
