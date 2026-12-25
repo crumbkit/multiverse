@@ -61,7 +61,7 @@ Host processes receive `PATH`, `HOME`, manifest-derived variables and the `PASSE
 
 ## Archived ignored files
 
-`mxv archive` copies every ignored file and symbolic link that is outside the disposable set (the set `mxv clean` uses) into one tar. These files often hold secrets, such as `.env`, so the archive holds copies of those secrets. With `--yes`, and in `sweep` and `clean`, it also copies a path that only the repository's `mxv.toml` declares disposable. It does not copy browser-test output (`test-results/`, `playwright-report/` and `blob-report/`), whose traces can hold session tokens: it deletes it, and restore does not bring it back.
+`mxv archive` copies every ignored file and symbolic link that is outside the disposable set (the set `mxv clean` uses) into one tar. These files often hold secrets, such as `.env`, so the archive holds copies of those secrets. With `--yes`, and in `sweep`, `clean` and `reclaim`, it also copies a path that only the repository's `mxv.toml` declares disposable. Except in `reclaim` and after a yes at the prompt, it does not copy browser-test output (`test-results/`, `playwright-report/` and `blob-report/`), whose traces can hold session tokens: it deletes it, and restore does not bring it back.
 
 - The tar is at `$XDG_DATA_HOME/mxv/archives/<id>/ignored.tar`. It has mode 0600 in a 0700 directory, so only the same user can read it. It is not compressed or encrypted, and it stays on this machine's disk until it is deleted.
 - The archive record holds each entry's path, kind, size, mode and SHA-256 digest, and never any contents. No command prints the tar's contents, and `mxv list --archived` prints only the number of ignored entries and their total size.
@@ -69,7 +69,7 @@ Host processes receive `PATH`, `HOME`, manifest-derived variables and the `PASSE
 - `mxv restore` and `mxv remove --archived` delete the tar. Deleting an archive removes the tar's directory before the record.
 - A single ignored file over `archive_max_file` (100 MiB by default) is refused with `mxv::archive::unkeepable` and is never tarred.
 - Known limit: the tar keeps files and symbolic links only. An empty directory below an ignored directory is not kept, and the mode of an ignored directory is not kept. `mxv restore` makes a directory such as a 0700 `secrets/` again with the default mode, usually 0755, so other users may list the names of the files inside it. Each file gets its own kept mode back, so a 0600 file inside it stays unreadable to them.
-- Known limit: an archive made by a yes at the prompt or by `mxv reclaim`, or by an mxv before this version, can hold browser-test output that the repository did not declare. So can one of a repository whose tests write to another directory.
+- Known limit: an archive made by a yes at the prompt or by `mxv reclaim`, or by an mxv before this version, can hold browser-test output that the repository did not declare; one made by `mxv reclaim` can also hold output that the repository declares. So can an archive of a repository whose tests write to another directory. When `mxv archive` is killed after it wrote the tar and `mxv archive --yes` finishes it, the tar can still hold browser-test output that the result calls deleted.
 
 ## What mxv trusts
 

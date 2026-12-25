@@ -35,6 +35,16 @@ fn text(setup: &Setup, args: &[&str]) -> (i32, String) {
     )
 }
 
+/// Whether `printed` holds `before`, a size in brackets, and `after`. The
+/// number is not compared, because a directory takes a block of its own on
+/// Linux and none on a Mac.
+fn names_with_size(printed: &str, before: &str, after: &str) -> bool {
+    printed
+        .split_once(&format!("{before} ("))
+        .and_then(|(_, rest)| rest.split_once(" KiB)"))
+        .is_some_and(|(size, rest)| size.parse::<f64>().is_ok() && rest.starts_with(after))
+}
+
 /// Returns the path of each disposable directory that `document` names, and
 /// fails when one has no size.
 fn deleted(document: &Value) -> Vec<String> {
@@ -124,7 +134,11 @@ fn the_text_of_an_archive_with_yes_names_the_deleted_folder_with_its_size() {
     let (exit, printed) = text(&setup, &["archive", "-w", "triage", "--yes"]);
     assert_eq!(exit, 0, "{printed}");
     assert!(
-        printed.contains("mxv deleted the disposable directory \"app/test-results/\" (4.0 KiB)."),
+        names_with_size(
+            &printed,
+            "mxv deleted the disposable directory \"app/test-results/\"",
+            "."
+        ),
         "{printed}"
     );
     assert!(!printed.contains("With --yes"), "{printed}");
@@ -313,12 +327,18 @@ fn a_dry_run_with_yes_shows_what_yes_does_and_one_without_names_the_difference()
     let (exit, printed) = text(&setup, &without);
     assert_eq!(exit, 0, "{printed}");
     assert!(
-        printed.contains("mxv would delete the disposable directory \"app/data/\" (4.0 KiB)."),
+        names_with_size(
+            &printed,
+            "mxv would delete the disposable directory \"app/data/\"",
+            "."
+        ),
         "{printed}"
     );
     assert!(
-        printed.contains(
-            "With --yes, mxv would delete the browser-test output \"app/test-results/\" (4.0 KiB), and restore would not bring it back."
+        names_with_size(
+            &printed,
+            "With --yes, mxv would delete the browser-test output \"app/test-results/\"",
+            ", and restore would not bring it back."
         ),
         "{printed}"
     );
