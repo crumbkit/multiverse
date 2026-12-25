@@ -1,0 +1,178 @@
+//! `mxv add`, which adds a checkout to a workspace.
+
+use crumbkit::Run;
+use multiverse::{AddOutcome, Cloned, Manifest, Mode};
+
+use super::ignored::clone_into;
+use super::password_note::password_notes;
+use super::{parse_name, repo_of, store, workspaces};
+use crate::cli::AddArgs;
+use crate::environment::Environment;
+use crate::failures::MxvFailure;
+use crate::failures::add::{Given, unfinished};
+use crate::processes;
+use crate::rows::NewRow;
+use crate::run_failures::RunFailure;
+
+/// Adds the checkout that `args` names to a workspace, or plans it on a
+/// dry run. It holds the workspace's lock, which `up` and `down` take,
+/// refuses a workspace that another workspace of the name replaced while
+/// it waited for the lock, as [`processes::Context::lock`] does, and
+/// refuses while the workspace's units run, because
+/// adding a second checkout renames the first checkout's units and ports.
+pub(crate) fn add(
+    output: &Run,
+    environment: &Environment,
+    args: &AddArgs,
+) -> Result<NewRow, crumbkit::Error> {
+    let mode = if output.is_dry_run() {
+        Mode::DryRun
+    } else {
+        Mode::Change
+    };
+    let root = environment.root()?;
+    let mut workspaces = workspaces(environment)?;
+    if output.progress_allowed() {
+        workspaces = workspaces.with_mirror_notice(crate::mirror_wait_notice);
+    }
+    let workspace = match &args.workspace {
+        Some(text) => {
+            let name = parse_name(text)?;
+            workspaces
+                .find(&name)
+                .map_err(MxvFailure::from)?
+                .ok_or_else(|| MxvFailure::NotFound { name: text.clone() })?
+        }
+        None => {
+            processes::current(&store(environment)?, environment)?.ok_or(RunFailure::NotCurrent)?
+        }
+    };
+    let name = workspace.name.clone();
+    if mode == Mode::Change {
+        processes::touch_named(environment, &name);
+    }
+    let repo = repo_of(args.repo.as_deref(), args.folder.as_deref())?;
+    let manifest = match &args.manifest {
+        Some(file) => {
+            let from = match environment.current_dir() {
+                Some(dir) if file.is_relative() => dir.join(file),
+                _ => file.clone(),
+            };
+            let text = Manifest::read_named_unchecked(&from).map_err(RunFailure::manifest)?;
+            workspaces
+                .check_manifest_source(&from, &root.path)
+                .map_err(MxvFailure::from)?;
+            Some(text)
+        }
+        None => None,
+    };
+    // The record under the lock may differ from the one read before the
+    // wait, such as in its ports or volumes, so the checks below read it.
+    let (_lock, workspace) = processes::lock_workspace(environment, &workspace)?;
+    let running = processes::running(environment, &workspace)?;
+    if !running.is_empty() {
+        return Err(RunFailure::Running {
+            workspace: name.to_string(),
+            processes: running,
+        }
+        .into());
+    }
+    // Adding a checkout prefixes the names of the first checkout's
+    // volumes, so a volume that holds data under its old name would be
+    // left behind. `add` refuses before it clones anything.
+    let volumes = environment
+        .runs()?
+        .renamed_volumes(&workspace)
+        .map_err(MxvFailure::from)?;
+    if !volumes.is_empty() {
+        return Err(RunFailure::VolumeRenamed {
+            workspace: name.to_string(),
+            volumes,
+            given: Box::new(Given::new(args, name.as_str(), output.is_dry_run())),
+        }
+        .into());
+    }
+    let outcome = workspaces
+        .add(&name, &repo, mode, manifest.as_deref())
+        .map_err(MxvFailure::from)?;
+    let workspace = match outcome {
+        AddOutcome::Added(workspace) | AddOutcome::Planned(workspace) => workspace,
+        AddOutcome::NotFound => {
+            return Err(MxvFailure::NotFound {
+                name: name.to_string(),
+            }
+            .into());
+        }
+        AddOutcome::Creating(_) => {
+            return Err(MxvFailure::Creating {
+                name: name.to_string(),
+            }
+            .into());
+        }
+        AddOutcome::Worktrees(_) => {
+            return Err(MxvFailure::Worktrees {
+                name: name.to_string(),
+            }
+            .into());
+        }
+        AddOutcome::FolderTaken {
+            folder, repository, ..
+        } => return Err(MxvFailure::FolderTaken { repository, folder }.into()),
+        AddOutcome::BranchTaken { repository, branch } => {
+            return Err(MxvFailure::BranchExists { repository, branch }.into());
+        }
+        AddOutcome::BadFolder { folder, reason, .. } => {
+            return Err(MxvFailure::BadFolder { folder, reason }.into());
+        }
+        AddOutcome::ManifestNeeded {
+            manifest, folder, ..
+        } => {
+            let given = Given::new(args, name.as_str(), output.is_dry_run());
+            return Err(given.needs_manifest(manifest, folder).into());
+        }
+        AddOutcome::ManifestRefused(error) => {
+            return Err(RunFailure::manifest_of(&workspace)(error).into());
+        }
+        AddOutcome::Incomplete { workspace, .. } => {
+            match unfinished(&workspace, Some(&environment.mirrors()?)) {
+                Some(failure) => return Err(failure.into()),
+                None => workspace,
+            }
+        }
+        AddOutcome::ExistingFolderInvalid { folder, reason, .. } => {
+            return Err(MxvFailure::ExistingFolderInvalid {
+                name: name.to_string(),
+                folder,
+                reason,
+            }
+            .into());
+        }
+        AddOutcome::ResumeBlocked { path, reason, .. } => {
+            return Err(MxvFailure::ResumeBlocked {
+                name: name.to_string(),
+                path,
+                reason,
+            }
+            .into());
+        }
+    };
+    let cloned = match workspace.checkouts.last() {
+        Some(added) if !args.no_clone => {
+            clone_into(environment, &workspaces, &workspace, &[added], mode, None)?
+        }
+        _ => Cloned::default(),
+    };
+    let warnings = workspace
+        .manifest()
+        .map(|manifest| {
+            manifest
+                .map(|manifest| manifest.warnings)
+                .unwrap_or_default()
+        })
+        .unwrap_or_else(|error| vec![error.to_string()]);
+    let notes = password_notes(workspace.checkouts.last(), mode);
+    crate::say(&notes);
+    Ok(NewRow::new(&workspace, &root, cloned, None)
+        .with_warnings(&warnings)
+        .with_notes(&notes))
+}

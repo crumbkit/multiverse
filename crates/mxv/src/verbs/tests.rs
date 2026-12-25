@@ -1,4 +1,5 @@
-use super::{outside_clause, services_clause};
+use super::remove::outside_clause;
+use super::services_clause;
 
 #[test]
 fn a_removal_question_names_the_process_outside_phase() {

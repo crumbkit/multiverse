@@ -887,36 +887,14 @@ mxv/src/caller.rs | words | 2 | volumes
 mxv/src/calls.rs | words | 1 | goes
 mxv/src/calls.rs | value | 1 | path.join(" ")
 mxv/src/calls.rs | value | 1 | words.first().map_or("", String::as_str)
-mxv/src/clean.rs | number | 1 | Age::compact(elapsed)
-mxv/src/clean.rs | number | 1 | Age::compact(idle)
-mxv/src/clean.rs | number | 2 | Size(limit)
-mxv/src/clean.rs | number | 1 | Size(total)
 mxv/src/clean.rs | name | 1 | candidate.workspace.name
-mxv/src/clean.rs | number | 1 | count
 mxv/src/clean.rs | words | 1 | declared.join(", ")
-mxv/src/clean.rs | words | 1 | deletes
-mxv/src/clean.rs | words | 1 | failed.error
-mxv/src/clean.rs | item | 1 | found.checkout
-mxv/src/clean.rs | item | 1 | found.path
-mxv/src/clean.rs | words | 1 | frees
-mxv/src/clean.rs | words | 1 | kept.reason
-mxv/src/clean.rs | number | 2 | limit
-mxv/src/clean.rs | words | 1 | reason
-mxv/src/clean.rs | words | 1 | repair
-mxv/src/clean.rs | name | 1 | running.join(", ")
-mxv/src/clean.rs | number | 1 | self.disposable
-mxv/src/clean.rs | number | 1 | self.freed
-mxv/src/clean.rs | words | 1 | texts.join("; ")
 mxv/src/clean.rs | number | 1 | workspaces_text(picked.len())
-mxv/src/clean/archiving.rs | number | 1 | Age::compact(*after)
-mxv/src/clean/archiving.rs | number | 1 | Age::compact(*age)
 mxv/src/clean/archiving.rs | number | 1 | Size(derived)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.archived_bytes)
 mxv/src/clean/archiving.rs | number | 1 | Size(self.cleaned)
 mxv/src/clean/archiving.rs | number | 1 | Size(total)
-mxv/src/clean/archiving.rs | words | 1 | bases
 mxv/src/clean/archiving.rs | name | 1 | candidate.workspace.name
-mxv/src/clean/archiving.rs | system | 1 | error
 mxv/src/clean/archiving.rs | words | 1 | failure
 mxv/src/clean/archiving.rs | words | 1 | first.join(", ")
 mxv/src/clean/archiving.rs | words | 1 | frees
@@ -925,15 +903,37 @@ mxv/src/clean/archiving.rs | number | 1 | line
 mxv/src/clean/archiving.rs | name | 1 | names.join(", ")
 mxv/src/clean/archiving.rs | words | 1 | one
 mxv/src/clean/archiving.rs | words | 1 | reason
-mxv/src/clean/archiving.rs | words | 2 | self.short()
 mxv/src/clean/archiving.rs | number | 1 | super::workspaces_text(self.archived)
 mxv/src/clean/archiving.rs | words | 1 | why
-mxv/src/clean/archiving.rs | words | 1 | why.short()
+mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*after)
+mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*age)
+mxv/src/clean/archiving/plan.rs | words | 1 | bases
+mxv/src/clean/archiving/plan.rs | system | 1 | error
+mxv/src/clean/archiving/plan.rs | words | 2 | self.short()
+mxv/src/clean/archiving/plan.rs | words | 1 | why.short()
+mxv/src/clean/candidate.rs | number | 1 | Age::compact(elapsed)
+mxv/src/clean/candidate.rs | number | 1 | Age::compact(idle)
+mxv/src/clean/candidate.rs | number | 2 | Size(limit)
+mxv/src/clean/candidate.rs | number | 1 | Size(total)
+mxv/src/clean/candidate.rs | words | 1 | failed.error
+mxv/src/clean/candidate.rs | words | 1 | reason
+mxv/src/clean/candidate.rs | words | 1 | repair
+mxv/src/clean/candidate.rs | name | 1 | running.join(", ")
 mxv/src/clean/repair.rs | number | 1 | Size(bytes)
 mxv/src/clean/repair.rs | number | 1 | Size(self.derived_bytes())
 mxv/src/clean/repair.rs | words | 1 | archive::and_list(&parts)
 mxv/src/clean/repair.rs | words | 1 | archive::counted(self.broken.len(), "broken record", "broken records")
 mxv/src/clean/repair.rs | name | 1 | self.finish.join(", ")
+mxv/src/clean/row.rs | number | 1 | count
+mxv/src/clean/row.rs | words | 1 | deletes
+mxv/src/clean/row.rs | item | 1 | found.checkout
+mxv/src/clean/row.rs | item | 1 | found.path
+mxv/src/clean/row.rs | words | 1 | frees
+mxv/src/clean/row.rs | words | 1 | kept.reason
+mxv/src/clean/row.rs | number | 2 | limit
+mxv/src/clean/row.rs | number | 1 | self.disposable
+mxv/src/clean/row.rs | number | 1 | self.freed
+mxv/src/clean/row.rs | words | 1 | texts.join("; ")
 mxv/src/command.rs | number | 3 | line
 mxv/src/command.rs | name | 1 | placeholder
 mxv/src/command.rs | words | 1 | what
@@ -1227,21 +1227,22 @@ mxv/src/question/ending.rs | number | 2 | left
 mxv/src/question/ending.rs | words | 1 | lines
 mxv/src/question/ending.rs | number | 1 | more
 mxv/src/question/ending.rs | words | 1 | rest(entries.len().saturating_sub(shown))
-mxv/src/reclaim.rs | number | 2 | Age::compact(changed)
-mxv/src/reclaim.rs | number | 2 | Age::compact(named)
-mxv/src/reclaim.rs | number | 1 | Size(need)
-mxv/src/reclaim.rs | number | 1 | Size(self.freed)
-mxv/src/reclaim.rs | words | 1 | frees
-mxv/src/reclaim.rs | number | 2 | idle_age
-mxv/src/reclaim.rs | number | 1 | pid
-mxv/src/reclaim.rs | words | 1 | reason
-mxv/src/reclaim.rs | number | 1 | self.count
-mxv/src/reclaim.rs | name | 2 | self.name
-mxv/src/reclaim.rs | words | 1 | unchanged
-mxv/src/reclaim.rs | words | 1 | untouched
-mxv/src/reclaim.rs | words | 1 | verb
-mxv/src/reclaim.rs | words | 2 | what
-mxv/src/reclaim.rs | name | 1 | workspaces
+mxv/src/reclaim/idle.rs | number | 2 | Age::compact(changed)
+mxv/src/reclaim/idle.rs | number | 2 | Age::compact(named)
+mxv/src/reclaim/idle.rs | number | 2 | idle_age
+mxv/src/reclaim/idle.rs | number | 1 | pid
+mxv/src/reclaim/idle.rs | words | 1 | reason
+mxv/src/reclaim/idle.rs | words | 1 | unchanged
+mxv/src/reclaim/idle.rs | words | 1 | untouched
+mxv/src/reclaim/idle.rs | words | 1 | what
+mxv/src/reclaim/pin.rs | name | 2 | self.name
+mxv/src/reclaim/row.rs | number | 1 | Size(need)
+mxv/src/reclaim/row.rs | number | 1 | Size(self.freed)
+mxv/src/reclaim/row.rs | words | 1 | frees
+mxv/src/reclaim/row.rs | number | 1 | self.count
+mxv/src/reclaim/row.rs | words | 1 | verb
+mxv/src/reclaim/row.rs | words | 1 | what
+mxv/src/reclaim/row.rs | name | 1 | workspaces
 mxv/src/repair.rs | words | 1 | and_list(&counts)
 mxv/src/repair.rs | words | 1 | another(repair)
 mxv/src/repair.rs | name | 1 | archive.name
@@ -1403,35 +1404,36 @@ mxv/src/run_failures/unrunnable.rs | words | 1 | file.as_deref().map_or_else( ||
 mxv/src/run_failures/unrunnable.rs | words | 1 | program
 mxv/src/run_failures/unrunnable.rs | words | 1 | server
 mxv/src/run_failures/unrunnable.rs | name | 1 | workspace
-mxv/src/sweep.rs | number | 1 | Size(*bytes)
-mxv/src/sweep.rs | number | 1 | Size(self.freed)
 mxv/src/sweep.rs | system | 4 | error
 mxv/src/sweep.rs | name | 1 | merged.join(", ")
-mxv/src/sweep.rs | name | 4 | name
-mxv/src/sweep.rs | words | 1 | noun
+mxv/src/sweep.rs | name | 3 | name
 mxv/src/sweep.rs | words | 1 | reason
-mxv/src/sweep.rs | words | 1 | retry(mount)
-mxv/src/sweep.rs | name | 1 | row.name
-mxv/src/sweep.rs | number | 1 | self.archived
-mxv/src/sweep.rs | words | 1 | text
-mxv/src/sweep.rs | words | 1 | verb
 mxv/src/sweep.rs | words | 1 | warning
-mxv/src/sweep.rs | words | 1 | why
-mxv/src/sweep.rs | name | 1 | workspaces
+mxv/src/sweep/row.rs | number | 1 | Size(*bytes)
+mxv/src/sweep/row.rs | number | 1 | Size(self.freed)
+mxv/src/sweep/row.rs | name | 1 | name
+mxv/src/sweep/row.rs | words | 1 | noun
+mxv/src/sweep/row.rs | words | 1 | retry(mount)
+mxv/src/sweep/row.rs | name | 1 | row.name
+mxv/src/sweep/row.rs | number | 1 | self.archived
+mxv/src/sweep/row.rs | words | 1 | text
+mxv/src/sweep/row.rs | words | 1 | verb
+mxv/src/sweep/row.rs | words | 1 | why
+mxv/src/sweep/row.rs | name | 1 | workspaces
 mxv/src/units.rs | name | 1 | name
 mxv/src/units.rs | name | 2 | self.0
 mxv/src/units.rs | number | 1 | tenths % 10
 mxv/src/units.rs | number | 1 | tenths / 10
-mxv/src/verbs.rs | words | 1 | &crate::archive::volumes_clause(&names)
-mxv/src/verbs.rs | words | 1 | &outside_clause(outside.as_deref().map(printable))
-mxv/src/verbs.rs | words | 1 | &services_clause(services.as_deref())
-mxv/src/verbs.rs | words | 1 | &stash_clause(removal)
-mxv/src/verbs.rs | words | 1 | crate::rows::stashes(u32::try_from(stashes).unwrap_or(u32::MAX))
-mxv/src/verbs.rs | system | 2 | error
-mxv/src/verbs.rs | name | 2 | name
-mxv/src/verbs.rs | words | 2 | parts
-mxv/src/verbs.rs | words | 1 | reason
 mxv/src/verbs/ignored.rs | system | 2 | error
+mxv/src/verbs/list.rs | system | 2 | error
+mxv/src/verbs/remove.rs | words | 1 | &crate::archive::volumes_clause(&names)
+mxv/src/verbs/remove.rs | words | 1 | &outside_clause(outside.as_deref().map(printable))
+mxv/src/verbs/remove.rs | words | 1 | &services_clause(services.as_deref())
+mxv/src/verbs/remove.rs | words | 1 | &stash_clause(removal)
+mxv/src/verbs/remove.rs | words | 1 | crate::rows::stashes(u32::try_from(stashes).unwrap_or(u32::MAX))
+mxv/src/verbs/remove.rs | name | 2 | name
+mxv/src/verbs/remove.rs | words | 2 | parts
+mxv/src/verbs/remove.rs | words | 1 | reason
 mxv/src/verbs/services.rs | words | 1 | multiverse::ServiceData::at(dir.to_path_buf()).database_servers()
 mxv/src/verbs/stopped.rs | name | 3 | name
 phase/src/engine/container/app.rs | value | 1 | byte

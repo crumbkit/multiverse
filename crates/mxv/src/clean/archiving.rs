@@ -3,21 +3,18 @@
 //! idle for longer than the config file's `archive_idle`, keeping its
 //! volumes. It never archives a pinned workspace. `mxv reclaim --need
 //! disk` runs only the idle half, oldest first, until the need is met,
-//! because the merged check fetches origin and asks `gh`.
+//! because the merged check fetches origin and asks `gh`. [`mod@plan`] chooses
+//! the workspaces before the run asks its question.
 
-use std::collections::BTreeMap;
-use std::fmt;
 use std::time::{Duration, SystemTime};
 
-use crumbkit::{Age, Run};
-use multiverse::{ArchivePlanned, Git, GitHub, Mode, Verdict, WorkspaceState, Workspaces};
+use crumbkit::Run;
+use multiverse::{Git, Workspaces};
 
-use super::{Candidate, CleanRow, CleanState, busy};
-use crate::archive::failure::{Asked, Given};
-use crate::archive::{self, ArchiveArgs};
-use crate::calls;
+use super::candidate::{Candidate, busy};
+use super::{CleanRow, CleanState};
+use crate::archive::ArchiveArgs;
 use crate::clock;
-use crate::config::ArchiveIdle;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
@@ -26,9 +23,11 @@ use crate::reclaim::users;
 use crate::sweep::{self, SweepState};
 use crate::units::Size;
 
-/// The idle age after which `mxv clean --all` archives a workspace when
-/// the config file sets no `archive_idle`: 14 days.
-pub(crate) const DEFAULT_ARCHIVE_IDLE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+mod plan;
+
+pub(crate) use plan::Archiving;
+use plan::refuses;
+pub(super) use plan::{Ask, Plan, Why, after, plan};
 
 impl ArchiveArgs {
     /// Returns the arguments with which `mxv clean` archives the idle
@@ -44,292 +43,6 @@ impl ArchiveArgs {
             ..Self::unattended(name)
         }
     }
-}
-
-/// Which workspaces a run of `mxv clean` archives in its last pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Archiving {
-    /// None, as `mxv clean --over-limit` archives none.
-    Off,
-    /// The idle ones, without the merged check, as `mxv reclaim --need
-    /// disk` archives them.
-    Idle,
-    /// The merged ones, and then the idle ones, as `mxv clean --all` and
-    /// `mxv clean NAME` archive them.
-    MergedAndIdle,
-}
-
-/// Why the archive pass archives a workspace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Why {
-    /// Its change merged into these branches, so it is archived as
-    /// `mxv sweep` archives it.
-    Merged(String),
-    /// Its checkouts are unchanged for `age`, which is longer than
-    /// `after`, the `archive_idle`.
-    Idle {
-        /// How long its checkouts have been unchanged.
-        age: Duration,
-        /// The `archive_idle`.
-        after: Duration,
-    },
-}
-
-impl Why {
-    /// Returns the arguments with which the pass archives the workspace
-    /// `name` for this reason.
-    fn args(&self, name: &str) -> ArchiveArgs {
-        match self {
-            Self::Merged(_) => ArchiveArgs::unattended(name),
-            Self::Idle { .. } => ArchiveArgs::idle(name),
-        }
-    }
-
-    /// Returns the first half of a row's reason, such as `idle for 21d`.
-    fn short(&self) -> String {
-        match self {
-            Self::Merged(bases) => format!("its branch merged into {bases}"),
-            Self::Idle { age, .. } => format!("idle for {}", Age::compact(*age)),
-        }
-    }
-}
-
-/// Prints the reason of a row that the pass archives, such as `idle for
-/// 21d, longer than archive_idle (14d); volumes are kept`.
-impl fmt::Display for Why {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Merged(_) => write!(
-                formatter,
-                "{}; volumes are deleted, as mxv sweep does",
-                self.short()
-            ),
-            Self::Idle { after, .. } => write!(
-                formatter,
-                "{}, longer than archive_idle ({}); volumes are kept",
-                self.short(),
-                Age::compact(*after)
-            ),
-        }
-    }
-}
-
-/// What the archive pass plans: the workspaces it archives, by their
-/// index among the measured entries, and the reason of each workspace it
-/// would archive but keeps, such as a pinned one.
-#[derive(Default)]
-pub(super) struct Plan {
-    /// Each workspace that the pass archives, with why, the merged ones
-    /// first.
-    pub(super) chosen: Vec<(usize, Why)>,
-    /// The reason of each workspace that the pass keeps although it is
-    /// idle for longer than `archive_idle`.
-    pub(super) kept: BTreeMap<usize, String>,
-}
-
-impl Plan {
-    /// Chooses the workspace of `candidate`, at `index`, for `why`, unless
-    /// the archive's own plan refuses it, as `mxv archive --dry-run` would:
-    /// then it keeps the workspace with the refusal. Returns whether it
-    /// chose it.
-    fn choose(
-        &mut self,
-        environment: &Environment,
-        workspaces: &Workspaces<Git>,
-        index: usize,
-        candidate: &Candidate,
-        why: Why,
-    ) -> bool {
-        match refusal(environment, workspaces, candidate, &why) {
-            None => {
-                self.chosen.push((index, why));
-                true
-            }
-            Some(error) => {
-                self.kept.insert(index, refuses(&why, candidate, &error));
-                false
-            }
-        }
-    }
-
-    /// Returns why the pass archives the workspace at `index`, or `None`
-    /// when it keeps it.
-    pub(super) fn why(&self, index: usize) -> Option<&Why> {
-        self.chosen
-            .iter()
-            .find(|(at, _)| *at == index)
-            .map(|(_, why)| why)
-    }
-}
-
-/// What [`plan`] needs to know besides the workspaces.
-pub(super) struct Ask<'a> {
-    /// Which workspaces the run archives.
-    pub(super) archiving: Archiving,
-    /// The `archive_idle`, or `None` when the config file turns the idle
-    /// archive off.
-    pub(super) after: Option<Duration>,
-    /// The time that the run measured the workspaces at.
-    pub(super) now: SystemTime,
-    /// The bytes that a disk need still lacks after the earlier passes, or
-    /// `None` for a run without a need.
-    pub(super) need: Option<u64>,
-    /// The indexes of the workspaces that the disposable pass cleans.
-    pub(super) picked: &'a [usize],
-}
-
-/// Returns the `archive_idle` of the config file's `setting`, or `None`
-/// when it turns the idle archive off.
-pub(super) const fn after(setting: Option<ArchiveIdle>) -> Option<Duration> {
-    match setting {
-        None => Some(DEFAULT_ARCHIVE_IDLE),
-        Some(ArchiveIdle::Off) => None,
-        Some(ArchiveIdle::After(after)) => Some(after),
-    }
-}
-
-/// Returns why the archive of the workspace of `candidate` for `why`
-/// refuses, from the dry-run plan and the refusals of
-/// [`Asked::admitted`] that its real run makes, or `None` when
-/// the archive would go ahead.
-fn refusal(
-    environment: &Environment,
-    workspaces: &Workspaces<Git>,
-    candidate: &Candidate,
-    why: &Why,
-) -> Option<String> {
-    let name = &candidate.workspace.name;
-    let args = why.args(name.as_str());
-    let refused = (|| -> Result<ArchivePlanned, crumbkit::Error> {
-        let records = archive::archives(environment)?;
-        let options = archive::options(environment, name, args.force)?;
-        let planned = workspaces
-            .plan_archive(&records, name, options, Mode::DryRun)
-            .map_err(MxvFailure::from)?;
-        let given = Given::archive(&args, true);
-        Asked::new(environment, name, given).admitted(planned, &args)
-    })();
-    refused.err().map(|error| error.to_string())
-}
-
-/// Returns the reason of the row of a workspace that the pass would
-/// archive for `why` but keeps, because its archive refuses with `error`.
-fn refuses(why: &Why, candidate: &Candidate, error: &str) -> String {
-    format!(
-        "{}, but the archive refuses: {error}; {} says what an archive of it does, or what stops it",
-        why.short(),
-        calls::ticked(&calls::dry_run(calls::archive(
-            candidate.workspace.name.as_str()
-        )))
-    )
-}
-
-/// Returns the names of the branches that the checkouts of `candidate`
-/// started from, such as `main`.
-fn bases(candidate: &Candidate) -> String {
-    let mut names: Vec<&str> = candidate
-        .workspace
-        .checkouts
-        .iter()
-        .map(|checkout| {
-            checkout
-                .base
-                .strip_prefix("refs/remotes/origin/")
-                .unwrap_or(&checkout.base)
-        })
-        .collect();
-    names.dedup();
-    names.join(" and ")
-}
-
-/// Plans the archive pass over the measured `entries`. Without a need it
-/// archives every merged workspace and every idle one; with a need it
-/// archives only idle ones, those unchanged longest first, until their
-/// bytes cover the need.
-pub(super) fn plan(
-    environment: &Environment,
-    workspaces: &Workspaces<Git>,
-    entries: &[Result<Candidate, MxvFailure>],
-    ask: &Ask<'_>,
-) -> Plan {
-    let mut plan = Plan::default();
-    if ask.archiving == Archiving::Off {
-        return plan;
-    }
-    let github = (ask.archiving == Archiving::MergedAndIdle)
-        .then(|| GitHub::on_path(environment.caller().path_dirs()));
-    let mut idle: Vec<(usize, &Candidate, Why)> = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        let Ok(candidate) = entry else {
-            continue;
-        };
-        if candidate.workspace.state() != WorkspaceState::Live {
-            continue;
-        }
-        // A workspace whose checkouts carry no time that mxv can read is
-        // never archived for being idle, because nothing says how long it
-        // has been idle.
-        let age = candidate
-            .modified
-            .and_then(|modified| ask.now.duration_since(modified).ok());
-        let idle_after = ask.after.filter(|after| {
-            age.is_some()
-                && busy(
-                    &candidate.running,
-                    &candidate.outside,
-                    candidate.modified,
-                    ask.now,
-                    *after,
-                )
-                .is_none()
-        });
-        if candidate.workspace.pinned {
-            if idle_after.is_some() {
-                plan.kept.insert(
-                    index,
-                    "it is pinned, so mxv clean never archives it".to_owned(),
-                );
-            }
-            continue;
-        }
-        if let Some(github) = &github
-            && sweep::verdict(workspaces, github, &candidate.workspace) == Verdict::Merged
-        {
-            plan.choose(
-                environment,
-                workspaces,
-                index,
-                candidate,
-                Why::Merged(bases(candidate)),
-            );
-            continue;
-        }
-        if let (Some(after), Some(age)) = (idle_after, age) {
-            idle.push((index, candidate, Why::Idle { age, after }));
-        }
-    }
-    let Some(need) = ask.need else {
-        for (index, candidate, why) in idle {
-            plan.choose(environment, workspaces, index, candidate, why);
-        }
-        return plan;
-    };
-    idle.sort_by_key(|(_, candidate, _)| candidate.modified);
-    let mut left = need;
-    for (index, candidate, why) in idle {
-        if left == 0 {
-            break;
-        }
-        let cleaned = if ask.picked.contains(&index) {
-            candidate.disposable
-        } else {
-            0
-        };
-        if plan.choose(environment, workspaces, index, candidate, why) {
-            left = left.saturating_sub(candidate.bytes.saturating_sub(cleaned));
-        }
-    }
-    plan
 }
 
 /// Returns the part of the question of `mxv clean` that names the

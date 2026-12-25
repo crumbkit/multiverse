@@ -183,9 +183,9 @@ const WRITTEN: &[Prose] = &[
         "Archive {}? `mxv restore NAME`",
         ASKED,
     ),
-    prose("clean/archiving.rs", "as mxv sweep does", TELLS),
+    prose("clean/archiving/plan.rs", "as mxv sweep does", TELLS),
     prose(
-        "clean/archiving.rs",
+        "clean/archiving/plan.rs",
         "so mxv clean never archives it",
         TELLS,
     ),
@@ -206,9 +206,9 @@ const WRITTEN: &[Prose] = &[
     prose("preflight.rs", "another `mxv preflight` holds", FAILS),
     prose("processes/down.rs", "mxv new did not finish", TELLS),
     prose("proxy.rs", "`mxv up` serves each route", TELLS),
-    prose("reclaim.rs", "mxv unpin lets reclaim stop it", TELLS),
+    prose("reclaim/idle.rs", "mxv unpin lets reclaim stop it", TELLS),
     prose("reclaim.rs", "the idle age of mxv clean", TELLS),
-    prose("reclaim.rs", "so mxv reclaim", TELLS),
+    prose("reclaim/pin.rs", "so mxv reclaim", TELLS),
     prose("repair.rs", "that mxv repair moved aside", TELLS),
     prose("repair.rs", "mxv repair changed nothing", TELLS),
     prose("rows.rs", "mxv new did not finish it", TELLS),
@@ -219,7 +219,7 @@ const WRITTEN: &[Prose] = &[
     prose("run_failures/message.rs", "`mxv down`", FAILS),
     prose("run_failures/message.rs", "`mxv up` stopped", FAILS),
     prose("sweep.rs", "`mxv new` names it", TELLS),
-    prose("verbs.rs", "`mxv up` fails with", TELLS),
+    prose("verbs/list.rs", "`mxv up` fails with", TELLS),
 ];
 
 /// Returns each source of the crate below `dir` that is no test.

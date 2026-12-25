@@ -1,0 +1,157 @@
+//! `mxv list` and `mxv show`, which print the workspaces and change nothing
+//! but the time that `mxv show` records for each workspace that it names.
+
+use crumbkit::{Batch, Call, Listing, Recovery};
+use multiverse::health::{self, Problem};
+use multiverse::{Git, ManifestProblem, Workspace};
+
+use super::{configured, parse_name, store};
+use crate::cli::{ListArgs, ShowArgs};
+use crate::environment::Environment;
+use crate::failures::MxvFailure;
+use crate::next::{self, Next};
+use crate::processes;
+use crate::rows::{ShowRow, WorkspaceRow};
+
+/// Returns the first page of the workspaces: a row for each broken record
+/// with its repair first, such as a record that mxv cannot read or an
+/// archive that has not finished, and then the other workspaces in name
+/// order. With `--sizes`, each workspace's row on the page holds its
+/// sizes, and only the workspaces on the page are measured.
+pub(crate) fn list(
+    environment: &Environment,
+    args: &ListArgs,
+) -> Result<Listing<WorkspaceRow>, MxvFailure> {
+    if args.archived {
+        return crate::archive::list(environment, args);
+    }
+    let records = store(environment)?.list()?;
+    let archived = crate::archive::archives(environment)?.list()?;
+    let broken = health::classify(&Git, &records, &archived).workspaces;
+    let measure = if args.sizes {
+        Some(configured(environment)?)
+    } else {
+        None
+    };
+    let shown = args.page.limit().unwrap_or(usize::MAX);
+    let live = |name: &str| {
+        records
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.name.as_str() == name)
+    };
+    let mut listed: Vec<(Option<&Workspace>, WorkspaceRow)> = broken
+        .iter()
+        .map(|broken| {
+            if matches!(broken.problem, Problem::Unreadable { .. }) {
+                return (None, WorkspaceRow::broken(broken));
+            }
+            if let Some(workspace) = live(&broken.name) {
+                return (
+                    Some(workspace),
+                    WorkspaceRow::from(workspace).with_broken(broken),
+                );
+            }
+            let row = archived
+                .archives
+                .iter()
+                .find(|archive| archive.name.as_str() == broken.name)
+                .map_or_else(
+                    || WorkspaceRow::broken(broken),
+                    |archive| crate::archive::row(archive).with_broken(broken),
+                );
+            (None, row)
+        })
+        .collect();
+    listed.extend(
+        records
+            .workspaces
+            .iter()
+            .filter(|workspace| {
+                !broken
+                    .iter()
+                    .any(|found| found.name == workspace.name.as_str())
+            })
+            .map(|workspace| (Some(workspace), WorkspaceRow::from(workspace))),
+    );
+    let shown = shown.min(listed.len());
+    let mut steps: Vec<Next> = broken
+        .iter()
+        .take(shown)
+        .flat_map(|broken| next::of_broken(broken, &archived.archives))
+        .collect();
+    if listed.is_empty() {
+        steps.push(next::of_empty());
+    } else if shown > broken.len() {
+        steps.push(Next::new(
+            "Show up to 100 workspaces by name in one call",
+            Recovery::Run(Call::new(&["show"]).arg("names")),
+        ));
+    }
+    let rows = listed
+        .into_iter()
+        .enumerate()
+        .map(|(index, (workspace, row))| match (&measure, workspace) {
+            // A workspace that mxv cannot measure keeps its row with the
+            // failure as its problem, unless it already has one, and the
+            // others are still measured.
+            (Some(workspaces), Some(workspace)) if index < shown => {
+                match workspaces.disk_usage(workspace) {
+                    Ok(usage) => row.with_usage(&usage),
+                    Err(_) if row.has_problem() => row,
+                    Err(error) => row.with_problem(format!("mxv cannot measure it: {error}")),
+                }
+            }
+            _ => row,
+        })
+        .collect();
+    let listing = args.page.first_of(rows).described("workspaces");
+    Ok(next::with(listing, steps))
+}
+
+/// Returns the workspaces that `args` names, in the order given, with a
+/// failure for each name that no workspace has.
+pub(crate) fn show(
+    environment: &Environment,
+    args: &ShowArgs,
+) -> Result<Batch<ShowRow, MxvFailure>, MxvFailure> {
+    let workspaces = configured(environment)?;
+    let root = environment.root()?;
+    let mut batch = Batch::new(&["show"], "names", &args.names);
+    for text in &args.names {
+        let found = parse_name(text).and_then(|name| {
+            let workspace = workspaces.find(&name)?.ok_or(MxvFailure::NotFound {
+                name: name.to_string(),
+            })?;
+            processes::touch_named(environment, &workspace.name);
+            let usage = workspaces.disk_usage(&workspace)?;
+            // The disk usage already warns about a manifest file that
+            // cannot be read, so only a manifest that parses adds its own
+            // warnings. Two files of a merged manifest whose names clash
+            // each parse, so the disk usage cannot see the clash, and the
+            // merge's error is added here.
+            let row = ShowRow::new(&workspace, &root, &usage);
+            let (row, warnings) = match workspace.manifest() {
+                Ok(Some(manifest)) => {
+                    let warnings = manifest.warnings.clone();
+                    (row.with_services(&workspace, &manifest), warnings)
+                }
+                Ok(None) => (row, Vec::new()),
+                Err(error)
+                    if matches!(error.problem, ManifestProblem::NameClash { .. })
+                        || (workspace.has_several_checkouts()
+                            && matches!(error.problem, ManifestProblem::ServiceClash { .. })) =>
+                {
+                    let warning = format!(
+                        "the merged manifest cannot be used, and `mxv up` fails with mxv::manifest::name_clash: {error}"
+                    );
+                    (row, vec![warning])
+                }
+                Err(_) => (row, Vec::new()),
+            };
+            Ok(row.with_warnings(&warnings))
+        });
+        batch.push(found);
+    }
+    Ok(batch)
+}
