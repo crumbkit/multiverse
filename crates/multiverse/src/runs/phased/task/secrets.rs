@@ -10,12 +10,15 @@ use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::Unrunnable;
 use crate::phase_plan::secrets::{
-    Allowed, HostReader, Resolved, SecretFailure, SecretValues, TaskSecrets, UnitSecrets, Unlock,
-    of_task,
+    Allowed, HostReader, Resolved, SecretFailure, SecretValues, TaskConsumer, TaskSecrets,
+    UnitSecrets, Unlock, of_task,
 };
 use crate::record::Workspace;
 use crate::runs::phased::{SecretAsk, grant_scope};
 use crate::runs::{BeforeBuilds, ProcessNote, Runs, WorkspaceLock};
+
+/// A task whose secrets cannot be planned, and why.
+type RefusedTask = (TaskConsumer, Unrunnable);
 
 /// The secrets that a prepared task receives.
 pub(super) enum ReceivedSecrets {
@@ -69,8 +72,8 @@ fn missing(
 
 impl Runs {
     /// Returns the secrets that `tasks` of `workspace` read and that no person
-    /// approved for them, one ask for each task that lacks an approval, or the
-    /// reason that the secrets of a task cannot be planned. `manifest` is the
+    /// approved for them, one ask for each task that lacks an approval, and each
+    /// task whose secrets cannot be planned, with the reason. `manifest` is the
     /// workspace's, and `id` its stable id. It writes nothing and reads no
     /// secret.
     ///
@@ -84,9 +87,10 @@ impl Runs {
         workspace: &Workspace,
         manifest: &Manifest,
         tasks: &[TaskSecrets],
-    ) -> Result<Result<Vec<SecretAsk>, Unrunnable>, Error> {
+    ) -> Result<(Vec<SecretAsk>, Vec<RefusedTask>), Error> {
+        let (mut asks, mut refused) = (Vec::new(), Vec::new());
         if tasks.is_empty() {
-            return Ok(Ok(Vec::new()));
+            return Ok((asks, refused));
         }
         let inputs = self.inputs(workspace, id, manifest);
         let (scope, repository) = grant_scope(workspace, id);
@@ -95,11 +99,13 @@ impl Runs {
             .secrets_granted(&scope)
             .map_err(|error| self.phase_error(id, error))?
             .unwrap_or_default();
-        let mut asks = Vec::new();
         for task in tasks {
             let unit = match of_task(&inputs, task) {
                 Ok(unit) => unit,
-                Err(unrunnable) => return Ok(Err(unrunnable)),
+                Err(unrunnable) => {
+                    refused.push((task.consumer().clone(), unrunnable));
+                    continue;
+                }
             };
             if let Some(missing) = missing(&unit, task, &scope, &granted) {
                 let secrets = unit.asked(&missing);
@@ -112,7 +118,7 @@ impl Runs {
                 ));
             }
         }
-        Ok(Ok(asks))
+        Ok((asks, refused))
     }
 
     /// Compares the secrets of `task`, which [`Runs::prepare_task`] prepared,

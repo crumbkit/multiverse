@@ -137,9 +137,18 @@ impl Setup {
     fn asks(&self) -> Result<Vec<SecretAsk>, Unrunnable> {
         let manifest = self.workspace.manifest().unwrap().unwrap();
         let id = self.workspace.id.as_ref().unwrap();
-        self.runs
+        let (asks, mut refused) = self
+            .runs
             .task_secret_granting(id, &self.workspace, &manifest, &[self.task()])
-            .unwrap()
+            .unwrap();
+        match refused.pop() {
+            Some((task, unrunnable)) => {
+                assert_eq!(task.to_string(), "the task report");
+                assert!(asks.is_empty(), "{asks:?}");
+                Err(unrunnable)
+            }
+            None => Ok(asks),
+        }
     }
 
     /// Approves the secrets of the task.

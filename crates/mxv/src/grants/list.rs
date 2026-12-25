@@ -25,7 +25,7 @@ pub(crate) struct GrantList {
     /// Each repository once, in name order.
     pub(super) repositories: Vec<RepositoryRow>,
     /// Each workspace left out, with why, such as a manifest that cannot
-    /// be read.
+    /// be read, and each task left out alone.
     skipped: Vec<Skipped>,
     /// The command that grants the listed repositories.
     #[serde(skip)]
@@ -62,6 +62,11 @@ pub(super) struct SecretRow {
     /// it, by anyone in the workspace and with any arguments.
     #[serde(skip_serializing_if = "Option::is_none")]
     task: Option<String>,
+    /// The folder of the checkout that declares the task, or null for the
+    /// workspace manifest of a workspace with several checkouts. Only the row of
+    /// a task has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checkout: Option<Option<String>>,
     /// The variable that receives it.
     variable: String,
     /// The store that holds it, such as `1password`.
@@ -83,6 +88,10 @@ impl SecretRow {
         Self {
             unit: asked.consumer.unit().map(str::to_owned),
             task: asked.consumer.task().map(|task| task.name().to_string()),
+            checkout: asked
+                .consumer
+                .task()
+                .map(|task| task.checkout().map(str::to_owned)),
             variable: asked.variable.clone(),
             store: asked.store.clone(),
             reference: asked.reference.clone(),
@@ -118,6 +127,19 @@ impl GrantList {
             skipped: waiting.skipped,
             command: selected.command(),
         }
+    }
+
+    /// Returns how many whole workspaces were left out, and the number of them
+    /// and of single tasks in words, such as `1 workspace and 2 tasks`.
+    fn left_out(&self) -> (usize, String) {
+        let tasks = self.skipped.iter().filter(|skipped| skipped.task.is_some());
+        let tasks = tasks.count();
+        let whole = self.skipped.len().saturating_sub(tasks);
+        let words = [(whole, "workspace", "workspaces"), (tasks, "task", "tasks")]
+            .into_iter()
+            .filter(|(count, ..)| *count > 0)
+            .map(|(count, one, many)| counted(count, one, many));
+        (whole, words.collect::<Vec<_>>().join(" and "))
     }
 
     /// Writes the repositories and their units, as the listing prints them.
@@ -160,12 +182,7 @@ impl GrantList {
 impl fmt::Display for GrantList {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         for skipped in &self.skipped {
-            writeln!(
-                formatter,
-                "Skipped {}: {}",
-                printable(&skipped.workspace),
-                printable(&skipped.reason)
-            )?;
+            writeln!(formatter, "{}", skipped.line())?;
         }
         let count = self.repositories.len();
         match (self.granted, count) {
@@ -173,11 +190,16 @@ impl fmt::Display for GrantList {
                 formatter,
                 "No repository waits for a person's grant of permissions or secrets."
             ),
-            // A workspace that mxv could not check may wait.
+            // What mxv could not check may wait.
             (_, 0) => write!(
                 formatter,
-                "No repository waits among the workspaces that mxv could check. It left out {}, which the lines above name.",
-                counted(self.skipped.len(), "workspace", "workspaces")
+                "No repository waits among the {} that mxv could check. It left out {}, which the lines above name.",
+                if self.left_out().0 == 0 {
+                    "tasks and units"
+                } else {
+                    "workspaces"
+                },
+                self.left_out().1
             ),
             (true, 1) => write!(
                 formatter,

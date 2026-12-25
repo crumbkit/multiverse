@@ -62,6 +62,45 @@ fn one_question_names_units_and_tasks_and_one_yes_grants_both() {
 }
 
 #[test]
+fn a_task_whose_secrets_cannot_be_planned_is_left_out_alone_with_its_reason() {
+    let place = Place::new();
+    let manifest = [
+        SANDBOXED.to_owned(),
+        task("report", "\"DATABASE_URL\""),
+        task("broken", "\"ABSENT\""),
+    ]
+    .concat();
+    place.workspace("cart", "shop", &manifest);
+    place.secrets("cart", "shop", &[("DATABASE_URL", URL, true)]);
+
+    let list = place.listed();
+
+    let text = list.to_string();
+    assert!(
+        text.starts_with("Skipped the task broken of cart: the task `broken` lists `ABSENT` in `secrets`, and the starmap file `starmap.toml` does not declare it\n1 repository waits"),
+        "{text}"
+    );
+    assert!(text.contains("    api, a new unit"), "{text}");
+    assert!(text.contains("    api reads DATABASE_URL from "), "{text}");
+    assert!(text.contains("    the task report, outside"), "{text}");
+    let json = serde_json::to_value(&list).unwrap();
+    assert_eq!(json["skipped"][0]["workspace"], "cart");
+    assert_eq!(json["skipped"][0]["task"], "broken");
+
+    let (code, prompt) = place.grant_all(true, "y\n");
+    assert_eq!(code, None, "{prompt}");
+    assert!(
+        prompt.contains("Skipped the task broken of cart: "),
+        "{prompt}"
+    );
+    let text = place.listed().to_string();
+    assert!(
+        text.ends_with("\nNo repository waits among the tasks and units that mxv could check. It left out 1 task, which the lines above name."),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_question_without_a_task_says_nothing_of_tasks() {
     let place = Place::new();
     place.workspace("cart", "shop", SANDBOXED);

@@ -37,7 +37,7 @@ pub(super) fn ask_first(
     let id = processes::saved_id(context)?;
     let tasks = std::slice::from_ref(task);
     let asks = runs.task_secret_granting(&id, workspace, &manifest.unwrap_or_default(), tasks);
-    let asks = asks.ok().and_then(Result::ok).unwrap_or_default();
+    let asks = asks.map(|(asks, _)| asks).unwrap_or_default();
     let Some(waits) = Waits::new(workspace, &id, Outside::default(), None, asks) else {
         return Ok(());
     };

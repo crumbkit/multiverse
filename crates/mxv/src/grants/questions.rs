@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use multiverse::{in_quotes, printable};
+use multiverse::in_quotes;
 
 use super::and_list;
 use super::entries::Entries;
@@ -48,11 +48,7 @@ pub(crate) fn question(screen: Screen, waits: &Waits) -> String {
 pub(super) fn batch_question(screen: Screen, waiting: &Waiting) -> String {
     let mut text = String::new();
     for skipped in &waiting.skipped {
-        text.push_str(&format!(
-            "Skipped {}: {}\n",
-            printable(&skipped.workspace),
-            printable(&skipped.reason)
-        ));
+        text.push_str(&format!("{}\n", skipped.line()));
     }
     let asked = Asked::of(&waiting.repositories).map_or("permissions", Asked::words);
     match waiting.repositories.len() {

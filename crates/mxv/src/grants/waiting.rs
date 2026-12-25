@@ -2,8 +2,8 @@
 //! and the workspaces left out with why.
 
 use multiverse::{
-    GrantRepository, Granting, Outside, Runs, SecretAsk, Store, TaskSecrets, Workspace,
-    WorkspaceState,
+    GrantRepository, Granting, Outside, Runs, Store, TaskConsumer, TaskSecrets, Workspace,
+    WorkspaceState, printable,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -20,17 +20,57 @@ use crate::processes::refuse_unfinished;
 pub(crate) struct Waiting {
     /// Each repository once, in name order, with what its units ask for.
     pub(super) repositories: Vec<Waits>,
-    /// Each workspace left out, with why.
+    /// Each workspace, and each single task, left out, with why.
     pub(super) skipped: Vec<Skipped>,
 }
 
-/// A workspace that `mxv grant` left out, and why.
+/// A workspace, or one task of it, that `mxv grant` left out, and why.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct Skipped {
     /// The workspace's name.
     pub(super) workspace: String,
+    /// The task that was left out alone, because its secrets cannot be planned.
+    /// Without it, the whole workspace was left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) task: Option<String>,
     /// Why it was left out, such as the error of its manifest.
     pub(super) reason: String,
+    /// What the text names, such as `cart` or `the task report of cart`.
+    #[serde(skip)]
+    shown: String,
+}
+
+impl Skipped {
+    /// Returns the workspace `workspace`, left out because of `reason`.
+    pub(super) fn whole(workspace: String, reason: String) -> Self {
+        Self {
+            shown: workspace.clone(),
+            workspace,
+            task: None,
+            reason,
+        }
+    }
+
+    /// Returns the task `task` of the workspace `workspace`, left out alone
+    /// because of `reason`.
+    fn of_task(workspace: String, task: &TaskConsumer, reason: String) -> Self {
+        Self {
+            shown: format!("{task} of {workspace}"),
+            workspace,
+            task: Some(task.name().to_string()),
+            reason,
+        }
+    }
+
+    /// Returns the line that names what was left out and why, with the control
+    /// characters of both escaped.
+    pub(super) fn line(&self) -> String {
+        format!(
+            "Skipped {}: {}",
+            printable(&self.shown),
+            printable(&self.reason)
+        )
+    }
 }
 
 impl Waiting {
@@ -91,9 +131,9 @@ fn selected_workspaces(
                 .workspaces
                 .into_iter()
                 .filter(|workspace| workspace.state() == WorkspaceState::Live);
-            let unread = records.problems.into_iter().map(|problem| Skipped {
-                workspace: record_name(&problem),
-                reason: MxvFailure::from(problem).to_string(),
+            let unread = records.problems.into_iter().map(|problem| {
+                let name = record_name(&problem);
+                Skipped::whole(name, MxvFailure::from(problem).to_string())
             });
             return Ok((live.collect(), unread.collect()));
         }
@@ -135,13 +175,18 @@ pub(crate) fn waiting(
     };
     let mut known = Vec::new();
     for workspace in workspaces {
-        match waits_of(runs, store, &workspace, save_ids, &mut known)? {
-            Ok(None) => {}
-            Ok(Some(waits)) => waiting.add(waits),
-            Err(reason) => waiting.skipped.push(Skipped {
-                workspace: workspace.name.to_string(),
-                reason,
-            }),
+        let mut tasks = Vec::new();
+        match waits_of(runs, store, &workspace, save_ids, &mut known, &mut tasks)? {
+            Ok(waits) => {
+                waiting.skipped.extend(tasks);
+                if let Some(waits) = waits {
+                    waiting.add(waits);
+                }
+            }
+            Err(reason) => {
+                let name = workspace.name.to_string();
+                waiting.skipped.push(Skipped::whole(name, reason));
+            }
         }
     }
     for waits in &mut waiting.repositories {
@@ -159,13 +204,16 @@ pub(crate) fn waiting(
 /// `workspace` ask for beyond its repository's grants, `None` when the grants cover them or it
 /// has no manifest, or the reason it is left out, such as a secret grant file
 /// that cannot be read. It adds to `known` which units run outside the sandbox
-/// as soon as it has read the manifest. It reads no secret.
+/// as soon as it has read the manifest, and to `left` each task whose secrets
+/// cannot be planned, which keeps nothing else from its approval. It reads no
+/// secret.
 fn waits_of(
     runs: &Runs,
     store: &Store,
     workspace: &Workspace,
     save_ids: bool,
     known: &mut Vec<(GrantRepository, Outside)>,
+    left: &mut Vec<Skipped>,
 ) -> Result<Result<Option<Waits>, String>, MxvFailure> {
     if let Err(unfinished) = refuse_unfinished(workspace, runs.mirrors()) {
         return Ok(Err(unfinished.to_string()));
@@ -214,12 +262,13 @@ fn waits_of(
         Ok(tasks) => tasks,
         Err(reason) => return Ok(Err(reason)),
     };
-    let of_tasks: Vec<SecretAsk> =
-        match runs.task_secret_granting(&id, workspace, &manifest, &tasks) {
-            Ok(Ok(asks)) => asks,
-            Ok(Err(unrunnable)) => return Ok(Err(unrunnable.message)),
-            Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
-        };
+    let (of_tasks, refused) = match runs.task_secret_granting(&id, workspace, &manifest, &tasks) {
+        Ok(found) => found,
+        Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
+    };
+    left.extend(refused.into_iter().map(|(task, unrunnable)| {
+        Skipped::of_task(workspace.name.to_string(), &task, unrunnable.message)
+    }));
     let outside = runs.outside(
         &GrantRepository::with_id(workspace, &id),
         workspace,
