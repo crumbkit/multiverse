@@ -400,7 +400,7 @@ One attempt of a readiness probe holds no state between calls. An `http` attempt
 
 ## Oneshot completion
 
-`HostEntry.completed` (`phase/src/record/run.rs`) stores the plan hash of a oneshot that exited with status 0 since its last launch. It is empty or set. `mxv-provision` is such a oneshot, so every manifest with services uses it. A later `up` reads it to decide whether to run the oneshot again (`phase/src/engine/run/oneshot.rs`).
+`HostEntry.completed` (`phase/src/record/run/host_entry.rs`) stores the plan hash of a oneshot that exited with status 0 since its last launch. It is empty or set. `mxv-provision` is such a oneshot, so every manifest with services uses it. A later `up` reads it to decide whether to run the oneshot again (`phase/src/engine/run/oneshot.rs`).
 
 | Transition | Owner | Crash point | State left | Recovery | Fault test |
 | --- | --- | --- | --- | --- | --- |
@@ -771,4 +771,4 @@ Configuration values with no transitions:
 - `Mode` (`multiverse/src/workspaces.rs`) selects a dry run or a change.
 - `Need` (`mxv/src/reclaim/row.rs`) is parsed from the command line.
 - `WorkspaceKind` (`multiverse/src/record/state.rs`) is set at creation and never changes.
-- `Exit`, `DependencyRun` and `VolumeLifetime` (`phase/src/record/run.rs`) are stored and have no transitions.
+- `Exit` and `DependencyRun` (`phase/src/record/run/host_entry.rs`) and `VolumeLifetime` (`phase/src/record/run/container_entry.rs`) are stored and have no transitions.
