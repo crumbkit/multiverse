@@ -1495,7 +1495,7 @@ phase/src/engine/container/error.rs | words | 4 | message
 phase/src/engine/container/error.rs | words | 2 | operation
 phase/src/engine/container/exec.rs | name | 1 | name
 phase/src/engine/container/exec.rs | value | 1 | value
-phase/src/engine/container/names.rs | value | 2 | &self.0
+phase/src/engine/container/names.rs | value | 1 | &self.0
 phase/src/engine/container/names.rs | value | 1 | hash
 phase/src/engine/container/names.rs | value | 1 | label.suffix()
 phase/src/engine/container/names.rs | value | 1 | name
@@ -1508,6 +1508,7 @@ phase/src/engine/container/names.rs | value | 1 | self.volume_prefix()
 phase/src/engine/container/names.rs | value | 1 | service
 phase/src/engine/container/names.rs | value | 2 | short_hash(self.identity.id.as_str())
 phase/src/engine/container/names.rs | value | 1 | volume
+phase/src/engine/container/names/checked.rs | value | 1 | &self.0
 phase/src/engine/container/names/labels.rs | value | 1 | key
 phase/src/engine/container/names/labels.rs | value | 1 | value
 phase/src/engine/container/objects.rs | value | 1 | labels_format(".Config.Labels")
