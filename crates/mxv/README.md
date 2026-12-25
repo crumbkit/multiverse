@@ -752,7 +752,7 @@ a secret without a bind, because the Keychain keeps those for one unit, and it
 refuses a name that the file does not declare. A
 [deployed provider](#deployed-providers)'s `secret` entry names a unit, so it
 changes nothing for a task. `secrets` may not list `PATH`, `HOME`, `AI_AGENT` or
-a name that starts with `MXV_`, nor, beside `needs`, one that a service sets or
+a name that starts with `MXV_`, `LD_` or `DYLD_`, nor, beside `needs`, one that a service sets or
 that starts with `AWS_`, or with `PG` when a postgres service is among them. The
 task receives only the secrets that it lists. To give a mise task a secret,
 declare a task whose `argv` is `["mise", "run", "report"]`.
@@ -773,7 +773,12 @@ at a terminal. A required secret that the store cannot give fails with
 `mxv::secret::unavailable`. An optional one stays unset, with a warning. A person
 at a terminal has 2 minutes to unlock 1Password, and any other run 20 seconds.
 mxv holds the values in memory until the task ends, and gives them to the task
-alone. Every run reads them again.
+alone. Every run reads them again. When the task has its place, mxv compares the
+approvals once more, and one that a person revoked meanwhile stops the run with
+`mxv::secret::not_granted`. A revoke does not reach a task that runs.
+
+When `mxv grant` cannot work out the secrets of one task, such as one that lists
+a name that its starmap file lacks, it leaves out that task alone and prints why.
 
 A repository that uses mise needs no entry and no `mxv.toml`. mxv asks
 `mise tasks ls --json` in each checkout, outside any sandbox, and reads only
@@ -1026,7 +1031,8 @@ and the grant keeps its wider value.
 `mxv grant --list` prints every repository that a live workspace's units
 wait on, once, with its workspaces, the permissions and secrets that each
 unit asks for and the secrets that each task lists, and writes nothing. A JSON row
-of a secret has the field `unit` or `task`. It names each workspace that it could not
+of a secret has the field `unit`, or `task` with the folder of its `checkout`,
+which is null for the workspace manifest of several checkouts. It names each workspace that it could not
 check, such as one whose manifest or grant file it cannot read, and then does
 not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
@@ -1393,7 +1399,7 @@ reference in
 `$XDG_STATE_HOME/mxv/phase/grants/<repository>-<hash>.secrets.json`, beside
 the permission grant. The approval of a task has the name `mxv-task-<task>`
 there, which no unit can have. A name with an upper-case letter, one that is too
-long and one that several checkouts of one repository share also has 8 hex
+long and one that several checkouts of one repository share also has 32 hex
 digits of a hash. The file holds the references and the time of each
 yes, and never a value. The grant covers every workspace of the repository,
 and a changed reference asks again. Generated and Keychain values need no

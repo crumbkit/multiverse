@@ -713,7 +713,7 @@ multiverse/src/runs/phased/rollback.rs | name | 2 | unit
 multiverse/src/runs/phased/rollback.rs | name | 1 | workspace
 multiverse/src/runs/phased/task/listing.rs | text | 1 | &self.0
 multiverse/src/runs/phased/task/listing.rs | system | 1 | error
-multiverse/src/runs/phased/task/secrets.rs | words | 1 | error
+multiverse/src/runs/phased/task/secrets.rs | words | 2 | error
 multiverse/src/runs/phased/start_problem.rs | name | 1 | unit
 multiverse/src/runs/port_assignment.rs | name | 1 | port
 multiverse/src/service/clash.rs | name | 1 | port
@@ -1137,27 +1137,26 @@ mxv/src/grants/entries.rs | words | 1 | units.join("; ")
 mxv/src/grants/entries.rs | words | 1 | without
 mxv/src/grants/entries.rs | words | 1 | asked.consumer
 mxv/src/grants/list.rs | number | 2 | count
-mxv/src/grants/list.rs | number | 1 | counted(self.skipped.len(), "workspace", "workspaces")
 mxv/src/grants/list.rs | words | 1 | head
 mxv/src/grants/list.rs | words | 2 | noun
 mxv/src/grants/list.rs | words | 1 | paths.join(", ")
-mxv/src/grants/list.rs | words | 1 | printable(&skipped.reason)
-mxv/src/grants/list.rs | name | 1 | printable(&skipped.workspace)
 mxv/src/grants/list.rs | words | 1 | printable(line)
 mxv/src/grants/list.rs | name | 1 | row.workspaces.join(", ")
 mxv/src/grants/list.rs | words | 1 | self.command
 mxv/src/grants/list.rs | words | 1 | spaces
 mxv/src/grants/list.rs | words | 1 | verb
 mxv/src/grants/list.rs | name | 1 | workspaces
+mxv/src/grants/list.rs | words | 1 | if self.left_out().0 == 0 { "tasks and units" } else { "workspaces" }
+mxv/src/grants/list.rs | words | 1 | self.left_out().1
+mxv/src/grants/list.rs | words | 1 | skipped.line()
 mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, entries.secrets, "Grant all of them?")
 mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, entries.secrets, "Grant them?")
 mxv/src/grants/questions.rs | words | 1 | and_list(&waits.workspaces)
 mxv/src/grants/questions.rs | words | 2 | asked
 mxv/src/grants/questions.rs | number | 1 | count
 mxv/src/grants/questions.rs | words | 2 | line
-mxv/src/grants/questions.rs | words | 1 | printable(&skipped.reason)
-mxv/src/grants/questions.rs | name | 1 | printable(&skipped.workspace)
 mxv/src/grants/questions.rs | words | 1 | waits.asked().words()
+mxv/src/grants/questions.rs | words | 1 | skipped.line()
 mxv/src/grants/revoke.rs | words | 2 | after
 mxv/src/grants/revoke.rs | words | 2 | and_list(workspaces)
 mxv/src/grants/revoke.rs | value | 1 | lines.join("\n")
@@ -1180,6 +1179,10 @@ mxv/src/grants/units.rs | number | 1 | counted(tasks, "task", "tasks")
 mxv/src/grants/units.rs | words | 1 | run
 mxv/src/grants/units.rs | words | 2 | task
 mxv/src/grants/waiting.rs | name | 1 | unit
+mxv/src/grants/waiting.rs | words | 1 | printable(&self.reason)
+mxv/src/grants/waiting.rs | words | 1 | printable(&self.shown)
+mxv/src/grants/waiting.rs | words | 1 | task
+mxv/src/grants/waiting.rs | name | 1 | workspace
 mxv/src/grants/waits.rs | name | 1 | asked.variable
 mxv/src/grants/waits.rs | words | 1 | reads(asked, outside)
 mxv/src/grants/waits.rs | words | 1 | words

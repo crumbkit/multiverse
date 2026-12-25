@@ -133,16 +133,15 @@ workspace may need to act on.
   still receive no secret, and `mxv exec UNIT` now says which ones it leaves out.
   - The key `starmap` of a task names its starmap file, whose default is
     `<dir>/starmap.toml`.
-  - A row of `mxv grant --list --json` for a task has the field `task` in place of
-    `unit`, and so has a failure of its secret.
+  - A row of `mxv grant --list --json` for a task has the fields `task` and
+    `checkout` in place of `unit`. A failure of its secret has `task`.
+  - `mxv grant` leaves out a task whose secrets it cannot work out, and still asks
+    about the rest of the workspace.
   - `mxv definition` prints `secrets` and `starmap` of a task that has them. The
     digest of any other definition stays the same.
   - multiverse: `TaskSecrets`, `Runs::task_secret_granting`,
     `Runs::read_task_secrets`, `TaskStart::with_secrets`, `Exec::left_out` and
     `UnrunnableKind::TaskSecret` are new.
-
-### Added
-
 - A `postgres` service of `mxv.toml` takes `extensions = ["vector"]`, and
   `mxv up` then creates pgvector in the service's database before any
   process starts. `vector` is the only name that mxv takes.

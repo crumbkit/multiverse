@@ -6,7 +6,7 @@ description: Create and operate mxv task workspaces. Use when starting isolated 
 # Working in mxv workspaces
 
 An mxv workspace gives a task its own clone of each repository, on a new branch
-from the freshly fetched origin, and its own host ports. Work in one workspace
+from the fetched origin, and its own host ports. Work in one workspace
 cannot change the source repository or another workspace.
 
 Create a workspace when a task changes code, or runs an app that another
@@ -44,8 +44,8 @@ after they sign in. Only a person approves checks, at a terminal.
 ## Resume a workspace and read its state
 
 - `mxv list` names the workspaces. `mxv cd NAME && cd "$(mxv cd NAME)"` resumes
-  one. A failed `mxv cd` leaves the shell where it was, so join the next command
-  with `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
+  one. A failed `mxv cd` leaves the shell where it was, so join with
+  `&&`. `mxv cd NAME FOLDER` prints one checkout's directory.
 - `mxv list --json --fields name,id` lists each id.
 - When `mxv list` or `mxv status` finds a broken record, take the steps that
   it prints as `Next:`, or that `--json` holds in `next`. Leave a step that
@@ -53,11 +53,11 @@ after they sign in. Only a person approves checks, at a terminal.
 - `mxv status` reports each unit's state and the ports it receives or
   publishes. `mxv show NAME` reports the host port for each named port.
 - `mxv logs UNIT` prints a unit's last 50 log lines, and
-  `--follow` keeps printing new ones.
+  `--follow` prints new ones.
 
 ## Finish with a workspace
 
-- `mxv archive -w NAME` puts a finished workspace away and keeps each
+- `mxv archive -w NAME` puts a workspace away and keeps each
   checkout's commit, and `mxv restore NAME` rebuilds it at those commits.
   `mxv list --archived` lists the archives. `mxv sweep` archives workspaces
   whose change merged.
@@ -84,7 +84,7 @@ mxv fails with `mxv::permissions::not_granted` and changes nothing, or names
 unapproved secrets and starts the rest. `mxv grant --list NAME` shows both.
 Never retry: only a person approves, at a terminal, with `mxv grant NAME`.
 Quote the list. Go on if it skips nothing and lists only secrets marked
-"it starts without it".
+"it starts without it" or of tasks, which stop only themselves.
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too.
 
