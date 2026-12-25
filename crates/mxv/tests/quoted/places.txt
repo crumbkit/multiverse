@@ -560,15 +560,13 @@ multiverse/src/provision.rs | number | 1 | self.port
 multiverse/src/provision.rs | system | 1 | status
 multiverse/src/provision.rs | words | 1 | value
 multiverse/src/provision.rs | words | 1 | what
-multiverse/src/provision/mysql.rs | value | 1 | failed
 multiverse/src/provision/mysql.rs | value | 2 | host
-multiverse/src/provision/mysql.rs | value | 2 | id
+multiverse/src/provision/mysql.rs | value | 1 | id
 multiverse/src/provision/mysql.rs | value | 1 | identifier(&grant_pattern(database))
 multiverse/src/provision/mysql.rs | value | 1 | identifier(database)
 multiverse/src/provision/mysql.rs | value | 1 | literal(host)
 multiverse/src/provision/mysql.rs | value | 1 | literal(name)
 multiverse/src/provision/mysql.rs | value | 2 | name
-multiverse/src/provision/mysql.rs | value | 1 | named.join(", ")
 multiverse/src/provision/mysql.rs | value | 1 | option_file.display()
 multiverse/src/provision/mysql.rs | value | 2 | password
 multiverse/src/provision/mysql.rs | value | 1 | secret.password(ADMIN).expose_secret()
@@ -591,6 +589,9 @@ multiverse/src/provision/mysql/kept.rs | words | 1 | runs
 multiverse/src/provision/mysql/kept.rs | value | 1 | secret.password(ADMIN).expose_secret()
 multiverse/src/provision/mysql/kept.rs | words | 1 | them
 multiverse/src/provision/mysql/kept.rs | name | 2 | user
+multiverse/src/provision/mysql/run.rs | value | 1 | failed
+multiverse/src/provision/mysql/run.rs | value | 1 | id
+multiverse/src/provision/mysql/run.rs | value | 1 | named.join(", ")
 multiverse/src/provision/postgres.rs | value | 1 | createdb
 multiverse/src/provision/postgres.rs | value | 1 | exists
 multiverse/src/provision/postgres.rs | value | 4 | identifier(&owner)
