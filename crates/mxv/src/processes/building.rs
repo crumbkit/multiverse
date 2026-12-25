@@ -13,7 +13,8 @@ use std::process::ExitCode;
 use crumbkit::{Document, Run};
 use multiverse::{BuildEnd, BuildStop, BuildsPassed, Manifest, WorkspaceLock};
 
-use super::{Context, Started, start_warnings};
+use super::manifest::start_warnings;
+use super::{Context, Started};
 use crate::admission::Deadband;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;

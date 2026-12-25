@@ -3,7 +3,8 @@
 use crumbkit::Listing;
 use multiverse::Git;
 
-use super::{StatusArgs, StatusRow, context, manifest_or_error};
+use super::manifest::manifest_or_error;
+use super::{StatusArgs, StatusRow, context};
 use crate::endpoints;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;

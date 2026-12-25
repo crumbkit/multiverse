@@ -1130,11 +1130,12 @@ mxv/src/preflight.rs | value | 1 | sign_in
 mxv/src/preflight.rs | words | 1 | tool
 mxv/src/preflight.rs | name | 1 | variable
 mxv/src/processes.rs | system | 1 | error
-mxv/src/processes.rs | name | 2 | name
+mxv/src/processes.rs | name | 1 | name
 mxv/src/processes.rs | words | 1 | reason
 mxv/src/processes/logs.rs | name | 1 | args.process
 mxv/src/processes/logs.rs | words | 1 | note
 mxv/src/processes/logs.rs | words | 1 | printable(&error.to_string())
+mxv/src/processes/manifest.rs | name | 1 | name
 mxv/src/proxy.rs | words | 1 | about
 mxv/src/proxy.rs | value | 1 | about.join(", ")
 mxv/src/proxy.rs | words | 1 | advice

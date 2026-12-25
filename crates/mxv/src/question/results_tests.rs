@@ -202,7 +202,7 @@ const WRITTEN: &[Prose] = &[
     prose("next.rs", "mxv new did not finish", TELLS),
     prose("next.rs", "mxv reclaim stopped units", TELLS),
     prose("preflight.rs", "another `mxv preflight` holds", FAILS),
-    prose("processes.rs", "mxv new did not finish", TELLS),
+    prose("processes/down.rs", "mxv new did not finish", TELLS),
     prose("proxy.rs", "`mxv up` serves each route", TELLS),
     prose("reclaim.rs", "mxv unpin lets reclaim stop it", TELLS),
     prose("reclaim.rs", "the idle age of mxv clean", TELLS),

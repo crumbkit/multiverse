@@ -1,0 +1,108 @@
+//! Takes a workspace's lock, and reads the workspace's record again under
+//! it.
+
+use multiverse::{Store, Workspace, WorkspaceLock, WorkspaceName};
+
+use super::Context;
+use super::manifest::refuse_creating;
+use crate::environment::Environment;
+use crate::failures::MxvFailure;
+
+impl Context {
+    /// Takes the workspace's lock, which `up`, `down` and `restart` hold
+    /// while they start or stop its processes, then reads the workspace's
+    /// record again, so the ports are the ones that a command which held
+    /// the lock before stored. A record that held no stable id before the
+    /// wait and holds one after counts as the same workspace, because any
+    /// write gives such a record its first id; so a workspace without an
+    /// id that another workspace of the name replaced during the wait is
+    /// not detected. A record that held an id and holds none after the
+    /// wait, which only an older mxv writes, also counts as the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MxvFailure::NotFound`] when the record is gone once the
+    /// command holds the lock, such as when an `mxv archive` held the lock
+    /// first and deleted it, and [`MxvFailure::Replaced`] when the record
+    /// under the lock holds another stable id than the one the command
+    /// read before, because an `mxv restore` or `mxv new` made another
+    /// workspace of the name meanwhile. The command then writes nothing
+    /// and starts or stops nothing.
+    pub(crate) fn lock(&mut self) -> Result<WorkspaceLock, MxvFailure> {
+        let lock = self.runs.lock(&self.workspace.name)?;
+        self.workspace = same_workspace(&self.workspace, self.store.read(&self.workspace.name)?)?;
+        Ok(lock)
+    }
+
+    /// Takes the workspace's lock as [`Context::lock`] does, for a command
+    /// that starts, runs or changes the workspace's units or pins it, and
+    /// refuses a workspace that `mxv new` did not finish, whose checkouts
+    /// may be missing or partial.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Context::lock`], and
+    /// [`MxvFailure::Creating`] when the record that it read under the lock
+    /// is in the state `creating`.
+    pub(crate) fn lock_live(&mut self) -> Result<WorkspaceLock, MxvFailure> {
+        let lock = self.lock()?;
+        refuse_creating(&self.workspace)?;
+        Ok(lock)
+    }
+}
+
+/// Returns `read`, the record of the workspace `before` that a command
+/// read again once it held the workspace's lock, when it is the same
+/// workspace as `before`. A record that holds no stable id before or after
+/// the wait counts as the same workspace, as [`Context::lock`] says.
+///
+/// # Errors
+///
+/// Returns [`MxvFailure::NotFound`] when `read` is `None`, and
+/// [`MxvFailure::Replaced`] when `read` holds another stable id than
+/// `before`.
+fn same_workspace(before: &Workspace, read: Option<Workspace>) -> Result<Workspace, MxvFailure> {
+    let read = read.ok_or_else(|| MxvFailure::NotFound {
+        name: before.name.to_string(),
+    })?;
+    if let (Some(was), Some(now)) = (&before.id, &read.id)
+        && was != now
+    {
+        return Err(MxvFailure::Replaced {
+            name: before.name.to_string(),
+            id: now.to_string(),
+        });
+    }
+    Ok(read)
+}
+
+/// Takes the lock of `workspace`, which `up` and `down` also take, and
+/// reads its record again under the lock, for `mxv add`. It returns the
+/// lock and the record under it.
+///
+/// # Errors
+///
+/// Returns the errors of [`Context::lock`]: [`MxvFailure::NotFound`] when
+/// the record is gone once the command holds the lock, and
+/// [`MxvFailure::Replaced`] when another workspace of the name, with
+/// another stable id, took the name while the command waited.
+pub(crate) fn lock_workspace(
+    environment: &Environment,
+    workspace: &Workspace,
+) -> Result<(WorkspaceLock, Workspace), MxvFailure> {
+    let lock = environment.runs()?.lock(&workspace.name)?;
+    let read = same_workspace(
+        workspace,
+        Store::new(environment.records()?).read(&workspace.name)?,
+    )?;
+    Ok((lock, read))
+}
+
+/// Takes the lock of the workspace `name`, which `up` and `down` also
+/// take, so `mxv clean` deletes nothing while they start or stop it.
+pub(crate) fn lock(
+    environment: &Environment,
+    name: &WorkspaceName,
+) -> Result<WorkspaceLock, MxvFailure> {
+    Ok(environment.runs()?.lock(name)?)
+}
