@@ -1,7 +1,5 @@
-use super::{
-    Entry, Proxy, Scope, Unknown, entries, excluded, of_a_worktree, overrides, unread, url_match,
-    without_password,
-};
+use super::config::{entries, without_password};
+use super::{Entry, Proxy, Scope, Unknown, excluded, of_a_worktree, overrides, unread, url_match};
 use crate::git::ssh::with_env;
 use crate::testing::{fixture, git};
 
