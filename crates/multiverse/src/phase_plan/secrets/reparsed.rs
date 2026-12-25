@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use starmap::{Spec, SpecError};
 
-use super::Chosen;
+use super::declared::Chosen;
 use crate::phase_plan::{Unrunnable, UnrunnableKind};
 use crate::printable::in_quotes;
 

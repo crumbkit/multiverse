@@ -31,7 +31,7 @@ use phase::SecretRead;
 use serde::Deserialize;
 use starmap::{Secret, Source, Spec};
 
-use super::{Declared, KEYCHAIN, SECRET_WAIT, SecretFailure, SecretProblem};
+use super::{KEYCHAIN, SECRET_WAIT, SecretFailure, SecretProblem, declared::Declared};
 use crate::clock;
 use crate::host_binary::find_program;
 use crate::manifest::{AwsField, HostSource, MANIFEST_FILE, Process};

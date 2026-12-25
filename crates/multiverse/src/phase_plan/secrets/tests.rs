@@ -11,13 +11,16 @@ use starmap::Secret;
 use starmap_resolve::{Lookup, ResolveProblem, Resolver, SecretError};
 use tempfile::TempDir;
 
+use super::problem::{keychain_refused, sign_in_table};
+use super::stores::keychain_app;
 use super::{
-    KeychainItem, ProcessNote, Resolved, SecretProblem, SecretSource, SecretValues, UnitSecrets,
-    WithSecrets, keychain_app, keychain_refused, keychain_service, of_unit, sign_in_table,
+    KeychainItem, Resolved, SecretProblem, SecretSource, SecretValues, UnitSecrets, WithSecrets,
+    keychain_service, of_unit,
 };
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::phase_plan::{Built, CallerEnvironment, Inputs, MAIN, ProxyUrls, build, permissions};
+use crate::runs::ProcessNote;
 use crate::testing::write;
 
 /// The manifest of one checkout: `dispatcher` reads its `starmap.toml`,
