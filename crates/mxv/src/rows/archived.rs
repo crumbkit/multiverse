@@ -7,7 +7,7 @@ use multiverse::{Archive, StoppedBranch, StoppedRestore, in_quotes, printable};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::{DirectoryFate, LifecycleState, RemovalResult, unmerged};
+use super::removal_result::{DirectoryFate, LifecycleState, RemovalResult, unmerged};
 
 #[cfg(test)]
 mod tests;

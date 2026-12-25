@@ -1274,28 +1274,16 @@ mxv/src/repair.rs | words | 1 | tar
 mxv/src/repair.rs | words | 1 | undid
 mxv/src/repair.rs | words | 2 | volumes
 mxv/src/repair.rs | words | 5 | what
-mxv/src/rows.rs | number | 2 | changes
-mxv/src/rows.rs | value | 1 | checkout
-mxv/src/rows.rs | name | 2 | commit
-mxv/src/rows.rs | name | 2 | consumer.variable
-mxv/src/rows.rs | number | 3 | count
-mxv/src/rows.rs | value | 1 | deployed
-mxv/src/rows.rs | system | 1 | error
-mxv/src/rows.rs | words | 1 | kept.reason
-mxv/src/rows.rs | words | 1 | match self { Self::Workspace => "workspace", Self::Repository => "repository", Self::Merged => "merged", Self::None => "none", }
 mxv/src/rows.rs | name | 1 | name
-mxv/src/rows.rs | words | 2 | note.message
-mxv/src/rows.rs | value | 1 | number
-mxv/src/rows.rs | words | 1 | problem
-mxv/src/rows.rs | name | 1 | reclaimed.processes.join(", ")
-mxv/src/rows.rs | words | 2 | repo
-mxv/src/rows.rs | name | 1 | variable
-mxv/src/rows.rs | words | 1 | warning
 mxv/src/rows/archived.rs | words | 1 | branch
 mxv/src/rows/archived.rs | words | 8 | deletes
 mxv/src/rows/archived.rs | words | 1 | left_directory(&self.path)
 mxv/src/rows/archived.rs | name | 1 | printable(&self.name)
 mxv/src/rows/archived.rs | words | 1 | unmerged(self.unmerged_commits)
+mxv/src/rows/placed.rs | words | 1 | match self { Self::Workspace => "workspace", Self::Repository => "repository", Self::Merged => "merged", Self::None => "none", }
+mxv/src/rows/process.rs | words | 2 | note.message
+mxv/src/rows/process.rs | value | 1 | number
+mxv/src/rows/process.rs | name | 1 | variable
 mxv/src/rows/removal.rs | words | 5 | branch
 mxv/src/rows/removal.rs | words | 1 | command::pasted(command::line("git", &words), &instead)
 mxv/src/rows/removal.rs | number | 1 | commits(checkout.stray_commits)
@@ -1312,6 +1300,18 @@ mxv/src/rows/removal.rs | number | 1 | stashes(checkout.stashes)
 mxv/src/rows/removal.rs | words | 2 | unmerged(checkout.unmerged_commits)
 mxv/src/rows/removal.rs | name | 1 | volume
 mxv/src/rows/removal.rs | words | 1 | what
+mxv/src/rows/removal_result.rs | number | 3 | count
+mxv/src/rows/show.rs | words | 1 | kept.reason
+mxv/src/rows/status.rs | number | 2 | changes
+mxv/src/rows/status.rs | value | 1 | checkout
+mxv/src/rows/status.rs | name | 2 | commit
+mxv/src/rows/status.rs | name | 2 | consumer.variable
+mxv/src/rows/status.rs | value | 1 | deployed
+mxv/src/rows/status.rs | system | 1 | error
+mxv/src/rows/status.rs | words | 1 | problem
+mxv/src/rows/status.rs | name | 1 | reclaimed.processes.join(", ")
+mxv/src/rows/status.rs | words | 2 | repo
+mxv/src/rows/status.rs | words | 1 | warning
 mxv/src/run.rs | words | 1 | printable(note)
 mxv/src/run.rs | name | 1 | printable(unit)
 mxv/src/run/failure.rs | value | 1 | shared
