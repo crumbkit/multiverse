@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::facts::FLOCI;
 use super::super::{BinaryRefusalCode, HostServer, find};
-use super::{FLOCI_PINS, Pin, check};
+use super::{FLOCI_PINS, Pin, check, digests_of};
 use crate::store::file_digest;
 
 /// The lines of `sha256sums.txt` of Floci's release 2.7.0, tag commit
@@ -77,6 +77,37 @@ fn a_floci_whose_sha256_is_not_pinned_is_refused_naming_2_7_0_and_its_download()
         assert!(refusal.message.contains(part), "{}", refusal.message);
     }
     assert!(!dir.path().join("bin/ran").exists(), "mxv ran floci-aws");
+}
+
+#[test]
+fn a_floci_replaced_between_two_lookups_in_one_process_is_checked_again_and_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = floci(dir.path());
+    let digest = file_digest(&path).unwrap();
+    let pins = [Pin {
+        platform: "test",
+        sha256: Box::leak(digest.into_boxed_str()),
+    }];
+    check(&path, &pins, &FLOCI).unwrap();
+    check(&path, &pins, &FLOCI).unwrap();
+    assert_eq!(
+        digests_of(&path),
+        1,
+        "mxv read an unchanged floci-aws again"
+    );
+    let other = dir.path().join("download");
+    fs::write(&other, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&other, &path).unwrap();
+    let Err(refusal) = check(&path, &pins, &FLOCI) else {
+        panic!("a replaced floci-aws was admitted by the digest of the file it replaced");
+    };
+    assert_eq!(refusal.code, BinaryRefusalCode::TooOld);
+    assert_eq!(
+        digests_of(&path),
+        2,
+        "mxv did not read the replaced floci-aws"
+    );
 }
 
 #[test]

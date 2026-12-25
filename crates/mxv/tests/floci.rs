@@ -8,7 +8,7 @@
 #![cfg(test)]
 #![expect(
     clippy::disallowed_methods,
-    reason = "the tests read the files that the code under test writes, read the test runner's PATH, run curl and bind a port to check that it is free"
+    reason = "the tests read the files that the code under test writes, read the test runner's PATH, run curl, bind a port to check that it is free, and wait between sends while Floci's DNS cache expires"
 )]
 #![expect(
     clippy::disallowed_macros,
@@ -30,6 +30,7 @@ mod test_ports;
 
 use std::net::{IpAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -430,8 +431,24 @@ fn a_raw_send_from_a_domain_is_refused_until_its_sesv2_identity_has_its_dkim_rec
     );
     assert_eq!(status, "200", "{body}");
 
-    let accepted = (0..50).any(|_| send().0 == "200");
-    assert!(accepted, "the domain's sends stayed refused: {}", send().1);
+    // Floci keeps what each DKIM lookup found for 5 seconds (its
+    // DKIM_LOOKUP_CACHE_TTL), and the refused send above found no records,
+    // so the sends go on once a second for up to 20 seconds.
+    let limit = Instant::now() + Duration::from_secs(20);
+    let accepted = loop {
+        if send().0 == "200" {
+            break true;
+        }
+        if Instant::now() >= limit {
+            break false;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    };
+    assert!(
+        accepted,
+        "the domain's sends stayed refused for 20 seconds: {}",
+        send().1
+    );
 }
 
 #[test]

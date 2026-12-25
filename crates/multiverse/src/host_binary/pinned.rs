@@ -6,13 +6,22 @@
 //! release's `sha256sums.txt` lists them, and admits a program whose file
 //! has one of those digests as that version. A program with any other
 //! digest is refused. mxv downloads nothing.
+//!
+//! One `mxv up` looks up the server several times, once for each step that
+//! plans its units, and Floci's file is about 325 MB. So mxv reads each
+//! file once per process and reuses its digest only while the file at the
+//! same path keeps its device, inode, size, modification time and change
+//! time. A file that differs in any of these is read again before Floci
+//! starts. mxv stores no digest between commands.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use super::facts::Facts;
 use super::{BinaryRefusal, BinaryRefusalCode, BinaryVersion};
 use crate::printable::in_quotes;
-use crate::store::file_digest;
+use crate::store::{FileStamp, file_stamp, stamped_file_digest};
 
 #[cfg(test)]
 mod tests;
@@ -48,7 +57,8 @@ pub(super) const FLOCI_PINS: &[Pin] = &[
 ];
 
 /// Returns the version of `facts` when the file at `path` has the digest
-/// of one of `pins`. It reads the whole file, about 325 MB for Floci, and
+/// of one of `pins`. It reads the whole file, about 325 MB for Floci,
+/// unless this process read it already and it has not changed since, and
 /// never runs it.
 ///
 /// # Errors
@@ -63,7 +73,7 @@ pub(super) fn check(
     let program = facts.programs.first().map_or("", |program| program.name);
     let shown = in_quotes(&path.display());
     let (title, floor, install) = (facts.title, facts.floor, facts.install);
-    let digest = file_digest(path).map_err(|_| BinaryRefusal {
+    let digest = digest_of(path).map_err(|()| BinaryRefusal {
         code: BinaryRefusalCode::Missing,
         program,
         message: format!("mxv could not read {shown} to check its digest; {install}"),
@@ -79,4 +89,54 @@ pub(super) fn check(
             platforms.join(", ")
         ),
     })
+}
+
+/// The digest that this process took of each file, by the path it was
+/// found at, with the stamp the file had while it was read.
+static TAKEN: Mutex<BTreeMap<PathBuf, (FileStamp, String)>> = Mutex::new(BTreeMap::new());
+
+/// Returns the SHA-256 digest of the file at `path`: the one this process
+/// took before when the file still has the stamp it had then, and
+/// otherwise the digest of a new read, which it keeps when the file did
+/// not change while it was read.
+fn digest_of(path: &Path) -> Result<String, ()> {
+    // BASE-50: each holder reads one digest, or inserts or removes one in
+    // one step, so a poisoned map still holds only whole entries.
+    let mut taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = file_stamp(path);
+    if let Some((stamp, digest)) = taken.get(path)
+        && now == Some(*stamp)
+    {
+        return Ok(digest.clone());
+    }
+    #[cfg(test)]
+    count_digest(path);
+    let (digest, stamp) = stamped_file_digest(path).map_err(drop)?;
+    match stamp {
+        Some(stamp) => taken.insert(path.to_path_buf(), (stamp, digest.clone())),
+        None => taken.remove(path),
+    };
+    Ok(digest)
+}
+
+/// The number of times this process read each file to take its digest, by
+/// its path, which the tests read.
+#[cfg(test)]
+static DIGESTS: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
+
+/// Counts one read of the file at `path` to take its digest.
+#[cfg(test)]
+fn count_digest(path: &Path) {
+    // BASE-50: each holder adds one to one count in one step.
+    let mut digests = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
+    *digests.entry(path.to_path_buf()).or_default() += 1;
+}
+
+/// Returns how many times this process read the file at `path` to take its
+/// digest.
+#[cfg(test)]
+pub(crate) fn digests_of(path: &Path) -> usize {
+    // BASE-50: each holder adds one to one count in one step.
+    let digests = DIGESTS.lock().unwrap_or_else(PoisonError::into_inner);
+    digests.get(path).copied().unwrap_or_default()
 }

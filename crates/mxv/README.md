@@ -1948,6 +1948,8 @@ lists in Floci's own Route 53, as a program does on AWS:
    and the value `<token>.dkim.amazonses.com`.
 
 After that, sends from the domain succeed with either API.
+Floci can take a few seconds to see new DNS records, so a send right
+after step 3 can still fail with `MessageRejected`.
 `GET /_aws/ses` on the `mxv-aws` port lists every message that Floci
 accepted. A raw message's `RawData` there is the whole MIME message in
 base64; under Rustack 0.12.2 it is plain text.

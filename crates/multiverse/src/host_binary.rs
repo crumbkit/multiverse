@@ -42,6 +42,8 @@ use self::facts::{FLOCI, Facts, MAILPIT, MYSQL, POSTGRES, Program, REDIS, RUSTAC
 mod facts;
 mod pinned;
 #[cfg(test)]
+pub(crate) use self::pinned::digests_of;
+#[cfg(test)]
 mod tests;
 
 /// How many seconds a program may take to print its version; tests wait 2.
