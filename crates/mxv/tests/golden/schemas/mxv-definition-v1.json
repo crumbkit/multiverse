@@ -1408,6 +1408,20 @@
           "items": {
             "type": "string"
           }
+        },
+        "secrets": {
+          "description": "The variables whose secrets it receives, when it lists any.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "starmap": {
+          "description": "The starmap file that its `starmap` key names, relative to the checkout.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

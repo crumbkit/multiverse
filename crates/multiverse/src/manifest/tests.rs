@@ -2027,7 +2027,7 @@ fn an_empty_absolute_or_parent_starmap_value_fails_as_invalid_with_the_process_a
 }
 
 #[test]
-fn a_starmap_key_on_a_container_or_a_task_fails_as_an_unknown_key_with_its_line() {
+fn a_starmap_key_on_a_container_fails_as_an_unknown_key_with_its_line() {
     let (line, problem) =
         problem("[containers.db]\nimage = \"postgres:16.4\"\nstarmap = \"starmap.toml\"\n");
     assert_eq!(line, Some(3));
@@ -2035,13 +2035,116 @@ fn a_starmap_key_on_a_container_or_a_task_fails_as_an_unknown_key_with_its_line(
         matches!(&problem, ManifestProblem::UnknownKey { key } if key.as_deref() == Some("starmap")),
         "{problem:?}"
     );
-    let (line, problem) =
-        self::problem("[tasks.test]\nargv = [\"true\"]\nstarmap = \"starmap.toml\"\n");
+}
+
+/// Returns a manifest whose task `report` has the keys `more`, on line 3.
+fn report(more: &str) -> String {
+    format!("[tasks.report]\nargv = [\"true\"]\n{more}\n")
+}
+
+#[test]
+fn a_task_keeps_the_secrets_and_the_starmap_file_that_it_names() {
+    let text =
+        report("secrets = [\"DATABASE_URL\", \"STRIPE_KEY\"]\nstarmap = \"./jobs//own.toml\"");
+    let manifest = parse(&text).unwrap();
+    let task = &manifest.tasks[&TaskName::new("report").unwrap()];
+    assert_eq!(task.secrets, ["DATABASE_URL", "STRIPE_KEY"]);
+    assert_eq!(task.starmap.as_deref(), Some(Path::new("jobs/own.toml")));
+
+    let manifest = parse(&report("")).unwrap();
+    let task = &manifest.tasks[&TaskName::new("report").unwrap()];
+    assert!(task.secrets.is_empty());
+    assert_eq!(task.starmap, None);
+}
+
+#[test]
+fn a_secret_of_a_task_that_is_no_variable_a_repeat_or_mxv_s_own_fails_with_its_line() {
+    let own = "in `secrets`, and mxv gives the task that variable itself";
+    for (secrets, reason) in [
+        ("\"A=B\"", "is not an environment variable name"),
+        ("\"\"", "is not an environment variable name"),
+        ("\"KEY\", \"KEY\"", "lists `KEY` twice"),
+        ("\"PATH\"", own),
+        ("\"HOME\"", own),
+        ("\"AI_AGENT\"", own),
+        ("\"MXV_PORT_WEB\"", own),
+    ] {
+        let (line, message) = invalid(&report(&format!("secrets = [{secrets}]")));
+        assert_eq!(line, Some(3), "{secrets}");
+        assert!(message.contains(reason), "{secrets}: {message}");
+        assert!(message.contains("`report`"), "{secrets}: {message}");
+    }
+    // No value of another kind is read as the name of a variable or a file.
+    for keys in [
+        "secrets = [2026-12-25]",
+        "secrets = [1]",
+        "secrets = [true]",
+        "secrets = \"KEY\"",
+        "secrets = [[\"KEY\"]]",
+        "starmap = 2026-12-25",
+    ] {
+        assert!(parse(&report(keys)).is_err(), "{keys}");
+    }
+}
+
+#[test]
+fn a_secret_of_a_task_that_a_needed_service_also_sets_fails() {
+    let service = "[service.db]\nkind = \"postgres\"\nenv = { DB_URL = \"{url}\" }\n\n";
+    for (variable, reason) in [
+        (
+            "DB_URL",
+            "lists the secret `DB_URL`, which the service `db` that it needs also sets",
+        ),
+        (
+            "PGPASSWORD",
+            "a task that needs a postgres service receives only the PG variables",
+        ),
+        (
+            "AWS_REGION",
+            "a task that needs a service receives only the AWS_ variables",
+        ),
+    ] {
+        let secrets = format!("secrets = [\"{variable}\"]");
+        let needs = report(&format!("{secrets}\nneeds = [\"db\"]"));
+        let (_, message) = invalid(&format!("{service}{needs}"));
+        assert!(message.contains(reason), "{variable}: {message}");
+        assert!(
+            message.starts_with("the task `report`"),
+            "{variable}: {message}"
+        );
+        parse(&format!("{service}{}", report(&secrets))).unwrap();
+    }
+}
+
+#[test]
+fn a_starmap_file_of_a_task_is_checked_as_that_of_a_process() {
+    let (line, message) = invalid(&report("starmap = \"../starmap.toml\""));
     assert_eq!(line, Some(3));
-    assert!(
-        matches!(&problem, ManifestProblem::UnknownKey { key } if key.as_deref() == Some("starmap")),
-        "{problem:?}"
+    assert!(message.contains("of `report` holds `..`"), "{message}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let error = parse_in(dir.path(), &report("starmap = \"own.toml\"")).unwrap_err();
+    assert_eq!(
+        error.problem,
+        ManifestProblem::StarmapFile {
+            unit: "report".to_owned(),
+            file: "own.toml".into(),
+            found: StarmapFound::Missing,
+        }
     );
+}
+
+#[test]
+fn a_unit_cannot_take_the_name_of_a_task_entry() {
+    for unit in ["mxv-task-report", "mxv-task"] {
+        for table in [
+            format!("[processes.{unit}]\nargv = [\"true\"]\n"),
+            format!("[containers.{unit}]\nimage = \"redis:7.4\"\n"),
+        ] {
+            let (_, message) = invalid(&table);
+            assert!(message.contains("starts with `mxv-`"), "{unit}: {message}");
+        }
+    }
 }
 
 #[test]

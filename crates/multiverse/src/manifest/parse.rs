@@ -2,29 +2,26 @@
 //! here decides which problem a person sees first.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use toml::Spanned;
 
+use super::check_task::check_task;
 use super::container::{Shared, check_containers};
 use super::not_parsed::Stage;
 use super::order::check_cycle;
 use super::permissions::check_listen_grants;
 use super::process::{Root, check_process};
-use super::raw::{RawManifest, RawTask};
+use super::raw::RawManifest;
 use super::routes::{Hosted, check_hosts, check_ports, check_routes};
 use super::runnable::check_runnable;
 use super::secret_source::check_secrets;
 use super::top_level::{check_reserved_names, check_top_level, check_version_and_reserved};
-use super::{
-    Command, CommandKey, Errors, Joined, Manifest, ManifestError, Task, TaskName, deployed,
-    other_units, services, task_name,
-};
+use super::{Errors, Joined, Manifest, ManifestError, deployed, other_units, services};
 use crate::disposable::{BadGlob, PathGlob};
 use crate::host::ManifestNames;
 use crate::name::{quoted, quoted_path};
 use crate::needs::{Declared, Holder};
-use crate::service::Service;
 
 /// Returns the `[needs.*]` and `[provides.*]` tables of the manifest
 /// `text`, read from `path`, under [`Holder::Workspace`], and adds a
@@ -101,7 +98,7 @@ impl Manifest {
 
     /// Parses the manifest `text` as [`Manifest::parse_joining`] does, and
     /// when `checkout` names the directory that its paths are relative to,
-    /// checks that each process's starmap file is a regular file there.
+    /// checks that the starmap file of each process and task is a regular file there.
     pub(super) fn parse_in(
         text: &str,
         path: &Path,
@@ -143,21 +140,15 @@ impl Manifest {
                 ),
             ));
         }
+        let root = Root {
+            checkouts: &joined.checkouts,
+            checkout,
+        };
         let mut processes = BTreeMap::new();
         let mut listeners: BTreeMap<String, String> = BTreeMap::new();
         let mut hosted: BTreeSet<String> = BTreeSet::new();
         for (name, raw_process) in &raw.processes {
-            let mut process = check_process(
-                &errors,
-                name,
-                raw_process,
-                &known,
-                &names,
-                &Root {
-                    checkouts: &joined.checkouts,
-                    checkout,
-                },
-            )?;
+            let mut process = check_process(&errors, name, raw_process, &known, &names, &root)?;
             let own: Vec<&Spanned<String>> = raw_process
                 .env
                 .keys()
@@ -211,7 +202,7 @@ impl Manifest {
         check_listen_grants(&errors, &raw, &listeners, joined)?;
         let mut tasks = BTreeMap::new();
         for (name, raw_task) in &raw.tasks {
-            let (task_name, task) = check_task(&errors, name, raw_task, &services, joined)?;
+            let (task_name, task) = check_task(&errors, name, raw_task, &services, joined, &root)?;
             tasks.insert(task_name, task);
         }
         let (secrets, sources) = check_secrets(&errors, &raw.secrets)?;
@@ -262,58 +253,4 @@ impl Manifest {
         check_runnable(&errors, &raw, &manifest, joined)?;
         Ok(manifest)
     }
-}
-
-/// Checks the task `name` and returns its name and the task. Its `needs`
-/// name services of `services` or of `joined`.
-fn check_task(
-    errors: &Errors<'_>,
-    name: &Spanned<String>,
-    raw: &RawTask,
-    services: &BTreeMap<String, Service>,
-    joined: &Joined,
-) -> Result<(TaskName, Task), ManifestError> {
-    let task = name.get_ref();
-    let task_name = TaskName::new(task)
-        .map_err(|bad| errors.invalid(&name.span(), task_name::refusal(quoted(task), &bad)))?;
-    let argv = Command::new(raw.argv.get_ref().clone()).map_err(|bad| {
-        errors.invalid(
-            &raw.argv.span(),
-            bad.sentence(&format!("the task {}", quoted(task)), CommandKey::Argv),
-        )
-    })?;
-    let dir = match &raw.dir {
-        Some(dir) => {
-            let path = PathBuf::from(dir.get_ref());
-            if !stays_inside(&path) {
-                return Err(errors.invalid(
-                    &dir.span(),
-                    format!(
-                        "the dir {} of the task {task_q} is not a relative path inside the repository",
-                        quoted_path(Path::new(dir.get_ref())), task_q = quoted(task)
-                    ),
-                ));
-            }
-            path
-        }
-        None => PathBuf::from("."),
-    };
-    let needs = services::check_needs(
-        errors,
-        task,
-        &raw.needs,
-        &[],
-        services,
-        &joined.services,
-        false,
-    )?;
-    Ok((
-        task_name,
-        Task {
-            dir,
-            argv,
-            needs,
-            gate: raw.gate.unwrap_or(true),
-        },
-    ))
 }

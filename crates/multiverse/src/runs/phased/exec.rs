@@ -37,7 +37,7 @@ pub(super) const EXEC_WAIT: Duration = Duration::from_secs(600);
 
 /// The variable that names the coding agent that runs a process, as
 /// agents.md proposes it. `crumbkit::agent::detect` reads it first.
-const AI_AGENT: &str = "AI_AGENT";
+pub(crate) const AI_AGENT: &str = "AI_AGENT";
 
 /// The mark of the coding agent that runs the caller, which [`Exec::run`]
 /// and [`PreparedTask::run`](crate::PreparedTask::run) pass to their

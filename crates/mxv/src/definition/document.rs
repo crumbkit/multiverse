@@ -373,4 +373,24 @@ pub(crate) struct Task {
     pub(crate) dir: String,
     /// The services whose variables it receives.
     pub(crate) needs: Vec<String>,
+    /// The variables whose secrets it receives, when it lists any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) secrets: Vec<String>,
+    /// The starmap file that its `starmap` key names, relative to the checkout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) starmap: Option<String>,
+}
+
+impl Task {
+    /// Returns the task `task` of mxv.toml, named `name`.
+    pub(crate) fn of(name: &str, task: &multiverse::Task) -> Self {
+        Self {
+            name: name.to_owned(),
+            argv: task.argv.words().to_vec(),
+            dir: task.dir.display().to_string(),
+            needs: super::sorted(&task.needs),
+            secrets: super::sorted(&task.secrets),
+            starmap: task.starmap.as_ref().map(|file| file.display().to_string()),
+        }
+    }
 }
