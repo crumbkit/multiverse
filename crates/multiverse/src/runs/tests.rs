@@ -311,7 +311,7 @@ fn build_refuses_the_lock_of_another_workspace_and_writes_nothing() {
         &setup.store(),
         &mut workspace,
         &manifest,
-        &[],
+        &crate::runs::Starting::up(&[]),
         &mut Never,
     );
     assert_wrong_lock(outcome.map(|_| ()), &other.name, &workspace.name);
@@ -344,17 +344,17 @@ fn up_refuses_builds_that_passed_under_the_lock_of_another_workspace_and_writes_
         &setup.store(),
         &mut other,
         &manifest,
-        &[],
+        &crate::runs::Starting::up(&[]),
         &mut Never,
     );
-    if let Ok(crate::runs::BuildEnd::NotGranted(ask)) = &ended {
-        runs.grant(ask).unwrap();
+    if let Ok(crate::runs::BuildEnd::NotGranted { permissions, .. }) = &ended {
+        runs.grant(permissions).unwrap();
         ended = runs.build(
             &lock,
             &setup.store(),
             &mut other,
             &manifest,
-            &[],
+            &crate::runs::Starting::up(&[]),
             &mut Never,
         );
     }

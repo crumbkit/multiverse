@@ -12,12 +12,16 @@ use std::time::{Duration, Instant};
 use phase::{SecretRead, WorkspaceId};
 use tempfile::TempDir;
 
-use super::super::{Resolved, SecretProblem, SecretSource, UnitSecrets, of_unit};
+use super::super::{
+    Allowed, Resolved, SECRET_WAIT, SecretProblem, SecretSource, UnitSecrets, Unlock, of_unit,
+    renew,
+};
 use super::{HostReader, SourceFailure};
 use crate::manifest::{AwsField, HostSource, Manifest};
 use crate::name::WorkspaceName;
 use crate::needs::Holder;
 use crate::phase_plan::{CallerEnvironment, Inputs, ProxyUrls};
+use crate::runs::ProcessNote;
 use crate::testing::write;
 
 /// The fake token that the fake `gh` prints.
@@ -447,7 +451,17 @@ fn resolve(unit: &UnitSecrets, bin: &Path, granted: &[SecretRead]) -> Resolved {
     let caller = caller(bin, &[]);
     let reader = HostReader::new(&caller);
     let manifest = Manifest::default();
-    unit.resolve(&id(), &[], &reader, granted, soon(), &manifest)
+    unit.resolve(
+        &id(),
+        &[],
+        &reader,
+        &Allowed {
+            granted: granted.to_vec(),
+            ..Allowed::default()
+        },
+        &Unlock::new(SECRET_WAIT),
+        &manifest,
+    )
 }
 
 #[test]
@@ -1006,4 +1020,114 @@ variables = ["GH_TOKEN", "GH_USER"]
     for part in ["acme-vault", "harness-client", "op://"] {
         assert!(!failure.message.contains(part), "{}", failure.message);
     }
+}
+
+/// Returns what the unit `web` receives, by variable, when `aws` prints `first`
+/// before a build and runs the shell text `then` after it. A session token is
+/// optional. Beside the values it returns the text of each warning. The second
+/// read has 1 second.
+fn after_a_build(first: &str, then: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let profile = |field| HostSource::AwsProfile {
+        profile: "deploy".to_owned(),
+        field,
+    };
+    let sources = [
+        ("AWS_ACCESS_KEY_ID", AwsField::AccessKeyId),
+        ("AWS_SECRET_ACCESS_KEY", AwsField::SecretAccessKey),
+        ("AWS_SESSION_TOKEN", AwsField::SessionToken),
+    ]
+    .map(|(name, field)| (Holder::Workspace, name, profile(field)));
+    let spec: String = sources
+        .iter()
+        .map(|(_, name, _)| {
+            let spec = SPEC.replace("GH_TOKEN", name);
+            if name.ends_with("TOKEN") {
+                spec.replace("\"required\"", "\"optional\"")
+            } else {
+                spec
+            }
+        })
+        .collect();
+    let workspace = Workspace::with_spec(&spec, &sources);
+    let unit = workspace.unit("web");
+    let bin = tempfile::tempdir().unwrap();
+    fake(bin.path(), "aws", &format!("printf '%s' '{first}'\n"));
+    let Resolved::Ready { mut values, .. } = resolve(&unit, bin.path(), &unit.reads()) else {
+        panic!("the first read gives credentials");
+    };
+    fake(bin.path(), "aws", then);
+    let caller = caller(bin.path(), &[]);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let notes = renew(
+        &unit,
+        &HostReader::new(&caller),
+        &unit.reads(),
+        &mut values,
+        deadline,
+    );
+
+    let mut values: Vec<(String, String)> = values
+        .into_iter()
+        .map(|(name, value)| (name, value.expose().to_owned()))
+        .collect();
+    values.sort();
+    assert!(notes.iter().all(ProcessNote::is_warning), "{notes:?}");
+    let notes = notes.iter().map(|note| note.message().to_owned());
+    (values, notes.collect())
+}
+
+/// The warning about credentials that could not be read again.
+const KEPT: &str = "could not read the AWS profile deploy again after the builds, so web starts with the credentials read before the builds, which may have expired; `aws sso login --profile deploy` signs in again";
+
+/// Returns the values of [`FAKE_CREDENTIALS`] by variable.
+fn first_credentials() -> Vec<(String, String)> {
+    [
+        ("AWS_ACCESS_KEY_ID", "AKIAFAKE0042"),
+        ("AWS_SECRET_ACCESS_KEY", "fake-secret-0042"),
+        ("AWS_SESSION_TOKEN", "fake-session-0042"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .into()
+}
+
+#[test]
+fn an_expired_aws_profile_after_the_build_keeps_the_first_value() {
+    for then in [
+        "echo 'session of LEAKED has expired' >&2\nexit 255\n",
+        "/bin/sleep 5\n",
+        "printf 'no json'\n",
+        // Long-term credentials cannot stand beside the first session token.
+        "printf '%s' '{\"AccessKeyId\": \"AKIAOTHER\", \"SecretAccessKey\": \"other\"}'\n",
+    ] {
+        assert_eq!(
+            after_a_build(FAKE_CREDENTIALS, then),
+            (first_credentials(), vec![KEPT.to_owned()]),
+            "{then}"
+        );
+    }
+}
+
+#[test]
+fn the_credentials_that_an_aws_profile_gives_after_the_build_replace_the_first_ones_together() {
+    let later = FAKE_CREDENTIALS.replace("0042", "0043");
+
+    let (values, notes) = after_a_build(FAKE_CREDENTIALS, &format!("printf '%s' '{later}'\n"));
+
+    let expected: Vec<(String, String)> = first_credentials()
+        .into_iter()
+        .map(|(name, value)| (name, value.replace("0042", "0043")))
+        .collect();
+    assert_eq!(values, expected);
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[test]
+fn a_session_token_that_only_the_later_credentials_have_replaces_nothing() {
+    let first = "{\"AccessKeyId\": \"AKIAFAKE0042\", \"SecretAccessKey\": \"fake-secret-0042\"}";
+
+    let (values, notes) = after_a_build(first, &format!("printf '%s' '{FAKE_CREDENTIALS}'\n"));
+
+    assert_eq!(values, first_credentials()[..2]);
+    assert_eq!(notes, [KEPT]);
 }

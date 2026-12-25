@@ -16,9 +16,9 @@
 //! [`HostSource::withheld_variables`] names, so `gh` reads only its stored
 //! login, with standard input closed, standard error discarded and
 //! standard output held in memory, in a process group that it kills at the
-//! unit's deadline. It runs each once per `up` for one host or profile,
-//! and keeps the answer in memory, zeroed on drop, until the `up` ends; a
-//! read that the deadline stopped before it started is not kept.
+//! unit's deadline. One reader runs each once for one host or profile, and
+//! keeps the answer in memory, zeroed on drop. A command makes one before
+//! its builds and one after them; a read that never started is not kept.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -224,14 +224,14 @@ impl SecretFailure {
 }
 
 impl SecretProblem {
-    /// Returns why a variable whose value comes from `source` has none, in
-    /// a clause that holds no value.
+    /// Returns why a variable from `source` has no value, in a clause without one.
     pub(super) fn why(&self, source: &SecretSource) -> String {
         match (self, source) {
             (Self::NotGranted, _) => "no person granted it".to_owned(),
             (Self::Unavailable { reason }, _) => reason.clone(),
             (Self::SetInManifest, _) => "the manifest's env writes a value for it".to_owned(),
             (Self::Source(failure), SecretSource::Host(host)) => failure.reason(host),
+            (Self::Changed, _) => "its starmap file or approval changed".to_owned(),
             (Self::Source(_), _) => "the source gave no value".to_owned(),
         }
     }
@@ -408,10 +408,10 @@ struct AwsCredentials {
 /// The fields of one profile's credentials, each zeroed on drop.
 type Fields = BTreeMap<AwsField, Secret>;
 
-/// The reader of the host's sources for one `up`, which runs `gh` and
+/// The reader of the host's sources for one round of reads, which runs `gh` and
 /// `aws` from the caller's `PATH` and reads variables of the caller's
 /// environment. It keeps what each host and profile gave, a timeout of a
-/// program that ran included, so `up` runs each program at most once for
+/// program that ran included, so it runs each program at most once for
 /// it.
 pub(crate) struct HostReader<'a> {
     /// The environment that mxv's `main` read.

@@ -187,14 +187,14 @@ impl fmt::Display for RunFailure {
             Self::PermissionsNotGranted {
                 repository,
                 paths,
-                asks,
+                lacking,
                 declined,
                 ..
-            } => fmt_not_granted(formatter, repository, paths, asks, *declined),
+            } => fmt_not_granted(formatter, repository, paths, lacking, *declined),
             Self::StillNeeded {
                 unit, by, unknown, ..
             } => fmt_still_needed(formatter, unit, by, unknown),
-            Self::Secret { failure, .. } => fmt_secret(formatter, &failure.failure),
+            Self::Secret { failure, .. } => fmt_secret(formatter, failure),
         }
     }
 }

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use phase::{Cancel, VariableName, WorkspaceId};
 
-use super::{Admission, Asked, BuildEnd, BuildStop, Place};
+use super::{Admission, Asked, BuildEnd, BuildStop, Place, Starting};
 use crate::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
@@ -191,7 +191,7 @@ impl World {
                 &store,
                 &mut self.workspace,
                 &manifest,
-                &[],
+                &Starting::up(&[]),
                 admission,
             )
             .unwrap();
@@ -203,8 +203,10 @@ impl World {
                 BuildStop::TimedOut { .. } => BuildEnded::TimedOut(process),
                 BuildStop::Interrupted => BuildEnded::Interrupted(process),
             },
-            BuildEnd::UnknownProcess(_) | BuildEnd::Unrunnable(_) => BuildEnded::Refused,
-            BuildEnd::NotGranted(_) => BuildEnded::NotGranted,
+            BuildEnd::UnknownProcess(_) | BuildEnd::Unrunnable(_) | BuildEnd::Refused { .. } => {
+                BuildEnded::Refused
+            }
+            BuildEnd::NotGranted { .. } => BuildEnded::NotGranted,
         }
     }
 }

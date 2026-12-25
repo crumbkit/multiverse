@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use phase::{AppName, Note, Report, RunnerKind, Selection, UpDeadlines};
+use phase::{Note, Report, RunnerKind, Selection, UpDeadlines};
 
-use super::selection::selection;
-use super::{BUILD_WAIT, BuildsPassed, build};
+use super::build::{ReadSecrets, Reading, Starting};
+use super::selection::{blocked, selection, startable};
+use super::{BUILD_WAIT, BuildsPassed};
 use crate::clock;
 use crate::error::Error;
 use crate::manifest::{Manifest, Unit};
@@ -71,6 +72,11 @@ impl Runs {
     /// that `names` do not select, such as one whose program is not on
     /// `PATH`. Any other `up` needs every backend.
     ///
+    /// The secrets come from `passed`, which read them before the builds, and
+    /// go when `up` returns. Before phase starts anything, `up` compares them
+    /// with each unit's starmap file and approvals, and leaves out a unit that
+    /// lost an approval or whose file changed.
+    ///
     /// phase starts each unit after the units it depends on are ready, and
     /// leaves one that already runs alone. A host process with a readiness
     /// check counts as ready when the check passes within its timeout, and
@@ -111,11 +117,12 @@ impl Runs {
         // that `up` holds until it returns.
         let BuildsPassed {
             lock,
-            withheld,
+            mut withheld,
+            mut secrets,
             cancel,
+            built: _,
         } = passed;
         lock.check(&workspace.name)?;
-        let mut withheld = withheld;
         let selected = match manifest.selection(names) {
             Ok(selected) => selected,
             Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown.into_name())),
@@ -132,28 +139,26 @@ impl Runs {
             Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
         };
         earlier.extend(services_left_out);
-        // Each unit's secrets are read before phase starts anything, so a
-        // unit whose required secret has no value is left out, with the
-        // units that depend on it, and every other unit starts. phase
-        // resolves no environment for a unit that it leaves running, so
-        // its secrets are not read. When phase cannot say which units it
-        // leaves running, every unit's secrets are read.
-        let left_alone = self.phase.left_alone(&built.plan).unwrap_or_default();
-        let build::ReadSecrets {
+        // The secrets were read before the builds, so they are compared once
+        // more with the units' files and approvals. A unit whose required
+        // secret has no value is left out, with the units that depend on it,
+        // and every other unit starts.
+        let reading = Reading {
+            workspace,
+            id: &id,
+            manifest,
+            starting: &Starting::up(names),
+            order,
+        };
+        self.recheck_secrets(&reading, &mut secrets, &mut withheld);
+        let ReadSecrets {
             values: secrets,
             notes: fell_back,
             unread,
-        } = self.read_secrets(workspace, &id, manifest, order, &left_alone, &mut withheld);
-        let blocked = build::blocked(manifest, order, &withheld);
-        let left_out = |name: &AppName| {
-            blocked.contains_key(name)
-                || withheld.iter().any(|failure| failure.unit == name.as_str())
-        };
-        let starting: Vec<AppName> = order
-            .iter()
-            .filter(|name| !left_out(name))
-            .cloned()
-            .collect();
+            ..
+        } = secrets;
+        let blocked = blocked(manifest, order, &withheld);
+        let starting = startable(manifest, names, order, &withheld);
         // A command line that names no unit, or names a service, starts
         // mxv's own apps too, as `Selection::All` would, but for a backend
         // that the plan leaves out.

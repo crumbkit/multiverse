@@ -38,7 +38,7 @@ impl Runs {
                 // running.
                 let message = if row.is_some_and(|row| row.state.may_run()) {
                     format!(
-                        "kept running as it was, because it depends on {needs}, which did not start for want of a secret"
+                        "kept running as it was, because it depends on {needs}, which lacks a secret"
                     )
                 } else {
                     format!(

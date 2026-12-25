@@ -3,12 +3,15 @@
 
 use std::fmt;
 
-use crumbkit::{Call, Field, Recovery, Then};
+use crumbkit::{Call, Field, FieldValue, Recovery, Then};
 use multiverse::{HostSource, SecretFailure, SecretProblem, SecretSource, in_quotes, printable};
 
 use crate::caller::CONTAINER_GOES;
 use crate::failures::shown;
+use crate::processes::before_builds::origin;
 use crate::question::seen;
+
+use super::hints::joined;
 
 /// A unit that `up` or `restart` left out because one of its secrets could
 /// not be read, with the `sign_in` of the `[secrets.*]` table named after
@@ -21,6 +24,48 @@ pub(crate) struct Withheld {
     /// value and the workspace's approvals cover the table's current check
     /// and `sign_in`.
     pub(crate) sign_in: Option<String>,
+    /// Whether an earlier command started the unit and it keeps running.
+    pub(crate) still_runs: bool,
+    /// Whether the command is `mxv restart`.
+    pub(crate) restart: bool,
+}
+
+impl Withheld {
+    /// Returns what mxv did not do with the unit.
+    fn left(&self) -> String {
+        let unit = &self.failure.unit;
+        if self.still_runs {
+            format!("mxv did not restart {unit}, which still runs")
+        } else {
+            format!("mxv did not start {unit}")
+        }
+    }
+
+    /// Returns the command that tries the unit again in the workspace
+    /// `workspace`: the caller's own when the unit still runs, because `up`
+    /// leaves a running unit as it is, and otherwise `mxv up`.
+    fn again(&self, workspace: &str) -> Call {
+        let restarts = self.restart && self.still_runs;
+        let verb: &'static [&'static str] = if restarts { &["restart"] } else { &["up"] };
+        Call::new(verb)
+            .value("workspace", workspace)
+            .value("processes", &self.failure.unit)
+    }
+
+    /// Returns each variable whose approval the unit lacks with its store, for
+    /// a sentence, such as `TOKEN from 1password`.
+    fn wanted(&self) -> String {
+        let failure = &self.failure;
+        let wanted = |variable: &str, store: &str| format!("{variable} from {}", printable(store));
+        let missing = failure.missing.iter();
+        let missing: Vec<String> = missing
+            .map(|asked| wanted(&asked.variable, &asked.store))
+            .collect();
+        if missing.is_empty() {
+            return wanted(&failure.variable, failure.source.store());
+        }
+        joined(&missing.iter().map(String::as_str).collect::<Vec<_>>())
+    }
 }
 
 /// Returns the recovery of [`RunFailure::Secret`] for `failure` in the
@@ -38,9 +83,7 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
     let failure = &withheld.failure;
     let (unit, variable) = (&failure.unit, &failure.variable);
     let store = printable(failure.source.store());
-    let up = Call::new(&["up"])
-        .value("workspace", workspace)
-        .value("processes", unit);
+    let up = withheld.again(workspace);
     let gives = match (&failure.problem, &failure.sign_in_table, &failure.keychain) {
         // The manifest is a file that an agent can change, and `up` then
         // asks a person for the grant.
@@ -52,13 +95,18 @@ pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery 
                 Then::Run(up),
             );
         }
+        // The next command reads the file and the approvals as they are now.
+        (SecretProblem::Changed, ..) => {
+            return Recovery::after(CONTAINER_GOES.to_owned(), Then::Run(up));
+        }
         _ if failure.lacks_program() => {
             "install the 1Password CLI, `op`, so that it is on PATH, and sign in to it".to_owned()
         }
         (SecretProblem::NotGranted, ..) => {
             return Recovery::after(
                 format!(
-                    "let a person at a terminal read and answer it, because the command asks that person to let mxv read {variable} from {store} for the unit {unit} in every workspace of the repository, later ones included, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}"
+                    "only a person can do this, so do not retry: let a person at a terminal read and answer it, because the command asks that person to let mxv read {} for the unit {unit} in every workspace of the repository, later ones included, and then starts the unit in the workspace {workspace}; {CONTAINER_GOES}",
+                    withheld.wanted()
                 ),
                 Then::Terminal(up),
             );
@@ -134,14 +182,17 @@ pub(super) fn secret_fields<'a>(workspace: &'a str, withheld: &'a Withheld) -> V
         fields.push(Field::new("keychain_service", &item.service));
         fields.push(Field::new("keychain_account", &item.account));
     }
+    if !failure.missing.is_empty() {
+        let missing = failure.missing.iter().map(|asked| &asked.variable);
+        fields.push(Field::new("missing", FieldValue::list(missing)));
+    }
     fields
 }
 
 /// Writes the message of [`RunFailure::Secret`].
-pub(super) fn fmt_secret(
-    formatter: &mut fmt::Formatter<'_>,
-    failure: &SecretFailure,
-) -> fmt::Result {
+pub(super) fn fmt_secret(formatter: &mut fmt::Formatter<'_>, withheld: &Withheld) -> fmt::Result {
+    let failure = &withheld.failure;
+    let left = withheld.left();
     let SecretFailure {
         unit,
         variable,
@@ -161,14 +212,32 @@ pub(super) fn fmt_secret(
     };
     let from = printable(&from);
     match problem {
-        SecretProblem::NotGranted => write!(
+        SecretProblem::NotGranted => {
+            write!(
+                formatter,
+                "no person granted the unit {unit} the secret {variable} from {from}, which {} names",
+                seen(file)
+            )?;
+            let others = failure.missing.iter();
+            for asked in others.filter(|asked| asked.variable != *variable) {
+                write!(
+                    formatter,
+                    ", or the secret {} from {}, which {} names",
+                    asked.variable,
+                    origin(&asked.source),
+                    seen(&asked.file)
+                )?;
+            }
+            write!(formatter, ", so {left}")
+        }
+        SecretProblem::Changed => write!(
             formatter,
-            "no person granted the unit {unit} the secret {variable} from {from}, which {} names, so mxv did not start {unit}",
+            "the secrets that {} declares for the unit {unit}, or their approvals, changed after mxv read them, so {left}",
             seen(file)
         ),
         SecretProblem::Unavailable { reason } => write!(
             formatter,
-            "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {}, so mxv did not start {unit}",
+            "mxv could not read the secret {variable} of the unit {unit} from {from}, which {} names, because {}, so {left}",
             seen(file),
             printable(reason)
         ),
@@ -176,7 +245,7 @@ pub(super) fn fmt_secret(
             let SecretSource::Host(host) = source else {
                 return write!(
                     formatter,
-                    "mxv could not read the secret {variable} of the unit {unit} from {from}, so mxv did not start {unit}"
+                    "mxv could not read the secret {variable} of the unit {unit} from {from}, so {left}"
                 );
             };
             // A variable of mxv's environment is named by no file of the
@@ -188,18 +257,18 @@ pub(super) fn fmt_secret(
             };
             write!(
                 formatter,
-                "mxv could not read the secret {variable} of the unit {unit} from {from}{named}, because {}, so mxv did not start {unit}",
+                "mxv could not read the secret {variable} of the unit {unit} from {from}{named}, because {}, so {left}",
                 kind.reason(host)
             )
         }
         SecretProblem::SetInManifest => write!(
             formatter,
-            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret that mxv reads from {from}, so mxv did not start {unit}",
+            "the env of the unit {unit} in mxv.toml writes a value for {variable}, which {} declares a secret that mxv reads from {from}, so {left}",
             seen(file)
         ),
         _ => write!(
             formatter,
-            "mxv could not read the secret {variable} of the unit {unit} from {from}, so mxv did not start {unit}"
+            "mxv could not read the secret {variable} of the unit {unit} from {from}, so {left}"
         ),
     }
 }

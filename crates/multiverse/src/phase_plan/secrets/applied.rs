@@ -22,9 +22,31 @@ pub(crate) struct SecretValues {
 }
 
 impl SecretValues {
+    /// Returns no value of any app.
+    pub(crate) const fn none() -> Self {
+        Self {
+            values: BTreeMap::new(),
+        }
+    }
+
     /// Keeps `values` for `app`.
     pub(crate) fn insert(&mut self, app: AppName, values: Vec<(String, Secret)>) {
         self.values.insert(app, values);
+    }
+
+    /// Returns the values of `app`, or `None` when it has none.
+    pub(crate) fn of_mut(&mut self, app: &AppName) -> Option<&mut Vec<(String, Secret)>> {
+        self.values.get_mut(app)
+    }
+
+    /// Returns the values of `app`, or none.
+    pub(crate) fn of(&self, app: &AppName) -> &[(String, Secret)] {
+        self.values.get(app).map_or(&[], Vec::as_slice)
+    }
+
+    /// Drops the values of each app that `starts` leaves out.
+    pub(crate) fn keep(&mut self, starts: &[AppName]) {
+        self.values.retain(|app, _| starts.contains(app));
     }
 }
 

@@ -16,24 +16,19 @@ use crate::proxy::Served;
 use crate::rows::ProcessRow;
 use crate::run_failures::RunFailure;
 
-/// Stops the context's processes, and returns one result for each, in
+/// Stops the processes `names`, or every one when it is empty, and returns one result for each, in
 /// the order they stopped. `needed` says whether a named unit that a
 /// running unit outside the stopped set needs is kept.
 fn stop(
     context: &Context,
     lock: &WorkspaceLock,
     manifest: Option<&Manifest>,
+    names: &[String],
     needed: Needed,
 ) -> Result<Vec<DownResult>, crumbkit::Error> {
     let outcome = context
         .runs
-        .down(
-            lock,
-            &context.workspace,
-            manifest,
-            &context.processes,
-            needed,
-        )
+        .down(lock, &context.workspace, manifest, names, needed)
         .map_err(MxvFailure::from)?;
     match outcome {
         DownOutcome::Down(results) => Ok(results),
@@ -45,14 +40,15 @@ fn stop(
     }
 }
 
-/// Stops the context's processes, whether or not running units need them,
-/// and fails with the first process group that outlived SIGKILL.
+/// Stops the processes `names`, or every one when it is empty, whether or not
+/// running units need them, and fails with the first process group that outlived SIGKILL.
 pub(super) fn stop_every(
     context: &Context,
     lock: &WorkspaceLock,
     manifest: Option<&Manifest>,
+    names: &[String],
 ) -> Result<(), crumbkit::Error> {
-    for result in stop(context, lock, manifest, Needed::Stop)? {
+    for result in stop(context, lock, manifest, names, Needed::Stop)? {
         if let DownResult::Unstoppable(unstoppable) = result {
             return Err(RunFailure::Unstoppable {
                 process: unstoppable.process,
@@ -78,7 +74,13 @@ pub(crate) fn down(
     let mut context = context(environment, args.workspace.as_ref(), &args.processes)?;
     let lock = context.lock()?;
     let manifest = lenient_manifest(&context.workspace);
-    let results = stop(&context, &lock, manifest.as_ref(), Needed::Keep)?;
+    let results = stop(
+        &context,
+        &lock,
+        manifest.as_ref(),
+        &context.processes,
+        Needed::Keep,
+    )?;
     // A kept unit still runs, so it stays in the reclaim mark.
     if args.processes.is_empty() {
         context.forget_reclaim(&[])?;
@@ -189,6 +191,6 @@ pub(crate) fn reclaim_stop(
         .update(&mut context.workspace)
         .map_err(MxvFailure::from)?;
     let manifest = lenient_manifest(&context.workspace);
-    stop_every(&context, &lock, manifest.as_ref())?;
+    stop_every(&context, &lock, manifest.as_ref(), &[])?;
     Ok(Ok(()))
 }

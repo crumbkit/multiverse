@@ -112,7 +112,8 @@ pub use crate::name::{
 };
 pub use crate::phase_plan::secrets::{
     AskedSecret, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT, SecretFailure,
-    SecretProblem, SecretSource, SourceFailure, forget_keychain, keychain_service,
+    SecretProblem, SecretSource, SourceFailure, UNLOCK_WAIT, forget_keychain, keychain_service,
+    spoken,
 };
 pub use crate::phase_plan::{
     BindTarget, CallerEnvironment, MAIN, MissingRepo, NeedTarget, PASSED_THROUGH, PHASE_SETS,
@@ -141,12 +142,12 @@ pub use crate::record::{
 pub use crate::redacted::Redacted;
 pub use crate::repo_url::{GitRemote, RepoUrl, RepoUrlError};
 pub use crate::runs::{
-    Admission, AgentMarker, Asked, AskedUnit, BuildEnd, BuildStop, BuildsPassed, CommandEnd,
-    DownOutcome, DownResult, Exec, ExecEnd, ExecTarget, ExitReason, Footprint, GrantRepository,
-    Granting, Kind, LogOutput, MiseListing, MiseTaskName, Needed, Outside, PermissionAsk, Place,
-    PreparedTask, ProcessNote, ProcessState, ProcessStatus, RenamedVolume, Runs, STOP_GRACE,
-    SecretAsk, StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher, Unstoppable, UpOutcome,
-    Volumes, Waited, WorkspaceLock,
+    Admission, AgentMarker, Asked, AskedUnit, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed,
+    CommandEnd, DownOutcome, DownResult, Exec, ExecEnd, ExecTarget, ExitReason, Footprint,
+    GrantRepository, Granting, Kind, LogOutput, MiseListing, MiseTaskName, Needed, Outside,
+    PermissionAsk, Place, PreparedTask, ProcessNote, ProcessState, ProcessStatus, RenamedVolume,
+    Runs, STOP_GRACE, SecretAsk, Starting, StillNeeded, TaskEnd, TaskServices, TaskStart, Toucher,
+    Unapproved, Unstoppable, UpOutcome, Volumes, Waited, WorkspaceLock,
 };
 pub use crate::service::native::mysql::DatabaseProblem as MysqlDatabaseProblem;
 pub use crate::service::native::mysql::server::{

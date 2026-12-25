@@ -288,6 +288,7 @@ pub(crate) fn set_in_manifest(
                 file: file.clone(),
                 problem: SecretProblem::SetInManifest,
                 keychain: None,
+                missing: Vec::new(),
             })
         })
 }

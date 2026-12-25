@@ -18,7 +18,7 @@ use phase::Phase;
 use crate::host::Host;
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
-use crate::phase_plan::secrets::{KeychainPlace, SecretStores};
+use crate::phase_plan::secrets::{KeychainPlace, SECRET_WAIT, SecretStores};
 use crate::ports::DEFAULT_PORT_RANGE;
 use crate::store::LOCK_WAIT;
 pub use activity::Toucher;
@@ -43,9 +43,10 @@ mod up_outcome;
 pub(crate) use phased::Forgotten;
 
 pub use phased::{
-    Admission, AgentMarker, Asked, AskedUnit, BuildEnd, BuildStop, BuildsPassed, CommandEnd, Exec,
-    ExecEnd, ExecTarget, GrantRepository, Granting, LogOutput, MiseListing, MiseTaskName, Outside,
-    PermissionAsk, Place, PreparedTask, SecretAsk, TaskEnd, TaskServices, TaskStart, Volumes,
+    Admission, AgentMarker, Asked, AskedUnit, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed,
+    CommandEnd, Exec, ExecEnd, ExecTarget, GrantRepository, Granting, LogOutput, MiseListing,
+    MiseTaskName, Outside, PermissionAsk, Place, PreparedTask, SecretAsk, Starting, TaskEnd,
+    TaskServices, TaskStart, Unapproved, Volumes,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.
@@ -94,6 +95,9 @@ pub struct Runs {
     /// How long [`Runs::build`] lets a command's builds run, from the
     /// moment they are admitted.
     build_wait: Duration,
+    /// How long all units of a command together wait for 1Password's first
+    /// answer.
+    unlock_wait: Duration,
     /// The environment that mxv's `main` read, which phase's keepers and
     /// host processes receive part of.
     caller: CallerEnvironment,
@@ -104,7 +108,7 @@ pub struct Runs {
     /// from which plans name the proxy's routes, or `None` until
     /// [`Runs::with_proxy_urls`] names them.
     proxy_urls: Option<(PathBuf, std::net::SocketAddr)>,
-    /// The stores that [`Runs::up`] reads the units' secrets from.
+    /// The stores that [`Runs::build`] reads the units' secrets from.
     stores: SecretStores,
     /// The Keychain that keeps the workspaces' generated values and saved
     /// secrets, which [`Runs::with_keychain`] names.
@@ -134,6 +138,7 @@ impl Runs {
             port_range: DEFAULT_PORT_RANGE,
             lock_wait: LOCK_WAIT,
             build_wait: phased::BUILD_WAIT,
+            unlock_wait: SECRET_WAIT,
             caller: CallerEnvironment::default(),
             own_command: None,
             proxy_urls: None,
@@ -239,6 +244,17 @@ impl Runs {
     #[must_use]
     pub const fn with_build_wait(mut self, wait: Duration) -> Self {
         self.build_wait = wait;
+        self
+    }
+
+    /// Returns these run files with `wait` as how long all units of a command
+    /// together wait for the first answer of 1Password, which a person may
+    /// have to unlock. The default is [`SECRET_WAIT`]. A host sets
+    /// [`UNLOCK_WAIT`](crate::UNLOCK_WAIT) when a person can answer at the
+    /// terminal. Once 1Password answered, each unit has [`SECRET_WAIT`].
+    #[must_use]
+    pub const fn with_unlock_wait(mut self, wait: Duration) -> Self {
+        self.unlock_wait = wait;
         self
     }
 

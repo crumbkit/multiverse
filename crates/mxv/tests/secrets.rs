@@ -1301,7 +1301,7 @@ starmap = "dispatcher/starmap.toml"
 "#;
 
 #[test]
-fn a_dismissal_in_one_unit_does_not_stop_the_next_units_read() {
+fn a_dismissal_in_one_unit_stops_the_next_units_read() {
     let setup = Setup::with_files(true, TWO_UNITS_MANIFEST, SPEC);
     // One grant for each unit's read of the same reference.
     setup.grant_references(2);
@@ -1310,7 +1310,7 @@ fn a_dismissal_in_one_unit_does_not_stop_the_next_units_read() {
     let (exit, document) = setup.json(&["up", "-w", "triage"]);
 
     assert_eq!(exit, 1, "{document}");
-    assert_eq!(op_runs(&setup), ["read", "read"], "{document}");
+    assert_eq!(op_runs(&setup), ["read"], "{document}");
 }
 
 /// A manifest whose `[secrets.client_secret]` table gives `check` as one

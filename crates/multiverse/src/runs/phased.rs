@@ -44,7 +44,10 @@ mod up;
 mod usage;
 mod volumes;
 
-pub use build::{Admission, Asked, BuildEnd, BuildStop, BuildsPassed, Place, SecretAsk};
+pub use build::{
+    Admission, Asked, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed, Place, SecretAsk, Starting,
+    Unapproved,
+};
 pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 pub(crate) use forget::Forgotten;
 use grants::grant_scope;

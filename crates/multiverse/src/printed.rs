@@ -42,6 +42,7 @@ impl SecretFailure {
             problem,
             sign_in_table: None,
             keychain: None,
+            missing: Vec::new(),
         }
     }
 }

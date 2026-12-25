@@ -14,7 +14,7 @@ use multiverse::{
 use super::hints::{binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
-use super::{MiseTask, RunFailure};
+use super::{Lacking, MiseTask, RunFailure};
 use crate::failures::steps::Steps;
 
 /// Returns `text` as an owned string.
@@ -246,8 +246,12 @@ fn secrets(text: &str) -> Vec<RunFailure> {
         (failure(reference(), unavailable()), None),
     ];
     cases.extend(
-        [SecretProblem::NotGranted, SecretProblem::SetInManifest]
-            .map(|problem| (failure(reference(), problem), None)),
+        [
+            SecretProblem::NotGranted,
+            SecretProblem::SetInManifest,
+            SecretProblem::Changed,
+        ]
+        .map(|problem| (failure(reference(), problem), None)),
     );
     cases.extend(
         [
@@ -263,7 +267,12 @@ fn secrets(text: &str) -> Vec<RunFailure> {
         .into_iter()
         .map(|(failure, sign_in)| RunFailure::Secret {
             workspace: owned("triage"),
-            failure: Box::new(Withheld { failure, sign_in }),
+            failure: Box::new(Withheld {
+                failure,
+                sign_in,
+                still_runs: false,
+                restart: false,
+            }),
         })
         .collect()
 }
@@ -351,7 +360,12 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
             workspace: owned("triage"),
             repository: owned(text),
             paths: vec![text.into()],
-            asks: vec![owned("web, a new unit, asks to connect to db")],
+            lacking: Box::new(Lacking {
+                asks: vec![owned("web, a new unit, asks to connect to db")],
+                secrets: vec![owned(
+                    "web reads TOKEN from \"op://acme/web/token\" in 1password",
+                )],
+            }),
             declined: restart,
             units,
             restart,
@@ -671,6 +685,8 @@ fn with_sign_in(sign_in: Option<&str>) -> Recovery {
         failure: Box::new(Withheld {
             failure,
             sign_in: sign_in.map(owned),
+            still_runs: false,
+            restart: false,
         }),
     };
     failure.recovery()

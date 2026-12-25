@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use phase::{AppOutcome, StatusRow, WorkspaceId};
 
-use super::selection::{apps, selection};
-use super::{app, errored, left};
+use super::selection::{apps, blocked, selection, startable};
+use super::{BuildsPassed, app, errored, left};
 use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
@@ -126,6 +126,42 @@ impl Runs {
                 .filter_map(|name| results.remove(name))
                 .collect(),
         ))
+    }
+
+    /// Returns the units that a restart of `names`, or of every unit when
+    /// `names` is empty, stops once the builds of `passed` have passed, or
+    /// `None` for every unit that phase's run record names. A unit that lacks a
+    /// secret, and one that depends on such a unit, could not start again, so
+    /// it is not among them and keeps running. The result can hold no unit, and
+    /// then the restart stops nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Runs::status`].
+    pub fn stopped_by_restart(
+        &self,
+        passed: &BuildsPassed<'_>,
+        workspace: &Workspace,
+        manifest: &Manifest,
+        names: &[String],
+    ) -> Result<Option<Vec<String>>, Error> {
+        let withheld = &passed.withheld;
+        if withheld.is_empty() {
+            return Ok((!names.is_empty()).then(|| names.to_vec()));
+        }
+        let order = manifest.start_order(names).unwrap_or_default();
+        if !names.is_empty() {
+            let starts = startable(manifest, names, &order, withheld);
+            let starts = |name: &&String| starts.iter().any(|unit| unit.as_str() == *name);
+            return Ok(Some(names.iter().filter(starts).cloned().collect()));
+        }
+        let blocked = blocked(manifest, &order, withheld);
+        let kept = |name: &str| {
+            withheld.iter().any(|failure| failure.unit == name)
+                || blocked.keys().any(|unit| unit.as_str() == name)
+        };
+        let rows = self.phase_rows(workspace, Some(manifest))?;
+        Ok(Some(rows.into_keys().filter(|name| !kept(name)).collect()))
     }
 
     /// Returns each of the units `names` that `down` keeps, because a
