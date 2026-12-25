@@ -50,8 +50,8 @@ note = "Each effect has owning modules, which carry the #[expect] with a reason,
 [[binding]]
 rule = "BASE-21"
 owners = ["crates/mxv/tests/standards.rs"]
-checks = ["the test `the_base_21_exception_lists_exactly_the_production_files_over_the_limit_and_only_shrinks` in crates/mxv/tests/standards.rs, in the tests step of the `lane` job"]
-note = "The test counts the lines of each production `.rs` file under crates/, leaving out test-only files as BASE-21 does, and requires the files over 1,000 lines to be exactly the paths of the BASE-21 exception below. The exception may name only the files that the test's OVER_THE_LINE_LIMIT pins, which were over the limit when the exception was written, so a file that newly goes over the limit fails and cannot be excused by adding it to the exception. A change that splits a file below the limit removes it from both lists. The `file-size-ratchet` decision also stops a pull request from making a listed file longer."
+checks = ["the test `no_production_file_is_over_the_base_21_limit_and_no_exception_allows_one` in crates/mxv/tests/standards.rs, in the tests step of the `lane` job"]
+note = "The test counts the lines of each production `.rs` file under crates/, leaving out test-only files as BASE-21 does, and requires that none has more than 1,000 lines. It also requires that this map has no BASE-21 exception, so a file that goes over the limit fails and cannot be excused by an exception. The `file-size-ratchet` decision holds each file to a lower number, 400 lines."
 
 [[binding]]
 rule = "BASE-24"
@@ -62,7 +62,7 @@ owners = [
   "crates/multiverse/src/phase_plan/digest.rs",
   "crates/multiverse/src/phase_plan/environment.rs",
   "crates/multiverse/src/phase_plan/native.rs",
-  "crates/multiverse/src/phase_plan/provided.rs",
+  "crates/multiverse/src/phase_plan/provided/values.rs",
   "crates/multiverse/src/phase_plan/secrets/applied.rs",
   "crates/multiverse/src/phase_plan/secrets/scratch.rs",
   "crates/multiverse/src/phase_plan/source_program.rs",
@@ -126,14 +126,14 @@ realizations = [".github/workflows/ci.yml"]
 [[decision]]
 id = "file-size-ratchet"
 requirement = """
-- A production `.rs` file has at most 400 lines and one job that a sentence can describe. BASE-21 allows 1,000 lines, and multiverse holds itself to the lower number. 107 production files were over 400 lines at the release of 0.17.0, 23 of them over 1,000. Pull requests that only move code split them. Until then this ratchet stops each from growing, and the map's BASE-21 exception lists those over 1,000 lines, a list that the BASE-21 binding's test lets only shrink.
+- A production `.rs` file has at most 400 lines and one job that a sentence can describe. BASE-21 allows 1,000 lines, and multiverse holds itself to the lower number. 107 production files were over 400 lines at the release of 0.17.0, 23 of them over 1,000. Pull requests that only move code split them. Until then this ratchet stops each from growing. No file is over 1,000 lines now, and the BASE-21 binding's test keeps it so.
 - A pull request may not take a production `.rs` file under crates/ from 400 lines or fewer, or from not existing, to more than 400 lines. It may not make a file that is already over 400 lines longer. A file over the limit may keep its length or shrink.
 - scripts/file-size-ratchet compares each such file at the pull request's head with the same file at the merge base of the head and the base branch, following a rename back to its old path, and exits 1 naming each file with both line counts. It leaves out test-only files as BASE-21 does: tests.rs, *_tests.rs, and files under a tests/, benches/ or fixtures/ directory. Run it locally with `scripts/file-size-ratchet origin/main`.
 - A file renamed from a test-only path to a production path counts as new, with a base length of 0. When git cannot read the merge base, a tree or a file, the script exits 2 and names what failed.
 - The `file-size` job of .github/workflows/ci.yml runs scripts/file-size-ratchet-test and then the script on each pull request.
 - The script shares its path rules with the audit's measurement, so both miss the same cases. These are known limits: a production file moved under a `tests/` directory and grown there, a new production file named `*_tests.rs`, a file that `include!` or `#[path]` loads under a name that does not end in `.rs`, and a `.rs` symbolic link to a file outside crates/. A change that closes one of these changes the script and the measurement together.
 """
-purpose = "Nothing checked the limit before a merge, so the count of files over it rose from 18 on 18 November to 27 on 2 December, and files already over it kept growing, such as crates/multiverse/src/manifest.rs from 2,941 to 3,526 lines. The owner chose a ratchet over a list of exceptions: a ratchet stops the count rising without requiring 27 splits at once, where a list would make today's files permanent permissions that could still grow. The BASE-21 exception that came later lists the files, so the lane on main checks BASE-21, and the ratchet still stops each listed file from growing. The limit of this ratchet was 1,000 lines until 24 December 2026. The owner lowered it to 400, because files grow to the limit they are given, and the repositories that started at 400 have almost no longer file."
+purpose = "Nothing checked the limit before a merge, so the count of files over it rose from 18 on 18 November to 27 on 2 December, and files already over it kept growing, such as crates/multiverse/src/manifest.rs from 2,941 to 3,526 lines. The owner chose a ratchet over a list of exceptions: a ratchet stops the count rising without requiring 27 splits at once, where a list would make today's files permanent permissions that could still grow. A BASE-21 exception that came later listed the files until the last of them was split, so the lane on main checks BASE-21 too. The limit of this ratchet was 1,000 lines until 24 December 2026. The owner lowered it to 400, because files grow to the limit they are given, and the repositories that started at 400 have almost no longer file."
 realizations = ["scripts/file-size-ratchet", "scripts/file-size-ratchet-test", ".github/workflows/ci.yml"]
 
 [[decision]]
@@ -206,12 +206,3 @@ paths = ["crates/mxv/src/processes/grant_question.rs", "crates/mxv/src/grants.rs
 owner = "the owner"
 reason = "Two questions have no flag that answers them: the grant of wider permissions that `mxv up`, `mxv restart` and `mxv grant` ask for, and the trust of the proxy's certificate authority that `mxv proxy trust` and `mxv proxy install` ask for. A flag would let an agent approve its own permissions or make the machine trust a certificate authority, so only a person at a terminal answers them. Without a terminal, with `--no-input`, or when a coding agent runs it, each refuses with its own code (`mxv::permissions::not_granted` or `mxv::proxy::trust_needs_person`) and a recovery that a person runs at a terminal, as crates/mxv/tests/prompts.rs pins. Every other prompt takes `--yes`, and that test runs each one without a terminal."
 correction = "Keep this exception while these questions stay person-only. Delete it if CLI-12 comes to name a prompt that only a person may answer, or if mxv gives up one of these questions."
-
-[[exception]]
-rule = "BASE-21"
-paths = [
-  "crates/multiverse/src/phase_plan/provided.rs",
-]
-owner = "the owner"
-reason = "This production file was over 1,000 lines when the exception was written. Splitting it by responsibility is work of its own, and the `file-size-ratchet` decision stops it from growing meanwhile."
-correction = "Split a file below 1,000 lines and remove it from this list and from OVER_THE_LINE_LIMIT in crates/mxv/tests/standards.rs in the same change. Delete the exception when the list is empty."
