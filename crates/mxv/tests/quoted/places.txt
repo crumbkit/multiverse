@@ -1029,15 +1029,12 @@ mxv/src/failures/texts.rs | number | 1 | line
 mxv/src/failures/texts.rs | name | 1 | name
 mxv/src/failures/texts.rs | words | 2 | printable(reason)
 mxv/src/failures/unfinished.rs | words | 1 | cause
-mxv/src/failures/unfinished.rs | words | 1 | deleted
 mxv/src/failures/unfinished.rs | words | 1 | except
-mxv/src/failures/unfinished.rs | number | 1 | first
 mxv/src/failures/unfinished.rs | words | 1 | held
-mxv/src/failures/unfinished.rs | words | 1 | kept
 mxv/src/failures/unfinished.rs | words | 1 | last
 mxv/src/failures/unfinished.rs | words | 2 | list
 mxv/src/failures/unfinished.rs | words | 1 | lists
-mxv/src/failures/unfinished.rs | name | 4 | name
+mxv/src/failures/unfinished.rs | name | 2 | name
 mxv/src/failures/unfinished.rs | words | 1 | order
 mxv/src/failures/unfinished.rs | words | 2 | remain
 mxv/src/failures/unfinished.rs | words | 1 | repair
@@ -1046,11 +1043,15 @@ mxv/src/failures/unfinished.rs | words | 1 | self.archive_message(*archive, dire
 mxv/src/failures/unfinished.rs | name | 1 | self.name
 mxv/src/failures/unfinished.rs | words | 1 | self.target()
 mxv/src/failures/unfinished.rs | words | 1 | state
-mxv/src/failures/unfinished.rs | words | 1 | stay
 mxv/src/failures/unfinished.rs | words | 1 | stop
 mxv/src/failures/unfinished.rs | words | 1 | sweeps("That repair", !self.left.volumes.is_empty(), KEEPS_ASIDE)
 mxv/src/failures/unfinished.rs | words | 1 | them
-mxv/src/failures/unfinished.rs | words | 1 | when
+mxv/src/failures/unfinished/steps.rs | words | 1 | deleted
+mxv/src/failures/unfinished/steps.rs | number | 1 | first
+mxv/src/failures/unfinished/steps.rs | words | 1 | kept
+mxv/src/failures/unfinished/steps.rs | name | 2 | name
+mxv/src/failures/unfinished/steps.rs | words | 1 | stay
+mxv/src/failures/unfinished/steps.rs | words | 1 | when
 mxv/src/grants.rs | words | 1 | last
 mxv/src/grants.rs | name | 1 | names.join(" ")
 mxv/src/grants.rs | words | 1 | rest.join(", ")
