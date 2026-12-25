@@ -37,12 +37,12 @@ fn uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// Returns two loopback ports that nothing listens on now. It holds the first
+/// while it asks for the second, so the two always differ.
+fn two_free_ports() -> Ports {
+    let held = [(); 2].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let [http, https] = held.map(|listener| listener.local_addr().unwrap().port());
+    Ports { http, https }
 }
 
 fn script(path: &Path, text: &str) {
@@ -78,10 +78,7 @@ impl Scratch {
             id: PathBuf::from("/usr/bin/id"),
             lsof: tools.join("lsof"),
             owner: uid(),
-            ports: Ports {
-                http: free_port(),
-                https: free_port(),
-            },
+            ports: two_free_ports(),
             probe: |_| true,
         };
         Self {

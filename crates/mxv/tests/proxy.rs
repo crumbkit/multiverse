@@ -48,13 +48,12 @@ fn write(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// Returns a loopback port that nothing listens on now.
-fn free_port() -> u16 {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// Returns two loopback ports that nothing listens on now. It holds the first
+/// while it asks for the second, so the two always differ.
+fn two_free_ports() -> (u16, u16) {
+    let held = [(); 2].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let [http, https] = held.map(|listener| listener.local_addr().unwrap().port());
+    (http, https)
 }
 
 /// Reads the environment variable `name`, for the gate of the real-Caddy
@@ -107,10 +106,11 @@ impl Setup {
     /// Points mxv at a Caddy program that does not exist, and at free high
     /// ports, so that no test binds port 80 or 443.
     fn without_caddy(&self) {
+        let (http, https) = two_free_ports();
         self.config(&[
             "caddy = \"/nonexistent/caddy\"".to_owned(),
-            format!("proxy_http = \"127.0.0.1:{}\"", free_port()),
-            format!("proxy_https = \"127.0.0.1:{}\"", free_port()),
+            format!("proxy_http = \"127.0.0.1:{http}\""),
+            format!("proxy_https = \"127.0.0.1:{https}\""),
         ]);
     }
 
@@ -616,10 +616,11 @@ fn a_caddy_that_ends_at_its_start_names_the_file_that_holds_its_output() {
     );
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
     fs::set_permissions(&caddy, mode).unwrap();
+    let (http, https) = two_free_ports();
     setup.config(&[
         format!("caddy = {caddy:?}"),
-        format!("proxy_http = \"127.0.0.1:{}\"", free_port()),
-        format!("proxy_https = \"127.0.0.1:{}\"", free_port()),
+        format!("proxy_http = \"127.0.0.1:{http}\""),
+        format!("proxy_https = \"127.0.0.1:{https}\""),
     ]);
 
     let (exit, document, _) = setup.json_and_errors(&["proxy", "install"]);
@@ -671,10 +672,13 @@ struct Real {
 /// Returns the real Caddy to test with, or `None` when `MXV_CADDY_TESTS` is
 /// not `1`, which is the case of the pull request lane.
 fn real() -> Option<Real> {
-    (variable("MXV_CADDY_TESTS").as_deref() == Some("1")).then(|| Real {
-        caddy: variable("MXV_CADDY_BIN").unwrap_or_else(|| "caddy".to_owned()),
-        http: free_port(),
-        https: free_port(),
+    (variable("MXV_CADDY_TESTS").as_deref() == Some("1")).then(|| {
+        let (http, https) = two_free_ports();
+        Real {
+            caddy: variable("MXV_CADDY_BIN").unwrap_or_else(|| "caddy".to_owned()),
+            http,
+            https,
+        }
     })
 }
 
