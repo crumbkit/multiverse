@@ -1,6 +1,9 @@
 //! What a checkout's submodules hold.
 
-use super::{Concealed, DisposableSet, Path};
+use std::path::Path;
+
+use crate::backend::Concealed;
+use crate::disposable::DisposableSet;
 
 /// Returns the work of each submodule in `found`, of the checkout at
 /// `checkout`, as the submodule's path and the work, one item for each.
