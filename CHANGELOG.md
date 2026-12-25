@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.18.0] - 2026-12-25
+
 ### Breaking
 
 - A background process that an unsandboxed command of `mxv exec` or a
