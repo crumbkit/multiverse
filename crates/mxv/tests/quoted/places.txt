@@ -384,6 +384,13 @@ multiverse/src/phase_plan/names.rs | name | 1 | unit
 multiverse/src/phase_plan/native.rs | name | 1 | port
 multiverse/src/phase_plan/native.rs | name | 1 | server.program()
 multiverse/src/phase_plan/native/aws.rs | name | 1 | port
+multiverse/src/phase_plan/native/extensions.rs | words | 2 | extension.as_str()
+multiverse/src/phase_plan/native/extensions.rs | words | 1 | extension.install()
+multiverse/src/phase_plan/native/extensions.rs | name | 1 | first.join(", ")
+multiverse/src/phase_plan/native/extensions.rs | name | 1 | last
+multiverse/src/phase_plan/native/extensions.rs | name | 1 | name
+multiverse/src/phase_plan/native/extensions.rs | words | 1 | names
+multiverse/src/phase_plan/native/extensions.rs | name | 1 | one
 multiverse/src/phase_plan/permissions.rs | name | 2 | name
 multiverse/src/phase_plan/provided.rs | value | 1 | checkout
 multiverse/src/phase_plan/provided.rs | name | 1 | contract

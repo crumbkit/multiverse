@@ -27,6 +27,9 @@ pub const SERVICE_BINARY_TOO_OLD: Code = Code::from_spelling("mxv::service::bina
 /// of the same name, such as MariaDB's `mysqld`.
 pub const SERVICE_BINARY_WRONG_SERVER: Code =
     Code::from_spelling("mxv::service::binary_wrong_server");
+/// The code of a plan whose postgres service names an extension that the
+/// PostgreSQL on the PATH of host processes lacks.
+pub const SERVICE_EXTENSION_MISSING: Code = Code::from_spelling("mxv::service::extension_missing");
 /// The code of a plan whose MySQL socket would have too long a path.
 pub const MYSQL_SOCKET_PATH: Code = Code::from_spelling("mxv::mysql::socket_path");
 /// The code of a plan whose MySQL data directory cannot be listed.
@@ -120,6 +123,7 @@ pub(crate) const CODES: &[Code<'static>] = &[
     SERVICE_BINARY_MISSING,
     SERVICE_BINARY_TOO_OLD,
     SERVICE_BINARY_WRONG_SERVER,
+    SERVICE_EXTENSION_MISSING,
     POSTGRES_CLUSTER_VERSION,
     POSTGRES_CLUSTER_UNREADABLE,
     MYSQL_SOCKET_PATH,

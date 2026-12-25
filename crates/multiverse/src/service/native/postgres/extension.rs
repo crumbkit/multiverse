@@ -50,6 +50,16 @@ impl Extension {
             Self::Vector => "vector",
         }
     }
+
+    /// Returns how a person installs the extension for a PostgreSQL that
+    /// lacks it.
+    pub(crate) const fn install(self) -> &'static str {
+        match self {
+            Self::Vector => {
+                "for Homebrew's postgresql@18 or postgresql@19, install it with `brew install pgvector`; for any other PostgreSQL, such as one from mise, build pgvector from its source with PG_CONFIG set to the pg_config of that PostgreSQL"
+            }
+        }
+    }
 }
 
 impl JsonSchema for Extension {

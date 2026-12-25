@@ -388,5 +388,8 @@ pub(crate) fn ran_to_its_end(finished: &ChildFinished) -> Option<ExitStatus> {
     }
 }
 
+mod errors;
+pub(crate) use errors::read_errors;
+
 #[cfg(test)]
 mod tests;

@@ -565,6 +565,49 @@ fn a_server_that_is_not_installed_starts_once_it_is_on_path() {
 }
 
 #[test]
+fn an_extension_that_postgresql_lacks_is_created_once_it_is_installed() {
+    let mut units = Units::new(
+        "[service.db]\nkind = \"postgres\"\nextensions = [\"vector\"]\nenv = { DATABASE_URL = \"{url}\" }\n[tasks.plain]\nargv = [\"echo\", \"ran\"]\ngate = false\n[tasks.needy]\nargv = [\"echo\", \"ran\"]\ngate = false\nneeds = [\"db\"]\n",
+    );
+    let share = units.root().join("share");
+    // The fake server exits at once, so an `up` that gets past the plan
+    // fails there.
+    units.program(
+        "initdb",
+        &format!("echo 'share_path={}' >&2", share.display()),
+    );
+    units.program("psql", "exit 1");
+    units.program(
+        "postgres",
+        "[ \"$1\" = --version ] && echo 'postgres (PostgreSQL) 18.1'",
+    );
+
+    let steps = units.refused(UP, "mxv::service::extension_missing");
+
+    assert_eq!(lines(&steps), ["retry"]);
+    assert!(
+        repair(&steps[0])
+            .starts_with("install the extension that the message names for that PostgreSQL")
+    );
+    assert_eq!(units.state("mxv-postgres"), "stopped");
+    // Only a task that needs the service is refused.
+    let run = |task| units.output(&["run", "-w", "triage", task]);
+    let plain = run("plain");
+    assert!(plain.status.success(), "{plain:?}");
+    assert_eq!(plain.stdout, b"ran\n");
+    let needy = run("needy");
+    let refused = String::from_utf8_lossy(&needy.stderr).into_owned();
+    assert!(!needy.status.success() && needy.stdout.is_empty());
+    assert!(
+        refused.contains("mxv::service::extension_missing"),
+        "{refused}"
+    );
+    write(&share.join("extension/vector.control"), "");
+    let (_, document) = units.take(&steps[0], UP, &[]);
+    assert_eq!(document["code"], "mxv::process::exited", "{document}");
+}
+
+#[test]
 fn a_cluster_of_another_postgresql_stays_until_a_person_moves_it_away() {
     let mut units = Units::new("[service.db]\nkind = \"postgres\"\n");
     for program in ["initdb", "psql"] {

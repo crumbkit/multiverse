@@ -81,6 +81,9 @@ pub enum UnrunnableKind {
     /// be read, or its directory holds files and no `PG_VERSION`, so mxv
     /// cannot tell which major version made it.
     ClusterUnreadable,
+    /// The `postgres` on PATH lacks an extension that a postgres service
+    /// names.
+    ExtensionMissing,
     /// The MySQL server's socket would have a path longer than macOS allows.
     MysqlSocketPath,
     /// The MySQL data directory cannot be listed.

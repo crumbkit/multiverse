@@ -10,7 +10,7 @@ use super::super::services::{BACKEND_READY_TIMEOUT, Planned, own_command};
 use super::super::{
     Inputs, Unrunnable, UnrunnableKind, app_name, app_ports, main_process, port_name,
 };
-use super::{binary, secret_input, version_input};
+use super::{binary, extensions, secret_input, version_input};
 use crate::host_binary::{BinaryVersion, HostServer};
 use crate::redacted::Redacted;
 use crate::service::ServiceKind;
@@ -39,8 +39,8 @@ fn major(version: &BinaryVersion) -> u32 {
 /// # Errors
 ///
 /// Returns [`Unrunnable`] when the server was refused, the cluster was made
-/// by another major version or its version cannot be read, or the
-/// workspace holds no port for the app.
+/// by another major version or its version cannot be read, the server lacks
+/// an extension that a service names, or the workspace holds no port for the app.
 pub(in crate::phase_plan) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned, Unrunnable> {
     let (program, version) = binary(&inputs.native.postgres, HostServer::Postgres, POSTGRES_APP)?;
     let major = major(&version);
@@ -65,6 +65,10 @@ pub(in crate::phase_plan) fn postgres_app(inputs: &Inputs<'_>) -> Result<Planned
                 message: refusal.to_string(),
             });
         }
+    }
+    let missing = &inputs.native.missing_extensions;
+    if let Some(refusal) = extensions::refusal(inputs.manifest, missing, &program, &version) {
+        return Err(refusal);
     }
     let ledger = ServiceKind::Postgres.port();
     let port = inputs.ports.get(ledger).copied().unwrap_or_default();

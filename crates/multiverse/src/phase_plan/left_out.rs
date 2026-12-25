@@ -49,6 +49,7 @@ impl UnrunnableKind {
             Self::HostBinary { .. }
             | Self::ClusterVersion
             | Self::ClusterUnreadable
+            | Self::ExtensionMissing
             | Self::MysqlSocketPath
             | Self::MysqlDataUnreadable => true,
             Self::Plan

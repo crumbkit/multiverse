@@ -9,7 +9,8 @@
 //! starts, with the PATH and the other variables that host processes
 //! receive, in the checkout's directory, so a version manager such as mise
 //! picks the checkout's version. A server that is missing or older than its
-//! floor makes the plan unrunnable with its code. The plan names the
+//! floor makes the plan unrunnable with its code, and so does a PostgreSQL
+//! without an extension that a service names. The plan names the
 //! server's absolute path in the app's command and its version in the
 //! inputs of the app's process, which phase compares with the running
 //! process's, so a server that moves or changes version restarts the app
@@ -30,9 +31,10 @@ use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostServer};
 use crate::manifest::Manifest;
 use crate::service::native::{redis, smtp};
-use crate::service::{Backend, HOST, REDIS_APP, SMTP_APP, ServiceKind};
+use crate::service::{Backend, Extension, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
 mod aws;
+mod extensions;
 mod mysql;
 mod postgres;
 #[cfg(test)]
@@ -80,6 +82,9 @@ pub(crate) struct Native {
     /// The `mysqld` found on PATH or why it was refused, or `None` when
     /// the plan did not look.
     pub(crate) mysql: Lookup,
+    /// The extensions that the services name and [`Self::postgres`] lacks,
+    /// each with the control file that does not exist.
+    pub(crate) missing_extensions: BTreeMap<Extension, PathBuf>,
     /// The workspace's service data, or `None` without a workspace.
     pub(crate) data: Option<ServiceData>,
     /// The workspace's secret, or `None` before its first `up`.
@@ -117,12 +122,18 @@ impl Native {
             .as_ref()
             .filter(|_| needs_secret)
             .and_then(|data| data.secret().ok().flatten());
+        let postgres = look(Backend::Postgres);
+        let missing_extensions = match &postgres {
+            Some(Ok(found)) => extensions::missing(manifest, found, &env, cwd),
+            Some(Err(_)) | None => BTreeMap::new(),
+        };
         Self {
-            postgres: look(Backend::Postgres),
+            postgres,
             redis: look(Backend::Redis),
             mailpit: look(Backend::Smtp),
             rustack: look(Backend::Rustack),
             mysql: look(Backend::Mysql),
+            missing_extensions,
             data,
             secret,
         }
