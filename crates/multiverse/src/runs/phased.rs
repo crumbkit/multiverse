@@ -14,20 +14,20 @@ use phase::container::{
 };
 use phase::{
     AppName, AppOutcome, Cancel, Handle, LineSink, LogLine, LogNote, LogRequest, Note, PhaseError,
-    ProcessName, Report, RunnerKind, Selection, StartProblem, StatusRow, Target, UnknownReason,
-    UpDeadlines, WorkspaceId,
+    ProcessName, Report, RunnerKind, Selection, StatusRow, Target, UnknownReason, UpDeadlines,
+    WorkspaceId,
 };
 
 use super::{
     DownOutcome, DownResult, ExitReason, Footprint, Kind, Needed, ProcessNote, ProcessState,
-    ProcessStatus, RenamedVolume, Runs, StillNeeded, Unstoppable, UpOutcome, Waited, WorkspaceLock,
+    ProcessStatus, RenamedVolume, Runs, StillNeeded, Unstoppable, UpOutcome, WorkspaceLock,
     received,
 };
 use crate::archive::MintHeld;
 use crate::clock;
 use crate::disk::service_data::ServiceData;
 use crate::error::Error;
-use crate::manifest::{Manifest, ReadyCheck, Unit};
+use crate::manifest::{Manifest, Unit};
 use crate::name::WorkspaceName;
 use crate::phase_plan::secrets::WithSecrets;
 use crate::phase_plan::{self, Built, Inputs, MAIN};
@@ -55,11 +55,13 @@ const CONTAINERS_RAN: &str = ".containers";
 
 mod build;
 mod databases;
+mod dependants;
 mod exec;
 mod grants;
 mod needs_met;
 mod rollback;
 mod selection;
+mod start_problem;
 mod task;
 #[cfg(test)]
 mod tests;
@@ -69,6 +71,7 @@ pub use exec::{AgentMarker, CommandEnd, Exec, ExecEnd, ExecTarget};
 use grants::grant_scope;
 pub use grants::{AskedUnit, GrantRepository, Granting, Outside, PermissionAsk};
 use selection::{apps, selection};
+use start_problem::Failed;
 pub use task::{MiseListing, MiseTaskName, PreparedTask, TaskEnd, TaskServices, TaskStart};
 
 /// Returns the checkout that holds `workspace`'s manifest. A workspace
@@ -901,7 +904,7 @@ impl Runs {
         if let Some(failed) = failed {
             earlier.extend(planned.into_values().flatten());
             earlier.extend(notes_of(&report).into_values().flatten());
-            earlier.extend(self.roll_back_phase(&workspace.name, &id, &report));
+            earlier.extend(self.roll_back_phase(workspace, manifest, &id, &report));
             return failed;
         }
         let rows = self.phase_rows(workspace, Some(manifest))?;
@@ -987,10 +990,25 @@ impl Runs {
         for app in &report.apps {
             let unit = app.app.as_str();
             match &app.outcome {
-                AppOutcome::Failed { problem, .. } => {
-                    return Ok(Some(
-                        self.start_problem(workspace, manifest, id, unit, problem)?,
-                    ));
+                AppOutcome::Failed {
+                    problem,
+                    started_by,
+                    ..
+                } => {
+                    let log = self.phase_log(id, manifest, unit);
+                    let needed_by = if started_by.is_this_operation() {
+                        Vec::new()
+                    } else {
+                        self.dependants(workspace, manifest, id, unit)
+                    };
+                    let failed = Failed {
+                        unit,
+                        problem,
+                        started_by: *started_by,
+                        log,
+                        needed_by,
+                    };
+                    return Ok(Some(self.start_problem(workspace, manifest, failed)?));
                 }
                 AppOutcome::Errored {
                     code,
@@ -1041,78 +1059,6 @@ impl Runs {
             }
         }
         Ok(None)
-    }
-
-    /// Returns the outcome of the unit `unit` that failed to start because
-    /// of `problem`.
-    fn start_problem(
-        &self,
-        workspace: &Workspace,
-        manifest: &Manifest,
-        id: &WorkspaceId,
-        unit: &str,
-        problem: &StartProblem,
-    ) -> Result<UpOutcome, Error> {
-        let log = self.phase_log(id, manifest, unit);
-        let number = |port: &str| workspace.ports.get(port).copied().unwrap_or_default();
-        Ok(match problem {
-            StartProblem::PortTaken { port, holders, .. } => {
-                let rows = self.phase_rows(workspace, Some(manifest))?;
-                UpOutcome::PortTaken {
-                    process: unit.to_owned(),
-                    port: port.to_string(),
-                    number: number(port.as_str()),
-                    holders: rows
-                        .iter()
-                        .filter(|(_, row)| pid(row).is_some_and(|pid| holders.contains(&pid)))
-                        .map(|(name, _)| name.clone())
-                        .collect(),
-                }
-            }
-            StartProblem::Exited { code, signal, .. } => {
-                let (code, signal) = ended(log.is_some(), *code, *signal);
-                UpOutcome::Exited {
-                    process: unit.to_owned(),
-                    code,
-                    signal,
-                    log,
-                }
-            }
-            StartProblem::ForeignListener { port, holders, .. } => UpOutcome::ForeignListener {
-                process: unit.to_owned(),
-                port: port.to_string(),
-                number: number(port.as_str()),
-                pid: holders.first().copied(),
-                log,
-            },
-            StartProblem::NotReady { waited, .. } => {
-                let ready = manifest.unit(unit).and_then(Unit::ready);
-                let waited_for = match ready.map(|ready| &ready.check) {
-                    Some(ReadyCheck::Log(pattern)) => Waited::Log {
-                        pattern: pattern.as_str().to_owned(),
-                    },
-                    Some(ReadyCheck::Port(port)) => Waited::Port {
-                        port: port.clone(),
-                        number: number(port),
-                    },
-                    // Only a oneshot waits without a `ready` table: phase
-                    // waits for it to exit.
-                    None => Waited::Exit,
-                };
-                UpOutcome::NotReady {
-                    process: unit.to_owned(),
-                    waited: waited_for,
-                    timeout: ready.map_or(*waited, |ready| ready.timeout),
-                    log,
-                }
-            }
-            _ => {
-                return Err(Error::Phase {
-                    code: "phase::start::failed",
-                    message: format!("phase could not start {unit}"),
-                });
-            }
-        })
     }
 
     /// Returns the log file that phase's keeper gives the host process
@@ -1256,15 +1202,7 @@ impl Runs {
         rows: &BTreeMap<String, StatusRow>,
         names: &[String],
     ) -> Result<BTreeMap<String, StillNeeded>, Error> {
-        let running: BTreeSet<AppName> = rows
-            .iter()
-            .filter(|(_, row)| row.state.may_run())
-            .filter_map(|(name, _)| app(name))
-            .collect();
-        let needed = self
-            .phase
-            .needed_by(id, &running)
-            .map_err(|error| self.phase_error(id, error))?;
+        let needed = self.needed_by_running(id, rows)?;
         let named: BTreeSet<&str> = names.iter().map(String::as_str).collect();
         // The running units that need `name` and that `down` does not stop
         // while it keeps `kept`.

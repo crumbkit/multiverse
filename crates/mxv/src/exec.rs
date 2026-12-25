@@ -24,7 +24,7 @@ use crate::cli::ExecArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
-use crate::run::{narrowed, run_start};
+use crate::run::{Ready, narrowed};
 use crate::run_failures::{RunFailure, Start};
 use crate::signals::{Cancelling, Kind};
 
@@ -140,7 +140,8 @@ fn run(environment: &Environment, args: &ExecArgs) -> Result<(CommandEnd, bool),
 }
 
 /// Runs the command that `args` names on the host in its workspace, through
-/// the path of a mise task of `mxv run`, and starts no unit.
+/// the path of a mise task of `mxv run`. It starts no unit and no service,
+/// and names the services that are stopped.
 fn run_in_workspace(
     environment: &Environment,
     args: &ExecArgs,
@@ -162,13 +163,16 @@ fn run_in_workspace(
     )
     .with_own_ports(place.own_ports);
     let workspace = context.workspace.name.to_string();
-    match run_start(
-        &mut context,
-        environment,
-        start,
-        !args.no_gate,
-        Kind::Command,
-    )? {
+    let runs = context.runs.clone();
+    let ready = Ready::prepare(&runs, &mut context, environment, start)?;
+    // The command may need none of the services, so a check that fails says
+    // nothing and does not stop it.
+    processes::name_stopped(
+        "mxv exec",
+        &workspace,
+        &ready.prepared.stopped().unwrap_or_default(),
+    );
+    match ready.run(&context, environment, !args.no_gate, Kind::Command)? {
         (TaskEnd::Exited(end), caught) => Ok((end, caught)),
         (TaskEnd::Unstartable { reason }, _) => {
             Err(ExecFailure::UnstartableInWorkspace { workspace, reason }.into())

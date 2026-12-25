@@ -16,7 +16,8 @@
 //!
 //! The `up`, `start_process` and `drift` modules say what `up` does when a
 //! process fails to start, before each launch, and when the plan changed. The
-//! `restart` module says how `restart` stops and starts an app.
+//! `restart` module says how `restart` stops and starts an app, and the
+//! `pending` module what an `up` would do, without starting it.
 //!
 //! `down` and `restart` stop processes through [`HostRunner::stop`], which
 //! never signals a process that phase cannot prove is its own, and the
@@ -27,16 +28,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::cancel::Cancel;
-use crate::clock::{deadline_in, now};
+use crate::clock::deadline_in;
 use crate::engine::containers::ContainerRunner;
 use crate::engine::host::HostRunner;
 use crate::engine::keeper::KeeperCommand;
-use crate::env::{AppliedEnvironment, EnvironmentSource};
+use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::phase::UpDeadlines;
+use crate::plan::Plan;
 use crate::plan::restart::DEFAULT_STOP_GRACE;
-use crate::plan::{Plan, ProcessKind, RunnerKind};
 use crate::record::run::PlanHash;
 use crate::record::store::{Journal, RunStore};
 use crate::report::{Note, Report};
@@ -44,12 +45,15 @@ use crate::sandbox::WorkspacePaths;
 use crate::select::Selection;
 
 mod drift;
+mod finish_start;
 mod launch;
 mod oneshot;
 pub(crate) mod order;
+mod pending;
 mod ports;
 mod process_sandbox;
 mod ready;
+mod recorded_end;
 mod restart;
 mod start_containers;
 mod start_process;
@@ -60,9 +64,9 @@ mod up;
 mod watch;
 
 pub(crate) use launch::process_dir;
+pub use pending::{Pending, PendingWhy};
 pub(crate) use process_sandbox::{SandboxScope, app_ports, process_sandbox};
 
-use drift::Recorded;
 use order::choose;
 use stop::{Stopped, Target};
 
@@ -129,8 +133,14 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            ended: Vec::new(),
         };
-        op.up(plan, &chosen)
+        let report = op.up(plan, &chosen);
+        let ended = std::mem::take(&mut op.ended);
+        // The keepers write the ends once this operation holds no lock.
+        drop(op);
+        self.await_recorded_ends(&store, plan.id(), &ended, cancel);
+        report
     }
 
     /// Resolves the environment of each selected process that runs again,
@@ -164,59 +174,9 @@ impl Engine<'_> {
             started: Vec::new(),
             ports: app_ports(plan),
             workspace_paths: plan.workspace_paths().clone(),
+            ended: Vec::new(),
         };
         op.restart(&chosen)
-    }
-
-    /// Returns the host apps of `plan` that `up` would leave alone: every
-    /// process of the app is a long-running one that phase's record names
-    /// as running and as its own, and the entry records the hash of the
-    /// process's current part of the plan. `up` resolves no environment for
-    /// such an app, so a caller can skip reading its values. A oneshot, a
-    /// process left stopping, and one whose group phase cannot vouch for
-    /// leave their app out. It takes the lifecycle lock while it reads the
-    /// record and writes nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of taking the lock, of reading the record and of
-    /// reading the process table.
-    pub(crate) fn left_alone(&self, plan: &Plan) -> Result<BTreeSet<AppName>, PhaseError> {
-        let store = RunStore::new(self.settings.state_dir);
-        let journal = Journal::open(&store, plan.id(), self.settings.lock_wait)?;
-        let cancel = Cancel::new();
-        let at = now();
-        let op = Op {
-            engine: self,
-            workspace: plan.id().clone(),
-            plan_hash: PlanHash::new(plan.digest()),
-            journal,
-            env: &Unresolved,
-            deadlines: UpDeadlines::new(at, at),
-            cancel: &cancel,
-            started: Vec::new(),
-            ports: app_ports(plan),
-            workspace_paths: plan.workspace_paths().clone(),
-        };
-        let mut left = BTreeSet::new();
-        for app in plan.apps() {
-            if app.runner != RunnerKind::Host || app.processes.is_empty() {
-                continue;
-            }
-            let mut alone = true;
-            for process in &app.processes {
-                alone = !matches!(process.kind, ProcessKind::Oneshot { .. })
-                    && matches!(op.recorded(app, process)?, Recorded::Ours)
-                    && op.drift(app, process).is_none();
-                if !alone {
-                    break;
-                }
-            }
-            if alone {
-                left.insert(app.name.clone());
-            }
-        }
-        Ok(left)
     }
 
     /// Stops the selected apps of `workspace` in reverse dependency order,
@@ -265,6 +225,9 @@ struct Op<'e, 's> {
     /// The workspace's own directory and protected paths, which the
     /// sandbox of each app keeps it out of.
     workspace_paths: WorkspacePaths,
+    /// The processes that this operation waited for, did not start and saw
+    /// end, whose keepers have yet to record how.
+    ended: Vec<Target>,
 }
 
 /// Something that an operation started, which it stops again when the
@@ -367,24 +330,5 @@ impl Op<'_, '_> {
         let stops = self.stop_since(0, &mut StopsByApp::new(), &mut Vec::new());
         drop(stops);
         error
-    }
-}
-
-/// The environment of [`Engine::left_alone`], which starts nothing and so
-/// resolves nothing.
-struct Unresolved;
-
-impl EnvironmentSource for Unresolved {
-    fn resolve(
-        &self,
-        _app: &AppName,
-        process: &ProcessName,
-        _deadline: Instant,
-    ) -> Result<Box<dyn AppliedEnvironment>, crate::env::EnvironmentError> {
-        Err(crate::env::EnvironmentError::new(
-            process.to_string(),
-            "phase".to_owned(),
-            "phase resolves no environment when it only reads which apps up leaves alone".into(),
-        ))
     }
 }

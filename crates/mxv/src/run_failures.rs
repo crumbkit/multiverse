@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use multiverse::phase::StartedBy;
 use multiverse::{ManifestError, UnrunnableKind, Waited, Workspace};
 
 use crate::failures::RemoveFlags;
@@ -131,12 +132,15 @@ pub(crate) enum RunFailure {
         workspace: String,
         /// The process.
         process: String,
-        /// Its exit code, or `None` when a signal ended it.
+        /// Its exit code, or `None` when a signal ended it or `up` could not
+        /// read how it ended.
         code: Option<i32>,
         /// The signal that ended it, or `None`.
         signal: Option<i32>,
         /// Its log, or `None` for a container, whose output docker keeps.
         log: Option<Box<Path>>,
+        /// Which operation started the process.
+        started_by: StartedBy,
     },
     /// A process missed its readiness timeout.
     NotReady {
@@ -150,6 +154,10 @@ pub(crate) enum RunFailure {
         seconds: u64,
         /// Its log, or `None` for a container, whose output docker keeps.
         log: Option<Box<Path>>,
+        /// Which operation started the process.
+        started_by: StartedBy,
+        /// The running units that depend on it, or none when mxv stopped it.
+        needed_by: Vec<String>,
     },
     /// Another program answered on a process's readiness port.
     ForeignListener {
@@ -167,6 +175,10 @@ pub(crate) enum RunFailure {
         /// The process's log, or `None` for a container, whose output
         /// docker keeps.
         log: Option<Box<Path>>,
+        /// Which operation started the process.
+        started_by: StartedBy,
+        /// The running units that depend on it, or none when mxv stopped it.
+        needed_by: Vec<String>,
     },
     /// A descendant of a process that left the process's group held its
     /// listen port, so `up` stopped both.

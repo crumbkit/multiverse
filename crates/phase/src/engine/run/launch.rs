@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use crate::clock::{deadline_in, now};
+use crate::engine::host::follow::length;
 use crate::engine::keeper::{AppEnd, Failed, KeeperArgs, KeeperSpec, Launch};
 use crate::engine::probe::LogLines;
 use crate::engine::run::Op;
@@ -91,7 +92,7 @@ impl Op<'_, '_> {
             Ok(None) => spec,
             Err(error) => return Ok(Err(unstartable(error.to_string()))),
         };
-        let lines = match engine.host.follow_log(&log) {
+        let lines = match engine.host.follow_log(&log, length(&log)) {
             Ok(lines) => lines,
             Err(error) => return Ok(Err(Step::Errored(error))),
         };

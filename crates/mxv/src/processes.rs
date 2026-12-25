@@ -23,12 +23,13 @@ use crate::proxy::{self, Served};
 use crate::rows::{LogLine, PortRow, ProcessRow, StatusSummary};
 use crate::run_failures::{RunFailure, Start};
 use crate::verbs;
-pub(crate) use building::finish_interruptible;
+pub(crate) use building::{Interrupted, finish_interruptible};
 pub(crate) use down::{down, reclaim_stop};
 pub(crate) use lock::{lock, lock_workspace};
 pub(crate) use logs::logs;
 pub(crate) use manifest::{refuse_unfinished, required_manifest};
 pub(crate) use ports_reset::ports_reset;
+pub(crate) use services::{name_stopped, start_services};
 pub(crate) use status::status;
 pub(crate) use up::{restart, up};
 
@@ -39,6 +40,7 @@ mod lock;
 mod logs;
 mod manifest;
 mod ports_reset;
+mod services;
 mod started;
 mod status;
 #[cfg(test)]

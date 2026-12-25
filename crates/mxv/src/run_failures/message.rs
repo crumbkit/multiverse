@@ -6,7 +6,7 @@ use multiverse::{MANIFEST_FILE, in_quotes};
 
 use super::RunFailure;
 use super::grants::fmt_not_granted;
-use super::ready::fmt_not_ready;
+use super::ready::{fmt_not_ready, stopped_or_running};
 use super::secrets::fmt_secret;
 use crate::question::{listed, seen};
 
@@ -102,37 +102,45 @@ impl fmt::Display for RunFailure {
                     formatter,
                     "signal {signal} ended the unit {process} before it was ready"
                 ),
-                (None, None) => write!(
-                    formatter,
-                    "a signal ended the unit {process} before it was ready"
-                ),
+                (None, None) => write!(formatter, "the unit {process} ended before it was ready"),
             },
             Self::NotReady {
                 process,
                 waited,
                 seconds,
                 log,
+                started_by,
                 ..
-            } => fmt_not_ready(formatter, process, waited, *seconds, log.as_deref()),
+            } => fmt_not_ready(
+                formatter,
+                process,
+                waited,
+                *seconds,
+                (log.as_deref(), *started_by),
+            ),
             Self::ForeignListener {
                 process,
                 port,
                 number,
                 pid: Some(pid),
+                started_by,
                 ..
             } => write!(
                 formatter,
-                "a connection to {port} (port {number}) succeeded, and the process {pid}, which is not part of {process}, listens on it, so mxv stopped {process}"
+                "a connection to {port} (port {number}) succeeded, and the process {pid}, which is not part of {process}, listens on it, {}",
+                stopped_or_running(*started_by, process)
             ),
             Self::ForeignListener {
                 process,
                 port,
                 number,
                 pid: None,
+                started_by,
                 ..
             } => write!(
                 formatter,
-                "a connection to {port} (port {number}) succeeded, and no process of {process}'s group listens on it, so another program holds the port and mxv stopped {process}"
+                "a connection to {port} (port {number}) succeeded, and no process of {process}'s group listens on it, which means that another program holds the port, {}",
+                stopped_or_running(*started_by, process)
             ),
             Self::DetachedListener {
                 process,

@@ -1109,7 +1109,7 @@ their own owner when they start, and the last start wins.
 
 ### Run record and sweep
 
-phase writes a run record (`phase/run/v6`) for each workspace. It names every
+phase writes a run record (`phase/run/v7`) for each workspace. It names every
 keeper and app process by pid, process start time and process group, every
 container by id, and the hash of the plan that started them. It holds no
 environment values.
@@ -1150,13 +1150,15 @@ with it those ends, unless the `down` did not select a process that holds
 such an end. mxv's `down` of the apps that a failed `up` started is such a
 `down`, so `status` still shows the process that failed.
 
-The record is `phase/run/v6`. Version 2 added `ended` and `restart` to
+The record is `phase/run/v7`. Version 2 added `ended` and `restart` to
 host entries, version 3 added `ready` to host process and container
 entries, as the next section says, version 4 added `sandbox` to host
 process entries, which records how phase launched the process, as [The
 sandbox as built](#the-sandbox-as-built) says, version 5 added `oneshot`
-and `completed` to host process entries, and version 6 adds `part_hash`
-to host process entries. `oneshot` records what phase launched a oneshot
+and `completed` to host process entries, version 6 added `part_hash`
+to host process entries, and version 7 adds `log_start` to them, the
+bytes that the process's log held when the process last started.
+`oneshot` records what phase launched a oneshot
 from: the hash of its part of the plan and, for a `once = false`
 oneshot, the run of each process and container that it depends on.
 `completed` records the oneshot's completion. [Oneshot
@@ -1170,8 +1172,9 @@ during version 5 without a new version, because it reads as no owner when
 it is missing, and phase writes it only for a volume that has one. A phase
 built before the field reads a record that holds one as unreadable, and
 not as written by a newer phase. phase reads a
-`phase/run/v1` to `phase/run/v5` record with the fields it lacks at
-their defaults, and writes it back as v6: a v1 record reads with no
+`phase/run/v1` to `phase/run/v6` record with the fields it lacks at
+their defaults, and writes it back as v7. None of them holds a start of
+the log, and besides that a v1 record reads with no
 ends, no restart policies, no readiness, no sandbox, no oneshot launches
 or completions and no part hashes, a v2 record reads with no readiness,
 no sandbox, no oneshot launches or completions and no part hashes, a v3
@@ -1180,7 +1183,7 @@ part hashes, a v4 record reads with no oneshot launches or completions
 and no part hashes, and a v5 record reads with no part hashes. A phase
 that reads only an older version refuses a newer record as written by a
 newer phase and asks for an upgrade. Each version only adds fields that
-read as their defaults when they are missing, so the next version, v7,
+read as their defaults when they are missing, so the next version, v8,
 which records P15's watcher, adds a schema name and needs no other read
 path.
 
@@ -1203,11 +1206,20 @@ environment value.
   grace. The keeper's specification carries the grace of such a process,
   and the keeper records a process it restarts as ready once the process
   has outlasted the grace again.
+- A later `up` that finds a host process running with no readiness
+  recorded, as after a `SIGKILL` of the `up` that started it, waits for
+  the probe or the start grace, records the readiness and starts nothing.
+  A `log` probe then reads the log from `log_start`, so a line of an
+  earlier start does not count. A process that does not become ready
+  fails the `up` and keeps running. When it ends during the wait, only its
+  keeper can read how. `up` then releases the lock and waits at most 5
+  seconds until the keeper has recorded the end, so `status` shows it once
+  `up` has failed. A container is not waited for again.
 - phase's own start of a process or a container clears it, and so does a
   keeper's restart. A keeper does not run the readiness probe, so a
-  process that has one counts as not ready after a restart until phase
-  starts it again. A later change may let the keeper probe a restarted
-  process.
+  process that has one counts as not ready after a restart until the next
+  `up` waits for it or phase starts it again. A later change may let the
+  keeper probe a restarted process.
 - `up` records the first start of a host process itself while it holds
   the lifecycle lock, and may record readiness after it. The keeper skips
   its own note of that start, which it would otherwise write once `up`
@@ -2530,7 +2542,7 @@ Each decision states what this draft assumes until it is decided.
 | P12 | The command verbs. | Decided 4 November 2026: `up` and `down`. |
 | P13 | How apps share a service such as Postgres: one copy per workspace, or one per machine. | Decided 4 November 2026: one copy per workspace, with a database and role per app. See [Shared services](#shared-services). |
 | P14 | Whether phase builds container images, or runs images that the host program builds. | Decided 4 November 2026: the host program builds images. phase runs a host-supplied image with the checkout bind-mounted, cache volumes, and a run-as user. |
-| P15 | How the watcher that keeps a container's secret files current between runs of `up` gets fresh values: a detached `phase watch` process per app that resolves them through the host program's `EnvironmentSource`, or values that `up` hands to a long-lived process. | Decided 5 November 2026: a detached `phase watch` process per app that re-resolves through the environment source itself, so no long-lived process holds values. It waits for a resolver that works in a detached process, which starmap's will provide, and for a later version of the run record (v7, since v4 records the sandbox, v5 records oneshot completions and v6 records each host process's part hash), which records the watcher. Until then, each `up` rewrites the files of the containers it leaves running, and a process with secret files keeps Docker's `no` restart policy. |
+| P15 | How the watcher that keeps a container's secret files current between runs of `up` gets fresh values: a detached `phase watch` process per app that resolves them through the host program's `EnvironmentSource`, or values that `up` hands to a long-lived process. | Decided 5 November 2026: a detached `phase watch` process per app that re-resolves through the environment source itself, so no long-lived process holds values. It waits for a resolver that works in a detached process, which starmap's will provide, and for a later version of the run record (v8, since v4 records the sandbox, v5 records oneshot completions, v6 records each host process's part hash and v7 records where in its log each start of a host process begins), which records the watcher. Until then, each `up` rewrites the files of the containers it leaves running, and a process with secret files keeps Docker's `no` restart policy. |
 | P16 | What network a sandboxed app has until the allowlist proxy exists. | Decided 5 November 2026: loopback only. An app may listen on its own ports and connect over loopback only to the ports of the apps its `connect` names, each an app it depends on; on 6 November 2026 a dependency that `connect` leaves out became unreachable. A plan whose `connect` names an external host is refused with an error that says the proxy is not built yet. phase writes its own Seatbelt port rules in place of nono's, which allow binding any port. |
 | P17 | Which apps run under the sandbox. | Decided 5 November 2026: opt-in. Only an app that declares `[permissions]` is sandboxed, and the plan's hash records an app without them as unsandboxed. `status` shows each host process as sandboxed or unsandboxed, with the reason. A platform without a sandbox is sandbox-less rather than unsupported: an app with permissions runs there unsandboxed, and `status` shows it. On Linux, a kernel without Landlock, or with a Landlock ABI older than 4, falls back in the same way. Landlock leaves Unix sockets and UDP unrestricted, so on Linux `status` reports a process under Landlock as unsandboxed (P19), and a Linux sandbox waits for nono to restrict Unix sockets or for a seccomp filter. Seatbelt cannot limit an app's listening ports to the loopback interface, so on macOS `status` shows the sandbox as partial. Each process's run record entry records how it was launched, and `status` shows that. |
 | P18 | What a sandboxed app may read and write. | Decided 5 November 2026: an allowlist. It may read the system's directories, the toolchain directories on `PATH` (Cargo, rustup, mise and Homebrew) and its checkout. It may write `<phase state>/apps/<workspace id>/<app>/state` and `.../tmp`, which becomes its `TMPDIR` outside the per-user temporary directory, and what its permissions add. It is always denied the agent's directory and socket, `~/.ssh` and the other credential directories in the home directory, the Keychains, mxv's state and mirrors, phase's state, the workspace manifest and the workspace outside its checkout. The security review of the first stage added the read-only paths (the launcher, `PATH`, the toolchains and the checkout's `.git`), the narrower `/Library` and Homebrew grants, the narrower `/dev` grant and the deny of other sessions' terminal devices (added with exec), the refusal of an app that runs at the workspace's top, and the launcher's second check. On 6 November 2026 macOS gained the metadata of the regular files that a process's standard streams have open, so node starts, and `SSL_CERT_FILE=/etc/ssl/cert.pem` unless the app sets it, so rustls-native-certs and the AWS SDK find the system's trusted roots. See [The sandbox as built](#the-sandbox-as-built). |

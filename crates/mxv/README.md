@@ -764,10 +764,39 @@ other checkouts' ports with the checkout's folder in front, as
 manifest's ports as `MXV_PORT_<NAME>` and every checkout's ports in the longer
 form. A declared task receives the
 variables of the services it `needs`, and a mise task those of every service
-the manifest declares. mxv does not start the services or the units, so run
-`mxv up` first when a task talks to them. The other variables are those that
-a host process receives from your environment, and `AI_AGENT` when a coding
-agent runs mxv, as the next paragraph says.
+the manifest declares. The other variables are those that a host process
+receives from your environment, and `AI_AGENT` when a coding agent runs mxv,
+as described below.
+
+mxv starts those services when they are stopped, waits until they are ready,
+and then runs the task, so `mxv run test` is the only command a repository's
+tests need. It asks no grant or secret question, because it starts no process
+and no container; run `mxv up` first when a task talks to one of those. The
+backends of a workspace start together, so a task that needs one service
+starts them all. A mise task names no service, so it starts every one. To run
+a mise task without them, declare it with no `needs`:
+
+```toml
+[tasks.lint]
+argv = ["mise", "run", "lint"]
+```
+
+The services keep running after the task, so the next run starts at once.
+`mxv down`, `mxv archive` and `mxv reclaim` stop them. They also keep their
+data, and the workspace's app uses the same data, so a test that writes fixed
+keys, counts every row or deletes a declared table can fail on a second run.
+`mxv down` empties DynamoDB, S3, SQS, KMS, SES, Redis and the mail inbox.
+PostgreSQL and MySQL keep their data until `mxv remove`.
+
+When a service does not start, mxv runs no task and fails as `mxv up` does.
+Two runs at once share the services: the second waits until the first has
+started them.
+
+`mxv run --no-services TASK` starts and restarts no service and waits for
+none. The task still receives the services' variables. When one of them is
+stopped, mxv prints one line on standard error that names it and the `mxv up`
+command that starts it. The flag goes before the task, because every word
+after the task belongs to the task.
 
 When mxv detects that a coding agent is running `mxv run` or `mxv exec`, it
 passes the agent's id to the command as `AI_AGENT`, for example
@@ -1494,7 +1523,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
 
 - `mxv up` starts the named units, or every unit, with their
   dependencies first. A name may also name the services, as
-  [The backends](#the-backends) says. It skips a unit that already runs. phase starts
+  [The backends](#the-backends) says. It skips a unit that already runs, and first waits for a
+  host process that no command has seen ready, such as after a kill of the
+  `mxv up` that started it. phase starts
   each host process under a keeper, a small `mxv` process that runs the
   process in a process group of its own, with standard input empty and
   standard output and standard error appended to its log, and stops what
@@ -1505,7 +1536,10 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   stops it and fails with `mxv::process::not_ready`. When the readiness
   port answers and a process outside the process's group holds it, `up`
   stops the process and fails with `mxv::process::foreign_listener` and
-  that program's process id. A failed `up` quotes none of the process's
+  that program's process id. A process that an earlier command started, and
+  that `up` only waits for, keeps running in both cases. The failure says so,
+  and names the `mxv down` that stops it together with the running units that
+  depend on it. A failed `up` quotes none of the process's
   log, because a process may print a secret. The failure's `log` field
   holds the log's path, and `mxv logs` prints the log. A failed `up` stops
   the processes it started before the failure. `up` also
@@ -1588,8 +1622,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
     UNIT or without, as [Tasks](#tasks) says. A variable outside
     that list does not reach the command, so `FOO=1 mxv exec -- cmd` does not
     set `FOO`, and `mxv exec -- env FOO=1 cmd` does. mxv starts no services
-    and no units, so run `mxv up` first when the command talks to them. The
-    command has no sandbox and no time limit.
+    and no units. When a service that the manifest declares is stopped, mxv
+    prints one line on standard error that names it and the `mxv up` command
+    that starts it. The command has no sandbox and no time limit.
   - A command with no UNIT takes one place from deadband, and `--no-gate`
     asks deadband nothing. When mxv already runs inside a deadband job,
     deadband asks nothing and returns no variables, so
@@ -1673,7 +1708,9 @@ directory still holds the lock. `mxv up`, `down` and `restart` and
 lock, so they use the ports that a command before them stored.
 Allocating ports holds a second lock, `$XDG_STATE_HOME/mxv/runs/.ports.lock`,
 so two workspaces never take the same port. A command that finds a lock
-held tries again for 5 seconds, then fails with `mxv::workspace::busy`. The
+held tries again for 5 seconds, then fails with `mxv::workspace::busy`.
+`mxv run TASK` and `mxv exec -- COMMAND` say after 5 seconds that they wait for
+the workspace's lock, and wait up to 600 more. The
 operating system releases a lock when its command ends, so a crashed mxv
 leaves no lock behind. These locks apply to every workspace, whichever mxv
 started it. An mxv from before the lock moved to `locks/` locks

@@ -559,8 +559,7 @@ impl<'s> Journal<'s> {
         self.commit(record)
     }
 
-    /// Records that the keeper restarted the host process `key` as `host`,
-    /// after `restarts` restarts in all, which clears its readiness.
+    /// Records a keeper's restart, as [`RunRecord::mark_restarted`] says.
     ///
     /// # Errors
     ///
@@ -570,10 +569,11 @@ impl<'s> Journal<'s> {
         key: &ObjectKey,
         host: HostProcess,
         restarts: u32,
+        log_start: u64,
     ) -> Result<(), PhaseError> {
         let mut record = self.current(key)?;
         record
-            .mark_restarted(key, host, restarts)
+            .mark_restarted(key, host, restarts, log_start)
             .map_err(|unplanned| self.unplanned(&unplanned))?;
         self.commit(record)
     }

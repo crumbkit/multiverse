@@ -8,6 +8,7 @@ Arguments:
 Options:
   -w, --workspace <WORKSPACE>  The workspace, which defaults to the one that holds the current directory
       --repo <CHECKOUT>        The folder of the checkout whose task to run, which a name found in several checkouts needs
+      --no-services            Start no service, and name each stopped one that the task receives
   -h, --help                   Print help (see more with '--help')
 
 Examples:

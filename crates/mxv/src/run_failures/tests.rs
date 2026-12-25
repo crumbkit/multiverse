@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use crumbkit::{Call, Failure, Recovery, Then};
 use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::needs::{Check, CheckFailure, CheckFailures};
+use multiverse::phase::StartedBy;
 use multiverse::{
     AwsField, BindTarget, HostSource, KeychainItem, ManifestError, ManifestProblem, MissingRepo,
     MysqlDatabaseProblem, NeedTarget, ProvidedBind, RefusedBind, RefusedBinds, RenamedVolume,
@@ -274,33 +275,51 @@ pub(crate) fn cases(text: &str) -> Vec<RunFailure> {
     let mut cases = manifests(text);
     cases.extend(unrunnable(text));
     cases.extend(secrets(text));
-    for log in [log(), None] {
-        cases.extend([
-            RunFailure::Exited {
+    for (log, started_by) in [
+        (log(), StartedBy::ThisOperation),
+        (log(), StartedBy::EarlierOperation),
+        (None, StartedBy::ThisOperation),
+    ] {
+        for code in [Some(4), None] {
+            cases.push(RunFailure::Exited {
                 workspace: owned("triage"),
                 process: owned("web"),
-                code: Some(4),
+                code,
                 signal: None,
                 log: log.clone(),
-            },
-            RunFailure::NotReady {
-                workspace: owned("triage"),
-                process: owned("web"),
-                waited: Box::new(Waited::Exit),
-                seconds: 60,
-                log,
-            },
-        ]);
-    }
-    for pid in [None, Some(42)] {
-        cases.push(RunFailure::ForeignListener {
+                started_by,
+            });
+        }
+        cases.push(RunFailure::NotReady {
             workspace: owned("triage"),
             process: owned("web"),
-            port: owned("http"),
-            number: 4000,
-            pid,
-            log: log(),
+            waited: Box::new(Waited::Exit),
+            seconds: 60,
+            log,
+            started_by,
+            needed_by: Vec::new(),
         });
+    }
+    for (started_by, needed_by) in [
+        (StartedBy::ThisOperation, vec![]),
+        (StartedBy::EarlierOperation, vec![]),
+        (
+            StartedBy::EarlierOperation,
+            vec![owned("api"), owned("worker")],
+        ),
+    ] {
+        for pid in [None, Some(42)] {
+            cases.push(RunFailure::ForeignListener {
+                workspace: owned("triage"),
+                process: owned("web"),
+                port: owned("http"),
+                number: 4000,
+                pid,
+                log: log(),
+                started_by,
+                needed_by: needed_by.clone(),
+            });
+        }
     }
     for (unverified, not_started) in [
         (false, vec![]),
@@ -549,6 +568,7 @@ fn a_container_that_mxv_removed_offers_no_log() {
         code: Some(3),
         signal: None,
         log: log.map(|log| Path::new(log).into()),
+        started_by: StartedBy::ThisOperation,
     };
     let logs = Call::new(&["logs"])
         .value("workspace", "drive")
@@ -577,6 +597,8 @@ fn a_oneshot_past_its_limit_is_named_with_the_limit_and_its_log_and_no_port() {
         waited: Box::new(Waited::Exit),
         seconds: 60,
         log: Some(Path::new("/state/logs/drive/app-seed.main.log").into()),
+        started_by: StartedBy::ThisOperation,
+        needed_by: Vec::new(),
     };
 
     assert_eq!(failure.code().as_str(), "mxv::process::not_ready");
@@ -653,4 +675,57 @@ fn a_build_that_runs_out_of_time_gives_no_step_that_runs_it_by_hand() {
     assert_eq!(then, Then::Retry);
     assert!(repair.starts_with("find out why the `build` of web takes so long"));
     assert!(failure.alternatives().is_empty());
+}
+
+/// Returns the message of the unit `mxv-redis`, which `started_by` started
+/// and which waited for `waited`.
+fn not_ready(waited: Waited, started_by: StartedBy) -> String {
+    RunFailure::NotReady {
+        workspace: owned("triage"),
+        process: owned("mxv-redis"),
+        waited: Box::new(waited),
+        seconds: 180,
+        log: Some(Path::new("/state/redis.log").into()),
+        started_by,
+        needed_by: Vec::new(),
+    }
+    .to_string()
+}
+
+#[test]
+fn a_service_that_is_not_ready_is_no_oneshot_and_says_whether_it_still_runs() {
+    assert_eq!(
+        not_ready(Waited::Service, StartedBy::ThisOperation),
+        "the unit mxv-redis was not ready within 180 seconds, so mxv stopped it"
+    );
+    assert_eq!(
+        not_ready(Waited::Service, StartedBy::EarlierOperation),
+        "the unit mxv-redis was not ready within 180 seconds, and it keeps running, because an earlier command started it"
+    );
+}
+
+#[test]
+fn a_foreign_listener_message_says_that_a_process_of_an_earlier_command_keeps_running() {
+    for pid in [None, Some(42)] {
+        let message = |started_by| {
+            RunFailure::ForeignListener {
+                workspace: owned("triage"),
+                process: owned("web"),
+                port: owned("http"),
+                number: 4000,
+                pid,
+                log: None,
+                started_by,
+                needed_by: Vec::new(),
+            }
+            .to_string()
+        };
+        let stopped = message(StartedBy::ThisOperation);
+        assert!(stopped.ends_with(", so mxv stopped web"), "{stopped}");
+        let runs = message(StartedBy::EarlierOperation);
+        assert!(
+            runs.ends_with(", and web keeps running, because an earlier command started it"),
+            "{runs}"
+        );
+    }
 }

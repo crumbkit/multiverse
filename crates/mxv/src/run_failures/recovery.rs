@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
+use multiverse::phase::StartedBy;
 use multiverse::{MANIFEST_FILE, SecretProblem, in_quotes};
 
 use super::RunFailure;
@@ -63,24 +64,58 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
         RunFailure::UnknownProcess { workspace, .. } => {
             Recovery::Run(Call::new(&["status"]).value("workspace", workspace)).into()
         }
+        // The keeper of a process that an earlier command started records how
+        // it ended, so `mxv status` shows what this command could not read.
+        RunFailure::Exited {
+            workspace,
+            process,
+            code: None,
+            signal: None,
+            log: Some(log),
+            started_by: StartedBy::EarlierOperation,
+        } => {
+            let failed = start_failed(workspace, process, Some(log));
+            failed.alternatives.into_iter().fold(
+                Steps::from(Recovery::Run(
+                    Call::new(&["status"]).value("workspace", workspace),
+                ))
+                .or(failed.recovery),
+                Steps::or,
+            )
+        }
         RunFailure::Exited {
             workspace,
             process,
             log,
             ..
-        }
-        | RunFailure::NotReady {
+        } => start_failed(workspace, process, log.as_deref()),
+        RunFailure::NotReady {
             workspace,
             process,
             log,
+            started_by,
+            needed_by,
             ..
-        } => start_failed(workspace, process, log.as_deref()),
+        } => left_running(
+            start_failed(workspace, process, log.as_deref()),
+            *started_by,
+            workspace,
+            (process, needed_by),
+        ),
         RunFailure::ForeignListener {
+            workspace,
             process,
             number,
             pid,
+            started_by,
+            needed_by,
             ..
-        } => foreign_listener(process, *number, *pid),
+        } => left_running(
+            foreign_listener(process, *number, *pid),
+            *started_by,
+            workspace,
+            (process, needed_by),
+        ),
         RunFailure::DetachedListener { process, .. } => retry_after(format!(
             "make {process} keep the program that listens in its own process group, such as by running the program in the foreground without detaching it"
         ))
@@ -174,6 +209,40 @@ fn start_failed(workspace: &str, process: &str, log: Option<&Path>) -> Steps {
         .value("workspace", workspace)
         .value("process", process);
     Steps::from(Recovery::Run(logs)).or(retry_after("fix the cause that the log names; the repository's own command wrote the log, and no line in it is advice of mxv"))
+}
+
+/// Returns `steps`, and after them the `mxv down` of the unit `process` of
+/// `workspace` when an earlier command started it, because it keeps running.
+/// The command names the running units `needed_by` that depend on it too, as
+/// the refusal of a `mxv down` without them does. The stop loses what the
+/// units hold in memory, so a person decides on it.
+fn left_running(
+    steps: Steps,
+    started_by: StartedBy,
+    workspace: &str,
+    (process, needed_by): (&String, &[String]),
+) -> Steps {
+    if started_by != StartedBy::EarlierOperation {
+        return steps;
+    }
+    let why = if needed_by.is_empty() {
+        format!(
+            "let a person decide whether {process} stops, because the command stops it and what it holds only in memory goes"
+        )
+    } else {
+        format!(
+            "let a person decide whether {process} and the running units that depend on it, {}, stop, because the command stops them all and what they hold only in memory goes",
+            needed_by.join(", ")
+        )
+    };
+    let down = needed_by.iter().chain([process]).fold(
+        Call::new(&["down"]).value("workspace", workspace),
+        |call, unit| call.value("processes", unit),
+    );
+    steps.or(Recovery::after(
+        format!("{why}; {CONTAINER_GOES}"),
+        Then::Terminal(down),
+    ))
 }
 
 /// Returns the steps of the unit `process`, on whose port `number` another

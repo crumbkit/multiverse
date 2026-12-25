@@ -285,6 +285,10 @@ pub(crate) struct RunArgs {
     #[arg(long, value_name = "CHECKOUT")]
     pub(crate) repo: Option<String>,
 
+    /// Start no service, and name each stopped one that the task receives
+    #[arg(long, requires = "words")]
+    pub(crate) no_services: bool,
+
     /// The task, which defaults to listing the tasks, then the words to add to its command. Every word after the task belongs to the task, flags too.
     #[arg(
         value_name = "TASK",

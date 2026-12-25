@@ -35,7 +35,7 @@ pub(super) fn change_binds(variables: &[&str]) -> String {
 
 /// Returns `names` joined as a person writes a list: `A`, `A and B`, or
 /// `A, B and C`.
-pub(super) fn joined(names: &[&str]) -> String {
+pub(crate) fn joined(names: &[&str]) -> String {
     match names.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         Some((last, _)) => (*last).to_owned(),

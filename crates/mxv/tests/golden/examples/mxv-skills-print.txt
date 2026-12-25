@@ -25,10 +25,12 @@ workspace that holds the current directory. Pass `-w NAME` elsewhere.
 | Job | Command | Behaviour |
 | --- | --- | --- |
 | Run the app | `mxv up [UNIT]...` | Builds and starts the processes and containers in `mxv.toml`, in dependency order, and returns once each is ready. `mxv restart [UNIT]...` builds, stops and starts them again, and `mxv down` stops them. |
-| Run a job that finishes, such as tests | `mxv run TASK` | Runs a task from `[tasks.<name>]` in `mxv.toml` or a mise task of a checkout, and exits with its exit code. A repository with mise tasks needs no `mxv.toml`. `mxv run` with no task lists the tasks. |
-| Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory when that is inside a checkout. It needs no running unit and no `mxv.toml`, and starts no services, so run `mxv up` first when the command talks to them. `mxv exec --repo FOLDER -- COMMAND` runs it at the top of that checkout. |
-| Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory, variables and sandbox, or runs inside the container. The unit must be running. |
+| Run a job that finishes, such as tests | `mxv run TASK` | Starts the services the task needs, waits for them, runs it, exits with its code. TASK is a `[tasks.<name>]` of `mxv.toml` or a mise task, which needs no file. No TASK lists them. Never start a database yourself. |
+| Run an ad hoc command, such as one test | `mxv exec -- COMMAND` | Runs on the host with the workspace's ports and every service's variables, in the current directory if that is inside a checkout, or at the top of `--repo FOLDER`. It needs no unit or `mxv.toml`, starts no services, and prints the command that does. |
+| Run one command inside a running unit | `mxv exec UNIT -- COMMAND` | The command gets a host process's directory, variables and sandbox, or runs inside the container. |
 
+If old data fails a test, `mxv down` stops the app and clears all
+but PostgreSQL and MySQL.
 Without a terminal, mxv ends what a task or command leaves running, so a server
 belongs in `mxv.toml`.
 

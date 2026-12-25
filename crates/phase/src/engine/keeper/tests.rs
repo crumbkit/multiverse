@@ -1617,7 +1617,7 @@ fn a_keeper_leaves_a_record_entry_that_names_another_process_unchanged() {
     let key = ObjectKey::Process(app("api"), process("server"));
     Journal::open(&store, &workspace(), PATIENCE)
         .unwrap()
-        .restarted(&key, other.clone(), 7)
+        .restarted(&key, other.clone(), 7, 0)
         .unwrap();
 
     // The app ends on its own, so the keeper waits for its record writes,

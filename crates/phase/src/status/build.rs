@@ -213,7 +213,9 @@ fn host_row(
     sources: Sources<'_>,
 ) -> Result<StatusRow, PhaseError> {
     let state = match host_state(keeper, entry, sources.processes)? {
-        ProcessState::Running if entry.is_some_and(observed_ready) => ProcessState::Ready,
+        ProcessState::Running if entry.is_some_and(HostEntry::observed_ready) => {
+            ProcessState::Ready
+        }
         state @ (ProcessState::Starting
         | ProcessState::Ready
         | ProcessState::Running
@@ -245,15 +247,6 @@ fn host_row(
     }
     row.log = Some(log_path(sources.state_dir, workspace, app, process));
     Ok(row)
-}
-
-/// Reports whether phase observed the host process of `entry` ready since
-/// its keeper last restarted it.
-fn observed_ready(entry: &HostEntry) -> bool {
-    entry
-        .ready
-        .as_ref()
-        .is_some_and(|ready| ready.restarts == entry.restarts)
 }
 
 /// Returns what a host process is doing, from its keeper and own entries

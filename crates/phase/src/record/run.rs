@@ -1,4 +1,4 @@
-//! The run record `phase/run/v6`: what one workspace's run planned and
+//! The run record `phase/run/v7`: what one workspace's run planned and
 //! started, and the state of each object. It names processes by pid, start
 //! time and process group, and Docker objects by id or name. It holds no
 //! environment value.
@@ -13,55 +13,9 @@ use crate::plan::restart::{Restart, Stop};
 use crate::record::{BadHex, ContainerId, DockerName, hex_id};
 use crate::sandbox::Sandboxing;
 
-/// The version of the run record. phase reads every version and writes
-/// only the newest, [`RUN_VERSION`]. Each version adds fields that an
-/// older record lacks and that read as their defaults, so a later version
-/// adds a variant here and needs no other read path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum RunSchema {
-    /// `phase/run/v1`, whose host entries hold neither how the process
-    /// ended nor its restart policy. It reads as v3 with neither.
-    #[serde(rename = "phase/run/v1")]
-    V1,
-    /// `phase/run/v2`, which adds `ended` and `restart` to host entries. It
-    /// reads as v3 with no readiness recorded.
-    #[serde(rename = "phase/run/v2")]
-    V2,
-    /// `phase/run/v3`, which adds `ready` to host process and container
-    /// entries. A phase that reads only v2 refuses it as written by a newer
-    /// phase. It reads as v4 with no sandbox recorded.
-    #[serde(rename = "phase/run/v3")]
-    V3,
-    /// `phase/run/v4`, which adds `sandbox` to host process entries. A
-    /// phase that reads only v3 refuses it as written by a newer phase. It
-    /// reads as v5 with no oneshot completed.
-    #[serde(rename = "phase/run/v4")]
-    V4,
-    /// `phase/run/v5`, which adds `oneshot` and `completed` to host process
-    /// entries. A phase that reads only v4 refuses it as written by a newer
-    /// phase. It reads as v6 with no part of the plan recorded.
-    #[serde(rename = "phase/run/v5")]
-    V5,
-    /// `phase/run/v6`, which adds `part_hash` to host process entries. A
-    /// phase that reads only v5 refuses it as written by a newer phase.
-    #[serde(rename = "phase/run/v6")]
-    V6,
-}
+mod schema;
 
-impl RunSchema {
-    /// The version that phase writes.
-    pub(crate) const CURRENT: Self = Self::V6;
-}
-
-/// The newest version of the run record that this phase reads, and the one
-/// it writes.
-///
-/// A keeper that an older phase started reads the record before each
-/// write. Once a newer phase rewrites the record in this version, that
-/// keeper refuses it as written by a newer phase, notes each refused write
-/// in its diagnostic log, and records nothing more, until phase starts its
-/// process again with a keeper of its own.
-pub(crate) const RUN_VERSION: u32 = 6;
+pub(crate) use schema::{RUN_VERSION, RunSchema};
 
 /// The run record of one workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +143,13 @@ pub(crate) struct HostEntry {
     /// `phase/run/v2` record, reads as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ready: Option<Ready>,
+    /// How many bytes the process's log held when the process last started,
+    /// so a later `up` that waits for a line of this start passes over the
+    /// lines of earlier ones. phase's own start and a keeper's restart set
+    /// it. It is `None` for a keeper, for a process that phase has not
+    /// started yet, and in a record before `phase/run/v7`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) log_start: Option<u64>,
     /// How phase launched the process, under which sandbox or unsandboxed
     /// and why, which `status` shows. A keeper's restart runs under the
     /// same sandbox, so it keeps it. It is `None` for a keeper, for a
@@ -329,6 +290,14 @@ impl Ready {
 }
 
 impl HostEntry {
+    /// Reports whether phase observed the process ready since its keeper
+    /// last restarted it.
+    pub(crate) fn observed_ready(&self) -> bool {
+        self.ready
+            .as_ref()
+            .is_some_and(|ready| ready.restarts == self.restarts)
+    }
+
     /// Reports whether the entry may name a running process: phase has not
     /// checked that it is gone.
     pub(crate) fn live(&self) -> bool {
@@ -429,6 +398,8 @@ pub(crate) struct Launching {
     /// What a oneshot is launched from, or `None` for a process that is
     /// not a oneshot.
     pub(crate) oneshot: Option<OneshotLaunch>,
+    /// How many bytes the process's log holds before the launch.
+    pub(crate) log_start: u64,
 }
 
 /// A started host process.
@@ -795,6 +766,7 @@ impl RunRecord {
             ended: None,
             restart: None,
             ready: None,
+            log_start: None,
             sandbox: None,
             oneshot: None,
             completed: None,
@@ -1022,8 +994,9 @@ impl RunRecord {
     }
 
     /// Records that the keeper restarted the host process `key` as `host`,
-    /// after `restarts` restarts in all. Nothing has observed the restarted
-    /// process ready yet, so it clears the readiness.
+    /// after `restarts` restarts in all, when its log held `log_start`
+    /// bytes. Nothing has observed the restarted process ready yet, so it
+    /// clears the readiness.
     ///
     /// # Errors
     ///
@@ -1034,6 +1007,7 @@ impl RunRecord {
         key: &ObjectKey,
         host: HostProcess,
         restarts: u32,
+        log_start: u64,
     ) -> Result<(), Unplanned> {
         let ObjectKey::Process(app, process) = key else {
             return Err(Unplanned(key.clone()));
@@ -1044,6 +1018,7 @@ impl RunRecord {
         entry.state = EntryState::Running;
         entry.restarts = restarts;
         entry.ready = None;
+        entry.log_start = Some(log_start);
         Ok(())
     }
 
@@ -1102,6 +1077,7 @@ impl RunRecord {
         entry.part_hash = Some(launching.part_hash.clone());
         entry.sandbox.clone_from(&launching.sandbox);
         entry.oneshot.clone_from(&launching.oneshot);
+        entry.log_start = Some(launching.log_start);
         entry.completed = None;
         Ok(())
     }

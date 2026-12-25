@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crate::cancel::Cancel;
 use crate::engine::container::DockerCli;
+use crate::engine::run::Pending;
 use crate::env::EnvironmentSource;
 use crate::error::PhaseError;
 use crate::logs::{LineSink, LogRequest};
@@ -33,8 +34,17 @@ impl Phase {
     /// and waits until the readiness probe passes, before
     /// `deadlines.ready` and the process's ready timeout. A process
     /// without a probe is watched for the start grace instead. A process
-    /// that ends meanwhile fails to start. A process that the run record
-    /// names as running is left alone.
+    /// that ends meanwhile fails to start.
+    ///
+    /// A process that the run record names as running and holds as ready is
+    /// left alone. `up` waits in the same way for a running host process
+    /// that no command has seen ready, such as one whose `up` was killed,
+    /// and starts and stops nothing of it. When that process ends or misses
+    /// its timeout, its app fails with
+    /// [`StartedBy::EarlierOperation`](crate::StartedBy::EarlierOperation),
+    /// and a process that still runs keeps running. When it ended, `up`
+    /// releases the lock and waits until the process's keeper has recorded
+    /// the end, so it can return up to 5 seconds after its deadlines.
     ///
     /// Each container app is one Docker Compose project, and `up` starts
     /// its processes one at a time through `docker compose up`, waits for
@@ -93,6 +103,22 @@ impl Phase {
     /// [`PhaseError::ProcessTable`] when phase cannot read processes.
     pub fn left_alone(&self, plan: &Plan) -> Result<BTreeSet<AppName>, PhaseError> {
         self.engine(&self.containers()).left_alone(plan)
+    }
+
+    /// Returns each of `apps` that an [`Phase::up`] of `plan` would start or
+    /// restart, in the order in which `up` starts them, so a host program
+    /// can say what will start, or start nothing when `up` would change
+    /// nothing. It reads the run record and the process table, takes the
+    /// lifecycle lock while it reads, and writes and starts nothing. A
+    /// container app is always named, because only Docker knows whether its
+    /// containers run as planned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::UnknownTarget`] when `apps` names an app that
+    /// `plan` lacks, and the errors of [`Phase::left_alone`].
+    pub fn pending(&self, plan: &Plan, apps: &[AppName]) -> Result<Vec<Pending>, PhaseError> {
+        self.engine(&self.containers()).pending(plan, apps)
     }
 
     /// Resolves the environment of the selected processes of `plan` that

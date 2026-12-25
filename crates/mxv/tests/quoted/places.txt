@@ -642,7 +642,7 @@ multiverse/src/runs/phased.rs | name | 1 | item.process
 multiverse/src/runs/phased.rs | name | 1 | name
 multiverse/src/runs/phased.rs | name | 2 | needs
 multiverse/src/runs/phased.rs | words | 1 | reason
-multiverse/src/runs/phased.rs | name | 3 | unit
+multiverse/src/runs/phased.rs | name | 2 | unit
 multiverse/src/runs/phased.rs | words | 2 | what
 multiverse/src/runs/phased/build/commands.rs | value | 1 | step.command.words().join(" ")
 multiverse/src/runs/phased/build/commands.rs | name | 2 | step.process
@@ -651,11 +651,16 @@ multiverse/src/runs/phased/needs_met.rs | value | 1 | authority.get(at + 1..).un
 multiverse/src/runs/phased/needs_met.rs | value | 1 | number
 multiverse/src/runs/phased/needs_met.rs | value | 1 | scheme
 multiverse/src/runs/phased/needs_met.rs | value | 1 | tail
+multiverse/src/runs/phased/rollback.rs | name | 1 | by.join(" ")
+multiverse/src/runs/phased/rollback.rs | name | 1 | by.join(", ")
+multiverse/src/runs/phased/rollback.rs | name | 1 | named
+multiverse/src/runs/phased/rollback.rs | words | 1 | stops
 multiverse/src/runs/phased/rollback.rs | words | 1 | printable(&reason)
 multiverse/src/runs/phased/rollback.rs | name | 2 | unit
 multiverse/src/runs/phased/rollback.rs | name | 1 | workspace
 multiverse/src/runs/phased/task/listing.rs | text | 1 | &self.0
 multiverse/src/runs/phased/task/listing.rs | system | 1 | error
+multiverse/src/runs/phased/start_problem.rs | name | 1 | unit
 multiverse/src/service/clash.rs | name | 1 | port
 multiverse/src/service/clash.rs | words | 1 | value.render_with(None, &urls)
 multiverse/src/service/kind.rs | name | 1 | port
@@ -1167,10 +1172,21 @@ mxv/src/preflight.rs | name | 1 | variable
 mxv/src/processes.rs | system | 1 | error
 mxv/src/processes.rs | name | 1 | name
 mxv/src/processes.rs | words | 1 | reason
+mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process
 mxv/src/processes/logs.rs | words | 1 | note
 mxv/src/processes/logs.rs | words | 1 | printable(&error.to_string())
 mxv/src/processes/manifest.rs | name | 1 | name
+mxv/src/processes/services.rs | words | 1 | after
+mxv/src/processes/services.rs | words | 1 | are
+mxv/src/processes/services.rs | words | 1 | before
+mxv/src/processes/services.rs | words | 1 | command
+mxv/src/processes/services.rs | words | 1 | doing
+mxv/src/processes/services.rs | name | 1 | joined(&apps)
+mxv/src/processes/services.rs | name | 1 | joined(&stopped)
+mxv/src/processes/services.rs | words | 1 | last
+mxv/src/processes/services.rs | words | 1 | rest.join(", ")
+mxv/src/processes/services.rs | words | 1 | them
 mxv/src/proxy.rs | words | 1 | about
 mxv/src/proxy.rs | value | 1 | about.join(", ")
 mxv/src/proxy.rs | words | 1 | advice
@@ -1312,10 +1328,10 @@ mxv/src/rows/status.rs | words | 1 | problem
 mxv/src/rows/status.rs | name | 1 | reclaimed.processes.join(", ")
 mxv/src/rows/status.rs | words | 2 | repo
 mxv/src/rows/status.rs | words | 1 | warning
-mxv/src/run.rs | words | 1 | printable(note)
-mxv/src/run.rs | name | 1 | printable(unit)
 mxv/src/run/failure.rs | value | 1 | shared
 mxv/src/run/failure.rs | name | 1 | workspace
+mxv/src/run/ready.rs | words | 1 | printable(note)
+mxv/src/run/ready.rs | name | 1 | printable(unit)
 mxv/src/run/resolve.rs | words | 1 | message
 mxv/src/run/resolve.rs | words | 1 | place
 mxv/src/run_failures/grants.rs | words | 1 | asked.words()
@@ -1352,9 +1368,10 @@ mxv/src/run_failures/message.rs | name | 1 | not_started.join(", ")
 mxv/src/run_failures/message.rs | number | 5 | number
 mxv/src/run_failures/message.rs | number | 4 | pid
 mxv/src/run_failures/message.rs | name | 5 | port
-mxv/src/run_failures/message.rs | name | 13 | process
+mxv/src/run_failures/message.rs | name | 11 | process
 mxv/src/run_failures/message.rs | name | 1 | processes.join(", ")
 mxv/src/run_failures/message.rs | number | 1 | signal
+mxv/src/run_failures/message.rs | words | 2 | stopped_or_running(*started_by, process)
 mxv/src/run_failures/message.rs | name | 1 | unit
 mxv/src/run_failures/message.rs | name | 1 | unknown.join(", ")
 mxv/src/run_failures/message.rs | words | 1 | verb
@@ -1363,12 +1380,16 @@ mxv/src/run_failures/ready.rs | number | 1 | number
 mxv/src/run_failures/ready.rs | name | 1 | port
 mxv/src/run_failures/ready.rs | name | 4 | process
 mxv/src/run_failures/ready.rs | number | 4 | seconds
+mxv/src/run_failures/ready.rs | words | 4 | then
+mxv/src/run_failures/ready.rs | name | 2 | unit
 mxv/src/run_failures/recovery.rs | name | 1 | holders.join(" and ")
 mxv/src/run_failures/recovery.rs | words | 1 | if declined { "its question" } else { "this error" }
+mxv/src/run_failures/recovery.rs | name | 1 | needed_by.join(", ")
 mxv/src/run_failures/recovery.rs | number | 2 | number
 mxv/src/run_failures/recovery.rs | number | 6 | pid
-mxv/src/run_failures/recovery.rs | name | 6 | process
+mxv/src/run_failures/recovery.rs | name | 8 | process
 mxv/src/run_failures/recovery.rs | value | 1 | repair
+mxv/src/run_failures/recovery.rs | words | 1 | why
 mxv/src/run_failures/recovery.rs | name | 1 | workspace
 mxv/src/run_failures/secrets.rs | name | 6 | from
 mxv/src/run_failures/secrets.rs | words | 1 | gives
@@ -1646,15 +1667,15 @@ phase/src/record/run.rs | name | 3 | process
 phase/src/record/run.rs | name | 1 | self.uid
 phase/src/record/store.rs | name | 2 | workspace
 phase/src/report.rs | name | 5 | app
-phase/src/report.rs | number | 1 | code
 phase/src/report.rs | number | 1 | files
 phase/src/report.rs | number | 1 | plural(files)
 phase/src/report.rs | number | 1 | plural(removed)
-phase/src/report.rs | name | 2 | port
 phase/src/report.rs | name | 4 | process
 phase/src/report.rs | words | 2 | reason
 phase/src/report.rs | words | 1 | removed
-phase/src/report.rs | number | 1 | signal
+phase/src/report/start_problem.rs | number | 1 | code
+phase/src/report/start_problem.rs | name | 2 | port
+phase/src/report/start_problem.rs | number | 1 | signal
 phase/src/sandbox.rs | number | 1 | abi.version_string()
 phase/src/sandbox.rs | system | 1 | error
 phase/src/sandbox.rs | words | 1 | partial

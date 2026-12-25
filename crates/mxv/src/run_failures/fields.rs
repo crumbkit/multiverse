@@ -130,6 +130,7 @@ impl Failure for RunFailure {
                 code,
                 signal,
                 log,
+                ..
             } => vec![
                 Field::new("workspace", workspace),
                 Field::new("process", process),
@@ -143,6 +144,7 @@ impl Failure for RunFailure {
                 waited,
                 seconds,
                 log,
+                ..
             } => {
                 let mut fields = vec![
                     Field::new("workspace", workspace),
@@ -160,7 +162,7 @@ impl Failure for RunFailure {
                     ),
                     // A oneshot waits for its exit, which has no port.
                     Waited::Exit => {}
-                    _ => {}
+                    Waited::Service | _ => {}
                 }
                 fields.extend([
                     Field::new("timeout_seconds", *seconds),
@@ -175,6 +177,7 @@ impl Failure for RunFailure {
                 number,
                 pid,
                 log,
+                ..
             } => vec![
                 Field::new("workspace", workspace),
                 Field::new("process", process),

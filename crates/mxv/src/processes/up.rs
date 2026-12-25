@@ -8,7 +8,7 @@ use multiverse::{BuildsPassed, Manifest, SyncMode, UpOutcome, Workspace, Workspa
 use super::building::{Building, Interrupted};
 use super::down::stop_every;
 use super::grant_question::ask_first;
-use super::manifest::required_manifest;
+use super::manifest::{required_manifest, start_warnings};
 use super::started::{not_started, started};
 use super::{Context, Started, context, sync_proxy};
 use crate::cli::ProcessesArgs;
@@ -62,6 +62,8 @@ pub(crate) fn up(
     context.mark(&lock)?;
     let manifest = required_manifest(&context)?;
     context.processes = selection(&context.workspace, &manifest, &context.processes);
+    // The warnings come first, so a long or failing build cannot hide them.
+    crate::warn(&start_warnings(&context.workspace, &manifest));
     let mut building = Building::new(environment);
     let passed = match building.build(&mut context, &lock, &manifest)? {
         Ok(passed) => passed,
@@ -84,7 +86,7 @@ pub(crate) fn up(
 /// `passed` proves that their builds passed. `named` is what the command
 /// line named, which narrows the reclaim mark once they start. `command`
 /// is the command that starts them, `up` or `restart`.
-fn start(
+pub(super) fn start(
     context: &mut Context,
     passed: BuildsPassed<'_>,
     manifest: &Manifest,
@@ -161,12 +163,14 @@ fn start(
             code,
             signal,
             log,
+            started_by,
         } => Err(RunFailure::Exited {
             workspace,
             process,
             code,
             signal,
             log: log.map(PathBuf::into_boxed_path),
+            started_by,
         }
         .into()),
         UpOutcome::ForeignListener {
@@ -175,6 +179,8 @@ fn start(
             number,
             pid,
             log,
+            started_by,
+            needed_by,
         } => Err(RunFailure::ForeignListener {
             workspace,
             process,
@@ -182,6 +188,8 @@ fn start(
             number,
             pid,
             log: log.map(PathBuf::into_boxed_path),
+            started_by,
+            needed_by,
         }
         .into()),
         UpOutcome::DetachedListener {
@@ -204,12 +212,16 @@ fn start(
             waited,
             timeout,
             log,
+            started_by,
+            needed_by,
         } => Err(RunFailure::NotReady {
             workspace,
             process,
             waited: Box::new(waited),
             seconds: timeout.as_secs(),
             log: log.map(PathBuf::into_boxed_path),
+            started_by,
+            needed_by,
         }
         .into()),
     }
@@ -237,6 +249,8 @@ pub(crate) fn restart(
     ask_first(output, &context, |_| context.processes.clone())?;
     let lock = context.lock_live()?;
     context.mark(&lock)?;
+    // The warnings come first, so a long or failing build cannot hide them.
+    crate::warn(&start_warnings(&context.workspace, &manifest));
     let mut building = Building::new(environment);
     let passed = match building.build(&mut context, &lock, &manifest)? {
         Ok(passed) => passed,

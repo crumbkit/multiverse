@@ -5,8 +5,10 @@ use phase::{AppOutcome, Report, Selection, Target, WorkspaceId};
 
 use super::started_from_nothing;
 use crate::clock;
+use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
 use crate::printable::printable;
+use crate::record::Workspace;
 use crate::runs::{ProcessNote, Runs};
 
 impl Runs {
@@ -17,7 +19,8 @@ impl Runs {
     /// `mxv down` stops what the warnings name.
     pub(super) fn roll_back_phase(
         &self,
-        workspace: &WorkspaceName,
+        workspace: &Workspace,
+        manifest: &Manifest,
         id: &WorkspaceId,
         report: &Report,
     ) -> Vec<ProcessNote> {
@@ -30,18 +33,23 @@ impl Runs {
             .phase
             .down(id, &Selection::only(started.clone()), deadline)
             .map_err(|error| error.to_string());
-        unstopped(workspace, &started, down)
+        unstopped(&workspace.name, &started, down, |unit| {
+            self.dependants(workspace, manifest, id, unit)
+        })
     }
 }
 
 /// Returns a warning for each app of `started`, of the workspace
 /// `workspace`, that `down` did not stop: every one when `down` holds the
 /// reason that phase could not stop them, and otherwise each one whose
-/// outcome says that it may still run.
+/// outcome says that it may still run. `dependants` gives the running units
+/// that depend on a unit, which the `mxv down` of the warning names too,
+/// because it keeps a unit that a running one needs.
 pub(super) fn unstopped(
     workspace: &WorkspaceName,
     started: &[Target],
     down: Result<Report, String>,
+    dependants: impl Fn(&str) -> Vec<String>,
 ) -> Vec<ProcessNote> {
     started
         .iter()
@@ -51,11 +59,23 @@ pub(super) fn unstopped(
                 Ok(report) => left_running(report, target)?,
             };
             let unit = target.app.as_str();
+            let by = dependants(unit);
+            let (named, stops) = if by.is_empty() {
+                (unit.to_owned(), "stops it".to_owned())
+            } else {
+                (
+                    format!("{} {unit}", by.join(" ")),
+                    format!(
+                        "stops it and the running units that depend on it: {}",
+                        by.join(", ")
+                    ),
+                )
+            };
             Some(ProcessNote::NotStopped {
                 unit: unit.to_owned(),
                 message: format!(
-                    "mxv up started {unit} and could not stop it after the failure: {}; \
-                     `mxv down -w {workspace} {unit}` stops it",
+                    "mxv started {unit} and could not stop it after the failure: {}; \
+                     `mxv down -w {workspace} {named}` {stops}",
                     printable(&reason)
                 ),
             })

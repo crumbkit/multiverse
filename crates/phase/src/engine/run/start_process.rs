@@ -7,6 +7,7 @@
 //! launches onto its list of what it started before it records the
 //! process.
 
+use crate::engine::host::follow::length;
 use crate::engine::run::drift::Recorded;
 use crate::engine::run::launch::NO_KEEPER;
 use crate::engine::run::ports::{
@@ -17,7 +18,7 @@ use crate::engine::run::{Begun, Op};
 use crate::env::AppliedEnvironment;
 use crate::error::PhaseError;
 use crate::plan::{AppPlan, ProcessKind, ProcessPlan, RunnerKind};
-use crate::record::run::{Ended, Exit, Launching, ObjectKey, Ready, Started};
+use crate::record::run::{Ended, Exit, Launching, Listen, ObjectKey, Ready, Started};
 use crate::report::{Note, StartProblem};
 use crate::sandbox::{self, Platform};
 
@@ -30,13 +31,17 @@ pub(super) enum Step {
     /// A process that ran from another plan was stopped, and the process
     /// that replaced it is ready.
     Restarted,
-    /// The process was already running and is left alone.
+    /// The process was already running, and ready or now ready, and is left
+    /// alone.
     AlreadyRunning,
     /// A process that phase started survived an earlier stop, so phase
     /// leaves it and starts nothing in its place.
     Left,
     /// The process failed to start for this reason.
     Failed(StartProblem),
+    /// A running process that an earlier operation started did not become
+    /// ready for this reason. This operation did not stop it.
+    Unready(StartProblem),
     /// A deadline passed, so phase does not know whether it is running.
     Uncertain,
     /// The caller cancelled the start.
@@ -61,7 +66,6 @@ impl Op<'_, '_> {
         environment: Option<Box<dyn AppliedEnvironment>>,
         notes: &mut Vec<Note>,
     ) -> Result<Step, PhaseError> {
-        let host = self.engine.host;
         let mut environment = environment;
         let mut replaces = None;
         match self.recorded(app, process) {
@@ -72,35 +76,17 @@ impl Op<'_, '_> {
             Ok(Recorded::Ours) if matches!(process.kind, ProcessKind::Oneshot { .. }) => {
                 return Ok(Step::Left);
             }
-            Ok(Recorded::Ours) => {
-                let Some(note) = self.drift(app, process) else {
-                    return Ok(Step::AlreadyRunning);
-                };
-                // The environment is resolved before the stop, so a
-                // resolver that fails leaves the running process alone, as
-                // it leaves a container that `up` would replace.
-                if environment.is_none() {
-                    environment = Some(
-                        crate::env::resolve_required(
-                            self.env,
-                            &app.name,
-                            process,
-                            self.deadlines.ready,
-                        )
-                        .map_err(|source| PhaseError::Environment {
-                            app: app.name.clone(),
-                            source,
-                        })?,
-                    );
+            Ok(Recorded::Ours) => match self.drift(app, process) {
+                Some(note) => match self.stop_for_change(app, process, &mut environment, notes)? {
+                    Some(step) => return Ok(step),
+                    None => replaces = Some(note),
+                },
+                None => {
+                    if let Some(step) = self.finish_start(app, process, notes)? {
+                        return Ok(step);
+                    }
                 }
-                if let Some(step) = self.refused_before_stop(app, process) {
-                    return Ok(step);
-                }
-                if let Some(step) = self.stop_drifted(app, process, notes)? {
-                    return Ok(step);
-                }
-                replaces = Some(note);
-            }
+            },
             Ok(Recorded::Left) => return Ok(Step::Left),
             Ok(Recorded::Unverified(group)) => {
                 notes.push(Note::group_unverified(process.name.clone(), group));
@@ -144,6 +130,11 @@ impl Op<'_, '_> {
                 restart: process.restart.clone(),
                 sandbox: sandbox::sandboxing(app, &sandbox::platform()),
                 oneshot: self.oneshot_launch(app, process),
+                log_start: length(
+                    &self
+                        .engine
+                        .log_path(&self.workspace, &app.name, &process.name),
+                ),
             },
         )?;
         let (keeper, started, end, lines) =
@@ -189,22 +180,10 @@ impl Op<'_, '_> {
                 Ended::by_itself(exit),
             )?;
         }
-        if let (Step::Ready, Some(listen)) = (&step, &listen) {
-            match port_holder(host, started.group, listen.port, LookupFailed::Report) {
-                PortHolder::Free | PortHolder::Group(_) => {}
-                PortHolder::Other(Some(pid)) => {
-                    return Ok(Step::Failed(StartProblem::foreign_listener(
-                        listen.name.clone(),
-                        vec![pid],
-                    )));
-                }
-                PortHolder::Other(None) => notes.push(Note::listener_unknown(
-                    process.name.clone(),
-                    listen.name.clone(),
-                    UNREADABLE_HOLDER.to_owned(),
-                )),
-                PortHolder::Unknown(error) => notes.push(listener_unknown(process, listen, &error)),
-            }
+        if let (Step::Ready, Some(listen)) = (&step, &listen)
+            && let Some(problem) = self.foreign_listener(process, listen, started.group, notes)
+        {
+            return Ok(Step::Failed(problem));
         }
         if matches!(step, Step::Ready) {
             // The process has no restarts yet. A restart by the keeper
@@ -224,6 +203,68 @@ impl Op<'_, '_> {
             }
         }
         Ok(step)
+    }
+
+    /// Stops the running `process` of `app`, whose part of the plan changed,
+    /// and leaves its new environment in `environment`. It returns the step
+    /// that ends the start, or `None` once nothing of the process is left.
+    ///
+    /// The environment is resolved before the stop, so a resolver that fails
+    /// leaves the running process alone, as it leaves a container that `up`
+    /// would replace.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhaseError::Environment`] when the environment cannot be
+    /// resolved, and the errors of the stop.
+    fn stop_for_change(
+        &mut self,
+        app: &AppPlan,
+        process: &ProcessPlan,
+        environment: &mut Option<Box<dyn AppliedEnvironment>>,
+        notes: &mut Vec<Note>,
+    ) -> Result<Option<Step>, PhaseError> {
+        if environment.is_none() {
+            *environment = Some(
+                crate::env::resolve_required(self.env, &app.name, process, self.deadlines.ready)
+                    .map_err(|source| PhaseError::Environment {
+                        app: app.name.clone(),
+                        source,
+                    })?,
+            );
+        }
+        if let Some(step) = self.refused_before_stop(app, process) {
+            return Ok(Some(step));
+        }
+        self.stop_drifted(app, process, notes)
+    }
+
+    /// Returns why the ready `process`, which runs in the group `group`,
+    /// failed to start: another process listens on its port `listen`. It
+    /// notes a listener that phase cannot find.
+    pub(super) fn foreign_listener(
+        &self,
+        process: &ProcessPlan,
+        listen: &Listen,
+        group: u32,
+        notes: &mut Vec<Note>,
+    ) -> Option<StartProblem> {
+        match port_holder(self.engine.host, group, listen.port, LookupFailed::Report) {
+            PortHolder::Free | PortHolder::Group(_) => {}
+            PortHolder::Other(Some(pid)) => {
+                return Some(StartProblem::foreign_listener(
+                    listen.name.clone(),
+                    vec![pid],
+                ));
+            }
+            PortHolder::Other(None) => notes.push(Note::listener_unknown(
+                process.name.clone(),
+                listen.name.clone(),
+                UNREADABLE_HOLDER.to_owned(),
+            )),
+            PortHolder::Unknown(error) => notes.push(listener_unknown(process, listen, &error)),
+        }
+        None
     }
 
     /// Returns the step that ends the start of the running `process` of

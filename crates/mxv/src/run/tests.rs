@@ -4,8 +4,9 @@ use std::path::Path;
 use clap::Parser as _;
 use multiverse::{Manifest, MiseListing, MiseTaskName, TaskHome, TaskName};
 
+use super::ready::info_line;
 use super::resolve::names;
-use super::{Home, SharedTask, TaskFailure, TaskRef, info_line, resolve};
+use super::{Home, SharedTask, TaskFailure, TaskRef, resolve};
 use crate::cli::{Cli, RunArgs, Verb};
 use crate::failures::rendered;
 

@@ -9,6 +9,7 @@ use std::io;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime};
 
 use tempfile::TempDir;
@@ -17,6 +18,7 @@ use super::{Engine, Settings};
 
 mod drift;
 mod oneshot;
+mod pending;
 use crate::cancel::Cancel;
 use crate::clock::now;
 use crate::engine::containers::{
@@ -25,7 +27,7 @@ use crate::engine::containers::{
 };
 use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped};
 use crate::engine::keeper::{AppEnd, BeforeGo, Failed, KeeperCommand, Kept, Launch};
-use crate::engine::probe::LogLines;
+use crate::engine::probe::{FollowedLog, LogLines};
 use crate::env::{AppliedEnvironment, EnvironmentError, EnvironmentSource};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName};
@@ -111,6 +113,15 @@ struct HostState {
     leaderless: BTreeSet<u32>,
     /// The log lines that each log file's follower hands over, by file name.
     logs: BTreeMap<String, Vec<String>>,
+    /// How many looks at a process from now find every process that runs
+    /// now still running, and the pids that are gone after them, or `None`
+    /// when a look ends nothing.
+    gone_after_looks: Option<(u32, BTreeSet<u32>)>,
+    /// The position of each log that the engine followed from one.
+    followed_after: Vec<u64>,
+    /// Hears of each follow of a log, which the engine makes only while it
+    /// holds the lifecycle lock.
+    follows: Option<Sender<()>>,
     /// What listens on each port.
     listeners: BTreeMap<u16, Listener>,
     /// The run record as it was at each launch.
@@ -136,6 +147,19 @@ impl FakeHost {
         let mut state = self.state.borrow_mut();
         let (_, app) = state.pids[name];
         state.alive.remove(&app);
+    }
+
+    /// Ends the app of `name`, and its keeper too unless `keep_keeper`, once
+    /// `looks` more looks at a process have found them running.
+    fn ends_after_looks(&self, name: &str, looks: u32, keep_keeper: bool) {
+        let mut state = self.state.borrow_mut();
+        let (keeper, app) = state.pids[name];
+        let gone = if keep_keeper {
+            BTreeSet::from([app])
+        } else {
+            BTreeSet::from([app, keeper])
+        };
+        state.gone_after_looks = Some((looks, gone));
     }
 
     /// Ends the app of `name` and leaves members in its group, and ends
@@ -298,7 +322,12 @@ impl HostRunner for FakeHost {
     }
 
     fn identity(&self, process: &HostProcess) -> Result<Identity, PhaseError> {
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
+        match state.gone_after_looks.take() {
+            Some((0, gone)) => state.alive.retain(|pid| !gone.contains(pid)),
+            Some((looks, gone)) => state.gone_after_looks = Some((looks - 1, gone)),
+            None => {}
+        }
         Ok(if state.alive.contains(&process.pid) {
             Identity::Ours
         } else if state.leaderless.contains(&process.pid) {
@@ -308,7 +337,11 @@ impl HostRunner for FakeHost {
         })
     }
 
-    fn follow_log(&self, log: &Path) -> Result<Box<dyn LogLines + Send>, PhaseError> {
+    fn follow_log(&self, log: &Path, position: u64) -> Result<FollowedLog, PhaseError> {
+        self.state.borrow_mut().followed_after.push(position);
+        if let Some(follows) = &self.state.borrow().follows {
+            follows.send(()).unwrap();
+        }
         let name = log.file_name().unwrap().to_string_lossy().into_owned();
         let lines = self
             .state

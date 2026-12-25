@@ -13,12 +13,14 @@ use std::process::ExitCode;
 use crumbkit::{Document, Run};
 use multiverse::{BuildEnd, BuildStop, BuildsPassed, Manifest, WorkspaceLock};
 
-use super::manifest::start_warnings;
 use super::{Context, Started};
 use crate::admission::Deadband;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::run_failures::RunFailure;
+
+#[cfg(test)]
+mod tests;
 
 /// The signal that interrupted a command's builds or the start of its
 /// units, which ends mxv with 128 plus its number and prints no document.
@@ -26,6 +28,15 @@ use crate::run_failures::RunFailure;
 pub(crate) struct Interrupted {
     /// The signal's number.
     signal: i32,
+}
+
+impl Interrupted {
+    /// Notes the interruption in the usage log and returns the exit code
+    /// that mxv ends with, 128 plus the signal's number.
+    pub(crate) fn finish(self) -> ExitCode {
+        crumbkit::events::interrupted();
+        crumbkit::events::ended(u8::try_from(128 + self.signal).unwrap_or(u8::MAX), None)
+    }
 }
 
 /// Prints `result` as [`crumbkit::finish`] does, or ends with 128 plus the
@@ -36,10 +47,7 @@ pub(crate) fn finish_interruptible(
     result: Result<Result<Started, Interrupted>, crumbkit::Error>,
 ) -> ExitCode {
     match result {
-        Ok(Err(Interrupted { signal })) => {
-            crumbkit::events::interrupted();
-            crumbkit::events::ended(u8::try_from(128 + signal).unwrap_or(u8::MAX), None)
-        }
+        Ok(Err(interrupted)) => interrupted.finish(),
         Ok(Ok(rows)) => crumbkit::finish(output, document, Ok::<_, crumbkit::Error>(rows)),
         Err(error) => crumbkit::finish(output, document, Err::<Started, _>(error)),
     }
@@ -73,8 +81,6 @@ impl Building {
         lock: &'lock WorkspaceLock,
         manifest: &Manifest,
     ) -> Result<Result<BuildsPassed<'lock>, Interrupted>, crumbkit::Error> {
-        // The warnings come first, so a long or failing build cannot hide them.
-        crate::warn(&start_warnings(&context.workspace, manifest));
         let workspace = context.workspace.name.to_string();
         let end = context
             .runs
@@ -158,5 +164,27 @@ impl Building {
             (Some(signal), Err(_)) => Ok(Err(Interrupted { signal })),
             (None, Err(error)) => Err(error),
         }
+    }
+
+    /// Closes the work as [`Building::started`] does, for a command that
+    /// goes on to run a task. Any signal is returned in place of `result`,
+    /// also one that arrived after every unit had started, because the
+    /// person asked mxv to stop and the task must not run.
+    pub(super) fn started_for_task<T>(
+        mut self,
+        result: Result<T, crumbkit::Error>,
+    ) -> Result<Result<T, Interrupted>, crumbkit::Error> {
+        unless_interrupted(self.admission.interrupted(), result)
+    }
+}
+
+/// Returns the interruption by `signal`, or `result` when it is `None`.
+fn unless_interrupted<T>(
+    signal: Option<i32>,
+    result: Result<T, crumbkit::Error>,
+) -> Result<Result<T, Interrupted>, crumbkit::Error> {
+    match signal {
+        Some(signal) => Ok(Err(Interrupted { signal })),
+        None => result.map(Ok),
     }
 }

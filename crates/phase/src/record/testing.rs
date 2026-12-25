@@ -13,7 +13,7 @@ use rustix::process::Signal;
 use crate::engine::container::{ContainerState, Identity as WorkspaceIdentity};
 use crate::engine::host::{Holder, HostRunner, HostStop, HostStopped};
 use crate::engine::keeper::{BeforeGo, Failed, Kept, Launch};
-use crate::engine::probe::LogLines;
+use crate::engine::probe::FollowedLog;
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::record::docker::{
@@ -334,7 +334,7 @@ impl HostRunner for FakeProcesses {
         process::identify(self, host)
     }
 
-    fn follow_log(&self, _log: &std::path::Path) -> Result<Box<dyn LogLines + Send>, PhaseError> {
+    fn follow_log(&self, _: &std::path::Path, _: u64) -> Result<FollowedLog, PhaseError> {
         Err(PhaseError::ProcessTable {
             message: "the fake process table follows no log".to_owned(),
         })

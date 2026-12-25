@@ -40,9 +40,9 @@ pub(super) enum Note {
     /// no process or this one.
     Started(HostProcess),
     /// The keeper restarted the app as the first process, after the
-    /// second, after this many restarts in all. It applies when the entry
-    /// names either process.
-    Restarted(HostProcess, HostProcess, u32),
+    /// second, after this many restarts in all, when the app's log held
+    /// this many bytes. It applies when the entry names either process.
+    Restarted(HostProcess, HostProcess, u32, u64),
     /// The app, which has no readiness probe, outlasted its start grace as
     /// this process after a restart, so it is ready as the readiness says.
     /// It applies when the entry names this process as running.
@@ -82,7 +82,7 @@ impl Note {
                 | Self::Stopped(host, _),
                 Some(recorded),
             ) => host == recorded,
-            (Self::Restarted(host, previous, _), Some(recorded)) => {
+            (Self::Restarted(host, previous, ..), Some(recorded)) => {
                 host == recorded || previous == recorded
             }
             (
@@ -172,9 +172,18 @@ impl Recorder {
     }
 
     /// Records that the keeper restarted the app as `host` after
-    /// `previous`, after `restarts` restarts in all.
-    pub(crate) fn restarted(&self, host: HostProcess, previous: HostProcess, restarts: u32) {
-        let _ = self.notes.send(Note::Restarted(host, previous, restarts));
+    /// `previous`, after `restarts` restarts in all, when the app's log held
+    /// `log_start` bytes.
+    pub(crate) fn restarted(
+        &self,
+        host: HostProcess,
+        previous: HostProcess,
+        restarts: u32,
+        log_start: u64,
+    ) {
+        let _ = self
+            .notes
+            .send(Note::Restarted(host, previous, restarts, log_start));
     }
 
     /// Records that the app, which has no readiness probe, is ready as
@@ -292,7 +301,9 @@ fn write(
         }
         let written = match current {
             Note::Started(host) => journal.started(key, Started::Host(host)),
-            Note::Restarted(host, _, restarts) => journal.restarted(key, host, restarts),
+            Note::Restarted(host, _, restarts, log_start) => {
+                journal.restarted(key, host, restarts, log_start)
+            }
             Note::Ready(_, ready) => journal.ready(key, ready),
             Note::Stopping(_) => journal.stopping(key),
             Note::Ending(_, ended) => journal.ending(key, ended),

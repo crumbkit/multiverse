@@ -189,7 +189,7 @@ esac
     /// phase's sweep deletes.
     fn plant_run_record(&self, id: &str) {
         let record = json!({
-            "schema": "phase/run/v6",
+            "schema": "phase/run/v7",
             "workspace": id,
             "plan_hash": "0".repeat(64),
             "keepers": [],
