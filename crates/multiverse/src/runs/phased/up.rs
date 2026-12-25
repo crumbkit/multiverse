@@ -124,6 +124,7 @@ impl Runs {
                     ..
                 },
             cancel,
+            built: _,
         } = passed;
         lock.check(&workspace.name)?;
         let selected = match manifest.selection(names) {

@@ -762,6 +762,34 @@ fn up_of_services_alone_reads_no_secret_and_prints_no_line_about_one() {
 }
 
 #[test]
+fn an_aws_profile_is_read_again_after_a_build() {
+    let source = "[secrets.AWS_ACCESS_KEY_ID]\nsource = \"aws-profile\"\nprofile = \"deploy\"\n";
+    let spec = "[variables.AWS_ACCESS_KEY_ID]\npurpose = \"One.\"\ntype = \"string\"\nunset = \"required\"\nshow = \"withheld\"\nsource = \"secret\"\n";
+    let setup = Setup::new(
+        &[&reader("api", ""), source].concat(),
+        &[("api", spec.to_owned())],
+    );
+    setup.approve(&[]);
+    // The profile gives the number of events so far, which a build raises.
+    let (aws, events) = (setup.root().join("bin/aws"), setup.root().join("events"));
+    let count = format!(
+        "$(cat '{}' 2>/dev/null | wc -l | tr -d ' ')",
+        events.display()
+    );
+    let script = format!(
+        "#!/bin/sh\nprintf '{{\"AccessKeyId\": \"key-%s\", \"SecretAccessKey\": \"none\"}}' \"{count}\"\n"
+    );
+    fs::write(&aws, script).unwrap();
+    fs::set_permissions(&aws, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let up = setup.mxv(&["up", "-w", NAME]);
+
+    assert_eq!(up.code, 0, "{}", up.document);
+    let seen = fs::read_to_string(setup.checkout().join("api.env")).unwrap();
+    assert!(seen.contains("AWS_ACCESS_KEY_ID=key-1\n"), "{seen}");
+}
+
+#[test]
 fn startable_after_reclaim_treats_the_marked_units_as_named() {
     let setup = two_with_dependencies();
     let store = Store::new(setup.root().join("state/mxv/workspaces"));

@@ -16,7 +16,7 @@ use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::Built;
 use crate::phase_plan::secrets::{
-    HostReader, Resolved, SecretFailure, SecretValues, UnitSecrets, Unlock,
+    HostReader, Resolved, SecretFailure, SecretValues, UnitSecrets, Unlock, renew,
 };
 use crate::record::Workspace;
 use crate::runs::phased::grants::place_of;
@@ -202,7 +202,9 @@ impl Runs {
     /// ended, before anything stops or starts. A unit that ran when its secrets
     /// were to be read and that has ended since is read now, under what is left
     /// of the command's wait, and one that cannot be read joins the units that
-    /// do not start.
+    /// do not start. When a build ran, the credentials of each AWS profile are
+    /// read again, because they expire, and the first ones stay when that
+    /// fails.
     ///
     /// A host calls it while its own signal handling lets a signal end the
     /// program, because a person may have to unlock 1Password again. Without
@@ -230,9 +232,12 @@ impl Runs {
             return Ok(());
         };
         let BuildsPassed {
-            secrets, withheld, ..
+            secrets,
+            withheld,
+            built,
+            ..
         } = passed;
-        if secrets.unread.is_empty() {
+        if secrets.unread.is_empty() && !*built {
             return Ok(());
         }
         let (id, plan) = self.prepared(store, workspace, manifest)?;
@@ -249,13 +254,14 @@ impl Runs {
         };
         let units = self.unit_secrets(workspace, &id, manifest, &reading.startable(withheld));
         let left = self.left_alone(&plan, starting);
-        let ended: Vec<UnitSecrets> = units
-            .into_iter()
-            .filter(|unit| {
+        let (ended, others): (Vec<UnitSecrets>, Vec<UnitSecrets>) =
+            units.into_iter().partition(|unit| {
                 let app = app(unit.unit());
                 app.is_some_and(|app| secrets.unread.contains_key(&app) && !left.contains(&app))
-            })
-            .collect();
+            });
+        if *built {
+            self.renew_profiles(&reading, &others, secrets);
+        }
         if !ended.is_empty() {
             secrets
                 .unread
@@ -270,6 +276,30 @@ impl Runs {
             );
         }
         Ok(())
+    }
+
+    /// Reads the AWS profiles of `units` again, and keeps the first credentials
+    /// of a profile that gives none now.
+    fn renew_profiles(
+        &self,
+        reading: &Reading<'_>,
+        units: &[UnitSecrets],
+        secrets: &mut ReadSecrets,
+    ) {
+        let (scope, _) = grant_scope(reading.workspace, reading.id);
+        let Ok(granted) = self.phase.secrets_granted(&scope) else {
+            return;
+        };
+        let host = HostReader::new(&self.caller);
+        for unit in units {
+            let Some(app) = app(unit.unit()) else {
+                continue;
+            };
+            if let Some(values) = secrets.values.of_mut(&app) {
+                let allowed = allowed(reading, granted.as_ref(), &app, unit);
+                renew(unit, &host, &allowed, values);
+            }
+        }
     }
 }
 

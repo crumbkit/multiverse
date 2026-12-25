@@ -102,6 +102,8 @@ pub struct BuildsPassed<'lock> {
     pub(super) withheld: Vec<SecretFailure>,
     /// The secrets of the units that start, which go when `up` ends.
     pub(super) secrets: ReadSecrets,
+    /// Whether a build ran, so that what was read before may be stale.
+    pub(super) built: bool,
     /// The cancel flag that the builds watched, which `up` passes to phase,
     /// so a person who interrupts `up` while it starts the units stops what
     /// it started.
@@ -218,7 +220,7 @@ impl Runs {
         }
         let steps = steps(manifest, &ready.startable);
         let (Some(first), Some(built)) = (steps.first(), built) else {
-            return Ok(BuildEnd::Passed(ready.passed(lock, cancel)));
+            return Ok(BuildEnd::Passed(ready.passed(lock, cancel, false)));
         };
         let inputs = self.inputs(workspace, &id, manifest);
         let directory = manifest
@@ -270,7 +272,7 @@ impl Runs {
                 why,
             });
         }
-        Ok(BuildEnd::Passed(ready.passed(lock, cancel)))
+        Ok(BuildEnd::Passed(ready.passed(lock, cancel, true)))
     }
 
     /// Returns the end of a command whose every named unit is one of
@@ -312,12 +314,18 @@ impl Ready {
             && selected.backends.is_empty()
     }
 
-    /// Returns the proof that the builds passed.
-    fn passed<'lock>(self, lock: &'lock WorkspaceLock, cancel: &Cancel) -> BuildsPassed<'lock> {
+    /// Returns the proof that the builds passed, `built` when one ran.
+    fn passed<'lock>(
+        self,
+        lock: &'lock WorkspaceLock,
+        cancel: &Cancel,
+        built: bool,
+    ) -> BuildsPassed<'lock> {
         BuildsPassed {
             lock,
             withheld: self.withheld,
             secrets: self.secrets,
+            built,
             cancel: cancel.clone(),
         }
     }

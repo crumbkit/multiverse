@@ -52,6 +52,7 @@ use crate::needs::{SecretKind, SecretVariable};
 mod applied;
 mod declared;
 mod problem;
+mod renewed;
 mod reparsed;
 mod scratch;
 mod sources;
@@ -69,6 +70,7 @@ pub(crate) use declared::{of_unit, set_in_manifest};
 #[cfg(test)]
 use problem::describe;
 pub use problem::{KeychainItem, SecretFailure, SecretProblem};
+pub(crate) use renewed::renew;
 #[cfg(test)]
 use reparsed::with_chosen;
 pub use scratch::KeychainPlace;

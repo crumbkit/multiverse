@@ -34,6 +34,11 @@ impl SecretValues {
         self.values.insert(app, values);
     }
 
+    /// Returns the values of `app`, or `None` when it has none.
+    pub(crate) fn of_mut(&mut self, app: &AppName) -> Option<&mut Vec<(String, Secret)>> {
+        self.values.get_mut(app)
+    }
+
     /// Drops the values of each app that `starts` leaves out.
     pub(crate) fn keep(&mut self, starts: &[AppName]) {
         self.values.retain(|app, _| starts.contains(app));
