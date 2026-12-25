@@ -1,0 +1,276 @@
+//! Builds the [`SandboxSpec`] of one process from its app's permissions,
+//! and creates the app's own directories.
+//!
+//! The engine calls it before the process starts. `launch.rs` later applies
+//! the spec in the launcher, and `capabilities.rs` turns the spec into the
+//! rules that nono enforces, so this module applies nothing.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use super::protected::{HOME_METADATA, Protected, always_protected};
+use super::system_paths::{
+    DEVELOPER_BUNDLES, DEVELOPER_DIR_LINK, DEVELOPER_TOOLS, SYSTEM_DENY, add_toolchain,
+    developer_dir, homebrew_deny, homebrew_prefix, system_read, toolchain,
+};
+use super::verify::{check, create_dir_nofollow, is_profile_path, shared_ancestor};
+use super::{Launcher, SandboxError, SandboxSpec, canonical, program};
+use crate::name::{AppName, WorkspaceId};
+use crate::plan::{AppPlan, Permissions, ProcessPlan, STATE};
+use crate::source::Source;
+
+/// The paths of one workspace that the host program gives the plan: the
+/// workspace's own directory, which holds every checkout, and the paths of
+/// the workspace that a sandboxed app may never read or write, such as its
+/// manifest. They are not part of the plan's digest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WorkspacePaths {
+    /// The workspace's own directory, or `None` when the host program gave
+    /// none, and phase takes the parent of each checkout instead.
+    pub(crate) dir: Option<PathBuf>,
+    /// The workspace's protected paths.
+    pub(crate) protected: Vec<PathBuf>,
+}
+
+/// What the engine knows when it builds a process's sandbox, besides the
+/// plan.
+#[derive(Clone, Debug)]
+pub(crate) struct Context<'a> {
+    /// phase's state directory.
+    pub(crate) state_dir: &'a Path,
+    /// The workspace's stable id.
+    pub(crate) workspace: &'a WorkspaceId,
+    /// The workspace's own directory and protected paths.
+    pub(crate) workspace_paths: &'a WorkspacePaths,
+    /// The value of `PATH` that keepers and apps inherit, or `None`.
+    pub(crate) path: Option<&'a str>,
+    /// The value of `HOME` that keepers and apps inherit, or `None`.
+    pub(crate) home: Option<&'a Path>,
+    /// The paths that the host program protects, such as its own state and
+    /// data directories.
+    pub(crate) protected: &'a [PathBuf],
+    /// The loopback ports that the apps of the app's `connect` serve.
+    pub(crate) connect: BTreeSet<u16>,
+    /// The program that runs the launcher.
+    pub(crate) launcher: Launcher,
+}
+
+/// The directories that an app may always write, under phase's state
+/// directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AppDirs {
+    /// The directory that holds both, `apps/<workspace>/<app>`.
+    pub(crate) base: PathBuf,
+    /// The app's state directory, which `$STATE` names.
+    pub(crate) state: PathBuf,
+    /// The app's temporary directory.
+    pub(crate) tmp: PathBuf,
+}
+
+impl AppDirs {
+    /// Returns the directories of `app` in `workspace` under `state_dir`:
+    /// `apps/<workspace>/<app>/state` and `.../tmp`. `state_dir` is
+    /// resolved, so no name of the paths below it is a symbolic link that
+    /// phase made.
+    pub(crate) fn of(state_dir: &Path, workspace: &WorkspaceId, app: &AppName) -> Self {
+        let base = canonical(state_dir)
+            .join("apps")
+            .join(workspace.to_string())
+            .join(app.as_str());
+        Self {
+            state: base.join("state"),
+            tmp: base.join("tmp"),
+            base,
+        }
+    }
+
+    /// Creates both directories and sets them readable only by the user,
+    /// also when they exist already. It refuses a directory when any name
+    /// of its path is a symbolic link, and never changes the mode of a
+    /// link's target.
+    pub(crate) fn create(&self) -> Result<(), SandboxError> {
+        for dir in [&self.state, &self.tmp] {
+            let unusable = |error: std::io::Error| SandboxError::Unusable {
+                path: dir.clone(),
+                reason: error.to_string(),
+            };
+            let opened = create_dir_nofollow(dir).map_err(unusable)?;
+            rustix::fs::fchmod(&opened, rustix::fs::Mode::from_raw_mode(0o700))
+                .map_err(|errno| unusable(errno.into()))?;
+        }
+        Ok(())
+    }
+}
+
+/// Returns the sandbox of `process` of the host `app`, whose permissions
+/// are `permissions`, after creating the app's own directories.
+///
+/// # Errors
+///
+/// Returns a [`SandboxError`] when the app runs from a release or from the
+/// workspace's own directory, an allowed path reaches a protected one, a
+/// writable path reaches one the app may only read, a path cannot be used
+/// or held, or the launcher cannot be named.
+pub(crate) fn spec(
+    app: &AppPlan,
+    process: &ProcessPlan,
+    permissions: &Permissions,
+    context: &Context<'_>,
+) -> Result<SandboxSpec, SandboxError> {
+    let Source::Checkout { dir, .. } = &app.source else {
+        return Err(SandboxError::Release);
+    };
+    let checkout = canonical(dir);
+    let workspace_dir = context
+        .workspace_paths
+        .dir
+        .as_deref()
+        .map(canonical)
+        .or_else(|| checkout.parent().map(Path::to_path_buf));
+    if workspace_dir.as_ref() == Some(&checkout) {
+        return Err(SandboxError::WorkspaceRoot(checkout));
+    }
+    let dirs = AppDirs::of(context.state_dir, context.workspace, &app.name);
+    let mut protected = always_protected(context.home);
+    // The app's own state and tmp directories lie inside phase's state
+    // directory, which is protected apart from them. Their parent stays
+    // protected, so the app cannot replace either with a symbolic link.
+    let own: [&Path; 2] = [&dirs.state, &dirs.tmp];
+    protected.push(Protected::except(context.state_dir, &own));
+    // The host program may protect a directory that holds phase's state,
+    // as mxv protects its state directory, so its protection also leaves
+    // out the app's own directories.
+    protected.extend(
+        context
+            .protected
+            .iter()
+            .chain(&context.workspace_paths.protected)
+            .map(|path| Protected::except(path, &own)),
+    );
+    if let Some(workspace) = &workspace_dir {
+        protected.push(Protected::except(workspace, &[&checkout]));
+    }
+    let reaches = |path: &Path| protected.iter().any(|found| found.reached_by(path));
+    let mut write: BTreeSet<PathBuf> = [canonical(&dirs.state), canonical(&dirs.tmp)].into();
+    for entry in &permissions.write {
+        write.insert(if entry == STATE {
+            canonical(&dirs.state)
+        } else {
+            canonical(&checkout.join(entry))
+        });
+    }
+    let mut read: BTreeSet<PathBuf> = system_read()
+        .iter()
+        .filter(|path| path.exists())
+        .map(|path| canonical(path))
+        .collect();
+    let bundles: Vec<PathBuf> = std::iter::once(PathBuf::from(DEVELOPER_BUNDLES))
+        .chain(context.home.map(|home| home.join("Applications")))
+        .collect();
+    let tools = [PathBuf::from(DEVELOPER_TOOLS)];
+    if let Some(dir) =
+        developer_dir(Path::new(DEVELOPER_DIR_LINK), &bundles, &tools).filter(|dir| !reaches(dir))
+    {
+        read.insert(dir);
+    }
+    read.insert(checkout.clone());
+    let mut read_only: BTreeSet<PathBuf> = BTreeSet::new();
+    for program in program::link_chain(&context.launcher.program) {
+        if let Some(parent) = program.parent() {
+            read_only.insert(canonical(parent));
+        }
+        read_only.insert(canonical(&program));
+    }
+    read_only.insert(checkout.join(".git"));
+    let mut path_dirs = Vec::new();
+    let mut metadata: BTreeSet<PathBuf> = BTreeSet::new();
+    if let Some(home) = context.home {
+        for name in HOME_METADATA {
+            metadata.insert(canonical(home).join(name));
+            metadata.insert(canonical(&home.join(name)));
+        }
+    }
+    let mut deny: BTreeSet<PathBuf> = BTreeSet::new();
+    for entry in context.path.unwrap_or_default().split(':') {
+        let entry = Path::new(entry);
+        if !entry.is_absolute() {
+            continue;
+        }
+        if let Some(prefix) = homebrew_prefix(entry) {
+            deny.extend(homebrew_deny(prefix).iter().map(|path| canonical(path)));
+        }
+        read_only.insert(canonical(entry));
+        // A `PATH` entry that reaches a protected path, such as the home
+        // directory, lets the app look nothing up in it and read nothing.
+        if !reaches(&canonical(entry)) {
+            path_dirs.push(entry.to_path_buf());
+        }
+        add_toolchain(
+            &mut read,
+            &mut read_only,
+            &mut metadata,
+            &toolchain(entry, context.home),
+            &reaches,
+        );
+    }
+    deny.extend(protected.iter().map(|found| found.path.clone()));
+    deny.extend(SYSTEM_DENY.iter().map(PathBuf::from));
+    let listen = permissions
+        .listen
+        .iter()
+        .filter_map(|port| app.ports.get(port))
+        .map(|port| port.get())
+        .collect();
+    let mut spec = SandboxSpec {
+        read,
+        write,
+        path_dirs,
+        protected,
+        read_only,
+        deny,
+        metadata,
+        listen,
+        connect: context.connect.clone(),
+        tmp: canonical(&dirs.tmp),
+        launcher: context.launcher.clone(),
+        program: None,
+    };
+    // The keeper's own program is judged against the finished spec, as an
+    // `exec`'s is, so a link the app may write cannot choose the file.
+    program::grant_keeper_program(&mut spec, &process.run)?;
+    check(&spec)?;
+    for path in &spec.write {
+        if let Some(dir) = shared_ancestor(path) {
+            return Err(SandboxError::SharedDirectory {
+                path: path.clone(),
+                dir,
+            });
+        }
+    }
+    let own = [canonical(&dirs.state), canonical(&dirs.tmp)];
+    if let Some(path) = spec
+        .write
+        .iter()
+        .find(|path| !path.starts_with(&checkout) && !own.contains(path))
+    {
+        return Err(SandboxError::OutsideCheckout {
+            path: path.clone(),
+            checkout: checkout.clone(),
+        });
+    }
+    for path in spec
+        .read
+        .iter()
+        .chain(&spec.write)
+        .chain(&spec.deny)
+        .chain(&spec.read_only)
+        .chain(&spec.path_dirs)
+        .chain(&spec.metadata)
+    {
+        if !is_profile_path(path) {
+            return Err(SandboxError::Unwritable(path.clone()));
+        }
+    }
+    dirs.create()?;
+    Ok(spec)
+}

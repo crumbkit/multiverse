@@ -1664,16 +1664,17 @@ phase/src/error.rs | system | 1 | status
 phase/src/error.rs | words | 1 | target
 phase/src/error.rs | name | 4 | user
 phase/src/error.rs | name | 4 | workspace
-phase/src/grants.rs | name | 2 | app
-phase/src/grants.rs | value | 1 | ask
-phase/src/grants.rs | words | 1 | asked.asks().join(" and ")
-phase/src/grants.rs | words | 2 | asked.heading()
-phase/src/grants.rs | value | 1 | byte
-phase/src/grants.rs | name | 1 | name
-phase/src/grants.rs | name | 1 | port
-phase/src/grants.rs | value | 4 | scope.stem()
-phase/src/grants.rs | value | 1 | self.label
-phase/src/grants.rs | words | 1 | target
+phase/src/grants.rs | value | 2 | scope.stem()
+phase/src/grants/file.rs | value | 2 | scope.stem()
+phase/src/grants/growth.rs | name | 2 | app
+phase/src/grants/growth.rs | value | 1 | ask
+phase/src/grants/growth.rs | words | 1 | asked.asks().join(" and ")
+phase/src/grants/growth.rs | words | 2 | asked.heading()
+phase/src/grants/growth.rs | name | 1 | name
+phase/src/grants/growth.rs | name | 1 | port
+phase/src/grants/growth.rs | words | 1 | target
+phase/src/grants/scope.rs | value | 1 | byte
+phase/src/grants/scope.rs | value | 1 | self.label
 phase/src/grants/secrets.rs | value | 1 | day
 phase/src/grants/secrets.rs | value | 1 | month
 phase/src/grants/secrets.rs | value | 1 | of_day % 3600 / 60
@@ -1738,13 +1739,14 @@ phase/src/report.rs | words | 1 | removed
 phase/src/report/start_problem.rs | number | 1 | code
 phase/src/report/start_problem.rs | name | 2 | port
 phase/src/report/start_problem.rs | number | 1 | signal
-phase/src/sandbox.rs | number | 1 | abi.version_string()
-phase/src/sandbox.rs | system | 1 | error
 phase/src/sandbox.rs | words | 1 | partial
-phase/src/sandbox.rs | words | 3 | reason
-phase/src/sandbox.rs | number | 1 | rustix::process::getuid().as_raw()
+phase/src/sandbox.rs | words | 1 | reason
+phase/src/sandbox/error.rs | words | 2 | reason
 phase/src/sandbox/launch.rs | system | 5 | error
 phase/src/sandbox/launch.rs | words | 1 | reason
+phase/src/sandbox/platform.rs | number | 1 | abi.version_string()
+phase/src/sandbox/platform.rs | system | 1 | error
+phase/src/sandbox/protected.rs | number | 1 | rustix::process::getuid().as_raw()
 phase/src/sandbox/seatbelt.rs | value | 1 | canonical(path).display()
 phase/src/sandbox/seatbelt.rs | value | 1 | link
 phase/src/sandbox/seatbelt.rs | value | 1 | path.display()
