@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
+use super::restore::IgnoredRestored;
 use super::*;
 use crate::testing::write;
 
