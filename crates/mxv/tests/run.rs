@@ -173,6 +173,16 @@ impl Setup {
     }
 }
 
+/// Stops the units of the workspace `triage` when it drops, for a test whose
+/// task starts a service, which outlives the task.
+struct Stops<'a>(&'a Setup);
+
+impl Drop for Stops<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.command(&["down", "-w", "triage"]).output();
+    }
+}
+
 /// How long a test waits to see that a signal had no further effect. A
 /// wrong outcome shows at once, so a short wait is enough.
 const SIGNAL_SETTLES: Duration = Duration::from_millis(1000);
@@ -249,6 +259,7 @@ fn a_declared_task_receives_the_variables_of_the_services_it_needs() {
         task("needs-nothing", "echo \"[$JOBS_QUEUE]\" > none"),
     );
     let checkout = setup.workspace("triage", Some(&manifest));
+    let _stops = Stops(&setup);
     let (exit, _, stderr) = setup.run(&["run", "-w", "triage", "needs-it"]);
     assert_eq!(exit, 0, "{stderr}");
     assert_eq!(read(&checkout.join("seen")), "set");
@@ -1408,6 +1419,7 @@ fn an_agent_variable_that_a_service_declares_keeps_its_value_under_an_agent() {
         "[service.queues]\nkind = \"dynamodb\"\ntables.jobs = {{ hash = \"pk:S\" }}\nenv = {{ AI_AGENT = \"none\" }}\n\n{ENV_TASK}needs = [\"queues\"]\n"
     );
     setup.workspace("triage", Some(&manifest));
+    let _stops = Stops(&setup);
     for args in PRINT_ENV {
         let lines = setup.environment_of(args, CLAUDE_CODE);
         let agents: Vec<&String> = lines

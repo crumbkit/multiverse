@@ -815,8 +815,8 @@ pub(crate) fn stderr_writer() -> Box<dyn std::io::Write + Send> {
     Box::new(stderr)
 }
 
-/// Prints `line`, which deadband wrote about a build's wait for a place,
-/// on standard error.
+/// Prints `line` on standard error: what deadband wrote about a wait for a
+/// place, or what mxv does about a task's services before it runs the task.
 pub(crate) fn notice(line: &str) {
     use std::io::Write as _;
     #[expect(

@@ -1,7 +1,9 @@
 //! Takes a workspace's lock, and reads the workspace's record again under
 //! it.
 
-use multiverse::{Store, Workspace, WorkspaceLock, WorkspaceName};
+use std::time::Duration;
+
+use multiverse::{Error, Store, Workspace, WorkspaceLock, WorkspaceName};
 
 use super::Context;
 use super::manifest::refuse_creating;
@@ -49,7 +51,39 @@ impl Context {
         refuse_creating(&self.workspace)?;
         Ok(lock)
     }
+
+    /// Takes the workspace's lock as [`Context::lock_live`] does, for a task
+    /// of `mxv run` or a command of `mxv exec` with no unit. When another
+    /// command still holds the lock after the usual wait, such as an
+    /// `mxv run` that starts the services, it says so in one line on
+    /// standard error and waits up to [`TASK_LOCK_WAIT`] more. mxv has
+    /// started nothing yet, so a Ctrl-C during the wait ends it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Context::lock_live`].
+    pub(crate) fn lock_live_waiting(&mut self) -> Result<WorkspaceLock, MxvFailure> {
+        match self.lock_live() {
+            Err(MxvFailure::Library(Error::Busy { .. })) => {}
+            taken => return taken,
+        }
+        crate::notice(&format!(
+            "waiting for another mxv command of the workspace {} to finish",
+            self.workspace.name
+        ));
+        // Only this lock waits longer, so the command's own runs keep the
+        // usual wait for every other lock.
+        let usual = self.runs.clone();
+        self.runs = usual.clone().with_lock_wait(TASK_LOCK_WAIT);
+        let taken = self.lock_live();
+        self.runs = usual;
+        taken
+    }
 }
+
+/// How long a task of `mxv run` waits for the workspace's lock once it has
+/// said that it waits, which is how long it waits for phase's lock.
+const TASK_LOCK_WAIT: Duration = Duration::from_secs(600);
 
 /// Returns `read`, the record of the workspace `before` that a command
 /// read again once it held the workspace's lock, when it is the same

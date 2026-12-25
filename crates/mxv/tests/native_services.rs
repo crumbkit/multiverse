@@ -2909,6 +2909,33 @@ fn up_of_the_unit_mxv_postgres_starts_the_server_and_the_provisioning_and_no_pro
 }
 
 #[test]
+fn a_run_of_a_task_that_needs_postgres_leaves_mxv_postgres_running() {
+    let Some(postgres) = postgres_directory("a_run_of_a_task_that_needs_postgres") else {
+        return;
+    };
+    let setup = Setup::new(&postgres);
+    let name = "mxvtest-pg-task";
+    setup.workspace(
+        name,
+        "[service.db]\nkind = \"postgres\"\n\n[tasks.check]\nargv = [\"psql\", \"-X\", \"-tA\", \"-c\", \"select 7\"]\ngate = false\nneeds = [\"db\"]\n",
+    );
+    for _ in 0..2 {
+        let output = setup
+            .ungranted(&["run", "-w", name, "check"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n");
+    }
+    let (_, status) = setup.json(&["status", "-w", name]);
+    assert_eq!(
+        unit_row(&status, "mxv-postgres")["state"],
+        "running",
+        "{status}"
+    );
+}
+
+#[test]
 fn up_of_a_services_own_name_starts_the_server_and_the_provisioning_and_no_process() {
     let Some(postgres) = postgres_directory("up_of_a_services_own_name") else {
         return;
