@@ -10,8 +10,8 @@ use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::phase_plan::Unrunnable;
 use crate::phase_plan::secrets::{
-    Allowed, HostReader, Resolved, SecretFailure, SecretValues, TaskConsumer, TaskSecrets,
-    UnitSecrets, Unlock, of_task,
+    Allowed, HostReader, Resolved, SecretFailure, SecretProblem, SecretValues, TaskConsumer,
+    TaskSecrets, UnitSecrets, Unlock, of_task,
 };
 use crate::record::Workspace;
 use crate::runs::phased::{SecretAsk, grant_scope};
@@ -29,14 +29,34 @@ pub(super) enum ReceivedSecrets {
         /// The task.
         task: Box<TaskSecrets>,
     },
-    /// The values, or none for a task that lists no secret.
-    Read(SecretValues),
+    /// The values were read, or the task lists no secret.
+    Read {
+        /// The values, which are none for a task that lists no secret.
+        values: SecretValues,
+        /// What the values were read for, or `None` for such a task.
+        read: Option<Box<ReadFor>>,
+    },
+}
+
+/// The approvals that the values of a task were read under.
+pub(super) struct ReadFor {
+    /// The secrets.
+    unit: Box<UnitSecrets>,
+    /// The task.
+    task: Box<TaskSecrets>,
+    /// The repositories whose grant holds the approvals.
+    scope: GrantScope,
+    /// The reads that a person had approved.
+    reads: Vec<SecretRead>,
 }
 
 impl ReceivedSecrets {
     /// Returns the secrets of a task that lists none.
     pub(super) const fn none() -> Self {
-        Self::Read(SecretValues::none())
+        Self::Read {
+            values: SecretValues::none(),
+            read: None,
+        }
     }
 
     /// Returns the secrets `unit` that `task` lists.
@@ -51,21 +71,60 @@ impl ReceivedSecrets {
     pub(super) const fn values(&self) -> Option<&SecretValues> {
         match self {
             Self::Unread { .. } => None,
-            Self::Read(values) => Some(values),
+            Self::Read { values, .. } => Some(values),
         }
+    }
+
+    /// Compares the grant with the approvals that the values were read under, and
+    /// returns the failure of the task when one of them is gone or the grant
+    /// cannot be read. It is `None` only while each approval holds. It writes
+    /// nothing. An approval that came since changes
+    /// nothing, because its value was not read.
+    pub(super) fn withdrawn(&self, runs: &Runs) -> Option<Box<SecretFailure>> {
+        let Self::Read {
+            read: Some(read), ..
+        } = self
+        else {
+            return None;
+        };
+        let ReadFor {
+            unit,
+            task,
+            scope,
+            reads,
+        } = &**read;
+        if reads.is_empty() {
+            return None;
+        }
+        let failure = match runs.phase.secrets_granted(scope) {
+            Ok(granted) => {
+                let granted = granted.unwrap_or_default();
+                let missing = missing(reads.clone(), task, scope, &granted)?;
+                unit.withdrawn(
+                    missing.reads(),
+                    unit.asked(&missing),
+                    SecretProblem::NotGranted,
+                )
+            }
+            Err(error) => {
+                let reason = format!("the secret grant file cannot be read: {error}");
+                unit.withdrawn(reads, Vec::new(), SecretProblem::Unavailable { reason })
+            }
+        };
+        Some(Box::new(failure))
     }
 }
 
-/// Returns the secrets `unit` of `task` that `granted`, the grants of `scope`,
+/// Returns those of `reads`, of `task`, that `granted`, the grants of `scope`,
 /// does not cover, or `None` when it covers them all.
 fn missing(
-    unit: &UnitSecrets,
+    reads: Vec<SecretRead>,
     task: &TaskSecrets,
     scope: &GrantScope,
     granted: &SecretGrants,
 ) -> Option<SecretRequest> {
     let entry = task.consumer().entry();
-    let request = SecretRequest::new(unit.reads(), scope.entry_place(task.place.clone()));
+    let request = SecretRequest::new(reads, scope.entry_place(task.place.clone()));
     let requested = BTreeMap::from([(entry.clone(), request)]);
     granted.missing(&requested).remove(entry)
 }
@@ -107,7 +166,7 @@ impl Runs {
                     continue;
                 }
             };
-            if let Some(missing) = missing(&unit, task, &scope, &granted) {
+            if let Some(missing) = missing(unit.reads(), task, &scope, &granted) {
                 let secrets = unit.asked(&missing);
                 let reads = BTreeMap::from([(task.consumer().entry().clone(), missing)]);
                 asks.push(SecretAsk::new(
@@ -181,7 +240,18 @@ impl Runs {
             } => {
                 let mut values = SecretValues::none();
                 values.insert(task.app.clone(), found);
-                task.secrets = ReceivedSecrets::Read(values);
+                let (scope, _) = grant_scope(workspace, &task.id);
+                let unread = std::mem::replace(&mut task.secrets, ReceivedSecrets::none());
+                let read = match unread {
+                    ReceivedSecrets::Unread { unit, task } => Some(Box::new(ReadFor {
+                        unit,
+                        task,
+                        scope,
+                        reads: allowed.granted,
+                    })),
+                    ReceivedSecrets::Read { read, .. } => read,
+                };
+                task.secrets = ReceivedSecrets::Read { values, read };
                 Ok(Ok(notes))
             }
             Resolved::Failed(failure) => Ok(Err(Box::new(failure))),
@@ -208,7 +278,7 @@ impl Runs {
             }
         };
         let mut reads = unit.reads();
-        if let Some(missing) = missing(unit, task, &scope, &granted) {
+        if let Some(missing) = missing(unit.reads(), task, &scope, &granted) {
             if let Some(failure) = unit.not_granted(&unit.asked(&missing), manifest) {
                 return Err(Box::new(failure));
             }

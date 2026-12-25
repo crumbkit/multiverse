@@ -38,9 +38,10 @@
 //!   task, so mxv cancels it on `SIGINT`, `SIGHUP` and `SIGQUIT` too, and
 //!   a `SIGKILL` of mxv's group leaves it running.
 //! - The approvals of a task's secrets are compared right before the values are
-//!   read. A `mxv revoke` after that, such as while the task waits for its
-//!   place, does not keep the values from the task. A second comparison right
-//!   before the task starts would replace this.
+//!   read, and once more when the task has its place. A `mxv revoke` after that,
+//!   such as while phase waits for its lock or while the task runs, does not
+//!   take the values back. A record of the running task, which a revoke could
+//!   end, would replace this.
 //! - A `SIGKILL` of mxv frees the place while the task runs on, uncounted
 //!   by the limiter, and no record names the task. A record of the running
 //!   task, which a later mxv could end, would replace this. The task keeps
@@ -58,7 +59,7 @@ use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
-use crate::phase_plan::secrets::{TaskSecrets, WithSecrets, of_task};
+use crate::phase_plan::secrets::{SecretFailure, TaskSecrets, WithSecrets, of_task};
 use crate::phase_plan::{self, Built, BuiltTask, TaskEntry, Unrunnable};
 use crate::record::Workspace;
 use crate::runs::{Admission, Asked, ProcessNote, Runs, WorkspaceLock};
@@ -174,6 +175,9 @@ pub enum TaskEnd {
         /// Why, in phase's words, which hold no variable's value.
         reason: String,
     },
+    /// An approval of one of the task's secrets was gone when the task had its
+    /// place, so the task did not start.
+    Withheld(Box<SecretFailure>),
 }
 
 /// A task in the workspace's plan, ready to run.
@@ -231,7 +235,8 @@ impl PreparedTask<'_> {
     /// task receives as `AI_AGENT` unless the manifest gives the task that
     /// variable. It sets no deadline on the task. The values of the task's
     /// secrets go to the task alone, and are dropped when this returns. A task
-    /// whose secrets [`Runs::read_task_secrets`] did not read does not start.
+    /// whose secrets [`Runs::read_task_secrets`] did not read does not start,
+    /// and neither does one that lost an approval while it waited.
     ///
     /// # Errors
     ///
@@ -262,6 +267,10 @@ impl PreparedTask<'_> {
             command: &self.argv.join(" "),
             cancel: &cancel,
         });
+        if let Some(failure) = self.secrets.withdrawn(self.runs) {
+            place.end(None);
+            return Ok(TaskEnd::Withheld(failure));
+        }
         let mut variables = place.variables();
         variables.extend(agent.and_then(AgentMarker::variable));
         let request = ExecRequest::new(

@@ -2,7 +2,7 @@
 //! reference and every value is made up.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -10,13 +10,16 @@ use starmap::Secret;
 use starmap_resolve::{Lookup, Resolver, SecretError};
 use tempfile::TempDir;
 
+use phase::SecretRead;
+
+use super::ReceivedSecrets;
 use crate::error::Error;
 use crate::phase_plan::secrets::{SecretFailure, SecretProblem, SecretStores, TaskSecrets};
 use crate::phase_plan::{Unrunnable, UnrunnableKind};
 use crate::record::{Checkout, Workspace};
 use crate::runs::{
-    Admission, Asked, Place, PreparedTask, ProcessNote, Runs, SecretAsk, TaskEnd, TaskServices,
-    TaskStart, WorkspaceLock,
+    Admission, Asked, GrantRepository, Place, PreparedTask, ProcessNote, Runs, SecretAsk, TaskEnd,
+    TaskServices, TaskStart, WorkspaceLock,
 };
 use crate::store::{Created, Store};
 use crate::testing::{unmade_clone, write};
@@ -48,6 +51,41 @@ impl Admission for Open {
 
     fn output(&self) -> Box<dyn Write + Send> {
         Box::new(std::io::sink())
+    }
+}
+
+/// An admission during whose wait a person revokes every approval of a
+/// repository, and which notes how each place ended.
+struct Revoking<'a> {
+    /// The runs that hold the grant.
+    runs: &'a Runs,
+    /// The repository.
+    repository: GrantRepository,
+    /// The code that each place ended with.
+    ended: Arc<Mutex<Vec<Option<i32>>>>,
+}
+
+impl Admission for Revoking<'_> {
+    fn admit(&mut self, _: &Asked<'_>) -> Box<dyn Place> {
+        assert!(self.runs.revoke(&self.repository).unwrap().secrets);
+        Box::new(Noted(Arc::clone(&self.ended)))
+    }
+
+    fn output(&self) -> Box<dyn Write + Send> {
+        Box::new(std::io::sink())
+    }
+}
+
+/// A place that notes the code that it ended with.
+struct Noted(Arc<Mutex<Vec<Option<i32>>>>);
+
+impl Place for Noted {
+    fn variables(&self) -> Vec<(phase::VariableName, String)> {
+        Vec::new()
+    }
+
+    fn end(self: Box<Self>, code: Option<i32>) {
+        self.0.lock().unwrap().push(code);
     }
 }
 
@@ -268,6 +306,101 @@ fn an_approval_that_is_gone_at_the_read_reads_nothing() {
     assert_eq!(failure.problem, SecretProblem::NotGranted);
     assert_eq!(failure.consumer.to_string(), "the task report");
     assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_approval_revoked_while_the_task_waits_for_its_place_starts_nothing() {
+    for unset in ["required", "optional"] {
+        let ran = "ran";
+        let manifest = MANIFEST.replace(
+            "[ \\\"$TOKEN\\\"",
+            &format!("touch {ran}; [ \\\"$TOKEN\\\""),
+        );
+        let spec = secret("TOKEN").replace("\"required\"", &format!("\"{unset}\""));
+        let mut setup = Setup::new(&manifest, &spec);
+        setup.approve();
+        let (runs, workspace) = (setup.runs.clone(), setup.workspace.clone());
+        let (lock, mut prepared) = setup.prepared();
+        read(&runs, &workspace, &lock, &mut prepared).unwrap();
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let mut revoking = Revoking {
+            runs: &runs,
+            repository: GrantRepository::of(&workspace).unwrap(),
+            ended: Arc::clone(&ended),
+        };
+
+        let end = prepared.run(&mut revoking, false, None).unwrap();
+
+        let TaskEnd::Withheld(failure) = end else {
+            panic!("{unset}: the task ran: {end:?}");
+        };
+        assert_eq!(failure.problem, SecretProblem::NotGranted, "{unset}");
+        assert_eq!(failure.variable, "TOKEN");
+        assert_eq!(failure.missing.len(), 1);
+        assert_eq!(*ended.lock().unwrap(), [None], "the place ends once");
+        assert!(!workspace.path.join("app").join(ran).exists(), "{unset}");
+    }
+}
+
+#[test]
+fn a_withdrawn_read_that_the_task_does_not_declare_is_a_failure_too() {
+    let mut setup = Setup::new(MANIFEST, &secret("TOKEN"));
+    setup.approve();
+    let (runs, workspace) = (setup.runs.clone(), setup.workspace.clone());
+    let (lock, mut prepared) = setup.prepared();
+    read(&runs, &workspace, &lock, &mut prepared).unwrap();
+    let ReceivedSecrets::Read {
+        read: Some(read), ..
+    } = &mut prepared.secrets
+    else {
+        panic!("the values were read");
+    };
+    read.reads = vec![SecretRead::new(
+        "OTHER",
+        "1password",
+        "op://acme/shop/OTHER",
+    )];
+
+    let ended = prepared.run(&mut Open, false, None).unwrap();
+
+    let TaskEnd::Withheld(failure) = ended else {
+        panic!("the task ran: {ended:?}");
+    };
+    assert_eq!(failure.problem, SecretProblem::NotGranted);
+    assert_eq!(failure.variable, "OTHER");
+}
+
+/// Returns the path of the secret grant file of `setup`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test finds the grant file, which phase names"
+)]
+fn secret_grant(setup: &Setup) -> PathBuf {
+    let grants = std::fs::read_dir(setup.dir.path().join("phase/grants")).unwrap();
+    let mut paths = grants.map(|entry| entry.unwrap().path());
+    let found = paths.find(|path| path.to_string_lossy().ends_with(".secrets.json"));
+    found.unwrap()
+}
+
+#[test]
+fn a_grant_file_that_cannot_be_read_once_the_task_has_its_place_starts_nothing() {
+    let mut setup = Setup::new(MANIFEST, &secret("TOKEN"));
+    setup.approve();
+    let (runs, workspace) = (setup.runs.clone(), setup.workspace.clone());
+    let grant = secret_grant(&setup);
+    let (lock, mut prepared) = setup.prepared();
+    read(&runs, &workspace, &lock, &mut prepared).unwrap();
+    write(grant, "{");
+
+    let ended = prepared.run(&mut Open, false, None).unwrap();
+
+    let TaskEnd::Withheld(failure) = ended else {
+        panic!("the task ran: {ended:?}");
+    };
+    assert!(
+        matches!(&failure.problem, SecretProblem::Unavailable { reason } if reason.contains("cannot be read")),
+        "{failure:?}"
+    );
 }
 
 #[test]

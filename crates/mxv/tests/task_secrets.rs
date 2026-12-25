@@ -515,6 +515,7 @@ fn grant_list_names_the_secret_of_a_task() {
         list["data"]["repositories"][0]["secrets"],
         serde_json::json!([{
             "task": "report",
+            "checkout": "app",
             "variable": "DATABASE_URL",
             "store": "1password",
             "reference": "op://acme/shop/DATABASE_URL",
@@ -667,7 +668,16 @@ fn a_task_of_the_workspace_manifest_has_an_entry_of_its_own() {
     let setup = Setup::empty(&["--repo", "app", "--repo", "app", "--as", "second"]);
     setup.write("mxv.toml", &report("\"DATABASE_URL\""));
     setup.write("starmap.toml", &secret("DATABASE_URL", "required"));
-    setup.approve();
+    let list = setup.json(&["grant", "--list", NAME]);
+    let row = &list["data"]["repositories"][0]["secrets"][0];
+    assert_eq!(row["task"], "report", "{row}");
+    assert!(row.as_object().unwrap().contains_key("checkout"), "{row}");
+    assert_eq!(row["checkout"], Value::Null, "{row}");
+    let question = setup.approve();
+    assert!(
+        question.contains("the task report of the workspace manifest, outside the sandbox, reads"),
+        "{question}"
+    );
     assert_eq!(setup.task("report").code, 0);
     assert!(setup.file("seen").exists());
 
@@ -998,6 +1008,57 @@ fn an_approval_revoked_while_a_run_waits_for_the_lock_runs_nothing() {
 }
 
 #[test]
+fn an_approval_revoked_after_the_read_runs_nothing() {
+    let setup = Setup::new(
+        &report("\"DATABASE_URL\""),
+        &secret("DATABASE_URL", "required"),
+    );
+    setup.approve();
+    // The store gives the value, and a person revokes before the task starts.
+    let revoke = format!(
+        "'{}' revoke {NAME} --yes > /dev/null 2>&1",
+        env!("CARGO_BIN_EXE_mxv")
+    );
+    setup.op(&format!("{revoke}\n{WORKS}"));
+
+    let ran = setup.task("report");
+
+    assert_eq!(setup.op_runs(), 1, "{}", ran.text);
+    assert!(setup.grant_files().is_empty(), "the revoke failed");
+    assert_eq!(ran.code, 1, "{}", ran.text);
+    assert!(
+        ran.text.contains("mxv::secret::not_granted"),
+        "{}",
+        ran.text
+    );
+    assert!(ran.text.contains("so mxv ran nothing"), "{}", ran.text);
+    assert!(!setup.file("app/seen").exists(), "the task ran");
+}
+
+#[test]
+fn exec_offers_no_task_for_a_secret_that_only_a_deployed_table_references() {
+    // Only a workspace manifest marks a provider as deployed.
+    let setup = Setup::new("", "");
+    fs::remove_file(setup.file("app/mxv.toml")).unwrap();
+    let deployed = "[deployed.auth]\nurl = \"https://auth.acme.example\"\n\n[deployed.auth.consumers.\"app/api\"]\nAPI_KEY = { secret = \"op://acme/shop/API_KEY\" }\n";
+    setup.write("mxv.toml", &[api(), deployed.to_owned()].concat());
+    setup.write(
+        "app/api.toml",
+        &variable("API_KEY", "required", "source = \"secret\""),
+    );
+    setup.approve();
+    let up = setup.run(&["up", "-w", NAME]);
+    assert_eq!(up.code, 0, "{}", up.text);
+
+    let exec = setup.run(&["exec", "-w", NAME, "api", "--", "true"]);
+
+    assert_eq!(
+        exec.text,
+        "mxv: this command does not receive API_KEY, a secret of api.\n"
+    );
+}
+
+#[test]
 fn a_name_that_gives_no_secret_with_a_reference_fails_and_names_the_repair() {
     let starmap = [
         variable("SAVED_KEY", "required", "source = \"secret\""),
@@ -1026,7 +1087,9 @@ fn a_name_that_gives_no_secret_with_a_reference_fails_and_names_the_repair() {
         );
         assert!(!setup.file("app/seen").exists());
         let list = setup.json(&["grant", "--list", NAME]);
-        assert_eq!(list["data"]["skipped"][0]["workspace"], NAME, "{list}");
+        let skipped = &list["data"]["skipped"][0];
+        assert_eq!(skipped["workspace"], NAME, "{list}");
+        assert_eq!(skipped["task"], "report", "{list}");
     }
 }
 

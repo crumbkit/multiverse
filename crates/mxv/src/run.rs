@@ -159,7 +159,7 @@ fn run_task(
     let mise_task = matches!(found.reference, TaskRef::Mise(_)).then(|| call.clone());
     let mut ready = Ready::prepare(&runs, &mut context, environment, start, mise_task)?;
     if let Some(secrets) = &secrets {
-        ready.read_secrets(&context, secrets, call)?;
+        ready.read_secrets(&context, secrets, call.clone())?;
     }
     if args.no_services {
         processes::warn_left_out(&ready.prepared);
@@ -188,6 +188,9 @@ fn run_task(
             reason,
         }
         .into()),
+        (TaskEnd::Withheld(failure), _) => {
+            Err(processes::task_secret_failure(&context, *failure, call).into())
+        }
     }
 }
 

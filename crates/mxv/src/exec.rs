@@ -182,6 +182,11 @@ fn run_in_workspace(
         (TaskEnd::Unstartable { reason }, _) => {
             Err(ExecFailure::UnstartableInWorkspace { workspace, reason }.into())
         }
+        // A command lists no secret, so the library never withholds it.
+        (TaskEnd::Withheld(_), _) => {
+            let reason = "the approval of a secret is gone".to_owned();
+            Err(ExecFailure::UnstartableInWorkspace { workspace, reason }.into())
+        }
     }
 }
 

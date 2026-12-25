@@ -64,6 +64,7 @@ mod task;
 mod tests;
 mod unit_secrets;
 mod unlock;
+mod withdrawn;
 
 pub(crate) use applied::{SecretValues, WithSecrets};
 pub use consumer::{Consumer, TaskConsumer};
