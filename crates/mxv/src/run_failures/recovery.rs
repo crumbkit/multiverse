@@ -228,7 +228,7 @@ fn not_granted(
         .fold(call, |call, unit| call.value("processes", unit));
     Steps::from(Recovery::after(
         format!(
-            "let a person at a terminal read and answer it, because the command asks that person to grant the units of the repository {} the permissions that {} lists, in every workspace of that repository, later ones included, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
+            "let a person at a terminal read and answer it, because the command asks that person to grant the units of the repository {} the permissions that {} lists, and to let mxv read each secret that its question names, in every workspace of that repository, later ones included, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
             in_quotes(repository),
             if declined {
                 "its question"
