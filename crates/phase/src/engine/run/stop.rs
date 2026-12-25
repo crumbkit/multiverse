@@ -1,4 +1,5 @@
-//! Stopping: `down`, and the stops that `up` and `restart` make.
+//! `down`, and the choice of what it and `restart` stop. The `target` module
+//! makes each stop, those of `up` too.
 //!
 //! `down` reads what to stop from the run record alone, so it needs no
 //! plan. It stops the selected apps in the reverse of their dependency
@@ -18,151 +19,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use crate::clock::now;
-use crate::engine::containers::{ContainerStop, ContainerStopped};
-use crate::engine::host::{HostStop, HostStopped};
+use crate::engine::run::Engine;
 use crate::engine::run::order::stopping_order;
-use crate::engine::run::{Engine, LookupFailed, PortHolder, port_holder};
 use crate::error::PhaseError;
 use crate::name::{AppName, ProcessName, WorkspaceId};
 use crate::plan::ProcessPlan;
-use crate::plan::restart::Stop;
 use crate::record::process::Identity;
-use crate::record::run::{
-    ContainerEntry, EntryState, HostEntry, HostProcess, Listen, ObjectKey, RunRecord,
-};
+use crate::record::run::{ContainerEntry, EntryState, HostEntry, ObjectKey, RunRecord};
 use crate::record::store::{Journal, RunStore};
-use crate::report::{AppOutcome, AppReport, Note, Report};
+use crate::report::{AppOutcome, AppReport, Report};
 use crate::select::Selection;
 
-/// A host process to stop: its keeper and itself as the record names them,
-/// and how it stops.
-#[derive(Clone, Debug)]
-pub(super) struct Target {
-    /// The app.
-    pub(super) app: AppName,
-    /// The process.
-    pub(super) process: ProcessName,
-    /// The keeper, or `None` when it never started.
-    pub(super) keeper: Option<HostProcess>,
-    /// The process, or `None` when it never started.
-    pub(super) host: Option<HostProcess>,
-    /// How the process stops.
-    pub(super) stop: Stop,
-    /// The port it listens on, or `None`.
-    pub(super) listen: Option<Listen>,
-}
+mod target;
 
-/// How a stop of one [`Target`] ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stopped {
-    /// Nothing of the keeper or the process is left.
-    Stopped,
-    /// phase left something that it could not stop or could not prove is
-    /// its own, and the record keeps it.
-    Left,
-}
-
-/// Stops `target` through the engine's host runner, giving up its first
-/// wait at `deadline`, records each step in `journal`, and adds what it
-/// found to `notes`.
-///
-/// A record that cannot be written does not keep phase from stopping the
-/// process. The record still names the process as running, which is safe,
-/// and `stop_target` returns the first write error after the stop.
-///
-/// # Errors
-///
-/// Returns the first error of writing the record, and
-/// [`PhaseError::ProcessTable`] when the process table cannot be read or a
-/// signal cannot be sent.
-pub(super) fn stop_target(
-    engine: &Engine<'_>,
-    journal: &mut Journal<'_>,
-    target: &Target,
-    deadline: Instant,
-    notes: &mut Vec<Note>,
-) -> Result<Stopped, PhaseError> {
-    let keys = [
-        ObjectKey::Keeper(target.app.clone(), target.process.clone()),
-        ObjectKey::Process(target.app.clone(), target.process.clone()),
-    ];
-    let named: Vec<&ObjectKey> = keys
-        .iter()
-        .filter(|key| {
-            journal
-                .record()
-                .is_some_and(|record| record.state(key).is_some())
-        })
-        .collect();
-    let mut first_error = None;
-    for key in &named {
-        if let Err(error) = journal.stopping(key) {
-            first_error.get_or_insert(error);
-        }
-    }
-    let stopped = stop_host(engine, journal, target, deadline, notes, &named);
-    match (first_error, stopped) {
-        (Some(error), _) | (None, Err(error)) => Err(error),
-        (None, Ok(stopped)) => Ok(stopped),
-    }
-}
-
-/// Stops `target` through the engine's host runner, and records the
-/// entries `named` as stopped once it is gone.
-fn stop_host(
-    engine: &Engine<'_>,
-    journal: &mut Journal<'_>,
-    target: &Target,
-    deadline: Instant,
-    notes: &mut Vec<Note>,
-    named: &[&ObjectKey],
-) -> Result<Stopped, PhaseError> {
-    let stop = HostStop {
-        keeper: target.keeper.as_ref(),
-        app: target.host.as_ref(),
-        signal: target.stop.signal,
-        grace: target.stop.grace,
-        kill_wait: engine.settings.kill_wait,
-    };
-    match engine.host.stop(&stop, deadline)? {
-        HostStopped::Stopped | HostStopped::AlreadyGone => {
-            for key in named {
-                journal.stopped(key)?;
-            }
-            if let Some(listen) = &target.listen {
-                let group = target.host.as_ref().map_or(0, |host| host.group);
-                match port_holder(engine.host, group, listen.port, LookupFailed::Report) {
-                    PortHolder::Free => {}
-                    PortHolder::Group(pid) | PortHolder::Other(pid) => {
-                        notes.push(Note::detached_listener(
-                            target.process.clone(),
-                            listen.name.clone(),
-                            pid.into_iter().collect(),
-                        ));
-                    }
-                    PortHolder::Unknown(error) => notes.push(Note::listener_unknown(
-                        target.process.clone(),
-                        listen.name.clone(),
-                        error.to_string(),
-                    )),
-                }
-            }
-            Ok(Stopped::Stopped)
-        }
-        HostStopped::NotOurs => {
-            notes.push(Note::not_ours(target.process.clone()));
-            Ok(Stopped::Left)
-        }
-        HostStopped::GroupUnverified { group } => {
-            notes.push(Note::group_unverified(target.process.clone(), group));
-            Ok(Stopped::Left)
-        }
-        HostStopped::Unstoppable { group } => {
-            notes.push(Note::unstoppable(target.process.clone(), group));
-            Ok(Stopped::Left)
-        }
-    }
-}
+pub(super) use target::{Stopped, Target, stop_containers, stop_target};
 
 /// Returns the target of the record's `keeper` and `process` entries of
 /// one host process, naming each one that is not stopped, or `None` when
@@ -359,54 +229,4 @@ fn down_app(
         (false, false) => AppOutcome::NotRunning,
     };
     Ok(AppReport::new(app.clone(), outcome).with_notes(notes))
-}
-
-/// Stops the recorded `containers` of `app` through the engine's container
-/// runner, in reverse of their order in the record, which is dependency
-/// order, records each one that is gone, and reports whether all are.
-///
-/// # Errors
-///
-/// Returns the container runner's first failure, after it records each
-/// container that is gone, and the errors of writing the record.
-pub(super) fn stop_containers(
-    engine: &Engine<'_>,
-    journal: &mut Journal<'_>,
-    app: &AppName,
-    containers: &[ContainerEntry],
-    deadline: Instant,
-) -> Result<bool, PhaseError> {
-    let workspace = containers
-        .first()
-        .and_then(|_| journal.record().map(|record| record.workspace.clone()));
-    let Some(workspace) = workspace else {
-        return Ok(true);
-    };
-    for entry in containers {
-        journal.stopping(&ObjectKey::Container(app.clone(), entry.process.clone()))?;
-    }
-    let stopped = engine.containers.stop(&ContainerStop {
-        workspace: &workspace,
-        app,
-        containers,
-        deadline,
-    });
-    let mut all = true;
-    let mut failure = None;
-    for (process, how) in stopped {
-        match how {
-            Ok(ContainerStopped::Stopped | ContainerStopped::AlreadyGone) => {
-                journal.stopped(&ObjectKey::Container(app.clone(), process))?;
-            }
-            Ok(ContainerStopped::Unstoppable) => all = false,
-            Err(error) => {
-                all = false;
-                failure.get_or_insert(error);
-            }
-        }
-    }
-    match failure {
-        Some(error) => Err(error),
-        None => Ok(all),
-    }
 }
