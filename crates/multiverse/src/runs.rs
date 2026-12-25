@@ -24,16 +24,18 @@ use crate::host::Host;
 use crate::manifest::{Manifest, Process};
 use crate::name::WorkspaceName;
 use crate::phase_plan::CallerEnvironment;
-use crate::phase_plan::secrets::{KeychainPlace, SecretFailure, SecretStores};
+use crate::phase_plan::secrets::{KeychainPlace, SecretStores};
 use crate::ports::{self, DEFAULT_PORT_RANGE};
 use crate::record::Workspace;
 use crate::store::{self, LOCK_WAIT, Lock, Store};
 pub use note::ProcessNote;
+pub use up_outcome::{UpOutcome, Waited};
 
 mod note;
 mod phased;
 #[cfg(test)]
 mod tests;
+mod up_outcome;
 
 pub(crate) use phased::Forgotten;
 
@@ -197,135 +199,6 @@ pub struct RenamedVolume {
     /// The labels, as `name=value`, that the new volume needs, so that a
     /// volume created with them is the one phase mounts.
     pub labels: Vec<String>,
-}
-
-/// The outcome of [`Runs::up`].
-#[derive(Debug)]
-pub enum UpOutcome {
-    /// Every selected process runs. It holds the selected processes in the
-    /// order they started.
-    Up(Vec<ProcessStatus>),
-    /// Every selected process runs but those that `withheld` names, which
-    /// did not start for want of a secret, and those that depend on them,
-    /// whose statuses say so in a note. phase started nothing of the
-    /// withheld units, and every other unit started as `Up` would have.
-    Withheld {
-        /// The processes that started, in the order they started, and the
-        /// ones that depend on a withheld unit.
-        statuses: Vec<ProcessStatus>,
-        /// Each unit that did not start, with the secret that kept it.
-        withheld: Vec<SecretFailure>,
-    },
-    /// The manifest declares no process with the name.
-    UnknownProcess(String),
-    /// Something outside the workspace holds a port that a process
-    /// receives, so the process did not start.
-    PortTaken {
-        /// The process.
-        process: String,
-        /// The port's name.
-        port: String,
-        /// The host port.
-        number: u16,
-        /// The processes of the workspace whose process groups still have
-        /// members and may hold the port, such as children that an exited
-        /// process left behind. Empty when no group of the workspace lives,
-        /// so a program outside the workspace holds the port.
-        holders: Vec<String>,
-    },
-    /// A process exited before it was ready, or within the grace of a
-    /// process without a readiness check.
-    Exited {
-        /// The process.
-        process: String,
-        /// Its exit code, or `None` when a signal ended it.
-        code: Option<i32>,
-        /// The signal that ended it, or `None`.
-        signal: Option<i32>,
-        /// Its log file, or `None` for a container that phase runs, whose
-        /// log comes from `docker logs`.
-        log: Option<PathBuf>,
-    },
-    /// The readiness port of a process accepted a connection, and no member
-    /// of the process's group listens on it, so another program answered
-    /// and `up` stopped the process.
-    ForeignListener {
-        /// The process.
-        process: String,
-        /// The port's name.
-        port: String,
-        /// The host port.
-        number: u16,
-        /// The process that holds the port, or `None` when it is one whose
-        /// descriptors mxv may not read.
-        pid: Option<u32>,
-        /// The process's log file, or `None` for a container that phase
-        /// runs.
-        log: Option<PathBuf>,
-    },
-    /// The listen port answered, and the process that holds it descends
-    /// from the process's shell but left the process group, as a daemon
-    /// that starts a session of its own does. `mxv down` could not stop
-    /// it, so `up` stopped it with the process.
-    DetachedListener {
-        /// The process.
-        process: String,
-        /// The port's name.
-        port: String,
-        /// The host port.
-        number: u16,
-        /// The descendant that holds the port, which `up` sent SIGKILL.
-        pid: u32,
-        /// The process's log file, or `None` for a container that phase
-        /// runs.
-        log: Option<PathBuf>,
-    },
-    /// A process ran past its readiness timeout before its readiness check
-    /// passed, so `up` stopped it.
-    NotReady {
-        /// The process.
-        process: String,
-        /// What `up` waited for.
-        waited: Waited,
-        /// The timeout it missed.
-        timeout: Duration,
-        /// Its log file, or `None` for a container that phase runs, whose
-        /// log comes from `docker logs`.
-        log: Option<PathBuf>,
-    },
-    /// phase cannot run the manifest.
-    Unrunnable(crate::phase_plan::Unrunnable),
-    /// phase found a process group of a unit that an earlier stop left,
-    /// which it could not stop or could not prove its own, so it started
-    /// nothing more. `up` stopped what it had started.
-    Left {
-        /// The unit and its group.
-        unstoppable: Unstoppable,
-        /// The units that `up` did not reach, in phase's order.
-        not_started: Vec<String>,
-    },
-}
-
-/// What a readiness check that did not pass waited for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Waited {
-    /// A connection to a port.
-    Port {
-        /// The readiness port's name.
-        port: String,
-        /// The host port.
-        number: u16,
-    },
-    /// A log line that matches a pattern.
-    Log {
-        /// The pattern.
-        pattern: String,
-    },
-    /// The exit of a oneshot, which is ready when it exits with status 0
-    /// and has the fixed readiness timeout of a process without a `ready`
-    /// table.
-    Exit,
 }
 
 /// The outcome of [`Runs::down`].

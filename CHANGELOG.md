@@ -182,8 +182,11 @@ workspace may need to act on.
   it ready, such as after a `SIGKILL` of the `mxv up` that started it, or
   after its keeper restarted it. Before, it reported the process as running
   and started what depends on it at once. A process that does not become
-  ready in its timeout now fails `mxv up`, and keeps running. Containers do
+  ready in its timeout now fails `mxv up`, and keeps running. The failure
+  says so and names the `mxv down` that stops it. Containers do
   not change.
+- `mxv up` no longer calls the server of a service a oneshot when it misses
+  its timeout, and names no signal when it does not know how a unit ended.
 - The line that mxv teaches for entering a workspace is now `mxv cd NAME && cd
   "$(mxv cd NAME)"`. In sh, bash and zsh, the line that it taught before stayed
   in the current directory and succeeded when `mxv cd` failed, so the next

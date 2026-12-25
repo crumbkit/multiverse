@@ -1536,7 +1536,9 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   stops it and fails with `mxv::process::not_ready`. When the readiness
   port answers and a process outside the process's group holds it, `up`
   stops the process and fails with `mxv::process::foreign_listener` and
-  that program's process id. A failed `up` quotes none of the process's
+  that program's process id. A process that an earlier command started, and
+  that `up` only waits for, keeps running in both cases, and the failure says
+  so and names the `mxv down` that stops it. A failed `up` quotes none of the process's
   log, because a process may print a secret. The failure's `log` field
   holds the log's path, and `mxv logs` prints the log. A failed `up` stops
   the processes it started before the failure. `up` also

@@ -192,6 +192,7 @@ impl Op<'_, '_> {
                 Step::Uncertain => return Ok(AppStep::Done(AppOutcome::StartUncertain, notes)),
                 Step::Left => AppOutcome::Left,
                 Step::Failed(problem) => AppOutcome::failed(process.name.clone(), problem),
+                Step::Unready(problem) => AppOutcome::failed_earlier(process.name.clone(), problem),
                 Step::Errored(error) => AppOutcome::errored(&error),
             };
             self.stop_since(mark, &mut StopsByApp::new(), &mut notes)?;

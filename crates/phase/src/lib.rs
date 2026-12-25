@@ -94,7 +94,7 @@ pub use crate::record::{
     DockerFailure, DockerKind, DockerName, ForeignObject, Handle, MOST_DOCKER_MESSAGE_BYTES,
     MOST_DOCKER_NAME_BYTES, ObjectKind, Role, SweepOutcome, Swept, SweptItem, SweptObject,
 };
-pub use crate::report::{AppOutcome, AppReport, Note, Report, StartProblem};
+pub use crate::report::{AppOutcome, AppReport, Note, Report, StartProblem, StartedBy};
 pub use crate::sandbox::{LANDLOCK_UNSANDBOXED, SEATBELT_PARTIAL, Sandboxing};
 pub use crate::select::{BadTarget, Selection, Target};
 pub use crate::source::{

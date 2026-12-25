@@ -39,6 +39,9 @@ pub(super) enum Step {
     Left,
     /// The process failed to start for this reason.
     Failed(StartProblem),
+    /// A running process that an earlier operation started did not become
+    /// ready for this reason. This operation did not stop it.
+    Unready(StartProblem),
     /// A deadline passed, so phase does not know whether it is running.
     Uncertain,
     /// The caller cancelled the start.

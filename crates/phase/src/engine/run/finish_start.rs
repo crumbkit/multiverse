@@ -117,13 +117,16 @@ impl Op<'_, '_> {
         if target.host.is_none() && matches!(step, Step::Failed(StartProblem::Exited { .. })) {
             return Ok(None);
         }
+        if let Step::Failed(problem) = step {
+            return Ok(Some(Step::Unready(problem)));
+        }
         if !matches!(step, Step::Ready) {
             return Ok(Some(step));
         }
         if let (Some(host), Some(listen)) = (&target.host, &target.listen)
             && let Some(problem) = self.foreign_listener(process, listen, host.group, notes)
         {
-            return Ok(Some(Step::Failed(problem)));
+            return Ok(Some(Step::Unready(problem)));
         }
         self.journal.ready(
             &ObjectKey::Process(app.name.clone(), process.name.clone()),
