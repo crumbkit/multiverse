@@ -1664,16 +1664,17 @@ phase/src/error.rs | system | 1 | status
 phase/src/error.rs | words | 1 | target
 phase/src/error.rs | name | 4 | user
 phase/src/error.rs | name | 4 | workspace
-phase/src/grants.rs | name | 2 | app
-phase/src/grants.rs | value | 1 | ask
-phase/src/grants.rs | words | 1 | asked.asks().join(" and ")
-phase/src/grants.rs | words | 2 | asked.heading()
-phase/src/grants.rs | value | 1 | byte
-phase/src/grants.rs | name | 1 | name
-phase/src/grants.rs | name | 1 | port
-phase/src/grants.rs | value | 4 | scope.stem()
-phase/src/grants.rs | value | 1 | self.label
-phase/src/grants.rs | words | 1 | target
+phase/src/grants.rs | value | 2 | scope.stem()
+phase/src/grants/file.rs | value | 2 | scope.stem()
+phase/src/grants/growth.rs | name | 2 | app
+phase/src/grants/growth.rs | value | 1 | ask
+phase/src/grants/growth.rs | words | 1 | asked.asks().join(" and ")
+phase/src/grants/growth.rs | words | 2 | asked.heading()
+phase/src/grants/growth.rs | name | 1 | name
+phase/src/grants/growth.rs | name | 1 | port
+phase/src/grants/growth.rs | words | 1 | target
+phase/src/grants/scope.rs | value | 1 | byte
+phase/src/grants/scope.rs | value | 1 | self.label
 phase/src/grants/secrets.rs | value | 1 | day
 phase/src/grants/secrets.rs | value | 1 | month
 phase/src/grants/secrets.rs | value | 1 | of_day % 3600 / 60
