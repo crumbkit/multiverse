@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use phase::{StartProblem, StartedBy};
 
-use super::{ended, pid};
+use super::status::{ended, pid};
 use crate::error::Error;
 use crate::manifest::{Manifest, ReadyCheck, Unit};
 use crate::record::Workspace;

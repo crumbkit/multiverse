@@ -1,0 +1,258 @@
+//! Starts the units of a workspace through phase, and reports each unit
+//! that runs, with phase's notes about it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use phase::{AppName, Note, Report, RunnerKind, Selection, UpDeadlines};
+
+use super::selection::selection;
+use super::{BUILD_WAIT, BuildsPassed, build};
+use crate::clock;
+use crate::error::Error;
+use crate::manifest::{Manifest, Unit};
+use crate::phase_plan;
+use crate::phase_plan::secrets::WithSecrets;
+use crate::record::Workspace;
+use crate::runs::{ProcessNote, ProcessStatus, Runs, UpOutcome};
+use crate::store::Store;
+
+/// How long `up` gives phase beyond the selected units' readiness
+/// timeouts, which covers pulling an image and starting each keeper.
+const START_MARGIN: Duration = Duration::from_secs(600);
+
+/// Returns the notes of `report` that mxv shows, by unit: the secret files
+/// that `up` rewrote or kept for each app, and the host processes that
+/// `up` restarted because their part of the plan changed.
+pub(super) fn notes_of(report: &Report) -> BTreeMap<String, Vec<ProcessNote>> {
+    let mut notes: BTreeMap<String, Vec<ProcessNote>> = BTreeMap::new();
+    for app in &report.apps {
+        for note in &app.notes {
+            let shown = match note {
+                Note::SecretsRewritten { message, .. } => ProcessNote::SecretsRewritten {
+                    message: message.clone(),
+                },
+                Note::SecretsKept { message, .. } => ProcessNote::SecretsKept {
+                    message: message.clone(),
+                },
+                Note::PlanChanged { message, .. } => ProcessNote::PlanChanged {
+                    message: message.clone(),
+                },
+                Note::VolumeOwnerUnchecked { message, .. } => ProcessNote::VolumeOwnerUnchecked {
+                    message: message.clone(),
+                },
+                Note::ListenerUnknown { .. }
+                | Note::DetachedListener { .. }
+                | Note::NotOurs { .. }
+                | Note::GroupUnverified { .. }
+                | Note::Unstoppable { .. }
+                | Note::Sandboxed { .. } => continue,
+                _ => continue,
+            };
+            notes
+                .entry(app.app.as_str().to_owned())
+                .or_default()
+                .push(shown);
+        }
+    }
+    notes
+}
+
+impl Runs {
+    /// Starts the processes and containers `names` of `manifest`, or every
+    /// one when `names` is empty, with their dependencies first, through
+    /// phase. It allocates a host port for each named port that
+    /// `workspace` does not hold yet, and saves the workspace's stable id
+    /// and ports in `store`. `names` select as [`Manifest::selection`]
+    /// says, so a service's name starts the services. When they select the
+    /// services and no unit, phase runs a plan of mxv's own apps alone,
+    /// which plans no process, and leaves every running process as it is.
+    ///
+    /// phase starts each unit after the units it depends on are ready, and
+    /// leaves one that already runs alone. A host process with a readiness
+    /// check counts as ready when the check passes within its timeout, and
+    /// one without counts as ready once it has run for phase's start grace.
+    /// When a unit fails, `up` stops the units that it started before it,
+    /// so either every selected unit runs or this run leaves none of its
+    /// own running.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::WrongLock`] when the lock that `passed` borrows is
+    /// not the lock of `workspace`, the errors of [`Store::list`] and
+    /// [`Store::update`], [`Error::NoFreePort`] when no port can be
+    /// allocated, the errors of
+    /// [`Runs::status`], the docker errors, [`Error::ProcessUnstartable`]
+    /// for a process that cannot start, and [`Error::Phase`] for another
+    /// failure of phase.
+    ///
+    /// When `up` fails after phase ran, `earlier` receives the notes of the
+    /// apps it reached, such as the processes it restarted, which keep
+    /// running, and a warning for each app that it started and could not
+    /// stop again. An `up` that succeeds puts its notes on each status.
+    /// When the cancel flag that `passed` carries from [`Runs::build`] is
+    /// set, phase stops what it started, and `up` returns [`Error::Phase`]
+    /// with the code `phase::up::cancelled`.
+    pub fn up(
+        &self,
+        passed: BuildsPassed<'_>,
+        store: &Store,
+        workspace: &mut Workspace,
+        manifest: &Manifest,
+        names: &[String],
+        earlier: &mut Vec<ProcessNote>,
+    ) -> Result<UpOutcome, Error> {
+        // The token says that the builds passed, and it borrows the lock
+        // that `up` holds until it returns.
+        let BuildsPassed {
+            lock,
+            withheld,
+            cancel,
+        } = passed;
+        lock.check(&workspace.name)?;
+        let mut withheld = withheld;
+        let selected = match manifest.selection(names) {
+            Ok(selected) => selected,
+            Err(unknown) => return Ok(UpOutcome::UnknownProcess(unknown.into_name())),
+        };
+        let order = &selected.units;
+        let alone = selected.services_alone();
+        let (id, built) = self.prepared(store, workspace, manifest, alone)?;
+        let built = match built {
+            Ok(built) => built,
+            Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
+        };
+        // Each unit's secrets are read before phase starts anything, so a
+        // unit whose required secret has no value is left out, with the
+        // units that depend on it, and every other unit starts. phase
+        // resolves no environment for a unit that it leaves running, so
+        // its secrets are not read. When phase cannot say which units it
+        // leaves running, every unit's secrets are read.
+        let left_alone = self.phase.left_alone(&built.plan).unwrap_or_default();
+        let build::ReadSecrets {
+            values: secrets,
+            notes: fell_back,
+            unread,
+        } = self.read_secrets(workspace, &id, manifest, order, &left_alone, &mut withheld);
+        let blocked = build::blocked(manifest, order, &withheld);
+        let left_out = |name: &AppName| {
+            blocked.contains_key(name)
+                || withheld.iter().any(|failure| failure.unit == name.as_str())
+        };
+        let starting: Vec<AppName> = order
+            .iter()
+            .filter(|name| !left_out(name))
+            .cloned()
+            .collect();
+        // A command line that names no unit, or names a service, starts
+        // mxv's own apps too, as `Selection::All` would.
+        let mut chosen = starting.clone();
+        if selected.services {
+            match phase_plan::service_app_names(manifest) {
+                Ok(apps) => chosen.extend(apps),
+                Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
+            }
+        }
+        let selected = if names.is_empty() && withheld.is_empty() {
+            Selection::All
+        } else {
+            selection(&chosen)
+        };
+        // An empty selection means every unit to phase, so when every unit
+        // that could start lacks a secret or needs one that does, nothing
+        // goes to phase.
+        if chosen.is_empty() && !withheld.is_empty() {
+            let rows = self.phase_rows(workspace, Some(manifest))?;
+            return Ok(UpOutcome::Withheld {
+                statuses: Self::blocked_statuses(workspace, manifest, order, &blocked, &rows),
+                withheld,
+            });
+        }
+        let environment = WithSecrets {
+            manifest: &built.environment,
+            secrets: &secrets,
+            unread: &unread,
+        };
+        let containers = built
+            .plan
+            .apps()
+            .iter()
+            .any(|app| app.runner == RunnerKind::Container);
+        if containers {
+            // The lock no longer creates the run directory, so the note's
+            // write creates it.
+            self.remember_containers(&workspace.name)?;
+        }
+        let ready_wait: Duration = starting
+            .iter()
+            .filter_map(|name| manifest.unit(name.as_str()).and_then(Unit::ready))
+            .map(|ready| ready.timeout)
+            .sum();
+        let backends = u32::try_from(manifest.backends().len()).unwrap_or(u32::MAX);
+        let ready_wait = if backends == 0 {
+            ready_wait
+        } else {
+            ready_wait
+                + phase_plan::BACKEND_READY_TIMEOUT * backends
+                + phase_plan::PROVISION_TIMEOUT
+        };
+        let now = clock::now();
+        let deadlines = UpDeadlines::new(now + BUILD_WAIT, now + ready_wait + START_MARGIN);
+        let report = self
+            .phase
+            .up(&built.plan, &selected, &environment, deadlines, &cancel)
+            .map_err(|error| self.phase_error(&id, error))?;
+        // The plan's notes of the selected units, such as the provided
+        // variables it left unset, come before phase's notes.
+        let mut planned: BTreeMap<String, Vec<ProcessNote>> = built
+            .notes
+            .iter()
+            .filter(|(name, _)| starting.iter().any(|unit| unit.as_str() == *name))
+            .map(|(name, notes)| (name.clone(), notes.clone()))
+            .collect();
+        for (name, notes) in fell_back {
+            planned.entry(name).or_default().extend(notes);
+        }
+        let failed = if cancel.is_cancelled() {
+            Some(Err(Error::Phase {
+                code: "phase::up::cancelled",
+                message: "up was cancelled, so phase stopped what it had started".to_owned(),
+            }))
+        } else {
+            self.failure(workspace, manifest, &id, &report).transpose()
+        };
+        if let Some(failed) = failed {
+            earlier.extend(planned.into_values().flatten());
+            earlier.extend(notes_of(&report).into_values().flatten());
+            earlier.extend(self.roll_back_phase(workspace, manifest, &id, &report));
+            return failed;
+        }
+        let rows = self.phase_rows(workspace, Some(manifest))?;
+        let mut notes = notes_of(&report);
+        // The apps of the services come first, when this `up` reached them.
+        let reached: BTreeSet<&str> = report.apps.iter().map(|app| app.app.as_str()).collect();
+        let mut shown: Vec<String> = manifest
+            .service_apps()
+            .into_iter()
+            .filter(|name| reached.contains(name.as_str()))
+            .collect();
+        shown.extend(starting.into_iter().map(String::from));
+        let mut statuses: Vec<ProcessStatus> = shown
+            .iter()
+            .map(|name| {
+                let mut status =
+                    Self::phase_unit_status(workspace, Some(manifest), name, rows.get(name));
+                status.notes = planned.remove(name).unwrap_or_default();
+                status.notes.extend(notes.remove(name).unwrap_or_default());
+                status
+            })
+            .collect();
+        if withheld.is_empty() {
+            return Ok(UpOutcome::Up(statuses));
+        }
+        statuses.extend(Self::blocked_statuses(
+            workspace, manifest, order, &blocked, &rows,
+        ));
+        Ok(UpOutcome::Withheld { statuses, withheld })
+    }
+}

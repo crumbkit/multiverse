@@ -15,7 +15,8 @@ use phase::{
     StatusRow, VariableName, WorkspaceId,
 };
 
-use super::{app, main_process, state_of};
+use super::status::state_of;
+use super::{app, main_process};
 use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
