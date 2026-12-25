@@ -5,10 +5,10 @@ use multiverse::host_binary::BinaryRefusalCode;
 use multiverse::needs::{Check, CheckFailure, CheckFailures};
 use multiverse::phase::StartedBy;
 use multiverse::{
-    AwsField, BindTarget, HostSource, KeychainItem, ManifestError, ManifestProblem, MissingRepo,
-    MysqlDatabaseProblem, NeedTarget, ProvidedBind, RefusedBind, RefusedBinds, RenamedVolume,
-    RepoOrigin, SecretFailure, SecretProblem, SecretSource, SourceFailure, StarmapFound,
-    UnrunnableKind, Waited,
+    AwsField, BindTarget, Consumer, HostSource, KeychainItem, ManifestError, ManifestProblem,
+    MissingRepo, MysqlDatabaseProblem, NeedTarget, ProvidedBind, RefusedBind, RefusedBinds,
+    RenamedVolume, RepoOrigin, SecretFailure, SecretProblem, SecretSource, SourceFailure,
+    StarmapFound, UnrunnableKind, Waited,
 };
 
 use super::hints::{binds_steps, change_binds, joined};
@@ -20,6 +20,11 @@ use crate::failures::steps::Steps;
 /// Returns `text` as an owned string.
 fn owned(text: &str) -> String {
     text.to_owned()
+}
+
+/// Returns the unit `web`.
+fn web() -> Consumer {
+    Consumer::Unit(owned("web"))
 }
 
 /// Returns the failure of each manifest problem, on a line and on none, for
@@ -192,7 +197,7 @@ fn secrets(text: &str) -> Vec<RunFailure> {
         reason: owned("the secret store is locked"),
     };
     let failure = |source, problem| {
-        let mut failure = SecretFailure::new(owned("web"), owned("API_TOKEN"), source, problem);
+        let mut failure = SecretFailure::new(web(), owned("API_TOKEN"), source, problem);
         failure.file = PathBuf::from(text);
         failure
     };
@@ -679,7 +684,7 @@ fn with_sign_in(sign_in: Option<&str>) -> Recovery {
     let problem = SecretProblem::Unavailable {
         reason: owned("the secret store is locked"),
     };
-    let mut failure = SecretFailure::new(owned("web"), owned("API_TOKEN"), source, problem);
+    let mut failure = SecretFailure::new(web(), owned("API_TOKEN"), source, problem);
     failure.sign_in_table = Some(owned("api_token"));
     let failure = RunFailure::Secret {
         workspace: owned("triage"),

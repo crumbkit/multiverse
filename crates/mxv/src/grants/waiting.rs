@@ -1,7 +1,10 @@
 //! Finds the repositories that the selected workspaces wait on, each once,
 //! and the workspaces left out with why.
 
-use multiverse::{GrantRepository, Granting, Outside, Runs, Store, Workspace, WorkspaceState};
+use multiverse::{
+    GrantRepository, Granting, Outside, Runs, SecretAsk, Store, TaskSecrets, Workspace,
+    WorkspaceState,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -152,8 +155,8 @@ pub(crate) fn waiting(
     Ok(waiting)
 }
 
-/// Returns the permissions and the secrets that the units of `workspace` ask
-/// for beyond its repository's grants, `None` when the grants cover them or it
+/// Returns the permissions and the secrets that the units and the tasks of
+/// `workspace` ask for beyond its repository's grants, `None` when the grants cover them or it
 /// has no manifest, or the reason it is left out, such as a secret grant file
 /// that cannot be read. It adds to `known` which units run outside the sandbox
 /// as soon as it has read the manifest. It reads no secret.
@@ -203,11 +206,31 @@ fn waits_of(
         Ok(Err(unrunnable)) => return Ok(Err(unrunnable.message)),
         Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
     };
+    let tasks = workspace.task_homes().map_err(|error| error.to_string());
+    let tasks = tasks.and_then(|homes| {
+        TaskSecrets::declared(workspace, &homes).map_err(|unrunnable| unrunnable.message)
+    });
+    let tasks = match tasks {
+        Ok(tasks) => tasks,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let of_tasks: Vec<SecretAsk> =
+        match runs.task_secret_granting(&id, workspace, &manifest, &tasks) {
+            Ok(Ok(asks)) => asks,
+            Ok(Err(unrunnable)) => return Ok(Err(unrunnable.message)),
+            Err(error) => return Ok(Err(MxvFailure::from(error).to_string())),
+        };
     let outside = runs.outside(
         &GrantRepository::with_id(workspace, &id),
         workspace,
         &manifest,
     );
-    let waits = Waits::new(workspace, &id, outside, permissions, secrets);
+    let waits = Waits::new(
+        workspace,
+        &id,
+        outside,
+        permissions,
+        secrets.into_iter().chain(of_tasks),
+    );
     Ok(Ok(waits))
 }

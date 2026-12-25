@@ -383,7 +383,7 @@ fn an_ungranted_reference_never_reaches_a_store_and_fails_the_unit_as_not_grante
         panic!("the client secret has no grant");
     };
 
-    assert_eq!(failure.unit, "dispatcher");
+    assert!(failure.consumer.is_unit("dispatcher"));
     assert_eq!(failure.variable, "CLIENT_SECRET");
     assert_eq!(failure.problem, SecretProblem::NotGranted);
     assert_eq!(

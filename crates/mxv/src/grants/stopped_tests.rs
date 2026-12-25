@@ -54,7 +54,7 @@ fn approved(place: &Place, waits: &Waits, asked: &AskedSecret) -> bool {
         let text = fs::read_to_string(file).unwrap();
         let grant: serde_json::Value = serde_json::from_str(&text).unwrap();
         let paths: Vec<PathBuf> = serde_json::from_value(grant["paths"].clone()).unwrap();
-        let entries = grant["apps"][&asked.unit].as_array();
+        let entries = grant["apps"][asked.consumer.entry()].as_array();
         paths == waits.paths()
             && entries.into_iter().flatten().any(|entry| {
                 let from: Option<GrantPlace> =
@@ -91,7 +91,7 @@ fn agrees_at_every_stop(make: &dyn Fn() -> Place) -> usize {
                     } else {
                         ""
                     };
-                    let name = format!("{}{mark} reads {}", asked.unit, asked.variable);
+                    let name = format!("{}{mark} reads {}", asked.consumer, asked.variable);
                     let file = asked.file.display().to_string();
                     let in_words = |words: &str| {
                         let words = words.split(['(', ';', ')']).map(str::trim);

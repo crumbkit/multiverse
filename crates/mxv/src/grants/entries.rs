@@ -8,6 +8,10 @@ use super::waits::Waits;
 use crate::archive::counted;
 use crate::failures::shown;
 
+/// The line that says how far an approval of a task goes, because the approval
+/// names neither the program of the task nor its arguments.
+const EVERY_RUN: &str = "  an approval of a task covers every run of it, by anyone in the workspace and with any arguments";
+
 /// The lines of several sets of repositories.
 #[derive(Debug, Default)]
 pub(super) struct Entries {
@@ -21,7 +25,8 @@ impl Entries {
     /// Returns the lines of `waits`: for each set of repositories what each
     /// unit asks for beyond its permission grant, and then each secret in the
     /// units' start order. A secret that an earlier set has too stands there
-    /// alone, and the later set gives the number of them for each unit.
+    /// alone, and the later set gives the number of them for each unit. A set with a
+    /// task's secret ends with [`EVERY_RUN`].
     pub(super) fn of(waits: &[Waits]) -> Self {
         let mut entries = Self::default();
         // Each secret with a line, and the name of the set that has it.
@@ -52,6 +57,9 @@ impl Entries {
                 }
             }
             lines.extend(above.iter().map(|(name, units)| listed_above(name, units)));
+            if waits.secrets().any(|asked| asked.consumer.task().is_some()) {
+                lines.push(EVERY_RUN.to_owned());
+            }
             listed.extend(added);
             entries.lines.push(lines);
         }
@@ -74,7 +82,7 @@ fn shared(listed: &AskedSecret, asked: &AskedSecret) -> bool {
 /// sandbox.
 fn marked(asked: &AskedSecret, outside: bool) -> String {
     let mark = if outside { ", outside the sandbox" } else { "" };
-    format!("{}{mark}", asked.unit)
+    format!("{}{mark}", asked.consumer)
 }
 
 /// Returns the unit that reads `asked` and the word `reads`, with a mark when
@@ -100,12 +108,14 @@ fn listed_above(name: &str, units: &[(String, usize)]) -> String {
     )
 }
 
-/// Returns the line of `asked`, which names no value: its unit, whether that
-/// runs `outside` the sandbox, its variable, where the value comes from and the file that says so. The unit and the
-/// variable are validated names.
+/// Returns the line of `asked`, which names no value: its unit or task, whether that
+/// runs `outside` the sandbox, its variable, where the value comes from and the file that says so. The unit, the
+/// task and the variable are validated names.
 fn line(asked: &AskedSecret, outside: bool) -> String {
     let without = if asked.required {
         ""
+    } else if asked.consumer.task().is_some() {
+        "; it runs without it"
     } else {
         "; it starts without it"
     };

@@ -33,7 +33,7 @@ pub(crate) struct Withheld {
 impl Withheld {
     /// Returns what mxv did not do with the unit.
     fn left(&self) -> String {
-        let unit = &self.failure.unit;
+        let unit = &self.failure.consumer;
         if self.still_runs {
             format!("mxv did not restart {unit}, which still runs")
         } else {
@@ -49,7 +49,7 @@ impl Withheld {
         let verb: &'static [&'static str] = if restarts { &["restart"] } else { &["up"] };
         Call::new(verb)
             .value("workspace", workspace)
-            .value("processes", &self.failure.unit)
+            .value("processes", self.failure.consumer.entry())
     }
 
     /// Returns each variable whose approval the unit lacks with its store, for
@@ -81,7 +81,7 @@ impl Withheld {
 /// program is missing with the installation of that program.
 pub(super) fn secret_recovery(workspace: &str, withheld: &Withheld) -> Recovery {
     let failure = &withheld.failure;
-    let (unit, variable) = (&failure.unit, &failure.variable);
+    let (unit, variable) = (&failure.consumer, &failure.variable);
     let store = printable(failure.source.store());
     let up = withheld.again(workspace);
     let gives = match (&failure.problem, &failure.sign_in_table, &failure.keychain) {
@@ -164,7 +164,7 @@ pub(super) fn secret_fields<'a>(workspace: &'a str, withheld: &'a Withheld) -> V
     let failure = &withheld.failure;
     let mut fields = vec![
         Field::new("workspace", workspace),
-        Field::new("unit", &failure.unit),
+        Field::new("unit", failure.consumer.entry()),
         Field::new("variable", &failure.variable),
         Field::new("store", failure.source.store()),
     ];
@@ -194,7 +194,7 @@ pub(super) fn fmt_secret(formatter: &mut fmt::Formatter<'_>, withheld: &Withheld
     let failure = &withheld.failure;
     let left = withheld.left();
     let SecretFailure {
-        unit,
+        consumer: unit,
         variable,
         source,
         file,

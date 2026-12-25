@@ -72,7 +72,7 @@ pub(super) fn started(
     let keys: Vec<&str> = statuses
         .iter()
         .map(|status| status.name.as_str())
-        .chain(withheld.iter().map(|failure| failure.unit.as_str()))
+        .chain(withheld.iter().map(|failure| failure.consumer.entry()))
         .collect();
     let mut batch = Batch::new(command, "processes", &keys);
     batch.extend(statuses.iter().map(|status| Ok(ProcessRow::from(status))));
@@ -83,7 +83,7 @@ pub(super) fn started(
         running.unwrap_or_default()
     };
     batch.extend(withheld.into_iter().map(|failure| {
-        let still_runs = running.contains(&failure.unit);
+        let still_runs = running.iter().any(|unit| failure.consumer.is_unit(unit));
         Err(secret_failure(context, failure, still_runs))
     }));
     batch

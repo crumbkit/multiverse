@@ -88,4 +88,11 @@ pub enum UnrunnableKind {
     MysqlSocketPath,
     /// The MySQL data directory cannot be listed.
     MysqlDataUnreadable,
+    /// A task lists a variable that gives no secret with a reference.
+    TaskSecret {
+        /// The variable.
+        variable: String,
+        /// The task's starmap file, relative to its checkout.
+        file: Option<PathBuf>,
+    },
 }

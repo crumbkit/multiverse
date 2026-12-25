@@ -44,7 +44,7 @@ pub(super) struct RepositoryRow {
     /// One sentence for each unit that asks for more permissions, in plain
     /// words. It is empty for a repository that waits only for secrets.
     asks: Vec<String>,
-    /// Each secret that a unit reads and no person approved.
+    /// Each secret that a unit or a task reads and no person approved.
     secrets: Vec<SecretRow>,
     /// The lines that the text prints for the units.
     #[serde(skip)]
@@ -55,8 +55,13 @@ pub(super) struct RepositoryRow {
 /// value.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(super) struct SecretRow {
-    /// The unit that reads it.
-    unit: String,
+    /// The unit that reads it. A row has this field or `task`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unit: Option<String>,
+    /// The task of `mxv run` that reads it, whose approval covers every run of
+    /// it, by anyone in the workspace and with any arguments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
     /// The variable that receives it.
     variable: String,
     /// The store that holds it, such as `1password`.
@@ -65,18 +70,19 @@ pub(super) struct SecretRow {
     reference: String,
     /// The file that names the reference, in the first workspace that waits.
     file: String,
-    /// Whether the unit does not start without it.
+    /// Whether the unit does not start, or the task does not run, without it.
     required: bool,
     /// Whether any unit that the approval covers is known to run outside the
-    /// sandbox, such as one of another workspace.
+    /// sandbox, such as one of another workspace. Every task does.
     outside_sandbox: bool,
 }
 
 impl SecretRow {
-    /// Returns the row of `asked`, whose unit runs `outside_sandbox`.
+    /// Returns the row of `asked`, whose unit or task runs `outside_sandbox`.
     fn of(asked: &AskedSecret, outside_sandbox: bool) -> Self {
         Self {
-            unit: asked.unit.clone(),
+            unit: asked.consumer.unit().map(str::to_owned),
+            task: asked.consumer.task().map(|task| task.name().to_string()),
             variable: asked.variable.clone(),
             store: asked.store.clone(),
             reference: asked.reference.clone(),

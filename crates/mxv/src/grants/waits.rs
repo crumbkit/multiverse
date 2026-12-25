@@ -1,12 +1,12 @@
 //! What one set of repositories waits for: the permissions and the secrets
-//! that its units ask for and no person granted.
+//! that its units and tasks ask for and no person granted.
 
 use std::path::PathBuf;
 
 use multiverse::phase::{GrantPlace, Growth, WorkspaceId};
 use multiverse::{
-    AskedSecret, Error, GrantRepository, Outside, PermissionAsk, Runs, SecretAsk, Workspace,
-    in_quotes,
+    AskedSecret, Consumer, Error, GrantRepository, Outside, PermissionAsk, Runs, SecretAsk,
+    Workspace, in_quotes,
 };
 
 use super::entries::reads;
@@ -64,11 +64,12 @@ pub(crate) struct Waits {
 /// One grant entry that a yes writes, as the last lines of a question name it.
 #[derive(Debug)]
 pub(super) struct Entry {
-    /// The unit's name.
-    pub(super) unit: String,
+    /// The unit or the task.
+    pub(super) consumer: Consumer,
     /// The file that the entry names.
     from: Option<GrantPlace>,
-    /// Whether a unit that it covers runs outside the sandbox.
+    /// Whether a unit that it covers runs outside the sandbox, as every task
+    /// does.
     pub(super) outside: bool,
     /// Whether the yes itself lets it leave the sandbox.
     pub(super) leaves: bool,
@@ -93,9 +94,22 @@ pub(crate) struct Unwritten {
     pub(crate) error: Error,
 }
 
+/// Adds `ask` to `asks`, each read of which stands in one of them: to the first
+/// one that takes it, or beside them.
+fn add(asks: &mut Vec<SecretAsk>, ask: SecretAsk) {
+    let mut held = asks.iter_mut();
+    let left = held.try_fold(ask, |ask, mine| mine.take_held(ask));
+    let Some(ask) = left else {
+        return;
+    };
+    if !asks.iter_mut().any(|mine| mine.merge(&ask)) {
+        asks.push(ask);
+    }
+}
+
 impl Waits {
     /// Returns what the units of `workspace`, whose stable id is `id`, wait
-    /// for: `permissions` and `secrets`, or `None` when both are. `outside` are
+    /// for: `permissions` and `secrets`, or `None` when there are none. `outside` are
     /// the entries of which the workspace's manifest or the grant on disk runs a
     /// unit outside the sandbox.
     pub(crate) fn new(
@@ -103,15 +117,19 @@ impl Waits {
         id: &WorkspaceId,
         outside: Outside,
         permissions: Option<PermissionAsk>,
-        secrets: Option<SecretAsk>,
+        secrets: impl IntoIterator<Item = SecretAsk>,
     ) -> Option<Self> {
-        if permissions.is_none() && secrets.is_none() {
+        let mut asks = Vec::new();
+        for ask in secrets {
+            add(&mut asks, ask);
+        }
+        if permissions.is_none() && asks.is_empty() {
             return None;
         }
         Some(Self {
             repository: GrantRepository::with_id(workspace, id),
             permissions,
-            secrets: secrets.into_iter().collect(),
+            secrets: asks,
             workspaces: vec![workspace.name.to_string()],
             outside,
         })
@@ -139,14 +157,7 @@ impl Waits {
             (Some(_), None) => {}
         }
         for ask in other.secrets {
-            let mut held = self.secrets.iter_mut();
-            let left = held.try_fold(ask, |ask, mine| mine.take_held(ask));
-            let Some(ask) = left else {
-                continue;
-            };
-            if !self.secrets.iter_mut().any(|mine| mine.merge(&ask)) {
-                self.secrets.push(ask);
-            }
+            add(&mut self.secrets, ask);
         }
         self.workspaces.extend(other.workspaces);
         self.outside.extend(other.outside);
@@ -179,9 +190,12 @@ impl Waits {
     }
 
     /// Reports whether a unit that the approval of `asked` covers runs outside
-    /// the sandbox, as [`Waits::runs_outside`] says.
+    /// the sandbox, as [`Waits::runs_outside`] says. A task always does.
     pub(super) fn reads_outside(&self, asked: &AskedSecret) -> bool {
-        self.runs_outside(&asked.unit, asked.from.as_ref())
+        match asked.consumer.unit() {
+            Some(unit) => self.runs_outside(unit, asked.from.as_ref()),
+            None => true,
+        }
     }
 
     /// Reports whether any unit that mxv knows of and that the entry of `unit`
@@ -206,15 +220,16 @@ impl Waits {
         let mut entries: Vec<Entry> = Vec::new();
         let asked = self.permissions.iter().flat_map(PermissionAsk::units);
         for asked in asked {
-            entries.push(self.entry(asked.unit, asked.from));
+            entries.push(self.entry(Consumer::Unit(asked.unit), asked.from));
         }
         for asked in self.secrets() {
             let mut listed = entries.iter_mut();
-            let same = |entry: &&mut Entry| entry.unit == asked.unit && entry.from == asked.from;
+            let same =
+                |entry: &&mut Entry| entry.consumer == asked.consumer && entry.from == asked.from;
             if let Some(entry) = listed.find(same) {
                 entry.secrets = entry.secrets.saturating_add(1);
             } else {
-                let mut entry = self.entry(asked.unit.clone(), asked.from.clone());
+                let mut entry = self.entry(asked.consumer.clone(), asked.from.clone());
                 entry.secrets = 1;
                 entries.push(entry);
             }
@@ -222,12 +237,13 @@ impl Waits {
         entries
     }
 
-    /// Returns the entry of `unit` and `from`, with no secret counted.
-    fn entry(&self, unit: String, from: Option<GrantPlace>) -> Entry {
+    /// Returns the entry of `consumer` and `from`, with no secret counted.
+    fn entry(&self, consumer: Consumer, from: Option<GrantPlace>) -> Entry {
+        let unit = consumer.unit();
         Entry {
-            outside: self.runs_outside(&unit, from.as_ref()),
-            leaves: self.leaves(&unit, from.as_ref()),
-            unit,
+            outside: unit.is_none_or(|unit| self.runs_outside(unit, from.as_ref())),
+            leaves: unit.is_some_and(|unit| self.leaves(unit, from.as_ref())),
+            consumer,
             from,
             secrets: 0,
         }

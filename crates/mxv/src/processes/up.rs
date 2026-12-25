@@ -66,7 +66,7 @@ impl Rows {
         statuses: &[ProcessStatus],
         withheld: Vec<SecretFailure>,
     ) -> Self {
-        let lacking = withheld.iter().map(|failure| failure.unit.clone());
+        let lacking = withheld.iter().map(|failure| failure.consumer.to_string());
         let blocked = statuses.iter().filter(|status| not_started(status));
         let left_out = lacking.chain(blocked.map(|status| status.name.clone()));
         Self {

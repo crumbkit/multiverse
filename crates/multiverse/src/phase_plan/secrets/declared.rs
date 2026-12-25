@@ -9,7 +9,9 @@ use starmap::{Mode, Name, Secret, SecretRef, Source, Spec, Unset};
 use super::problem::sign_in_table;
 use super::reparsed::with_chosen;
 use super::sources::SourceTables;
-use super::{ONE_PASSWORD, SecretFailure, SecretProblem, SecretSource, UnitSecrets, sources};
+use super::{
+    Consumer, ONE_PASSWORD, SecretFailure, SecretProblem, SecretSource, UnitSecrets, sources,
+};
 use crate::manifest::deployed::{ConsumerValue, consumer_shown, table_name};
 use crate::manifest::{Manifest, Process};
 use crate::name::quoted;
@@ -237,7 +239,7 @@ pub(super) fn of_spec(
     }
     let (source, _) = placed(inputs, name, process)?;
     Ok(Some(UnitSecrets {
-        unit: name.to_owned(),
+        consumer: Consumer::Unit(name.to_owned()),
         spec,
         source,
         declared,
@@ -296,7 +298,7 @@ pub(crate) fn set_in_manifest(
                 chosen_by: file.clone(),
             };
             Some(SecretFailure {
-                unit: name.to_owned(),
+                consumer: Consumer::Unit(name.to_owned()),
                 variable: variable.as_str().to_owned(),
                 sign_in_table: sign_in_table(manifest, variable.as_str()),
                 source: declared.source,

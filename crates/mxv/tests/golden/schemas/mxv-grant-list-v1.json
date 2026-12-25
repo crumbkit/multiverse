@@ -690,7 +690,7 @@
           }
         },
         "secrets": {
-          "description": "Each secret that a unit reads and no person approved.",
+          "description": "Each secret that a unit or a task reads and no person approved.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SecretRow"
@@ -710,8 +710,18 @@
       "type": "object",
       "properties": {
         "unit": {
-          "description": "The unit that reads it.",
-          "type": "string"
+          "description": "The unit that reads it. A row has this field or `task`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "description": "The task of `mxv run` that reads it, whose approval covers every run of\nit, by anyone in the workspace and with any arguments.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "variable": {
           "description": "The variable that receives it.",
@@ -730,16 +740,15 @@
           "type": "string"
         },
         "required": {
-          "description": "Whether the unit does not start without it.",
+          "description": "Whether the unit does not start, or the task does not run, without it.",
           "type": "boolean"
         },
         "outside_sandbox": {
-          "description": "Whether any unit that the approval covers is known to run outside the\nsandbox, such as one of another workspace.",
+          "description": "Whether any unit that the approval covers is known to run outside the\nsandbox, such as one of another workspace. Every task does.",
           "type": "boolean"
         }
       },
       "required": [
-        "unit",
         "variable",
         "store",
         "reference",

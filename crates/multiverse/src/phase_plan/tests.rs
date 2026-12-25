@@ -1025,6 +1025,7 @@ fn task_plan_with(dir: &Path, own_ports: &BTreeMap<String, String>) -> Built {
             argv: vec!["mise".to_owned(), "run".to_owned(), "test".to_owned()],
             services: Vec::new(),
             own_ports,
+            secrets: &[],
         },
         &BTreeSet::new(),
     )
@@ -1284,6 +1285,7 @@ fn a_task_receives_the_domain_and_each_route_but_no_host_or_url_of_its_own() {
             argv: vec!["mise".to_owned(), "run".to_owned(), "test".to_owned()],
             services: Vec::new(),
             own_ports: &own,
+            secrets: &[],
         },
         &BTreeSet::new(),
     )
@@ -1494,7 +1496,7 @@ fn a_manifest_value_for_a_secret_of_the_starmap_file_fails_only_its_unit_without
     });
     assert!(built.is_ok(), "the plan of the other units failed");
     let failure = failure.expect("the unit with the value did not fail");
-    assert_eq!(failure.unit, "shelf-web");
+    assert!(failure.consumer.is_unit("shelf-web"));
     assert_eq!(failure.variable, "API_TOKEN");
     assert_eq!(failure.problem, SecretProblem::SetInManifest);
     assert!(!format!("{failure:?}").contains(LITERAL), "{failure:?}");
