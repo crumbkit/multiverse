@@ -7,7 +7,8 @@ use phase::{Handle, RunnerKind, StatusRow, UnknownReason};
 use crate::error::Error;
 use crate::manifest::{Manifest, Unit};
 use crate::record::Workspace;
-use crate::runs::{ExitReason, Kind, ProcessState, ProcessStatus, Runs, received};
+use crate::runs::port_assignment::received;
+use crate::runs::{ExitReason, Kind, ProcessState, ProcessStatus, Runs};
 
 /// Returns the process id of a status row's handle, or `None` for a
 /// container or a row without a handle.
