@@ -814,57 +814,62 @@ mxv/src/archive/stopped.rs | words | 2 | since(stopped)
 mxv/src/archive/text.rs | number | 1 | Size(row.bytes)
 mxv/src/archive/text.rs | number | 1 | Size(self.bytes)
 mxv/src/archive/text.rs | words | 1 | and_list(&named)
-mxv/src/archive/text.rs | words | 1 | and_list(&parts)
-mxv/src/archive/text.rs | words | 2 | and_list(&references)
-mxv/src/archive/text.rs | words | 1 | and_list(&shown(&self.kept))
-mxv/src/archive/text.rs | words | 1 | and_list(&shown(&self.stale_pins))
+mxv/src/archive/text.rs | words | 1 | and_list(&references)
 mxv/src/archive/text.rs | words | 1 | archived
 mxv/src/archive/text.rs | words | 2 | branch
-mxv/src/archive/text.rs | name | 2 | checkout.commit
-mxv/src/archive/text.rs | words | 1 | clones
-mxv/src/archive/text.rs | words | 1 | command::git_in( Path::new(&self.path), &[&"submodule", &"update", &"--init"], "", "submodule update --init" )
 mxv/src/archive/text.rs | name | 1 | commit
 mxv/src/archive/text.rs | number | 1 | counted(self.changes.len(), "file", "files")
-mxv/src/archive/text.rs | number | 1 | counted(self.ignored.len(), "ignored file", "ignored files")
-mxv/src/archive/text.rs | number | 1 | counted(self.kept.len(), "commit", "commits")
 mxv/src/archive/text.rs | number | 1 | counted(self.orphans.len(), "commit", "commits")
 mxv/src/archive/text.rs | number | 1 | counted(self.paths.len(), "ignored file", "ignored files")
-mxv/src/archive/text.rs | number | 2 | counted(self.stashes, "stash", "stashes")
-mxv/src/archive/text.rs | words | 1 | deleted
+mxv/src/archive/text.rs | number | 1 | counted(self.stashes, "stash", "stashes")
 mxv/src/archive/text.rs | words | 2 | deletes
 mxv/src/archive/text.rs | words | 1 | dir
 mxv/src/archive/text.rs | words | 1 | entry
-mxv/src/archive/text.rs | words | 1 | folder
-mxv/src/archive/text.rs | words | 1 | gives
 mxv/src/archive/text.rs | words | 1 | is
 mxv/src/archive/text.rs | words | 10 | keeps
-mxv/src/archive/text.rs | words | 1 | left_directory(path)
 mxv/src/archive/text.rs | words | 1 | loses
-mxv/src/archive/text.rs | name | 6 | name
+mxv/src/archive/text.rs | name | 1 | name
 mxv/src/archive/text.rs | words | 1 | noun
 mxv/src/archive/text.rs | words | 1 | orphans.join(", ")
-mxv/src/archive/text.rs | words | 4 | path
+mxv/src/archive/text.rs | words | 3 | path
 mxv/src/archive/text.rs | name | 1 | pin.commit
-mxv/src/archive/text.rs | words | 1 | place
-mxv/src/archive/text.rs | number | 1 | port.from
-mxv/src/archive/text.rs | name | 1 | port.name
-mxv/src/archive/text.rs | number | 1 | port.to
 mxv/src/archive/text.rs | name | 2 | printable(&self.name)
 mxv/src/archive/text.rs | name | 1 | process
-mxv/src/archive/text.rs | words | 6 | puts
-mxv/src/archive/text.rs | words | 1 | restored
 mxv/src/archive/text.rs | value | 1 | row.folder
 mxv/src/archive/text.rs | value | 1 | row.path
 mxv/src/archive/text.rs | value | 1 | self.folder
-mxv/src/archive/text.rs | words | 1 | shown(&self.ignored).join(", ")
 mxv/src/archive/text.rs | words | 1 | shown(&self.paths).join(", ")
 mxv/src/archive/text.rs | words | 1 | stops
-mxv/src/archive/text.rs | words | 1 | submodule
 mxv/src/archive/text.rs | words | 1 | tag
 mxv/src/archive/text.rs | name | 1 | volume
-mxv/src/archive/text.rs | words | 3 | warning
+mxv/src/archive/text.rs | words | 1 | warning
 mxv/src/archive/text.rs | words | 1 | what
-mxv/src/archive/text.rs | words | 1 | what.join("; ")
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&parts)
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&references)
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&shown(&self.kept))
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&shown(&self.stale_pins))
+mxv/src/archive/text/restored.rs | name | 2 | checkout.commit
+mxv/src/archive/text/restored.rs | words | 1 | clones
+mxv/src/archive/text/restored.rs | words | 1 | command::git_in( Path::new(&self.path), &[&"submodule", &"update", &"--init"], "", "submodule update --init" )
+mxv/src/archive/text/restored.rs | number | 1 | counted(self.ignored.len(), "ignored file", "ignored files")
+mxv/src/archive/text/restored.rs | number | 1 | counted(self.kept.len(), "commit", "commits")
+mxv/src/archive/text/restored.rs | number | 1 | counted(self.stashes, "stash", "stashes")
+mxv/src/archive/text/restored.rs | words | 1 | deleted
+mxv/src/archive/text/restored.rs | words | 1 | folder
+mxv/src/archive/text/restored.rs | words | 1 | gives
+mxv/src/archive/text/restored.rs | words | 1 | left_directory(path)
+mxv/src/archive/text/restored.rs | name | 5 | name
+mxv/src/archive/text/restored.rs | words | 1 | path
+mxv/src/archive/text/restored.rs | words | 1 | place
+mxv/src/archive/text/restored.rs | number | 1 | port.from
+mxv/src/archive/text/restored.rs | name | 1 | port.name
+mxv/src/archive/text/restored.rs | number | 1 | port.to
+mxv/src/archive/text/restored.rs | words | 6 | puts
+mxv/src/archive/text/restored.rs | words | 1 | restored
+mxv/src/archive/text/restored.rs | words | 1 | shown(&self.ignored).join(", ")
+mxv/src/archive/text/restored.rs | words | 1 | submodule
+mxv/src/archive/text/restored.rs | words | 2 | warning
+mxv/src/archive/text/restored.rs | words | 1 | what.join("; ")
 mxv/src/caller.rs | words | 1 | allows
 mxv/src/caller.rs | value | 1 | archived
 mxv/src/caller.rs | words | 1 | aside
