@@ -14,8 +14,9 @@ use crate::manifest::TaskName;
 use crate::phase_plan::{TASK_APP, Unrunnable, app_name};
 use crate::printable::in_quotes;
 
-/// How many hex digits of its SHA-256 a changed name gets.
-const DIGITS: usize = 8;
+/// How many hex digits of its SHA-256 a changed name gets: 128 bits, so that no
+/// one finds two names of tasks whose entries are one.
+const DIGITS: usize = 32;
 
 /// A unit or a task that reads a secret. Its text is the name of a unit, or
 /// `the task report`.
@@ -29,22 +30,25 @@ pub enum Consumer {
 }
 
 /// A task that reads a secret.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct TaskConsumer {
     /// The task's name.
     name: TaskName,
-    /// The folder of the checkout that declares it, in a workspace with
-    /// several, or `None`.
+    /// The folder of the checkout that declares it, or `None` for the workspace
+    /// manifest of a workspace with several.
     checkout: Option<String>,
+    /// Whether the workspace has several checkouts, so that a text says which
+    /// file declares the task.
+    several: bool,
     /// The name of its entries.
     entry: AppName,
 }
 
 impl TaskConsumer {
-    /// Returns the task `name` of the checkout in the folder `checkout`, which
-    /// the caller names only in a workspace with several. `shared` says that
-    /// another checkout there is of the same repository, whose entries name the
-    /// same source.
+    /// Returns the task `name` of the checkout in the folder `checkout`, or of
+    /// the workspace manifest when it is `None`. `several` says that the
+    /// workspace has several checkouts, and `shared` that another one of them is
+    /// of the same repository, whose entries name the same source.
     ///
     /// # Errors
     ///
@@ -53,6 +57,7 @@ impl TaskConsumer {
     pub(crate) fn new(
         name: TaskName,
         checkout: Option<String>,
+        several: bool,
         shared: bool,
     ) -> Result<Self, Unrunnable> {
         let folder = checkout.as_deref().filter(|_| shared);
@@ -60,6 +65,7 @@ impl TaskConsumer {
         Ok(Self {
             name,
             checkout,
+            several,
             entry,
         })
     }
@@ -70,11 +76,31 @@ impl TaskConsumer {
         &self.name
     }
 
+    /// Returns the folder of the checkout that declares it, or `None` for the
+    /// workspace manifest of a workspace with several.
+    #[must_use]
+    pub fn checkout(&self) -> Option<&str> {
+        self.checkout.as_deref()
+    }
+
     /// Returns the name of its entries in the secret grant file.
     pub(crate) const fn entry(&self) -> &AppName {
         &self.entry
     }
 }
+
+/// The folder counts only among several checkouts. A repository's one checkout
+/// may have another folder in another workspace, and the approval is the same.
+impl PartialEq for TaskConsumer {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.entry == other.entry
+            && self.several == other.several
+            && (!self.several || self.checkout == other.checkout)
+    }
+}
+
+impl Eq for TaskConsumer {}
 
 impl Consumer {
     /// Returns the task, or `None` for a unit.
@@ -133,8 +159,9 @@ impl fmt::Display for TaskConsumer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "the task {}", self.name)?;
         match &self.checkout {
+            _ if !self.several => Ok(()),
             Some(folder) => write!(formatter, " of the checkout {}", in_quotes(folder)),
-            None => Ok(()),
+            None => formatter.write_str(" of the workspace manifest"),
         }
     }
 }
@@ -186,7 +213,7 @@ mod tests {
     /// `folder` of a workspace whose checkouts are of one repository.
     fn entry(name: &str, folder: Option<&str>) -> String {
         let name = TaskName::new(name).unwrap();
-        let task = TaskConsumer::new(name, folder.map(str::to_owned), true).unwrap();
+        let task = TaskConsumer::new(name, folder.map(str::to_owned), true, true).unwrap();
         Consumer::Task(Box::new(task)).entry().to_owned()
     }
 
@@ -201,6 +228,9 @@ mod tests {
         let mut names = vec!["report", "Report", "REPORT", "rePort"];
         let ends = [format!("{long}a"), format!("{long}b"), format!("{long}A")];
         names.extend(ends.iter().map(String::as_str));
+        // These two names share the first 8 hex digits of their SHA-256.
+        let alike = ["18657", "42901"].map(|end| format!("{}{end}", "r".repeat(58)));
+        names.extend(alike.iter().map(String::as_str));
         // A task that is named as another task's entry has another entry.
         let taken = upper.strip_prefix("mxv-task-").unwrap();
         names.push(taken);
@@ -214,14 +244,22 @@ mod tests {
     }
 
     #[test]
-    fn a_task_names_its_checkout_only_when_it_has_one() {
-        let task = |checkout: Option<&str>| {
+    fn a_task_names_its_file_only_among_several_checkouts() {
+        let task = |checkout: Option<&str>, several: bool| {
             let name = TaskName::new("report").unwrap();
-            let task = TaskConsumer::new(name, checkout.map(str::to_owned), false).unwrap();
+            let task =
+                TaskConsumer::new(name, checkout.map(str::to_owned), several, false).unwrap();
             Consumer::Task(Box::new(task))
         };
-        assert_eq!(task(None).described(), "the task report");
-        let second = task(Some("se\u{202e}cond"));
+        assert_eq!(task(Some("app"), false).described(), "the task report");
+        assert_eq!(
+            task(None, true).described(),
+            "the task report of the workspace manifest"
+        );
+        // One checkout has the approval of its repository under any folder.
+        assert_eq!(task(Some("app"), false), task(Some("app-2"), false));
+        assert_ne!(task(Some("app"), true), task(Some("app-2"), true));
+        let second = task(Some("se\u{202e}cond"), true);
         assert_eq!(
             second.to_string(),
             "the task report of the checkout \"se\\u{202e}cond\""

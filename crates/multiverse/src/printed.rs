@@ -50,12 +50,12 @@ impl SecretFailure {
 }
 
 impl TaskConsumer {
-    /// Returns the task `name` of the checkout in the folder `checkout`, or
-    /// `None` when `name` is no task's name.
+    /// Returns the task `name` of a workspace with one checkout, in the folder
+    /// `checkout`, or `None` when `name` is no task's name.
     #[doc(hidden)]
     #[must_use]
     pub fn named(name: &str, checkout: Option<String>) -> Option<Self> {
-        Self::new(TaskName::new(name).ok()?, checkout, false).ok()
+        Self::new(TaskName::new(name).ok()?, checkout, false, false).ok()
     }
 }
 

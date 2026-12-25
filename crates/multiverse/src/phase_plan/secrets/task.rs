@@ -60,9 +60,13 @@ impl TaskSecrets {
             let mut others = workspace.checkouts.iter();
             others.any(|one| one.name != checkout.name && one.source == checkout.source)
         });
-        let named = folder.filter(|_| workspace.has_several_checkouts());
         Ok(Some(Self {
-            consumer: TaskConsumer::new(name.clone(), named.cloned(), shared)?,
+            consumer: TaskConsumer::new(
+                name.clone(),
+                folder.cloned(),
+                workspace.has_several_checkouts(),
+                shared,
+            )?,
             place: match folder {
                 Some(_) => checkout.map(|checkout| GrantPlace::Checkout(checkout.source.clone())),
                 None => Some(GrantPlace::Workspace),
