@@ -140,7 +140,7 @@ fn every_text_checks_mxv_cd_before_it_enters_a_workspace() {
     );
     for file in [
         "README.md",
-        "crates/multiverse/src/record.rs",
+        "crates/multiverse/src/record/agents.rs",
         "crates/mxv/docs/commands.md",
         "crates/mxv/skills/mxv/SKILL.md",
         "crates/mxv/src/cli.rs",

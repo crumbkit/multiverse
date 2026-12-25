@@ -160,7 +160,8 @@ realizations = [
     "crates/multiverse/src/mirror.rs",
     "crates/multiverse/src/workspaces.rs",
     "crates/multiverse/src/git.rs",
-    "crates/multiverse/src/record.rs",
+    "crates/multiverse/src/record/checkout.rs",
+    "crates/multiverse/src/record/stored.rs",
     "crates/mxv/src/environment.rs",
 ]
 
