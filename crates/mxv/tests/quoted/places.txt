@@ -169,14 +169,6 @@ multiverse/src/forward/relay.rs | number | 1 | mode
 multiverse/src/forward/relay.rs | name | 1 | self.uid
 multiverse/src/forward/relay.rs | number | 1 | stat.st_uid
 multiverse/src/forward/relay.rs | words | 1 | why
-multiverse/src/git.rs | value | 3 | base
-multiverse/src/git.rs | value | 3 | branch
-multiverse/src/git.rs | value | 1 | candidate
-multiverse/src/git.rs | value | 1 | default
-multiverse/src/git.rs | value | 1 | host.origin_namespace()
-multiverse/src/git.rs | name | 2 | origin
-multiverse/src/git.rs | value | 1 | path
-multiverse/src/git.rs | value | 1 | revision
 multiverse/src/git/archive.rs | value | 4 | branch
 multiverse/src/git/archive.rs | value | 3 | commit
 multiverse/src/git/archive.rs | value | 1 | host.origin_namespace()
@@ -184,6 +176,11 @@ multiverse/src/git/archive.rs | value | 1 | object
 multiverse/src/git/archive.rs | value | 1 | reference
 multiverse/src/git/archive.rs | value | 1 | revision
 multiverse/src/git/archive.rs | value | 1 | time
+multiverse/src/git/branches.rs | value | 3 | base
+multiverse/src/git/branches.rs | value | 3 | branch
+multiverse/src/git/branches.rs | value | 1 | candidate
+multiverse/src/git/branches.rs | value | 1 | revision
+multiverse/src/git/checkouts.rs | value | 1 | path
 multiverse/src/git/concealed.rs | value | 1 | email
 multiverse/src/git/concealed.rs | value | 1 | entry.path
 multiverse/src/git/concealed.rs | value | 1 | host.ref_namespace()
@@ -200,6 +197,8 @@ multiverse/src/git/contact.rs | number | 1 | signal
 multiverse/src/git/detached.rs | value | 1 | oldest.saturating_sub(COPY_MARGIN).max(0)
 multiverse/src/git/mirror_file.rs | value | 1 | branch
 multiverse/src/git/mirror_file.rs | value | 1 | path
+multiverse/src/git/mirrors.rs | value | 1 | default
+multiverse/src/git/mirrors.rs | name | 2 | origin
 multiverse/src/git/settings.rs | name | 1 | host
 multiverse/src/git/settings.rs | value | 2 | index
 multiverse/src/git/settings.rs | name | 1 | name
@@ -210,6 +209,7 @@ multiverse/src/git/ssh.rs | name | 1 | host
 multiverse/src/git/ssh.rs | name | 1 | user
 multiverse/src/git/stderr.rs | words | 1 | explained
 multiverse/src/git/stderr.rs | number | 2 | signal
+multiverse/src/git/unpushed.rs | value | 1 | host.origin_namespace()
 multiverse/src/health/repair.rs | value | 2 | date
 multiverse/src/health/repair.rs | value | 1 | day
 multiverse/src/health/repair.rs | value | 1 | month
