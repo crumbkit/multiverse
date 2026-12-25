@@ -1495,7 +1495,7 @@ phase/src/engine/container/error.rs | words | 4 | message
 phase/src/engine/container/error.rs | words | 2 | operation
 phase/src/engine/container/exec.rs | name | 1 | name
 phase/src/engine/container/exec.rs | value | 1 | value
-phase/src/engine/container/names.rs | value | 2 | &self.0
+phase/src/engine/container/names.rs | value | 1 | &self.0
 phase/src/engine/container/names.rs | value | 1 | hash
 phase/src/engine/container/names.rs | value | 1 | label.suffix()
 phase/src/engine/container/names.rs | value | 1 | name
@@ -1508,28 +1508,29 @@ phase/src/engine/container/names.rs | value | 1 | self.volume_prefix()
 phase/src/engine/container/names.rs | value | 1 | service
 phase/src/engine/container/names.rs | value | 2 | short_hash(self.identity.id.as_str())
 phase/src/engine/container/names.rs | value | 1 | volume
+phase/src/engine/container/names/checked.rs | value | 1 | &self.0
 phase/src/engine/container/names/labels.rs | value | 1 | key
 phase/src/engine/container/names/labels.rs | value | 1 | value
 phase/src/engine/container/objects.rs | value | 1 | labels_format(".Config.Labels")
-phase/src/engine/container/objects.rs | value | 1 | name
 phase/src/engine/container/objects.rs | value | 1 | path
-phase/src/engine/container/objects.rs | value | 1 | status
-phase/src/engine/container/runner.rs | number | 5 | code
-phase/src/engine/container/runner.rs | value | 1 | day
-phase/src/engine/container/runner.rs | value | 1 | fraction
-phase/src/engine/container/runner.rs | words | 1 | kind
-phase/src/engine/container/runner.rs | words | 1 | message
-phase/src/engine/container/runner.rs | value | 1 | month
-phase/src/engine/container/runner.rs | name | 5 | name
-phase/src/engine/container/runner.rs | name | 1 | names.join(", ")
-phase/src/engine/container/runner.rs | words | 1 | removed
-phase/src/engine/container/runner.rs | name | 1 | scope.volume_name(key)
-phase/src/engine/container/runner.rs | value | 1 | self.nanos
-phase/src/engine/container/runner.rs | value | 1 | self.seconds % 60
-phase/src/engine/container/runner.rs | value | 1 | self.seconds / 3600
-phase/src/engine/container/runner.rs | value | 1 | self.seconds / 60 % 60
-phase/src/engine/container/runner.rs | value | 1 | text
-phase/src/engine/container/runner.rs | value | 1 | year
+phase/src/engine/container/objects/logs.rs | value | 1 | status
+phase/src/engine/container/objects/volumes.rs | value | 1 | name
+phase/src/engine/container/runner/deliver_secrets.rs | number | 5 | code
+phase/src/engine/container/runner/deliver_secrets.rs | words | 1 | kind
+phase/src/engine/container/runner/deliver_secrets.rs | words | 1 | message
+phase/src/engine/container/runner/deliver_secrets.rs | name | 5 | name
+phase/src/engine/container/runner/deliver_secrets.rs | name | 1 | names.join(", ")
+phase/src/engine/container/runner/deliver_secrets.rs | words | 1 | removed
+phase/src/engine/container/runner/logs.rs | value | 1 | day
+phase/src/engine/container/runner/logs.rs | value | 1 | fraction
+phase/src/engine/container/runner/logs.rs | value | 1 | month
+phase/src/engine/container/runner/logs.rs | value | 1 | self.nanos
+phase/src/engine/container/runner/logs.rs | value | 1 | self.seconds % 60
+phase/src/engine/container/runner/logs.rs | value | 1 | self.seconds / 3600
+phase/src/engine/container/runner/logs.rs | value | 1 | self.seconds / 60 % 60
+phase/src/engine/container/runner/logs.rs | value | 1 | text
+phase/src/engine/container/runner/logs.rs | value | 1 | year
+phase/src/engine/container/runner/volumes.rs | name | 1 | scope.volume_name(key)
 phase/src/engine/container/secrets.rs | value | 4 | dir
 phase/src/engine/container/secrets.rs | value | 1 | seconds
 phase/src/engine/container/secrets.rs | value | 1 | tenths
@@ -1657,8 +1658,8 @@ phase/src/plan/check/process_problem.rs | system | 1 | status
 phase/src/plan/probe.rs | text | 1 | &self.0
 phase/src/random.rs | value | 1 | byte
 phase/src/record.rs | name | 1 | &self.0
-phase/src/record/docker.rs | value | 1 | line.get(..end).unwrap_or_default()
-phase/src/record/docker.rs | words | 2 | message
+phase/src/record/docker/error.rs | value | 1 | line.get(..end).unwrap_or_default()
+phase/src/record/docker/error.rs | words | 2 | message
 phase/src/record/process.rs | words | 2 | call
 phase/src/record/process.rs | system | 4 | error
 phase/src/record/process.rs | number | 1 | expected
