@@ -2102,8 +2102,8 @@ fn a_secret_of_a_task_that_a_needed_service_also_sets_fails() {
             "a task that needs a postgres service receives only the PG variables",
         ),
         (
-            "AWS_REGION",
-            "a task that needs a service receives only the AWS_ variables",
+            "AWS_PROFILE",
+            "`AWS_REGION` is the only AWS_ variable that a task may list",
         ),
     ] {
         let secrets = format!("secrets = [\"{variable}\"]");

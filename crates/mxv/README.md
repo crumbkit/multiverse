@@ -753,8 +753,9 @@ refuses a name that the file does not declare. A
 [deployed provider](#deployed-providers)'s `secret` entry names a unit, so it
 changes nothing for a task. `secrets` may not list `PATH`, `HOME`, `AI_AGENT` or
 a name that starts with `MXV_`, `LD_` or `DYLD_`, nor, beside `needs`, one that a service sets or
-that starts with `AWS_`, or with `PG` when a postgres service is among them. The
-task receives only the secrets that it lists. To give a mise task a secret,
+that starts with `AWS_`, or with `PG` when a postgres service is among them. A
+task that needs no AWS service may list `AWS_REGION`, as [Local
+AWS services](#local-aws-services) says. The task receives only the secrets that it lists. To give a mise task a secret,
 declare a task whose `argv` is `["mise", "run", "report"]`.
 
 A person approves the secrets of each task, at the question that `mxv run TASK`
@@ -1883,13 +1884,13 @@ A placeholder must name a resource that its own service declares, and
 kind that has them. `{{`
 and `}}` write a literal brace.
 
-Each process that needs a service receives these variables, and its
-services' `env`.
+Each process or task that needs an AWS service receives these variables,
+and one that needs any service receives its services' `env`.
 
 | Variable | Value |
 | --- | --- |
 | `AWS_ENDPOINT_URL_DYNAMODB`, `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL_SQS`, `AWS_ENDPOINT_URL_KMS`, `AWS_ENDPOINT_URL_SES`, `AWS_ENDPOINT_URL_SESV2` | `http://127.0.0.1:<port>` of the backend, one for each kind that the process needs and two for `ses`. |
-| `AWS_REGION` | `us-east-1`. |
+| `AWS_REGION` | `us-east-1`, the region that the local backends answer for. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `test`. |
 | `AWS_EC2_METADATA_DISABLED` | `true`, so an SDK never asks an instance metadata service for credentials. |
 | `AWS_ENDPOINT_URL` | `http://127.0.0.1:9`, so a client of a kind that the process does not need fails with a refused connection instead of reaching AWS. |
@@ -1900,8 +1901,18 @@ than `PATH`, `HOME` and the few that [the environment of a host
 process](#the-environment-of-a-host-process) lists, none of which starts
 with `AWS_`. A process that needs a service therefore receives no
 `AWS_PROFILE`, no real access key and no session token, even when the
-shell that ran `mxv up` holds them. A process or a service that sets an
-`AWS_` variable itself fails with `mxv::manifest::invalid` and its line.
+shell that ran `mxv up` holds them. A service that sets an `AWS_` variable
+itself fails with `mxv::manifest::invalid` and its line, and so does a
+process or task with `needs`, with one exception: when it needs only
+`postgres`, `mysql`, `redis` and `smtp` services, a process may set
+`AWS_REGION` in its `env`, and a task may list it in `secrets`.
+
+```toml
+[processes.api]
+argv = ["bin/api"]
+needs = ["db"]                       # a postgres service
+env = { AWS_REGION = "eu-west-2" }
+```
 
 An SDK that reads no endpoint variable, such as boto3 before 1.28 or the
 AWS SDK for Go v1, sends its requests to AWS, which refuses the `test`
@@ -2171,8 +2182,9 @@ A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
 and libpq read. One that needs two receives only each service's `env`. A
 manifest that sets a variable that starts with `PG` fails with
-`mxv::manifest::invalid` and its line. A process that needs only
-`postgres` services receives no `AWS_` variable.
+`mxv::manifest::invalid` and its line. mxv gives a process that needs only
+`postgres` services no `AWS_` variable, and the process may set
+`AWS_REGION` itself.
 
 `{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<database>`. The
 password reaches the process only through its environment, and `mxv show`
@@ -2399,7 +2411,8 @@ in a browser and a test reads `GET /api/v1/messages`. Two smtp services
 share the inbox, so they may bind one variable to `{url}`. `mxv show
 --long` lists both URLs of each smtp service.
 
-A process that needs only native services receives no `AWS_` variable.
+mxv gives a process that needs only native services no `AWS_` variable,
+and the process may set `AWS_REGION` itself.
 
 ## Stable names for HTTP ports
 

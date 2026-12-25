@@ -424,6 +424,38 @@ fn a_task_receives_only_the_secrets_that_it_names() {
 }
 
 #[test]
+fn a_task_that_needs_only_a_cache_receives_the_aws_region_that_it_lists_and_no_other_aws_variable()
+{
+    let manifest = format!(
+        "[service.cache]\nkind = \"redis\"\n\n{}",
+        task(
+            "report",
+            "env > seen",
+            "needs = [\"cache\"]\nsecrets = [\"AWS_REGION\"]"
+        )
+    );
+    let setup = Setup::new(&manifest, &secret("AWS_REGION", "required"));
+    let server = setup.root().join("bin/redis-server");
+    fs::write(
+        &server,
+        "#!/bin/sh\nif [ \"$*\" = --version ]; then echo 'Redis server v=7.2.4 sha=00000000:0 malloc=libc bits=64'; exit 0; fi\necho 'Ready to accept connections'; trap 'exit 0' TERM; sleep 600 & wait\n",
+    )
+    .unwrap();
+    fs::set_permissions(&server, fs::Permissions::from_mode(0o755)).unwrap();
+    setup.approve();
+
+    let ran = setup.task("report");
+
+    assert_eq!(ran.code, 0, "{}", ran.text);
+    let aws: Vec<String> = setup
+        .lines("app/seen")
+        .into_iter()
+        .filter(|line| line.starts_with("AWS_"))
+        .collect();
+    assert_eq!(aws, ["AWS_REGION=made-up-value-acme/shop/AWS_REGION"]);
+}
+
+#[test]
 fn a_unit_s_grant_does_not_cover_a_task() {
     let setup = Setup::new(&api(), &secret("DATABASE_URL", "required"));
     setup.write("app/api.toml", &secret("DATABASE_URL", "required"));

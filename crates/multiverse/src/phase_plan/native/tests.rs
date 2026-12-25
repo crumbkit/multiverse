@@ -1254,3 +1254,73 @@ fn adding_an_extension_changes_the_plan_part_of_mxv_provision_and_not_of_mxv_pos
         assert_eq!(main_of(&before, name), main_of(&after, name), "{name}");
     }
 }
+
+/// A manifest that every mxv since the mysql kind takes, with a process
+/// for the native kinds, one for an AWS kind and one for both.
+const NEEDS: &str = r#"
+[service.db]
+kind = "postgres"
+env = { DATABASE_URL = "{url}" }
+
+[service.cache]
+kind = "redis"
+env = { CACHE_URL = "{url}" }
+
+[service.files]
+kind = "s3"
+buckets = ["inbox-mail"]
+env = { FILES_BUCKET = "{bucket.inbox-mail}" }
+
+[processes.web]
+argv = ["web"]
+env = { RUST_LOG = "debug" }
+needs = ["db", "cache"]
+
+[processes.worker]
+argv = ["worker"]
+needs = ["files"]
+
+[processes.both]
+argv = ["both"]
+needs = ["db", "files"]
+"#;
+
+#[test]
+fn the_plan_and_the_variables_of_a_manifest_with_needs_and_so_their_digests_are_unchanged() {
+    let built = plan_of(NEEDS, Native::default()).unwrap();
+    let variables: BTreeMap<&str, BTreeMap<String, String>> = ["web", "worker", "both"]
+        .into_iter()
+        .map(|name| (name, resolved(&built, name)))
+        .collect();
+
+    // The file holds what mxv built for this manifest while a process with
+    // `needs` could set no `AWS_` variable. phase restarts a unit when the
+    // digest of its plan or of its variables changes, so equal bytes mean
+    // that an upgrade restarts nothing.
+    assert_eq!(
+        format!(
+            "{}\n{}",
+            serde_json::to_string(&built.plan).unwrap(),
+            serde_json::to_string(&variables).unwrap()
+        ),
+        include_str!("needs-plan.json").trim_end(),
+    );
+}
+
+#[test]
+fn a_process_that_needs_only_native_services_receives_its_own_aws_region_and_no_other_aws_variable()
+{
+    let own = NEEDS.replace(
+        "RUST_LOG = \"debug\"",
+        "RUST_LOG = \"debug\", AWS_REGION = \"eu-west-2\"",
+    );
+    let built = plan_of(&own, Native::default()).unwrap();
+    let aws: Vec<(String, String)> = resolved(&built, "web")
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("AWS_"))
+        .collect();
+    assert_eq!(aws, [("AWS_REGION".to_owned(), "eu-west-2".to_owned())]);
+    for name in ["worker", "both"] {
+        assert_eq!(resolved(&built, name)["AWS_REGION"], "us-east-1", "{name}");
+    }
+}
