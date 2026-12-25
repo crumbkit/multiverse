@@ -953,8 +953,10 @@ person at a terminal one question that lists them all, and a yes writes
 each repository's grants with exactly what the question printed. A secret that
 several sets of repositories share, read by one unit of one repository, is
 printed once, unless the unit starts without it in one set and not in the
-other. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
-up` and `mxv restart` fail and name what they granted and what is left. A
+other. The last lines name each unit once for its set, or twice when two files
+declare a unit of that name and only one of the two runs outside the sandbox. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
+up` and `mxv restart` fail and name the permissions and the secrets that they
+granted and those that are left, each secret by its unit and variable. A
 repository that the question did not list, or a unit that asks for more
 afterwards, asks again at `mxv up`. Without a terminal, or when a coding
 agent runs it, it fails with `mxv::permissions::not_granted`, or with

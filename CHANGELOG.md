@@ -132,10 +132,13 @@ workspace may need to act on.
   - Without a person, `mxv grant` fails with `mxv::secret::not_granted` when
     only secrets wait, and with `mxv::permissions::not_granted` otherwise.
   - The last lines of a question name each unit once, with the number of secrets
-    that it reads, in place of each reference. In the list, the line of a
+    that it reads, in place of each reference. A name stands there twice when two
+    files declare a unit of it and only one runs outside the sandbox. In the list, the line of a
     secret says when its unit runs outside the sandbox.
-  - When a grant cannot be written after a yes, the failure names what was
-    granted and what is left.
+  - A secret that several sets of repositories share is printed once, unless the
+    unit starts without it in one set and not in the other.
+  - When a grant cannot be written after a yes, the failure names the permissions
+    and the secrets that were granted and those that are left.
 - `mxv grant --list` names each secret that no person approved, with its unit,
   reference and file, and says when the unit starts without it. Its JSON rows
   gain `secrets`, and a repository that waits
@@ -147,9 +150,10 @@ workspace may need to act on.
   that the same yes lets mxv read the secrets that the question names.
 - multiverse: `Runs::secret_granting` returns an error for a secret grant file
   that cannot be read, and the unit whose secrets cannot be planned. It returned
-  `None` for both. `SecretAsk::merge`, `GrantRepository::with_id` and
+  `None` for both. `SecretAsk::merge`, `SecretAsk::take_held`, `GrantRepository::with_id` and
   `AskedSecret::same_read` are new, and `AskedSecret` gains `required` and
-  `from`. mxv-phase: `SecretRequest::place` is new.
+  `from`. mxv-phase: `SecretRequest::place` and `Growth::place`
+  are new.
 
 ### Fixed
 
