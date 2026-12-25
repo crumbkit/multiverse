@@ -63,6 +63,11 @@ fn printed(call: &Call) -> Option<String> {
     prints.then_some(line)
 }
 
+/// Reports whether a command line can print every value of `call`.
+pub(crate) fn prints(call: &Call) -> bool {
+    printed(call).is_some()
+}
+
 /// Returns the command line of `call` for a field or a cell of a table. When
 /// a value cannot print, it is the command without its values.
 pub(crate) fn line(call: &Call) -> String {

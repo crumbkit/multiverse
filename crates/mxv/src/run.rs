@@ -19,8 +19,8 @@ use serde::Serialize;
 use crate::cli::RunArgs;
 use crate::environment::Environment;
 use crate::exec::{ExecFailure, finish};
-use crate::failures::MxvFailure;
 use crate::processes::{self, Interrupted};
+use crate::run_failures::MiseTask;
 use crate::signals::Kind;
 
 mod failure;
@@ -122,8 +122,20 @@ fn run_task(
     // The start of the services changes the context, so the prepared task
     // borrows runs of its own.
     let runs = context.runs.clone();
-    let ready = Ready::prepare(&runs, &mut context, environment, start)?;
+    let start = if args.no_services {
+        start.without_starting_services()
+    } else {
+        start
+    };
+    let mise_task = matches!(found.reference, TaskRef::Mise(_)).then(|| MiseTask {
+        repo: args.repo.clone(),
+        words: std::iter::once(name.to_owned())
+            .chain(args.task_words().iter().cloned())
+            .collect(),
+    });
+    let ready = Ready::prepare(&runs, &mut context, environment, start, mise_task)?;
     if args.no_services {
+        processes::warn_left_out(&ready.prepared);
         // The person chose to run without the start, so a check that fails
         // says nothing and does not stop the task.
         processes::name_stopped(
@@ -136,7 +148,7 @@ fn run_task(
         &mut context,
         &ready.lock,
         &ready.manifest,
-        &ready.prepared.pending().map_err(MxvFailure::from)?,
+        &ready.prepared,
         name,
     )? {
         return Ok(Err(interrupted));

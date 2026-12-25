@@ -37,6 +37,7 @@ impl RunFailure {
                 workspace,
                 unit,
                 message,
+                ..
             } => unrunnable_fields(kind, workspace, unit.as_deref(), message),
             Self::BuildFailed {
                 workspace,

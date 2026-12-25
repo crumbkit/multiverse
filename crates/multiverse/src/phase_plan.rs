@@ -62,13 +62,13 @@ use crate::printable::in_quotes;
 use crate::record::Workspace;
 use crate::redacted::{ExposeSecret, Redacted};
 use crate::runs::ProcessNote;
-use crate::service::Service;
 pub(crate) use names::app_name;
 use names::port_name;
 
 mod digest;
 mod environment;
 mod finish;
+mod left_out;
 mod names;
 mod native;
 mod origins;
@@ -78,6 +78,7 @@ mod refused;
 pub(crate) mod secrets;
 mod services;
 mod source_program;
+mod task_app;
 #[cfg(test)]
 mod tests;
 mod urls;
@@ -85,6 +86,7 @@ mod urls;
 use digest::keyed_digest;
 use environment::name_variables;
 use finish::finish;
+pub(crate) use left_out::LeftOut;
 pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
 use permissions::app_permissions;
@@ -92,6 +94,7 @@ pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds
 pub(crate) use services::service_app_names;
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT, build_services};
 use services::{service_apps, service_connects, service_depends, service_inputs};
+pub(crate) use task_app::{BuiltTask, TaskEntry, build_with_task};
 pub(crate) use urls::ProxyUrls;
 
 /// The name of the one process of each unit's app.
@@ -101,10 +104,6 @@ pub const MAIN: &str = "main";
 /// with [`crate::service::RESERVED_PREFIX`], so no unit of a manifest can
 /// have it.
 pub(crate) const TASK_APP: &str = "mxv-task";
-
-/// The prefix of the variable that gives a task the host port of one of the
-/// workspace's named ports.
-const PORT_VARIABLE_PREFIX: &str = "MXV_PORT_";
 
 /// The variables of the caller's environment that a host process receives
 /// when the caller's environment holds them, on top of `PATH` and `HOME`,
@@ -360,6 +359,7 @@ pub(crate) struct Built {
 }
 
 /// What [`build`] builds the plan from.
+#[derive(Clone)]
 pub(crate) struct Inputs<'a> {
     /// The manifest.
     pub(crate) manifest: &'a Manifest,
@@ -478,139 +478,6 @@ pub(crate) fn placed(
 /// rules.
 pub(crate) fn build(inputs: &Inputs<'_>) -> Result<Built, Unrunnable> {
     assemble(inputs, None)
-}
-
-/// What [`build_with_task`] adds to a plan.
-pub(crate) struct TaskEntry<'a> {
-    /// The directory that the task's source is, an absolute path.
-    pub(crate) root: &'a Path,
-    /// The directory it runs in, relative to `root`.
-    pub(crate) dir: &'a Path,
-    /// Its program and arguments.
-    pub(crate) argv: Vec<String>,
-    /// The services whose variables it receives, by name.
-    pub(crate) services: Vec<(&'a String, &'a Service)>,
-    /// The ports of its own checkout whose names differ in the merged
-    /// manifest: each name in the checkout's file, with its merged name.
-    pub(crate) own_ports: &'a BTreeMap<String, String>,
-}
-
-/// The plan that [`build_with_task`] returns, and the task's place in it.
-pub(crate) struct BuiltTask {
-    /// The plan and the values of its variables.
-    pub(crate) built: Built,
-    /// The app that holds the task.
-    pub(crate) app: AppName,
-    /// The process that runs the task.
-    pub(crate) process: ProcessName,
-}
-
-/// Returns the plan that [`build`] returns, with the app [`TASK_APP`] added
-/// for `task`.
-///
-/// # Errors
-///
-/// Returns the errors of [`build`].
-pub(crate) fn build_with_task(
-    inputs: &Inputs<'_>,
-    task: &TaskEntry<'_>,
-) -> Result<BuiltTask, Unrunnable> {
-    let app = app_name(TASK_APP)?;
-    let process = main_process()?;
-    let entry = task_app(inputs, task, app.clone(), process.clone());
-    Ok(BuiltTask {
-        built: assemble(inputs, Some(entry))?,
-        app,
-        process,
-    })
-}
-
-/// Returns the name of the variable that gives a task the host port of the
-/// port `port`: `web-ui` is `MXV_PORT_WEB_UI`. The ports `a-b` and `a_b`
-/// share one variable, and the later name wins.
-fn port_variable(port: &str) -> String {
-    format!("{PORT_VARIABLE_PREFIX}{}", port_suffix(port))
-}
-
-/// Returns the part of a port's variable that follows the prefix:
-/// `web-ui` is `WEB_UI`. `MXV_HOST_` and `MXV_URL_` spell a route's name
-/// the same way.
-fn port_suffix(port: &str) -> String {
-    port.chars()
-        .map(|character| match character {
-            '-' => '_',
-            other => other.to_ascii_uppercase(),
-        })
-        .collect()
-}
-
-/// Returns the app of `task` and the values of its variables: those that
-/// pass through from the caller, one for each of the workspace's ports,
-/// and those of its services. The app declares no permissions, so it has no
-/// sandbox.
-///
-/// A port's variable is named after its name in the merged manifest. In a
-/// workspace with several checkouts that name holds the checkout's prefix,
-/// so each of the task's own ports also gets a variable named after its
-/// name in the checkout's file. A task's script therefore keeps working when
-/// the workspace gains a checkout. The task's own ports are written last, so
-/// one wins a clash with another port's variable.
-fn task_app(
-    inputs: &Inputs<'_>,
-    task: &TaskEntry<'_>,
-    app: AppName,
-    process: ProcessName,
-) -> (AppPlan, Vec<(String, Redacted)>) {
-    let mut vars: BTreeMap<String, Redacted> = inputs
-        .caller
-        .passed()
-        .map(|(variable, value)| (variable.clone(), value.clone()))
-        .collect();
-    let mut set = BTreeSet::new();
-    for (variable, value) in inputs.urls.shared() {
-        vars.insert(variable.clone(), Redacted::new(value));
-        set.insert(variable);
-    }
-    for (port, number) in inputs.ports {
-        let variable = port_variable(port);
-        vars.insert(variable.clone(), Redacted::new(number.to_string()));
-        set.insert(variable);
-    }
-    for (own, merged) in task.own_ports {
-        if let Some(number) = inputs.ports.get(merged) {
-            let variable = port_variable(own);
-            vars.insert(variable.clone(), Redacted::new(number.to_string()));
-            set.insert(variable);
-        }
-    }
-    if !task.services.is_empty() {
-        let login = crate::service::Login::of(
-            crate::service::native::postgres::TASK_ROLE,
-            inputs.native.secret.as_ref(),
-        )
-        .with_prefix(inputs.manifest.mysql_prefix.as_deref());
-        for (variable, value) in crate::service::variables(
-            task.services.iter().copied(),
-            &inputs.manifest.services,
-            inputs.ports,
-            &login,
-        ) {
-            vars.insert(variable.clone(), Redacted::new(value));
-            set.insert(variable);
-        }
-    }
-    let mut plan = AppPlan::new(
-        app,
-        RunnerKind::Host,
-        Source::checkout(task.root.to_path_buf(), None),
-    );
-    let mut main = ProcessPlan::new(process, task.argv.clone());
-    main.cwd =
-        (task.dir != Path::new(".") && task.dir != Path::new("")).then(|| task.dir.to_path_buf());
-    name_variables(&mut main, &vars, &set, &[]);
-    main.stop.grace = inputs.grace;
-    plan.processes = vec![main];
-    (plan, vars.into_iter().collect())
 }
 
 /// Returns the plan of the units of `inputs.manifest` and `extra`, and the

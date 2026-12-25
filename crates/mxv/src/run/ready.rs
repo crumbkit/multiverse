@@ -14,7 +14,7 @@ use crate::environment::Environment;
 use crate::exec::agent_marker;
 use crate::failures::MxvFailure;
 use crate::processes::{self, Context};
-use crate::run_failures::RunFailure;
+use crate::run_failures::{MiseTask, RunFailure};
 use crate::signals::Kind;
 
 /// A task that is planned and has not started, and the workspace's lock.
@@ -30,12 +30,14 @@ pub(crate) struct Ready<'runs> {
 
 impl<'runs> Ready<'runs> {
     /// Takes the lock of the workspace of `context`, gives the workspace its
-    /// ports, and plans `start` with `runs`.
+    /// ports, and plans `start` with `runs`. `mise_task` is the mise task that
+    /// `start` runs, or `None` for a declared task and for a command.
     pub(crate) fn prepare(
         runs: &'runs Runs,
         context: &mut Context,
         environment: &Environment,
         start: TaskStart,
+        mise_task: Option<MiseTask>,
     ) -> Result<Self, crumbkit::Error> {
         let lock = context.lock_live_waiting()?;
         context.mark(&lock)?;
@@ -49,11 +51,8 @@ impl<'runs> Ready<'runs> {
         let prepared = runs
             .prepare_task(&lock, &store, record, &manifest, start)
             .map_err(MxvFailure::from)?
-            .map_err(|unrunnable| RunFailure::Unrunnable {
-                kind: Box::new(unrunnable.kind),
-                workspace: record.name.to_string(),
-                unit: unrunnable.unit,
-                message: unrunnable.message,
+            .map_err(|unrunnable| {
+                RunFailure::unrunnable_task(record.name.to_string(), unrunnable, mise_task)
             })?;
         Ok(Self {
             lock,

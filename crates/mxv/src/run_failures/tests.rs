@@ -11,10 +11,10 @@ use multiverse::{
     UnrunnableKind, Waited,
 };
 
-use super::RunFailure;
 use super::hints::{binds_steps, change_binds, joined};
 use super::recovery::steps;
 use super::secrets::Withheld;
+use super::{MiseTask, RunFailure};
 use crate::failures::steps::Steps;
 
 /// Returns `text` as an owned string.
@@ -175,6 +175,7 @@ fn unrunnable(text: &str) -> Vec<RunFailure> {
             workspace: owned("triage"),
             unit: Some(owned("web")),
             message: owned("the library"),
+            mise_task: None,
         })
         .collect()
 }
@@ -524,7 +525,7 @@ fn databases_that_no_server_opens_stay_until_a_person_moves_them_away() {
         ),
     ] {
         let removes = kind == UnrunnableKind::ClusterVersion;
-        let steps = super::unrunnable::unrunnable_steps(&kind, "drive");
+        let steps = super::unrunnable::unrunnable_steps(&kind, "drive", None);
         assert!(
             matches!(&steps.recovery, Recovery::After { repair, then: Then::Retry } if repair.starts_with(first)),
             "{steps:?}"
@@ -540,6 +541,45 @@ fn databases_that_no_server_opens_stay_until_a_person_moves_them_away() {
         assert_eq!(*call, Call::new(&["up"]).value("workspace", "drive"));
         assert_eq!(steps.alternatives.len(), if removes { 2 } else { 1 });
     }
+}
+
+#[test]
+fn a_mise_task_may_run_without_the_service_at_fault_before_any_step_that_loses_data() {
+    let task = |word: &str| MiseTask {
+        repo: Some(owned("api")),
+        words: vec![owned("test"), owned(word)],
+    };
+    let steps = |kind, word| super::unrunnable::unrunnable_steps(&kind, "drive", Some(&task(word)));
+
+    let refused = steps(UnrunnableKind::ClusterVersion, "--fast");
+
+    let run = Call::new(&["run"])
+        .value("workspace", "drive")
+        .value("repo", "api")
+        .flag("no_services")
+        .value("words", "test")
+        .value("words", "--fast");
+    assert_eq!(
+        refused.alternatives[0],
+        Recovery::after(
+            "check that the task uses none of the workspace's services",
+            Then::Run(run)
+        )
+    );
+    assert_eq!(refused.alternatives.len(), 3, "{refused:?}");
+    // A line cannot print the word, and no service is at fault in a plan
+    // that breaks a rule.
+    assert_eq!(
+        steps(UnrunnableKind::ClusterVersion, "\u{1b}[2J")
+            .alternatives
+            .len(),
+        2
+    );
+    assert!(
+        steps(UnrunnableKind::Plan, "--fast")
+            .alternatives
+            .is_empty()
+    );
 }
 
 #[test]

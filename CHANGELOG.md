@@ -168,6 +168,16 @@ workspace may need to act on.
   place of 5.
 - `mxv exec -- COMMAND` still starts no services, and now names a stopped
   one and the command that starts it.
+- A service whose program is missing or too old no longer stops every
+  `mxv run` and `mxv exec`. `mxv run TASK` needs only the programs of the
+  services that the task receives. `mxv exec -- COMMAND` and
+  `mxv run --no-services TASK` need none, and print one warning for each
+  service that cannot start. `mxv up SERVICE` needs only the program of the
+  service it names. `mxv up` without a name still refuses.
+- multiverse: `Selected::backends`, the backends that the names select,
+  replaces `Selected::services`. `TaskStart::without_starting_services`,
+  `PreparedTask::backends`, `PreparedTask::left_out`,
+  `ProcessNote::ServiceLeftOut` and `UnrunnableKind::is_of_a_service` are new.
 - The run record moves to `phase/run/v7`, which records where in its log each
   start of a host process begins. phase reads every earlier version and
   writes v7. An older mxv or phase refuses a v7 record with

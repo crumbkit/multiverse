@@ -33,8 +33,11 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
         }
         RunFailure::VolumeRenamed { volumes, given, .. } => volumes_renamed(volumes, given),
         RunFailure::Unrunnable {
-            kind, workspace, ..
-        } => unrunnable_steps(kind, workspace),
+            kind,
+            workspace,
+            mise_task,
+            ..
+        } => unrunnable_steps(kind, workspace, mise_task.as_deref()),
         RunFailure::BuildFailed { .. } => {
             retry_after("fix what the output of the build above names; the repository's own build command wrote that output, except a line that says mxv stopped processes, and no line in it is advice of mxv").into()
         }
