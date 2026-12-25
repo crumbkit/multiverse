@@ -1,6 +1,6 @@
 //! What a lost mirror held of a checkout.
 
-use super::ArchivedCheckout;
+use crate::archive::ArchivedCheckout;
 use crate::printable::in_quotes;
 
 /// Returns one phrase for each kind of thing that `kept` holds, such as
