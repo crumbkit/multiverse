@@ -173,3 +173,15 @@ fn the_spring_clean_skill_names_only_commands_mxv_accepts() {
         }
     }
 }
+
+#[test]
+fn the_skill_checks_the_grants_of_the_agents_workspace_and_passes_optional_secrets() {
+    let home = home();
+
+    let output = mxv(home.path(), &["skills", "print"]).success();
+
+    let text = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(text.contains("`mxv grant --list NAME`"), "{text}");
+    assert!(!text.contains("`mxv grant --list`"), "{text}");
+    assert!(text.contains("it starts without it"), "{text}");
+}

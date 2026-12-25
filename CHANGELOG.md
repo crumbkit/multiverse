@@ -132,14 +132,19 @@ workspace may need to act on.
   - Without a person, `mxv grant` fails with `mxv::secret::not_granted` when
     only secrets wait, and with `mxv::permissions::not_granted` otherwise.
   - The last lines of a question name each unit once, with the number of secrets
-    that it reads, in place of each reference.
+    that it reads, in place of each reference. In the list, the line of a
+    secret says when its unit runs outside the sandbox.
+  - When a grant cannot be written after a yes, the failure names what was
+    granted and what is left.
 - `mxv grant --list` names each secret that no person approved, with its unit,
-  reference and file. Its JSON rows gain `secrets`, and a repository that waits
+  reference and file, and says when the unit starts without it. Its JSON rows
+  gain `secrets`, and a repository that waits
   only for secrets has an empty `asks`. The list no longer says that nothing
   waits when it could not check a workspace, such as one whose record or secret
   grant file it cannot read.
 - `mxv::secret::not_granted` of `mxv up` and `mxv restart` offers `mxv grant
-  --list` as another next step.
+  --list` as another next step. The step of `mxv::permissions::not_granted` says
+  that the same yes lets mxv read the secrets that the question names.
 - multiverse: `Runs::secret_granting` returns an error for a secret grant file
   that cannot be read, and the unit whose secrets cannot be planned. It returned
   `None` for both. `SecretAsk::merge`, `GrantRepository::with_id` and

@@ -952,7 +952,9 @@ not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace nam
 person at a terminal one question that lists them all, and a yes writes
 each repository's grants with exactly what the question printed. A secret that
 several sets of repositories share, read by one unit of one repository, is
-printed once. A
+printed once, unless the unit starts without it in one set and not in the
+other. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
+up` and `mxv restart` fail and name what they granted and what is left. A
 repository that the question did not list, or a unit that asks for more
 afterwards, asks again at `mxv up`. Without a terminal, or when a coding
 agent runs it, it fails with `mxv::permissions::not_granted`, or with
@@ -1286,9 +1288,10 @@ terminal, its one question about permissions and secrets names each unit,
 variable, store, reference and
 the file that chose the reference, which is the starmap file or, for a
 [deployed provider](#deployed-providers)'s `secret` entry or a source
-table, the manifest that holds it. After that list, the question repeats each
+table, the manifest that holds it. The line of a secret says when its unit runs
+outside the sandbox, and when the unit starts without the secret. After that list, the question repeats each
 unit in short with the number of secrets that it reads, and ends with the
-number of all of them and
+number of the lines that name a secret and
 `Grant them? [y/N]`. With more than ten units, or when they do not fit the
 terminal, it
 names the first few and says how many more the list holds. A no grants neither

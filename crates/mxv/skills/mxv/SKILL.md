@@ -79,10 +79,10 @@ heavy job with `deadband run --label <label> -- <command>`.
 ## When mxv up asks for permissions or secrets
 
 mxv fails with `mxv::permissions::not_granted` and changes nothing, or leaves
-out a unit whose secret no person approved. `mxv grant --list` shows both. Do
-not retry: only a person can approve, at a terminal, with `mxv grant --all`.
-Quote the list. Go on only when it says nothing waits and names no workspace it
-left out.
+out a unit with an unapproved secret. `mxv grant --list NAME` shows both.
+Never retry: only a person approves, at a terminal, with `mxv grant NAME`.
+Quote the list. Go on if it skips nothing and lists only secrets marked
+"it starts without it".
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too to stop them all.
 
