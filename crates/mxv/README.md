@@ -792,6 +792,14 @@ When a service does not start, mxv runs no task and fails as `mxv up` does.
 Two runs at once share the services: the second waits until the first has
 started them.
 
+A task needs only the programs of the services that it receives. When another
+service of the manifest cannot start on this machine, such as a `postgres`
+service without `postgres` on PATH, mxv leaves it out, starts the rest and
+prints one warning. A task that receives the service fails with
+`mxv::service::binary_missing`. A mise task receives every service, so use
+`--no-services` for one that uses none. `mxv run --no-services` and
+`mxv exec -- COMMAND` need no program: they run and warn.
+
 `mxv run --no-services TASK` starts and restarts no service and waits for
 none. The task still receives the services' variables. When one of them is
 stopped, mxv prints one line on standard error that names it and the `mxv up`
@@ -1913,22 +1921,24 @@ The prefix `mxv-` belongs to mxv. A port or unit whose name
 starts with `mxv-` fails with `mxv::manifest::invalid` and its line, and a
 checkout whose prefixed names would start with `mxv-` needs `--as`.
 
-`mxv up -w <workspace> <name>` starts the services alone when `<name>` is
-one of mxv's own apps that `mxv status` lists, such as `mxv-postgres` or
-`mxv-provision`, or the key of a `[service.<name>]` table. Any such name
-starts every backend of the manifest and then `mxv-provision`, because
-`mxv-provision` creates the resources of every service, and `up` lists
-each unit it started. It plans, builds and starts no process or container,
-so it asks no permission or secret question and needs no checkout of a
-repository that a process needs. A process that already runs keeps
-running. A process or container wins over a service of the same name, so
-`mxv up db` starts the process `db` when the manifest declares one. A name
-of a backend that the manifest does not run, such as `mxv-redis` without a
-`redis` service, fails with `mxv::process::not_found`. `mxv down` takes a
-service unit, such as `mxv down mxv-postgres`, and refuses a
-`[service.<name>]` key, such as `db`, with `mxv::process::not_found`.
-`mxv restart` refuses both kinds of name. `mxv down` with no name stops the
-services with every unit.
+`mxv up -w <workspace> <name>` starts the services alone when `<name>` is one
+of mxv's own apps that `mxv status` lists, such as `mxv-postgres` or
+`mxv-provision`, or the key of a `[service.<name>]` table. Any such name starts
+every backend of the manifest and then `mxv-provision`, because `mxv-provision`
+creates the resources of every service, and `up` lists each unit it started.
+Only the named services must be able to start. mxv leaves out any other one
+that this machine cannot start, with a warning, and `mxv-provision` then
+creates the resources of the rest. The name `mxv-provision` needs them all. It
+plans, builds and starts no process or container, so it asks no permission or
+secret question and needs no checkout of a repository that a process needs. A
+process that already runs keeps running. A process or container wins over a
+service of the same name, so `mxv up db` starts the process `db` when the
+manifest declares one. A name of a backend that the manifest does not run, such
+as `mxv-redis` without a `redis` service, fails with `mxv::process::not_found`.
+`mxv down` takes a service unit, such as `mxv down mxv-postgres`, and refuses a
+`[service.<name>]` key, such as `db`, with `mxv::process::not_found`. `mxv
+restart` refuses both kinds of name. `mxv down` with no name stops the services
+with every unit.
 
 #### Services and the sandbox
 
