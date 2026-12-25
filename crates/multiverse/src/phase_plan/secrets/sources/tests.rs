@@ -395,7 +395,7 @@ fn a_checkout_source_table_does_not_reach_another_checkouts_unit() {
         [SecretRead::new("GH_TOKEN", "github-login", "github.com")]
     );
     assert_eq!(api.reads(), Vec::<SecretRead>::new());
-    let asked = web.asked(&web.reads());
+    let asked = web.asked(&web.reads().into());
     assert_eq!(asked[0].file, workspace.root().join("web/mxv.toml"));
     assert_eq!(asked[0].source, SecretSource::Host(github()));
 }
@@ -412,7 +412,7 @@ fn a_workspace_source_table_reaches_every_unit() {
             [SecretRead::new("GH_TOKEN", "github-login", "github.com")],
             "{unit}"
         );
-        let asked = secrets.asked(&secrets.reads());
+        let asked = secrets.asked(&secrets.reads().into());
         assert_eq!(asked[0].file, workspace.root().join("mxv.toml"), "{unit}");
     }
 }

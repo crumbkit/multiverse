@@ -106,6 +106,22 @@ pub(crate) fn brief(text: &str) -> String {
     )
 }
 
+/// Returns how many of `count` entries a text repeats at most: all of them, or
+/// the first few when there are more than [`MOST_ENTRIES`].
+pub(crate) const fn most_of(count: usize) -> usize {
+    if count > MOST_ENTRIES { FEW } else { count }
+}
+
+/// Returns the words for the `left` entries that a list of units leaves out,
+/// when `outside` of all its units run outside the sandbox and the list names
+/// those first, `named` entries in all.
+pub(crate) fn and_more(left: usize, outside: usize, named: usize) -> String {
+    match outside.saturating_sub(named) {
+        _ if outside == 0 => format!("and {left} more"),
+        more => format!("and {left} more, {more} of them outside the sandbox"),
+    }
+}
+
 /// Returns the ending of a question at `screen`: as many of `entries` as fit,
 /// the words that `rest` gives for the number of the others, and `last`, which
 /// holds the line with the number and the words that ask.
@@ -115,11 +131,7 @@ pub(crate) fn ending(
     rest: impl Fn(usize) -> String,
     last: &str,
 ) -> String {
-    let most = if entries.len() > MOST_ENTRIES {
-        FEW
-    } else {
-        entries.len()
-    };
+    let most = most_of(entries.len());
     let fixed = format!("In short:\n{last} [y/N] ");
     let room = screen.rows.saturating_sub(SPARE_ROWS);
     for shown in (1..=most).rev() {

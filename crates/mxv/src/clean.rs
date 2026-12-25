@@ -440,7 +440,7 @@ fn selected(workspaces: &Workspaces<Git>, names: &[String]) -> Result<Vec<Select
 }
 
 /// Returns the name of the record that `problem` names, without `.json`.
-fn record_name(problem: &Error) -> String {
+pub(crate) fn record_name(problem: &Error) -> String {
     match problem {
         Error::CorruptRecord { path, .. }
         | Error::NewerRecord { path, .. }

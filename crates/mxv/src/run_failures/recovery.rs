@@ -10,12 +10,13 @@
 use std::path::Path;
 
 use crumbkit::{Call, Recovery, Then};
-use multiverse::{MANIFEST_FILE, in_quotes};
+use multiverse::{MANIFEST_FILE, SecretProblem, in_quotes};
 
 use super::RunFailure;
 use super::hints::volumes_renamed;
 use super::manifest::manifest_steps;
 use super::secrets::secret_recovery;
+use super::unfinished::list_left;
 use super::unrunnable::unrunnable_steps;
 use crate::caller::CONTAINER_GOES;
 use crate::failures::steps::{Steps, retry_after};
@@ -128,7 +129,14 @@ pub(super) fn steps(failure: &RunFailure) -> Steps {
             by,
             ..
         } => down(workspace, by.iter().chain([unit])).into(),
-        RunFailure::Secret { workspace, failure } => secret_recovery(workspace, failure).into(),
+        RunFailure::Secret { workspace, failure } => {
+            let steps = Steps::from(secret_recovery(workspace, failure));
+            if matches!(failure.failure.problem, SecretProblem::NotGranted) {
+                steps.or(list_left())
+            } else {
+                steps
+            }
+        }
     }
 }
 
@@ -221,7 +229,7 @@ fn not_granted(
         .fold(call, |call, unit| call.value("processes", unit));
     Steps::from(Recovery::after(
         format!(
-            "let a person at a terminal read and answer it, because the command asks that person to grant the units of the repository {} the permissions that {} lists, in every workspace of that repository, later ones included, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
+            "let a person at a terminal read and answer it, because the command asks that person to grant the units of the repository {} the permissions that {} lists, and to let mxv read each secret that its question names, in every workspace of that repository, later ones included, and then starts the units in the workspace {workspace}; {CONTAINER_GOES}",
             in_quotes(repository),
             if declined {
                 "its question"
@@ -231,5 +239,5 @@ fn not_granted(
         ),
         Then::Terminal(call),
     ))
-    .or(Recovery::Run(Call::new(&["grant"]).flag("list")))
+    .or(list_left())
 }

@@ -184,6 +184,34 @@ impl Setup {
         fs::set_permissions(&op, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
 
+    /// Writes an `op` into [`Setup::bin`] that leaves the file
+    /// [`Setup::op_ran`] and gives no value.
+    fn recording_op(&self) {
+        let op = self.bin().join("op");
+        fs::create_dir_all(self.bin()).unwrap();
+        let ran = self.op_ran();
+        fs::write(&op, format!("#!/bin/sh\n: > '{}'\nexit 1\n", ran.display())).unwrap();
+        fs::set_permissions(&op, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    /// The file that the `op` of [`Setup::recording_op`] leaves.
+    fn op_ran(&self) -> PathBuf {
+        self.root().join("op-ran")
+    }
+
+    /// Returns the setup whose workspaces `triage` and `triage-2` declare the
+    /// unit `api-web`, which reads [`SECRET_SPEC`], with every permission
+    /// granted and no secret, and an `op` that records that it ran.
+    fn waiting_for_a_secret() -> Self {
+        let setup = Self::new();
+        setup.recording_op();
+        for name in ["triage", "triage-2"] {
+            setup.declare_secret(name, "app", &["idle"], "api-web");
+        }
+        grants::grant_all(&setup.state());
+        setup
+    }
+
     /// Grants every secret reference that the workspace `name` reads, as a
     /// person's yes would.
     fn grant_secrets(&self, name: &str) {
@@ -196,6 +224,8 @@ impl Setup {
         let manifest = workspace.manifest().unwrap().unwrap();
         let ask = runs
             .secret_granting(&id, &workspace, &manifest, &[])
+            .unwrap()
+            .unwrap()
             .expect("a unit reads a reference that no person granted");
         runs.grant_secrets(&ask).unwrap();
     }
@@ -327,6 +357,109 @@ fn grant_without_a_terminal_refuses_names_the_waiting_repositories_and_writes_no
         "{:?}",
         shown(&setup.grant_files())
     );
+}
+
+#[test]
+fn grant_list_names_the_secret_that_up_refuses() {
+    let setup = Setup::waiting_for_a_secret();
+
+    let (up, refused) = setup.json(&["up", "-w", "triage", "--no-input"]);
+    // The unit without a secret started, which the test stops.
+    let (down, stopped) = setup.json(&["down", "-w", "triage"]);
+    let (listed, list) = setup.json(&["grant", "--list"]);
+
+    assert_eq!(up, 1, "{refused}");
+    assert_eq!(down, 0, "{stopped}");
+    let failures = refused["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{refused}");
+    assert_eq!(failures[0]["code"], "mxv::secret::not_granted", "{refused}");
+    assert_eq!(listed, 0, "{list}");
+    let repositories = list["data"]["repositories"].as_array().unwrap();
+    assert_eq!(repositories.len(), 1, "{list}");
+    assert_eq!(repositories[0]["asks"], serde_json::json!([]), "{list}");
+    let secrets = repositories[0]["secrets"].as_array().unwrap();
+    assert_eq!(secrets.len(), 1, "{list}");
+    for field in ["unit", "variable", "store", "reference", "file"] {
+        assert_eq!(
+            secrets[0][field], failures[0]["fields"][field],
+            "{field}: {list}"
+        );
+    }
+    assert_eq!(secrets[0]["required"], true, "{list}");
+    assert!(!setup.op_ran().exists(), "mxv ran op before a grant");
+}
+
+#[test]
+fn a_secret_that_up_refuses_offers_mxv_grant_list_beside_the_terminal_step() {
+    let setup = Setup::waiting_for_a_secret();
+
+    let (_, refused) = setup.json(&["up", "-w", "triage", "--no-input"]);
+    let (down, stopped) = setup.json(&["down", "-w", "triage"]);
+
+    assert_eq!(down, 0, "{stopped}");
+    let failure = &refused["failures"][0];
+    assert_eq!(failure["recovery"]["then"]["kind"], "terminal", "{refused}");
+    assert_eq!(
+        failure["alternatives"][0]["call"], "mxv grant --list",
+        "{refused}"
+    );
+}
+
+#[test]
+fn grant_without_a_terminal_and_only_secrets_waiting_is_secret_not_granted() {
+    let setup = Setup::waiting_for_a_secret();
+    let before = setup.grant_files();
+
+    for (args, call) in [
+        (["grant", "--all"].as_slice(), "mxv grant --all"),
+        (&["grant", "triage"], "mxv grant triage"),
+        (&["grant", "--all", "--no-input"], "mxv grant --all"),
+    ] {
+        let (exit, document) = setup.json(args);
+
+        assert_eq!(exit, 1, "{document}");
+        assert_eq!(document["code"], "mxv::secret::not_granted", "{document}");
+        assert_eq!(
+            document["message"],
+            "only a person at a terminal can grant secrets, and 1 repository waits: \"app\"",
+            "{document}"
+        );
+        assert_eq!(
+            document["recovery"]["then"],
+            serde_json::json!({"kind": "terminal", "call": call}),
+            "{document}"
+        );
+    }
+    assert_eq!(setup.grant_files(), before);
+    assert!(!setup.op_ran().exists(), "mxv grant ran op");
+}
+
+#[test]
+fn no_flag_or_variable_answers_the_question_about_secrets() {
+    let setup = Setup::waiting_for_a_secret();
+    let before = setup.grant_files();
+
+    let (exit, document) = setup.json(&["grant", "--all", "--yes"]);
+
+    assert_eq!(exit, 2, "{document}");
+    assert_eq!(document["code"], "mxv::cli::usage", "{document}");
+    assert_eq!(setup.grant_files(), before);
+}
+
+#[test]
+fn a_second_workspace_of_the_same_repositories_waits_for_nothing() {
+    let setup = Setup::waiting_for_a_secret();
+    setup.grant_secrets("triage");
+
+    let (exit, list) = setup.json(&["grant", "--list"]);
+
+    assert_eq!(exit, 0, "{list}");
+    assert_eq!(
+        list["data"]["repositories"],
+        serde_json::json!([]),
+        "{list}"
+    );
+    assert_eq!(list["data"]["skipped"], serde_json::json!([]), "{list}");
 }
 
 #[test]

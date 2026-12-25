@@ -83,6 +83,12 @@ impl SecretRequest {
     pub fn reads(&self) -> &[SecretRead] {
         &self.reads
     }
+
+    /// Returns the checkout of the app, or `None` when the host knows none.
+    #[must_use]
+    pub const fn place(&self) -> Option<&GrantPlace> {
+        self.from.as_ref()
+    }
 }
 
 impl From<Vec<SecretRead>> for SecretRequest {
@@ -258,8 +264,7 @@ pub(crate) fn grant_secrets(
     });
     let granted_at = utc_text(now);
     for (app, request) in grants.missing(asked) {
-        // A scope without checkouts names none.
-        let from = request.from.filter(|_| placed);
+        let from = scope.entry_place(request.from);
         grants
             .apps
             .entry(app)

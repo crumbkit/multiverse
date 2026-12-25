@@ -51,6 +51,7 @@ use crate::plan::{Permissions, STATE};
 use crate::printable::in_quotes;
 use crate::record::store::{self, Unreplaced, replace_file, secure_dir, sync_directory, take_lock};
 
+mod entry_place;
 mod secrets;
 #[cfg(test)]
 mod tests;
@@ -872,9 +873,8 @@ pub(crate) fn grant(
     };
     let mut grants = read(state_dir, scope)?.unwrap_or_else(|| Grants::empty(scope));
     for (app, asked) in &growth.apps {
-        // An entry of another checkout is replaced, and a scope without
-        // checkouts names none.
-        let from = growth.places.get(app).filter(|_| grants.placed).cloned();
+        // An entry of another checkout is replaced.
+        let from = scope.entry_place(growth.places.get(app).cloned());
         let current = grants.entry_from(app, from.as_ref()).map_or_else(
             || Grant::Sandboxed(Permissions::default()),
             |entry| entry.grant.clone(),

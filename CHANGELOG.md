@@ -123,6 +123,41 @@ workspace may need to act on.
   checkout whose merged name phase cannot run, such as one over 64 bytes.
   Before, they kept the name.
 
+### Changed
+
+- `mxv grant` asks for the secrets that units read as well as for their
+  permissions, for all named workspaces in one question, and a yes grants both.
+  `mxv up` and `mxv restart` also ask one question in place of two. A no to a
+  question that holds permissions grants neither.
+  - Without a person, `mxv grant` fails with `mxv::secret::not_granted` when
+    only secrets wait, and with `mxv::permissions::not_granted` otherwise.
+  - The last lines of a question name each unit once, with the number of secrets
+    that it reads, in place of each reference. A name stands there twice when two
+    files of a set of several checkouts declare a unit of it. The line of a secret
+    says when a unit that its approval covers runs outside the sandbox.
+  - A secret that several sets of repositories share is printed once, unless the
+    unit starts without it in one set and not in the other.
+  - When a grant cannot be written after a yes, the failure names each
+    repository that was granted and each that is left. When it stopped between two
+    secret grants of one set of repositories, it names those secrets by unit and
+    variable, and only five of more than ten.
+- `mxv grant --list` names each secret that no person approved, with its unit,
+  reference and file, and says when the unit starts without it. Its JSON rows
+  gain `secrets`, and a repository that waits
+  only for secrets has an empty `asks`. The list no longer says that nothing
+  waits when it could not check a workspace, such as one whose record or secret
+  grant file it cannot read.
+- `mxv::secret::not_granted` of `mxv up` and `mxv restart` offers `mxv grant
+  --list` as another next step. The step of `mxv::permissions::not_granted` says
+  that the same yes lets mxv read the secrets that the question names.
+- multiverse: `Runs::secret_granting` returns an error for a secret grant file
+  that cannot be read, and the unit whose secrets cannot be planned. It returned
+  `None` for both. `SecretAsk::merge`, `SecretAsk::take_held`, `GrantRepository::with_id` and
+  `AskedSecret::same_read` are new, and `AskedSecret` gains `required` and
+  `from`. `Runs::outside`, `Outside`, `PermissionAsk::units` and
+  `AskedUnit` are new too. mxv-phase: `SecretRequest::place`, `Growth::place`,
+  `GrantScope::entry_place` and `Grants::unsandboxed_apps` are new.
+
 ### Fixed
 
 - The line that mxv teaches for entering a workspace is now `mxv cd NAME && cd
@@ -144,6 +179,9 @@ workspace may need to act on.
   `mxv skills install` updates an installed copy of the skill.
 - The next step after `mxv::build::failed` says that mxv, and not the
   repository's build command, writes the line about processes that it stopped.
+- An optional secret that no person approved stays unset, with a warning, also
+  when another variable of its unit has the same reference and an approval. It
+  received the value of that variable before.
 
 ## [0.17.0] - 2026-12-24
 

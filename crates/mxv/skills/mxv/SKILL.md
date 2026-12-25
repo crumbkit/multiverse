@@ -76,13 +76,13 @@ nothing, for a light or interactive command.
 `mxv exec -- COMMAND` instead. Where deadband runs, start every other
 heavy job with `deadband run --label <label> -- <command>`.
 
-## When mxv up asks for permissions
+## When mxv up asks for permissions or secrets
 
-`mxv up`, `mxv restart` and `mxv exec UNIT` refuse with
-`mxv::permissions::not_granted` when a unit is new or asks for more
-permissions than a person granted its repository, and change nothing. Only a
-person at a terminal can grant, with `mxv up` or `mxv grant --all`, so hand
-that step to the person and quote what the failure lists.
+mxv fails with `mxv::permissions::not_granted` and changes nothing, or leaves
+out a unit with an unapproved secret. `mxv grant --list NAME` shows both.
+Never retry: only a person approves, at a terminal, with `mxv grant NAME`.
+Quote the list. Go on if it skips nothing and lists only secrets marked
+"it starts without it".
 `mxv down UNIT` fails with `mxv::process::still_needed` when a running unit
 depends on UNIT; name the dependants too to stop them all.
 

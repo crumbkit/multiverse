@@ -42,7 +42,7 @@ mod ports_reset;
 mod started;
 mod status;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod up;
 
 /// The rows and failures that `mxv up` and `mxv restart` print.

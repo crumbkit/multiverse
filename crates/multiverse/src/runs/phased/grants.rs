@@ -17,8 +17,11 @@ use crate::record::Workspace;
 use crate::runs::{Runs, WorkspaceLock};
 use crate::store::Store;
 
+mod outside;
 #[cfg(test)]
 mod tests;
+
+pub use outside::{AskedUnit, Outside};
 
 /// Permissions that the host units of a repository ask for and a person
 /// has not granted, which [`Runs::granting`] returns. Only
@@ -89,17 +92,29 @@ impl GrantRepository {
     /// name.
     #[must_use]
     pub fn of(workspace: &Workspace) -> Option<Self> {
-        let (scope, repository) = match &workspace.id {
+        let named = match &workspace.id {
             Some(id) => grant_scope(workspace, id),
             None => checkouts_scope(workspace)?,
         };
+        Some(Self::named(named))
+    }
+
+    /// Returns the repositories of `workspace`, whose stable id is `id`, as
+    /// [`GrantRepository::of`] does.
+    #[must_use]
+    pub fn with_id(workspace: &Workspace, id: &WorkspaceId) -> Self {
+        Self::named(grant_scope(workspace, id))
+    }
+
+    /// Returns the repositories of `scope`, whose name is `repository`.
+    fn named((scope, repository): (GrantScope, String)) -> Self {
         let before_folders = (!scope.checkouts().is_empty())
             .then(|| GrantScope::new(scope.label(), scope.paths().iter().cloned()));
-        Some(Self {
+        Self {
             scope,
             before_folders,
             repository,
-        })
+        }
     }
 
     /// Returns the scopes whose grants a revoke removes: the scope, then

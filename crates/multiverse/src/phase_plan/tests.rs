@@ -1566,7 +1566,7 @@ fn a_deployed_secret_entry_chooses_the_reference_and_names_the_workspace_manifes
         let unit = secrets::of_unit(inputs, "shelf-web", process)
             .unwrap()
             .unwrap();
-        unit.asked(&unit.reads())
+        unit.asked(&unit.reads().into())
     });
     assert_eq!(asked.len(), 1);
     assert_eq!(

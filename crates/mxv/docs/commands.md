@@ -20,7 +20,7 @@ Create, archive and restore task workspaces that span several git repositories
 - [`mxv down`](#mxv-down): Stop a workspace's units with SIGTERM, then SIGKILL after 10 seconds
 - [`mxv restart`](#mxv-restart): Build a workspace's units through deadband, then stop them and start them again
 - [`mxv status`](#mxv-status): Report whether each unit of a workspace is running, exited or stopped
-- [`mxv grant`](#mxv-grant): Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list
+- [`mxv grant`](#mxv-grant): Grant, at one yes, the permissions and the secrets that the units of many workspaces' repositories wait for, or list them with --list
 - [`mxv revoke`](#mxv-revoke): Remove the permission grant and the secret grant of the named workspaces' current sets of checkouts
 - [`mxv logs`](#mxv-logs): Print the last lines of a unit's log, and follow it with --follow
 - [`mxv exec`](#mxv-exec): Run a one-off command in a workspace or in the context of a running unit, and exit with its exit code
@@ -343,7 +343,7 @@ Effects: read-only, closed-world.
 
 Build a workspace's units through deadband, then start them from its mxv.toml, in dependency order, and wait until each is ready.
 
-Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a \[service.\<name\>\] key starts every backend of the manifest and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
+Before anything builds, stops or starts, mxv compares the permissions of the selected host units and the units they depend on with what a person has granted to the repository. A unit asks for more when it is new, when its permissions hold an entry that the grant lacks, or when it would run outside the sandbox and its grant is sandboxed. When a person runs it at a terminal, mxv lists what each unit asks for and asks before it goes on, and a yes adds it to the grant that every workspace of the repository shares. The question also names each secret that no person approved. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted and builds, stops and starts nothing. No flag or variable approves a grant. A UNIT that names a service unit, such as mxv-postgres or mxv-provision, or a \[service.\<name\>\] key starts every backend of the manifest and then mxv-provision, and no process or container, so it asks nothing; a process or container of the same name wins.
 
 ### Arguments
 
@@ -506,9 +506,9 @@ Children: one indented line under a unit for each note of `up` or `restart`, whi
 
 ## `mxv grant`
 
-Grant, at one yes, the permissions that the units of many workspaces' repositories wait for, or list them with --list.
+Grant, at one yes, the permissions and the secrets that the units of many workspaces' repositories wait for, or list them with --list.
 
-mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and what each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grant with exactly what the question printed, so a repository created later, or a unit that asks for more later, asks again at `mxv up`. A workspace whose manifest cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
+mxv lists each repository that the named workspaces, or with --all every live workspace, wait on once, with its workspaces and the permissions and secrets that each unit asks for, as the question of `mxv up` words it, and asks a person at a terminal one question. A yes writes each repository's grants with exactly what the question printed, so a repository created later, or a unit that asks for more or reads another reference later, asks again at `mxv up`. The command reads no secret. A workspace whose manifest, starmap file or grant file cannot be read or run is left out with its reason. At a terminal, mxv saves a stable id into each workspace record that lacks one before it asks, so an answer other than yes writes no grant but may save those ids. Without a terminal, with --no-input, or when a coding agent runs it, it fails with mxv::permissions::not\_granted, or with mxv::secret::not\_granted when only secrets wait, names the repositories that wait and writes nothing. No flag or variable approves a grant. --list prints the same repositories, writes nothing and needs no terminal.
 
 ### Arguments
 

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use phase::{SecretRead, WorkspaceId};
+use phase::{GrantPlace, SecretRead, SecretRequest, WorkspaceId};
 use starmap::{Bindings, Bound, Mode, Secret, Spec};
 use starmap_resolve::{Context, Places, Resolver, resolve};
 
@@ -36,6 +36,27 @@ pub struct AskedSecret {
     /// the workspace manifest whose `[deployed.*]` table gives it, or the
     /// `mxv.toml` whose `[secrets.*]` table names its source.
     pub file: PathBuf,
+    /// Whether the unit does not start without the value.
+    pub required: bool,
+    /// The checkout or the workspace manifest that declares the unit, as its
+    /// grant entry names it, or `None` when the entry names none, as in a set
+    /// of one checkout, or when no file is known to declare it.
+    pub from: Option<GrantPlace>,
+}
+
+impl AskedSecret {
+    /// Reports whether `other`, an ask of the same repositories, needs the same
+    /// approval: it reads the same reference from the same store into the same
+    /// variable of a unit of the same name, whose grant entry names the same
+    /// file.
+    #[must_use]
+    pub fn same_read(&self, other: &Self) -> bool {
+        self.unit == other.unit
+            && self.variable == other.variable
+            && self.store == other.store
+            && self.reference == other.reference
+            && self.from == other.from
+    }
 }
 
 /// The secret and generated variables of one host process's starmap file.
@@ -67,19 +88,14 @@ impl UnitSecrets {
 
     /// Returns each reference that the unit reads, which a person grants.
     pub(crate) fn reads(&self) -> Vec<SecretRead> {
-        self.declared
-            .iter()
-            .filter_map(|declared| {
-                let (store, reference) = (declared.source.store(), declared.source.reference()?);
-                Some(SecretRead::new(declared.name.as_str(), store, &reference))
-            })
-            .collect()
+        self.declared.iter().filter_map(Declared::read).collect()
     }
 
-    /// Returns the secret of `reads`, which no person granted, as a person
-    /// is asked about it.
-    pub(crate) fn asked(&self, reads: &[SecretRead]) -> Vec<AskedSecret> {
-        reads
+    /// Returns each secret of `missing`, which no person granted, as a
+    /// person is asked about it.
+    pub(crate) fn asked(&self, missing: &SecretRequest) -> Vec<AskedSecret> {
+        missing
+            .reads()
             .iter()
             .filter_map(|read| {
                 let declared = self
@@ -92,7 +108,10 @@ impl UnitSecrets {
                     store: read.store().to_owned(),
                     reference: read.reference().to_owned(),
                     source: declared.source.clone(),
-                    file: declared.chosen_by.clone(),
+                    // The person reads the path without the `.` of a `cwd`.
+                    file: declared.chosen_by.components().collect(),
+                    required: matches!(declared.fallback, Fallback::Required),
+                    from: missing.place().cloned(),
                 })
             })
             .collect()
@@ -156,7 +175,9 @@ impl UnitSecrets {
 
     /// Reads the value of each variable through `resolvers` by `deadline`,
     /// for the workspace whose stable id is `id`. A reference that
-    /// `granted` lacks is never read. A variable whose value cannot be read
+    /// `granted` lacks is never read, and a variable receives a value only
+    /// when `granted` names that variable with its store and reference. A
+    /// variable whose value cannot be read
     /// takes its default, or stays unset when it is optional, with a
     /// warning that names it; any other fails the unit. `manifest` gives
     /// the sign-in of a failure.
@@ -202,15 +223,13 @@ impl UnitSecrets {
                     }
                     Err(problem) => problem,
                 }
+            } else if declared.read().is_some_and(|read| !granted.contains(&read)) {
+                // Another variable may have the same reference with a grant,
+                // so starmap may hold a value for this one.
+                SecretProblem::NotGranted
             } else if let Some(Bound::Secret(secret)) = resolution.bindings.get(&declared.name) {
                 values.push((declared.name.as_str().to_owned(), secret.duplicate()));
                 continue;
-            } else if declared
-                .source
-                .reference()
-                .is_some_and(|reference| !allowed.contains(&*reference))
-            {
-                SecretProblem::NotGranted
             } else {
                 let index = resolution
                     .failures

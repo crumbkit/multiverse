@@ -26,12 +26,13 @@ use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
 use crate::exec::ExecFailure;
 use crate::failures::MxvFailure;
+use crate::grants::Asked;
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::NeedsFailure;
 use crate::preflight::ApprovalsBusy;
 use crate::proxy::ProxyFailure;
 use crate::run::{SharedTask, TaskFailure};
-use crate::run_failures::{GrantCall, GrantFailure, RevokeFailure, RunFailure};
+use crate::run_failures::{GrantCall, GrantFailure, Partly, RevokeFailure, RunFailure, Unfinished};
 
 /// A name with a line feed, a line separator, two format characters, a
 /// quotation mark and a backtick.
@@ -129,6 +130,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
         structs {
             Unreachable { origin, consumer, need, reason = told(), given = given(&["--needed"]) }
             SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
+            Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] } }
             SharedTask { workspace: WorkspaceName, task, words = vec![unusual()], checkouts = vec![unusual()] }
         }
         MxvFailure {
@@ -195,9 +197,9 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             OriginRefused { name: WorkspaceName, folder, refusal = url, record, given = none() }
         }
         GrantFailure {
-            NeedsPerson { repositories = vec![unusual()], call = GrantCall::All }
-            Declined { repositories = vec![unusual()], call = GrantCall::All }
-            Busy { granted = vec![unusual()], left = vec![unusual()], path, call = GrantCall::All }
+            NeedsPerson { repositories = vec![unusual()], asked = Asked::Both, call = GrantCall::All }
+            Declined { repositories = vec![unusual()], asked = Asked::Secrets, call = GrantCall::All }
+            Busy { granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] }, path, call = GrantCall::All }
         }
         RevokeFailure { Busy { revoked = vec![unusual()], left = vec![unusual()], path, workspaces = vec![checked::<WorkspaceName>()] } }
         NeedsFailure { NotACheckout { dir } NoOrigin { dir } OriginNotHosted { dir, refusal = none() } }

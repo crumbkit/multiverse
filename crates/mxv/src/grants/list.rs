@@ -3,11 +3,15 @@
 
 use std::fmt;
 
+use multiverse::AskedSecret;
+use multiverse::phase::Growth;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use super::entries::Entries;
 use super::waiting::{Skipped, Waiting};
 use super::{Selected, in_quotes, printable};
+use crate::archive::counted;
 use crate::failures::shown;
 
 /// What `mxv grant` printed: the repositories that wait, or that it
@@ -37,27 +41,72 @@ pub(super) struct RepositoryRow {
     paths: Vec<String>,
     /// The workspaces of the repository that wait on it.
     workspaces: Vec<String>,
-    /// One sentence for each unit that asks for more, in plain words.
+    /// One sentence for each unit that asks for more permissions, in plain
+    /// words. It is empty for a repository that waits only for secrets.
     asks: Vec<String>,
+    /// Each secret that a unit reads and no person approved.
+    secrets: Vec<SecretRow>,
     /// The lines that the text prints for the units.
     #[serde(skip)]
     lines: Vec<String>,
 }
 
+/// One secret that no person approved, or that the run granted. It holds no
+/// value.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(super) struct SecretRow {
+    /// The unit that reads it.
+    unit: String,
+    /// The variable that receives it.
+    variable: String,
+    /// The store that holds it, such as `1password`.
+    store: String,
+    /// The reference that the store reads, such as `op://vault/item/field`.
+    reference: String,
+    /// The file that names the reference, in the first workspace that waits.
+    file: String,
+    /// Whether the unit does not start without it.
+    required: bool,
+    /// Whether any unit that the approval covers is known to run outside the
+    /// sandbox, such as one of another workspace.
+    outside_sandbox: bool,
+}
+
+impl SecretRow {
+    /// Returns the row of `asked`, whose unit runs `outside_sandbox`.
+    fn of(asked: &AskedSecret, outside_sandbox: bool) -> Self {
+        Self {
+            unit: asked.unit.clone(),
+            variable: asked.variable.clone(),
+            store: asked.store.clone(),
+            reference: asked.reference.clone(),
+            file: shown(&asked.file),
+            required: asked.required,
+            outside_sandbox,
+        }
+    }
+}
+
 impl GrantList {
     /// Returns what `waiting` lists, and whether the run `granted` it.
     pub(super) fn new(waiting: Waiting, granted: bool, selected: &Selected) -> Self {
+        let lines = Entries::of(&waiting.repositories).lines;
         Self {
             granted,
             repositories: waiting
                 .repositories
                 .into_iter()
-                .map(|waits| RepositoryRow {
-                    repository: waits.ask.repository().to_owned(),
-                    paths: waits.ask.paths().iter().map(|path| shown(path)).collect(),
+                .zip(lines)
+                .map(|(waits, lines)| RepositoryRow {
+                    repository: waits.repository().to_owned(),
+                    paths: waits.paths().iter().map(|path| shown(path)).collect(),
+                    asks: waits.growth().map(Growth::sentences).unwrap_or_default(),
+                    secrets: {
+                        let row = |asked| SecretRow::of(asked, waits.reads_outside(asked));
+                        waits.secrets().map(row).collect()
+                    },
                     workspaces: waits.workspaces,
-                    asks: waits.ask.growth().sentences(),
-                    lines: waits.ask.growth().lines(),
+                    lines,
                 })
                 .collect(),
             skipped: waiting.skipped,
@@ -114,7 +163,16 @@ impl fmt::Display for GrantList {
         }
         let count = self.repositories.len();
         match (self.granted, count) {
-            (_, 0) => write!(formatter, "No repository waits for a person's grant."),
+            (_, 0) if self.skipped.is_empty() => write!(
+                formatter,
+                "No repository waits for a person's grant of permissions or secrets."
+            ),
+            // A workspace that mxv could not check may wait.
+            (_, 0) => write!(
+                formatter,
+                "No repository waits among the workspaces that mxv could check. It left out {}, which the lines above name.",
+                counted(self.skipped.len(), "workspace", "workspaces")
+            ),
             (true, 1) => write!(
                 formatter,
                 "Granted 1 repository. `mxv up -w <name>` starts each of its workspaces without asking."

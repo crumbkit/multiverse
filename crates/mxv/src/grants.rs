@@ -1,11 +1,12 @@
-//! The verb `grant`, which grants the permissions that the units of many
-//! workspaces' repositories wait for at one yes.
+//! The verb `grant`, which grants the permissions and the secrets that the
+//! units of many workspaces' repositories wait for at one yes.
 //!
 //! A grant belongs to a repository, and every workspace of it shares the
 //! grant, as `mxv up` writes it. `mxv grant` lists each repository that the
 //! named workspaces, or every live workspace, wait on once, asks a person
-//! at a terminal one question, and on yes writes each repository's grant
-//! with exactly what the question printed. No flag answers the question,
+//! at a terminal one question, and on yes writes each repository's grants
+//! with exactly what the question printed. It reads no secret. No flag
+//! answers the question,
 //! and without a terminal, or with `--no-input`, it refuses and writes
 //! nothing. `mxv revoke` is in [`revoke`].
 
@@ -20,31 +21,44 @@ use crate::caller::Caller;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::question::ending::Screen;
-use crate::run_failures::{GrantCall, GrantFailure};
+use crate::run_failures::{GrantCall, GrantFailure, Unfinished};
 use crate::verbs::parse_name;
 
+#[cfg(test)]
+mod agreement_tests;
+mod entries;
 mod list;
+#[cfg(test)]
+mod mark_tests;
 mod questions;
 mod revoke;
 #[cfg(test)]
+mod secret_tests;
+#[cfg(test)]
+mod stopped_tests;
+#[cfg(test)]
 mod tests;
+mod units;
 mod waiting;
+mod waits;
 
 use list::GrantList;
 /// The form in which mxv shows a repository's name and paths, which come
 /// from its folder, which nothing checks.
 pub(crate) use multiverse::{in_quotes, printable};
 use questions::batch_question;
-pub(crate) use questions::{question, secret_question};
+pub(crate) use questions::question;
 pub(crate) use revoke::{REVOKE, RevokeArgs, finish_revoke};
 use waiting::waiting;
+use waits::Unwritten;
+pub(crate) use waits::{Asked, Waits};
 
 /// The document that `mxv grant` prints, with or without `--list`.
 pub(crate) const GRANT: Document<Prose<GrantList>> = Document::new(
     "mxv",
     "grant-list",
     1,
-    "Each repository that waits for a person's grant of its units' permissions, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.",
+    "Each repository that waits for a person's grant of its units' permissions and secrets, with its workspaces and what each unit asks for, each workspace left out and why, and whether the run granted them.",
 );
 
 /// The arguments of `mxv grant`.
@@ -176,18 +190,19 @@ pub(crate) fn finish_grant(
 /// repositories that wait, writes nothing and asks nothing, and refuses
 /// when any wait. Otherwise it saves each missing stable id, prints one
 /// question that lists every repository, reads one answer, and on yes
-/// writes each repository's grant, in the order printed, with exactly the
-/// growth printed. A unit whose manifest
-/// widens meanwhile asks again at `mxv up`, which compares under the
-/// workspace's lock.
+/// writes each repository's permission grant and then its secret grant, in
+/// the order printed, with exactly what it printed. A unit that asks for more
+/// or reads another reference meanwhile asks again at `mxv up`, which compares
+/// under the workspace's lock.
 ///
 /// # Errors
 ///
 /// Returns [`GrantFailure::NeedsPerson`] without a person,
 /// [`GrantFailure::Declined`] when the answer is not yes, with nothing
-/// written, [`GrantFailure::Busy`] when another grant holds a repository's
-/// lock, with the grants before it written, and the failures of reading the
-/// workspaces and writing a grant.
+/// written, [`GrantFailure::Busy`] when another grant holds the lock of one of
+/// a repository's grants, with the grants before it written, [`Unfinished`]
+/// when a grant cannot be written for another reason, and the failures of
+/// reading the workspaces.
 fn grant_with(
     ask: &mut dyn FnMut(&str) -> bool,
     screen: Screen,
@@ -199,12 +214,13 @@ fn grant_with(
 ) -> Result<Prose<GrantList>, crumbkit::Error> {
     // Without a person, no id is saved and nothing is asked or written.
     let waiting = waiting(runs, store, selected, can_answer)?;
-    if waiting.repositories.is_empty() {
+    let Some(asked) = Asked::of(&waiting.repositories) else {
         return Ok(Prose::new(GrantList::new(waiting, false, selected)));
-    }
+    };
     if !can_answer {
         return Err(GrantFailure::NeedsPerson {
             repositories: waiting.names(),
+            asked,
             call: selected.call(),
         }
         .into());
@@ -213,6 +229,7 @@ fn grant_with(
         let _ = prompt.write_all(b"Granted nothing.\n");
         return Err(GrantFailure::Declined {
             repositories: waiting.names(),
+            asked,
             call: selected.call(),
         }
         .into());
@@ -220,22 +237,31 @@ fn grant_with(
     let mut granted = Vec::new();
     let mut rest = waiting.repositories.iter();
     while let Some(waits) = rest.next() {
-        match runs.grant(&waits.ask) {
-            Ok(()) => granted.push(waits.ask.repository().to_owned()),
-            Err(Error::GrantsBusy { path }) => {
-                let left = std::iter::once(waits)
-                    .chain(rest)
-                    .map(|waits| waits.ask.repository().to_owned())
-                    .collect();
+        let name = |waits: &Waits| waits.repository().to_owned();
+        match waits.grant(runs) {
+            Ok(()) => granted.push(name(waits)),
+            Err(Unwritten { first, error }) => {
+                let first = *first;
+                let left = std::iter::once(waits).chain(rest).map(name).collect();
+                let Error::GrantsBusy { path } = error else {
+                    let error = MxvFailure::from(error);
+                    return Err(Unfinished {
+                        error,
+                        granted,
+                        left,
+                        first,
+                    }
+                    .into());
+                };
                 return Err(GrantFailure::Busy {
                     granted,
                     left,
+                    first,
                     path,
                     call: selected.call(),
                 }
                 .into());
             }
-            Err(error) => return Err(MxvFailure::from(error).into()),
         }
     }
     Ok(Prose::new(GrantList::new(waiting, true, selected)))
