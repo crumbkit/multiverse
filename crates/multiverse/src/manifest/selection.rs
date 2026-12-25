@@ -5,14 +5,18 @@
 //! dependencies. A name that the manifest declares no unit for selects the
 //! manifest's services when it is one of mxv's own apps that
 //! [`Manifest::service_apps`] returns, such as `mxv-postgres` or
-//! `mxv-provision`, or the key of a `[service.<name>]` table. Such a name
-//! selects every service app, because the provisioning depends on every
-//! backend.
+//! `mxv-provision`, or the key of a `[service.<name>]` table. The name of a
+//! backend or a service selects that backend, and `mxv-provision` selects
+//! every backend, because it creates the resources of every service. `mxv up`
+//! starts the other backends with a selected one, except those that this
+//! machine cannot start.
+
+use std::collections::BTreeSet;
 
 use phase::AppName;
 
 use super::{Manifest, UnknownUnit};
-use crate::service::PROVISION_APP;
+use crate::service::{Backend, PROVISION_APP};
 
 #[cfg(test)]
 mod tests;
@@ -23,17 +27,17 @@ pub struct Selected {
     /// The processes and containers, in the order they start, with their
     /// dependencies. Empty means no unit.
     pub units: Vec<AppName>,
-    /// Whether the apps of the manifest's services are selected. It is
-    /// false for a manifest without services.
-    pub services: bool,
+    /// The backends of the manifest's services that the names select. It is
+    /// empty when they select no service.
+    pub backends: BTreeSet<Backend>,
 }
 
 impl Selected {
     /// Reports whether the selection holds the services and no process or
     /// container.
     #[must_use]
-    pub const fn services_alone(&self) -> bool {
-        self.services && self.units.is_empty()
+    pub fn services_alone(&self) -> bool {
+        !self.backends.is_empty() && self.units.is_empty()
     }
 }
 
@@ -63,20 +67,24 @@ impl Manifest {
     /// Returns the first name that is no process, container, service app
     /// or service of the manifest.
     pub fn selection(&self, names: &[String]) -> Result<Selected, UnknownUnit> {
-        let apps = self.service_apps();
+        let declared = self.backends();
         if names.is_empty() {
             return Ok(Selected {
                 units: self.units_in_order(),
-                services: !apps.is_empty(),
+                backends: declared,
             });
         }
         let mut units = Vec::new();
-        let mut services = false;
+        let mut backends = BTreeSet::new();
         for name in names {
             if self.unit(name).is_some() {
                 units.push(name.clone());
-            } else if apps.contains(name) || self.services.contains_key(name) {
-                services = true;
+            } else if let Some(service) = self.services.get(name) {
+                backends.insert(service.kind.backend());
+            } else if let Some(backend) = declared.iter().find(|backend| backend.app() == name) {
+                backends.insert(*backend);
+            } else if name == PROVISION_APP && !declared.is_empty() {
+                backends.extend(&declared);
             } else {
                 return Err(UnknownUnit::new(name));
             }
@@ -86,6 +94,6 @@ impl Manifest {
         } else {
             self.start_order(&units)?
         };
-        Ok(Selected { units, services })
+        Ok(Selected { units, backends })
     }
 }

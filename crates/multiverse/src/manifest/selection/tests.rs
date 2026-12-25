@@ -3,6 +3,7 @@ use std::path::Path;
 use phase::AppName;
 
 use crate::manifest::{Manifest, Selected, UnknownUnit};
+use crate::service::Backend;
 
 /// A manifest with the postgres service `db`, the redis service `cache`,
 /// the process `web`, which needs `db` and depends on the container
@@ -44,7 +45,7 @@ fn no_name_selects_every_unit_and_the_services() {
         manifest().selection(&[]),
         Ok(Selected {
             units: units(&["cache", "queue", "web"]),
-            services: true,
+            backends: [Backend::Postgres, Backend::Redis].into(),
         })
     );
 }
@@ -60,7 +61,7 @@ fn no_name_of_a_manifest_without_services_selects_every_unit_alone() {
         manifest.selection(&[]),
         Ok(Selected {
             units: units(&["web"]),
-            services: false,
+            backends: [].into(),
         })
     );
 }
@@ -71,32 +72,36 @@ fn a_process_selects_it_after_its_dependencies_and_no_service() {
         manifest().selection(&names(&["web"])),
         Ok(Selected {
             units: units(&["queue", "web"]),
-            services: false,
+            backends: [].into(),
         })
     );
 }
 
 #[test]
-fn each_service_app_selects_the_services_and_no_unit() {
-    for app in manifest().service_apps() {
+fn the_name_of_a_backend_or_of_a_service_selects_its_backend_and_no_unit() {
+    for (name, backend) in [
+        ("mxv-postgres", Backend::Postgres),
+        ("db", Backend::Postgres),
+        ("mxv-redis", Backend::Redis),
+    ] {
         assert_eq!(
-            manifest().selection(std::slice::from_ref(&app)),
+            manifest().selection(&names(&[name])),
             Ok(Selected {
                 units: Vec::new(),
-                services: true,
+                backends: [backend].into(),
             }),
-            "{app}"
+            "{name}"
         );
     }
 }
 
 #[test]
-fn a_services_own_name_selects_the_services_and_no_unit() {
+fn mxv_provision_selects_every_backend_and_no_unit() {
     assert_eq!(
-        manifest().selection(&names(&["db"])),
+        manifest().selection(&names(&["mxv-provision"])),
         Ok(Selected {
             units: Vec::new(),
-            services: true,
+            backends: [Backend::Postgres, Backend::Redis].into(),
         })
     );
 }
@@ -107,7 +112,7 @@ fn a_process_named_like_a_service_selects_the_process() {
         manifest().selection(&names(&["cache"])),
         Ok(Selected {
             units: units(&["cache"]),
-            services: false,
+            backends: [].into(),
         })
     );
 }
@@ -118,7 +123,7 @@ fn a_process_and_a_service_app_select_both() {
         manifest().selection(&names(&["mxv-postgres", "web"])),
         Ok(Selected {
             units: units(&["queue", "web"]),
-            services: true,
+            backends: [Backend::Postgres].into(),
         })
     );
 }

@@ -147,7 +147,7 @@ impl Runs {
         // A command line that names no unit, or names a service, starts
         // mxv's own apps too, as `Selection::All` would.
         let mut chosen = starting.clone();
-        if selected.services {
+        if !selected.backends.is_empty() {
             match phase_plan::service_app_names(manifest) {
                 Ok(apps) => chosen.extend(apps),
                 Err(unrunnable) => return Ok(UpOutcome::Unrunnable(unrunnable)),
