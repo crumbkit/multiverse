@@ -285,10 +285,14 @@ fn a_directory_with_a_file_that_git_would_commit_is_not_cloned() {
 
 #[test]
 fn a_directory_that_brings_rules_of_its_own_is_not_cloned_unless_it_is_ignored_itself() {
-    for (rules, whole) in [(".secrets/*\n", false), (".secrets/\n", true)] {
+    for (file, rules, whole) in [
+        (".gitignore", ".secrets/*\n", false),
+        (".GITIGNORE", ".secrets/*\n", false),
+        (".gitignore", ".secrets/\n", true),
+    ] {
         let setup = setup();
         fs::create_dir_all(setup.fixture.clone.join(".secrets")).unwrap();
-        write(setup.fixture.clone.join(".secrets/.gitignore"), "!key\n");
+        write(setup.fixture.clone.join(".secrets").join(file), "!key\n");
         let (cloned, checkout) = cloned_under(&setup, rules);
         let Some(cloned) = cloned else {
             continue;

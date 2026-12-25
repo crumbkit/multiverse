@@ -12,7 +12,8 @@ use crate::error::Error;
 use crate::store;
 use crate::workspaces::Entry;
 
-/// The name of git's file of ignore rules.
+/// The name of git's file of ignore rules. git opens it by this name, and a
+/// file system that ignores case then finds a `.GITIGNORE` too.
 const RULES: &str = ".gitignore";
 
 /// Why mxv leaves a directory out, which the person learns from a warning.
@@ -116,10 +117,10 @@ fn refused<B: Backend>(
     }
     let mut files = Vec::new();
     list_files(from, body, &mut files)?;
-    if files
-        .iter()
-        .any(|file| file.file_name().is_some_and(|name| name == RULES))
-    {
+    if files.iter().any(|file| {
+        file.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(RULES))
+    }) {
         return Ok(Some(LeftOut::OwnRules));
     }
     Ok((!backend.ignores(checkout, &files)?).then_some(LeftOut::Offered))
