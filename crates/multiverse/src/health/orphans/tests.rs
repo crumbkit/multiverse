@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use super::{CHANGED, OrphanKind, Swept, UNRECORDED};
+use super::sweep::CHANGED;
+use super::{OrphanKind, Swept, UNRECORDED};
 use crate::archive::{Archive, ArchiveState, Archives};
 use crate::git::Git;
 use crate::health::tests::{archive, workspace};
