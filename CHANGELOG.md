@@ -122,6 +122,24 @@ workspace may need to act on.
   leave out of `depends_on` and `Permissions::connect` a unit of another
   checkout whose merged name phase cannot run, such as one over 64 bytes.
   Before, they kept the name.
+- multiverse: `AskedSecret` and `SecretFailure` have the field `consumer`, a
+  `Consumer`, in place of `unit`, because a task can read a secret too.
+
+### Added
+
+- A task in `mxv.toml` can name secrets of its starmap file in `secrets`, and
+  `mxv run` gives them to it once a person approved them for that task.
+  `mxv grant` asks about tasks and units in one question. Builds and `mxv exec`
+  still receive no secret, and `mxv exec UNIT` now says which ones it leaves out.
+  - The key `starmap` of a task names its starmap file, whose default is
+    `<dir>/starmap.toml`.
+  - A row of `mxv grant --list --json` for a task has the field `task` in place of
+    `unit`, and so has a failure of its secret.
+  - `mxv definition` prints `secrets` and `starmap` of a task that has them. The
+    digest of any other definition stays the same.
+  - multiverse: `TaskSecrets`, `Runs::task_secret_granting`,
+    `Runs::read_task_secrets`, `TaskStart::with_secrets`, `Exec::left_out` and
+    `UnrunnableKind::TaskSecret` are new.
 
 ### Added
 
