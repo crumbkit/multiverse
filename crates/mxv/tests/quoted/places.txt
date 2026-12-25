@@ -398,23 +398,13 @@ multiverse/src/phase_plan/provided/unreachable.rs | name | 2 | host
 multiverse/src/phase_plan/provided/unreachable.rs | name | 2 | name
 multiverse/src/phase_plan/provided/unreachable.rs | name | 1 | own
 multiverse/src/phase_plan/provided/unreachable.rs | name | 2 | unit
-multiverse/src/phase_plan/secrets.rs | name | 1 | app
-multiverse/src/phase_plan/secrets.rs | name | 2 | app.as_str()
-multiverse/src/phase_plan/secrets.rs | value | 1 | byte
-multiverse/src/phase_plan/secrets.rs | name | 2 | declared.name.as_str()
-multiverse/src/phase_plan/secrets.rs | words | 1 | did
-multiverse/src/phase_plan/secrets.rs | name | 1 | from
-multiverse/src/phase_plan/secrets.rs | value | 1 | id.as_str()
-multiverse/src/phase_plan/secrets.rs | value | 1 | keychain_workspace(id).as_str()
-multiverse/src/phase_plan/secrets.rs | name | 1 | name
-multiverse/src/phase_plan/secrets.rs | words | 1 | provided::file_shown(file, &root).1
-multiverse/src/phase_plan/secrets.rs | name | 1 | self.account
-multiverse/src/phase_plan/secrets.rs | name | 1 | self.service
-multiverse/src/phase_plan/secrets.rs | value | 1 | suffix
-multiverse/src/phase_plan/secrets.rs | words | 1 | table_name(&deployed.folder)
-multiverse/src/phase_plan/secrets.rs | name | 1 | variable.name.as_str()
-multiverse/src/phase_plan/secrets.rs | words | 1 | why
-multiverse/src/phase_plan/secrets.rs | name | 1 | workspace.as_str()
+multiverse/src/phase_plan/secrets/applied.rs | name | 1 | app
+multiverse/src/phase_plan/secrets/declared.rs | name | 1 | name
+multiverse/src/phase_plan/secrets/declared.rs | words | 1 | provided::file_shown(file, &root).1
+multiverse/src/phase_plan/secrets/declared.rs | words | 1 | table_name(&deployed.folder)
+multiverse/src/phase_plan/secrets/declared.rs | name | 1 | variable.name.as_str()
+multiverse/src/phase_plan/secrets/problem.rs | name | 1 | self.account
+multiverse/src/phase_plan/secrets/problem.rs | name | 1 | self.service
 multiverse/src/phase_plan/secrets/reparsed.rs | name | 2 | chosen.variable.as_str()
 multiverse/src/phase_plan/secrets/reparsed.rs | words | 1 | manifests
 multiverse/src/phase_plan/secrets/reparsed.rs | name | 1 | name
@@ -437,6 +427,17 @@ multiverse/src/phase_plan/secrets/sources.rs | words | 1 | tool
 multiverse/src/phase_plan/secrets/sources.rs | name | 1 | variable
 multiverse/src/phase_plan/secrets/sources.rs | name | 3 | variable.as_str()
 multiverse/src/phase_plan/secrets/sources.rs | words | 1 | why
+multiverse/src/phase_plan/secrets/stores.rs | name | 1 | app.as_str()
+multiverse/src/phase_plan/secrets/stores.rs | value | 1 | byte
+multiverse/src/phase_plan/secrets/stores.rs | value | 1 | id.as_str()
+multiverse/src/phase_plan/secrets/stores.rs | value | 1 | keychain_workspace(id).as_str()
+multiverse/src/phase_plan/secrets/stores.rs | value | 1 | suffix
+multiverse/src/phase_plan/secrets/unit_secrets.rs | name | 1 | app.as_str()
+multiverse/src/phase_plan/secrets/unit_secrets.rs | name | 2 | declared.name.as_str()
+multiverse/src/phase_plan/secrets/unit_secrets.rs | words | 1 | did
+multiverse/src/phase_plan/secrets/unit_secrets.rs | name | 1 | from
+multiverse/src/phase_plan/secrets/unit_secrets.rs | words | 1 | why
+multiverse/src/phase_plan/secrets/unit_secrets.rs | name | 1 | workspace.as_str()
 multiverse/src/phase_plan/services.rs | name | 1 | app
 multiverse/src/phase_plan/services.rs | words | 1 | kind
 multiverse/src/phase_plan/services.rs | name | 1 | kind.port()
@@ -638,9 +639,9 @@ multiverse/src/runs/phased.rs | name | 2 | needs
 multiverse/src/runs/phased.rs | words | 1 | reason
 multiverse/src/runs/phased.rs | name | 3 | unit
 multiverse/src/runs/phased.rs | words | 2 | what
-multiverse/src/runs/phased/build.rs | system | 2 | error
-multiverse/src/runs/phased/build.rs | value | 1 | step.command.words().join(" ")
-multiverse/src/runs/phased/build.rs | name | 2 | step.process
+multiverse/src/runs/phased/build/commands.rs | value | 1 | step.command.words().join(" ")
+multiverse/src/runs/phased/build/commands.rs | name | 2 | step.process
+multiverse/src/runs/phased/build/secrets.rs | system | 2 | error
 multiverse/src/runs/phased/needs_met.rs | value | 1 | authority.get(at + 1..).unwrap_or_default()
 multiverse/src/runs/phased/needs_met.rs | value | 1 | number
 multiverse/src/runs/phased/needs_met.rs | value | 1 | scheme
@@ -1034,26 +1035,21 @@ mxv/src/failures/unfinished.rs | words | 1 | stop
 mxv/src/failures/unfinished.rs | words | 1 | sweeps("That repair", !self.left.volumes.is_empty(), KEEPS_ASIDE)
 mxv/src/failures/unfinished.rs | words | 1 | them
 mxv/src/failures/unfinished.rs | words | 1 | when
-mxv/src/grants.rs | words | 2 | after
-mxv/src/grants.rs | words | 2 | and_list(workspaces)
-mxv/src/grants.rs | number | 2 | count
-mxv/src/grants.rs | words | 1 | head
 mxv/src/grants.rs | words | 1 | last
-mxv/src/grants.rs | value | 1 | lines.join("\n")
 mxv/src/grants.rs | name | 1 | names.join(" ")
-mxv/src/grants.rs | words | 3 | noun
-mxv/src/grants.rs | words | 1 | paths.join(", ")
-mxv/src/grants.rs | words | 1 | printable(&skipped.reason)
-mxv/src/grants.rs | name | 1 | printable(&skipped.workspace)
-mxv/src/grants.rs | words | 1 | printable(line)
-mxv/src/grants.rs | words | 1 | repository .paths() .iter() .map(|path| in_quotes(&shown(path))) .collect::<Vec<_>>() .join(", ")
 mxv/src/grants.rs | words | 1 | rest.join(", ")
-mxv/src/grants.rs | name | 1 | row.workspaces.join(", ")
-mxv/src/grants.rs | words | 1 | self.command
-mxv/src/grants.rs | words | 1 | spaces
-mxv/src/grants.rs | name | 1 | unit
-mxv/src/grants.rs | words | 1 | verb
-mxv/src/grants.rs | name | 1 | workspaces
+mxv/src/grants/list.rs | number | 2 | count
+mxv/src/grants/list.rs | words | 1 | head
+mxv/src/grants/list.rs | words | 2 | noun
+mxv/src/grants/list.rs | words | 1 | paths.join(", ")
+mxv/src/grants/list.rs | words | 1 | printable(&skipped.reason)
+mxv/src/grants/list.rs | name | 1 | printable(&skipped.workspace)
+mxv/src/grants/list.rs | words | 1 | printable(line)
+mxv/src/grants/list.rs | name | 1 | row.workspaces.join(", ")
+mxv/src/grants/list.rs | words | 1 | self.command
+mxv/src/grants/list.rs | words | 1 | spaces
+mxv/src/grants/list.rs | words | 1 | verb
+mxv/src/grants/list.rs | name | 1 | workspaces
 mxv/src/grants/questions.rs | words | 1 | &ending::ending(screen, &entries, rest, &last)
 mxv/src/grants/questions.rs | words | 1 | &printable(&line)
 mxv/src/grants/questions.rs | words | 1 | &units.ending(screen, "Grant all of them?")
@@ -1077,6 +1073,12 @@ mxv/src/grants/questions.rs | words | 2 | read
 mxv/src/grants/questions.rs | name | 1 | source.store()
 mxv/src/grants/questions.rs | name | 5 | unit
 mxv/src/grants/questions.rs | name | 1 | variable
+mxv/src/grants/revoke.rs | words | 2 | after
+mxv/src/grants/revoke.rs | words | 2 | and_list(workspaces)
+mxv/src/grants/revoke.rs | value | 1 | lines.join("\n")
+mxv/src/grants/revoke.rs | words | 1 | noun
+mxv/src/grants/revoke.rs | words | 1 | repository .paths() .iter() .map(|path| in_quotes(&shown(path))) .collect::<Vec<_>>() .join(", ")
+mxv/src/grants/waiting.rs | name | 1 | unit
 mxv/src/lib.rs | name | 1 | app
 mxv/src/lib.rs | system | 2 | error
 mxv/src/lib.rs | name | 2 | failure.code

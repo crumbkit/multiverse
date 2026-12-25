@@ -1,0 +1,146 @@
+//! Gives a process its secret values, beside the manifest's own, when
+//! phase starts it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::process::Command;
+use std::time::{Instant, SystemTime};
+
+use phase::{AppName, AppliedEnvironment, EnvironmentError, EnvironmentSource, ProcessName};
+use sha2::{Digest as _, Sha256};
+use starmap::Secret;
+
+use crate::phase_plan::ManifestEnvironment;
+
+/// The values of each unit's secret variables, which [`WithSecrets`]
+/// gives phase when it starts the unit. They live only in memory, and each
+/// is zeroed when it is dropped.
+#[derive(Debug, Default)]
+pub(crate) struct SecretValues {
+    /// The values of each app, by variable name.
+    values: BTreeMap<AppName, Vec<(String, Secret)>>,
+}
+
+impl SecretValues {
+    /// Keeps `values` for `app`.
+    pub(crate) fn insert(&mut self, app: AppName, values: Vec<(String, Secret)>) {
+        self.values.insert(app, values);
+    }
+}
+
+/// The environment source of `up`: the manifest's values of each process,
+/// with the values of its secret variables added.
+pub(crate) struct WithSecrets<'a> {
+    /// The manifest's values.
+    pub(crate) manifest: &'a ManifestEnvironment,
+    /// The secrets.
+    pub(crate) secrets: &'a SecretValues,
+    /// The apps whose secrets mxv did not read, because phase was to leave
+    /// them running, each with one secret variable it declares. phase
+    /// resolves an environment for such an app only when its process ended
+    /// after mxv asked, and then the app is refused, so that `up` fails and
+    /// the next `up` reads its secrets.
+    pub(crate) unread: &'a BTreeMap<AppName, String>,
+}
+
+impl EnvironmentSource for WithSecrets<'_> {
+    fn resolve(
+        &self,
+        app: &AppName,
+        process: &ProcessName,
+        deadline: Instant,
+    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
+        if let Some(variable) = self.unread.get(app) {
+            return Err(EnvironmentError::new(
+                variable.clone(),
+                "mxv".to_owned(),
+                format!(
+                    "mxv read no secret of {app}, because it was running when `up` began; run `mxv up` again to read them"
+                )
+                .into(),
+            ));
+        }
+        let base = self.manifest.resolve(app, process, deadline)?;
+        let secrets = self
+            .secrets
+            .values
+            .get(app)
+            .map(|values| {
+                values
+                    .iter()
+                    .map(|(name, secret)| (name.clone(), secret.duplicate()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Box::new(AppliedSecrets { base, secrets }))
+    }
+}
+
+/// The resolved variables of one process with its secrets.
+struct AppliedSecrets {
+    /// The manifest's values.
+    base: Box<dyn AppliedEnvironment>,
+    /// The secrets, by variable name, which replace a manifest value of the
+    /// same name.
+    secrets: Vec<(String, Secret)>,
+}
+
+impl AppliedSecrets {
+    /// Returns the secret `name`, if the process has one.
+    fn secret(&self, name: &str) -> Option<&Secret> {
+        self.secrets
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, secret)| secret)
+    }
+}
+
+impl AppliedEnvironment for AppliedSecrets {
+    fn names(&self) -> BTreeSet<String> {
+        let mut names = self.base.names();
+        names.extend(self.secrets.iter().map(|(name, _)| name.clone()));
+        names
+    }
+
+    fn expires_at(&self) -> Option<SystemTime> {
+        self.base.expires_at()
+    }
+
+    /// Returns SHA-256 over `key`, the manifest values' own digest under
+    /// `key`, and each secret's name and value, each followed by a zero
+    /// byte.
+    fn digest(&self, key: &[u8; 32]) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(key);
+        hasher.update(self.base.digest(key));
+        for (name, secret) in &self.secrets {
+            hasher.update(name.as_bytes());
+            hasher.update([0]);
+            hasher.update(secret.expose().as_bytes());
+            hasher.update([0]);
+        }
+        hasher.finalize().into()
+    }
+
+    fn apply_as(&self, command: &mut Command, reference: &dyn Fn(&str) -> Option<String>) {
+        self.base.apply_as(command, &|name| {
+            if self.secret(name).is_some() {
+                None
+            } else {
+                reference(name)
+            }
+        });
+        for (name, secret) in &self.secrets {
+            if let Some(reference) = reference(name) {
+                command.env(reference, secret.expose());
+            }
+        }
+    }
+
+    fn write_value(&self, name: &str, out: &mut dyn io::Write) -> io::Result<()> {
+        match self.secret(name) {
+            Some(secret) => out.write_all(secret.expose().as_bytes()),
+            None => self.base.write_value(name, out),
+        }
+    }
+}
