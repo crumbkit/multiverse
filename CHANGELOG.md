@@ -137,8 +137,10 @@ workspace may need to act on.
     secret says when its unit runs outside the sandbox.
   - A secret that several sets of repositories share is printed once, unless the
     unit starts without it in one set and not in the other.
-  - When a grant cannot be written after a yes, the failure names the permissions
-    and the secrets that were granted and those that are left.
+  - When a grant cannot be written after a yes, the failure names each
+    repository that was granted and each that is left. When it stopped between two
+    secret grants of one set of repositories, it names those secrets by unit and
+    variable, and only five of more than ten.
 - `mxv grant --list` names each secret that no person approved, with its unit,
   reference and file, and says when the unit starts without it. Its JSON rows
   gain `secrets`, and a repository that waits
@@ -152,8 +154,8 @@ workspace may need to act on.
   that cannot be read, and the unit whose secrets cannot be planned. It returned
   `None` for both. `SecretAsk::merge`, `SecretAsk::take_held`, `GrantRepository::with_id` and
   `AskedSecret::same_read` are new, and `AskedSecret` gains `required` and
-  `from`. mxv-phase: `SecretRequest::place` and `Growth::place`
-  are new.
+  `from`. mxv-phase: `SecretRequest::place`, `Growth::place`
+  and `GrantScope::entry_place` are new.
 
 ### Fixed
 

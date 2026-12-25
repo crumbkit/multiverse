@@ -955,8 +955,11 @@ several sets of repositories share, read by one unit of one repository, is
 printed once, unless the unit starts without it in one set and not in the
 other. The last lines name each unit once for its set, or twice when two files
 declare a unit of that name and only one of the two runs outside the sandbox. When mxv cannot write one of the grants after a yes, `mxv grant`, `mxv
-up` and `mxv restart` fail and name the permissions and the secrets that they
-granted and those that are left, each secret by its unit and variable. A
+up` and `mxv restart` fail and name each repository that they granted and each
+that is left, and say whether the permissions of the one where they stopped were
+granted. They name secrets, by unit and variable, only when some secrets of that
+one were granted and others were not, and only five of more than ten.
+`mxv grant --list` shows what is left. A
 repository that the question did not list, or a unit that asks for more
 afterwards, asks again at `mxv up`. Without a terminal, or when a coding
 agent runs it, it fails with `mxv::permissions::not_granted`, or with
