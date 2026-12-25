@@ -1,7 +1,7 @@
 # multiverse's standards, which trew reads to write the report that the
 # `compliance` job in .github/workflows/ci.yml uploads from every run of
 # ci.yml on main that is not a pull request.
-# https://github.com/crumbkit/trew/blob/v0.5.0/docs/standards-toml.md
+# https://github.com/crumbkit/trew/blob/v0.9.0/docs/standards-toml.md
 # describes this file, the index and the suite.
 #
 # The rust-standards `index` is written by trew's scripts/write-index at
