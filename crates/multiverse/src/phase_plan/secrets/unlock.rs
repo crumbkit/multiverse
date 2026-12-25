@@ -103,6 +103,20 @@ impl Unlock {
         }
     }
 
+    /// Returns how long a read of 1Password that begins `now` may take, which is
+    /// what is left of the one wait until it answered, or `None` when the command
+    /// asks it no more.
+    pub(crate) fn wait(&self, now: Instant) -> Option<Duration> {
+        if self.one_password.get().is_some() {
+            None
+        } else if self.answered.get() {
+            Some(SECRET_WAIT)
+        } else {
+            let left = |until: Instant| until.saturating_duration_since(now);
+            Some(self.until.get().map_or(self.wait, left))
+        }
+    }
+
     /// Returns the deadline of a unit that begins to read its stores `now`, and
     /// that reads 1Password when `asks` is set. The first such unit starts the
     /// one wait for the unlock. A unit that needs no unlock, or for which none

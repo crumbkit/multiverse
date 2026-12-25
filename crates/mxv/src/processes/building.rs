@@ -11,7 +11,10 @@
 use std::process::ExitCode;
 
 use crumbkit::{Document, Run};
-use multiverse::{BuildEnd, BuildStop, BuildsPassed, Manifest, WorkspaceLock};
+use multiverse::{
+    BuildEnd, BuildStop, BuildsPassed, Manifest, ProcessStatus, SecretFailure, Starting,
+    WorkspaceLock,
+};
 
 use super::{Context, Started};
 use crate::admission::Deadband;
@@ -53,6 +56,21 @@ pub(crate) fn finish_interruptible(
     }
 }
 
+/// How the builds of one command ended when none failed.
+#[derive(Debug)]
+pub(super) enum Built<'lock> {
+    /// Every build passed, and the units can start.
+    Passed(BuildsPassed<'lock>),
+    /// Every unit that the command names lacks a secret or needs a unit that
+    /// does, so nothing was built and nothing may start.
+    Refused {
+        /// The units that need one that lacks a secret.
+        statuses: Vec<ProcessStatus>,
+        /// The units that lack one.
+        withheld: Vec<SecretFailure>,
+    },
+}
+
 /// The builds of one command and the start of its units, which the cancel
 /// flag that the builds' proof carries stops.
 pub(super) struct Building {
@@ -70,9 +88,13 @@ impl Building {
     }
 
     /// Runs the builds of the context's processes through deadband, and
-    /// returns the proof that they passed, the signal that interrupted
-    /// them, or the failure of the first one that did not pass. Nothing has
-    /// stopped or started when it returns. Once they pass, a signal that
+    /// returns the proof that they passed, the units that lack a secret when
+    /// no named unit is left to build, the signal that interrupted them, or
+    /// the failure of the first one that did not pass. Nothing has
+    /// stopped or started when it returns. The secrets are read before the
+    /// builds, and what changed meanwhile after them. No work is open to the
+    /// signals during either read, so a Ctrl-C ends mxv at once while
+    /// 1Password waits for its unlock. Once they pass, a signal that
     /// cancels a build stops the start that follows, until
     /// [`Building::started`].
     pub(super) fn build<'lock>(
@@ -80,7 +102,12 @@ impl Building {
         context: &mut Context,
         lock: &'lock WorkspaceLock,
         manifest: &Manifest,
-    ) -> Result<Result<BuildsPassed<'lock>, Interrupted>, crumbkit::Error> {
+    ) -> Result<Result<Built<'lock>, Interrupted>, crumbkit::Error> {
+        let starting = if context.restart {
+            Starting::restart(&context.processes)
+        } else {
+            Starting::up(&context.processes)
+        };
         let workspace = context.workspace.name.to_string();
         let end = context
             .runs
@@ -89,14 +116,31 @@ impl Building {
                 &context.store,
                 &mut context.workspace,
                 manifest,
-                &context.processes,
+                &starting,
                 &mut self.admission,
             )
             .map_err(MxvFailure::from)?;
         let (process, why) = match end {
-            BuildEnd::Passed(passed) => {
+            BuildEnd::Passed(mut passed) => {
+                if let Some(signal) = self.admission.interrupted() {
+                    return Ok(Err(Interrupted { signal }));
+                }
+                context
+                    .runs
+                    .refresh_secrets(
+                        &mut passed,
+                        &context.store,
+                        &mut context.workspace,
+                        manifest,
+                        &starting,
+                        &mut self.admission,
+                    )
+                    .map_err(MxvFailure::from)?;
                 self.admission.cancel_until_started(passed.cancel());
-                return Ok(Ok(passed));
+                return Ok(Ok(Built::Passed(passed)));
+            }
+            BuildEnd::Refused { statuses, withheld } => {
+                return Ok(Ok(Built::Refused { statuses, withheld }));
             }
             BuildEnd::Stopped { process, why } => (process, why),
             BuildEnd::UnknownProcess(process) => {

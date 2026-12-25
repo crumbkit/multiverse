@@ -37,14 +37,37 @@ pub(super) fn started(
         .collect();
     let mut batch = Batch::new(command, "processes", &keys);
     batch.extend(statuses.iter().map(|status| Ok(ProcessRow::from(status))));
+    let running = if withheld.is_empty() {
+        Vec::new()
+    } else {
+        let running = context.runs.running(&context.workspace);
+        running.unwrap_or_default()
+    };
     batch.extend(withheld.into_iter().map(|failure| {
-        let sign_in = approved_sign_in(context, &failure);
-        Err(RunFailure::Secret {
-            workspace: context.workspace.name.to_string(),
-            failure: Box::new(Withheld { failure, sign_in }),
-        })
+        let still_runs = running.contains(&failure.unit);
+        Err(secret_failure(context, failure, still_runs))
     }));
     batch
+}
+
+/// Returns the failure of a unit that the command of `context` left out for the
+/// reason `failure`. `still_runs` says that an earlier command started the
+/// unit and it keeps running.
+pub(super) fn secret_failure(
+    context: &Context,
+    failure: SecretFailure,
+    still_runs: bool,
+) -> RunFailure {
+    let sign_in = approved_sign_in(context, &failure);
+    RunFailure::Secret {
+        workspace: context.workspace.name.to_string(),
+        failure: Box::new(Withheld {
+            failure,
+            sign_in,
+            still_runs,
+            restart: context.restart,
+        }),
+    }
 }
 
 /// Returns the `sign_in` of the `[secrets.*]` table named after the

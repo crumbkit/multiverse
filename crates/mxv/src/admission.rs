@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use deadband::admission::{Admitted, Asked as DeadbandAsked, admit};
 use deadband::environment::Environment as DeadbandEnvironment;
 use multiverse::phase::{Cancel, VariableName};
-use multiverse::{Admission, Asked, Place};
+use multiverse::{Admission, Asked, BeforeBuilds, Place};
 
 use crate::environment::Environment;
 use crate::signals::{Cancelling, Kind};
@@ -157,6 +157,10 @@ impl Admission for Deadband {
 
     fn output(&self) -> Box<dyn Write + Send> {
         crate::stderr_writer()
+    }
+
+    fn before_builds(&mut self, told: &BeforeBuilds<'_>, builds: bool) {
+        crate::processes::before_builds::tell(told, builds);
     }
 }
 

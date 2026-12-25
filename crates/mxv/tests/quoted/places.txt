@@ -661,7 +661,8 @@ multiverse/src/runs/lock.rs | name | 1 | name
 multiverse/src/runs/phased.rs | words | 1 | reason
 multiverse/src/runs/phased/build/commands.rs | value | 1 | step.command.words().join(" ")
 multiverse/src/runs/phased/build/commands.rs | name | 2 | step.process
-multiverse/src/runs/phased/build/secrets.rs | system | 2 | error
+multiverse/src/runs/phased/build/read.rs | system | 1 | error
+multiverse/src/runs/phased/build/secrets.rs | system | 1 | error
 multiverse/src/runs/phased/down.rs | name | 1 | name
 multiverse/src/runs/phased/forget.rs | name | 1 | item.app
 multiverse/src/runs/phased/forget.rs | name | 1 | item.process
@@ -1195,6 +1196,9 @@ mxv/src/preflight.rs | name | 1 | variable
 mxv/src/processes.rs | system | 1 | error
 mxv/src/processes.rs | name | 1 | name
 mxv/src/processes.rs | words | 1 | reason
+mxv/src/processes/before_builds.rs | name | 1 | joined(units)
+mxv/src/processes/before_builds.rs | words | 1 | spoken(*wait)
+mxv/src/processes/before_builds.rs | words | 1 | when
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process
 mxv/src/processes/logs.rs | words | 1 | note
@@ -1421,13 +1425,14 @@ mxv/src/run_failures/secrets.rs | name | 1 | item.account
 mxv/src/run_failures/secrets.rs | words | 1 | item.save_command()
 mxv/src/run_failures/secrets.rs | name | 1 | item.service
 mxv/src/run_failures/secrets.rs | words | 1 | kind.reason(host)
+mxv/src/run_failures/secrets.rs | words | 6 | left
 mxv/src/run_failures/secrets.rs | words | 1 | named
 mxv/src/run_failures/secrets.rs | words | 1 | printable(reason)
 mxv/src/run_failures/secrets.rs | words | 1 | sign_in
 mxv/src/run_failures/secrets.rs | name | 1 | source.store()
 mxv/src/run_failures/secrets.rs | name | 4 | store
 mxv/src/run_failures/secrets.rs | words | 3 | table
-mxv/src/run_failures/secrets.rs | name | 15 | unit
+mxv/src/run_failures/secrets.rs | name | 11 | unit
 mxv/src/run_failures/secrets.rs | name | 13 | variable
 mxv/src/run_failures/secrets.rs | name | 2 | workspace
 mxv/src/run_failures/transition.rs | number | 1 | code

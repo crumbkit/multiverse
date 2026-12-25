@@ -130,11 +130,11 @@ impl UnitSecrets {
     }
 
     /// Returns the failure of the first required variable of `missing`,
-    /// the reads that no person granted, or `None` when each of them falls
+    /// the secrets that no person granted, or `None` when each of them falls
     /// back to a default or may stay unset. `manifest` gives the sign-in.
     pub(crate) fn not_granted(
         &self,
-        missing: &[SecretRead],
+        missing: &[AskedSecret],
         manifest: &Manifest,
     ) -> Option<SecretFailure> {
         self.declared
@@ -143,7 +143,7 @@ impl UnitSecrets {
             .find(|declared| {
                 missing
                     .iter()
-                    .any(|read| read.variable() == declared.name.as_str())
+                    .any(|asked| asked.variable == declared.name.as_str())
             })
             .map(|declared| self.failure(declared, SecretProblem::NotGranted, manifest))
     }

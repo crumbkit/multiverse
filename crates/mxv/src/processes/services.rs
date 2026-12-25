@@ -26,7 +26,8 @@ use multiverse::phase::{AppName, Pending, PendingWhy};
 use multiverse::{Manifest, PreparedTask, WorkspaceLock, in_quotes};
 
 use super::Context;
-use super::building::{Building, Interrupted};
+use super::building::{Building, Built, Interrupted};
+use super::started::secret_failure;
 use super::up::start;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
@@ -77,7 +78,14 @@ fn started(
 ) -> Result<Result<(), Interrupted>, crumbkit::Error> {
     let mut building = Building::new(environment);
     let passed = match building.build(context, lock, manifest)? {
-        Ok(passed) => passed,
+        Ok(Built::Passed(passed)) => passed,
+        // mxv's own apps read no secret, so the builds refuse none of them.
+        Ok(Built::Refused { withheld, .. }) => {
+            return match withheld.into_iter().next() {
+                Some(failure) => Err(secret_failure(context, failure, false).into()),
+                None => Ok(Ok(())),
+            };
+        }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let rows = start(context, passed, manifest, &manifest.service_apps(), &["up"]);

@@ -206,6 +206,13 @@ impl SecretStores {
         }))
     }
 
+    /// Returns stores whose resolvers `make` builds, so that a test reads none
+    /// of the machine's.
+    #[cfg(test)]
+    pub(crate) fn of(make: impl Fn() -> Vec<Box<dyn Resolver>> + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(move |_| make()))
+    }
+
     /// Returns the resolvers for `caller`, the environment that mxv's
     /// `main` read.
     pub(crate) fn resolvers(&self, caller: &CallerEnvironment) -> Vec<Box<dyn Resolver>> {

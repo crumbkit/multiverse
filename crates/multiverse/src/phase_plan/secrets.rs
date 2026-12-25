@@ -19,8 +19,8 @@
 //! Keychain.
 //!
 //! [`UnitSecrets::resolve`] reads a unit's values through starmap-resolve
-//! before phase starts anything, under the deadline that the command's
-//! [`Unlock`] gives. The values stay in memory, in
+//! before the first build of the command, under the deadline that the
+//! command's [`Unlock`] gives. The values stay in memory, in
 //! [`SecretValues`], until phase starts the unit through [`WithSecrets`], the environment source that adds them to
 //! the manifest's own. A value that cannot be read leaves only its unit
 //! out: a variable that is optional stays unset, with a warning, and any

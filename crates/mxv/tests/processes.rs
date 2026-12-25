@@ -2986,7 +2986,14 @@ fn a_build_that_outlives_the_deadline_leaves_a_running_process_alone() {
     let lock = runs.lock(&name).unwrap();
 
     let end = runs
-        .build(&lock, &store, &mut workspace, &manifest, &[], &mut Granting)
+        .build(
+            &lock,
+            &store,
+            &mut workspace,
+            &manifest,
+            &multiverse::Starting::up(&[]),
+            &mut Granting,
+        )
         .unwrap();
 
     assert!(

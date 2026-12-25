@@ -12,6 +12,9 @@
 //! `up` and a restart's stop are reached only after a build has passed, and
 //! a build that fails stops, starts and replaces nothing.
 //!
+//! The secrets are read before the first build, so a person unlocks 1Password at the start and can then leave. The
+//! [`BuildsPassed`] carries the values to `up`, and no build receives one.
+//!
 //! These are the limits that this design accepts. Each says what it misses
 //! and what would replace it.
 //!
@@ -57,28 +60,32 @@
 //!   reported as unable to start. A status that only the launcher can give
 //!   would replace this.
 
-use phase::Cancel;
+use phase::{AppName, Cancel};
 
 use crate::clock;
 use crate::error::Error;
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, Selected};
 use crate::phase_plan;
 use crate::phase_plan::secrets::SecretFailure;
 use crate::record::Workspace;
 use crate::runs::{Runs, WorkspaceLock};
 use crate::store::Store;
 
+use super::selection::{blocked, startable};
+
 mod admission;
 mod commands;
 mod output;
+mod read;
 mod secrets;
 #[cfg(test)]
 mod tests;
 
-pub use admission::{Admission, Asked, BuildEnd, BuildStop, Place};
+pub use admission::{Admission, Asked, BeforeBuilds, BuildEnd, BuildStop, Place, Starting};
 use commands::{Builds, Step, job_text};
+pub(super) use read::ReadSecrets;
+use read::Reading;
 pub use secrets::SecretAsk;
-pub(super) use secrets::{ReadSecrets, blocked};
 
 /// The proof that every build of one command passed, while it holds the
 /// workspace's lock. Only [`Runs::build`] makes one, and [`Runs::up`] takes
@@ -89,10 +96,12 @@ pub struct BuildsPassed<'lock> {
     /// The workspace's lock, which the proof borrows so that the proof
     /// cannot outlive it and so that `up` can check its name.
     pub(super) lock: &'lock WorkspaceLock,
-    /// The units that the check under the lock left out, because a
-    /// required secret of each has no grant. Neither they nor the units
+    /// The units that were left out under the lock, because a required
+    /// secret of each has no grant or could not be read. Neither they nor the units
     /// that depend on them were built, and `up` starts none of them.
     pub(super) withheld: Vec<SecretFailure>,
+    /// The secrets of the units that start, which go when `up` ends.
+    pub(super) secrets: ReadSecrets,
     /// The cancel flag that the builds watched, which `up` passes to phase,
     /// so a person who interrupts `up` while it starts the units stops what
     /// it started.
@@ -110,12 +119,20 @@ impl BuildsPassed<'_> {
 }
 
 impl Runs {
-    /// Runs the `build` command of each process that `names` selects, or
-    /// of every process when `names` is empty, with the selected units'
-    /// dependencies first, one after another. `names` selects as
+    /// Runs the `build` command of each process that `starting` selects, or
+    /// of every process when it names none, with the selected units'
+    /// dependencies first, one after another. Its names select as
     /// [`Runs::up`] selects. It builds a selected process whether or not
     /// it runs, because phase decides which running units it replaces
     /// inside `up`.
+    ///
+    /// Before the first build it reads the secrets that a person granted, and
+    /// it tells `admission` when 1Password may ask for its unlock. A unit whose required
+    /// secret has no grant or cannot be read is neither built nor started, and
+    /// neither is a unit that depends on it, nor, when `starting` names units, a
+    /// dependency that only such units need. A unit that keeps running is not
+    /// read. [`Runs::refresh_secrets`] reads after the builds what changed
+    /// meanwhile.
     ///
     /// All the builds share one place from `admission`, which ends once,
     /// after the last build. With no `build` declared, `admission` is not
@@ -126,8 +143,8 @@ impl Runs {
     /// The builds' deadline starts after the place is granted. A build that
     /// outlives it, or that the person interrupts, ends with its process
     /// group. Whichever way the builds end, nothing has stopped or started
-    /// when this returns. Builds that pass carry their cancel flag to
-    /// [`Runs::up`], which [`BuildsPassed::cancel`] returns.
+    /// when this returns. Builds that pass carry their cancel flag, which
+    /// [`BuildsPassed::cancel`] returns, and the secrets to [`Runs::up`].
     ///
     /// # Errors
     ///
@@ -142,54 +159,66 @@ impl Runs {
         store: &Store,
         workspace: &mut Workspace,
         manifest: &Manifest,
-        names: &[String],
+        starting: &Starting<'_>,
         admission: &mut dyn Admission,
     ) -> Result<BuildEnd<'lock>, Error> {
         lock.check(&workspace.name)?;
         let cancel = &Cancel::new();
-        let order = match manifest.selection(names) {
-            Ok(selected) => selected.units,
+        let selected = match manifest.selection(starting.names) {
+            Ok(selected) => selected,
             Err(unknown) => return Ok(BuildEnd::UnknownProcess(unknown.into_name())),
         };
         // The check comes before every build, stop and start, so a unit
         // whose permissions grew beyond its grant runs nothing.
         let id = super::saved_workspace_id(store, &workspace.name)?;
         workspace.id = Some(id.clone());
-        match self.ask_of(workspace, &id, manifest, &order)? {
+        match self.ask_of(workspace, &id, manifest, &selected.units)? {
             Ok(None) => {}
             Ok(Some(ask)) => return Ok(BuildEnd::NotGranted(ask)),
             Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),
         }
-        // The secret grants are checked again under the lock, so a unit
-        // whose required secret no person granted is neither built nor
-        // started, and neither is a unit that depends on it.
-        let withheld = self.secrets_withheld(workspace, &id, manifest, &order);
-        let blocked = blocked(manifest, &order, &withheld);
-        let steps: Vec<Step<'_>> = order
-            .iter()
-            .filter(|name| {
-                !blocked.contains_key(*name)
-                    && !withheld.iter().any(|failure| failure.unit == name.as_str())
-            })
-            .filter_map(|name| {
-                let command = manifest.processes.get(name)?.build.as_ref()?;
-                Some(Step {
-                    process: name.as_str(),
-                    command,
-                })
-            })
-            .collect();
-        let Some(first) = steps.first() else {
-            return Ok(BuildEnd::Passed(BuildsPassed {
-                lock,
-                withheld,
-                cancel: cancel.clone(),
-            }));
+        // The secret grants are checked again under the lock, and the secrets
+        // are read, before any build. Both can leave a unit out.
+        let withheld = self.secrets_checked(workspace, &id, manifest, &selected.units);
+        let mut ready = Ready {
+            startable: startable(manifest, starting.names, &selected.units, &withheld),
+            withheld,
+            secrets: ReadSecrets::none(self.unlock_wait),
         };
-        let (id, built) = self.prepared(store, workspace, manifest)?;
-        let built = match built {
-            Ok(built) => built,
-            Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),
+        let units = self.unit_secrets(workspace, &id, manifest, &ready.startable);
+        let built = if units.is_empty() && steps(manifest, &ready.startable).is_empty() {
+            None
+        } else {
+            match self.prepared(store, workspace, manifest)?.1 {
+                Ok(built) => Some(built),
+                Err(unrunnable) => return Ok(BuildEnd::Unrunnable(unrunnable)),
+            }
+        };
+        if let Some(built) = built.as_ref().filter(|_| !units.is_empty()) {
+            let reading = Reading {
+                workspace,
+                id: &id,
+                manifest,
+                starting,
+                order: &selected.units,
+            };
+            let builds = !steps(manifest, &ready.startable).is_empty();
+            self.read_secrets(
+                &reading,
+                units,
+                &self.left_alone(built, starting),
+                &mut ready.secrets,
+                &mut ready.withheld,
+                |told| admission.before_builds(told, builds),
+            );
+            ready.startable = reading.startable(&ready.withheld);
+        }
+        if ready.refuses_all(&selected, starting) {
+            return self.refused(workspace, manifest, &selected.units, ready.withheld);
+        }
+        let steps = steps(manifest, &ready.startable);
+        let (Some(first), Some(built)) = (steps.first(), built) else {
+            return Ok(BuildEnd::Passed(ready.passed(lock, cancel)));
         };
         let inputs = self.inputs(workspace, &id, manifest);
         let directory = manifest
@@ -241,10 +270,69 @@ impl Runs {
                 why,
             });
         }
-        Ok(BuildEnd::Passed(BuildsPassed {
-            lock,
-            withheld,
-            cancel: cancel.clone(),
-        }))
+        Ok(BuildEnd::Passed(ready.passed(lock, cancel)))
     }
+
+    /// Returns the end of a command whose every named unit is one of
+    /// `withheld` or depends on one, with the status of each unit of `order`
+    /// that does.
+    fn refused(
+        &self,
+        workspace: &Workspace,
+        manifest: &Manifest,
+        order: &[AppName],
+        withheld: Vec<SecretFailure>,
+    ) -> Result<BuildEnd<'static>, Error> {
+        let rows = self.phase_rows(workspace, Some(manifest))?;
+        let blocked = blocked(manifest, order, &withheld);
+        Ok(BuildEnd::Refused {
+            statuses: Self::blocked_statuses(workspace, manifest, order, &blocked, &rows),
+            withheld,
+        })
+    }
+}
+
+/// What a command found out before its builds.
+struct Ready {
+    /// The units that it builds and starts, in start order.
+    startable: Vec<AppName>,
+    /// The units that lack a secret.
+    withheld: Vec<SecretFailure>,
+    /// The secrets of the others.
+    secrets: ReadSecrets,
+}
+
+impl Ready {
+    /// Reports whether the command names units and a missing secret leaves out
+    /// each of them, and it names no service, which would still start.
+    fn refuses_all(&self, selected: &Selected, starting: &Starting<'_>) -> bool {
+        self.startable.is_empty()
+            && !self.withheld.is_empty()
+            && !starting.names.is_empty()
+            && selected.backends.is_empty()
+    }
+
+    /// Returns the proof that the builds passed.
+    fn passed<'lock>(self, lock: &'lock WorkspaceLock, cancel: &Cancel) -> BuildsPassed<'lock> {
+        BuildsPassed {
+            lock,
+            withheld: self.withheld,
+            secrets: self.secrets,
+            cancel: cancel.clone(),
+        }
+    }
+}
+
+/// Returns the build of each unit of `units` that declares one, in order.
+fn steps<'a>(manifest: &'a Manifest, units: &'a [AppName]) -> Vec<Step<'a>> {
+    units
+        .iter()
+        .filter_map(|name| {
+            let command = manifest.processes.get(name)?.build.as_ref()?;
+            Some(Step {
+                process: name.as_str(),
+                command,
+            })
+        })
+        .collect()
 }

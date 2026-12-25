@@ -10,7 +10,8 @@ use phase::{Cancel, VariableName};
 use super::BuildsPassed;
 use crate::name::WorkspaceName;
 use crate::phase_plan::Unrunnable;
-use crate::runs::PermissionAsk;
+use crate::phase_plan::secrets::SecretFailure;
+use crate::runs::{PermissionAsk, ProcessStatus};
 
 /// What [`Admission::admit`] asks for: one place for all of a command's
 /// builds.
@@ -33,6 +34,55 @@ pub struct Asked<'a> {
     pub cancel: &'a Cancel,
 }
 
+/// The units that a command starts, which [`Runs::build`] builds first.
+///
+/// [`Runs::build`]: crate::runs::Runs::build
+#[derive(Clone, Copy, Debug)]
+pub struct Starting<'a> {
+    /// The units that the command names, or none for all of them.
+    pub(in crate::runs::phased) names: &'a [String],
+    /// Whether the command stops those units first. Their secrets are then
+    /// read although they run.
+    pub(in crate::runs::phased) restart: bool,
+}
+
+impl<'a> Starting<'a> {
+    /// Returns the start of the units `names`, or of every unit when `names` is
+    /// empty, which leaves a running unit alone.
+    #[must_use]
+    pub const fn up(names: &'a [String]) -> Self {
+        Self {
+            names,
+            restart: false,
+        }
+    }
+
+    /// Returns the restart of the units `names`, or of every unit when `names`
+    /// is empty.
+    #[must_use]
+    pub const fn restart(names: &'a [String]) -> Self {
+        Self {
+            names,
+            restart: true,
+        }
+    }
+}
+
+/// What a command found about its units' secrets, which a person reads before
+/// the command goes on. It holds no value.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum BeforeBuilds<'a> {
+    /// The command reads the secrets of `units` from 1Password now, and a
+    /// person may have to unlock it.
+    Unlocking {
+        /// The units, in start order.
+        units: &'a [&'a str],
+        /// How long 1Password may take to answer.
+        wait: Duration,
+    },
+}
+
 /// A way to wait for a place on the machine before heavy work starts.
 pub trait Admission {
     /// Waits until the work `asked` describes may start, and returns the
@@ -47,6 +97,12 @@ pub trait Admission {
     /// writes to a pipe that this library copies from, so a stream that is
     /// a terminal never reaches a sandboxed build.
     fn output(&self) -> Box<dyn Write + Send>;
+
+    /// Tells the person what `told` holds, before the command waits for it or
+    /// goes on. `builds` says whether builds follow. The default says nothing.
+    fn before_builds(&mut self, told: &BeforeBuilds<'_>, builds: bool) {
+        let _ = (told, builds);
+    }
 }
 
 /// A place on the machine, which counts the work as running until it ends.
@@ -79,6 +135,15 @@ pub enum BuildEnd<'lock> {
     /// A selected host unit is new or asks for more than the grant of the
     /// workspace's repository, so nothing was built, stopped or started.
     NotGranted(PermissionAsk),
+    /// Every unit that the command names lacks a secret or depends on a unit
+    /// that does, so nothing was built, stopped or started.
+    Refused {
+        /// The status of each selected unit that depends on one of
+        /// `withheld`, with a note that says so.
+        statuses: Vec<ProcessStatus>,
+        /// Each unit that lacks a secret, with the reason.
+        withheld: Vec<SecretFailure>,
+    },
 }
 
 /// Why a build did not pass.

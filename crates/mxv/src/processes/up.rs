@@ -3,9 +3,12 @@
 use std::path::PathBuf;
 
 use crumbkit::Run;
-use multiverse::{BuildsPassed, Manifest, SyncMode, UpOutcome, Workspace, WorkspaceLock};
+use multiverse::{
+    BuildsPassed, Manifest, ProcessStatus, SecretFailure, SyncMode, UNLOCK_WAIT, UpOutcome,
+    Workspace, WorkspaceLock,
+};
 
-use super::building::{Building, Interrupted};
+use super::building::{Building, Built, Interrupted};
 use super::down::stop_every;
 use super::grant_question::ask_first;
 use super::manifest::{required_manifest, start_warnings};
@@ -44,6 +47,34 @@ pub(super) fn selection(
     }
 }
 
+/// Returns the rows of a command whose every named unit is refused, and says
+/// on standard error that nothing builds or starts. `reclaimed` says that the
+/// command named none, and its units are those that `mxv reclaim` stopped.
+fn refused_rows(
+    command: &'static [&'static str],
+    context: &Context,
+    (statuses, withheld): (&[ProcessStatus], Vec<SecretFailure>),
+    reclaimed: bool,
+) -> Started {
+    crate::notice(if reclaimed {
+        "every unit that `mxv reclaim` stopped is refused, so mxv builds and starts nothing"
+    } else if context.restart {
+        "every unit that the command names is refused, so mxv builds, stops and starts nothing"
+    } else {
+        "every unit that the command names is refused, so mxv builds and starts nothing"
+    });
+    started(command, context, statuses, withheld)
+}
+
+/// Gives a person at the terminal [`UNLOCK_WAIT`] to unlock 1Password, once for
+/// the whole command. Without one, such as when a coding agent runs mxv or with
+/// `--no-input`, the units together wait as long as one unit's secrets may take.
+fn wait_for_person(output: &Run, context: &mut Context) {
+    if !output.no_input() && crate::person_can_answer() {
+        context.runs = context.runs.clone().with_unlock_wait(UNLOCK_WAIT);
+    }
+}
+
 /// Starts the units that `args` names and their dependencies, then warns of unused databases.
 pub(crate) fn up(
     output: &mut Run,
@@ -52,6 +83,7 @@ pub(crate) fn up(
     served: &mut Served,
 ) -> Result<Result<Started, Interrupted>, crumbkit::Error> {
     let mut context = context(environment, args.workspace.as_ref(), &args.processes)?;
+    wait_for_person(output, &mut context);
     // The question names the units that `up` starts, which the reclaim
     // mark narrows when the command line names none.
     ask_first(output, &context, |manifest| {
@@ -66,7 +98,12 @@ pub(crate) fn up(
     crate::warn(&start_warnings(&context.workspace, &manifest));
     let mut building = Building::new(environment);
     let passed = match building.build(&mut context, &lock, &manifest)? {
-        Ok(passed) => passed,
+        Ok(Built::Passed(passed)) => passed,
+        Ok(Built::Refused { statuses, withheld }) => {
+            let refused = (&statuses[..], withheld);
+            let rows = refused_rows(&["up"], &context, refused, args.processes.is_empty());
+            return Ok(Ok(rows));
+        }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let started = start(&mut context, passed, &manifest, &args.processes, &["up"]);
@@ -224,8 +261,9 @@ pub(super) fn start(
 }
 
 /// Stops the processes that `args` names, or every process, and starts
-/// them again with their dependencies, once their builds have passed, so
-/// a build that fails leaves them running.
+/// them again with their dependencies, once their secrets are read and their
+/// builds have passed, so a build that fails leaves them running. A unit whose
+/// secret cannot be read keeps running, and the others restart.
 pub(crate) fn restart(
     output: &mut Run,
     environment: &Environment,
@@ -234,6 +272,7 @@ pub(crate) fn restart(
 ) -> Result<Result<Started, Interrupted>, crumbkit::Error> {
     let mut context = context(environment, args.workspace.as_ref(), &args.processes)?;
     context.restart = true;
+    wait_for_person(output, &mut context);
     let manifest = required_manifest(&context)?;
     if let Err(unknown) = manifest.start_order(&context.processes) {
         return Err(RunFailure::UnknownProcess {
@@ -249,7 +288,12 @@ pub(crate) fn restart(
     crate::warn(&start_warnings(&context.workspace, &manifest));
     let mut building = Building::new(environment);
     let passed = match building.build(&mut context, &lock, &manifest)? {
-        Ok(passed) => passed,
+        Ok(Built::Passed(passed)) => passed,
+        Ok(Built::Refused { statuses, withheld }) => {
+            let refused = (&statuses[..], withheld);
+            let rows = refused_rows(&["restart"], &context, refused, false);
+            return Ok(Ok(rows));
+        }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     let replaced = replace(&mut context, &lock, passed, &manifest, &args.processes);
@@ -261,9 +305,11 @@ pub(crate) fn restart(
     Ok(Ok(rows))
 }
 
-/// Stops the context's processes and starts them again. It is the only
+/// Stops the context's processes and starts them again, but for those that
+/// lack a secret, which keep running. It is the only
 /// path that stops and then starts, and it takes `passed`, so a restart
-/// cannot stop a process before the builds have passed.
+/// cannot stop a process before its secrets are read and the builds have
+/// passed.
 fn replace(
     context: &mut Context,
     lock: &WorkspaceLock,
@@ -271,6 +317,16 @@ fn replace(
     manifest: &Manifest,
     named: &[String],
 ) -> Result<Started, crumbkit::Error> {
-    stop_every(context, lock, Some(manifest))?;
+    let stopping = context
+        .runs
+        .stopped_by_restart(&passed, &context.workspace, manifest, &context.processes)
+        .map_err(MxvFailure::from)?;
+    // No name means every unit to `down`, so a restart that keeps each unit
+    // running stops none.
+    match stopping {
+        None => stop_every(context, lock, Some(manifest), &[])?,
+        Some(names) if names.is_empty() => {}
+        Some(names) => stop_every(context, lock, Some(manifest), &names)?,
+    }
     start(context, passed, manifest, named, &["restart"])
 }

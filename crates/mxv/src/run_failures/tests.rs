@@ -263,7 +263,12 @@ fn secrets(text: &str) -> Vec<RunFailure> {
         .into_iter()
         .map(|(failure, sign_in)| RunFailure::Secret {
             workspace: owned("triage"),
-            failure: Box::new(Withheld { failure, sign_in }),
+            failure: Box::new(Withheld {
+                failure,
+                sign_in,
+                still_runs: false,
+                restart: false,
+            }),
         })
         .collect()
 }
@@ -671,6 +676,8 @@ fn with_sign_in(sign_in: Option<&str>) -> Recovery {
         failure: Box::new(Withheld {
             failure,
             sign_in: sign_in.map(owned),
+            still_runs: false,
+            restart: false,
         }),
     };
     failure.recovery()

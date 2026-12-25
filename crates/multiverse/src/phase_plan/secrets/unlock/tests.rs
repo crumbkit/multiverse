@@ -34,9 +34,12 @@ fn the_unlock_wait_is_spent_once() {
     assert_eq!(unlock.deadline(later, false), later + SECRET_WAIT);
     assert_eq!(unlock.deadline(start, true), start + PERSON);
     assert_eq!(unlock.deadline(later, true), start + PERSON);
+    assert_eq!(unlock.wait(start), Some(PERSON));
+    assert_eq!(unlock.wait(later), Some(Duration::from_secs(70)));
 
     let after = start + PERSON;
     assert_eq!(unlock.deadline(after, true), after + SECRET_WAIT);
+    assert_eq!(unlock.wait(after), None, "nobody unlocked it in time");
     with_lookups(|reference, saved| {
         assert!(matches!(
             unlock.refuses(reference),
@@ -63,6 +66,7 @@ fn each_unit_has_its_own_time_once_1password_answered() {
         with_lookups(|reference, _| unlock.heard(reference, &answer));
 
         assert_eq!(unlock.deadline(start, true), start + SECRET_WAIT);
+        assert_eq!(unlock.wait(start), Some(SECRET_WAIT));
         unlock.ran_out();
         assert_eq!(unlock.not_unlocked(), None, "it was unlocked before");
     }

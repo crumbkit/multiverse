@@ -43,9 +43,10 @@ mod up_outcome;
 pub(crate) use phased::Forgotten;
 
 pub use phased::{
-    Admission, AgentMarker, Asked, AskedUnit, BuildEnd, BuildStop, BuildsPassed, CommandEnd, Exec,
-    ExecEnd, ExecTarget, GrantRepository, Granting, LogOutput, MiseListing, MiseTaskName, Outside,
-    PermissionAsk, Place, PreparedTask, SecretAsk, TaskEnd, TaskServices, TaskStart, Volumes,
+    Admission, AgentMarker, Asked, AskedUnit, BeforeBuilds, BuildEnd, BuildStop, BuildsPassed,
+    CommandEnd, Exec, ExecEnd, ExecTarget, GrantRepository, Granting, LogOutput, MiseListing,
+    MiseTaskName, Outside, PermissionAsk, Place, PreparedTask, SecretAsk, Starting, TaskEnd,
+    TaskServices, TaskStart, Volumes,
 };
 
 /// How long `mxv down` waits after SIGTERM before it sends SIGKILL.
@@ -107,7 +108,7 @@ pub struct Runs {
     /// from which plans name the proxy's routes, or `None` until
     /// [`Runs::with_proxy_urls`] names them.
     proxy_urls: Option<(PathBuf, std::net::SocketAddr)>,
-    /// The stores that [`Runs::up`] reads the units' secrets from.
+    /// The stores that [`Runs::build`] reads the units' secrets from.
     stores: SecretStores,
     /// The Keychain that keeps the workspaces' generated values and saved
     /// secrets, which [`Runs::with_keychain`] names.

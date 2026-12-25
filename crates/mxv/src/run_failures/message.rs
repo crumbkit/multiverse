@@ -194,7 +194,7 @@ impl fmt::Display for RunFailure {
             Self::StillNeeded {
                 unit, by, unknown, ..
             } => fmt_still_needed(formatter, unit, by, unknown),
-            Self::Secret { failure, .. } => fmt_secret(formatter, &failure.failure),
+            Self::Secret { failure, .. } => fmt_secret(formatter, failure),
         }
     }
 }
