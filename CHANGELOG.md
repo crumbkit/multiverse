@@ -27,6 +27,12 @@ workspace may need to act on.
   - multiverse: `TaskSecrets`, `Runs::task_secret_granting`,
     `Runs::read_task_secrets`, `TaskStart::with_secrets`, `Exec::left_out` and
     `UnrunnableKind::TaskSecret` are new.
+- A process that needs only `postgres`, `mysql`, `redis` and `smtp` services
+  may set `AWS_REGION` in its `env`, and such a task may list it in `secrets`.
+  Before, `mxv::manifest::invalid` refused it. Beside a `dynamodb`, `s3`,
+  `sqs`, `kms` or `ses` service mxv still sets the region itself, and every
+  other `AWS_` variable stays refused beside `needs`. mxv 0.18.0 and earlier
+  refuse a manifest that sets it.
 
 ### Changed
 

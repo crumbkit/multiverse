@@ -335,7 +335,9 @@ multiverse/src/manifest/services.rs | words | 2 | kind
 multiverse/src/manifest/services.rs | words | 1 | kinds.join(", ")
 multiverse/src/manifest/services/needs.rs | name | 1 | clash.name
 multiverse/src/manifest/services/needs.rs | words | 1 | problem
-multiverse/src/manifest/services/needs.rs | words | 5 | kind
+multiverse/src/manifest/services/needs.rs | words | 7 | kind
+multiverse/src/manifest/services/needs.rs | words | 1 | may
+multiverse/src/manifest/services/needs.rs | words | 1 | reason
 multiverse/src/manifest/services/needs.rs | words | 3 | sets
 multiverse/src/manifest/services/postgres.rs | words | 1 | extension.as_str()
 multiverse/src/manifest/services/postgres.rs | words | 2 | kind

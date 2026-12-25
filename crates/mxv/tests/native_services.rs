@@ -2227,6 +2227,52 @@ fn mxv_redis_whose_port_is_taken_fails_up_with_port_taken_and_starts_once_it_is_
 }
 
 #[test]
+fn the_aws_region_that_a_process_beside_a_cache_sets_reaches_it_and_exec_unchanged() {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fake_server(
+        bin.path(),
+        "redis-server",
+        "--version",
+        FAKE_REDIS,
+        "echo 'Ready to accept connections'; trap 'exit 0' TERM; sleep 600 & wait",
+    );
+    let setup = Setup::new(bin.path());
+    let name = "mxvtest-region";
+    setup.workspace(
+        name,
+        &format!(
+            "{ONLY_CACHE}\n{}[processes.web.env]\nAWS_REGION = \"eu-west-2\"\n",
+            saving_process("web", &["cache"])
+        ),
+    );
+    let (exit, document) = setup.json(&["up", "-w", name]);
+    assert_eq!(exit, 0, "{document}");
+    let aws = |saved: Vec<(String, String)>| -> Vec<(String, String)> {
+        saved
+            .into_iter()
+            .filter(|(variable, _)| variable.starts_with("AWS_"))
+            .collect()
+    };
+    let region = [("AWS_REGION".to_owned(), "eu-west-2".to_owned())];
+    assert_eq!(aws(setup.saved_in(name, "web.env")), region);
+    let output = setup
+        .command(&[
+            "exec",
+            "-w",
+            name,
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "env > exec.env",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(aws(setup.saved_in(name, "exec.env")), region);
+}
+
+#[test]
 fn mxv_smtp_that_exits_before_it_is_ready_fails_up_and_names_its_log() {
     let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     fake_server(
