@@ -2,7 +2,9 @@
 //! failure document holds them.
 
 use crumbkit::{Code, Failure, Field, FieldValue, Recovery};
+use multiverse::{MirrorLoss, in_quotes};
 
+use super::message::item_line;
 use super::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_IN_USE, ARCHIVE_MANIFEST_DISPOSABLE,
     ARCHIVE_MIRROR_MISSING, ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED,
@@ -10,8 +12,7 @@ use super::{
     ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
     ArchiveFailure, RESTORE_BRANCH_MOVED, RESTORE_COMMIT_MISSING, RESTORE_HOST_HOOK_MISSING,
     RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN, RESTORE_MIRROR_MISSING, RESTORE_NAME_TAKEN,
-    RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED, item_line, lost, mirrors,
-    steps,
+    RESTORE_NOT_FOUND, RESTORE_ROOT_FILE_CHANGED, RESTORE_UNFINISHED, steps,
 };
 use crate::failures::{REPOSITORY_NOT_FOUND, shown};
 
@@ -203,4 +204,23 @@ impl Failure for ArchiveFailure {
             Self::RepositoryGone { path, .. } => vec![Field::new("path", shown(path))],
         }
     }
+}
+
+/// Returns the mirror of each checkout in `checkouts`.
+fn mirrors(checkouts: &[MirrorLoss]) -> FieldValue<'static> {
+    FieldValue::list(
+        checkouts
+            .iter()
+            .map(|loss| loss.mirror.display().to_string()),
+    )
+}
+
+/// Returns each thing that only the lost mirror of a checkout in
+/// `checkouts` held, after the checkout's folder.
+fn lost(checkouts: &[MirrorLoss]) -> FieldValue<'static> {
+    FieldValue::list(checkouts.iter().flat_map(|loss| {
+        loss.items
+            .iter()
+            .map(|item| format!("{}: {item}", in_quotes(&loss.folder)))
+    }))
 }

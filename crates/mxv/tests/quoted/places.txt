@@ -728,75 +728,80 @@ multiverse/src/workspaces.rs | words | 1 | refused
 multiverse/src/workspaces.rs | value | 1 | suffix
 multiverse/src/workspaces.rs | words | 1 | text
 multiverse/src/workspaces.rs | words | 1 | work
-mxv/src/archive.rs | words | 1 | &crate::verbs::services_clause(services.as_deref())
-mxv/src/archive.rs | words | 1 | &stopped::removal_clause(&stopped)
-mxv/src/archive.rs | words | 1 | &volumes_clause(&names)
-mxv/src/archive.rs | words | 1 | &volumes_clause(volumes)
-mxv/src/archive.rs | words | 1 | and_list(&folders)
 mxv/src/archive.rs | words | 1 | and_list(&names)
-mxv/src/archive.rs | item | 1 | checkout.folder
-mxv/src/archive.rs | name | 2 | commit
 mxv/src/archive.rs | number | 1 | count
-mxv/src/archive.rs | number | 1 | counted(count, "ignored file", "ignored files")
-mxv/src/archive.rs | words | 1 | failure
 mxv/src/archive.rs | words | 1 | if count == 1 { one } else { many }
 mxv/src/archive.rs | words | 1 | last
-mxv/src/archive.rs | name | 3 | name
-mxv/src/archive.rs | words | 1 | printable(warning)
 mxv/src/archive.rs | words | 1 | rest.join(", ")
-mxv/src/archive.rs | name | 1 | running.join(", ")
-mxv/src/archive.rs | words | 1 | uncommitted.join(", ")
-mxv/src/archive.rs | words | 1 | volumes_clause(volumes)
-mxv/src/archive.rs | name | 1 | workspace.name
-mxv/src/archive/failure.rs | number | 2 | bytes
-mxv/src/archive/failure.rs | number | 1 | bytes / unit
-mxv/src/archive/failure.rs | name | 1 | commit
-mxv/src/archive/failure.rs | words | 1 | crate::question::joined(differences, "; ")
-mxv/src/archive/failure.rs | words | 1 | entry
-mxv/src/archive/failure.rs | item | 2 | item
-mxv/src/archive/failure.rs | words | 1 | item.folder
-mxv/src/archive/failure.rs | words | 1 | match refusal { RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from", RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "", }
-mxv/src/archive/failure.rs | number | 1 | most
-mxv/src/archive/failure.rs | name | 19 | name
-mxv/src/archive/failure.rs | name | 1 | other
-mxv/src/archive/failure.rs | name | 1 | owner
-mxv/src/archive/failure.rs | words | 1 | path
-mxv/src/archive/failure.rs | name | 1 | pinned
-mxv/src/archive/failure.rs | words | 1 | printable(&item_line(item))
-mxv/src/archive/failure.rs | words | 1 | printable(item)
-mxv/src/archive/failure.rs | words | 2 | printable(reason)
-mxv/src/archive/failure.rs | words | 1 | refusal
-mxv/src/archive/failure.rs | words | 3 | remedy
-mxv/src/archive/failure.rs | number | 1 | size(*bytes)
-mxv/src/archive/failure.rs | number | 1 | size(*most)
-mxv/src/archive/failure.rs | name | 1 | tip
-mxv/src/archive/failure.rs | words | 1 | what
-mxv/src/archive/failure.rs | words | 1 | whose
-mxv/src/archive/failure.rs | name | 1 | workspace
 mxv/src/archive/failure/asked.rs | words | 12 | at
 mxv/src/archive/failure/asked.rs | words | 1 | git_in( source, &[&"worktree", &"unlock", &path], "", "worktree unlock" )
 mxv/src/archive/failure/asked.rs | words | 1 | git_in(source, &[&"worktree", &"repair"], "", "worktree repair")
 mxv/src/archive/failure/asked.rs | words | 3 | repository
+mxv/src/archive/failure/document.rs | item | 1 | item
+mxv/src/archive/failure/message.rs | number | 2 | bytes
+mxv/src/archive/failure/message.rs | number | 1 | bytes / unit
+mxv/src/archive/failure/message.rs | name | 1 | commit
+mxv/src/archive/failure/message.rs | words | 1 | crate::question::joined(differences, "; ")
+mxv/src/archive/failure/message.rs | words | 1 | entry
+mxv/src/archive/failure/message.rs | item | 1 | item
+mxv/src/archive/failure/message.rs | words | 1 | item.folder
+mxv/src/archive/failure/message.rs | words | 1 | match refusal { RepoUrlError::UserInfo | RepoUrlError::Query => ", which mxv does not fetch from", RepoUrlError::Scheme | RepoUrlError::Option | RepoUrlError::Malformed | _ => "", }
+mxv/src/archive/failure/message.rs | number | 1 | most
+mxv/src/archive/failure/message.rs | name | 19 | name
+mxv/src/archive/failure/message.rs | name | 1 | other
+mxv/src/archive/failure/message.rs | name | 1 | owner
+mxv/src/archive/failure/message.rs | words | 1 | path
+mxv/src/archive/failure/message.rs | name | 1 | pinned
+mxv/src/archive/failure/message.rs | words | 1 | printable(&item_line(item))
+mxv/src/archive/failure/message.rs | words | 1 | printable(item)
+mxv/src/archive/failure/message.rs | words | 2 | printable(reason)
+mxv/src/archive/failure/message.rs | words | 1 | refusal
+mxv/src/archive/failure/message.rs | words | 3 | remedy
+mxv/src/archive/failure/message.rs | number | 1 | size(*bytes)
+mxv/src/archive/failure/message.rs | number | 1 | size(*most)
+mxv/src/archive/failure/message.rs | name | 1 | tip
+mxv/src/archive/failure/message.rs | words | 1 | what
+mxv/src/archive/failure/message.rs | words | 1 | whose
+mxv/src/archive/failure/message.rs | name | 1 | workspace
 mxv/src/archive/failure/remedy.rs | words | 1 | abort
 mxv/src/archive/failure/remedy.rs | words | 1 | clear
 mxv/src/archive/failure/remedy.rs | words | 1 | end
 mxv/src/archive/failure/remedy.rs | words | 1 | finish
 mxv/src/archive/failure/remedy.rs | words | 1 | flag
 mxv/src/archive/failure/remedy.rs | words | 1 | log
-mxv/src/archive/failure/steps.rs | words | 1 | declared
-mxv/src/archive/failure/steps.rs | words | 1 | git_in( repository, &[&"fetch"], &format!("<REPOSITORY> {}", quote(commit)), "fetch" )
 mxv/src/archive/failure/steps.rs | words | 1 | goes
-mxv/src/archive/failure/steps.rs | words | 1 | if given.force { ", and without each ignored file whose copy in the archive is damaged" } else { "" }
-mxv/src/archive/failure/steps.rs | words | 1 | if given.from_origin { " and without each commit that no mirror or origin holds" } else { "" }
 mxv/src/archive/failure/steps.rs | words | 1 | lost.join(" and ")
-mxv/src/archive/failure/steps.rs | name | 2 | name
-mxv/src/archive/failure/steps.rs | name | 1 | owner
 mxv/src/archive/failure/steps.rs | words | 1 | put_back(lost)
-mxv/src/archive/failure/steps.rs | words | 1 | quote(commit)
-mxv/src/archive/failure/steps.rs | words | 1 | rename
-mxv/src/archive/failure/steps.rs | name | 1 | to
-mxv/src/archive/failure/steps.rs | words | 4 | volumes
+mxv/src/archive/failure/steps.rs | words | 1 | volumes
 mxv/src/archive/failure/steps.rs | name | 1 | workspace
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | git_in( repository, &[&"fetch"], &format!("<REPOSITORY> {}", quote(commit)), "fetch" )
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | if given.force { ", and without each ignored file whose copy in the archive is damaged" } else { "" }
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | if given.from_origin { " and without each commit that no mirror or origin holds" } else { "" }
+mxv/src/archive/failure/steps/restoring.rs | name | 2 | name
+mxv/src/archive/failure/steps/restoring.rs | name | 1 | owner
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | quote(commit)
+mxv/src/archive/failure/steps/restoring.rs | words | 1 | rename
+mxv/src/archive/failure/steps/restoring.rs | name | 1 | to
+mxv/src/archive/failure/steps/unkeepable.rs | words | 1 | declared
+mxv/src/archive/failure/steps/unkeepable.rs | words | 3 | volumes
+mxv/src/archive/remove.rs | words | 1 | &crate::verbs::services_clause(services.as_deref())
+mxv/src/archive/remove.rs | words | 1 | &stopped::removal_clause(&stopped)
+mxv/src/archive/remove.rs | words | 1 | &volumes_clause(&names)
+mxv/src/archive/remove.rs | words | 1 | failure
+mxv/src/archive/remove.rs | name | 1 | name
+mxv/src/archive/restore.rs | name | 1 | name
+mxv/src/archive/restore_result.rs | name | 1 | commit
+mxv/src/archive/result.rs | item | 1 | checkout.folder
+mxv/src/archive/result.rs | name | 1 | commit
+mxv/src/archive/run.rs | words | 1 | &volumes_clause(volumes)
+mxv/src/archive/run.rs | words | 1 | and_list(&folders)
+mxv/src/archive/run.rs | number | 1 | counted(count, "ignored file", "ignored files")
+mxv/src/archive/run.rs | name | 1 | name
+mxv/src/archive/run.rs | words | 1 | printable(warning)
+mxv/src/archive/run.rs | name | 1 | running.join(", ")
+mxv/src/archive/run.rs | words | 1 | uncommitted.join(", ")
+mxv/src/archive/run.rs | words | 1 | volumes_clause(volumes)
+mxv/src/archive/run.rs | name | 1 | workspace.name
 mxv/src/archive/stopped.rs | words | 1 | &first_deleted(stopped, "that directory")
 mxv/src/archive/stopped.rs | name | 1 | archive.name
 mxv/src/archive/stopped.rs | words | 1 | branch
@@ -809,57 +814,62 @@ mxv/src/archive/stopped.rs | words | 2 | since(stopped)
 mxv/src/archive/text.rs | number | 1 | Size(row.bytes)
 mxv/src/archive/text.rs | number | 1 | Size(self.bytes)
 mxv/src/archive/text.rs | words | 1 | and_list(&named)
-mxv/src/archive/text.rs | words | 1 | and_list(&parts)
-mxv/src/archive/text.rs | words | 2 | and_list(&references)
-mxv/src/archive/text.rs | words | 1 | and_list(&shown(&self.kept))
-mxv/src/archive/text.rs | words | 1 | and_list(&shown(&self.stale_pins))
+mxv/src/archive/text.rs | words | 1 | and_list(&references)
 mxv/src/archive/text.rs | words | 1 | archived
 mxv/src/archive/text.rs | words | 2 | branch
-mxv/src/archive/text.rs | name | 2 | checkout.commit
-mxv/src/archive/text.rs | words | 1 | clones
-mxv/src/archive/text.rs | words | 1 | command::git_in( Path::new(&self.path), &[&"submodule", &"update", &"--init"], "", "submodule update --init" )
 mxv/src/archive/text.rs | name | 1 | commit
 mxv/src/archive/text.rs | number | 1 | counted(self.changes.len(), "file", "files")
-mxv/src/archive/text.rs | number | 1 | counted(self.ignored.len(), "ignored file", "ignored files")
-mxv/src/archive/text.rs | number | 1 | counted(self.kept.len(), "commit", "commits")
 mxv/src/archive/text.rs | number | 1 | counted(self.orphans.len(), "commit", "commits")
 mxv/src/archive/text.rs | number | 1 | counted(self.paths.len(), "ignored file", "ignored files")
-mxv/src/archive/text.rs | number | 2 | counted(self.stashes, "stash", "stashes")
-mxv/src/archive/text.rs | words | 1 | deleted
+mxv/src/archive/text.rs | number | 1 | counted(self.stashes, "stash", "stashes")
 mxv/src/archive/text.rs | words | 2 | deletes
 mxv/src/archive/text.rs | words | 1 | dir
 mxv/src/archive/text.rs | words | 1 | entry
-mxv/src/archive/text.rs | words | 1 | folder
-mxv/src/archive/text.rs | words | 1 | gives
 mxv/src/archive/text.rs | words | 1 | is
 mxv/src/archive/text.rs | words | 10 | keeps
-mxv/src/archive/text.rs | words | 1 | left_directory(path)
 mxv/src/archive/text.rs | words | 1 | loses
-mxv/src/archive/text.rs | name | 6 | name
+mxv/src/archive/text.rs | name | 1 | name
 mxv/src/archive/text.rs | words | 1 | noun
 mxv/src/archive/text.rs | words | 1 | orphans.join(", ")
-mxv/src/archive/text.rs | words | 4 | path
+mxv/src/archive/text.rs | words | 3 | path
 mxv/src/archive/text.rs | name | 1 | pin.commit
-mxv/src/archive/text.rs | words | 1 | place
-mxv/src/archive/text.rs | number | 1 | port.from
-mxv/src/archive/text.rs | name | 1 | port.name
-mxv/src/archive/text.rs | number | 1 | port.to
 mxv/src/archive/text.rs | name | 2 | printable(&self.name)
 mxv/src/archive/text.rs | name | 1 | process
-mxv/src/archive/text.rs | words | 6 | puts
-mxv/src/archive/text.rs | words | 1 | restored
 mxv/src/archive/text.rs | value | 1 | row.folder
 mxv/src/archive/text.rs | value | 1 | row.path
 mxv/src/archive/text.rs | value | 1 | self.folder
-mxv/src/archive/text.rs | words | 1 | shown(&self.ignored).join(", ")
 mxv/src/archive/text.rs | words | 1 | shown(&self.paths).join(", ")
 mxv/src/archive/text.rs | words | 1 | stops
-mxv/src/archive/text.rs | words | 1 | submodule
 mxv/src/archive/text.rs | words | 1 | tag
 mxv/src/archive/text.rs | name | 1 | volume
-mxv/src/archive/text.rs | words | 3 | warning
+mxv/src/archive/text.rs | words | 1 | warning
 mxv/src/archive/text.rs | words | 1 | what
-mxv/src/archive/text.rs | words | 1 | what.join("; ")
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&parts)
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&references)
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&shown(&self.kept))
+mxv/src/archive/text/restored.rs | words | 1 | and_list(&shown(&self.stale_pins))
+mxv/src/archive/text/restored.rs | name | 2 | checkout.commit
+mxv/src/archive/text/restored.rs | words | 1 | clones
+mxv/src/archive/text/restored.rs | words | 1 | command::git_in( Path::new(&self.path), &[&"submodule", &"update", &"--init"], "", "submodule update --init" )
+mxv/src/archive/text/restored.rs | number | 1 | counted(self.ignored.len(), "ignored file", "ignored files")
+mxv/src/archive/text/restored.rs | number | 1 | counted(self.kept.len(), "commit", "commits")
+mxv/src/archive/text/restored.rs | number | 1 | counted(self.stashes, "stash", "stashes")
+mxv/src/archive/text/restored.rs | words | 1 | deleted
+mxv/src/archive/text/restored.rs | words | 1 | folder
+mxv/src/archive/text/restored.rs | words | 1 | gives
+mxv/src/archive/text/restored.rs | words | 1 | left_directory(path)
+mxv/src/archive/text/restored.rs | name | 5 | name
+mxv/src/archive/text/restored.rs | words | 1 | path
+mxv/src/archive/text/restored.rs | words | 1 | place
+mxv/src/archive/text/restored.rs | number | 1 | port.from
+mxv/src/archive/text/restored.rs | name | 1 | port.name
+mxv/src/archive/text/restored.rs | number | 1 | port.to
+mxv/src/archive/text/restored.rs | words | 6 | puts
+mxv/src/archive/text/restored.rs | words | 1 | restored
+mxv/src/archive/text/restored.rs | words | 1 | shown(&self.ignored).join(", ")
+mxv/src/archive/text/restored.rs | words | 1 | submodule
+mxv/src/archive/text/restored.rs | words | 2 | warning
+mxv/src/archive/text/restored.rs | words | 1 | what.join("; ")
 mxv/src/caller.rs | words | 1 | allows
 mxv/src/caller.rs | value | 1 | archived
 mxv/src/caller.rs | words | 1 | aside

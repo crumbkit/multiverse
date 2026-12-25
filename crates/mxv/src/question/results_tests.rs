@@ -177,7 +177,7 @@ const FAILS: &str = "it is a message of a failure, which safe_tests.rs reads";
 
 /// Every text that names a command of mxv as prose.
 const WRITTEN: &[Prose] = &[
-    prose("archive.rs", "`mxv restore` cannot bring", ASKED),
+    prose("archive/remove.rs", "`mxv restore` cannot bring", ASKED),
     prose(
         "clean/archiving.rs",
         "Archive {}? `mxv restore NAME`",
