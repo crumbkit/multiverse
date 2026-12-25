@@ -1,5 +1,6 @@
 use multiverse::printable;
 
+use super::super::options::WithYes;
 use super::super::restore_result::{LostPinRow, PutBackRow, RestoreResult, RestoredCheckout};
 use super::super::result::{ArchiveResult, DisposableRow, IgnoredRow, KeptRow, PinRow};
 use crate::command::testing::{UNPRINTABLE, VALUES, check_read_back, leaves_out, words};
@@ -64,6 +65,15 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
         warnings: named(),
         restore: "mxv restore triage".to_owned(),
         cd: Some(NAME.to_owned()),
+        with_yes: Some(WithYes {
+            deletes: vec![DisposableRow {
+                folder: "app".to_owned(),
+                path: NAME.to_owned(),
+                bytes: 1,
+            }],
+            keeps: named(),
+            refuses: None,
+        }),
         planned: true,
         marked: false,
     };
@@ -71,7 +81,7 @@ fn an_archive_prints_each_name_that_a_repository_chose_escaped_on_its_own_line()
     let text = result.to_string();
 
     assert!(!raw(&text), "{text}");
-    assert_eq!(text.lines().count(), 20, "{text}");
+    assert_eq!(text.lines().count(), 22, "{text}");
 }
 
 #[test]
@@ -99,6 +109,7 @@ fn an_archive_names_the_restore_as_a_persons_only_where_it_first_deletes_somethi
                 warnings: Vec::new(),
                 restore: "mxv restore own".to_owned(),
                 cd: None,
+                with_yes: None,
                 planned: state == LifecycleState::Planned,
                 marked,
             };

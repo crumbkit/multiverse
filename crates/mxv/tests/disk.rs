@@ -960,3 +960,37 @@ fn a_workspace_whose_every_disposable_path_is_kept_names_them_in_its_reason() {
     );
     assert!(checkout.join("data/pg.db").exists());
 }
+
+#[test]
+fn clean_reclaim_and_remove_of_a_live_workspace_leave_undeclared_test_output() {
+    let setup = Setup::new();
+    setup.config("clean_idle = \"0s\"\narchive_idle = \"0\"\n");
+    let checkout = setup.created("reading-list");
+    let trace = checkout.join("test-results/trace.zip");
+    write_bytes(&trace, 64 * 1024);
+    write_bytes(&checkout.join("target/debug/app"), 1024);
+
+    let (exit, document) = setup.json(&["show", "reading-list"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(
+        !document["data"][0]["disposable"]
+            .to_string()
+            .contains("test-results"),
+        "{document}"
+    );
+    for args in [
+        &["clean", "--all", "--idle", "0s", "--yes", "--disposable"][..],
+        &["reclaim", "--need", "disk=1GiB", "--disposable"],
+    ] {
+        let (_, document) = setup.json(args);
+        assert!(trace.is_file(), "{args:?}: {document}");
+    }
+    let (exit, document) = setup.json(&["remove", "reading-list", "--yes"]);
+    assert_eq!(exit, 1, "{document}");
+    assert_eq!(
+        document["code"], "mxv::workspace::ignored_files",
+        "{document}"
+    );
+    assert!(document.to_string().contains("test-results"), "{document}");
+    assert!(trace.is_file());
+}

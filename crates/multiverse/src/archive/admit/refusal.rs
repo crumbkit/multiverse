@@ -275,5 +275,10 @@ pub enum ArchiveRefusal {
         bytes: u64,
         /// The largest record that mxv writes and reads, in bytes.
         most: u64,
+        /// The directory that holds the most of the files that the record
+        /// lists, relative to the workspace's directory, such as
+        /// `app/.venv/`, or `None` when the record lists no file of a
+        /// directory.
+        largest: Option<String>,
     },
 }

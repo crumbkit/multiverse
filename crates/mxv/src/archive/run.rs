@@ -1,13 +1,13 @@
 //! `mxv archive`, from the plan and the question to the finished archive.
 
-use crumbkit::{Prose, Run};
+use crumbkit::{Prose, Run, Yes};
 use multiverse::{
-    ARCHIVE_MAX_FILE, Archive, ArchiveOptions, ArchivePlan, ArchivePlanned, Archived, Archives,
-    FinishDone, Finished, Git, Lifecycle, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces,
-    in_quotes, printable,
+    Archive, ArchiveOptions, ArchivePlan, ArchivePlanned, Archived, Archives, FinishDone, Finished,
+    Git, Lifecycle, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces, in_quotes, printable,
 };
 
 use super::failure::{Asked, Given};
+use super::options::{options, with_yes};
 use super::outsider::{outside_reason, refuse_outsider};
 use super::result::{
     ArchiveResult, DisposableRow, Done, IgnoredRow, dry_result, result_of, unchanged,
@@ -112,11 +112,11 @@ pub(crate) fn archive(
     let workspaces = configured(environment)?;
     let records = archives(environment)?;
     let runs = environment.runs()?;
-    let options = options(environment, &name, args.force)?;
+    let options = options(environment, &name, args)?;
     let given = Given::archive(args, output.is_dry_run());
     let refused = Asked::new(environment, &name, given);
     if output.is_dry_run() {
-        return dry_run(environment, &workspaces, &records, &refused, options);
+        return dry_run(&workspaces, &records, &refused, args, options);
     }
     let lifecycle = Lifecycle::new(&workspaces, &records, &runs).with_in_use(outside_reason);
     // The plan holds the workspace's lock while it plans, and no lock is
@@ -124,7 +124,7 @@ pub(crate) fn archive(
     let planned = lifecycle
         .plan_archive(&name, options)
         .map_err(MxvFailure::from)?;
-    let plan = match refused.admitted(planned, args)? {
+    let plan = match planned {
         ArchivePlanned::Ready(plan) => *plan,
         ArchivePlanned::Unchanged(archive) => {
             return archived_already(environment, &archive, served);
@@ -290,12 +290,13 @@ fn sync_after_archive(
 /// Returns what the archive of the workspace of `asked` would do, and changes
 /// nothing, so it takes no lock.
 fn dry_run(
-    environment: &Environment,
     workspaces: &Workspaces<Git>,
     records: &Archives,
     asked: &Asked<'_>,
+    args: &ArchiveArgs,
     options: ArchiveOptions,
 ) -> Result<Prose<ArchiveResult>, crumbkit::Error> {
+    let environment = asked.environment();
     let plan = match workspaces
         .plan_archive(records, asked.name(), options, Mode::DryRun)
         .map_err(MxvFailure::from)?
@@ -317,23 +318,11 @@ fn dry_run(
         refuse_outsider(workspace, asked.given())?;
     }
     let cd = cd_target(environment, &workspace.path);
-    Ok(Prose::new(dry_result(&plan, running, cd)))
-}
-
-/// Returns the options of an archive of the workspace `name`, with
-/// `force`, from the config file's `archive_max_file` and whether a
-/// container of the workspace ran.
-pub(crate) fn options(
-    environment: &Environment,
-    name: &WorkspaceName,
-    force: bool,
-) -> Result<ArchiveOptions, crumbkit::Error> {
-    let max_file = environment
-        .config()?
-        .archive_max_file
-        .unwrap_or(ARCHIVE_MAX_FILE);
-    let ran = environment.runs()?.containers_ran(name);
-    Ok(ArchiveOptions::new(force, ran).with_max_file(max_file))
+    let mut result = dry_result(&plan, running, cd);
+    if args.yes == Yes::default() {
+        result.with_yes = with_yes(workspaces, records, asked, &plan)?;
+    }
+    Ok(Prose::new(result))
 }
 
 /// Returns the names of the docker volumes of an archive that an earlier

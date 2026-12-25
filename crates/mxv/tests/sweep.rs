@@ -757,3 +757,54 @@ fn sweep_prints_no_part_of_an_origins_password_when_the_fetch_fails() {
         }
     }
 }
+
+/// Ignores `test-results/` and `data/` in the workspace `merged` of `setup`,
+/// whose `mxv.toml` declares both disposable, merges the commit, and writes a
+/// file in each folder.
+fn merged_with_test_output(setup: &Setup) {
+    setup.workspace("merged", false, &[]);
+    let checkout = setup.checkout("merged");
+    for (file, text) in [
+        ("mxv.toml", "disposable = [\"test-results/\", \"data/\"]\n"),
+        (".gitignore", "test-results/\ndata/\n"),
+        ("test-results/trace.zip", "token"),
+        ("data/pg.db", "rows"),
+    ] {
+        let path = checkout.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test writes what a person and a test run would write"
+        )]
+        fs::write(path, text).unwrap();
+    }
+    git(&checkout, &["add", "mxv.toml", ".gitignore"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Manifest"]);
+    git(
+        &checkout,
+        &["push", "--quiet", "origin", "HEAD", "HEAD:main"],
+    );
+}
+
+#[test]
+fn sweep_and_new_archive_a_workspace_with_test_output_and_delete_it() {
+    for args in [
+        &["sweep", "--yes"][..],
+        &["new", "fresh", "--repo", "app"][..],
+    ] {
+        let setup = Setup::new();
+        merged_with_test_output(&setup);
+        let (exit, _, stderr) = setup.text(args);
+        assert_eq!(exit, 0, "{stderr}");
+        assert!(!setup.checkout("merged").exists(), "{args:?}: {stderr}");
+        let (exit, _, stderr) = setup.text(&["restore", "merged", "--yes"]);
+        assert_eq!(exit, 0, "{stderr}");
+        let checkout = setup.checkout("merged");
+        assert!(!checkout.join("test-results").exists(), "{args:?}");
+        assert_eq!(
+            fs::read_to_string(checkout.join("data/pg.db")).unwrap(),
+            "rows",
+            "{args:?}"
+        );
+    }
+}

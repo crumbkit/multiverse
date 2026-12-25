@@ -794,3 +794,26 @@ fn a_run_whose_server_does_not_start_warns_once_of_an_old_pgvector() {
     let shown = stderr(&output);
     assert_eq!(shown.matches(PGVECTOR_FAULT).count(), 1, "{shown}");
 }
+
+#[test]
+fn yes_stops_the_services_that_a_run_left_running_and_archives() {
+    let setup = Setup::new(&format!("{STORE}{}", check("true", "\"store\"")));
+    let output = setup.run();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let pid = setup.pid("mxv-services").unwrap();
+
+    let document = setup.json(&["archive", "-w", NAME, "--yes"]);
+
+    assert!(
+        document["data"]["stopped"]
+            .to_string()
+            .contains("mxv-services"),
+        "{document}"
+    );
+    assert!(!setup.checkout("app").exists(), "{document}");
+    let alive = Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .output()
+        .unwrap();
+    assert!(!alive.status.success(), "the service {pid} still runs");
+}

@@ -435,7 +435,7 @@ explain the others:
 | `processes.<name>.permissions.write` | Paths that the process may write: `$STATE`, the process's own state directory, or a path relative to the repository root without `..`, such as `target`. An absolute path, a path with `..`, the root itself, a path inside `.git` in any case, and any other `$` name fail with `mxv::manifest::invalid` and the path's line. |
 | `processes.<name>.permissions.listen` | Ports that the process may listen on. Each is its `listen` port or a port it receives, and a process with a `listen` port must name it here. A port that another process listens on or a container publishes fails with `mxv::manifest::invalid` and its line. |
 | `processes.<name>.permissions.connect` | Units that the process may connect to. Each must be a unit that the process depends on through `depends_on`, and a unit of another checkout is written as `<checkout>/<unit>` in both. |
-| `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. |
+| `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. `mxv archive --yes` keeps these directories, except browser-test output. |
 | `clone_on_new` | Globs of more ignored directories that `mxv new` clones from this repository, such as `["web/.venv/"]`, under the same rule. |
 
 A listener without a `ready` table is ready when its listen port accepts a
@@ -3183,11 +3183,7 @@ is never followed. It refuses, and changes nothing, in these cases:
   workspace and to run the removal again. The next ones are for a person at a
   terminal: `mxv clean NAME --disposable --idle 0s`, which deletes the
   workspace's disposable set, those paths with it, and no file outside that
-  set, and the removal itself. `mxv archive -w NAME --yes` refuses such paths in the same way, with
-  `mxv::archive::manifest_disposable`. Its first step is to move the paths out
-  of the workspace and run the archive again, which loses nothing. The same
-  `mxv clean`, which skips a workspace in use, and the archive itself come
-  next, for a person who answers their question in a terminal. The
+  set, and the removal itself. The
   result lists such paths in `manifest_paths`. When a checkout's `mxv.toml` is invalid,
   mxv uses the built-in set and the config file's globs for it, and the
   result, or the refusal's `warnings` field, says so.
@@ -3380,8 +3376,8 @@ that directory, with the root files that you edited since.
 
 `mxv archive [-w WORKSPACE]` removes a workspace's directory and name and
 keeps what `mxv restore NAME` needs to rebuild it at the same commits, on the
-same branches, with the same stable id. Use it for work that you may want
-back; `mxv remove` is for work that you do not.
+same branches, with the same stable id. It is how to finish with a workspace;
+`mxv remove` is for work to throw away.
 
 An archive also keeps each checkout's ignored files outside the disposable
 set, such as `.env`, which hold copies of your secrets. They go into one
@@ -3389,7 +3385,14 @@ uncompressed tar, `$XDG_DATA_HOME/mxv/archives/<id>/ignored.tar`, mode 0600 in
 a directory of mode 0700, and the record lists each entry's path, kind, size,
 mode and SHA-256 digest. `mxv restore` writes them back with their modes. The
 disposable directories, such as `target/`, are deleted, and the archive result
-names each one with its size.
+names each one with its size. With `--yes`, the archive also deletes
+browser-test output: each directory named `test-results`, `playwright-report`
+or `blob-report` that git ignores as a whole, as Playwright writes them.
+Restore does not bring it back. Every other path that only the repository's
+`mxv.toml` declares disposable is kept with the ignored files. Without `--yes`,
+the question names the paths that only `mxv.toml` declares, a yes deletes them,
+and other test output is kept. A dry run without `--yes` says at its end what
+`--yes` would do otherwise.
 
 The tar keeps files and symbolic links only, so it has two known limits. An
 empty directory below an ignored directory is not kept, and restore does not
@@ -3524,11 +3527,10 @@ when the refused command had one.
 
 An archive record holds at most 1 MiB. A workspace whose record would be
 larger refuses with `mxv::archive::record_too_large` before anything changes,
-so move or delete some of its extra files. An `AGENTS.md` that you edited is
+so move some of its extra or ignored files out of it. The error names the
+directory that holds the most of them. An `AGENTS.md` that you edited is
 kept and restored as you left it. mxv writes a new one only in place of a file
-that still holds what this version of mxv generates. A file that an older mxv
-generated can differ from that, and mxv then keeps and restores it as if you
-had edited it.
+that still holds what this version of mxv or an older one wrote there.
 
 A clone's remotes other than `origin` do not come back. Neither do its hooks,
 the keys of its local git configuration that a new clone does not write, and
@@ -3687,9 +3689,8 @@ A workspace counts as merged when all of these hold:
 
 A failed fetch or a `gh` that is not signed in keeps the workspace. Every
 workspace that the sweep keeps has a row with the reason. The sweep refuses what
-`mxv archive` refuses, such as a workspace that a shell or editor works in,
-and a workspace whose manifest `disposable` globs match files, which `mxv
-archive --yes` refuses too. The
+`mxv archive` refuses, such as a workspace that a shell or editor works in.
+The sweep deletes browser-test output, as `mxv archive --yes` does. The
 `freed` column is the size of the workspace directory before the archive
 deleted it. The archive keeps the ignored files in a tar outside the directory,
 so the disk frees a little less.
@@ -3801,6 +3802,10 @@ repository at any depth, an entry named `.git` in any case or a directory
 that holds `HEAD`, `objects/` and `refs/`, is never disposable, because it
 may hold commits that exist nowhere else.
 
+Browser-test output is not in the disposable set, so `clean`, `reclaim` and
+`remove` do not delete it for its name. Only an archive does, as
+[Archiving a workspace](#archiving-a-workspace) describes.
+
 mxv also keeps a directory that it cannot check in full. A disposable
 directory that is itself the mount point of another file system, or that
 holds one, such as a disk image mounted at or below `target/`, is kept, and
@@ -3875,7 +3880,8 @@ why in `warnings`.
    it, deleting its docker volumes and updating its board mounts. Then it
    archives each workspace that has been idle for longer than the config
    file's `archive_idle`, which is 14 days by default, as `mxv archive`
-   archives it by default, keeping its docker volumes. `archive_idle = "0"`
+   archives it by default, keeping its docker volumes. It deletes browser-test
+   output as `mxv archive --yes` does. `archive_idle = "0"`
    turns the idle half off. A pinned workspace is never archived. An idle
    workspace is checked again just before its archive, and the archive
    checks under the workspace's lock that no process outside phase works in
@@ -4081,7 +4087,8 @@ it deletes the disposable paths of idle workspaces as
 `mxv clean --over-limit --yes` does, the workspace unchanged longest first,
 until the bytes it frees cover the need, and then it archives the
 workspaces idle for longer than `archive_idle`, unchanged longest first,
-keeping their docker volumes. It skips the merged check, which fetches
+keeping their docker volumes. Its archives keep browser-test output, because no
+person confirms the run. It skips the merged check, which fetches
 origin and asks `gh`, so a load manager gets its answer without waiting on
 the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,

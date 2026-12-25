@@ -47,6 +47,8 @@ pub(in crate::clean) enum Why {
         age: Duration,
         /// The `archive_idle`.
         after: Duration,
+        /// Whether `mxv reclaim` archives it, whose run no person confirms.
+        reclaim: bool,
     },
 }
 
@@ -56,7 +58,7 @@ impl Why {
     pub(super) fn args(&self, name: &str) -> ArchiveArgs {
         match self {
             Self::Merged(_) => ArchiveArgs::unattended(name),
-            Self::Idle { .. } => ArchiveArgs::idle(name),
+            Self::Idle { reclaim, .. } => ArchiveArgs::idle(name, *reclaim),
         }
     }
 
@@ -164,9 +166,8 @@ pub(in crate::clean) const fn after(setting: Option<ArchiveIdle>) -> Option<Dura
 }
 
 /// Returns why the archive of the workspace of `candidate` for `why`
-/// refuses, from the dry-run plan and the refusals of
-/// [`Asked::admitted`] that its real run makes, or `None` when
-/// the archive would go ahead.
+/// refuses, from the dry-run plan with the options of its real run, or
+/// `None` when the archive would go ahead.
 fn refusal(
     environment: &Environment,
     workspaces: &Workspaces<Git>,
@@ -175,16 +176,25 @@ fn refusal(
 ) -> Option<String> {
     let name = &candidate.workspace.name;
     let args = why.args(name.as_str());
-    let refused = (|| -> Result<ArchivePlanned, crumbkit::Error> {
+    let planned = (|| -> Result<ArchivePlanned, crumbkit::Error> {
         let records = archive::archives(environment)?;
-        let options = archive::options(environment, name, args.force)?;
-        let planned = workspaces
+        let options = archive::options(environment, name, &args)?;
+        Ok(workspaces
             .plan_archive(&records, name, options, Mode::DryRun)
-            .map_err(MxvFailure::from)?;
-        let given = Given::archive(&args, true);
-        Asked::new(environment, name, given).admitted(planned, &args)
+            .map_err(MxvFailure::from)?)
     })();
-    refused.err().map(|error| error.to_string())
+    match planned {
+        Ok(ArchivePlanned::Refused(refusal)) => {
+            let given = Given::archive(&args, true);
+            Some(
+                Asked::new(environment, name, given)
+                    .refused(refusal)
+                    .to_string(),
+            )
+        }
+        Ok(_) => None,
+        Err(error) => Some(error.to_string()),
+    }
 }
 
 /// Returns the reason of the row of a workspace that the pass would
@@ -280,7 +290,15 @@ pub(in crate::clean) fn plan(
             continue;
         }
         if let (Some(after), Some(age)) = (idle_after, age) {
-            idle.push((index, candidate, Why::Idle { age, after }));
+            idle.push((
+                index,
+                candidate,
+                Why::Idle {
+                    age,
+                    after,
+                    reclaim: ask.archiving == Archiving::Idle,
+                },
+            ));
         }
     }
     let Some(need) = ask.need else {

@@ -89,10 +89,27 @@ impl<B: Backend> Workspaces<B> {
     }
 
     /// Returns the text of the `AGENTS.md` that mxv writes for `workspace`,
-    /// from each checkout's origin as it is now. A checkout without an
-    /// origin, or one that is gone, is named as having none.
-    pub(crate) fn generated_agents(&self, workspace: &Workspace) -> Result<String, Error> {
-        let origins: Vec<String> = workspace
+    /// from each checkout's origin as it is now.
+    fn generated_agents(&self, workspace: &Workspace) -> Result<String, Error> {
+        Ok(self
+            .host
+            .agents_text(workspace, &self.shown_origins(workspace)?))
+    }
+
+    /// Returns every text that this release or an earlier one writes as the
+    /// `AGENTS.md` of `workspace`, from each checkout's origin as it is now,
+    /// so an archive takes a file that an earlier release wrote for mxv's.
+    pub(crate) fn written_agents(&self, workspace: &Workspace) -> Result<Vec<String>, Error> {
+        Ok(self
+            .host
+            .written_agents_texts(workspace, &self.shown_origins(workspace)?))
+    }
+
+    /// Returns the origin of each checkout of `workspace` as its `AGENTS.md`
+    /// names it. A checkout without an origin, or one that is gone, is named
+    /// as having none.
+    fn shown_origins(&self, workspace: &Workspace) -> Result<Vec<String>, Error> {
+        workspace
             .checkouts
             .iter()
             .map(|checkout| match self.backend.origin_url(&checkout.path) {
@@ -101,8 +118,7 @@ impl<B: Backend> Workspaces<B> {
                 Err(Error::OriginRefused { .. }) => Ok("(not shown)".to_owned()),
                 Err(error) => Err(error),
             })
-            .collect::<Result<_, _>>()?;
-        Ok(self.host.agents_text(workspace, &origins))
+            .collect()
     }
 
     /// Makes the directory, the checkouts and the `AGENTS.md` of

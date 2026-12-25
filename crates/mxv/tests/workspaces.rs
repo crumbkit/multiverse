@@ -207,7 +207,10 @@ fn new_checks_out_the_repository_inside_the_workspace_directory_on_a_branch_of_t
         git(&setup.clone, &["rev-parse", "origin/main"])
     );
     let agents = fs::read_to_string(workspace.join("AGENTS.md")).unwrap();
-    assert!(agents.contains("mxv remove reading-list"), "{agents}");
+    assert!(
+        agents.contains("mxv archive -w reading-list --yes"),
+        "{agents}"
+    );
 }
 
 #[test]

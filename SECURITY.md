@@ -61,7 +61,7 @@ Host processes receive `PATH`, `HOME`, manifest-derived variables and the `PASSE
 
 ## Archived ignored files
 
-`mxv archive` copies every ignored file and symbolic link that is outside the disposable set (the set `mxv clean` uses) into one tar. These files often hold secrets, such as `.env`, so the archive holds copies of those secrets.
+`mxv archive` copies every ignored file and symbolic link that is outside the disposable set (the set `mxv clean` uses) into one tar. These files often hold secrets, such as `.env`, so the archive holds copies of those secrets. With `--yes`, and in `sweep` and `clean`, it also copies a path that only the repository's `mxv.toml` declares disposable. It does not copy browser-test output (`test-results/`, `playwright-report/` and `blob-report/`), whose traces can hold session tokens: it deletes it, and restore does not bring it back.
 
 - The tar is at `$XDG_DATA_HOME/mxv/archives/<id>/ignored.tar`. It has mode 0600 in a 0700 directory, so only the same user can read it. It is not compressed or encrypted, and it stays on this machine's disk until it is deleted.
 - The archive record holds each entry's path, kind, size, mode and SHA-256 digest, and never any contents. No command prints the tar's contents, and `mxv list --archived` prints only the number of ignored entries and their total size.
@@ -69,6 +69,7 @@ Host processes receive `PATH`, `HOME`, manifest-derived variables and the `PASSE
 - `mxv restore` and `mxv remove --archived` delete the tar. Deleting an archive removes the tar's directory before the record.
 - A single ignored file over `archive_max_file` (100 MiB by default) is refused with `mxv::archive::unkeepable` and is never tarred.
 - Known limit: the tar keeps files and symbolic links only. An empty directory below an ignored directory is not kept, and the mode of an ignored directory is not kept. `mxv restore` makes a directory such as a 0700 `secrets/` again with the default mode, usually 0755, so other users may list the names of the files inside it. Each file gets its own kept mode back, so a 0600 file inside it stays unreadable to them.
+- Known limit: an archive made by a yes at the prompt or by `mxv reclaim`, or by an mxv before this version, can hold browser-test output that the repository did not declare. So can one of a repository whose tests write to another directory.
 
 ## What mxv trusts
 
@@ -79,7 +80,7 @@ A repository's `mxv.toml` runs as code. `mxv up` and `restart` run its `argv` an
 - A workspace manifest is trusted only as a regular one-link file that no checkout holds.
 - A `[secrets.*]` check runs, and its `sign_in` is printed for a person or an agent to run, only after a person approved that exact check and `sign_in` for that secret and the workspace's repositories at a terminal through `mxv preflight`, because a repository can write a check or a `sign_in` that prints a secret. Without a terminal, or with `--no-input`, nothing is approved, and `new`, `restore` and `up` never ask and never run an unapproved check. A changed check or `sign_in` asks again, and so does one changed back after a yes approved another for the same secret. An approval covers the text of the check and the `sign_in` only, not the contents of a file that either runs, such as a script in the repository, so a commit that changes such a file does not make mxv ask again. mxv reads the approval before it runs the check, so a yes in another workspace that withdraws the approval while the check runs, which takes up to 20 seconds, can still let mxv print the `sign_in` it covered once; that text was approved when mxv read it, and the next run reports the check as not approved. mxv discards a check's output. The manifest check refuses a `sign_in` that holds anything but printable ASCII other than the backtick, more than 200 characters, or two spaces in a row. That keeps out characters that can rewrite, hide or reorder the printed text or imitate another character, and blank gaps that move text out of sight, and keeps the text short enough to read whole. It does not stop an apostrophe or a double quote from looking like the end of the backtick-quoted command, and a 200-character `sign_in` still wraps on a narrow terminal, so the person reads the whole `sign_in` before approving it.
 
-Built-in, config-file and trusted workspace-manifest disposable globs need only the prompt or `--yes`. A repository manifest's glob needs the prompt or `--force` (`--disposable` for `clean` and `reclaim`): `clean --yes` and `reclaim --need disk` hold it back; `remove --yes` and `archive --yes` refuse.
+Built-in, config-file and trusted workspace-manifest disposable globs need only the prompt or `--yes`. A repository manifest's glob needs the prompt or `--force` (`--disposable` for `clean` and `reclaim`): `clean --yes` and `reclaim --need disk` hold it back; `remove --yes` refuses, and `archive --yes` keeps the path in the archive. The names of browser-test output are mxv's own and apply only in an archive that no question covers in detail: `archive --yes`, `sweep`, `new` and `clean`.
 
 ## What mxv deletes
 
@@ -88,7 +89,7 @@ Guards are in order.
 - `clean` deletes disposable directories. Guards: unlocked `busy`; prompt; workspace lock; fresh measure; `busy`; `undeletable`.
 - `reclaim` stops units; disk needs use `clean`. Guard: `reclaim::recheck` under the lock.
 - `remove` deletes checkouts, a worktree repository's merged branches (unmerged with `--delete-unmerged`) and volumes. Guards: running units need `--force`; volumes need `--delete-volumes`; `plan_removal`; prompt; `loses_more` on a fresh plan. No workspace lock covers `Workspaces::remove`.
-- `archive` deletes checkouts, root originals and, with `--delete-volumes`, volumes. Guards: workspace lock; `admit`; `refuse_outsider`; prompt; snapshot comparison in `retire`.
+- `archive` deletes checkouts with their build and browser-test output, root originals and, with `--delete-volumes`, volumes. Guards: workspace lock; `admit`; `refuse_outsider`; prompt; snapshot comparison in `retire`.
 - `remove --archived` deletes the archive, its pins, its ignored-files tar and, with `--delete-volumes`, volumes. Guards: refuses `Retiring`; prompt; workspace lock; `refuse_live_volumes`.
 
 ## Sockets and ports

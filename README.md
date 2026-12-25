@@ -33,7 +33,7 @@ mxv logs -w reading-list web --follow   # print a process's log and follow it
 mxv down -w reading-list                # stop the processes
 mxv clean --all --dry-run               # list what the spring clean would finish, delete and archive
 mxv reclaim --need memory=2GiB --dry-run # list the idle workspaces whose stop frees 2 GiB of memory
-mxv remove reading-list                 # remove its clones, branches and record
+mxv archive -w reading-list --yes       # finish: stop its processes and put it away
 ```
 
 Workspaces live in `~/.local/share/mxv/workspaces` by default. `MXV_ROOT`,

@@ -186,8 +186,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unusable { folder, reason = told(), name: WorkspaceName, repairs = none(), given = none() } Unfinished { name: WorkspaceName, finisher = Finisher::Repair, lost = vec![unusual()] }
             PinsGone { name: WorkspaceName, lost = vec![unusual()], given = none() } WorkspaceRemoved { name: WorkspaceName }
             RenameUnfinished { name: WorkspaceName, other: WorkspaceName }
-            ManifestDisposable { name: WorkspaceName, paths = vec![unusual()], given = none() }
-            RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, given = none() }
+            RecordTooLarge { name: WorkspaceName, bytes = 2, most = 1, largest = Some(unusual()), given = none() }
             VolumesInUse { name: WorkspaceName, workspace: WorkspaceName, given = none() } Changed { name: WorkspaceName, given = none() }
             WorkspaceChanged { name: WorkspaceName, given = none() } RestoreNotFound { name: WorkspaceName }
             RestoreUnfinished { name: WorkspaceName, finisher = Finisher::Archive, lost = none() }

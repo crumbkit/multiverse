@@ -21,7 +21,7 @@ use crate::store;
 pub(in crate::archive) fn differences(
     archive: &Archive,
     workspace: &Workspace,
-    generated: &str,
+    generated: &[String],
     host: Owner<'_>,
 ) -> Result<Vec<String>, Error> {
     let scanned = scan(workspace, generated, host)?;
@@ -76,7 +76,7 @@ pub(in crate::archive) fn differences(
 pub(in crate::archive) fn delete_originals(
     archive: &Archive,
     workspace: &Workspace,
-    generated: &str,
+    generated: &[String],
     host: Owner<'_>,
 ) -> Result<(), Error> {
     for special in scan(workspace, generated, host)?.special {

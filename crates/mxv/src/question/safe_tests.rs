@@ -831,9 +831,6 @@ fn arises(failure: &ArchiveFailure, given: Given) -> bool {
         failure,
         ArchiveFailure::Changed { .. } | ArchiveFailure::WorkspaceChanged { .. }
     );
-    if matches!(failure, ArchiveFailure::ManifestDisposable { .. }) {
-        return gave("--yes") && !gave("--force") && !gave("--dry-run");
-    }
     if matches!(failure, ArchiveFailure::VolumesInUse { .. }) {
         return gave("--delete-volumes");
     }
