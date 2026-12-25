@@ -10,6 +10,7 @@ use multiverse::{
 
 use super::building::{Building, Built, Interrupted};
 use super::down::stop_every;
+use super::ending::end;
 use super::grant_question::ask_first;
 use super::manifest::{required_manifest, start_warnings};
 use super::started::{not_started, started};
@@ -47,23 +48,59 @@ pub(super) fn selection(
     }
 }
 
-/// Returns the rows of a command whose every named unit is refused, and says
-/// on standard error that nothing builds or starts. `reclaimed` says that the
-/// command named none, and its units are those that `mxv reclaim` stopped.
-fn refused_rows(
-    command: &'static [&'static str],
-    context: &Context,
-    (statuses, withheld): (&[ProcessStatus], Vec<SecretFailure>),
-    reclaimed: bool,
-) -> Started {
-    crate::notice(if reclaimed {
-        "every unit that `mxv reclaim` stopped is refused, so mxv builds and starts nothing"
-    } else if context.restart {
-        "every unit that the command names is refused, so mxv builds, stops and starts nothing"
-    } else {
-        "every unit that the command names is refused, so mxv builds and starts nothing"
-    });
-    started(command, context, statuses, withheld)
+/// The rows that a start prints, and the units that it left out.
+#[derive(Debug)]
+pub(super) struct Rows {
+    /// The rows and failures of the document.
+    batch: Started,
+    /// Each unit that lacks a secret, or that depends on one that does.
+    left_out: Vec<String>,
+}
+
+impl Rows {
+    /// Returns the rows of `statuses` and the failures of `withheld` for the
+    /// command `command` in the workspace of `context`.
+    fn new(
+        command: &'static [&'static str],
+        context: &Context,
+        statuses: &[ProcessStatus],
+        withheld: Vec<SecretFailure>,
+    ) -> Self {
+        let lacking = withheld.iter().map(|failure| failure.unit.clone());
+        let blocked = statuses.iter().filter(|status| not_started(status));
+        let left_out = lacking.chain(blocked.map(|status| status.name.clone()));
+        Self {
+            left_out: left_out.collect(),
+            batch: started(command, context, statuses, withheld),
+        }
+    }
+
+    /// Returns the rows of a command whose every named unit is refused, and
+    /// says on standard error that nothing builds or starts. `reclaimed` says
+    /// that the command named none, and its units are those that `mxv reclaim`
+    /// stopped.
+    fn refused(
+        command: &'static [&'static str],
+        context: &Context,
+        (statuses, withheld): (&[ProcessStatus], Vec<SecretFailure>),
+        reclaimed: bool,
+    ) -> Self {
+        crate::notice(if reclaimed {
+            "every unit that `mxv reclaim` stopped is refused, so mxv builds and starts nothing"
+        } else if context.restart {
+            "every unit that the command names is refused, so mxv builds, stops and starts nothing"
+        } else {
+            "every unit that the command names is refused, so mxv builds and starts nothing"
+        });
+        Self::new(command, context, statuses, withheld)
+    }
+
+    /// Leaves the last line of the command in `served` when a unit was left
+    /// out, and returns the document's rows.
+    fn ended(self, context: &Context, served: &mut Served) -> Started {
+        end(context, &self.left_out, served);
+        self.batch
+    }
 }
 
 /// Gives a person at the terminal [`UNLOCK_WAIT`] to unlock 1Password, once for
@@ -101,8 +138,8 @@ pub(crate) fn up(
         Ok(Built::Passed(passed)) => passed,
         Ok(Built::Refused { statuses, withheld }) => {
             let refused = (&statuses[..], withheld);
-            let rows = refused_rows(&["up"], &context, refused, args.processes.is_empty());
-            return Ok(Ok(rows));
+            let rows = Rows::refused(&["up"], &context, refused, args.processes.is_empty());
+            return Ok(Ok(rows.ended(&context, served)));
         }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
@@ -113,7 +150,7 @@ pub(crate) fn up(
     };
     crate::warn(&context.runs.service_warnings(&context.workspace, &manifest));
     sync_proxy(environment, &context, SyncMode::Start, served);
-    Ok(Ok(rows))
+    Ok(Ok(rows.ended(&context, served)))
 }
 
 /// Starts the context's processes, and returns their rows or the failure
@@ -129,7 +166,7 @@ pub(super) fn start(
     manifest: &Manifest,
     named: &[String],
     command: &'static [&'static str],
-) -> Result<Started, crumbkit::Error> {
+) -> Result<Rows, crumbkit::Error> {
     let workspace = context.workspace.name.to_string();
     let mut earlier = Vec::new();
     let outcome = context.runs.up(
@@ -148,7 +185,7 @@ pub(super) fn start(
     match outcome.map_err(MxvFailure::from)? {
         UpOutcome::Up(statuses) => {
             context.forget_reclaim(named)?;
-            Ok(started(command, context, &statuses, Vec::new()))
+            Ok(Rows::new(command, context, &statuses, Vec::new()))
         }
         UpOutcome::Withheld { statuses, withheld } => {
             // The units that did not start stay in the reclaim mark.
@@ -160,7 +197,7 @@ pub(super) fn start(
             if !ran.is_empty() {
                 context.forget_reclaim(&ran)?;
             }
-            Ok(started(command, context, &statuses, withheld))
+            Ok(Rows::new(command, context, &statuses, withheld))
         }
         UpOutcome::Left {
             unstoppable,
@@ -291,8 +328,8 @@ pub(crate) fn restart(
         Ok(Built::Passed(passed)) => passed,
         Ok(Built::Refused { statuses, withheld }) => {
             let refused = (&statuses[..], withheld);
-            let rows = refused_rows(&["restart"], &context, refused, false);
-            return Ok(Ok(rows));
+            let rows = Rows::refused(&["restart"], &context, refused, false);
+            return Ok(Ok(rows.ended(&context, served)));
         }
         Err(interrupted) => return Ok(Err(interrupted)),
     };
@@ -302,7 +339,7 @@ pub(crate) fn restart(
         Err(interrupted) => return Ok(Err(interrupted)),
     };
     sync_proxy(environment, &context, SyncMode::Start, served);
-    Ok(Ok(rows))
+    Ok(Ok(rows.ended(&context, served)))
 }
 
 /// Stops the context's processes and starts them again, but for those that
@@ -316,7 +353,7 @@ fn replace(
     passed: BuildsPassed<'_>,
     manifest: &Manifest,
     named: &[String],
-) -> Result<Started, crumbkit::Error> {
+) -> Result<Rows, crumbkit::Error> {
     let stopping = context
         .runs
         .stopped_by_restart(&passed, &context.workspace, manifest, &context.processes)

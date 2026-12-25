@@ -36,6 +36,7 @@ pub(crate) use up::{restart, up};
 pub(crate) mod before_builds;
 mod building;
 mod down;
+mod ending;
 mod grant_question;
 mod lock;
 mod logs;

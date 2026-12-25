@@ -1205,6 +1205,12 @@ mxv/src/processes/before_builds.rs | words | 1 | so
 mxv/src/processes/before_builds.rs | words | 1 | spoken(*wait)
 mxv/src/processes/before_builds.rs | name | 1 | unit
 mxv/src/processes/before_builds.rs | words | 1 | when
+mxv/src/processes/ending.rs | name | 1 | joined(&names)
+mxv/src/processes/ending.rs | name | 3 | left
+mxv/src/processes/ending.rs | words | 1 | run
+mxv/src/processes/ending.rs | words | 1 | them
+mxv/src/processes/ending.rs | words | 2 | verb
+mxv/src/processes/ending.rs | name | 1 | workspace
 mxv/src/processes/lock.rs | name | 1 | self.workspace.name
 mxv/src/processes/logs.rs | name | 1 | args.process
 mxv/src/processes/logs.rs | words | 1 | note

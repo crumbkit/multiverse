@@ -115,6 +115,11 @@ impl Ran {
             .map(|failure| (text(failure, "code"), text(failure, "key")))
             .collect()
     }
+
+    /// Returns the last line of standard error.
+    fn last_line(&self) -> &str {
+        self.stderr.lines().last().unwrap_or_default()
+    }
 }
 
 /// A temporary directory with a repository, a workspace root, the XDG
@@ -507,6 +512,10 @@ fn up_of_a_refused_unit_starts_none_of_its_dependencies_and_builds_nothing() {
         "{}",
         up.stderr
     );
+    assert_eq!(
+        up.last_line(),
+        "mxv: api did not start, and nothing of the workspace cart runs."
+    );
     let status = setup.mxv(&["status", "-w", NAME]);
     assert!(
         status.states().iter().all(|(_, state)| state != "running"),
@@ -538,6 +547,28 @@ fn up_without_names_still_starts_every_other_unit() {
     states.sort();
     assert_eq!(states, running(&["cache", "db", "web"]));
     assert_eq!(up.failures(), failed("mxv::secret::not_granted", &["api"]));
+}
+
+#[test]
+fn the_last_line_names_what_runs_and_the_down_that_stops_it() {
+    let setup = two_with_dependencies();
+
+    let up = setup.mxv(&["up", "-w", NAME]);
+
+    assert_eq!(
+        up.last_line(),
+        "mxv: api did not start. cache, db and web run, and `mxv down --workspace cart cache db web` stops them."
+    );
+    let line = up.last_line().split('`').nth(1).unwrap();
+    let words: Vec<&str> = line.split(' ').skip(1).collect();
+    let down = setup.mxv(&words);
+    assert_eq!(down.code, 0, "{}", down.document);
+    let status = setup.mxv(&["status", "-w", NAME]);
+    assert!(
+        status.states().iter().all(|(_, state)| state != "running"),
+        "{}",
+        status.document
+    );
 }
 
 #[test]
@@ -766,6 +797,10 @@ fn a_restart_whose_unlock_fails_leaves_the_unit_running() {
     assert_eq!(
         failure["recovery"]["then"]["call"],
         "mxv restart --workspace cart api"
+    );
+    assert_eq!(
+        restart.last_line(),
+        "mxv: api did not restart. api, cache, db and web run, and `mxv down --workspace cart api cache db web` stops them."
     );
 }
 

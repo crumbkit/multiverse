@@ -20,6 +20,7 @@ mod forward;
 mod install;
 mod lines;
 mod recovery;
+mod served;
 mod status;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -37,6 +38,7 @@ use failure::{code_of, fail_in};
 pub(crate) use forward::{FORWARD_INSTALL, FORWARD_REMOVE};
 use install::{InstallResult, TrustResult, install, trust};
 use lines::{displaced_lines, stale_line, warning};
+pub(crate) use served::Served;
 use status::{ProxySummary, RouteRow, States, listing};
 
 /// The document that `mxv proxy status` prints.
@@ -89,28 +91,6 @@ pub(crate) const INSTALL: Document<Prose<InstallResult>> = Document::new(
     1,
     "Whether Caddy was started and whether this machine trusts its certificate authority once the install is done.",
 );
-
-/// What a lifecycle verb says about the proxy once its own work is done:
-/// the line that names the URLs, and the warnings. The verb prints it
-/// after its document, so the line follows the unit lines.
-#[derive(Debug, Default)]
-pub(crate) struct Served {
-    /// The lines for standard error.
-    lines: Vec<String>,
-}
-
-impl Served {
-    /// Prints the lines on standard error.
-    pub(crate) fn print(&self) {
-        crate::say(&self.lines);
-    }
-
-    /// Returns the lines, for a test.
-    #[cfg(test)]
-    pub(crate) fn lines(&self) -> &[String] {
-        &self.lines
-    }
-}
 
 /// Brings the proxy in line with the records after a lifecycle verb ran
 /// for `workspace`, and leaves in `served` the line that names the URLs of
