@@ -40,34 +40,29 @@
 //! [`build_with_task`] adds one more host app, [`TASK_APP`], which only
 //! `mxv run` asks for, so the plan of `mxv up` never holds a task.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::io;
+use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
-use phase::{
-    AppName, AppPlan, AppliedEnvironment, EnvironmentError, EnvironmentSource, ImageReference,
-    Plan, PortName, Probe, ProbeCheck, ProcessKind, ProcessName, ProcessPlan, RunnerKind, Source,
-    VolumeName, WorkspaceId,
-};
+use phase::{AppName, AppPlan, Plan, PortName, ProcessName, WorkspaceId};
 
-use crate::manifest::{Container, Manifest, Process, ReadyCheck, Unit};
+use crate::manifest::{Manifest, Process, Unit};
 use crate::name::WorkspaceName;
 use crate::needs;
 use crate::paths::lexical;
-use crate::printable::in_quotes;
 use crate::record::Workspace;
-use crate::redacted::{ExposeSecret, Redacted};
+use crate::redacted::Redacted;
 use crate::runs::ProcessNote;
 pub(crate) use names::app_name;
 use names::{port_name, texts};
 
+mod caller;
+mod container_app;
 mod digest;
 mod environment;
 mod finish;
+mod host_app;
 mod left_out;
 mod names;
 mod native;
@@ -84,17 +79,23 @@ mod tests;
 mod unrunnable;
 mod urls;
 
+pub use caller::{CallerEnvironment, PASSED_THROUGH, PHASE_SETS};
+use container_app::container_app;
+#[cfg(test)]
 use digest::keyed_digest;
+pub(crate) use environment::ManifestEnvironment;
+#[cfg(test)]
 use environment::name_variables;
 use finish::finish;
+use host_app::host_app;
 pub(crate) use left_out::LeftOut;
 pub(crate) use native::{Native, mysql_client, psql};
 pub(crate) use origins::{CheckoutMirror, CheckoutOrigin, origins};
-use permissions::app_permissions;
+pub(crate) use permissions::permissions;
 pub use refused::{BindTarget, MissingRepo, NeedTarget, RefusedBind, RefusedBinds};
 pub(crate) use services::service_app_names;
+use services::service_apps;
 pub(crate) use services::{BACKEND_READY_TIMEOUT, PROVISION_TIMEOUT, build_services};
-use services::{service_apps, service_connects, service_depends, service_inputs};
 pub(crate) use task_app::{BuiltTask, TaskEntry, build_with_task};
 pub use unrunnable::{ProvidedBind, Unrunnable, UnrunnableKind};
 pub(crate) use urls::ProxyUrls;
@@ -106,164 +107,6 @@ pub const MAIN: &str = "main";
 /// with [`crate::service::RESERVED_PREFIX`], so no unit of a manifest can
 /// have it.
 pub(crate) const TASK_APP: &str = "mxv-task";
-
-/// The variables of the caller's environment that a host process receives
-/// when the caller's environment holds them, on top of `PATH` and `HOME`,
-/// which phase passes itself. They cover the locale, the terminal, the
-/// user, the temporary and XDG directories, and the tool managers that
-/// `cargo run`, `pnpm run dev` and `sh -c` rely on. The locale variables
-/// are `LANG`, `LANGUAGE` and the standard `LC_` categories; another
-/// variable whose name starts with `LC_`, such as `LC_TERMINAL`, does not
-/// pass, because the plan names each variable. Credentials, such as cloud
-/// keys and tokens, and build overrides, such as `RUSTFLAGS` or
-/// `CARGO_TARGET_DIR`, do not pass.
-pub const PASSED_THROUGH: &[&str] = &[
-    "LANG",
-    "LANGUAGE",
-    "LC_ALL",
-    "LC_ADDRESS",
-    "LC_COLLATE",
-    "LC_CTYPE",
-    "LC_IDENTIFICATION",
-    "LC_MEASUREMENT",
-    "LC_MESSAGES",
-    "LC_MONETARY",
-    "LC_NAME",
-    "LC_NUMERIC",
-    "LC_PAPER",
-    "LC_TELEPHONE",
-    "LC_TIME",
-    "TZ",
-    "TERM",
-    "COLORTERM",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TMPDIR",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_RUNTIME_DIR",
-    "CARGO_HOME",
-    "RUSTUP_HOME",
-    "RUSTUP_TOOLCHAIN",
-    "NVM_DIR",
-    "PNPM_HOME",
-    "COREPACK_HOME",
-    "NPM_CONFIG_PREFIX",
-    "NODE_EXTRA_CA_CERTS",
-    "NODE_USE_SYSTEM_CA",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "MISE_DATA_DIR",
-    "MISE_CONFIG_DIR",
-    "MISE_CACHE_DIR",
-    "SSH_AUTH_SOCK",
-    "RUST_LOG",
-    "RUST_BACKTRACE",
-];
-
-/// The variables that phase gives every host process from the caller's
-/// environment itself. A manifest may not set them.
-pub const PHASE_SETS: &[&str] = &["PATH", "HOME"];
-
-/// Reports whether `name` is a variable that chooses the docker program,
-/// its configuration or its daemon, which phase's `docker exec` receives.
-fn chooses_docker(name: &str) -> bool {
-    name.starts_with("DOCKER_")
-}
-
-/// Reports whether a host process receives the caller's variable `name`.
-fn passes(name: &str) -> bool {
-    PASSED_THROUGH.contains(&name)
-}
-
-/// The environment that mxv's `main` read, less any variable whose name or
-/// value is not UTF-8. Each reader takes its own part of it: a manifest's
-/// processes get [`PASSED_THROUGH`], `docker_environment` is what a
-/// `docker` command that clears its environment gets, an `env` source reads
-/// what the manifest's parser allows, and `for_source_program` is
-/// what a source's `gh` or `aws` gets. Programs mxv starts without clearing
-/// their environment, such as `op` and most `docker` commands, inherit
-/// mxv's whole environment, not this value.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct CallerEnvironment {
-    /// The variables, by name.
-    vars: BTreeMap<String, Redacted>,
-}
-
-impl std::fmt::Debug for CallerEnvironment {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CallerEnvironment")
-            .field("names", &self.vars.keys().collect::<Vec<_>>())
-            .finish()
-    }
-}
-
-impl CallerEnvironment {
-    /// Returns the environment of `vars`, such as `std::env::vars_os()`.
-    /// Each reader below picks the variables it gives out by name.
-    pub fn from_vars(vars: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
-        let vars = vars
-            .into_iter()
-            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-            .map(|(name, value)| (name, Redacted::new(value)))
-            .collect();
-        Self { vars }
-    }
-
-    /// Returns the variable `name`, which only a granted `env` source reads.
-    pub(crate) fn variable(&self, name: &str) -> Option<&str> {
-        self.vars.get(name).map(ExposeSecret::expose_secret)
-    }
-
-    /// Returns the directories of the caller's `PATH`, in order.
-    #[must_use]
-    pub fn path_dirs(&self) -> Vec<PathBuf> {
-        self.vars
-            .get("PATH")
-            .map(|path| std::env::split_paths(path.expose_secret()).collect())
-            .unwrap_or_default()
-    }
-
-    /// Returns `PATH` and `HOME`, for phase's inherited variables.
-    pub(crate) fn inherited(&self) -> BTreeMap<String, String> {
-        PHASE_SETS
-            .iter()
-            .filter_map(|name| {
-                self.vars
-                    .get(*name)
-                    .map(|value| ((*name).to_owned(), value.expose_secret().to_owned()))
-            })
-            .collect()
-    }
-
-    /// Returns `PATH`, `HOME` and the variables whose names start with
-    /// `DOCKER_`, as the only environment of phase's `docker exec`.
-    pub(crate) fn docker_environment(&self) -> BTreeMap<String, String> {
-        self.vars
-            .iter()
-            .filter(|(name, _)| chooses_docker(name) || PHASE_SETS.contains(&name.as_str()))
-            .map(|(name, value)| (name.clone(), value.expose_secret().to_owned()))
-            .collect()
-    }
-
-    /// Returns the variables that tell `op` and starmap's agent which
-    /// 1Password account to use or that `op` need not prompt, by name.
-    pub(crate) fn one_password(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.vars
-            .iter()
-            .filter(|(name, _)| secrets::reads_one_password(name))
-            .map(|(name, value)| (name.as_str(), value.expose_secret()))
-    }
-
-    /// Returns the variables that a host process receives, by name.
-    pub(crate) fn passed(&self) -> impl Iterator<Item = (&String, &Redacted)> {
-        self.vars.iter().filter(|(name, _)| passes(name))
-    }
-}
 
 /// The plan of a workspace's app and the values of each app's variables.
 pub(crate) struct Built {
@@ -461,110 +304,6 @@ fn assemble(
     finish(inputs, apps, values, notes, dependencies)
 }
 
-/// Returns what each host process of `units`, unit names of
-/// `inputs.manifest`, asks the sandbox for: its permissions as [`build`]
-/// puts them in the plan, or that it runs outside the sandbox when it
-/// declares none. It needs no ports, so it runs before `up` gives the
-/// workspace any. Containers are left out, because the permissions table
-/// applies to host processes alone, and so are mxv's own apps, such as
-/// `mxv-provision`, which mxv writes itself.
-///
-/// # Errors
-///
-/// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] for the
-/// first starmap file that cannot be read or does not parse, alone. Once
-/// every unit's file is read, it returns one
-/// [`UnrunnableKind::ProvidedUnknown`] that lists the wrong binds of every
-/// unit. Only when no bind is wrong does it return [`Unrunnable`] as
-/// [`build`] does for the first unit whose name, `cwd` or permissions
-/// phase cannot run, so a wrong bind is reported first, as it was when the
-/// check stopped at the first unit with one.
-pub(crate) fn permissions(
-    inputs: &Inputs<'_>,
-    units: &[AppName],
-) -> Result<BTreeMap<AppName, phase::Grant>, Unrunnable> {
-    let mut requested = BTreeMap::new();
-    let mut refused = Vec::new();
-    let mut unrunnable = None;
-    for name in units {
-        let Some(process) = inputs.manifest.processes.get(name) else {
-            continue;
-        };
-        // A wrong bind in the process's starmap file fails after the
-        // loop, before any build runs or any port is given, together with
-        // the wrong binds of every other process.
-        match permission(inputs, name, process, &mut refused) {
-            Ok((app, grant)) => {
-                requested.insert(app, grant);
-            }
-            Err(Held::Invalid(failure)) => return Err(failure),
-            Err(Held::Unrunnable(failure)) => {
-                unrunnable.get_or_insert(failure);
-            }
-        }
-    }
-    if let Some(failure) = provided::refusal(refused).or(unrunnable) {
-        return Err(failure);
-    }
-    Ok(requested)
-}
-
-/// A failure of one unit in [`permissions`]: a starmap file that cannot be
-/// read or does not parse, which the check returns at once, or another
-/// problem, which waits until the check has read every unit's binds.
-enum Held {
-    /// A starmap file that cannot be read or does not parse.
-    Invalid(Unrunnable),
-    /// A unit whose name, `cwd` or permissions phase cannot run.
-    Unrunnable(Unrunnable),
-}
-
-/// Returns the app name and grant of the process `app`, after adding the
-/// wrong binds of its starmap file to `refused`.
-///
-/// # Errors
-///
-/// Returns [`Held::Invalid`] for a starmap file that cannot be read or
-/// does not parse, and [`Held::Unrunnable`] for a `cwd` or permissions
-/// that phase cannot run.
-fn permission(
-    inputs: &Inputs<'_>,
-    app: &AppName,
-    process: &Process,
-    refused: &mut Vec<RefusedBind>,
-) -> Result<(AppName, phase::Grant), Held> {
-    let name = app.as_str();
-    let (source, _) = placed(inputs, name, process).map_err(Held::Unrunnable)?;
-    refused.extend(provided::check(inputs, name, process).map_err(|failure| {
-        if matches!(failure.kind, UnrunnableKind::StarmapInvalid { .. }) {
-            Held::Invalid(failure)
-        } else {
-            Held::Unrunnable(failure)
-        }
-    })?);
-    let secret_names = secrets::names(inputs, name, process).map_err(|failure| {
-        if matches!(failure.kind, UnrunnableKind::StarmapInvalid { .. }) {
-            Held::Invalid(failure)
-        } else {
-            Held::Unrunnable(failure)
-        }
-    })?;
-    let permissions = process
-        .permissions
-        .as_ref()
-        .map(|permissions| {
-            let mut granted = app_permissions(name, permissions, &source)?;
-            granted
-                .connect
-                .extend(service_connects(inputs.manifest, process));
-            granted.secrets.extend(secret_names);
-            Ok(granted)
-        })
-        .transpose()
-        .map_err(Held::Unrunnable)?;
-    Ok((app.clone(), phase::Grant::of(permissions.as_ref())))
-}
-
 /// Returns the process name [`MAIN`].
 fn main_process() -> Result<ProcessName, Unrunnable> {
     ProcessName::try_from(MAIN.to_owned()).map_err(|error| Unrunnable {
@@ -598,303 +337,4 @@ fn app_ports<'n>(
         ports.insert(port_name(unit, name)?, number);
     }
     Ok(ports)
-}
-
-/// The plan of a host process, the values of its variables, and what the
-/// plan found about it.
-struct HostApp {
-    /// The plan of the process's app.
-    plan: AppPlan,
-    /// The values of its variables.
-    vars: Vec<(String, Redacted)>,
-    /// One note for each provided variable that the plan leaves unset.
-    notes: Vec<ProcessNote>,
-    /// What the dependency plan records of the process.
-    needs: needs::UnitPlan,
-}
-
-/// Returns the plan of the host process `process`, named `app`, the
-/// values of its variables, and one note for each provided variable that
-/// the plan leaves unset.
-fn host_app(inputs: &Inputs<'_>, app: &AppName, process: &Process) -> Result<HostApp, Unrunnable> {
-    let name = app.as_str();
-    if let Some(variable) = process
-        .env
-        .keys()
-        .chain(process.ports.keys())
-        .find(|variable| PHASE_SETS.contains(&variable.as_str()))
-    {
-        return Err(Unrunnable {
-            kind: UnrunnableKind::Plan,
-            unit: Some(name.to_owned()),
-            message: format!(
-                "the process `{name}` sets {variable}, which phase gives every process from mxv's own environment"
-            ),
-        });
-    }
-    let mut vars: BTreeMap<String, Redacted> = inputs
-        .caller
-        .passed()
-        .map(|(variable, value)| (variable.clone(), value.clone()))
-        .collect();
-    // The proxy's variables come first, so a variable of the manifest with
-    // the same name replaces them.
-    let mut proxied = inputs.urls.shared();
-    if let Some(port) = &process.listen {
-        proxied.extend(inputs.urls.listened(port));
-    }
-    for (variable, value) in proxied {
-        vars.insert(variable, Redacted::new(value));
-    }
-    // The provided variables of the process's starmap file replace the
-    // passed-through and proxy variables, and the manifest's own variables
-    // below replace them.
-    let provided::Provided {
-        values: provided,
-        skipped,
-        met,
-    } = provided::values(inputs, name, process)?;
-    if let Some(variable) = provided
-        .keys()
-        .find(|variable| PHASE_SETS.contains(&variable.as_str()))
-    {
-        return Err(Unrunnable {
-            kind: UnrunnableKind::Plan,
-            unit: Some(name.to_owned()),
-            message: format!(
-                "the starmap file of the process `{name}` provides {variable}, which phase gives every process from mxv's own environment"
-            ),
-        });
-    }
-    for (variable, value) in &provided {
-        vars.insert(variable.clone(), Redacted::new(value.clone()));
-    }
-    for (variable, value) in &process.env {
-        vars.insert(variable.clone(), value.render(inputs.ports));
-    }
-    // The secret and generated variables get no value here: `up` reads
-    // them, and the source that adds them hands them to phase when it
-    // starts the process. They replace a passed-through or proxy variable
-    // of the same name, and the manifest's own variables replace them.
-    let planned = secrets::planned(inputs, name, process)?;
-    let secret_names = planned.names.clone();
-    for variable in &secret_names {
-        vars.remove(variable);
-    }
-    // No variable of the caller's environment whose name starts with
-    // `AWS_` passes, so a process that needs a service receives only the
-    // AWS variables that mxv sets here.
-    let login = crate::service::Login::of(name, inputs.native.secret.as_ref())
-        .with_prefix(inputs.manifest.mysql_prefix.as_deref());
-    let serviced = inputs
-        .manifest
-        .service_variables(process, inputs.ports, &login);
-    let mut set: BTreeSet<&str> = process
-        .env
-        .keys()
-        .chain(process.ports.keys())
-        .map(String::as_str)
-        .collect();
-    set.extend(serviced.keys().map(String::as_str));
-    set.extend(provided.keys().map(String::as_str));
-    for (variable, value) in &serviced {
-        vars.insert(variable.clone(), Redacted::new(value.clone()));
-    }
-    let mut used: BTreeSet<&str> = process.ports.values().map(String::as_str).collect();
-    used.extend(process.env.values().flat_map(|value| value.ports()));
-    used.extend(process.listen.as_deref());
-    if let Some(ReadyCheck::Port(port)) = process.ready.as_ref().map(|ready| &ready.check) {
-        used.insert(port);
-    }
-    for (variable, port) in &process.ports {
-        if let Some(number) = inputs.ports.get(port) {
-            vars.insert(variable.clone(), Redacted::new(number.to_string()));
-        }
-    }
-    let (source, cwd) = placed(inputs, name, process)?;
-    let mut plan = AppPlan::new(
-        app.clone(),
-        RunnerKind::Host,
-        Source::checkout(source.clone(), None),
-    );
-    plan.ports = app_ports(inputs, name, used)?;
-    plan.depends.clone_from(&process.depends_on);
-    plan.depends
-        .extend(service_depends(inputs.manifest, process)?);
-    let mut main = ProcessPlan::new(main_process()?, process.argv.words().to_vec());
-    main.cwd = cwd;
-    main.inputs = service_inputs(inputs, process);
-    name_variables(&mut main, &vars, &set, &secret_names);
-    main.port = process
-        .listen
-        .as_deref()
-        .map(|port| port_name(name, port))
-        .transpose()?;
-    if let Some(ready) = &process.ready {
-        main.ready = Some(Probe::new(match &ready.check {
-            ReadyCheck::Port(port) => ProbeCheck::tcp(port_name(name, port)?),
-            ReadyCheck::Log(pattern) => ProbeCheck::log(pattern.as_str().to_owned()),
-        }));
-        main.ready_timeout = ready.timeout;
-    }
-    if process.oneshot {
-        main.kind = ProcessKind::oneshot(false);
-    }
-    main.stop.grace = inputs.grace;
-    plan.processes = vec![main];
-    plan.permissions = process
-        .permissions
-        .as_ref()
-        .map(|permissions| app_permissions(name, permissions, &source))
-        .transpose()?;
-    if let Some(granted) = &mut plan.permissions {
-        granted
-            .connect
-            .extend(service_connects(inputs.manifest, process));
-        granted.secrets.extend(secret_names);
-    }
-    let mut notes: Vec<ProcessNote> = skipped.iter().map(provided::Skipped::note).collect();
-    if let Some(permissions) = &process.permissions {
-        notes.extend(provided::unreachable(name, &met, &permissions.connect));
-    }
-    Ok(HostApp {
-        plan,
-        vars: vars.into_iter().collect(),
-        notes,
-        needs: needs::UnitPlan {
-            provided: met,
-            secrets: planned.received,
-            declared_secrets: planned.declared,
-            after: texts(&process.depends_on),
-        },
-    })
-}
-
-/// Returns the plan of the container `container`, named `app`, and the
-/// values of its variables.
-fn container_app(
-    inputs: &Inputs<'_>,
-    app: &AppName,
-    container: &Container,
-) -> Result<(AppPlan, Vec<(String, Redacted)>), Unrunnable> {
-    let name = app.as_str();
-    let image = ImageReference::try_from(container.image.clone()).map_err(|error| Unrunnable {
-        kind: UnrunnableKind::Plan,
-        unit: Some(name.to_owned()),
-        message: format!(
-            "the image {} of `{name}` is not one phase runs, which is pinned by a tag other than `latest` or by an `@sha256:` digest: {error}", in_quotes(&container.image)
-        ),
-    })?;
-    let mut plan = AppPlan::new(app.clone(), RunnerKind::Container, Source::image(image));
-    plan.ports = app_ports(
-        inputs,
-        name,
-        container
-            .ports
-            .iter()
-            .map(|published| published.port.as_str()),
-    )?;
-    plan.depends.clone_from(&container.depends_on);
-    plan.container.owner.clone_from(&container.owner);
-    let mut main = ProcessPlan::new(
-        main_process()?,
-        container.command.clone().unwrap_or_default(),
-    );
-    main.env = container.env.keys().cloned().collect();
-    for published in &container.ports {
-        let inside = NonZeroU16::new(published.container).ok_or_else(|| Unrunnable {
-            kind: UnrunnableKind::Plan,
-            unit: Some(name.to_owned()),
-            message: format!("`{name}` publishes the container port 0"),
-        })?;
-        main.publish
-            .insert(port_name(name, &published.port)?, inside);
-    }
-    for (volume, mount) in &container.volumes {
-        let volume = VolumeName::try_from(volume.clone()).map_err(|error| Unrunnable {
-            kind: UnrunnableKind::Plan,
-            unit: Some(name.to_owned()),
-            message: format!(
-                "the volume {} of `{name}` is not a volume name phase accepts: {error}",
-                in_quotes(volume)
-            ),
-        })?;
-        main.volumes.insert(volume, PathBuf::from(mount));
-    }
-    if let Some(ready) = &container.ready {
-        if let ReadyCheck::Port(port) = &ready.check {
-            main.ready = Some(Probe::new(ProbeCheck::tcp(port_name(name, port)?)));
-        }
-        main.ready_timeout = ready.timeout;
-    }
-    main.stop.grace = inputs.grace;
-    plan.processes = vec![main];
-    let vars = container
-        .env
-        .iter()
-        .map(|(variable, value)| (variable.clone(), value.clone()))
-        .collect();
-    Ok((plan, vars))
-}
-
-/// The environment source of a workspace's plan, which holds the value of
-/// each variable that the plan names for each app. Each value comes from
-/// the manifest, the port ledger, the caller's environment or the
-/// workspace's service secret. The secret itself and each postgres role's
-/// password derived from it are secrets, so every value stays
-/// [`Redacted`] and the digest is keyed HMAC-SHA256.
-#[derive(Clone, Default)]
-pub(crate) struct ManifestEnvironment {
-    /// The variables of each app's process, in name order.
-    values: BTreeMap<AppName, Vec<(String, Redacted)>>,
-}
-
-impl EnvironmentSource for ManifestEnvironment {
-    fn resolve(
-        &self,
-        app: &AppName,
-        _process: &ProcessName,
-        _deadline: Instant,
-    ) -> Result<Box<dyn AppliedEnvironment>, EnvironmentError> {
-        Ok(Box::new(Applied {
-            vars: self.values.get(app).cloned().unwrap_or_default(),
-        }))
-    }
-}
-
-/// The resolved variables of one process.
-struct Applied {
-    /// The variables, in name order.
-    vars: Vec<(String, Redacted)>,
-}
-
-impl AppliedEnvironment for Applied {
-    fn names(&self) -> BTreeSet<String> {
-        self.vars.iter().map(|(name, _)| name.clone()).collect()
-    }
-
-    fn expires_at(&self) -> Option<SystemTime> {
-        None
-    }
-
-    fn digest(&self, key: &[u8; 32]) -> [u8; 32] {
-        keyed_digest(key, &self.vars)
-    }
-
-    fn apply_as(&self, command: &mut Command, reference: &dyn Fn(&str) -> Option<String>) {
-        for (name, value) in &self.vars {
-            if let Some(reference) = reference(name) {
-                command.env(reference, value.expose_secret());
-            }
-        }
-    }
-
-    fn write_value(&self, name: &str, out: &mut dyn io::Write) -> io::Result<()> {
-        let (_, value) = self
-            .vars
-            .iter()
-            .find(|(known, _)| known == name)
-            .ok_or(io::ErrorKind::NotFound)?;
-        out.write_all(value.expose_secret().as_bytes())
-    }
 }

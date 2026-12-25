@@ -58,8 +58,9 @@ rule = "BASE-24"
 owners = [
   "crates/multiverse/src/redacted.rs",
   "crates/multiverse/src/disk/service_data.rs",
-  "crates/multiverse/src/phase_plan.rs",
+  "crates/multiverse/src/phase_plan/caller.rs",
   "crates/multiverse/src/phase_plan/digest.rs",
+  "crates/multiverse/src/phase_plan/environment.rs",
   "crates/multiverse/src/phase_plan/native.rs",
   "crates/multiverse/src/phase_plan/provided.rs",
   "crates/multiverse/src/phase_plan/secrets/applied.rs",

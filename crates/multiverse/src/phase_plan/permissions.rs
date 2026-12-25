@@ -1,9 +1,16 @@
 //! The permissions of a host process's app, which phase's sandbox
-//! applies.
+//! applies, and what each host process of a start asks the sandbox for.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{Unrunnable, UnrunnableKind, lexical, port_name};
+use phase::AppName;
+
+use super::services::service_connects;
+use super::{
+    Inputs, RefusedBind, Unrunnable, UnrunnableKind, lexical, placed, port_name, provided, secrets,
+};
+use crate::manifest::Process;
 use crate::printable::{in_quotes, path_in_quotes};
 
 /// Returns the permissions of the app of the process `name`, whose source
@@ -61,4 +68,110 @@ pub(super) fn app_permissions(
         .connect
         .extend(permissions.connect.iter().map(ToString::to_string));
     Ok(granted)
+}
+
+/// Returns what each host process of `units`, unit names of
+/// `inputs.manifest`, asks the sandbox for: its permissions as [`build`]
+/// puts them in the plan, or that it runs outside the sandbox when it
+/// declares none. It needs no ports, so it runs before `up` gives the
+/// workspace any. Containers are left out, because the permissions table
+/// applies to host processes alone, and so are mxv's own apps, such as
+/// `mxv-provision`, which mxv writes itself.
+///
+/// # Errors
+///
+/// Returns [`Unrunnable`] of [`UnrunnableKind::StarmapInvalid`] for the
+/// first starmap file that cannot be read or does not parse, alone. Once
+/// every unit's file is read, it returns one
+/// [`UnrunnableKind::ProvidedUnknown`] that lists the wrong binds of every
+/// unit. Only when no bind is wrong does it return [`Unrunnable`] as
+/// [`build`] does for the first unit whose name, `cwd` or permissions
+/// phase cannot run, so a wrong bind is reported first, as it was when the
+/// check stopped at the first unit with one.
+///
+/// [`build`]: super::build
+pub(crate) fn permissions(
+    inputs: &Inputs<'_>,
+    units: &[AppName],
+) -> Result<BTreeMap<AppName, phase::Grant>, Unrunnable> {
+    let mut requested = BTreeMap::new();
+    let mut refused = Vec::new();
+    let mut unrunnable = None;
+    for name in units {
+        let Some(process) = inputs.manifest.processes.get(name) else {
+            continue;
+        };
+        // A wrong bind in the process's starmap file fails after the
+        // loop, before any build runs or any port is given, together with
+        // the wrong binds of every other process.
+        match permission(inputs, name, process, &mut refused) {
+            Ok((app, grant)) => {
+                requested.insert(app, grant);
+            }
+            Err(Held::Invalid(failure)) => return Err(failure),
+            Err(Held::Unrunnable(failure)) => {
+                unrunnable.get_or_insert(failure);
+            }
+        }
+    }
+    if let Some(failure) = provided::refusal(refused).or(unrunnable) {
+        return Err(failure);
+    }
+    Ok(requested)
+}
+
+/// A failure of one unit in [`permissions`]: a starmap file that cannot be
+/// read or does not parse, which the check returns at once, or another
+/// problem, which waits until the check has read every unit's binds.
+enum Held {
+    /// A starmap file that cannot be read or does not parse.
+    Invalid(Unrunnable),
+    /// A unit whose name, `cwd` or permissions phase cannot run.
+    Unrunnable(Unrunnable),
+}
+
+/// Returns the app name and grant of the process `app`, after adding the
+/// wrong binds of its starmap file to `refused`.
+///
+/// # Errors
+///
+/// Returns [`Held::Invalid`] for a starmap file that cannot be read or
+/// does not parse, and [`Held::Unrunnable`] for a `cwd` or permissions
+/// that phase cannot run.
+fn permission(
+    inputs: &Inputs<'_>,
+    app: &AppName,
+    process: &Process,
+    refused: &mut Vec<RefusedBind>,
+) -> Result<(AppName, phase::Grant), Held> {
+    let name = app.as_str();
+    let (source, _) = placed(inputs, name, process).map_err(Held::Unrunnable)?;
+    refused.extend(provided::check(inputs, name, process).map_err(|failure| {
+        if matches!(failure.kind, UnrunnableKind::StarmapInvalid { .. }) {
+            Held::Invalid(failure)
+        } else {
+            Held::Unrunnable(failure)
+        }
+    })?);
+    let secret_names = secrets::names(inputs, name, process).map_err(|failure| {
+        if matches!(failure.kind, UnrunnableKind::StarmapInvalid { .. }) {
+            Held::Invalid(failure)
+        } else {
+            Held::Unrunnable(failure)
+        }
+    })?;
+    let permissions = process
+        .permissions
+        .as_ref()
+        .map(|permissions| {
+            let mut granted = app_permissions(name, permissions, &source)?;
+            granted
+                .connect
+                .extend(service_connects(inputs.manifest, process));
+            granted.secrets.extend(secret_names);
+            Ok(granted)
+        })
+        .transpose()
+        .map_err(Held::Unrunnable)?;
+    Ok((app.clone(), phase::Grant::of(permissions.as_ref())))
 }
