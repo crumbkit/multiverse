@@ -84,12 +84,12 @@ multiverse/src/archive/retire/snapshot.rs | name | 1 | self.wip.worktree
 multiverse/src/archive/retire/snapshot.rs | item | 2 | what
 multiverse/src/archive/retire/snapshot.rs | item | 1 | work
 multiverse/src/archive/retire/snapshot.rs | name | 1 | worktree
-multiverse/src/archive/root.rs | words | 1 | host.host.manifest_file()
 multiverse/src/archive/root.rs | name | 1 | name
 multiverse/src/archive/root.rs | value | 1 | name.to_string_lossy()
 multiverse/src/archive/root.rs | value | 2 | prefix
 multiverse/src/archive/root.rs | value | 1 | relative
 multiverse/src/archive/root.rs | item | 1 | special.name
+multiverse/src/archive/root/write_back.rs | words | 1 | host.host.manifest_file()
 multiverse/src/archive/unusable.rs | words | 1 | entries.iter().map(in_quotes).collect::<Vec<_>>().join(", ")
 multiverse/src/braces.rs | value | 1 | before
 multiverse/src/braces.rs | value | 1 | rest
