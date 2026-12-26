@@ -821,7 +821,7 @@ Results of one call:
 - `NewOutcome` and `AddOutcome` (`multiverse/src/workspaces/outcome.rs`), `Fate`, `BranchFate`, `RemovalOutcome` and `RemovalPlan` (`multiverse/src/workspaces/removal.rs`), `CloneRefusal` (`multiverse/src/workspaces/clone_removal.rs`), `Entry` (`multiverse/src/workspaces.rs`) and `Making` (`multiverse/src/workspaces/make.rs`).
 - `Created` (`multiverse/src/store/records.rs`).
 - `ArchivePlanned` (`multiverse/src/archive/admit/plan.rs`), `ArchiveRefusal` (`multiverse/src/archive/admit/refusal.rs`), `ArchiveOutcome` (`multiverse/src/archive/retire.rs`), `RestorePlanned` and `RestoreOutcome` (`multiverse/src/archive/restore/outcome.rs`), `RestoreRefusal` (`multiverse/src/archive/restore/refusal.rs`).
-- `SweepOutcome` (`phase/src/record.rs`), `AppOutcome` (`phase/src/report.rs`), `AppStep` (`phase/src/engine/run/up.rs`), `Step` (`phase/src/engine/run/start_process.rs`), `Recorded` (`phase/src/engine/run/drift.rs`) and `Begun` (`phase/src/engine/run.rs`).
+- `SweepOutcome` (`phase/src/record.rs`), `AppOutcome` (`phase/src/report/outcome.rs`), `AppStep` (`phase/src/engine/run/up.rs`), `Step` (`phase/src/engine/run/start_process.rs`), `Recorded` (`phase/src/engine/run/drift.rs`) and `Begun` (`phase/src/engine/run.rs`).
 - `KeeperExit` (`phase/src/engine/keeper.rs`) is an exit code.
 
 Configuration values with no transitions:
