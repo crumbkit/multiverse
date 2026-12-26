@@ -73,7 +73,8 @@ impl Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshRefusal {
     /// The host accepted none of the keys that ssh offered, such as when
-    /// the only key has a passphrase and no ssh-agent holds it.
+    /// the agent that ssh uses is locked, refused to sign, or holds no key
+    /// that the host accepts.
     AuthenticationFailed,
     /// The known hosts file has no key for the host, and ssh would have
     /// asked whether to trust the key that the host showed.
