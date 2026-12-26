@@ -1793,7 +1793,7 @@ phase/src/grants/secrets.rs | value | 2 | scope.stem()
 phase/src/grants/secrets.rs | value | 1 | year
 phase/src/logs.rs | name | 2 | app
 phase/src/logs.rs | name | 2 | process
-phase/src/logs.rs | words | 1 | self.message()
+phase/src/logs/line.rs | words | 1 | self.message()
 phase/src/name.rs | name | 2 | &self.0
 phase/src/name.rs | name | 2 | character:?
 phase/src/plan/check.rs | name | 12 | app
