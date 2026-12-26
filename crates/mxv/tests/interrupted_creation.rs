@@ -600,8 +600,9 @@ impl Setup {
         let mut up = self.up("triage");
         self.wait_for("asked", &mut up);
         ctrl_c(&up);
-        // The line says that the signal arrived and that the `up` waits.
-        self.wait_until_said(WAITING);
+        // The line says that the signal arrived and that the `up` waits. mxv
+        // writes its end in a second write, so the end is waited for too.
+        self.wait_until_said(&format!("{WAITING}\n"));
         assert_eq!(up.try_wait().unwrap(), None, "up did not wait for docker");
         up
     }
