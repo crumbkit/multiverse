@@ -29,6 +29,12 @@ workspace may need to act on.
 
 ### Fixed
 
+- `mxv run TASK` and `mxv exec -- COMMAND` run when a process that they do not
+  start has a refused bind or starmap file, such as a bind to a repository that
+  the workspace has no checkout of. One `info:` line names each such process.
+  Before, both failed with `mxv::manifest::provided_unknown` or
+  `starmap_invalid`, as `mxv up` still does.
+  - multiverse: `ProcessNote::ProcessLeftOut` is new.
 - `mxv add` keeps what you wrote in the workspace's `AGENTS.md`, before and
   after mxv's own text, and an `add` that fails puts the file back. Before,
   both replaced the whole file. When `add` cannot find its own text there, it

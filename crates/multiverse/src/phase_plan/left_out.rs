@@ -1,6 +1,7 @@
 //! Which backends a plan leaves out: those that this machine cannot start,
 //! such as one whose program is not on `PATH`, when the command needs none
-//! of their services.
+//! of their services. The [`processes`] module says which host processes the
+//! plan of a task leaves out.
 //!
 //! The backends are left out of the plan's apps alone. The ports and the
 //! variables of a task still come from the whole manifest, so a service that
@@ -14,6 +15,7 @@ use super::{Inputs, Unrunnable, UnrunnableKind};
 use crate::manifest::Manifest;
 use crate::service::Backend;
 
+pub(super) mod processes;
 #[cfg(test)]
 mod tests;
 

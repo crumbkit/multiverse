@@ -344,16 +344,16 @@ fn run_of_a_task_succeeds_when_every_bind_names_a_port_of_the_workspace() {
 }
 
 #[test]
-fn run_of_a_task_refuses_a_bind_to_a_unit_that_does_not_exist() {
+fn run_of_a_task_leaves_out_the_process_of_a_bind_to_a_unit_that_does_not_exist() {
     let setup = Setup::new();
     setup.workspace(&provided(
         "CATALOGUE_URL",
         r#"{ provided = "multiverse/url", app = "catalogue/search" }"#,
     ));
     let (exit, stderr) = setup.text(&["run", "-w", "triage", "check"]);
-    assert_ne!(exit, 0, "{stderr}");
+    assert_eq!(exit, 0, "{stderr}");
     assert!(
-        stderr.contains("code:  mxv::manifest::provided_unknown"),
+        stderr.contains("info: shelf-web: left out of this command, because its variables cannot be resolved; `mxv up shelf-web` says why\n"),
         "{stderr}"
     );
 }
