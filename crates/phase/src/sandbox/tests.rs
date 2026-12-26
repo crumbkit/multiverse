@@ -1054,6 +1054,213 @@ fn a_spec_refuses_a_write_that_a_symbolic_link_in_the_checkout_leads_outside_it(
     );
 }
 
+/// Returns what refuses the write entry `entry`, which a symbolic link leads
+/// to `now`.
+fn linked(entry: &str, now: PathBuf) -> Result<SandboxSpec, SandboxError> {
+    Err(SandboxError::Linked {
+        entry: entry.to_owned(),
+        now,
+    })
+}
+
+/// Makes the symbolic link `link` in the fixture's checkout, which leads to
+/// `target`, with the directory that holds it.
+fn link_in_checkout(fixture: &Fixture, link: &str, target: impl AsRef<Path>) {
+    let link = fixture.checkout().join(link);
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[test]
+fn a_spec_refuses_a_write_path_whose_last_part_a_symbolic_link_leads_to_another_folder() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("src")).unwrap();
+    link_in_checkout(&fixture, "target", "src");
+
+    let result = writing(&fixture, &["target".to_owned()], "/usr/bin");
+
+    let src = fixture.checkout().join("src");
+    assert_eq!(result, linked("target", src.clone()));
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        format!(
+            "the sandbox cannot let the app write \"target\", because a symbolic link leads it to \"{}\"; remove the link, or name the real path in `write`",
+            src.display()
+        )
+    );
+}
+
+#[test]
+fn a_spec_refuses_a_write_path_whose_middle_part_a_symbolic_link_leads_to_another_folder() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("src/cache")).unwrap();
+    link_in_checkout(&fixture, "web/build", "../src");
+
+    // One of the entries exists behind the link, and the other does not yet.
+    for (entry, now) in [
+        ("web/build/cache", "src/cache"),
+        ("web/build/new/cache", "src/new/cache"),
+    ] {
+        assert_eq!(
+            writing(&fixture, &[entry.to_owned()], "/usr/bin"),
+            linked(entry, fixture.checkout().join(now))
+        );
+    }
+}
+
+#[test]
+fn a_spec_refuses_a_write_path_that_a_symbolic_link_leads_to_a_folder_beside_it() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("target/release")).unwrap();
+    link_in_checkout(&fixture, "target/debug", "release");
+
+    assert_eq!(
+        writing(&fixture, &["target/debug".to_owned()], "/usr/bin"),
+        linked("target/debug", fixture.checkout().join("target/release"))
+    );
+}
+
+#[test]
+fn a_spec_accepts_a_write_path_that_holds_a_symbolic_link_inside_it() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("target/release")).unwrap();
+    link_in_checkout(&fixture, "target/debug", "release");
+
+    let spec = writing(&fixture, &["target".to_owned()], "/usr/bin").unwrap();
+
+    assert!(spec.write.contains(&fixture.checkout().join("target")));
+}
+
+#[test]
+fn a_spec_refuses_a_write_path_through_a_symbolic_link_that_leads_nowhere_and_names_its_target() {
+    let fixture = Fixture::new();
+    link_in_checkout(&fixture, "target", "gone");
+    link_in_checkout(&fixture, "web/cache", "../gone");
+
+    for (entry, now) in [
+        ("target", "gone"),
+        ("target/debug", "gone/debug"),
+        ("web/cache/new", "gone/new"),
+    ] {
+        assert_eq!(
+            writing(&fixture, &[entry.to_owned()], "/usr/bin"),
+            linked(entry, fixture.checkout().join(now))
+        );
+    }
+    assert!(!fixture.checkout().join("gone").exists());
+}
+
+#[test]
+fn a_spec_accepts_a_write_path_that_does_not_exist_yet() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("web")).unwrap();
+
+    let entries = ["./target".to_owned(), "web/node_modules/.vite".to_owned()];
+    let spec = writing(&fixture, &entries, "/usr/bin").unwrap();
+
+    for path in ["target", "web/node_modules/.vite"] {
+        assert!(spec.write.contains(&fixture.checkout().join(path)));
+    }
+}
+
+#[test]
+fn a_spec_judges_a_write_path_in_another_case_by_whether_the_disk_ignores_case() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("target")).unwrap();
+    let ignores_case = fixture.checkout().join("TARGET").exists();
+    let entries = ["Target/new".to_owned()];
+
+    let spec = writing(&fixture, &entries, "/usr/bin").unwrap();
+
+    let stored = if ignores_case { "target" } else { "Target" };
+    assert!(
+        spec.write
+            .contains(&fixture.checkout().join(stored).join("new")),
+        "{:?}",
+        spec.write
+    );
+    if !ignores_case {
+        // Two names that differ only in case are two folders here, so a link
+        // from one to the other leads elsewhere.
+        link_in_checkout(&fixture, "TARGET", "target");
+        assert_eq!(
+            writing(&fixture, &["TARGET".to_owned()], "/usr/bin"),
+            linked("TARGET", fixture.checkout().join("target"))
+        );
+    }
+}
+
+#[test]
+fn a_spec_refuses_a_write_path_that_names_a_symbolic_link_in_another_case() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("src")).unwrap();
+    link_in_checkout(&fixture, "target", "src");
+    if !fixture.checkout().join("TARGET").exists() {
+        return;
+    }
+
+    assert_eq!(
+        writing(&fixture, &["TARGET".to_owned()], "/usr/bin"),
+        linked("TARGET", fixture.checkout().join("src"))
+    );
+}
+
+#[test]
+fn a_spec_accepts_the_write_paths_of_a_checkout_that_itself_lies_behind_a_symbolic_link() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.outside()).unwrap();
+    let link = fixture.outside().join("checkout");
+    std::os::unix::fs::symlink(fixture.checkout(), &link).unwrap();
+    let mut api = fixture.app(sh("true"), 41_000);
+    api.source = Source::checkout(link.clone(), None);
+    api.permissions.as_mut().unwrap().write = [
+        "$STATE".to_owned(),
+        "target".to_owned(),
+        link.join("cache").display().to_string(),
+        fixture.checkout().join("dist").display().to_string(),
+    ]
+    .into();
+
+    let spec = fixture.spec_of(&api, "/usr/bin", BTreeSet::new()).unwrap();
+
+    for path in ["target", "cache", "dist"] {
+        assert!(spec.write.contains(&fixture.checkout().join(path)));
+    }
+}
+
+#[test]
+fn a_spec_refuses_an_absolute_write_path_that_a_symbolic_link_leads_to_another_folder() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("src")).unwrap();
+    std::fs::create_dir_all(fixture.outside()).unwrap();
+    link_in_checkout(&fixture, "target", "src");
+    let outside = fixture.outside().join("link");
+    std::os::unix::fs::symlink(fixture.checkout().join("src"), &outside).unwrap();
+
+    for entry in [fixture.checkout().join("target"), outside] {
+        let entry = entry.display().to_string();
+        assert_eq!(
+            writing(&fixture, std::slice::from_ref(&entry), "/usr/bin"),
+            linked(&entry, fixture.checkout().join("src"))
+        );
+    }
+}
+
+#[test]
+fn the_launchers_check_refuses_a_write_path_that_becomes_a_symbolic_link_after_the_spec() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.checkout().join("src")).unwrap();
+    let spec = writing(&fixture, &["target".to_owned()], "/usr/bin").unwrap();
+    link_in_checkout(&fixture, "target", "src");
+
+    let result = verify(&spec);
+
+    assert!(
+        matches!(&result, Err(SandboxError::Unusable { path, .. }) if *path == fixture.checkout().join("target")),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn an_apps_own_directory_that_is_a_symbolic_link_is_refused_and_its_target_keeps_its_mode() {
     use std::os::unix::fs::PermissionsExt as _;

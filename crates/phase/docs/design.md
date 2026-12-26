@@ -1739,6 +1739,12 @@ The sandbox allows (decision P18):
   workspaces, which would need it to read every workspace's run record, so
   the first stage refuses an absolute write path outside the checkout.
   That limit is lifted once phase can compare writes across run records.
+  phase also refuses an entry when a symbolic link in any of its parts below
+  the checkout leads it to another place than its name says, also when
+  nothing exists there. It judges the resolved path that the spec grants. A
+  link in the path of the checkout itself, a link inside the folder that the
+  entry names, and an entry spelled in another case than the disk stores on
+  a file system that ignores case all pass.
   No entry may lie inside another, and no app of a plan may write a path
   strictly inside a path that another app may write once their symbolic
   links are resolved, so one app cannot plant a symbolic link in another's

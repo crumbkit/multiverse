@@ -58,6 +58,14 @@ pub(crate) enum SandboxError {
         /// The app's checkout.
         checkout: PathBuf,
     },
+    /// A symbolic link below the checkout leads an entry of `write` to
+    /// another place than the entry names.
+    Linked {
+        /// The entry, as the app's permissions spell it.
+        entry: String,
+        /// Where the link leads it.
+        now: PathBuf,
+    },
     /// A path that the sandbox needs cannot be read or created.
     Unusable {
         /// The path.
@@ -107,6 +115,12 @@ impl fmt::Display for SandboxError {
                 "the sandbox would let the app write {}, which lies outside its checkout {} and its own state and temporary directories",
                 in_quotes(&path.display()),
                 in_quotes(&checkout.display())
+            ),
+            Self::Linked { entry, now } => write!(
+                formatter,
+                "the sandbox cannot let the app write {}, because a symbolic link leads it to {}; remove the link, or name the real path in `write`",
+                in_quotes(entry),
+                in_quotes(&now.display())
             ),
             Self::Unusable { path, reason } => write!(
                 formatter,

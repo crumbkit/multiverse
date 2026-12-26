@@ -1015,7 +1015,10 @@ write its own state and temporary directories. `permissions` adds:
   repository root, such as `target`. phase creates a missing directory
   when it starts the process. `$STATE` names the process's own state
   directory, which it may always write. The checkout's `.git` stays
-  read-only, so a path inside it fails.
+  read-only, so a path inside it fails. A path that a symbolic link leads to
+  another place also fails at `mxv up`, `mxv restart` and `mxv exec`, so
+  name the real path when you link `target` or `node_modules` on purpose. A
+  link in the path of the checkout itself does not matter.
 - `listen`: the ports that the process may listen on, on the loopback
   address. A process with a `listen` port must name it here, and the
   manifest fails without it. A port that another process listens on or a

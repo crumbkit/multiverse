@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use super::linked::check_links;
 use super::protected::{HOME_METADATA, Protected, always_protected};
 use super::system_paths::{
     DEVELOPER_BUNDLES, DEVELOPER_DIR_LINK, DEVELOPER_TOOLS, SYSTEM_DENY, add_toolchain,
@@ -109,8 +110,9 @@ impl AppDirs {
 ///
 /// Returns a [`SandboxError`] when the app runs from a release or from the
 /// workspace's own directory, an allowed path reaches a protected one, a
-/// writable path reaches one the app may only read, a path cannot be used
-/// or held, or the launcher cannot be named.
+/// writable path reaches one the app may only read, a symbolic link below
+/// the checkout leads a writable path elsewhere, a path cannot be used or
+/// held, or the launcher cannot be named.
 pub(crate) fn spec(
     app: &AppPlan,
     process: &ProcessPlan,
@@ -152,13 +154,15 @@ pub(crate) fn spec(
     }
     let reaches = |path: &Path| protected.iter().any(|found| found.reached_by(path));
     let mut write: BTreeSet<PathBuf> = [canonical(&dirs.state), canonical(&dirs.tmp)].into();
-    for entry in &permissions.write {
-        write.insert(if entry == STATE {
-            canonical(&dirs.state)
-        } else {
-            canonical(&checkout.join(entry))
-        });
-    }
+    // Each entry apart from `$STATE`, with the path that the spec grants for
+    // it, which `check_links` judges below.
+    let named: Vec<(&String, PathBuf)> = permissions
+        .write
+        .iter()
+        .filter(|entry| *entry != STATE)
+        .map(|entry| (entry, canonical(&checkout.join(entry))))
+        .collect();
+    write.extend(named.iter().map(|(_, path)| path.clone()));
     let mut read: BTreeSet<PathBuf> = system_read()
         .iter()
         .filter(|path| path.exists())
@@ -270,6 +274,9 @@ pub(crate) fn spec(
         if !is_profile_path(path) {
             return Err(SandboxError::Unwritable(path.clone()));
         }
+    }
+    for (entry, path) in &named {
+        check_links(&checkout, entry, path)?;
     }
     dirs.create()?;
     Ok(spec)
