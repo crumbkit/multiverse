@@ -54,7 +54,7 @@ pub(crate) fn outside_reason(workspace: &Workspace) -> Result<Option<String>, mu
 }
 
 /// Returns the failure when a process outside phase uses `workspace`.
-pub(super) fn refuse_outsider(workspace: &Workspace, given: Given) -> Result<(), crumbkit::Error> {
+pub(crate) fn refuse_outsider(workspace: &Workspace, given: Given) -> Result<(), crumbkit::Error> {
     match outside_user(workspace)? {
         Some(reason) => Err(ArchiveFailure::InUse {
             name: workspace.name.to_string(),

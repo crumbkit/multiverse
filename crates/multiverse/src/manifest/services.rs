@@ -69,7 +69,7 @@ pub(super) struct RawService {
     collation: Option<Spanned<String>>,
     /// Variables that each process or task that needs the service receives.
     /// A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs,
-    /// kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres
+    /// kms, ses and sts `{endpoint}`; for the other kinds `{url}`; for postgres
     /// and mysql `{database}`; for smtp `{inbox_url}`; and for a declared
     /// resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`,
     /// `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written

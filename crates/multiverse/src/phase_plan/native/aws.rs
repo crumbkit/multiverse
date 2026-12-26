@@ -1,6 +1,6 @@
 //! The host app `mxv-aws`, which runs the host's `floci-aws`, or without one
-//! its `rustack`, for every s3, sqs, kms and ses service of a workspace on
-//! one port.
+//! its `rustack`, for every s3, sqs, kms, ses and sts service of a workspace
+//! on one port.
 //!
 //! A `floci-aws` anywhere on PATH wins over a `rustack`, and mxv admits it
 //! only when its file is one of the Floci 2.7.0 builds that mxv pins; any
@@ -13,7 +13,7 @@ use phase::{ProbeCheck, Source};
 
 use super::super::services::Planned;
 use super::super::{Inputs, Unrunnable};
-use super::{binary, server_app, version_input};
+use super::{SERVICES_INPUT, binary, server_app, version_input};
 use crate::disk::service_data::{AWS_STATE_DIR, AWS_TMP_DIR, ServiceData};
 use crate::host_binary::{self, BinaryRefusal, FoundBinary, HostServer};
 use crate::redacted::Redacted;
@@ -23,9 +23,10 @@ use crate::service::{Backend, HOST, ServiceKind};
 mod tests;
 
 /// The kinds that `mxv-aws` always serves, as Rustack's `SERVICES` names
-/// them. It serves all four whichever the manifest declares, so adding a
-/// kind of the four leaves its plan, and the data in its memory, unchanged.
-const RUSTACK_SERVICES: &str = "s3,sqs,kms,ses";
+/// them. It serves all five whichever the manifest declares, so adding a
+/// kind of the five leaves its plan, and the data in its memory, unchanged.
+/// A Rustack built without one of them exits at once and names it.
+const RUSTACK_SERVICES: &str = "s3,sqs,kms,ses,sts";
 
 /// The path of Rustack's health check, which answers once every service it
 /// serves is ready.
@@ -196,7 +197,7 @@ const NO_DOCKER: &str = "docker.sock";
 
 /// Returns the host app `mxv-aws`, which runs the server that the plan
 /// found, Floci or Rustack, on 127.0.0.1 and the port `mxv-aws`, serving
-/// S3, SQS, KMS and SES there whichever of them the manifest declares. Its
+/// S3, SQS, KMS, SES and STS there whichever of them the manifest declares. Its
 /// process's inputs hold the server's version, so a new version restarts
 /// it, and it stops with SIGTERM.
 ///
@@ -231,7 +232,10 @@ pub(in crate::phase_plan) fn aws_app(inputs: &Inputs<'_>) -> Result<Planned, Unr
         (rustack_vars(inputs, port), RUSTACK_HEALTH)
     };
     let ready = ProbeCheck::http(health.to_owned());
-    let values = version_input(&version);
+    let mut values = version_input(&version);
+    if server == HostServer::Rustack {
+        values.insert(SERVICES_INPUT.to_owned(), RUSTACK_SERVICES.to_owned());
+    }
     let (mut plan, _) = server_app(inputs, Backend::Rustack, run, &[ledger], ready, values)?;
     if server == HostServer::Floci {
         plan.source = Source::checkout(floci_dir(inputs), None);
@@ -242,7 +246,7 @@ pub(in crate::phase_plan) fn aws_app(inputs: &Inputs<'_>) -> Result<Planned, Unr
     Ok((plan, vars))
 }
 
-/// Returns the variables of Rustack on `port`: its address and the four
+/// Returns the variables of Rustack on `port`: its address and the five
 /// services, and the caller's `TMPDIR`, where Rustack writes each S3
 /// object over 512 KiB and which it cleans on SIGTERM.
 fn rustack_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {

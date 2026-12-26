@@ -868,7 +868,7 @@ fn the_question_of_clean_counts_no_path_that_the_archive_of_a_merged_workspace_k
 
     let question = setup.question(&args);
 
-    assert!(question.contains("three/"), "{question}");
+    assert!(!question.contains("three/"), "{question}");
     let last = question.lines().last().unwrap();
     assert_eq!(
         last.trim_end(),
@@ -928,15 +928,17 @@ fn the_question_of_archive_with_force_shows_what_it_loses_and_its_warnings_escap
 fn the_question_of_clean_shows_each_path_it_deletes_without_a_raw_control_or_format_character() {
     let setup = Setup::new();
     with_hostile_disposable(&setup);
+    // Nobody merged this commit, so the run deletes the directories and
+    // archives nothing.
+    let checkout = setup.checkout();
+    write(&checkout.join("notes.md"), "notes\n");
+    git(&checkout, &["add", "notes.md"]);
+    git(&checkout, &["commit", "--quiet", "-m", "Notes"]);
 
     let question = setup.question(&["clean", "triage", "--idle", "0s"]);
 
     assert_escaped(&question);
-    // The second line asks about the archive of the merged workspace, and the
-    // last one says what a yes does.
-    let lines: Vec<&str> = question.lines().collect();
-    assert_eq!(lines.len(), 3, "{question:?}");
-    assert!(lines[1].starts_with("Archive triage ("), "{question:?}");
+    assert_eq!(question.lines().count(), 2, "{question:?}");
     assert!(setup.checkout().join(HOSTILE[0].0).exists());
 }
 

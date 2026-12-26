@@ -80,6 +80,14 @@ fn the_rows_keep_the_facts_each_kind_had_before_the_table() {
                 None,
             ),
             (
+                "sts",
+                Family::Aws,
+                Backend::Rustack,
+                "mxv-aws",
+                &["AWS_ENDPOINT_URL_STS"][..],
+                None,
+            ),
+            (
                 "postgres",
                 Family::Native,
                 Backend::Postgres,
@@ -178,7 +186,7 @@ fn a_name_no_row_holds_parses_to_none() {
 }
 
 #[test]
-fn s3_sqs_kms_and_ses_share_the_host_app_mxv_aws_which_runs_the_hosts_rustack() {
+fn s3_sqs_kms_ses_and_sts_share_the_host_app_mxv_aws_which_runs_the_hosts_rustack() {
     let served: Vec<ServiceKind> = ServiceKind::ALL
         .into_iter()
         .filter(|kind| kind.backend() == Backend::Rustack)
@@ -189,7 +197,8 @@ fn s3_sqs_kms_and_ses_share_the_host_app_mxv_aws_which_runs_the_hosts_rustack() 
             ServiceKind::S3,
             ServiceKind::Sqs,
             ServiceKind::Kms,
-            ServiceKind::Ses
+            ServiceKind::Ses,
+            ServiceKind::Sts
         ]
     );
     assert_eq!(Backend::Rustack.app(), "mxv-aws");
@@ -199,4 +208,9 @@ fn s3_sqs_kms_and_ses_share_the_host_app_mxv_aws_which_runs_the_hosts_rustack() 
 #[test]
 fn kind_ses_parses() {
     assert_eq!(ServiceKind::parse("ses"), Some(ServiceKind::Ses));
+}
+
+#[test]
+fn kind_sts_parses() {
+    assert_eq!(ServiceKind::parse("sts"), Some(ServiceKind::Sts));
 }

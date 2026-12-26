@@ -51,7 +51,7 @@
             "type": "string"
           },
           "env": {
-            "description": "Variables that it receives. `{port.<name>}` in a value is the host port of a name in `ports`, and a literal brace is written twice, `{{` or `}}`. It may not set PATH, HOME or a variable that starts with LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG. It may set AWS_REGION when it needs no dynamodb, s3, sqs, kms or ses service.",
+            "description": "Variables that it receives. `{port.<name>}` in a value is the host port of a name in `ports`, and a literal brace is written twice, `{{` or `}}`. It may not set PATH, HOME or a variable that starts with LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG. It may set AWS_REGION when it needs no dynamodb, s3, sqs, kms, ses or sts service.",
             "type": "object",
             "additionalProperties": {
               "type": "string"
@@ -270,6 +270,7 @@
               "sqs",
               "kms",
               "ses",
+              "sts",
               "postgres",
               "redis",
               "smtp",
@@ -374,7 +375,7 @@
             ]
           },
           "env": {
-            "description": "Variables that each process or task that needs the service receives. A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs, kms and ses `{endpoint}`; for the other kinds `{url}`; for postgres and mysql `{database}`; for smtp `{inbox_url}`; and for a declared resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`, `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written twice. No variable starts with AWS_ or PG, or is PATH or HOME.",
+            "description": "Variables that each process or task that needs the service receives. A value may hold `{port}` and `{host_port}`; for dynamodb, s3, sqs, kms, ses and sts `{endpoint}`; for the other kinds `{url}`; for postgres and mysql `{database}`; for smtp `{inbox_url}`; and for a declared resource `{table.<name>}`, `{bucket.<name>}`, `{queue.<name>}`, `{queue_url.<name>}` or `{key.<name>}`. A literal brace is written twice. No variable starts with AWS_ or PG, or is PATH or HOME.",
             "type": "object",
             "additionalProperties": {
               "type": "string"
@@ -417,7 +418,7 @@
             "type": "boolean"
           },
           "secrets": {
-            "description": "The secrets that `mxv run` gives it, each a variable that its starmap file declares with `source = \"secret\"` and a bind, or with a `source` in `secrets.<NAME>`. A person approves them for the task first. It may not list PATH, HOME, AI_AGENT or a variable that starts with MXV_, LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG. It may list AWS_REGION when it needs no dynamodb, s3, sqs, kms or ses service.",
+            "description": "The secrets that `mxv run` gives it, each a variable that its starmap file declares with `source = \"secret\"` and a bind, or with a `source` in `secrets.<NAME>`. A person approves them for the task first. It may not list PATH, HOME, AI_AGENT or a variable that starts with MXV_, LD_ or DYLD_, and with `needs`, no variable that starts with AWS_ or that a service sets, nor with a postgres service one that starts with PG. It may list AWS_REGION when it needs no dynamodb, s3, sqs, kms, ses or sts service.",
             "type": "array",
             "items": {
               "type": "string"

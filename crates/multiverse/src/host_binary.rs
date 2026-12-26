@@ -59,7 +59,7 @@ pub enum HostServer {
     Redis,
     /// Mailpit, the SMTP inbox: `mailpit`.
     Mailpit,
-    /// Rustack, the local stand-in for S3, SQS, KMS and SES: `rustack`.
+    /// Rustack, the local stand-in for S3, SQS, KMS, SES and STS: `rustack`.
     Rustack,
     /// Oracle's MySQL: `mysqld`, with `mysql` in its directory.
     Mysql,

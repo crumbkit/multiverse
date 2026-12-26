@@ -37,6 +37,16 @@ workspace may need to act on.
   - The README says how to install Floci and how a domain sends mail on it.
   - multiverse: `HostServer::Floci`, `ServiceData::aws` and
     `ServiceData::ensure_aws` are new.
+- A service in `mxv.toml` can be `kind = "sts"`. `mxv-aws` serves it on its
+  one port, and a process that needs it receives `AWS_ENDPOINT_URL_STS`, so
+  it can call AWS STS `AssumeRole` locally.
+  - The first `mxv up` after the upgrade restarts `mxv-aws` once, which
+    empties S3, SQS, KMS and SES. `mxv-provision` then creates the declared
+    buckets, queues and keys again.
+  - Rustack must have its `sts` service, as `cargo install rustack-cli`
+    builds it. With one built without it, `mxv up` fails and says so, also
+    when the manifest declares no sts service.
+  - mxv 0.19.0 and earlier refuse the kind with `mxv::manifest::invalid`.
 - multiverse: `EarlierArchive`, `ArchivePlan::earlier` and
   `Archives::other_half` are new.
 
@@ -52,9 +62,24 @@ workspace may need to act on.
 - The questions of `mxv remove`, `mxv archive` and `mxv clean` end with the
   name of the workspace, or the number of workspaces, and the number of paths
   that only a `mxv.toml` declares disposable and that a yes deletes.
+- The question of `mxv clean` counts a workspace that it archives only in the
+  archive line, so the number of workspaces in the disposable line can be
+  smaller. The archive line says when mxv would delete the disposable
+  directories of such a workspace after a refused archive. The JSON rows keep
+  their form.
+- multiverse: `Verdict` has the new variant `Unchecked`, for a check that
+  failed.
 
 ### Fixed
 
+- `mxv clean --dry-run` keeps a merged workspace that a process outside phase
+  works in, as the run does, and the question leaves it out.
+- A kept row of `mxv clean` names the merged check that failed, such as a
+  `git fetch`, and gives the reason of a refused archive on one line.
+- `mxv clean` keeps a path that only a repository's `mxv.toml` declares
+  disposable when the archive of its workspace refuses after the question,
+  because the question did not name it. With `--disposable --yes` it goes.
+- The help of `mxv clean` says that a dry run still runs `git fetch` of origin.
 - `mxv run TASK` and `mxv exec -- COMMAND` run when a process that they do not
   start has a refused bind or starmap file, such as a bind to a repository that
   the workspace has no checkout of. One `info:` line names each such process.

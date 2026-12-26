@@ -896,7 +896,7 @@ fn rustack_0_12_1_on_path_is_refused_as_too_old_before_any_unit_starts() {
 }
 
 #[test]
-fn mxv_aws_runs_the_hosts_rustack_for_all_four_aws_kinds_on_its_ledger_port() {
+fn mxv_aws_runs_the_hosts_rustack_for_all_five_aws_kinds_on_its_ledger_port() {
     let host = Host::new();
     host.rustack("0.12.2");
     let built = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
@@ -916,12 +916,15 @@ fn mxv_aws_runs_the_hosts_rustack_for_all_four_aws_kinds_on_its_ledger_port() {
     ));
     assert_eq!(main.stop.signal, StopSignal::Term);
     assert_eq!(input(&built, "mxv-aws", "version"), "0.12.2");
+    // phase compares inputs and no environment value, so the input is what
+    // restarts a server that an older mxv started with fewer services.
+    assert_eq!(input(&built, "mxv-aws", "services"), "s3,sqs,kms,ses,sts");
     assert_eq!(
         resolved(&built, "mxv-aws"),
         BTreeMap::from(
             [
                 ("GATEWAY_LISTEN", "127.0.0.1:41006"),
-                ("SERVICES", "s3,sqs,kms,ses"),
+                ("SERVICES", "s3,sqs,kms,ses,sts"),
             ]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
         )
@@ -936,6 +939,17 @@ fn adding_sqs_beside_s3_plans_mxv_aws_the_same() {
     host.rustack("0.12.2");
     let before = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
     let after = plan_of(OBJECTS_AND_QUEUE, host.native_of(OBJECTS_AND_QUEUE)).unwrap();
+    assert_eq!(main_of(&before, "mxv-aws"), main_of(&after, "mxv-aws"));
+    assert_eq!(resolved(&before, "mxv-aws"), resolved(&after, "mxv-aws"));
+}
+
+#[test]
+fn adding_sts_beside_s3_plans_mxv_aws_the_same() {
+    let host = Host::new();
+    host.rustack("0.12.2");
+    let with_sts = format!("{OBJECTS}\n[service.tokens]\nkind = \"sts\"\n");
+    let before = plan_of(OBJECTS, host.native_of(OBJECTS)).unwrap();
+    let after = plan_of(&with_sts, host.native_of(&with_sts)).unwrap();
     assert_eq!(main_of(&before, "mxv-aws"), main_of(&after, "mxv-aws"));
     assert_eq!(resolved(&before, "mxv-aws"), resolved(&after, "mxv-aws"));
 }
@@ -1327,7 +1341,8 @@ fn the_plan_and_the_variables_of_a_manifest_with_needs_and_so_their_digests_are_
     // The file holds what mxv built for this manifest while a process with
     // `needs` could set no `AWS_` variable. phase restarts a unit when the
     // digest of its plan or of its variables changes, so equal bytes mean
-    // that an upgrade restarts nothing.
+    // that an upgrade restarts nothing. Only the `services` input of
+    // `mxv-aws` came later, and it restarts that server once.
     assert_eq!(
         format!(
             "{}\n{}",

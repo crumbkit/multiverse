@@ -165,8 +165,8 @@ const BEFORE_NEW_BUDGET: Duration = Duration::from_secs(45);
 
 /// Returns whether the change of `workspace` has merged, as `mxv sweep`
 /// decides it, with the fetch and `gh` deadlines of
-/// [`Workspaces::merge_verdict`]. A workspace that mxv cannot read is kept,
-/// and the verdict says why.
+/// [`Workspaces::merge_verdict`]. A workspace that mxv cannot read is
+/// unchecked, and the verdict says why.
 pub(crate) fn verdict(
     workspaces: &multiverse::Workspaces<multiverse::Git>,
     github: &GitHub,
@@ -174,7 +174,7 @@ pub(crate) fn verdict(
 ) -> Verdict {
     workspaces
         .merge_verdict(workspace, github)
-        .unwrap_or_else(|error| Verdict::Kept(format!("mxv could not read it: {error}")))
+        .unwrap_or_else(|error| Verdict::Unchecked(format!("mxv could not read it: {error}")))
 }
 
 /// What a sweep decided about the live workspaces.
@@ -256,7 +256,7 @@ fn archive_merged(
     for (workspace, verdict) in verdicts {
         match verdict {
             Verdict::Merged => {}
-            Verdict::Kept(reason) => {
+            Verdict::Kept(reason) | Verdict::Unchecked(reason) => {
                 rows.push(SweepRow::kept(&workspace, reason));
                 continue;
             }

@@ -877,7 +877,7 @@ The services keep running after the task, so the next run starts at once.
 `mxv down`, `mxv archive` and `mxv reclaim` stop them. They also keep their
 data, and the workspace's app uses the same data, so a test that writes fixed
 keys, counts every row or deletes a declared table can fail on a second run.
-`mxv down` empties DynamoDB, S3, SQS, KMS, SES, Redis and the mail inbox.
+`mxv down` empties DynamoDB, S3, SQS, KMS, SES, STS, Redis and the mail inbox.
 PostgreSQL and MySQL keep their data until `mxv remove`.
 
 When a service does not start, mxv runs no task and fails as `mxv up` does.
@@ -1882,8 +1882,8 @@ this one do not wait for each other.
 
 ### Local AWS services
 
-A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS and SES
-as `[service.<name>]` tables. A process that lists a service in `needs`
+A manifest may declare local stand-ins for DynamoDB, S3, SQS, KMS, SES
+and STS as `[service.<name>]` tables. A process that lists a service in `needs`
 starts once the service's backend answers and its resources exist, and it
 receives the variables that the AWS SDKs and CLI read, so it reaches the
 local backend with no change to its code.
@@ -1916,7 +1916,7 @@ needs = ["store", "mail", "jobs", "keys"]
 
 | Key | Meaning |
 | --- | --- |
-| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `ses`, which declares no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, `mysql`, which [Local MySQL](#local-mysql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
+| `service.<name>.kind` | `dynamodb`, `s3`, `sqs`, `kms`, `ses` or `sts`, which declare no resources, `postgres`, which [Local PostgreSQL](#local-postgresql) describes, `mysql`, which [Local MySQL](#local-mysql) describes, or `redis` or `smtp`, which [Local Redis and SMTP](#local-redis-and-smtp) describes. It is required. |
 | `service.<name>.tables` | DynamoDB tables, only for `dynamodb`. Each key names a table of 3 to 255 letters, digits, `_`, `-` and `.`. `hash` is required and `range` is optional; each is `<attribute>:<type>`, where the type is `S`, `N` or `B`. `ttl` names the attribute that holds each item's expiry time. `indexes.<name>` declares a global secondary index with its own `hash` and optional `range`. Every table is on-demand and every index projects all attributes. |
 | `service.<name>.buckets` | S3 bucket names, only for `s3`: 3 to 63 lowercase letters, digits, `-` and `.`. |
 | `service.<name>.queues` | SQS queues, only for `sqs`. Each key names a queue of 1 to 80 letters, digits, `-` and `_`, and `visibility_timeout_seconds` is optional, from 0 to 43200. |
@@ -1951,7 +1951,7 @@ and one that needs any service receives its services' `env`.
 
 | Variable | Value |
 | --- | --- |
-| `AWS_ENDPOINT_URL_DYNAMODB`, `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL_SQS`, `AWS_ENDPOINT_URL_KMS`, `AWS_ENDPOINT_URL_SES`, `AWS_ENDPOINT_URL_SESV2` | `http://127.0.0.1:<port>` of the backend, one for each kind that the process needs and two for `ses`. |
+| `AWS_ENDPOINT_URL_DYNAMODB`, `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL_SQS`, `AWS_ENDPOINT_URL_KMS`, `AWS_ENDPOINT_URL_SES`, `AWS_ENDPOINT_URL_SESV2`, `AWS_ENDPOINT_URL_STS` | `http://127.0.0.1:<port>` of the backend, one for each kind that the process needs and two for `ses`. |
 | `AWS_REGION` | `us-east-1`, the region that the local backends answer for. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `test`. |
 | `AWS_EC2_METADATA_DISABLED` | `true`, so an SDK never asks an instance metadata service for credentials. |
@@ -1997,7 +1997,7 @@ services, and starts them before any process that needs them.
 | App | What it runs |
 | --- | --- |
 | `mxv-services` | A host process that runs mxv itself as `mxv phase services` and serves the `dynamodb` services with Dynoxide 1.9.1, which mxv embeds as dynoxide-rs 5.0.1, on an in-memory SQLite database. It needs no Docker. It listens on the port `mxv-dynamodb` of the workspace's ledger, on 127.0.0.1 only, and its log names the address. |
-| `mxv-aws` | A host process that runs the `floci-aws` on PATH, Floci 2.7.0, or without one the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms` and `ses` services. It needs no Docker. It always serves all four, so a kind of the four added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
+| `mxv-aws` | A host process that runs the `floci-aws` on PATH, Floci 2.7.0, or without one the `rustack` on PATH, 0.12.2 or later, for the `s3`, `sqs`, `kms`, `ses` and `sts` services. It needs no Docker. It always serves all five, so a kind of the five added to the manifest leaves it running with its data, and only `mxv-provision` runs again. |
 | `mxv-provision` | A host process that runs mxv itself and creates each declared table, bucket, queue and key. It runs once and exits. |
 
 A workspace runs one `mxv-services` and one `mxv-aws`, which every
@@ -2091,6 +2091,12 @@ stale `If-Match` replace a newer object. The plan records the program's
 path and version, so a new `rustack` restarts `mxv-aws` on the next `up`,
 which loses its data until `mxv-provision` creates the resources again.
 
+`cargo install rustack-cli` builds Rustack with all five services. One built
+with fewer features must have `s3`, `sqs`, `kms`, `ses` and `sts`, whichever
+kinds the manifest declares. Without one of them `mxv-aws` exits at once, `up`
+fails with `mxv::process::exited`, and the log of `mxv-aws` names the missing
+service.
+
 Rustack checks `If-Match` and `If-None-Match` on PutObject, but not on
 CompleteMultipartUpload. It keeps every resource in memory, and writes
 each S3 object over 512 KiB to a temporary file in the `TMPDIR` that
@@ -2111,6 +2117,12 @@ SESv2 request, such as `SendEmail` on `/v2/email/outbound-emails`, fails at
 once with HTTP status 500 and the JSON body
 `{"__type":"InternalError","message":"Operation SES v2 is not yet implemented"}`.
 
+A program that uses an `sts` service calls `AssumeRole` at
+`AWS_ENDPOINT_URL_STS` and receives temporary credentials. Rustack accepts
+session tags but does not check their values, and it enforces no IAM policy,
+so a test against it does not show that a session is limited to what its tags
+or its role allow.
+
 Dynoxide checks that a DynamoDB request carries an `Authorization` header
 with a credential, signed headers and a signature, and an `X-Amz-Date` or
 `Date` header, as the AWS SDKs send them. It never checks the signature, so
@@ -2123,7 +2135,7 @@ query or scan returns them, so a program that relies on expiry checks the
 attribute itself.
 
 `mxv-provision` sends plain HTTP requests to `127.0.0.1` with no
-signature. It creates nothing for an `ses` service. It treats a resource that exists already as provisioned, and
+signature. It creates nothing for an `ses` or `sts` service. It treats a resource that exists already as provisioned, and
 gives an existing queue the declared visibility timeout. It runs again on
 the next `up` after a backend restarts or the manifest's resources
 change, and it leaves resources that the manifest no longer declares in
@@ -4201,9 +4213,11 @@ named workspaces, and `mxv clean --over-limit` runs only the disposable
 pass. The run plans every pass and asks one question before it changes
 anything, and `--yes` answers it; archiving is reversible with
 `mxv restore NAME`, so `--yes` allows it. A dry run prints every pass's rows,
-`would_finish`, `would_clean` and `would_archive`, and changes nothing. The
-rows come in the order of the passes, and the kept workspaces last. This
-dry run leaves out the columns `disposable`, `modified` and `warnings`:
+`would_finish`, `would_clean` and `would_archive`, and deletes and archives
+nothing. Its merged check still runs `git fetch` of origin, which updates each
+checkout's remote-tracking branches. The rows come in the order of the passes,
+and the kept workspaces last. This dry run leaves out the columns
+`disposable`, `modified` and `warnings`:
 
 ```
 $ mxv clean --all --dry-run
@@ -4245,16 +4259,17 @@ workspace changes none of its times, because mxv runs `git status` with
 `--no-optional-locks`, which keeps git from rewriting the index.
 
 `clean` prints a row for each workspace it considered: `cleaned` with the
-bytes it freed in `freed`, `archived` with the bytes that its directory
-took, or `kept` with the reason in `reason`, such as a running process or a
-recent change. Each archive that the repair pass finished has a row of its
-own, `finished`. A dry run prints `would_clean` and
-deletes nothing. `skipped` lists each matched path that the run kept, such
-as a directory that holds a `.git` entry, and `reason` names them too. A
-workspace whose every disposable path was kept has the state `kept`, and its
-`reason` names the kept paths and why. The note after the rows gives the
-total freed. `clean` asks before it deletes, and `--yes` answers for a
-script. With `--yes`, `clean` keeps each path that only the repository's
+bytes it freed in `freed`, `archived` with the bytes that its directory took,
+or `kept` with the reason in `reason`, such as a running process or a recent
+change. Each archive that the repair pass finished has a row of its own,
+`finished`. A dry run prints `would_clean`, and deletes and archives nothing.
+Its merged check still runs `git fetch` of origin, which updates each
+checkout's remote-tracking branches. `skipped` lists each matched path that
+the run kept, such as a directory that holds a `.git` entry, and `reason`
+names them too. A workspace whose every disposable path was kept has the state
+`kept`, and its `reason` names the kept paths and why. The note after the rows
+gives the total freed. `clean` asks before it deletes, and `--yes` answers for
+a script. With `--yes`, `clean` keeps each path that only the repository's
 `mxv.toml` declares disposable, because no person confirmed it, and
 `--disposable` deletes those paths too. `--over-limit --yes` keeps them in the
 same way, so they do not count toward the bytes that the run frees.

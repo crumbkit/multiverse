@@ -50,8 +50,8 @@ pub struct Spec {
     /// The host port of the dynamodb services, which `mxv-services`
     /// serves, or `None` when no service needs it.
     pub dynamodb: Option<u16>,
-    /// The host port of `mxv-aws`, which serves the s3, sqs, kms and ses
-    /// services, or `None` when no service needs it.
+    /// The host port of `mxv-aws`, which serves the s3, sqs, kms, ses and
+    /// sts services, or `None` when no service needs it.
     pub aws: Option<u16>,
     /// The tables, by name.
     #[serde(default)]
@@ -91,9 +91,11 @@ impl Spec {
             let port = ports.get(service.kind.port()).copied();
             match service.kind {
                 ServiceKind::Dynamodb => spec.dynamodb = port,
-                ServiceKind::S3 | ServiceKind::Sqs | ServiceKind::Kms | ServiceKind::Ses => {
-                    spec.aws = port;
-                }
+                ServiceKind::S3
+                | ServiceKind::Sqs
+                | ServiceKind::Kms
+                | ServiceKind::Ses
+                | ServiceKind::Sts => spec.aws = port,
                 ServiceKind::Postgres
                 | ServiceKind::Redis
                 | ServiceKind::Smtp
