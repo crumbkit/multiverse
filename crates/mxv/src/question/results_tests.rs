@@ -215,8 +215,8 @@ const WRITTEN: &[Prose] = &[
     prose("reclaim/idle.rs", "mxv unpin lets reclaim stop it", TELLS),
     prose("reclaim.rs", "the idle age of mxv clean", TELLS),
     prose("reclaim/pin.rs", "so mxv reclaim", TELLS),
-    prose("repair.rs", "that mxv repair moved aside", TELLS),
-    prose("repair.rs", "mxv repair changed nothing", TELLS),
+    prose("repair/orphans.rs", "that mxv repair moved aside", TELLS),
+    prose("repair/result.rs", "mxv repair changed nothing", TELLS),
     prose("rows.rs", "mxv new did not finish it", TELLS),
     prose("rows/status.rs", "mxv reclaim stopped {}", TELLS),
     prose("rows/status.rs", "so mxv reclaim never stops it", TELLS),
@@ -258,7 +258,7 @@ fn no_text_writes_a_next_command_as_prose() {
         let file = path.strip_prefix(&root).unwrap().to_str().unwrap();
         // The help pages describe the commands, and `next` alone makes the
         // steps of a listing.
-        let help = ["cli/help.rs", "environment.rs"].contains(&file);
+        let help = ["cli/help.rs", "environment/variables.rs"].contains(&file);
         for line in std::fs::read_to_string(&path).unwrap().lines() {
             let code = line.trim_start();
             if code.starts_with("//") || code.starts_with("reason = ") {

@@ -4,7 +4,7 @@
 //!
 //! Each question passes every such text through [`printable`], which also
 //! escapes a line feed, and shows a name or a path of a repository or a build
-//! through [`in_quotes`], as the messages and the steps of mxv do. [`confirm`] and [`crate::ask_to`] then give crumbkit
+//! through [`in_quotes`], as the messages and the steps of mxv do. [`confirm`] and [`crate::terminal::ask_to`] then give crumbkit
 //! each line of the whole question as one item of [`Lines`], which escapes
 //! it again, so a text that a question forgot to escape still cannot hide,
 //! erase or reorder what the person reads. Such a text could only add a
