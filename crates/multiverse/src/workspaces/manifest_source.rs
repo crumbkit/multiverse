@@ -8,9 +8,9 @@ use super::undo::MadeSoFar;
 use super::{Repo, Workspaces};
 use crate::backend::{Backend, Repository};
 use crate::error::Error;
+use crate::manifest::ManifestCopy;
 use crate::printable::in_quotes;
 use crate::record::Workspace;
-use crate::store;
 use crate::template::Found as FoundTemplate;
 
 impl<B: Backend> Workspaces<B> {
@@ -95,12 +95,12 @@ impl<B: Backend> Workspaces<B> {
 /// `workspace`, and notes in `made` that the run wrote it.
 pub(super) fn write_manifest(
     workspace: &Workspace,
-    manifest: Option<&str>,
+    manifest: Option<&ManifestCopy>,
     made: &mut MadeSoFar,
 ) -> Result<(), Error> {
-    if let Some(text) = manifest {
+    if let Some(copy) = manifest {
         made.manifest = true;
-        store::replace_file(&workspace.manifest_file(), text.as_bytes())?;
+        copy.write(&workspace.manifest_file())?;
     }
     Ok(())
 }

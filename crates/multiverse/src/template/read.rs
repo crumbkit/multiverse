@@ -2,11 +2,12 @@
 //! and takes the table out of its text.
 
 use std::fs;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use super::TEMPLATE_TABLE;
 use crate::error::Error;
-use crate::manifest::{MOST_MANIFEST_BYTES, Manifest};
+use crate::manifest::{MOST_MANIFEST_BYTES, Manifest, ManifestCopy};
 use crate::printable::in_quotes;
 use crate::store;
 
@@ -20,8 +21,9 @@ pub(super) struct Read {
     pub(super) path: PathBuf,
     /// The normalised origins that it lists.
     pub(super) keys: Vec<PathBuf>,
-    /// Its text without the `[template]` table.
-    pub(super) text: String,
+    /// Its text without the `[template]` table, with the file's permission
+    /// bits.
+    pub(super) manifest: ManifestCopy,
 }
 
 /// A template that mxv cannot use.
@@ -53,10 +55,11 @@ fn invalid(path: &Path, message: impl Into<String>) -> Error {
 /// Reads the template at `path`, whose relative local origins are relative
 /// to `dir`, and which must lie outside `root`.
 pub(super) fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> {
-    let text = text(path).map_err(|error| Fault { error, keys: None })?;
+    let copy = text(path).map_err(|error| Fault { error, keys: None })?;
+    let text = copy.text();
     // The origins are read before anything else is checked, so a template
     // that is meant for the repository fails rather than being skipped.
-    let listed = listed(&text, dir);
+    let listed = listed(text, dir);
     let readable = match &listed {
         Ok(keys) => Some(keys.clone()),
         Err(unlisted) => unlisted.keys.clone(),
@@ -65,7 +68,7 @@ pub(super) fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> 
         error,
         keys: readable.clone(),
     };
-    Manifest::parse(&text, path).map_err(|error| known(invalid(path, error.to_string())))?;
+    Manifest::parse(text, path).map_err(|error| known(invalid(path, error.to_string())))?;
     let keys = listed.map_err(|unlisted| known(invalid(path, unlisted.message)))?;
     let linked = !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file());
     if linked {
@@ -86,27 +89,30 @@ pub(super) fn read(path: &Path, dir: &Path, root: &Path) -> Result<Read, Fault> 
             ),
         )));
     }
-    let stripped = strip(path, &text).map_err(known)?;
+    let stripped = strip(path, text).map_err(known)?;
     Ok(Read {
         path: path.to_path_buf(),
         keys,
-        text: stripped,
+        manifest: copy.with_text(stripped),
     })
 }
 
 /// Returns the text of the template at `path`, which must be at most
-/// [`MOST_MANIFEST_BYTES`] long.
-fn text(path: &Path) -> Result<String, Error> {
-    let size = fs::metadata(path)
-        .map_err(|error| invalid(path, error.to_string()))?
-        .len();
-    if size > MOST_MANIFEST_BYTES {
+/// [`MOST_MANIFEST_BYTES`] long, and the permission bits of the file that it
+/// opened.
+fn text(path: &Path) -> Result<ManifestCopy, Error> {
+    let unreadable = |error: io::Error| invalid(path, error.to_string());
+    let mut file = store::open(path).map_err(unreadable)?;
+    let metadata = file.metadata().map_err(unreadable)?;
+    if metadata.len() > MOST_MANIFEST_BYTES {
         return Err(invalid(
             path,
             format!("the template is larger than {MOST_MANIFEST_BYTES} bytes"),
         ));
     }
-    store::read_to_string(path).map_err(|error| invalid(path, error.to_string()))
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(unreadable)?;
+    Ok(ManifestCopy::read_from(text, &metadata))
 }
 
 /// Returns the normalised origins that the `[template]` table of `text`

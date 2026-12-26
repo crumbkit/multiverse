@@ -5,6 +5,14 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- multiverse: `Workspaces::add`, `create_repos` and `create_with_manifest`,
+  `CreateOptions`, `Manifest::read_named` and `read_named_unchecked`, and
+  `Template`, whose field `text` is now `manifest`, hold a manifest to copy as
+  a `ManifestCopy`, which carries the permission bits of its file.
+  `ManifestCopy::from` takes text alone. `AddOutcome` gains `AddedUnlisted`.
+
 ### Added
 
 - A postgres service in `mxv.toml` can name `collation = "en_US.UTF-8"`, and
@@ -18,6 +26,19 @@ workspace may need to act on.
   - mxv 0.19.0 and earlier refuse the key with `mxv::manifest::unknown_key`.
   - multiverse: `PostgresCollation`, `Service::collation` and
     `PostgresSpec::collations` are new.
+
+### Fixed
+
+- `mxv add` keeps what you wrote in the workspace's `AGENTS.md`, before and
+  after mxv's own text, and an `add` that fails puts the file back. Before,
+  both replaced the whole file. When `add` cannot find its own text there, it
+  leaves the file as it is, and `warnings` says that it does not list the new
+  checkout. The rows of `mxv add --needed` gain `warnings` for it, and for the
+  other warnings of an `add`, which that command left out before.
+- `mxv new --manifest`, `mxv add --manifest` and a template keep the permission
+  bits of the file that they copy, so a manifest that only you can read stays
+  so. Before, the copy got the bits of your umask, usually 0644. A failed
+  `add` puts back the earlier manifest with its bits.
 
 ## [0.19.0] - 2026-12-26
 

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crumbkit::Run;
 use multiverse::{
-    Checkout, Cloned, Git, Joined, Manifest, Mode, NewOutcome, Repo, Workspace, WorkspaceName,
-    WorkspaceState, Workspaces, checkout_prefix,
+    Checkout, Cloned, Git, Joined, Manifest, ManifestCopy, Mode, NewOutcome, Repo, Workspace,
+    WorkspaceName, WorkspaceState, Workspaces, checkout_prefix,
 };
 
 use super::ignored::clone_into;
@@ -25,8 +25,8 @@ use crate::run_failures::RunFailure;
 pub(super) struct Copied {
     /// The file: the `--manifest` file or a template.
     from: PathBuf,
-    /// The text to write, which parses as a manifest.
-    text: String,
+    /// The manifest to write, which parses.
+    manifest: ManifestCopy,
     /// The names of the checkouts that the manifest joins, which its units
     /// may refer to in a workspace of several repositories.
     joined: Joined,
@@ -92,7 +92,7 @@ fn copied(
         // The workspace manifest of several repositories refers to names
         // that their clones declare, so the library checks it against the
         // clones once it has made them.
-        let text = if repos.len() > 1 {
+        let manifest = if repos.len() > 1 {
             Manifest::read_named_unchecked(&from)
         } else {
             Manifest::read_named(&from)
@@ -101,7 +101,12 @@ fn copied(
         workspaces
             .check_manifest_source(&from, root)
             .map_err(MxvFailure::from)?;
-        (Some(Copied { from, text, joined }), Vec::new())
+        let copied = Copied {
+            from,
+            manifest,
+            joined,
+        };
+        (Some(copied), Vec::new())
     } else if let [repo] = repos {
         let templates = environment.templates()?;
         let found = workspaces
@@ -109,7 +114,7 @@ fn copied(
             .map_err(MxvFailure::from)?;
         let copied = found.template.map(|template| Copied {
             from: template.path,
-            text: template.text,
+            manifest: template.manifest,
             joined: Joined::default(),
         });
         (copied, found.skipped)
@@ -128,7 +133,7 @@ impl Copied {
     /// Returns the copied manifest, parsed with the names of the checkouts
     /// that it joins.
     pub(super) fn parse(&self) -> Result<Manifest, multiverse::ManifestError> {
-        Manifest::parse_joining(&self.text, &self.from, &self.joined)
+        Manifest::parse_joining(self.manifest.text(), &self.from, &self.joined)
     }
 }
 
@@ -151,7 +156,7 @@ pub(crate) fn new(
     }
     let repos = repos(args, output.is_dry_run())?;
     let (copied, warnings) = copied(environment, &workspaces, args, &repos, &root.path)?;
-    let text = copied.as_ref().map(|copied| copied.text.as_str());
+    let manifest = copied.as_ref().map(|copied| &copied.manifest);
     // The lock stays held until the ignored directories are copied, so a
     // command such as `mxv remove` cannot delete the checkouts while they
     // are made. A name that a workspace already holds is reported before
@@ -165,7 +170,7 @@ pub(crate) fn new(
         None
     };
     let outcome = workspaces
-        .create_repos(&root.path, &name, &repos, mode, text)
+        .create_repos(&root.path, &name, &repos, mode, manifest)
         .map_err(MxvFailure::from)?;
     match outcome {
         NewOutcome::Created(workspace) | NewOutcome::Planned(workspace) => {

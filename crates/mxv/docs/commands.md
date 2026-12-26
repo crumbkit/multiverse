@@ -72,7 +72,7 @@ New holds the workspace's lock from before it writes the record until it has cop
 - `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
 - `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
-- `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template
+- `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
 - `--no-sweep`: Archive no merged workspace first
 - `--dry-run`: Report what the command would change, and change nothing
@@ -103,7 +103,7 @@ mxv new triage --repo app --repo web --dry-run
 - `clone_warning`: Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
-- `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, or null.
+- `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
 
@@ -120,7 +120,7 @@ Children: none. mxv prints each note on its own line on standard error.
 
 Add a clone of a repository to a workspace, on the workspace's branch or an existing one.
 
-The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that --as gives, and is made as `mxv new` makes each clone, so --repo may also name an origin, such as github.com/acme/dispatcher or a git URL. The workspace's AGENTS.md and record name it afterwards. A workspace with two or more checkouts merges each checkout's mxv.toml with the workspace manifest and puts the checkout's folder in front of each name that the checkout's mxv.toml declares, so adding a second repository renames the first repository's units and ports, such as `server` to `app-server`. The command therefore refuses while the workspace's units run, and moves the host ports that the workspace holds to the new names.
+The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that --as gives, and is made as `mxv new` makes each clone, so --repo may also name an origin, such as github.com/acme/dispatcher or a git URL. The workspace's record names it afterwards, and so does its AGENTS.md, in which mxv replaces only the text that it wrote and keeps yours. When mxv does not find its own text there exactly once, it leaves the file as it is and warns. A workspace with two or more checkouts merges each checkout's mxv.toml with the workspace manifest and puts the checkout's folder in front of each name that the checkout's mxv.toml declares, so adding a second repository renames the first repository's units and ports, such as `server` to `app-server`. The command therefore refuses while the workspace's units run, and moves the host ports that the workspace holds to the new names.
 
 ### Arguments
 
@@ -133,6 +133,8 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
   A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it.
 - `--no-clone`: Clone none of the repository's ignored directories, such as node\_modules/, into the new checkout
 - `--manifest <FILE>`: Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
+
+  The copy keeps FILE's permission bits, and you can always read and write it.
 - `--needed`: Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added
 - `--dry-run`: Report what the command would change, and change nothing
 
@@ -156,7 +158,7 @@ mxv add -w triage --repo web --dry-run
 - `clone_warning`: Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
 - `manifest`: Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
 - `manifest_from`: The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
-- `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, or null.
+- `warnings`: The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 ### Columns that `--long` adds
 

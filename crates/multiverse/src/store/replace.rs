@@ -44,6 +44,24 @@ pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     }
 }
 
+/// Writes `bytes` to the file at `path` as [`replace_file`] does, with the
+/// permission bits `mode` whatever the umask is. The temporary file has at
+/// most these bits from its creation, so at no moment can more people read
+/// `bytes` than can at the end.
+///
+/// # Errors
+///
+/// Returns [`Error::Unwritable`] when a step of the write fails. `path` is
+/// then unchanged.
+pub(crate) fn replace_file_as(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Error> {
+    write_file_with(path, mode, |file| {
+        file.write_all(bytes).map_err(|source| Error::Unwritable {
+            path: path.to_path_buf(),
+            source,
+        })
+    })
+}
+
 /// Writes `bytes` to a new temporary file beside `target`, syncs it and
 /// returns its path, for [`Store::create`], which links it to `target` only
 /// when no record is there. The name starts with `.`, so [`Store::list`]

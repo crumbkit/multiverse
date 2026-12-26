@@ -42,7 +42,7 @@ pub(crate) struct NewArgs {
     #[arg(
         long,
         value_name = "FILE",
-        long_help = "Copy FILE into the new workspace as its workspace manifest, <ROOT>/<NAME>/mxv.toml, in place of a template"
+        long_help = "Copy FILE into the new workspace as its workspace manifest, <ROOT>/<NAME>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it"
     )]
     pub(crate) manifest: Option<PathBuf>,
 
@@ -103,6 +103,8 @@ pub(crate) struct AddArgs {
     pub(crate) no_clone: bool,
 
     /// Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
+    ///
+    /// The copy keeps FILE's permission bits, and you can always read and write it.
     #[arg(long, value_name = "FILE")]
     pub(crate) manifest: Option<PathBuf>,
 

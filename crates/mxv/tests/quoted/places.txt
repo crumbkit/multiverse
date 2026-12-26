@@ -1256,11 +1256,11 @@ mxv/src/lib.rs | name | 1 | process
 mxv/src/lib.rs | value | 1 | warning_line(warning)
 mxv/src/mysql.rs | words | 1 | multiverse::serve_mysql(&server)
 mxv/src/mysql.rs | words | 1 | what
-mxv/src/needed.rs | value | 1 | needed.consumer
-mxv/src/needed.rs | value | 2 | other:?
-mxv/src/needed.rs | value | 1 | row.consumer
-mxv/src/needed.rs | name | 1 | row.need.name
 mxv/src/needed.rs | value | 1 | self.origin
+mxv/src/needed/row.rs | value | 1 | needed.consumer
+mxv/src/needed/row.rs | value | 2 | other:?
+mxv/src/needed/row.rs | value | 1 | row.consumer
+mxv/src/needed/row.rs | name | 1 | row.need.name
 mxv/src/needs.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"add", &"origin"], EXAMPLE_URL, "remote add origin" )
 mxv/src/needs.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"set-url", &"origin"], EXAMPLE_URL, "remote set-url origin" )
 mxv/src/needs.rs | value | 1 | line
