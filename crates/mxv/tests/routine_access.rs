@@ -29,6 +29,7 @@ use crate::support::{GIT_ENV, PATH, git, repository};
 use crate::terminal::script_args;
 
 /// A unit in the sandbox that writes `target` until it is stopped.
+#[cfg(target_os = "macos")]
 const ROUTINE: &str = "[processes.api]\nargv = [\"/bin/sh\", \"-c\", \"echo made > target/made; echo ready; exec sleep 60\"]\nready = { log = \"^ready$\" }\npermissions = { write = [\"target\"] }\n";
 
 /// Two units with only routine access, which connect to each other's names.

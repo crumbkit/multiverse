@@ -5,8 +5,38 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Breaking
+
+- multiverse: `Granting` holds no routine access, and `Runs::access` returns it
+  beside a `Granting`. `AskedUnit` gains `new`, `writes` and `receives`.
+
+### Added
+
+- `d` at the question of `mxv up`, `restart`, `run` and `grant` prints every
+  detail, with paths, files and the routine permissions, and asks again.
+- `mxv grant --list --verbose` prints the same details for each repository, also
+  for one that waits for nothing. The JSON of `mxv grant` has a new list,
+  `routine`.
+
 ### Changed
 
+- `mxv up`, `mxv restart` and `mxv grant` ask only about access that leaves the
+  workspace: a unit outside the sandbox, a secret, and a write to anything but a
+  build folder. The question takes a few lines and gives the number of the other
+  permissions. A coding agent can start a workspace that needs nothing else.
+  - A repository can now do this without a question, also after a pull: start a
+    new unit in the sandbox, which reads its whole checkout, `.env` included,
+    listens on its own ports, connects to the units and services of the
+    workspace, also to those outside the sandbox, and writes to build folders. A
+    program that it leaves there runs with your rights when you run it outside
+    the sandbox.
+  - A build folder is named `target`, `node_modules`, `dist`, `build` or
+    `.cache`, and git ignores it in the unit's checkout. Your global ignore file
+    does not count. A folder with a tracked file, a link, a path in another
+    repository and a path with a `.git` part ask as before.
+  - A yes records only what the question named. Grants that you gave before stay
+    valid. mxv 0.20.0 can read the new ones, and asks about the other permissions
+    again.
 - `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
   symbolic link below its checkout leads one of its `write` paths to another
   place. The failure names both paths. Remove the link, or name the real path

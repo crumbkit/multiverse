@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use super::{ignored, rules};
+use super::{ignores_folders, rules};
 use crate::git::with_env;
 use crate::testing::{fixture, git, write};
 
@@ -10,7 +10,7 @@ use crate::testing::{fixture, git, write};
 /// it gives no answer.
 fn ask(checkout: &Path, folders: &[&str]) -> Option<Vec<bool>> {
     let folders: Vec<String> = folders.iter().map(|&folder| folder.to_owned()).collect();
-    ignored(checkout, &BTreeMap::new(), &folders).ok()
+    ignores_folders(checkout, &BTreeMap::new(), &folders).ok()
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn the_callers_environment_cannot_make_a_folder_ignored() {
     }
     // `HOME` reaches git, and names no rules.
     let home = BTreeMap::from([("HOME".to_owned(), home.path().display().to_string())]);
-    let found = ignored(checkout, &home, &["target".to_owned()]).unwrap();
+    let found = ignores_folders(checkout, &home, &["target".to_owned()]).unwrap();
     assert_eq!(found, [false]);
 }
 

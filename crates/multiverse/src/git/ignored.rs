@@ -31,7 +31,7 @@ const OPERATION: &str = "check-ignore";
 /// is a symbolic link, lies behind one or lies in a submodule, and when
 /// `checkout` holds no `.git`. An answer that does not name each folder in order
 /// is an error too.
-pub(crate) fn ignored(
+pub(crate) fn ignores_folders(
     checkout: &Path,
     env: &BTreeMap<String, String>,
     folders: &[String],

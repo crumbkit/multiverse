@@ -28,7 +28,7 @@ use std::path::{Component, Path, PathBuf};
 use phase::{Grant, GrantPlace, Permissions};
 
 use super::PermissionAsk;
-use crate::git::ignored;
+use crate::git::ignores_folders;
 
 #[cfg(test)]
 mod tests;
@@ -284,7 +284,7 @@ impl<'a> BuildPath<'a> {
         };
         let mut asked = vec![self.parts.join("/")];
         asked.extend(self.folders.iter().map(|count| start(*count)));
-        let Ok(ignored) = ignored(checkout, environment, &asked) else {
+        let Ok(ignored) = ignores_folders(checkout, environment, &asked) else {
             return Some(WriteReason::Unchecked);
         };
         match ignored.split_first() {
@@ -332,7 +332,7 @@ impl<'a> BuildPath<'a> {
 fn is_git(part: &str) -> bool {
     let unseen = |character: &char| {
         matches!(
-            character,
+            *character,
             '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}'
         )
     };
