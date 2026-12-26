@@ -25,6 +25,8 @@ workspace may need to act on.
 - `mxv remove --archived` and `mxv restore` refuse while a record that cannot be
   read could be the other half of a stopped move of the archive to its dated
   name. Before, a removal deleted the pins and the files of both.
+- The error `mxv::restore::not_found` offers `mxv list --archived`. Before, it
+  offered `mxv list`, which shows no archive.
 - The recovery of `mxv::ssh::authentication_failed`, and the reason that a
   fetch gives for refused sign-in details, say to run `ssh -G` for the host to
   see which agent ssh uses, to check that this agent is unlocked and holds a

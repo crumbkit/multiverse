@@ -41,7 +41,9 @@ Clean when one of these holds:
    deletes the archives.
 
    Once the person has agreed, run `mxv clean --expire NAME... --yes` with exactly
-   the names of the archives that the person agreed to. Do not ask again. An
+   the names of the archives that the person agreed to. Do not ask again. Write
+   each name out in the command, and do not run it when the person agreed to no
+   archive, because without a name it deletes every archive that has expired. An
    archive that the person did not see is not named, so it stays until the next
    clean-up. When a row says `kept`, that archive stays: report its reason, and
    delete it in no other way.
