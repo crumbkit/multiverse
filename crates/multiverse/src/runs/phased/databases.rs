@@ -11,10 +11,10 @@ use super::Runs;
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::phase_plan;
-use crate::provision::{
-    MysqlSpec, collations, database_warnings, existing_databases, in_another_order, kept_accounts,
-    order_warnings,
+use crate::provision::postgres::{
+    collations, database_warnings, existing_databases, in_another_order, order_warnings,
 };
+use crate::provision::{MysqlSpec, kept_accounts};
 use crate::record::Workspace;
 use crate::service::ServiceKind;
 
