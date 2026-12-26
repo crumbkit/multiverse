@@ -549,7 +549,9 @@ anything, so running units keep running:
 
 Ctrl-C, `SIGHUP`, `SIGQUIT` or `SIGTERM` during a build or while mxv waits for a
 process to be ready ends the build's process group and stops the processes that
-this `up` started, and mxv exits with 128 plus the signal. A second signal
+this `up` started, and mxv exits with 128 plus the signal. When docker is
+creating or starting a container at that moment, mxv first waits up to 5
+seconds for it, so that it can remove the container. A second signal
 during that stop ends mxv at once and leaves the rest running; `mxv down` stops
 them. A signal that mxv started out ignoring, as `SIGHUP` under `nohup`, stays
 ignored. While the builds wait and run, mxv holds the

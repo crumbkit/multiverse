@@ -25,6 +25,10 @@ workspace may need to act on.
 - `mxv remove`, `mxv archive` and `mxv repair` keep the workspace and its
   volumes while docker may still be creating a container for that workspace.
   Before, they could delete the workspace and leave the container behind.
+- After a Ctrl-C while docker creates or starts a container, `mxv up` and
+  `mxv restart` wait up to 5 seconds for docker and remove the container. A
+  second Ctrl-C ends the wait at once.
+  - mxv-phase: `Cancel::insist` is new.
 
 ## [0.20.0] - 2026-12-26
 
