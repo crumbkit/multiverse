@@ -5,6 +5,8 @@ workspace may need to act on.
 
 ## Unreleased
 
+## [0.19.0] - 2026-12-26
+
 ### Breaking
 
 - multiverse: `AskedSecret` and `SecretFailure` have the field `consumer`, a

@@ -62,7 +62,7 @@ secrecy = { workspace = true }
 # phase holds the container engine that `up`, `down`, `status`, `logs` and
 # `remove` run a manifest's containers with, the run directory's paths, and
 # the rules of workspace and unit names. phase never depends on multiverse.
-phase = { package = "mxv-phase", path = "../phase", version = "0.18.0" }
+phase = { package = "mxv-phase", path = "../phase", version = "0.19.0" }
 # tempfile makes the private directory in `mysql.run/` that holds the
 # option file of `mxv up`'s query of the kept MySQL accounts, and removes it
 # when the query ends. The tests use it for their own directories.
