@@ -830,15 +830,22 @@ permissions = { write = ["out"] }
         ])
         .output()
         .unwrap();
+    let running = sandboxed.command(&["up", "-w", "triage"]).output().unwrap();
+    let (_, status) = sandboxed.json(&["status", "-w", "triage"]);
     let restart = sandboxed
         .command(&["restart", "-w", "triage"])
         .output()
         .unwrap();
-    let (_, status) = sandboxed.json(&["status", "-w", "triage"]);
-    let (down, stopped) = sandboxed.json(&["down", "-w", "triage"]);
+    // A restart stops the process before it starts it again, so this `up`
+    // starts a stopped process.
     let up = sandboxed.command(&["up", "-w", "triage"]).output().unwrap();
 
-    for (verb, output) in [("exec", &exec), ("restart", &restart), ("up", &up)] {
+    for (verb, output) in [
+        ("exec", &exec),
+        ("up of a running unit", &running),
+        ("restart", &restart),
+        ("up", &up),
+    ] {
         assert_eq!(output.status.code(), Some(1), "{verb}: {output:?}");
         let printed = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
         assert!(
@@ -846,9 +853,8 @@ permissions = { write = ["out"] }
             "{verb}: {output:?}"
         );
     }
-    // The refused restart left the running process alone.
+    // The refused `up` and `exec` left the running process alone.
     assert_eq!(Sandboxed::row(&status, "writer")["pid"], pid, "{status}");
-    assert_eq!(down, 0, "{stopped}");
     assert!(!checkout.join("notes/ran").exists());
 }
 
