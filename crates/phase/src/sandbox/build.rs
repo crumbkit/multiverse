@@ -71,8 +71,8 @@ pub(crate) struct AppDirs {
 impl AppDirs {
     /// Returns the directories of `app` in `workspace` under `state_dir`:
     /// `apps/<workspace>/<app>/state` and `.../tmp`. `state_dir` is
-    /// resolved, so no name of the paths below it is a symbolic link that
-    /// phase made.
+    /// resolved, and no name below it is, so [`AppDirs::create`] and the
+    /// launcher refuse a symbolic link at any of those names.
     pub(crate) fn of(state_dir: &Path, workspace: &WorkspaceId, app: &AppName) -> Self {
         let base = canonical(state_dir)
             .join("apps")
@@ -119,6 +119,23 @@ pub(crate) fn spec(
     permissions: &Permissions,
     context: &Context<'_>,
 ) -> Result<SandboxSpec, SandboxError> {
+    let (dirs, spec) = unmade(app, process, permissions, context)?;
+    dirs.create()?;
+    Ok(spec)
+}
+
+/// Returns the sandbox as [`spec`] does, with the app's own directories,
+/// which it does not create.
+///
+/// # Errors
+///
+/// Returns the errors of [`spec`] other than those of [`AppDirs::create`].
+pub(super) fn unmade(
+    app: &AppPlan,
+    process: &ProcessPlan,
+    permissions: &Permissions,
+    context: &Context<'_>,
+) -> Result<(AppDirs, SandboxSpec), SandboxError> {
     let Source::Checkout { dir, .. } = &app.source else {
         return Err(SandboxError::Release);
     };
@@ -135,8 +152,10 @@ pub(crate) fn spec(
     let dirs = AppDirs::of(context.state_dir, context.workspace, &app.name);
     let mut protected = always_protected(context.home);
     // The app's own state and tmp directories lie inside phase's state
-    // directory, which is protected apart from them. Their parent stays
-    // protected, so the app cannot replace either with a symbolic link.
+    // directory, which is protected apart from them. The spec names both as
+    // they stand below that resolved directory and never resolves either
+    // one, so it grants the target of no link in their place.
+    // `AppDirs::create` and the launcher refuse such a link.
     let own: [&Path; 2] = [&dirs.state, &dirs.tmp];
     protected.push(Protected::except(context.state_dir, &own));
     // The host program may protect a directory that holds phase's state,
@@ -153,7 +172,7 @@ pub(crate) fn spec(
         protected.push(Protected::except(workspace, &[&checkout]));
     }
     let reaches = |path: &Path| protected.iter().any(|found| found.reached_by(path));
-    let mut write: BTreeSet<PathBuf> = [canonical(&dirs.state), canonical(&dirs.tmp)].into();
+    let mut write: BTreeSet<PathBuf> = [dirs.state.clone(), dirs.tmp.clone()].into();
     // Each entry apart from `$STATE`, with the path that the spec grants for
     // it, which `check_links` judges below.
     let named: Vec<(&String, PathBuf)> = permissions
@@ -235,7 +254,7 @@ pub(crate) fn spec(
         metadata,
         listen,
         connect: context.connect.clone(),
-        tmp: canonical(&dirs.tmp),
+        tmp: dirs.tmp.clone(),
         launcher: context.launcher.clone(),
         program: None,
     };
@@ -251,11 +270,10 @@ pub(crate) fn spec(
             });
         }
     }
-    let own = [canonical(&dirs.state), canonical(&dirs.tmp)];
     if let Some(path) = spec
         .write
         .iter()
-        .find(|path| !path.starts_with(&checkout) && !own.contains(path))
+        .find(|path| !path.starts_with(&checkout) && !own.contains(&path.as_path()))
     {
         return Err(SandboxError::OutsideCheckout {
             path: path.clone(),
@@ -278,6 +296,5 @@ pub(crate) fn spec(
     for (entry, path) in &named {
         check_links(&checkout, entry, path)?;
     }
-    dirs.create()?;
-    Ok(spec)
+    Ok((dirs, spec))
 }

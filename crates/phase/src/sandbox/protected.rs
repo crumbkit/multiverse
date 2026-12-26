@@ -15,7 +15,8 @@ use super::canonical;
 pub(crate) struct Protected {
     /// The path, canonical.
     pub(super) path: PathBuf,
-    /// The directories inside it that the app may use, canonical.
+    /// The directories inside it that the app may use, as the caller names
+    /// them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) except: Vec<PathBuf>,
 }
@@ -29,11 +30,13 @@ impl Protected {
         }
     }
 
-    /// Returns the protection of `path` apart from each of `except`.
+    /// Returns the protection of `path` apart from each of `except`, which
+    /// the caller has resolved as far as they may be. They are held as they
+    /// stand, so a link in place of one is no exception for its target.
     pub(super) fn except(path: &Path, except: &[&Path]) -> Self {
         Self {
             path: canonical(path),
-            except: except.iter().map(|path| canonical(path)).collect(),
+            except: except.iter().map(|path| path.to_path_buf()).collect(),
         }
     }
 

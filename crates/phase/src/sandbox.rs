@@ -80,6 +80,8 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use build::AppDirs;
+#[cfg(test)]
+use build::unmade;
 pub(crate) use build::{Context, WorkspacePaths, spec};
 #[cfg(all(feature = "sandbox", any(target_os = "macos", target_os = "linux")))]
 pub(crate) use capabilities::capabilities;
