@@ -1,4 +1,6 @@
-//! The SQL that takes old roles and grants away.
+//! The SQL that takes away the logins, memberships and grants that no need
+//! names, and ends the sessions of the roles that lost them. It drops no
+//! role.
 
 use std::fmt::Write as _;
 
