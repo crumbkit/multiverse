@@ -3,7 +3,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{Ended, QUEUE_PIECES, Streaming, Watch};
+use super::lines::QUEUE_PIECES;
+use super::{Ended, Streaming, Watch};
 use crate::clock::now;
 
 /// The most bytes that crumbkit-process reads from a pipe at once, and so

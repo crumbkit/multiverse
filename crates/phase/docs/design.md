@@ -999,8 +999,8 @@ phase's messages. So an error about a user that came from the image says
 about the plan's run-as user prints it quoted, as Rust's `{:?}` does.
 
 The helper that sets the owner runs busybox pinned by digest. The digest
-is `HELPER_IMAGE` in `src/engine/container/volume_owner.rs`, whose comment
-says how to update it, and CI pulls the same digest. The helper runs as
+is `HELPER_IMAGE` in `src/engine/container/volume_owner/helper.rs`, whose
+comment says how to update it, and CI pulls the same digest. The helper runs as
 `0:0` with `--network none`, `--cap-drop ALL --cap-add CHOWN`,
 `--security-opt no-new-privileges` and `--read-only`, and mounts only its
 volume, at `/volume`. `CHOWN` alone is enough: on Docker 29.8 it changed
