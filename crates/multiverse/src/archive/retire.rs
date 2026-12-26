@@ -49,6 +49,16 @@ pub enum ArchiveOutcome {
     Refused(ArchiveRefusal),
 }
 
+/// Returns the refusal of `plan` when an earlier archive still holds the
+/// name, because the record of this one would replace it.
+/// [`Lifecycle::archive`](crate::Lifecycle::archive) moves that archive and
+/// takes it out of the plan first.
+fn overwrites(plan: &ArchivePlan) -> Option<ArchiveOutcome> {
+    let earlier = plan.earlier.as_ref()?;
+    let refusal = ArchiveRefusal::NameTaken(Box::new(earlier.archive.clone()));
+    Some(ArchiveOutcome::Refused(refusal))
+}
+
 /// Returns each checkout that `plan` retires, with its entry in `archive`,
 /// whose checkouts are in the plan's order.
 fn retiring_in<'a>(
@@ -80,6 +90,9 @@ impl<B: Backend> Workspaces<B> {
     ) -> Result<ArchiveOutcome, Error> {
         self.same_host(archives)?;
         let name = confirmed.removal.workspace.name.clone();
+        if let Some(refused) = overwrites(&confirmed) {
+            return Ok(refused);
+        }
         let index = archives.wip_index(&name)?;
         // What counts is what the checkouts hold from here on: anything that
         // appears later, even between the pin and the rename, refuses.
@@ -95,7 +108,10 @@ impl<B: Backend> Workspaces<B> {
             Some(confirmed.id.clone()),
             false,
         )? {
-            ArchivePlanned::Ready(plan) => *plan,
+            ArchivePlanned::Ready(plan) => match overwrites(&plan) {
+                Some(refused) => return Ok(refused),
+                None => *plan,
+            },
             ArchivePlanned::Refused(refusal) => return Ok(ArchiveOutcome::Refused(refusal)),
             ArchivePlanned::Finish(_) | ArchivePlanned::Unchanged(_) => {
                 return Ok(ArchiveOutcome::Refused(ArchiveRefusal::NotFound));

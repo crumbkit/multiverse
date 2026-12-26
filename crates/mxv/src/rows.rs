@@ -192,7 +192,7 @@ fn text_of_problem(problem: &Problem, name: &str) -> String {
             format!("an older archive beside a newer workspace {name}")
         }
         Problem::RenameUnfinished => {
-            "a repair stopped while it moved the archive to its dated name".to_owned()
+            "mxv stopped while it moved the archive to its dated name".to_owned()
         }
         Problem::RestoreUnfinished => {
             "the restore stopped before it deleted the archive".to_owned()

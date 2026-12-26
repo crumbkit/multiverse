@@ -208,10 +208,11 @@ impl RestoreMark {
 impl Archive {
     /// Returns this archive under the name `to`, with the workspace's
     /// directory and each checkout's directory moved to the directory of
-    /// that name beside the old one. It writes nothing. A repair renames
-    /// only an archive that counts as retired, so a record that an older
-    /// multiverse wrote as retiring is renamed as retired, at this
-    /// version, which keeps it retired once no other record names it.
+    /// that name beside the old one. It writes nothing. A finished archive
+    /// stays finished. A repair renames another only when it counts as
+    /// retired, so a record that an older multiverse wrote as retiring is
+    /// renamed as retired, at this version, which keeps it retired once no
+    /// other record names it.
     pub(crate) fn renamed(&self, to: &WorkspaceName) -> Self {
         let mut renamed = self.clone();
         if renamed.counts_as_retired() {

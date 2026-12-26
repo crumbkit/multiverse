@@ -105,6 +105,12 @@ fn a_name_that_an_older_archive_holds_is_freed_by_the_removal_that_says_what_it_
     let setup = Setup::new();
     setup.done(ARCHIVE);
     setup.done(&["new", "triage", "--repo", "app"]);
+    // An older mxv wrote archives without the workspace's stable id, which
+    // mxv does not move to a dated name.
+    let path = setup.archive_record();
+    let mut record: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("workspace_id");
+    fs::write(&path, record.to_string()).unwrap();
 
     let steps = setup.refused(ARCHIVE, NAME_TAKEN);
 

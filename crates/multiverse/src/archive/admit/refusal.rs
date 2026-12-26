@@ -228,7 +228,8 @@ pub enum ArchiveRefusal {
     /// `mxv new` has not finished the workspace, so its record names
     /// checkouts that may be missing or partial.
     Creating,
-    /// An archive already holds the name.
+    /// An archive already holds the name, and it is not one that moves to a
+    /// dated name, as [`EarlierArchive`](crate::EarlierArchive) does.
     NameTaken(Box<Archive>),
     /// The archive of the name stopped before it retired every checkout,
     /// and its workspace was removed afterwards, so nothing says that the
@@ -239,7 +240,7 @@ pub enum ArchiveRefusal {
     /// the pin of a checkout no longer names its commit, so it cannot be
     /// finished. `Workspaces::repair` moves it aside.
     PinsGone(Box<Archive>),
-    /// A repair stopped while it moved the archive to its dated name, so
+    /// mxv stopped while it moved the archive to its dated name, so
     /// two records hold one archive id and the archive's files are split
     /// between their directories. The archive holds the other record.
     /// `Workspaces::repair` of either name finishes the move.

@@ -860,3 +860,57 @@ fn reclaim_that_finishes_a_stopped_archive_keeps_the_test_output_that_still_stan
         );
     }
 }
+
+#[test]
+fn clean_and_reclaim_archive_a_reused_name_and_keep_the_earlier_archive_under_a_dated_name() {
+    for args in [
+        &["clean", "--all", "--yes"][..],
+        &["reclaim", "--need", "disk=1GiB"][..],
+    ] {
+        let setup = Setup::new();
+        setup.config("clean_idle = \"0s\"\narchive_idle = \"1s\"\n");
+        setup.created("triage", &[]);
+        let (exit, document) = setup.json(&["archive", "-w", "triage", "--yes"]);
+        assert_eq!(exit, 0, "{document}");
+        setup.created("triage", &[]);
+        wait(Duration::from_secs(2));
+
+        let (exit, printed) = setup.text(args);
+
+        assert_eq!(exit, 0, "{printed}");
+        assert!(
+            printed.contains("the earlier archive of triage is now triage-"),
+            "{args:?}: {printed}"
+        );
+        let archived = setup.archived();
+        assert_eq!(archived.len(), 2, "{args:?}: {archived:?}");
+        assert!(archived.contains(&"triage".to_owned()), "{archived:?}");
+        assert!(setup.live().is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn the_question_of_clean_all_ends_with_the_number_of_workspaces_of_each_pass() {
+    let setup = Setup::new();
+    setup.stopped_archive("old-api");
+    for name in ["one", "two"] {
+        with_test_output(&setup.created(name, &[]), "\"data/\"");
+    }
+    setup.merged("fix-login", &[]);
+
+    let question = setup.question(&["clean", "--all", "--idle", "0s"]);
+
+    let last = question.lines().last().unwrap();
+    assert!(
+        last.starts_with("A yes finishes the archive of the workspace old-api, deletes the disposable directories of 2 workspaces, including 2 paths that only a mxv.toml declares disposable, and archives the workspace fix-login. Go on? [y/N]"),
+        "{question}"
+    );
+
+    setup.merged("fix-logout", &[]);
+    let question = setup.question(&["clean", "fix-login", "fix-logout", "--idle", "0s"]);
+    let last = question.lines().last().unwrap();
+    assert!(
+        last.starts_with("A yes archives 2 workspaces. Archive them? [y/N]"),
+        "{question}"
+    );
+}

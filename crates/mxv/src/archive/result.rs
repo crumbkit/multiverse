@@ -10,20 +10,10 @@ use super::options::WithYes;
 use crate::calls;
 use crate::rows::LifecycleState;
 
-/// Where one checkout's commit is kept.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct PinRow {
-    /// The checkout's folder.
-    pub(super) folder: String,
-    /// The branch of the checkout, or null for a detached `HEAD`.
-    pub(super) branch: Option<String>,
-    /// The commit that the checkout's `HEAD` named.
-    pub(super) commit: String,
-    /// The repository or mirror that holds the reference.
-    pub(super) repository: String,
-    /// The reference that keeps the commit.
-    pub(super) reference: String,
-}
+mod pins;
+
+pub(super) use pins::PinRow;
+use pins::{local_only, pin_rows};
 
 /// What an archive kept of one checkout besides the commit of its `HEAD`.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -235,6 +225,10 @@ pub(crate) struct ArchiveResult {
     /// What an archive with `--yes` would do otherwise, on a dry run without
     /// it, or null when nothing differs.
     pub(super) with_yes: Option<WithYes>,
+    /// The dated name, such as `triage-2026-12-23`, that the finished
+    /// archive of an earlier workspace of this name has now, or would have
+    /// on a dry run, or null when no such archive held the name.
+    pub(super) earlier_archive: Option<String>,
     /// Whether the result reports a dry run, which changed nothing.
     #[serde(skip)]
     pub(super) planned: bool,
@@ -262,6 +256,12 @@ impl ArchiveResult {
             .collect()
     }
 
+    /// Returns the name that the earlier archive of this name has now, or
+    /// `None`.
+    pub(crate) fn earlier_archive(&self) -> Option<&str> {
+        self.earlier_archive.as_deref()
+    }
+
     /// Returns what the run could not read or finish, one sentence for
     /// each.
     pub(crate) fn warnings(&self) -> &[String] {
@@ -285,6 +285,8 @@ pub(super) struct Done {
     pub(super) warnings: Vec<String>,
     /// The directory to change to.
     pub(super) cd: Option<String>,
+    /// The dated name that the earlier archive of the name took.
+    pub(super) earlier: Option<String>,
 }
 
 /// Returns what the archive keeps of each of `checkouts`, whose
@@ -326,6 +328,7 @@ pub(super) fn result_of(
         restore: calls::line(&calls::restore(archive.name.as_str())),
         cd: done.cd,
         with_yes: None,
+        earlier_archive: done.earlier,
         planned,
         marked: archive.restoring.is_some(),
     }
@@ -339,34 +342,6 @@ pub(super) fn unchanged(archive: &Archive, planned: bool) -> ArchiveResult {
         state: LifecycleState::Unchanged,
         ..result_of(archive, &[], Done::default(), planned)
     }
-}
-
-/// Returns where each checkout's commit is kept.
-fn pin_rows(checkouts: &[ArchivedCheckout]) -> Vec<PinRow> {
-    checkouts
-        .iter()
-        .map(|checkout| PinRow {
-            folder: checkout.folder.clone(),
-            branch: (!checkout.detached).then(|| checkout.branch.clone()),
-            commit: checkout.commit.clone(),
-            repository: checkout.pin_repository().display().to_string(),
-            reference: checkout.pin.clone(),
-        })
-        .collect()
-}
-
-/// Returns each commit that exists only on this machine, with the
-/// checkout's folder in front.
-fn local_only(checkouts: &[ArchivedCheckout]) -> Vec<String> {
-    checkouts
-        .iter()
-        .flat_map(|checkout| {
-            checkout
-                .local_only
-                .iter()
-                .map(|commit| format!("{}: {commit}", checkout.folder))
-        })
-        .collect()
 }
 
 /// Returns the result of a dry run of `plan`.
@@ -394,6 +369,7 @@ pub(super) fn dry_result(
         restore: calls::line(&calls::restore(workspace.name.as_str())),
         cd,
         with_yes: None,
+        earlier_archive: (plan.earlier.as_ref()).map(|earlier| earlier.to.to_string()),
         planned: true,
         marked: false,
     }

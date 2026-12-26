@@ -12,6 +12,7 @@ use crate::runs::{DownOutcome, DownResult, Needed, Runs, WorkspaceLock};
 use crate::workspaces::{Mode, Removal, RemovalOutcome, RemovalPlan, Workspaces};
 
 mod archive;
+mod earlier;
 mod outcome;
 mod repair;
 #[cfg(test)]

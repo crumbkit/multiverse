@@ -286,6 +286,17 @@ fn archived_alone(setup: &Setup) -> WorkspaceName {
     name()
 }
 
+/// Leaves the finished archive that an older mxv wrote, without the
+/// workspace's stable id, beside a newer workspace.
+fn archived_without_an_id_beside_a_newer_workspace(setup: &Setup) -> WorkspaceName {
+    setup.create();
+    let mut archive = setup.archive();
+    archive.workspace_id = None;
+    write_record(setup, &archive);
+    setup.create();
+    name()
+}
+
 fn archived_beside_a_newer_workspace(setup: &Setup) -> WorkspaceName {
     setup.create();
     setup.archive();
@@ -345,6 +356,32 @@ fn stopped_rename_read_by_its_dated_name(setup: &Setup) -> WorkspaceName {
     dated(&stopped_rename(setup, false))
 }
 
+/// Leaves the two records of the move of a finished archive that stopped,
+/// with a newer workspace of the old name when `newer` is true.
+fn stopped_move(setup: &Setup, newer: bool) -> Archive {
+    setup.create();
+    let archive = setup.archive();
+    let mut copy = archive.renamed(&dated(&archive));
+    assert_eq!(copy.state, ArchiveState::Archived);
+    setup.archives.write(&mut copy).unwrap();
+    if newer {
+        setup.create();
+    }
+    archive
+}
+
+fn stopped_move_read_by_its_old_name(setup: &Setup) -> WorkspaceName {
+    stopped_move(setup, false).name
+}
+
+fn stopped_move_read_by_its_dated_name(setup: &Setup) -> WorkspaceName {
+    dated(&stopped_move(setup, false))
+}
+
+fn stopped_move_beside_a_newer_workspace(setup: &Setup) -> WorkspaceName {
+    stopped_move(setup, true).name
+}
+
 fn stopped_rename_beside_a_newer_workspace(setup: &Setup) -> WorkspaceName {
     stopped_rename(setup, true).name
 }
@@ -396,7 +433,13 @@ fn planned_text(planned: Result<ArchivePlanned, Error>) -> String {
         Ok(ArchivePlanned::Ready(plan)) => match &plan.resuming {
             Some(resumed) if resumed.id == plan.id => "resume the existing archive".to_owned(),
             Some(_) => "resume under another archive id".to_owned(),
-            None => "start a new archive".to_owned(),
+            None => match &plan.earlier {
+                Some(earlier) => {
+                    assert_eq!(earlier.to, dated(&earlier.archive));
+                    "move the older archive and start a new one".to_owned()
+                }
+                None => "start a new archive".to_owned(),
+            },
         },
         Ok(ArchivePlanned::Finish(_)) => "finish".to_owned(),
         Ok(ArchivePlanned::Unchanged(_)) => "unchanged".to_owned(),
@@ -432,8 +475,8 @@ fn repaired_text(repaired: Result<Repaired, Error>, old: &str) -> String {
             assert_eq!(from.as_str(), "triage");
             assert_eq!(archive.name, dated(&archive.renamed(&from)));
             // A renamed archive is always one that `mxv archive -w`
-            // finishes, at this version.
-            assert_eq!(archive.state, ArchiveState::Retired);
+            // finishes, at this version, or one that had finished.
+            assert_ne!(archive.state, ArchiveState::Retiring);
             assert_eq!(archive.version, NO_HOST_ARCHIVE_VERSION);
             "rename to the dated name".to_owned()
         }
@@ -706,6 +749,16 @@ const ROWS: &[Row] = &[
         build: archived_beside_a_newer_workspace,
         archives: "healthy",
         workspaces: "healthy",
+        subject: "move the older archive and start a new one",
+        repair: "unchanged, no repair",
+    },
+    Row {
+        case: "archived without a stable id beside a newer workspace",
+        kind: Kind::Clone,
+        pins: Pins::Readable,
+        build: archived_without_an_id_beside_a_newer_workspace,
+        archives: "healthy",
+        workspaces: "healthy",
         subject: "refuse: name taken",
         repair: "unchanged, no repair",
     },
@@ -757,6 +810,36 @@ const ROWS: &[Row] = &[
         archives: "rename unfinished, repair the name",
         workspaces: "healthy",
         subject: "refuse: name taken",
+        repair: "rename to the dated name",
+    },
+    Row {
+        case: "a stopped move of a finished archive read by its old name, with a newer workspace",
+        kind: Kind::Clone,
+        pins: Pins::Readable,
+        build: stopped_move_beside_a_newer_workspace,
+        archives: "rename unfinished, repair the name",
+        workspaces: "healthy",
+        subject: "move the older archive and start a new one",
+        repair: "rename to the dated name",
+    },
+    Row {
+        case: "a stopped move of a finished archive read by its old name, with no workspace",
+        kind: Kind::Clone,
+        pins: Pins::Readable,
+        build: stopped_move_read_by_its_old_name,
+        archives: "rename unfinished, repair the name",
+        workspaces: "rename unfinished, repair the name",
+        subject: "refuse: rename unfinished with the dated name",
+        repair: "rename to the dated name",
+    },
+    Row {
+        case: "a stopped move of a finished archive read by its dated name",
+        kind: Kind::Clone,
+        pins: Pins::Readable,
+        build: stopped_move_read_by_its_dated_name,
+        archives: "rename unfinished, repair another name",
+        workspaces: "rename unfinished, repair another name",
+        subject: "refuse: rename unfinished with the old name",
         repair: "rename to the dated name",
     },
 ];

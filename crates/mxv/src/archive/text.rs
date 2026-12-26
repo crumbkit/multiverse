@@ -226,6 +226,17 @@ impl fmt::Display for ArchiveResult {
         )?;
         let restore = calls::ticked(&calls::restore(&self.name));
         writeln!(formatter, "{restore} brings it back.")?;
+        if let Some(to) = self.earlier_archive.as_deref().map(printable) {
+            let name = printable(&self.name);
+            if self.planned {
+                writeln!(
+                    formatter,
+                    "mxv would give the earlier archive of {name} the name {to}."
+                )?;
+            } else {
+                writeln!(formatter, "The earlier archive of {name} is now {to}.")?;
+            }
+        }
         if let Some(with_yes) = &self.with_yes {
             write!(formatter, "{with_yes}")?;
         }

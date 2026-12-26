@@ -46,8 +46,8 @@ mod tests;
 mod unusable;
 
 pub use admit::{
-    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, DeclaredPaths, FileStatus,
-    TestOutput, Uncommitted, Unkeepable, Unkept, UnkeptKind,
+    ArchiveOptions, ArchivePlan, ArchivePlanned, ArchiveRefusal, DeclaredPaths, EarlierArchive,
+    FileStatus, TestOutput, Uncommitted, Unkeepable, Unkept, UnkeptKind,
 };
 pub(crate) use host_files::Hook;
 pub use host_files::{ArchiveHook, HookError, HostFile, MOST_HOST_FILE_BYTES, MOST_HOST_FILES};

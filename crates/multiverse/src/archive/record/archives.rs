@@ -261,16 +261,22 @@ impl Archives {
     /// into the new one with one rename each, then deletes the old
     /// directory. A run that stops partway leaves a record of the same id
     /// under the new name, and the next run moves the entries that are
-    /// left.
+    /// left. It calls `checkpoint` after the record and after the entries.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Unwritable`] when a record, a move or a deletion
     /// fails, and [`Error::StateUnreadable`] when the old directory cannot
     /// be read.
-    pub(crate) fn rename(&self, archive: &Archive, to: &WorkspaceName) -> Result<Archive, Error> {
+    pub(crate) fn rename(
+        &self,
+        archive: &Archive,
+        to: &WorkspaceName,
+        checkpoint: fn(&str) -> Result<(), Error>,
+    ) -> Result<Archive, Error> {
         let mut renamed = archive.renamed(to);
         self.write(&mut renamed)?;
+        checkpoint("renamed")?;
         let old = self.dir_of(&archive.name);
         let new = self.dir_of(to);
         let unreadable = |source| Error::StateUnreadable {
@@ -286,6 +292,7 @@ impl Archives {
             }
             store::move_aside(&old.join(&name), &new.join(&name))?;
         }
+        checkpoint("entries moved")?;
         delete_directory(&old)?;
         store::sync_dir(&self.dir);
         Ok(renamed)

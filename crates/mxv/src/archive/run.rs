@@ -6,6 +6,7 @@ use multiverse::{
     Git, Lifecycle, Mode, VolumesAsked, Workspace, WorkspaceName, Workspaces, in_quotes, printable,
 };
 
+use super::earlier::warn_if_moved;
 use super::failure::{Asked, Given};
 use super::options::{options, with_yes};
 use super::outsider::{outside_reason, refuse_outsider};
@@ -16,6 +17,7 @@ use super::{ArchiveArgs, ArchiveFailure, and_list, archives, counted, volumes_cl
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::processes;
+use crate::question::ending::{a_yes, declared_paths};
 use crate::run_failures::RunFailure;
 use crate::verbs::{configured, parse_name};
 
@@ -92,7 +94,10 @@ fn question(plan: &ArchivePlan, running: &[String], volumes: &[String]) -> Strin
         text.push_str(&format!(" Warning: {}.", printable(warning)));
     }
     text.push_str(&volumes_clause(volumes));
-    text
+    let paths = declared_paths(plan.removal.manifest.len())
+        .map_or_else(String::new, |paths| format!(" and deletes {paths}"));
+    let does = format!("archives the workspace {}{paths}", workspace.name);
+    format!("{text}\n{}", a_yes(&[does], "Archive it?"))
 }
 
 /// Returns the question of the finish of the archive of the workspace
@@ -157,7 +162,14 @@ pub(crate) fn archive(
         running
     };
     let asked = VolumesAsked::new(volumes).with_units(running.clone());
-    let done = match lifecycle.archive(plan, &asked).map_err(MxvFailure::from)? {
+    let earlier = plan.earlier.clone();
+    let outcome = lifecycle.archive(plan, &asked);
+    if let Some(earlier) = &earlier
+        && !matches!(outcome, Ok(Archived::Done(_)))
+    {
+        warn_if_moved(&records, earlier);
+    }
+    let done = match outcome.map_err(MxvFailure::from)? {
         Archived::Done(done) => *done,
         Archived::Finished(done) => return finished(environment, &name, *done, served),
         Archived::Unchanged(archive) => return archived_already(environment, &archive, served),
@@ -191,6 +203,7 @@ pub(crate) fn archive(
         volumes: done.finished.finish.volumes,
         warnings,
         cd,
+        earlier: done.earlier.map(|name| name.to_string()),
     };
     Ok(Prose::new(result_of(
         &done.finished.archive,

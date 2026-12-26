@@ -12,6 +12,7 @@ workspace may need to act on.
   `Template`, whose field `text` is now `manifest`, hold a manifest to copy as
   a `ManifestCopy`, which carries the permission bits of its file.
   `ManifestCopy::from` takes text alone. `AddOutcome` gains `AddedUnlisted`.
+- multiverse: `RetireDone` gains the field `earlier`.
 
 ### Added
 
@@ -26,6 +27,19 @@ workspace may need to act on.
   - mxv 0.19.0 and earlier refuse the key with `mxv::manifest::unknown_key`.
   - multiverse: `PostgresCollation`, `Service::collation` and
     `PostgresSpec::collations` are new.
+- multiverse: `EarlierArchive` and `ArchivePlan::earlier` are new.
+
+### Changed
+
+- `mxv archive` of a workspace whose name an earlier archive has no longer
+  refuses with `mxv::archive::name_taken`. The earlier archive takes the name
+  `NAME-YYYY-MM-DD`, which the result says and `earlier_archive` holds, and
+  both can be restored. `mxv sweep`, `mxv new`, `mxv clean` and `mxv reclaim`
+  do the same. `mxv list` says "mxv stopped while it moved the
+  archive to its dated name" in place of "a repair stopped ...".
+- The questions of `mxv remove`, `mxv archive` and `mxv clean` end with the
+  name of the workspace, or the number of workspaces, and the number of paths
+  that only a `mxv.toml` declares disposable and that a yes deletes.
 
 ### Fixed
 

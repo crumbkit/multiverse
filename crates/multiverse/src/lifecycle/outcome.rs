@@ -192,6 +192,9 @@ pub struct RetireDone {
     /// Each entry that appeared in a disposable directory after the
     /// measurement and that the archive deleted with it.
     pub late: Vec<String>,
+    /// The dated name that the finished archive of an earlier workspace of
+    /// this name took, or `None` when no such archive held the name.
+    pub earlier: Option<WorkspaceName>,
     /// The finished archive and what its finish deleted.
     pub finished: FinishDone,
 }
