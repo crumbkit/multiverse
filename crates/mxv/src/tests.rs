@@ -1,8 +1,9 @@
 use std::ffi::OsString;
 
+use super::terminal::warning_line;
 use super::{
     KEEPER_WORDS, POSTGRES_WORDS, PROVISION_WORDS, SERVICES_WORDS, is_keeper, is_postgres,
-    is_provisioner, is_services, warning_line,
+    is_provisioner, is_services,
 };
 
 /// A predicate that reports whether a whole command line starts one of

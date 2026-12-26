@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use multiverse::file_schema;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 
-use super::{HIGHEST_PORT, LOWEST_PORT};
+use super::values::{HIGHEST_PORT, LOWEST_PORT};
 
 /// The file `config.toml`, whose JSON Schema this type gives.
 pub(crate) struct ConfigFile;

@@ -9,23 +9,27 @@
 //! goes in any case. A command that only a person can answer, such as `mxv
 //! grant`, is a step for that person.
 
-use std::fmt;
+use crumbkit::{Call, Code, Recovery, Then};
 
-use crumbkit::{Call, Code, Failure, Field, Recovery, Then};
-
-use crate::archive::failure::{ARCHIVE_GOES, Given, goes};
-use crate::cli::{CleanArgs, RemoveArgs, Verb};
+use crate::archive::failure::{Given, goes};
+use crate::cli::Verb;
 use crate::environment::Environment;
-use crate::failures::removal::REMOVED_TOO;
 use crate::failures::steps::Steps;
 use crate::failures::{
-    GRANTS_BUSY, KEYCHAIN_REFUSED, MIRROR_LOCKED, RemoveFlags, WORKSPACE_BUSY, WORKSPACE_CHANGED,
+    GRANTS_BUSY, KEYCHAIN_REFUSED, MIRROR_LOCKED, WORKSPACE_BUSY, WORKSPACE_CHANGED,
     WORKSPACE_NOT_FOUND, WORKSPACE_STATE_CHANGED,
 };
-use crate::grants::GrantArgs;
-use crate::proxy::{ForwardCommand, ProxyCommand};
-use crate::reclaim::{Need, ReclaimArgs};
-use crate::repair::RepairArgs;
+
+mod consequences;
+mod told;
+mod verbs;
+
+use self::consequences::SWEEP_GOES;
+pub(crate) use self::consequences::{
+    CONTAINER_GOES, FORWARD_ALLOWS, REPAIR_GOES, SWEPT_FIRST, TRUST_ALLOWS, UNFORWARD_ALLOWS,
+    grant_allows, orphans_goes,
+};
+use self::told::Told;
 
 /// The command that the caller typed, without `--yes`.
 #[derive(Debug, PartialEq, Eq)]
@@ -143,35 +147,6 @@ impl Caller {
         }
     }
 
-    /// Returns the caller of the removal that `args` name.
-    fn remove(args: &RemoveArgs) -> Self {
-        if args.archived {
-            let volumes = if args.delete_volumes {
-                ", and its docker volumes with the data in them"
-            } else {
-                ""
-            };
-            return Self::Deletes {
-                words: chosen(&[
-                    (true, "remove"),
-                    (true, "--archived"),
-                    (true, &args.name),
-                    (args.delete_volumes, "--delete-volumes"),
-                ]),
-                goes: format!("{ARCHIVE_GOES}{volumes}"),
-                loses: true,
-                always: None,
-            };
-        }
-        let flags = RemoveFlags::new(args, false);
-        Self::Deletes {
-            words: flags.words(&args.name),
-            goes: flags.goes(),
-            loses: flags.loses(),
-            always: Some(REMOVED_TOO.to_owned()),
-        }
-    }
-
     /// Returns the caller of `words`, which deletes `goes` in any case, and
     /// more than an archive keeps when `loses`.
     fn asked(words: Vec<String>, goes: String, loses: bool) -> Self {
@@ -180,94 +155,6 @@ impl Caller {
             always: Some(goes.clone()),
             goes,
             loses,
-        }
-    }
-
-    /// Returns the caller of the repair that `args` name.
-    fn repair(args: &RepairArgs) -> Self {
-        let Some(name) = &args.name else {
-            return Self::Deletes {
-                words: chosen(&[
-                    (true, "repair"),
-                    (true, "--orphans"),
-                    (args.delete_aside, "--delete-aside"),
-                    (args.delete_volumes, "--delete-volumes"),
-                ]),
-                goes: orphans_goes(args.delete_aside, args.delete_volumes),
-                loses: true,
-                always: None,
-            };
-        };
-        let words = chosen(&[(true, "repair"), (true, name)]);
-        Self::asked(words, REPAIR_GOES.to_owned(), false)
-    }
-
-    /// Returns the caller of the clean that `args` name.
-    fn clean(args: &CleanArgs) -> Self {
-        if args.over_limit && !args.disposable {
-            return Self::Safe;
-        }
-        let mut words = chosen(&[
-            (true, "clean"),
-            (args.all, "--all"),
-            (args.over_limit, "--over-limit"),
-        ]);
-        words.extend(args.names.iter().cloned());
-        add_age(&mut words, args.idle, args.disposable);
-        let archived = if args.over_limit {
-            ""
-        } else {
-            ", the directory of each merged or idle workspace that it archives, whose work the archive keeps, and the docker volumes of each merged one with the data in them"
-        };
-        let goes = format!("{}{archived}", disposable_goes(args.disposable));
-        Self::asked(words, goes, args.disposable)
-    }
-
-    /// Returns the caller of the reclaim that `args` name. One of memory
-    /// only stops units.
-    fn reclaim(args: &ReclaimArgs) -> Self {
-        let Need::Disk(bytes) = args.need else {
-            return Self::Safe;
-        };
-        let mut words = chosen(&[(true, "reclaim"), (true, "--need")]);
-        words.push(format!("disk={bytes}B"));
-        add_age(&mut words, args.idle, args.disposable);
-        let goes = format!(
-            "{}, and the directory of each idle workspace that it archives, whose work the archive keeps",
-            disposable_goes(args.disposable)
-        );
-        Self::asked(words, goes, args.disposable)
-    }
-
-    /// Returns the caller of `mxv proxy` with `command`.
-    fn proxy(command: &ProxyCommand) -> Self {
-        let (words, allows): (&[&str], _) = match command {
-            ProxyCommand::Trust => (&["proxy", "trust"], TRUST_ALLOWS),
-            ProxyCommand::Install => (&["proxy", "install"], TRUST_ALLOWS),
-            ProxyCommand::Forward {
-                command: ForwardCommand::Install,
-            } => (&["proxy", "forward", "install"], FORWARD_ALLOWS),
-            ProxyCommand::Forward {
-                command: ForwardCommand::Remove,
-            } => (&["proxy", "forward", "remove"], UNFORWARD_ALLOWS),
-            ProxyCommand::Status
-            | ProxyCommand::Start
-            | ProxyCommand::Stop
-            | ProxyCommand::Check => return Self::Safe,
-        };
-        Self::Asks {
-            words: words.iter().map(|word| (*word).to_owned()).collect(),
-            allows,
-        }
-    }
-
-    /// Returns the caller of the grant that `args` name.
-    fn grant(args: &GrantArgs) -> Self {
-        let mut words = chosen(&[(true, "grant"), (args.all, "--all")]);
-        words.extend(args.workspaces.iter().cloned());
-        Self::Asks {
-            words,
-            allows: grant_allows(args.all),
         }
     }
 
@@ -358,17 +245,6 @@ fn changed(code: Code<'_>) -> bool {
     .contains(&code)
 }
 
-/// Returns what a person allows with `mxv grant`, of every live workspace
-/// when `all`. A grant is of a repository, so it covers more than the
-/// workspace that asked for it.
-pub(crate) const fn grant_allows(all: bool) -> &'static str {
-    if all {
-        "the command lists what the units and tasks of the repositories of every live workspace ask for, and asks that person to grant all of it, and each grant covers every workspace of its repository, later ones included"
-    } else {
-        "the command lists what the units and tasks of the repositories of the workspaces that it names ask for, and asks that person to grant it, and each grant covers every workspace of its repository, later ones included"
-    }
-}
-
 /// Returns the words beside a retry of a command that deletes `goes`.
 pub(crate) fn also(goes: &str) -> String {
     format!("the same command also deletes {goes}")
@@ -379,60 +255,8 @@ fn check(goes: &str) -> String {
     format!("check that you can do without what goes, because the command deletes {goes}")
 }
 
-/// What each start and stop of units loses. docker makes a new container for
-/// each start, so an agent runs these commands and knows it.
-pub(crate) const CONTAINER_GOES: &str =
-    "a container that the command stops or starts loses what it holds outside a named volume";
-
 /// What a held lock asks of a command that says more than a bare retry.
 const OTHER_DONE: &str = "wait until the other command has finished";
-
-/// What a sweep of merged workspaces deletes.
-const SWEEP_GOES: &str = "the directory, the build output and the docker volumes, with the data in them, of each merged workspace, whose commits and uncommitted work its archive keeps";
-
-/// What `mxv new` deletes, which sweeps first.
-pub(crate) const SWEPT_FIRST: &str = "unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them";
-
-/// What the repair of the records of one name can delete.
-pub(crate) const REPAIR_GOES: &str = "what its dry run names: the record, the pins and the copies of ignored files of an archive that it abandons or that a restore rebuilt, or what a stopped restore made";
-
-/// What a person allows with `mxv proxy trust`.
-pub(crate) const TRUST_ALLOWS: &str = "the command asks that person to let this machine trust the certificate authority of mxv's proxy, for every app";
-/// What a person allows with `mxv proxy forward install`.
-pub(crate) const FORWARD_ALLOWS: &str = "the command asks that person for the password of sudo and installs mxv-forward as root, which passes ports 80 and 443 of this machine to mxv's proxy";
-/// What a person allows with `mxv proxy forward remove`.
-pub(crate) const UNFORWARD_ALLOWS: &str = "the command asks that person for the password of sudo and removes mxv-forward, which passes ports 80 and 443 of this machine to mxv's proxy";
-
-/// Returns what `mxv repair --orphans` deletes, with `--delete-aside` when
-/// `aside` and with `--delete-volumes` when `volumes`.
-pub(crate) fn orphans_goes(aside: bool, volumes: bool) -> String {
-    let volumes = if volumes {
-        ", docker data volumes included"
-    } else {
-        ""
-    };
-    let aside = if aside {
-        ", and each archive that a repair moved aside, with the only copies of its files"
-    } else {
-        ""
-    };
-    format!(
-        "everything that no record names, service data and what other removed workspaces left included{volumes}{aside}"
-    )
-}
-
-/// Returns what a clean deletes, with the paths that only a repository
-/// declares disposable when `disposable`.
-fn disposable_goes(disposable: bool) -> String {
-    let declared = if disposable {
-        " and each path that only a repository's mxv.toml declares disposable"
-    } else {
-        ""
-    };
-    format!(
-        "the disposable directories, such as target/ and node_modules/{declared}, of each workspace that its dry run names"
-    )
-}
 
 /// Adds `--idle` with `idle` and `--disposable` to `words` when the caller
 /// gave them.
@@ -481,55 +305,4 @@ fn repeated(step: Recovery, why: &str, then: Then) -> Recovery {
         return Recovery::Run(call.clone());
     }
     Recovery::after(repair, then)
-}
-
-/// A failure with the steps for its caller.
-#[derive(Debug)]
-struct Told {
-    /// The failure.
-    error: crumbkit::Error,
-    /// Its steps.
-    steps: Steps,
-}
-
-impl fmt::Display for Told {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.error.fmt(formatter)
-    }
-}
-
-impl std::error::Error for Told {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.error.source()
-    }
-}
-
-impl Failure for Told {
-    fn code(&self) -> Code<'_> {
-        self.error.failure().code()
-    }
-
-    fn causes(&self) -> Vec<String> {
-        self.error.failure().causes()
-    }
-
-    fn recovery(&self) -> Recovery {
-        self.steps.recovery.clone()
-    }
-
-    fn alternatives(&self) -> Vec<Recovery> {
-        self.steps.alternatives.clone()
-    }
-
-    fn fields(&self) -> Vec<Field<'_>> {
-        self.error.failure().fields()
-    }
-
-    fn url(&self) -> Option<&str> {
-        self.error.failure().url()
-    }
-
-    fn sentence(&self) -> Option<&'static str> {
-        self.error.failure().sentence()
-    }
 }

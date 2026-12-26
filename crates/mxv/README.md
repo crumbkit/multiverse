@@ -4379,8 +4379,8 @@ folder.
 
 ## Environment
 
-mxv depends on these variables, and `VARIABLES` in `src/environment.rs`
-holds the same catalog. mxv finds the base directories with etcetera's base
+mxv depends on these variables, and `VARIABLES` in
+`src/environment/variables.rs` holds the same catalog. mxv finds the base directories with etcetera's base
 strategy, as crumbkit does, so an `XDG_*_HOME` variable that is unset, empty
 or relative falls back to its default below the home directory.
 
