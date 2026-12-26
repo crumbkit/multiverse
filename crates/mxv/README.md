@@ -4181,15 +4181,30 @@ other selection, and no other command deletes an archive by its age.
 An archive goes as `mxv remove --archived NAME --delete-volumes` deletes it: its
 record, its pins, its private tar of ignored files, the workspace's docker
 volumes and service data, and the secrets that mxv saved for it. `mxv restore`
-cannot bring it back. One question names every archive with its age, and above
-that line each docker volume, the service data when there is some, and each
-ignored file that goes; of more than ten ignored files of an archive it names
-five and counts the others. mxv reads no Keychain before it deletes, so it cannot
-say beforehand whether an archive has saved secrets; afterwards the result counts
-those that it deleted. `--yes` answers the question. With it, and with
-`--dry-run`, which deletes nothing, mxv prints the same lines. The rows are
-`deleted` or `would_delete`, with the bytes that the archive's files and service
-data take, and `kept` with the reason. The size of a docker volume is not
+cannot bring it back. One question names every archive with its age, and below it
+each docker volume, the service data when there is some, and each ignored file
+that goes; of more than ten ignored files of an archive it names five and counts
+the others:
+
+```
+Archived more than 30 days ago, to be deleted for good:
+
+  spike, archived 34 days ago
+    docker volume "phase-2b91.data"
+    service data, such as its local databases
+    ignored file "app/.env"
+
+Secrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.
+
+Delete 1 archive? [y/N]
+```
+
+mxv reads no Keychain before it deletes, so it cannot say beforehand whether an
+archive has saved secrets; afterwards the result counts those that it deleted.
+`--yes` answers the question. With it, and with `--dry-run`, which deletes
+nothing, mxv prints a line for each archive and the same things below it. The
+rows are `deleted` or `would_delete`, with the bytes that the archive's files and
+service data take, and `kept` with the reason. The size of a docker volume is not
 counted.
 
 An archive never expires while it holds work found nowhere else:

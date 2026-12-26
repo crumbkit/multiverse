@@ -18,7 +18,7 @@ use crate::rows::text_of_problem;
 pub(crate) const WITH_EACH: &str = "its pins, docker volumes, ignored files and service data, and the secrets saved for its workspace in the login Keychain";
 
 /// The line of an archive that has service data.
-const SERVICE_DATA: &str = "  service data, such as its local databases";
+const SERVICE_DATA: &str = "service data, such as its local databases";
 
 /// Returns the line of a dry run and of a run with `--yes` that names what
 /// goes with each archive. mxv reads no Keychain before it deletes, so no line
@@ -57,6 +57,30 @@ fn age_text(age: Duration) -> String {
         .find(|(_, unit)| seconds >= *unit)
         .unwrap_or(&("s", 1));
     format!("{}{name}", seconds / unit)
+}
+
+/// Returns `length` as the question writes it: whole days in words, such as
+/// `34 days`, and any other length as [`length`] gives it.
+fn in_words(whole: Duration) -> String {
+    let (seconds, (_, day)) = (whole.as_secs(), UNITS[0]);
+    match seconds / day {
+        1.. if seconds.is_multiple_of(day) => counted_days(seconds / day),
+        _ => length(whole),
+    }
+}
+
+/// Returns `age` as the question writes it: in days, or below a day as
+/// [`age_text`] gives it.
+fn age_in_words(age: Duration) -> String {
+    match age.as_secs() / UNITS[0].1 {
+        0 => age_text(age),
+        days => counted_days(days),
+    }
+}
+
+/// Returns `days` with its unit in words.
+fn counted_days(days: u64) -> String {
+    format!("{days} {}", if days == 1 { "day" } else { "days" })
 }
 
 /// Returns the reason of the row of an archive that is `age` old and that the
@@ -252,60 +276,72 @@ pub(super) fn ignored(archive: &Archive) -> Vec<String> {
         .collect()
 }
 
-/// Returns a line for each archive of `due`, and below it each docker volume,
-/// its service data when it has some, and the ignored files. Of many ignored
-/// files it names the first few and counts the others.
+/// Returns a line for each thing that goes with `one`: each docker volume, its
+/// service data when it has some, and the ignored files. Of many ignored files
+/// it names the first few and counts the others.
+fn goes_with(one: &Due) -> Vec<String> {
+    let ignored = ignored(&one.archive);
+    let mut lines: Vec<String> = one
+        .volumes
+        .iter()
+        .map(|volume| format!("docker volume {}", in_quotes(volume)))
+        .collect();
+    if one.services.is_some() {
+        lines.push(SERVICE_DATA.to_owned());
+    }
+    let shown = most_of(ignored.len());
+    lines.extend(
+        ignored
+            .iter()
+            .take(shown)
+            .map(|path| format!("ignored file {}", in_quotes(path))),
+    );
+    if ignored.len() > shown {
+        lines.push(format!("and {} more ignored files", ignored.len() - shown));
+    }
+    lines
+}
+
+/// Returns a line for each archive of `due`, and below it what goes with it,
+/// for a dry run and for a run with `--yes`.
 pub(super) fn details(due: &[&Due], retain: Duration) -> Vec<String> {
     let mut lines = Vec::new();
     for one in due {
-        let ignored = ignored(&one.archive);
         lines.push(format!(
             "{}: {}",
             one.archive.name,
             expired(one.age, retain)
         ));
-        lines.extend(
-            one.volumes
-                .iter()
-                .map(|volume| format!("  docker volume {}", in_quotes(volume))),
-        );
-        if one.services.is_some() {
-            lines.push(SERVICE_DATA.to_owned());
-        }
-        let shown = most_of(ignored.len());
-        lines.extend(
-            ignored
-                .iter()
-                .take(shown)
-                .map(|path| format!("  ignored file {}", in_quotes(path))),
-        );
-        if ignored.len() > shown {
-            lines.push(format!(
-                "  and {} more ignored files",
-                ignored.len() - shown
-            ));
-        }
+        lines.extend(goes_with(one).iter().map(|line| format!("  {line}")));
     }
     lines
 }
 
 /// Returns the question that `mxv clean --expire` asks before it deletes
-/// `due`.
+/// `due`: a block for each archive with what goes with it, and last the short
+/// line that asks.
 pub(super) fn question(due: &[&Due], retain: Duration) -> String {
-    let names: Vec<String> = due
-        .iter()
-        .map(|one| format!("{} (archived {} ago)", one.archive.name, age_text(one.age)))
-        .collect();
-    let (archives, its, workspaces, them) = if names.len() == 1 {
-        ("archive", "its", "workspace", "it")
-    } else {
-        ("archives", "their", "workspaces", "them")
-    };
-    let mut lines = details(due, retain);
+    let mut lines = vec![
+        format!(
+            "Archived more than {} ago, to be deleted for good:",
+            in_words(retain)
+        ),
+        String::new(),
+    ];
+    for one in due {
+        lines.push(format!(
+            "  {}, archived {} ago",
+            one.archive.name,
+            age_in_words(one.age)
+        ));
+        lines.extend(goes_with(one).iter().map(|line| format!("    {line}")));
+        lines.push(String::new());
+    }
+    lines.push("Secrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.".to_owned());
+    lines.push(String::new());
     lines.push(format!(
-        "Delete the {archives} {}, older than retain ({}), with {its} pins, docker volumes and service data, and the secrets saved for {its} {workspaces} in the login Keychain? `mxv restore` cannot bring {them} back afterwards.",
-        and_list(&names),
-        length(retain)
+        "Delete {}?",
+        counted(due.len(), "archive", "archives")
     ));
     lines.join("\n")
 }

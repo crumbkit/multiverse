@@ -5,6 +5,27 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Added
+
+- `mxv clean --expire` deletes each archive older than the config file's new
+  `retain`, which is 30 days unless the file sets it, after one question. `mxv
+  restore` cannot bring such an archive back. `mxv clean --all` deletes no
+  archive and says how many are past `retain`. An archive that holds work found
+  nowhere else never expires. `mxv list --archived` shows when each archive
+  expires.
+  - `mxv clean --json` has the new states `deleted` and `would_delete` and the
+    new fields `volumes`, `ignored`, `services` and `secrets`, and `mxv list --json` the new field
+    `expires`.
+  - multiverse: `Lifecycle::expire_archive`, `unexpired`, `expiry_records` and
+    `archive_bytes`, `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,
+    `KnowsOrigin` and `ArchiveRecords::other_half` are new.
+
+### Fixed
+
+- `mxv remove --archived` and `mxv restore` refuse while a record that cannot be
+  read could be the other half of a stopped move of the archive to its dated
+  name. Before, a removal deleted the pins and the files of both.
+
 ## [0.20.0] - 2026-12-26
 
 ### Breaking
@@ -20,18 +41,6 @@ workspace may need to act on.
 
 ### Added
 
-- `mxv clean --expire` deletes each archive older than the config file's new
-  `retain`, which is 30 days unless the file sets it, after one question. `mxv
-  restore` cannot bring such an archive back. `mxv clean --all` deletes no
-  archive and says how many are past `retain`. An archive that holds work found
-  nowhere else never expires. `mxv list --archived` shows when each archive
-  expires.
-  - `mxv clean --json` has the new states `deleted` and `would_delete` and the
-    new fields `volumes`, `ignored`, `services` and `secrets`, and `mxv list --json` the new field
-    `expires`.
-  - multiverse: `Lifecycle::expire_archive`, `unexpired`, `expiry_records` and
-    `archive_bytes`, `Held`, `Unexpired`, `Expired`, `ExpiryRecords`,
-    `KnowsOrigin` and `ArchiveRecords::other_half` are new.
 - A postgres service in `mxv.toml` can name `collation = "en_US.UTF-8"`, and
   `mxv up` then creates its database so that it sorts text as a server with
   that locale does, instead of by its bytes. The order comes from ICU and is
@@ -78,9 +87,6 @@ workspace may need to act on.
 
 ### Fixed
 
-- `mxv remove --archived` and `mxv restore` refuse while a record that cannot be
-  read could be the other half of a stopped move of the archive to its dated
-  name. Before, a removal deleted the pins and the files of both.
 - `mxv clean --dry-run` keeps a merged workspace that a process outside phase
   works in, as the run does, and the question leaves it out.
 - A kept row of `mxv clean` names the merged check that failed, such as a

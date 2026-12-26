@@ -81,18 +81,44 @@ fn the_reasons_give_ages_in_days_so_the_age_and_retain_differ() {
 }
 
 #[test]
-fn the_question_is_the_approved_line_under_what_goes_with_each_archive() {
-    let (spike, billing) = (due("spike", 34, 0, &[]), due("billing", 41, 0, &[]));
-    assert_eq!(
-        words::question(&[&spike, &billing], DAY * 30),
-        "spike: archived 34d ago, longer than retain (30d)\nbilling: archived 41d ago, longer than retain (30d)\nDelete the archives spike (archived 34d ago) and billing (archived 41d ago), older than retain (30d), with their pins, docker volumes and service data, and the secrets saved for their workspaces in the login Keychain? `mxv restore` cannot bring them back afterwards."
-    );
-    let mut spike = due("spike", 34, 2, &["mxv-2b91-db", "mxv-2b91-redis"]);
+fn the_question_names_what_goes_with_each_archive_and_ends_with_their_number() {
+    let mut spike = due("spike", 34, 1, &["phase-2b91.data"]);
     spike.services = Some("/data/mxv/services/0123".into());
     assert_eq!(
         words::question(&[&spike], DAY * 30),
-        "spike: archived 34d ago, longer than retain (30d)\n  docker volume \"mxv-2b91-db\"\n  docker volume \"mxv-2b91-redis\"\n  service data, such as its local databases\n  ignored file \"app/.env.0\"\n  ignored file \"app/.env.1\"\nDelete the archive spike (archived 34d ago), older than retain (30d), with its pins, docker volumes and service data, and the secrets saved for its workspace in the login Keychain? `mxv restore` cannot bring it back afterwards."
+        "Archived more than 30 days ago, to be deleted for good:\n\n  spike, archived 34 days ago\n    docker volume \"phase-2b91.data\"\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 1 archive?"
     );
+    let billing = due("billing", 41, 0, &[]);
+    assert_eq!(
+        words::question(&[&billing, &spike], DAY * 30),
+        "Archived more than 30 days ago, to be deleted for good:\n\n  billing, archived 41 days ago\n\n  spike, archived 34 days ago\n    docker volume \"phase-2b91.data\"\n    service data, such as its local databases\n    ignored file \"app/.env.0\"\n\nSecrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.\n\nDelete 2 archives?"
+    );
+}
+
+#[test]
+fn the_question_writes_whole_days_out_and_other_lengths_in_the_form_of_retain() {
+    let first_lines = |age, retain| {
+        let mut spike = due("spike", 0, 0, &[]);
+        spike.age = age;
+        let question = words::question(&[&spike], retain);
+        let lines: Vec<&str> = question.lines().collect();
+        (lines[0].to_owned(), lines[2].to_owned())
+    };
+    let hour = DAY / 24;
+    for (age, retain, first, archive) in [
+        (DAY + hour, DAY, "1 day", "1 day"),
+        (DAY * 9 + hour, DAY * 7, "7 days", "9 days"),
+        (DAY * 2, DAY + DAY / 2, "36h", "2 days"),
+        (hour * 5, hour, "1h", "5h"),
+    ] {
+        assert_eq!(
+            first_lines(age, retain),
+            (
+                format!("Archived more than {first} ago, to be deleted for good:"),
+                format!("  spike, archived {archive} ago")
+            )
+        );
+    }
 }
 
 #[test]
@@ -102,6 +128,11 @@ fn of_many_ignored_files_the_question_names_the_first_few_and_counts_the_others(
     assert_eq!(lines.len(), 7, "{lines:?}");
     assert_eq!(lines[5], "  ignored file \"app/.env.4\"");
     assert_eq!(lines[6], "  and 61 more ignored files");
+    let question = words::question(&[&spike], DAY * 30);
+    let lines: Vec<&str> = question.lines().skip(3).take(6).collect();
+    assert_eq!(lines[0], "    ignored file \"app/.env.0\"");
+    assert_eq!(lines[4], "    ignored file \"app/.env.4\"");
+    assert_eq!(lines[5], "    and 61 more ignored files");
 }
 
 /// Returns one value of each [`Held`]. The `match` fails to compile when one

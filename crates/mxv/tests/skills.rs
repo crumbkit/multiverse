@@ -191,11 +191,14 @@ fn the_spring_clean_skill_passes_expire_only_in_the_step_that_needs_the_persons_
         "Say that the secrets saved for the workspace of each archive go too.",
         "Run `mxv clean --expire --yes` only when the person asked in this session to delete the archives the dry run showed.",
         "Otherwise, tell the person to run `mxv clean --expire` in their own terminal, where mxv asks them before it deletes the archives.",
-        "Once the person has agreed, run `mxv clean --expire --dry-run` again directly before `mxv clean --expire --yes`. When it would delete an archive that the person did not agree to delete, show it and ask again before you delete anything.",
+        "Once the person has agreed, run `mxv clean --expire --dry-run` again. When it would delete only archives that the person agreed to, run `mxv clean --expire --yes` directly after it.",
+        "When it would also delete another archive, do not ask again and do not run that command. Run `mxv remove --archived NAME --delete-volumes --yes` for each archive that the person agreed to and that this dry run would delete. Leave the other archive, and name it in your report.",
+        "An archive that the person agreed to and that this dry run keeps stays. Report its reason, and never delete it with `mxv remove --archived`.",
     ] {
         assert!(third.contains(line), "{line}: {third}");
     }
     assert_eq!(joined.matches("--expire --yes").count(), 2, "{joined}");
+    assert!(!third.contains("ask again before"), "{third}");
     assert!(
         after.contains(
             "name the archives older than retain that wait for the person's yes, and their size"

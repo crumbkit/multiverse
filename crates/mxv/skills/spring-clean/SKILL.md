@@ -40,10 +40,15 @@ Clean when one of these holds:
    `mxv clean --expire` in their own terminal, where mxv asks them before it
    deletes the archives.
 
-   Once the person has agreed, run `mxv clean --expire --dry-run` again directly
-   before `mxv clean --expire --yes`. When it would delete an archive that the
-   person did not agree to delete, show it and ask again before you delete
-   anything.
+   Once the person has agreed, run `mxv clean --expire --dry-run` again. When it
+   would delete only archives that the person agreed to, run
+   `mxv clean --expire --yes` directly after it. When it would also delete
+   another archive, do not ask again and do not run that command. Run
+   `mxv remove --archived NAME --delete-volumes --yes` for each archive that the
+   person agreed to and that this dry run would delete. Leave the other archive,
+   and name it in your report. An archive that the person agreed to and that this
+   dry run keeps stays. Report its reason, and never delete it with
+   `mxv remove --archived`.
 
    Delete another archive or the data that `mxv repair --orphans` lists only
    when the person asked for that deletion in this session. Run

@@ -14,8 +14,16 @@ use crate::support::{PATH, git};
 /// The seconds of a day.
 const DAY: u64 = 24 * 60 * 60;
 
-/// The question of the approved mockup for one archive.
-const QUESTION: &str = "Delete the archive spike (archived 34d ago), older than retain (30d), with its pins, docker volumes and service data, and the secrets saved for its workspace in the login Keychain? `mxv restore` cannot bring it back afterwards.";
+/// The question for the archive `spike` alone, as the owner approved it.
+const QUESTION: &str = "Archived more than 30 days ago, to be deleted for good:
+
+  spike, archived 34 days ago
+    service data, such as its local databases
+    ignored file \"app/.env\"
+
+Secrets saved for these workspaces in the login Keychain are deleted too. `mxv restore` cannot bring them back.
+
+Delete 1 archive?";
 
 /// The line of a dry run and of a run with `--yes` that names what goes with
 /// every archive.
@@ -258,9 +266,7 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
     let (question, rest) = setup.answered("n", &["clean", "--expire"], &[]);
 
     let shown = question.replace("\r\n", "\n");
-    let whole = format!(
-        "spike: archived 34d ago, longer than retain (30d)\n  service data, such as its local databases\n  ignored file \"app/.env\"\n{QUESTION} [y/N]"
-    );
+    let whole = format!("{QUESTION} [y/N]");
     assert!(shown.contains(&whole), "{shown}");
     assert!(!shown.contains("young"), "{shown}");
     assert_eq!(setup.kept(), before, "{rest}");
@@ -281,6 +287,44 @@ fn clean_expire_deletes_an_archive_older_than_retain_after_the_question() {
     assert!(!rest.contains(WITH_EACH), "{rest}");
     assert!(!setup.pins().contains(&id), "{}", setup.pins());
     assert!(!setup.pins().is_empty(), "the pins of young stay");
+}
+
+#[test]
+fn removing_an_archive_with_its_volumes_deletes_what_the_expiry_deletes() {
+    // The spring-clean skill deletes the archives that the person agreed to
+    // with `mxv remove --archived` when another one has expired meanwhile.
+    for args in [
+        &["clean", "--expire", "--yes"][..],
+        &["remove", "--archived", "spike", "--delete-volumes", "--yes"],
+    ] {
+        let setup = Setup::new();
+        setup.expired(&[("spike", 34), ("young", 29)]);
+        let id = setup.ran_containers("spike");
+        let volume = setup.docker(&id, "nobody");
+        let (services, secrets) = setup.data_and_secrets("spike");
+        let archive = setup.read_record("spike")["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let tar = setup.root().join("data/mxv/archives").join(&archive);
+        assert!(tar.join("ignored.tar").is_file());
+
+        let (exit, printed) = setup.text(args);
+
+        assert_eq!(exit, 0, "{args:?}: {printed}");
+        assert_eq!(setup.archived(), ["young"], "{args:?}");
+        let calls = setup.docker_calls();
+        assert!(
+            calls
+                .lines()
+                .any(|call| call.starts_with("volume rm") && call.ends_with(&volume)),
+            "{args:?}: {calls}"
+        );
+        for gone in [&tar, &services, &secrets] {
+            assert!(!gone.exists(), "{args:?}: {}", gone.display());
+        }
+        assert!(!setup.pins().contains(&archive), "{args:?}");
+    }
 }
 
 #[test]
