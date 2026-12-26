@@ -1253,16 +1253,16 @@ mxv/src/needed/row.rs | value | 1 | needed.consumer
 mxv/src/needed/row.rs | value | 2 | other:?
 mxv/src/needed/row.rs | value | 1 | row.consumer
 mxv/src/needed/row.rs | name | 1 | row.need.name
-mxv/src/needs.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"add", &"origin"], EXAMPLE_URL, "remote add origin" )
-mxv/src/needs.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"set-url", &"origin"], EXAMPLE_URL, "remote set-url origin" )
-mxv/src/needs.rs | value | 1 | line
 mxv/src/needs.rs | name | 2 | need.name
-mxv/src/needs.rs | words | 1 | place
-mxv/src/needs.rs | words | 1 | refusal
-mxv/src/needs.rs | name | 1 | self.code
-mxv/src/needs.rs | words | 1 | self.message
-mxv/src/needs.rs | words | 1 | warning.line_text()
+mxv/src/needs/failure.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"add", &"origin"], EXAMPLE_URL, "remote add origin" )
+mxv/src/needs/failure.rs | words | 1 | crate::command::git_in( Path::new(dir), &[&"remote", &"set-url", &"origin"], EXAMPLE_URL, "remote set-url origin" )
+mxv/src/needs/failure.rs | words | 1 | refusal
 mxv/src/needs/met.rs | value | 1 | deployed.folder
+mxv/src/needs/row.rs | value | 1 | line
+mxv/src/needs/row.rs | words | 1 | place
+mxv/src/needs/row.rs | name | 1 | self.code
+mxv/src/needs/row.rs | words | 1 | self.message
+mxv/src/needs/row.rs | words | 1 | warning.line_text()
 mxv/src/next.rs | words | 1 | RemoveFlags::default().goes()
 mxv/src/next.rs | words | 5 | about
 mxv/src/next.rs | words | 1 | first
