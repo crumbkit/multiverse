@@ -277,19 +277,19 @@ multiverse/src/manifest/command.rs | words | 1 | article
 multiverse/src/manifest/command.rs | words | 2 | holder
 multiverse/src/manifest/command.rs | words | 2 | key
 multiverse/src/manifest/deployed.rs | words | 1 | &self.text
-multiverse/src/manifest/deployed.rs | value | 1 | crate::lookup::checkout_prefix(folder)
-multiverse/src/manifest/deployed.rs | number | 1 | deployed.line
 multiverse/src/manifest/deployed.rs | number | 1 | first.line
-multiverse/src/manifest/deployed.rs | value | 3 | folder
-multiverse/src/manifest/deployed.rs | words | 1 | hint
-multiverse/src/manifest/deployed.rs | value | 1 | key
-multiverse/src/manifest/deployed.rs | name | 1 | name
-multiverse/src/manifest/deployed.rs | value | 1 | name.strip_prefix(&format!("{}-", crate::lookup::checkout_prefix(folder))) .unwrap_or(name)
 multiverse/src/manifest/deployed.rs | name | 1 | names.join(", ")
-multiverse/src/manifest/deployed.rs | words | 4 | reason
-multiverse/src/manifest/deployed.rs | words | 3 | table_name(&deployed.folder)
-multiverse/src/manifest/deployed.rs | words | 1 | table_name(&other)
-multiverse/src/manifest/deployed.rs | words | 5 | table_name(name)
+multiverse/src/manifest/deployed/check.rs | value | 1 | crate::lookup::checkout_prefix(folder)
+multiverse/src/manifest/deployed/check.rs | number | 1 | deployed.line
+multiverse/src/manifest/deployed/check.rs | value | 3 | folder
+multiverse/src/manifest/deployed/check.rs | words | 1 | hint
+multiverse/src/manifest/deployed/check.rs | value | 1 | key
+multiverse/src/manifest/deployed/check.rs | name | 1 | name
+multiverse/src/manifest/deployed/check.rs | value | 1 | name.strip_prefix(&format!("{}-", crate::lookup::checkout_prefix(folder))) .unwrap_or(name)
+multiverse/src/manifest/deployed/check.rs | words | 4 | reason
+multiverse/src/manifest/deployed/check.rs | words | 3 | table_name(&deployed.folder)
+multiverse/src/manifest/deployed/check.rs | words | 1 | table_name(&other)
+multiverse/src/manifest/deployed/check.rs | words | 5 | table_name(name)
 multiverse/src/manifest/env_value.rs | number | 1 | &number.to_string()
 multiverse/src/manifest/env_value.rs | name | 1 | port
 multiverse/src/manifest/env_value.rs | words | 1 | problem
