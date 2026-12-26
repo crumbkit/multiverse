@@ -428,7 +428,7 @@ One attempt of a readiness probe holds no state between calls. An `http` attempt
 
 ## The services app
 
-`mxv-services` (`services/src/lib.rs`, started by `mxv phase services` in `mxv/src/lib.rs`) is a host app that phase runs for a manifest with a dynamodb service, one process for each running workspace. It keeps every table and item in memory and writes nothing to disk, so its states are stopped and running, and no crash point leaves a file behind. A crash or a stop loses every table, and the next `up` provisions them again, because `mxv-provision` runs again after a backend restarts.
+`mxv-services` (`services/src/lib.rs`, started by `mxv phase services` in `mxv/src/own_apps.rs`) is a host app that phase runs for a manifest with a dynamodb service, one process for each running workspace. It keeps every table and item in memory and writes nothing to disk, so its states are stopped and running, and no crash point leaves a file behind. A crash or a stop loses every table, and the next `up` provisions them again, because `mxv-provision` runs again after a backend restarts.
 
 | Transition | Owner | Crash point | State left | Recovery | Fault test |
 | --- | --- | --- | --- | --- | --- |
