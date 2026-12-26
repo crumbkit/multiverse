@@ -1,5 +1,7 @@
 //! The notes that `up` and `restart` put beside a process's state.
 
+use crate::service::Extension;
+
 /// Something that `up` or `restart` found about a process beside its
 /// state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,13 +113,23 @@ pub enum ProcessNote {
         /// mxv's sentence, which names the backend's app and why.
         message: String,
     },
+    /// The host's PostgreSQL has an extension that a postgres service names in
+    /// a version with a known fault. `up` puts it on the server's status each
+    /// time it covers the service, also when the server runs already.
+    ExtensionOutdated {
+        /// The extension.
+        extension: Extension,
+        /// mxv's sentences, which name the installed version, the PostgreSQL,
+        /// the fault, the version that fixes it and what to run.
+        message: String,
+    },
 }
 
 impl ProcessNote {
     /// Returns the note's sentence, which phase writes for each note but
     /// [`ProcessNote::ProvidedSkipped`], [`ProcessNote::DeployedUnreachable`],
-    /// [`ProcessNote::Unconnected`] and [`ProcessNote::ServiceLeftOut`], whose
-    /// sentences mxv writes.
+    /// [`ProcessNote::Unconnected`], [`ProcessNote::ServiceLeftOut`] and
+    /// [`ProcessNote::ExtensionOutdated`], whose sentences mxv writes.
     #[must_use]
     pub fn message(&self) -> &str {
         match self {
@@ -132,7 +144,8 @@ impl ProcessNote {
             | Self::NotStarted { message, .. }
             | Self::NotStopped { message, .. }
             | Self::CredentialsKept { message, .. }
-            | Self::ServiceLeftOut { message } => message,
+            | Self::ServiceLeftOut { message }
+            | Self::ExtensionOutdated { message, .. } => message,
         }
     }
 
@@ -151,6 +164,7 @@ impl ProcessNote {
                 | Self::NotStopped { .. }
                 | Self::CredentialsKept { .. }
                 | Self::ServiceLeftOut { .. }
+                | Self::ExtensionOutdated { .. }
         )
     }
 }

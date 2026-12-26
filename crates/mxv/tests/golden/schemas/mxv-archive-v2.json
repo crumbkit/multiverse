@@ -734,6 +734,17 @@
             "string",
             "null"
           ]
+        },
+        "with_yes": {
+          "description": "What an archive with `--yes` would do otherwise, on a dry run without\nit, or null when nothing differs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WithYes"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -752,7 +763,8 @@
         "volumes",
         "warnings",
         "restore",
-        "cd"
+        "cd",
+        "with_yes"
       ]
     },
     "LifecycleState": {
@@ -943,6 +955,38 @@
         "folder",
         "path",
         "bytes"
+      ]
+    },
+    "WithYes": {
+      "description": "What an archive with `--yes` would do that the archive of the question\nwould not.",
+      "type": "object",
+      "properties": {
+        "deletes": {
+          "description": "The directories of browser-test output that `--yes` deletes and the\nquestion keeps.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DisposableRow"
+          }
+        },
+        "keeps": {
+          "description": "The directories that `--yes` keeps in the archive and a yes at the\nquestion deletes, relative to the workspace's directory, such as\n`app/data/`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refuses": {
+          "description": "Why an archive with `--yes` would refuse, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "deletes",
+        "keeps",
+        "refuses"
       ]
     }
   }

@@ -1,11 +1,13 @@
 //! `mxv run`: prepares one task and runs it under one place from the
 //! machine's job limiter. The `listing` module lists a checkout's mise tasks,
-//! and the `services` module says what the task's services need.
+//! the `services` module says what the task's services need, and the `secrets`
+//! module compares the approvals of its secrets and reads them.
 //!
 //! [`Runs::prepare_task`] adds the task to the workspace's plan under the
 //! reserved app [`TASK_APP`](crate::phase_plan::TASK_APP), while the caller
 //! holds the workspace's lock. Under the same lock, the caller starts the
-//! services that [`PreparedTask::pending`] names, through [`Runs::up`].
+//! services that [`PreparedTask::pending`] names, through [`Runs::up`], after
+//! [`Runs::read_task_secrets`] read the values that the task receives.
 //! [`PreparedTask::run`] then runs the task after the lock is released, so a
 //! long test run never stops `mxv up` or `mxv down` of the workspace.
 //!
@@ -35,9 +37,15 @@
 //!   outlive it. No signal to the caller's process group reaches such a
 //!   task, so mxv cancels it on `SIGINT`, `SIGHUP` and `SIGQUIT` too, and
 //!   a `SIGKILL` of mxv's group leaves it running.
+//! - The approvals of a task's secrets are compared right before the values are
+//!   read, and once more when the task has its place. A `mxv revoke` after that,
+//!   such as while phase waits for its lock or while the task runs, does not
+//!   take the values back. A record of the running task, which a revoke could
+//!   end, would replace this.
 //! - A `SIGKILL` of mxv frees the place while the task runs on, uncounted
 //!   by the limiter, and no record names the task. A record of the running
-//!   task, which a later mxv could end, would replace this.
+//!   task, which a later mxv could end, would replace this. The task keeps
+//!   the secrets that it received.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -51,6 +59,7 @@ use crate::clock;
 use crate::error::Error;
 use crate::manifest::Manifest;
 use crate::name::WorkspaceName;
+use crate::phase_plan::secrets::{SecretFailure, TaskSecrets, WithSecrets, of_task};
 use crate::phase_plan::{self, Built, BuiltTask, TaskEntry, Unrunnable};
 use crate::record::Workspace;
 use crate::runs::{Admission, Asked, ProcessNote, Runs, WorkspaceLock};
@@ -58,12 +67,14 @@ use crate::service::Service;
 use crate::store::Store;
 
 mod listing;
+mod secrets;
 mod services;
 #[cfg(test)]
 mod tests;
 
 use listing::MISE;
 pub use listing::{MiseListing, MiseTaskName};
+use secrets::ReceivedSecrets;
 use services::ReceivedServices;
 
 /// Which services' variables a task receives.
@@ -96,6 +107,8 @@ pub struct TaskStart {
     /// so needs each of their backends. It is true unless
     /// [`TaskStart::without_starting_services`] is called.
     pub starts_services: bool,
+    /// The secrets that the task lists, or `None` when it lists none.
+    pub secrets: Option<TaskSecrets>,
 }
 
 impl TaskStart {
@@ -115,7 +128,15 @@ impl TaskStart {
             services,
             own_ports: BTreeMap::new(),
             starts_services: true,
+            secrets: None,
         }
+    }
+
+    /// Returns this task with the secrets that it lists, or none.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: Option<TaskSecrets>) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     /// Returns this task for a caller that starts no service. The task then
@@ -154,6 +175,9 @@ pub enum TaskEnd {
         /// Why, in phase's words, which hold no variable's value.
         reason: String,
     },
+    /// An approval of one of the task's secrets was gone when the task had its
+    /// place, so the task did not start.
+    Withheld(Box<SecretFailure>),
 }
 
 /// A task in the workspace's plan, ready to run.
@@ -180,6 +204,8 @@ pub struct PreparedTask<'a> {
     notes: BTreeMap<String, Vec<ProcessNote>>,
     /// The services whose variables the task receives.
     services: ReceivedServices,
+    /// The secrets that the task receives.
+    secrets: ReceivedSecrets,
 }
 
 impl std::fmt::Debug for PreparedTask<'_> {
@@ -207,7 +233,10 @@ impl PreparedTask<'_> {
     /// returns how the task ended. `terminal` is what `mxv exec` passes for
     /// a command. `agent` is the coding agent that runs the caller, which the
     /// task receives as `AI_AGENT` unless the manifest gives the task that
-    /// variable. It sets no deadline on the task.
+    /// variable. It sets no deadline on the task. The values of the task's
+    /// secrets go to the task alone, and are dropped when this returns. A task
+    /// whose secrets [`Runs::read_task_secrets`] did not read does not start,
+    /// and neither does one that lost an approval while it waited.
     ///
     /// # Errors
     ///
@@ -220,6 +249,16 @@ impl PreparedTask<'_> {
         terminal: bool,
         agent: Option<AgentMarker>,
     ) -> Result<TaskEnd, Error> {
+        let Some(secrets) = self.secrets.values() else {
+            return Ok(TaskEnd::Unstartable {
+                reason: "its secrets were not read".to_owned(),
+            });
+        };
+        let environment = WithSecrets {
+            manifest: &self.built.environment,
+            secrets,
+            unread: &BTreeMap::new(),
+        };
         let cancel = Cancel::new();
         let place = admission.admit(&Asked {
             cwd: &self.directory,
@@ -228,6 +267,10 @@ impl PreparedTask<'_> {
             command: &self.argv.join(" "),
             cancel: &cancel,
         });
+        if let Some(failure) = self.secrets.withdrawn(self.runs) {
+            place.end(None);
+            return Ok(TaskEnd::Withheld(failure));
+        }
         let mut variables = place.variables();
         variables.extend(agent.and_then(AgentMarker::variable));
         let request = ExecRequest::new(
@@ -240,7 +283,7 @@ impl PreparedTask<'_> {
         let ended = self.runs.phase.exec(
             &self.built.plan,
             request,
-            &self.built.environment,
+            &environment,
             clock::now() + EXEC_WAIT,
             &cancel,
         );
@@ -304,14 +347,22 @@ impl Runs {
         } else {
             BTreeSet::new()
         };
+        let inputs = self.inputs(workspace, &settled.id, manifest);
+        let secrets = match &task.secrets {
+            Some(task) => match of_task(&inputs, task) {
+                Ok(unit) => ReceivedSecrets::unread(unit, task),
+                Err(unrunnable) => return Ok(Err(unrunnable)),
+            },
+            None => ReceivedSecrets::none(),
+        };
         let entry = TaskEntry {
             root: &task.root,
             dir: &task.dir,
             argv: task.argv.clone(),
             services,
             own_ports: &task.own_ports,
+            secrets: task.secrets.as_ref().map_or(&[], TaskSecrets::names),
         };
-        let inputs = self.inputs(workspace, &settled.id, manifest);
         let BuiltTask {
             built,
             app,
@@ -338,6 +389,7 @@ impl Runs {
             argv: task.argv,
             workspace: workspace.name.clone(),
             services,
+            secrets,
         }))
     }
 }

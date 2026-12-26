@@ -54,9 +54,38 @@ folder with `mxv::checkout::invalid_name`. When the clone of one
 repository fails, `new` deletes every clone, the `AGENTS.md`, the
 directory and the record that the run created.
 
+`mxv new fix-login --repo ~/src/app --branch login` starts from the branch
+`login` of the origin instead of a new branch. The clone is on `login` and
+tracks it, so `git push` updates it. `--pr 42` finds the branch of pull
+request 42 and does the same. Each applies to the `--repo` right before it,
+and a `--repo` without one gets the new branch `fix-login`. `mxv add` takes
+both. `--pr` refuses a pull request from a fork, because a person's grant
+covers only the origin, unless its head is the tip of a branch of the origin.
+Then mxv starts on that branch, and a push updates it. Two workspaces can be on one branch. Git then refuses
+the second push until that workspace pulls.
+
+mxv finds the branch before it writes the workspace's record, so a refusal
+leaves no workspace, also when it is about the second repository of two:
+
+| Code | When |
+| --- | --- |
+| `mxv::branch::not_found` | The origin has no such branch. |
+| `mxv::branch::is_default` | The branch is the origin's default branch, which every new branch starts from. |
+| `mxv::branch::invalid` | The name holds a character other than ASCII letters, digits and `/ . _ - + @ # =`, or breaks a rule of git, or is `HEAD` in any letter case. |
+| `mxv::branch::shared_name` | Another branch of the origin has the same name but for letter case, such as `Fix` and `fix`, which a file system that ignores case keeps in one file. mxv refuses both on every file system. |
+| `mxv::pull_request::not_found` | The origin lists no such pull request. |
+| `mxv::pull_request::no_branch` | No branch of the origin, leaving out its default branch, is at the head of the pull request, as for one from a fork. |
+| `mxv::pull_request::several_branches` | Several branches are at its head, so `--branch` has to name one. |
+
+Known limit: mxv takes the default branch from what the person's repository
+names as `origin/HEAD`. When that is still an old default branch, `--branch`
+accepts the origin's new default branch, and a plain `git push` updates it.
+`git fetch origin` and then `git remote set-head origin --auto` in that
+repository bring the name up to date.
+
 `mxv add -w triage --repo ~/src/docs` adds a clone to an existing
 workspace under the same rules, on the workspace's branch, and takes
-`--as` as `new` does. `add` without `-w` adds to the workspace that holds
+`--as`, `--branch` and `--pr` as `new` does. `add` without `-w` adds to the workspace that holds
 the current directory. `add` refuses a workspace of git worktrees with
 `mxv::workspace::worktree_kind`. It also refuses while the workspace's
 units run, because a second checkout renames the first
@@ -68,8 +97,17 @@ describes.
 with `mxv::checkout::not_found`, which lists the workspace's folders, when
 the workspace has no such checkout.
 
-`AGENTS.md` lists every checkout with its path and its origin. `show`,
-`status`, `clean`, `remove` and `cd` cover every checkout. `remove`
+`AGENTS.md` lists every checkout with its path and its origin. You can add
+lines of your own before and after the text that mxv wrote there: `add`
+replaces only its own text, also one that an earlier mxv wrote, and keeps
+every other byte and the file's permission bits. When it does not find its own
+text exactly once, such as after an edit inside it, or when `AGENTS.md` is a
+symbolic link, not UTF-8 or larger than 4 MiB, `add` leaves the file as it is,
+adds the checkout, and says in `warnings` that the file does not list it.
+`mxv add --needed` says so for each checkout that it adds. An
+`add` that fails puts the file back as it was.
+
+`show`, `status`, `clean`, `remove` and `cd` cover every checkout. `remove`
 refuses unpushed commits, commits on a detached head, stashes, submodule
 commits and an origin that cannot be reached in any checkout, and names the
 checkout that holds them.
@@ -85,7 +123,9 @@ there and use the person's own credential helper, as any git command does.
 `mxv new` only reads the person's repository: it reads the origin's URL,
 the default branch and the repository's `.git/info/exclude`, which it
 copies into the clone so that a path ignored there, such as `.env`, stays
-ignored. It adds no worktree and no branch to the person's repository.
+ignored. It adds no worktree and no branch to the person's repository. When
+that repository has a local branch with the workspace's name, `new` fails with
+`mxv::branch::exists`. `--branch` and `--pr` skip this check.
 
 A clone borrows the objects of a bare mirror of the origin through
 `git clone --shared`, so a new workspace does not download the whole
@@ -139,6 +179,7 @@ and `mxv new` prints a note when the manifest names `clone_on_new` globs. An
 origin without a default branch fails with `mxv::origin::no_default_branch`,
 which names the origin and leaves no workspace. A dry run fetches nothing into a
 mirror: it reads the default branch from an existing mirror, or asks the origin.
+With `--branch` or `--pr`, a dry run asks the origin for its branches.
 
 `--repo` refuses a URL that can carry a credential, with
 `mxv::origin::refused`, before it prepares a mirror: a user name or a
@@ -430,12 +471,12 @@ explain the others:
 | `processes.<name>.ready` | `port` or `log`, and `timeout_seconds`, from 1 to 3600 with a default of 60. `port` defaults to the listen port, and it must be the listen port or a port the process receives; the process is ready when a TCP connection to 127.0.0.1 or `::1` on that port succeeds. `log` is a regular expression; the process is ready when it writes a log line that matches, after this `up` started it. An empty `log` pattern fails with `mxv::manifest::invalid` and the line of the key. A table may not set both. |
 | `processes.<name>.depends_on` | Units that start, and are ready, before this one. A cycle fails. In a workspace with several checkouts it may name a unit of another checkout as `<checkout>/<unit>`, as [Manifests of several checkouts](#manifests-of-several-checkouts) describes. |
 | `processes.<name>.oneshot` | `true` makes the process run to completion: `mxv up` starts it once its `depends_on` are ready, it counts as ready when it exits with status 0, and the units that depend on it start after that. It must exit within 60 seconds, the readiness timeout of a process without a `ready` table. `mxv up` runs it again when its plan changes or a unit it depends on has started since, so write it so a second run changes nothing. A oneshot that exits with another status fails `up`, and the units that depend on it do not start; `mxv logs` shows its output. A oneshot with `listen`, `hosts` or a `ready` table fails with `mxv::manifest::invalid`. |
-| `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. Containers and tasks do not take the key. |
+| `processes.<name>.starmap` | The starmap file that declares the variables the process reads, for tools that read the manifest, such as jumpgate. The path is relative to the repository root whatever the process's `cwd`, so `cwd = "cli"` with `starmap = "cli/starmap.toml"` names one file. mxv drops a leading `./` and repeated or trailing `/`. An empty value, `.`, a value that starts with `/` and a value with a `..` part fail with `mxv::manifest::invalid` and the value's line. Each command that reads the manifest checks that the file exists, is a regular file, is not a symbolic link and does not reach outside the repository through a linked directory, and a file that fails fails with `mxv::manifest::starmap_file`, whose fields name the unit, the file, the line and what mxv `found`: `missing`, `link`, `not_a_file` or `unreadable`. `down` and `status` still stop and list the running units then, and `status` reports the code in `manifest_error_code`. `up`, `restart` and `run` read the file and give the process its provided variables, as [Provided variables](#provided-variables) describes. A process without the key names none, and mxv and such tools then read `<cwd>/starmap.toml` when it exists. Containers do not take the key, and [Tasks](#tasks) says what it does for a task. |
 | `processes.<name>.permissions` | Runs the process under phase's sandbox, with the grants of `write`, `listen` and `connect`. An empty table runs it sandboxed with no grants, and a process without the table runs unsandboxed. [Sandboxed processes](#sandboxed-processes) describes it. |
 | `processes.<name>.permissions.write` | Paths that the process may write: `$STATE`, the process's own state directory, or a path relative to the repository root without `..`, such as `target`. An absolute path, a path with `..`, the root itself, a path inside `.git` in any case, and any other `$` name fail with `mxv::manifest::invalid` and the path's line. |
 | `processes.<name>.permissions.listen` | Ports that the process may listen on. Each is its `listen` port or a port it receives, and a process with a `listen` port must name it here. A port that another process listens on or a container publishes fails with `mxv::manifest::invalid` and its line. |
 | `processes.<name>.permissions.connect` | Units that the process may connect to. Each must be a unit that the process depends on through `depends_on`, and a unit of another checkout is written as `<checkout>/<unit>` in both. |
-| `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. |
+| `disposable` | Globs of more disposable directories of this repository, such as `["web/test-results/"]`. Each glob must end with `/` and have a literal last name. [Disk space](#disk-space) describes them. `mxv archive --yes` keeps these directories, except browser-test output. |
 | `clone_on_new` | Globs of more ignored directories that `mxv new` clones from this repository, such as `["web/.venv/"]`, under the same rule. |
 
 A listener without a `ready` table is ready when its listen port accepts a
@@ -666,7 +707,11 @@ mirrors it reads and adds nothing. Each provider is added as
 stopped. With `--json` the result is the document `mxv/needed/v1`, one row
 for each need with `consumer`, `need`, `provider` and `state`, which is
 `present`, `added`, `would add`, `optional`, `deployed`, `contract` or
-`unreachable`, and `contract`, `file`, `line`, `folder` and `reason`. A
+`unreachable`, and `contract`, `file`, `line`, `folder`, `reason` and
+`warnings`. `warnings` holds what `mxv add` of that provider warns of, such as
+an `AGENTS.md` that does not list the new checkout. mxv also prints each
+warning on standard error right after the add, so a run that stops at a later
+provider still shows it. A
 provider that mxv cannot fetch is `unreachable` with git's reason, the walk
 goes on, and the command fails with `mxv::needs::unreachable` and exits 1;
 a rerun adds the rest. A provider whose default branch has no `mxv.toml`
@@ -686,7 +731,8 @@ whether it is a secret, whether the unit needs it and what feeds it:
 `port:<port>`, `need:<need>.<output>`, `constant` or `environment`. The
 variables that mxv adds for a local stand-in, such as the AWS SDKs' and
 libpq's, are left out. `checkout_needs` names the needs that only tasks
-list. `--unit` prints only those units and the needs they use, and no
+list. A task that lists `secrets` has their names there, and never a value.
+`--unit` prints only those units and the needs they use, and no
 tasks. Whether the unit needs a variable is the unset rule of its starmap
 file in the mode that `--mode` picks, `local` or `production`, which
 defaults to production, the mode a deployed service runs in; a variable
@@ -734,6 +780,52 @@ needs = ["queues"]
 `argv`, and the words after the name are added to it. `mxv up` never starts a
 task.
 
+A task that needs a secret lists the variable in `secrets`:
+
+```toml
+[tasks.report]
+argv = ["cargo", "run", "--bin", "report"]
+secrets = ["DATABASE_URL"]
+```
+
+`<dir>/starmap.toml` declares the variable with `source = "secret"`, or the file
+that the key `starmap` names, relative to the checkout whatever `dir` is. The
+key has the checks of a process's `starmap`. The variable has a reference: a
+1Password bind in the file, or a `source` in a `[secrets.<NAME>]` table, which
+applies as for a unit of the same checkout. mxv refuses a generated variable and
+a secret without a bind, because the Keychain keeps those for one unit, and it
+refuses a name that the file does not declare. A
+[deployed provider](#deployed-providers)'s `secret` entry names a unit, so it
+changes nothing for a task. `secrets` may not list `PATH`, `HOME`, `AI_AGENT` or
+a name that starts with `MXV_`, `LD_` or `DYLD_`, nor, beside `needs`, one that a service sets or
+that starts with `AWS_`, or with `PG` when a postgres service is among them. A
+task that needs no AWS service may list `AWS_REGION`, as [Local
+AWS services](#local-aws-services) says. The task receives only the secrets that it lists. To give a mise task a secret,
+declare a task whose `argv` is `["mise", "run", "report"]`.
+
+A person approves the secrets of each task, at the question that `mxv run TASK`
+asks at a terminal or at `mxv grant`. The approval of a unit does not cover a
+task, that of a task covers neither a unit nor a task of another checkout, and
+`mxv up` does not ask about tasks. An approval covers every run of the task in
+every workspace of the repository, whoever starts it and with any arguments, and
+it does not fix the task's `argv`. A task runs outside the sandbox, so approve
+only a task that does not print its secrets.
+
+`mxv run` compares the approvals under the workspace's lock and then reads the
+values, before it starts a service or asks deadband for a place. Without an
+approval of a required secret it runs nothing, starts nothing and fails with
+`mxv::secret::not_granted`, whose next step is `mxv grant WORKSPACE` for a person
+at a terminal. A required secret that the store cannot give fails with
+`mxv::secret::unavailable`. An optional one stays unset, with a warning. A person
+at a terminal has 2 minutes to unlock 1Password, and any other run 20 seconds.
+mxv holds the values in memory until the task ends, and gives them to the task
+alone. Every run reads them again. When the task has its place, mxv compares the
+approvals once more, and one that a person revoked meanwhile stops the run with
+`mxv::secret::not_granted`. A revoke does not reach a task that runs.
+
+When `mxv grant` cannot work out the secrets of one task, such as one that lists
+a name that its starmap file lacks, it leaves out that task alone and prints why.
+
 A repository that uses mise needs no entry and no `mxv.toml`. mxv asks
 `mise tasks ls --json` in each checkout, outside any sandbox, and reads only
 each entry's `name`. It runs a mise task as `mise run <name> [args]`. mxv
@@ -770,8 +862,8 @@ as described below.
 
 mxv starts those services when they are stopped, waits until they are ready,
 and then runs the task, so `mxv run test` is the only command a repository's
-tests need. It asks no grant or secret question, because it starts no process
-and no container; run `mxv up` first when a task talks to one of those. The
+tests need. It asks about no permission and no unit's secret, because it starts
+no process and no container; run `mxv up` first when a task talks to one of those. The
 backends of a workspace start together, so a task that needs one service
 starts them all. A mise task names no service, so it starts every one. To run
 a mise task without them, declare it with no `needs`:
@@ -983,8 +1075,10 @@ approves a grant. A change that keeps or narrows permissions asks nothing,
 and the grant keeps its wider value.
 
 `mxv grant --list` prints every repository that a live workspace's units
-wait on, once, with its workspaces and the permissions and secrets that each
-unit asks for, and writes nothing. It names each workspace that it could not
+wait on, once, with its workspaces, the permissions and secrets that each
+unit asks for and the secrets that each task lists, and writes nothing. A JSON row
+of a secret has the field `unit`, or `task` with the folder of its `checkout`,
+which is null for the workspace manifest of several checkouts. It names each workspace that it could not
 check, such as one whose manifest or grant file it cannot read, and then does
 not say that nothing waits. `mxv grant --all`, or `mxv grant` with workspace names, asks a
 person at a terminal one question that lists them all, and a yes writes
@@ -1349,7 +1443,10 @@ source table's line names what mxv reads, such as
 the grant for the repository, the unit, the variable, the store and the
 reference in
 `$XDG_STATE_HOME/mxv/phase/grants/<repository>-<hash>.secrets.json`, beside
-the permission grant. The file holds the references and the time of each
+the permission grant. The approval of a task has the name `mxv-task-<task>`
+there, which no unit can have. A name with an upper-case letter, one that is too
+long and one that several checkouts of one repository share also has 32 hex
+digits of a hash. The file holds the references and the time of each
 yes, and never a value. The grant covers every workspace of the repository,
 and a changed reference asks again. Generated and Keychain values need no
 grant, because mxv reads no reference for them.
@@ -1455,8 +1552,8 @@ document that `up` prints. The plan names each secret variable as
 optional, and a sandboxed process's `permissions.secrets` names each one,
 so phase delivers it as it delivers other secrets. A changed value alone
 does not restart a running process; `mxv restart` starts it with the value
-that it reads then. Builds, tasks, `mxv run` and `mxv exec` receive no
-secret variable.
+that it reads then. A build and a command of `mxv exec` receive no secret
+variable, and a task receives only those that it lists, as [Tasks](#tasks) says.
 
 #### The checks of a start
 
@@ -1654,7 +1751,8 @@ words name units: `mxv up [-w WORKSPACE] [UNIT]...`, `mxv down`,
   command is the words after `--`, which no shell reads, so write
   `mxv exec -- sh -c '...'` for a shell. With a UNIT the command runs in the
   context of that running unit, so `mxv exec api -- env` prints the
-  variables that `api` receives. `--repo` and `--no-gate` are refused
+  variables that `api` receives, without its secrets. mxv names those on
+  standard error, and the task that can receive them. `--repo` and `--no-gate` are refused
   beside a UNIT.
   - With no UNIT the command runs on the host in the workspace, with no
     running unit and no `mxv.toml` needed. mxv runs it at the top of the
@@ -1809,6 +1907,7 @@ needs = ["store", "mail", "jobs", "keys"]
 | `service.<name>.keys` | KMS keys, only for `kms`. Each name becomes the alias `alias/<name>` of a symmetric key. |
 | `service.<name>.createdb` | `true` or `false`, only for `postgres`, `false` when missing. `true` lets the owner role `mxv-db-<service>` create databases in the workspace's cluster. |
 | `service.<name>.extensions` | The PostgreSQL extensions that mxv creates in the service's database, only for `postgres`, none when missing. The one name that mxv takes is `vector`, which is pgvector. [PostgreSQL extensions](#postgresql-extensions) describes it. |
+| `service.<name>.collation` | The order in which the service's database sorts text, only for `postgres`, the order of the bytes when missing. The one value that mxv takes is `en_US.UTF-8`. [Sort order of text](#sort-order-of-text) describes it. |
 | `service.<name>.env` | Variables that each process that needs the service receives. A value is text with placeholders. |
 | `processes.<name>.needs` | The services that the process uses, by name. |
 
@@ -1831,13 +1930,13 @@ A placeholder must name a resource that its own service declares, and
 kind that has them. `{{`
 and `}}` write a literal brace.
 
-Each process that needs a service receives these variables, and its
-services' `env`.
+Each process or task that needs an AWS service receives these variables,
+and one that needs any service receives its services' `env`.
 
 | Variable | Value |
 | --- | --- |
 | `AWS_ENDPOINT_URL_DYNAMODB`, `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL_SQS`, `AWS_ENDPOINT_URL_KMS`, `AWS_ENDPOINT_URL_SES`, `AWS_ENDPOINT_URL_SESV2` | `http://127.0.0.1:<port>` of the backend, one for each kind that the process needs and two for `ses`. |
-| `AWS_REGION` | `us-east-1`. |
+| `AWS_REGION` | `us-east-1`, the region that the local backends answer for. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `test`. |
 | `AWS_EC2_METADATA_DISABLED` | `true`, so an SDK never asks an instance metadata service for credentials. |
 | `AWS_ENDPOINT_URL` | `http://127.0.0.1:9`, so a client of a kind that the process does not need fails with a refused connection instead of reaching AWS. |
@@ -1848,8 +1947,18 @@ than `PATH`, `HOME` and the few that [the environment of a host
 process](#the-environment-of-a-host-process) lists, none of which starts
 with `AWS_`. A process that needs a service therefore receives no
 `AWS_PROFILE`, no real access key and no session token, even when the
-shell that ran `mxv up` holds them. A process or a service that sets an
-`AWS_` variable itself fails with `mxv::manifest::invalid` and its line.
+shell that ran `mxv up` holds them. A service that sets an `AWS_` variable
+itself fails with `mxv::manifest::invalid` and its line, and so does a
+process or task with `needs`, with one exception: when it needs only
+`postgres`, `mysql`, `redis` and `smtp` services, a process may set
+`AWS_REGION` in its `env`, and a task may list it in `secrets`.
+
+```toml
+[processes.api]
+argv = ["bin/api"]
+needs = ["db"]                       # a postgres service
+env = { AWS_REGION = "eu-west-2" }
+```
 
 An SDK that reads no endpoint variable, such as boto3 before 1.28 or the
 AWS SDK for Go v1, sends its requests to AWS, which refuses the `test`
@@ -1915,21 +2024,16 @@ install -m 0755 floci-aws-darwin-arm64 ~/.local/bin/floci-aws
 
 The file is about 325 MB, and `up` reads all of it to check its digest.
 
-`mxv-aws` runs Floci on 127.0.0.1 and the `mxv-aws` port, with every
-Floci service but S3, SQS, KMS, SES and Route 53 turned off. Floci checks
-no request's signature, and some of its other services open a listener
-on every interface when a client asks, such as an ELBv2 load balancer, or
-EC2's metadata server at port 9169, which it always uses, where a second
-workspace would clash with it. `DOCKER_HOST` names a socket that does not
-exist, so Floci starts no container. Floci starts in its folder of the
-workspace's service data, so a `.env` file or a `config/application.yml`
-in your checkout, which Floci would read as its own settings, does not
-reach it. Floci's state directory, which `FLOCI_STORAGE_PERSISTENT_PATH`
-names, its `TMPDIR` and its Java temporary folder lie in that folder too,
-so a Floci writes nothing in your home folder, and `mxv remove` deletes
-what it wrote. Floci keeps every S3, SQS, KMS and SES
-resource in memory, so a Floci that exits or restarts comes back empty, and `mxv-provision`
-creates the declared resources again. The first `up` that moves a
+`mxv-aws` starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on
+S3, SQS, KMS, SES and Route 53. mxv sets Floci's `DOCKER_HOST` to a socket
+that does not exist. It starts Floci in a folder of the workspace's
+service data instead of your checkout, because Floci reads a `.env` file
+and a `config/application.yml` in the folder it starts in as its own
+settings. mxv also puts Floci's state directory, which
+`FLOCI_STORAGE_PERSISTENT_PATH` names, its `TMPDIR` and its Java temporary
+folder in that folder, which `mxv remove` deletes. Floci keeps every S3,
+SQS, KMS and SES resource in memory, so a Floci that exits or restarts
+comes back empty, and `mxv-provision` creates the declared resources again. The first `up` that moves a
 workspace from Rustack to Floci, or back, restarts `mxv-aws`, which
 empties it once.
 
@@ -2195,8 +2299,9 @@ A process or task that needs one `postgres` service also receives
 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which `psql`
 and libpq read. One that needs two receives only each service's `env`. A
 manifest that sets a variable that starts with `PG` fails with
-`mxv::manifest::invalid` and its line. A process that needs only
-`postgres` services receives no `AWS_` variable.
+`mxv::manifest::invalid` and its line. mxv gives a process that needs only
+`postgres` services no `AWS_` variable, and the process may set
+`AWS_REGION` itself.
 
 `{url}` is `postgres://<role>:<password>@127.0.0.1:<port>/<database>`. The
 password reaches the process only through its environment, and `mxv show`
@@ -2234,15 +2339,28 @@ anything starts, and names the file that is missing.
   `postgresql@19` only.
 - mise and other installs: build pgvector from its source with `PG_CONFIG`
   set to the `pg_config` of that PostgreSQL, again for each new version.
-- Postgres.app includes it.
+- Postgres.app includes it, from 2.9.7 on in version 0.8.7. An older
+  Postgres.app includes an affected version, as the next paragraph says.
 
-Use pgvector 0.8.7 or later. mxv does not check the version. In every
-version up to 0.8.6, a database user who can create an IVFFlat index can
-write out of bounds (CVE-2026-103484), and an app's role can create one. A
-hostile app could use that to run code in the PostgreSQL server, which runs
-outside the sandbox with your rights. Versions 0.6.0 to 0.8.1 also have
-CVE-2026-3172. The `default_version` line of the file `vector.control` in
-the PostgreSQL's `extension` directory holds the installed version.
+Use pgvector 0.8.7 or later. In every version up to 0.8.6, a database user
+who can create an IVFFlat index can write out of bounds (CVE-2026-103484),
+and an app's role can create one. A hostile app could use that to run code
+in the PostgreSQL server, which runs outside the sandbox with your rights.
+Versions 0.6.0 to 0.8.1 also have CVE-2026-3172.
+
+While the installed pgvector is older than 0.8.7, each `mxv up` that covers
+the service warns on the row of `mxv-postgres`, also when the server runs
+already. `mxv run` warns on standard error when it starts or restarts the
+server for its task. Both go on: mxv refuses no version. mxv reads the
+version from the `default_version` line of the file `vector.control` in the
+PostgreSQL's `extension` directory, and says nothing when it cannot read or
+compare it.
+
+After an upgrade of pgvector, run `mxv down` and `mxv up` in each workspace
+that uses it. PostgreSQL loads the library once for each connection, so an
+open connection keeps the old code and its faults, and mxv does not restart
+the server for a new pgvector. A database whose `extversion` still names the
+older version runs the new library too, so it does not bring the faults back.
 
 What mxv does not do with an extension:
 
@@ -2269,6 +2387,76 @@ name the extension again and run `mxv up`.
 A plain `pg_dump` file sets the extension's comment, which only the
 extension's owner may do, so loading it fails there. Make the dump with
 `pg_dump --no-comments`.
+
+#### Sort order of text
+
+mxv's PostgreSQL sorts text by its bytes, so `(copy of) Alpha` comes before
+`Alpha`. A server with the locale `en_US.UTF-8` sorts by the rules of
+English and ignores punctuation until all else is equal. A service that
+names that locale in `collation` has a database that sorts as such a server
+does:
+
+```toml
+[service.db]
+kind = "postgres"
+collation = "en_US.UTF-8"
+env = { DATABASE_URL = "{url}" }
+```
+
+`Alpha`, `Alpine`, `Beta` and `(copy of) Alpha` then come in that order.
+`upper` and `lower` also change letters outside ASCII, such as `É`. The
+language of PostgreSQL's messages stays English.
+
+`en_US.UTF-8` is the only value, spelled as `SHOW lc_collate` shows it on
+many servers. mxv refuses any other, `en_US.utf8` included, with
+`mxv::manifest::invalid` and its line.
+
+The order is very close to that of a Linux server and not identical. mxv
+uses ICU, the language library that PostgreSQL can be built with, and a
+Linux server uses its C library, glibc. In one comparison of 3,000 made-up
+Latin names with glibc 2.41, 0.001% of the pairs came in another order.
+Other scripts and other versions of glibc were not compared.
+
+The key applies when mxv creates the database, because PostgreSQL cannot
+change the order of an existing one:
+
+- When you add the key to a service whose database exists, `mxv up`
+  succeeds, the database keeps its data and its old order, and each `mxv up`
+  warns on standard error. To get the new order, save what you need with
+  `pg_dump`, run `mxv down`, move the `postgres/` directory that the warning
+  names away and run `mxv up`, which makes an empty cluster. That directory
+  holds every postgres database of the workspace.
+- When you remove the key, the database keeps its order.
+
+The PostgreSQL on PATH must be built with ICU. Without it, `up` fails before
+it changes the cluster or starts a process of the app, and the log of
+`mxv-provision` says so.
+
+A database that the app creates itself, such as one that a test suite makes
+with `createdb = true`, still sorts by bytes after a plain `CREATE
+DATABASE`. There are three ways to give it the order:
+
+- Declare a second service for the tests, such as `[service.db-test]`, with
+  the same `collation`.
+- Copy the service's database with `CREATE DATABASE db_test TEMPLATE db`,
+  which PostgreSQL refuses while another session uses `db`.
+- Name the ICU locale in the statement:
+
+  ```sql
+  CREATE DATABASE db_test LOCALE_PROVIDER icu
+    ICU_LOCALE 'en-US-u-ka-shifted-kv-symbol' TEMPLATE template0;
+  ```
+
+A new version of ICU, for example after an upgrade of PostgreSQL's packages,
+can change the order. PostgreSQL then warns at each connection to the
+database, an index on text may return wrong rows, and `TEMPLATE db` fails
+with `template database "db" has a collation version mismatch`. The app's
+role may run the two statements that end this, connected to `db`:
+
+```sql
+REINDEX DATABASE db;
+ALTER DATABASE db REFRESH COLLATION VERSION;
+```
 
 A workspace's service data, in
 `$XDG_DATA_HOME/mxv/services/<workspace id>/`, holds its cluster and secret. `mxv archive` and `mxv restore` keep
@@ -2410,7 +2598,8 @@ in a browser and a test reads `GET /api/v1/messages`. Two smtp services
 share the inbox, so they may bind one variable to `{url}`. `mxv show
 --long` lists both URLs of each smtp service.
 
-A process that needs only native services receives no `AWS_` variable.
+mxv gives a process that needs only native services no `AWS_` variable,
+and the process may set `AWS_REGION` itself.
 
 ## Stable names for HTTP ports
 
@@ -2624,8 +2813,8 @@ that does, a key of another source, a `host` or `profile` that is not
 plain text, and an `env` variable that phase sets, such as `PATH` and
 `HOME`, or whose name starts with `OP_`, as every variable that `op` reads
 does, or with `MXV_`. A checkout's table
-applies only to the units of that checkout, and the workspace manifest's
-table applies to every unit; when both name a variable, the checkout's
+applies only to the units and tasks of that checkout, and the workspace
+manifest's table applies to every unit and task; when both name a variable, the checkout's
 table wins. A source table also wins over a deployed provider's `secret`
 entry for the same variable. A generated variable keeps its own source, and
 a variable that the unit's starmap file declares but not as a secret, such
@@ -2793,6 +2982,12 @@ declares differently, without changing the repository.
    `~/.config/mxv/templates` by default, whose `[template]` table lists the
    repository's origin.
 3. Nothing, and the workspace reads the repository's `mxv.toml`, if any.
+
+The copy has the read, write and execute bits of the file or the template
+that it comes from, so a manifest that only you can read stays so, and you can
+always read and write the copy. The set-user, set-group and sticky bits are
+left out. Text from something other than a regular file, such as a pipe at
+`/dev/stdin`, gets the bits that your umask gives a new file.
 
 The result's `manifest_from` names the file that `new` copied, and
 `manifest` says which manifest the workspace reads. A dry run reports the
@@ -3028,26 +3223,31 @@ therefore refuses such a workspace with `mxv::manifest::needed` unless
 afterwards, with paths relative to the workspace's directory, such as
 `cwd = "app"` in place of `cwd = "."`. `add` clones the new checkout,
 checks the merged manifest with that file, and only then copies it into
-the workspace. When the check fails, `add` deletes the new clone, changes
-nothing else, and fails with the manifest's error. mxv never changes the
+the workspace, with the file's permission bits as `new` does. When the check
+fails, `add` deletes the new clone, changes nothing else, and fails with the
+manifest's error. mxv never changes the
 file that `--manifest` names.
 
 `mxv add` writes the record with the new checkout before it clones. When
 a run is killed partway, running the same `mxv add` again resumes it: it
 clones again in place of a partial clone, keeps a clone that reached the
-workspace's branch, and refuses with `mxv::checkout::resume_blocked`
+checkout's branch, and refuses with `mxv::checkout::resume_blocked`
 when the directory holds work: a stash, a commit that origin lacks, an
 uncommitted change or untracked path, or an ignored path outside its
 disposable set, such as `.env`. Any other `mxv add` to that workspace,
 and `up`, `restart`, `ports reset` and `clean`, fail with
 `mxv::checkout::incomplete`, whose next step is the `mxv add` that resumes
-the unfinished checkout. When the workspace has one other checkout and a
+the unfinished checkout. That step names the checkout's branch with
+`--branch` when it is not the workspace's name. The record cannot tell a new
+branch from a branch of the origin with the workspace's name, so another step
+adds `--branch` for a run that had it. When the workspace has one other checkout and a
 workspace manifest, that `mxv add` needs `--manifest <FILE>` again, and the
 step says so. mxv does not record the `--manifest` or the `--no-clone` of a
 run that stopped, so in every other case the step leaves them out, and a
 workspace manifest that is there stays. `status`, `show`, `down`, `logs` and `remove`
 keep working. When a resumed `add` fails, it restores the workspace's
-earlier record and deletes the new clone, unless the clone finished and
+earlier record, takes the checkout out of `AGENTS.md` again and deletes the
+new clone, unless the clone finished and
 holds work; then it keeps both and fails with
 `mxv::checkout::resume_blocked`, which names the work.
 
@@ -3246,11 +3446,7 @@ is never followed. It refuses, and changes nothing, in these cases:
   workspace and to run the removal again. The next ones are for a person at a
   terminal: `mxv clean NAME --disposable --idle 0s`, which deletes the
   workspace's disposable set, those paths with it, and no file outside that
-  set, and the removal itself. `mxv archive -w NAME --yes` refuses such paths in the same way, with
-  `mxv::archive::manifest_disposable`. Its first step is to move the paths out
-  of the workspace and run the archive again, which loses nothing. The same
-  `mxv clean`, which skips a workspace in use, and the archive itself come
-  next, for a person who answers their question in a terminal. The
+  set, and the removal itself. The
   result lists such paths in `manifest_paths`. When a checkout's `mxv.toml` is invalid,
   mxv uses the built-in set and the config file's globs for it, and the
   result, or the refusal's `warnings` field, says so.
@@ -3443,8 +3639,8 @@ that directory, with the root files that you edited since.
 
 `mxv archive [-w WORKSPACE]` removes a workspace's directory and name and
 keeps what `mxv restore NAME` needs to rebuild it at the same commits, on the
-same branches, with the same stable id. Use it for work that you may want
-back; `mxv remove` is for work that you do not.
+same branches, with the same stable id. It is how to finish with a workspace;
+`mxv remove` is for work to throw away.
 
 An archive also keeps each checkout's ignored files outside the disposable
 set, such as `.env`, which hold copies of your secrets. They go into one
@@ -3452,7 +3648,14 @@ uncompressed tar, `$XDG_DATA_HOME/mxv/archives/<id>/ignored.tar`, mode 0600 in
 a directory of mode 0700, and the record lists each entry's path, kind, size,
 mode and SHA-256 digest. `mxv restore` writes them back with their modes. The
 disposable directories, such as `target/`, are deleted, and the archive result
-names each one with its size.
+names each one with its size. With `--yes`, the archive also deletes
+browser-test output: each directory named `test-results`, `playwright-report`
+or `blob-report` that git ignores as a whole, as Playwright writes them.
+Restore does not bring it back. Every other path that only the repository's
+`mxv.toml` declares disposable is kept with the ignored files. Without `--yes`,
+the question names the paths that only `mxv.toml` declares, a yes deletes them,
+and other test output is kept. A dry run without `--yes` says at its end what
+`--yes` would do otherwise.
 
 The tar keeps files and symbolic links only, so it has two known limits. An
 empty directory below an ignored directory is not kept, and restore does not
@@ -3587,11 +3790,10 @@ when the refused command had one.
 
 An archive record holds at most 1 MiB. A workspace whose record would be
 larger refuses with `mxv::archive::record_too_large` before anything changes,
-so move or delete some of its extra files. An `AGENTS.md` that you edited is
+so move some of its extra or ignored files out of it. The error names the
+directory that holds the most of them. An `AGENTS.md` that you edited is
 kept and restored as you left it. mxv writes a new one only in place of a file
-that still holds what this version of mxv generates. A file that an older mxv
-generated can differ from that, and mxv then keeps and restores it as if you
-had edited it.
+that still holds what this version of mxv or an older one wrote there.
 
 A clone's remotes other than `origin` do not come back. Neither do its hooks,
 the keys of its local git configuration that a new clone does not write, and
@@ -3750,9 +3952,8 @@ A workspace counts as merged when all of these hold:
 
 A failed fetch or a `gh` that is not signed in keeps the workspace. Every
 workspace that the sweep keeps has a row with the reason. The sweep refuses what
-`mxv archive` refuses, such as a workspace that a shell or editor works in,
-and a workspace whose manifest `disposable` globs match files, which `mxv
-archive --yes` refuses too. The
+`mxv archive` refuses, such as a workspace that a shell or editor works in.
+The sweep deletes browser-test output, as `mxv archive --yes` does. The
 `freed` column is the size of the workspace directory before the archive
 deleted it. The archive keeps the ignored files in a tar outside the directory,
 so the disk frees a little less.
@@ -3864,6 +4065,10 @@ repository at any depth, an entry named `.git` in any case or a directory
 that holds `HEAD`, `objects/` and `refs/`, is never disposable, because it
 may hold commits that exist nowhere else.
 
+Browser-test output is not in the disposable set, so `clean`, `reclaim` and
+`remove` do not delete it for its name. Only an archive does, as
+[Archiving a workspace](#archiving-a-workspace) describes.
+
 mxv also keeps a directory that it cannot check in full. A disposable
 directory that is itself the mount point of another file system, or that
 holds one, such as a disk image mounted at or below `target/`, is kept, and
@@ -3938,7 +4143,8 @@ why in `warnings`.
    it, deleting its docker volumes and updating its board mounts. Then it
    archives each workspace that has been idle for longer than the config
    file's `archive_idle`, which is 14 days by default, as `mxv archive`
-   archives it by default, keeping its docker volumes. `archive_idle = "0"`
+   archives it by default, keeping its docker volumes. It deletes browser-test
+   output as `mxv archive --yes` does. `archive_idle = "0"`
    turns the idle half off. A pinned workspace is never archived. An idle
    workspace is checked again just before its archive, and the archive
    checks under the workspace's lock that no process outside phase works in
@@ -4144,7 +4350,8 @@ it deletes the disposable paths of idle workspaces as
 `mxv clean --over-limit --yes` does, the workspace unchanged longest first,
 until the bytes it frees cover the need, and then it archives the
 workspaces idle for longer than `archive_idle`, unchanged longest first,
-keeping their docker volumes. It skips the merged check, which fetches
+keeping their docker volumes. Its archives keep browser-test output, because no
+person confirms the run. It skips the merged check, which fetches
 origin and asks `gh`, so a load manager gets its answer without waiting on
 the network. It uses `clean`'s
 idle rule, including its check for processes that work in the workspace,
@@ -4178,6 +4385,20 @@ checkout's own sources writes it, and a glob that names `target` fails as
 invalid. mxv clones only a directory that `git status` reports as ignored
 as a whole, that is not a symbolic link, and whose place in the checkout is
 empty. `new` prints the cloned directories in `cloned`.
+
+A clone stays inside the checkout and out of its commits. mxv leaves a
+directory out in these cases, and `clone_warning` names each one:
+
+- A part of its path in the checkout is a symbolic link, a file or a
+  submodule.
+- git, with the rules of the new checkout, would offer a file of it to a
+  commit. That is so on a branch without the ignore rule, and with
+  `.secrets/*` beside `!.secrets/key`.
+- The checkout ignores what is in the directory and not the directory itself,
+  and the directory holds a `.gitignore`, which could change that.
+
+The other directories are still cloned. A dry run has no checkout to ask, so it
+lists such a directory in `cloned`.
 
 A clone copies symbolic links as they are. An absolute link inside a
 cloned `node_modules/`, such as one that a package manager wrote for a

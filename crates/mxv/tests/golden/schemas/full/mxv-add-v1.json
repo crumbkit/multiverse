@@ -26,11 +26,11 @@
       "type": "object",
       "properties": {
         "name": {
-          "description": "The workspace's name, which is also the name of its directory and of\nits checkouts' branch.",
+          "description": "The workspace's name, which is also the name of its directory.",
           "type": "string"
         },
         "branch": {
-          "description": "The branch that the workspace's checkouts were created on.",
+          "description": "The branch of the workspace's first checkout; `checkouts` gives the\nbranch of each.",
           "type": "string"
         },
         "path": {
@@ -120,7 +120,7 @@
           ]
         },
         "warnings": {
-          "description": "The sentences, joined with `; `, for each template that `new`\nskipped because it cannot use it, and for each table of the copied\nmanifest that mxv ignores although its name is close to one of\nmxv's own, or null.",
+          "description": "The sentences, joined with `; `, for each template that `new`\nskipped because it cannot use it, and for each table of the copied\nmanifest that mxv ignores although its name is close to one of\nmxv's own, and the one of `add` when it left `AGENTS.md` as it is,\nso that the file does not list the new checkout, or null.",
           "type": [
             "string",
             "null"

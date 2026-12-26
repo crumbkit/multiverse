@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{RepoSource, Workspaces};
+use super::{RepoSource, Start, Workspaces};
 use crate::backend::{Backend, Repository};
 use crate::error::Error;
 use crate::lookup::checkout_prefix;
@@ -20,6 +20,9 @@ pub struct Repo {
     pub source: RepoSource,
     /// The checkout's folder, which defaults to the repository's name.
     pub folder: Option<String>,
+    /// The branch of the origin that the checkout starts on and tracks, or
+    /// `None` for a new branch named after the workspace.
+    pub start: Option<Start>,
 }
 
 impl Repo {
@@ -27,10 +30,7 @@ impl Repo {
     /// after it.
     #[must_use]
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self {
-            source: RepoSource::Path(path.into()),
-            folder: None,
-        }
+        Self::of(RepoSource::Path(path.into()))
     }
 
     /// Returns the repository at `path`, checked out in the folder
@@ -51,6 +51,17 @@ impl Repo {
         Self {
             source,
             folder: None,
+            start: None,
+        }
+    }
+
+    /// Returns the repository checked out on the branch of its origin that
+    /// `start` names, which the checkout then tracks.
+    #[must_use]
+    pub fn starting_on(self, start: Start) -> Self {
+        Self {
+            start: Some(start),
+            ..self
         }
     }
 
@@ -104,6 +115,19 @@ impl Found {
             Self::Origin { origin, .. } => PathBuf::from(origin.to_string()),
         }
     }
+}
+
+/// A repository that a workspace is about to check out, once mxv has found it
+/// and chosen its folder.
+#[derive(Clone, Debug)]
+pub(super) struct Placed {
+    /// The repository or origin.
+    pub(super) found: Found,
+    /// The checkout's folder.
+    pub(super) folder: String,
+    /// The branch of the origin that the checkout starts on, when the caller
+    /// names one.
+    pub(super) start: Option<Start>,
 }
 
 /// The names in a workspace's directory that mxv writes itself, which no

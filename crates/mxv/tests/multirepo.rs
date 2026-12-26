@@ -996,3 +996,124 @@ fn a_prefixed_postgres_name_of_56_bytes_is_listed_by_show() {
         "{document}"
     );
 }
+
+#[test]
+fn add_keeps_the_lines_of_a_person_in_agents_md_and_warns_when_it_finds_no_text_of_its_own() {
+    let setup = Setup::new();
+    setup.repository("docs");
+    let agents = setup.created("triage", &["api"]).join("AGENTS.md");
+    let text = fs::read_to_string(&agents).unwrap();
+    write_text(&agents, &format!("Top\n{text}End\n"));
+    let (exit, document) = setup.json(&["add", "-w", "triage", "--repo", "web"]);
+    assert_eq!(exit, 0, "{document}");
+    assert!(document["data"]["warnings"].is_null(), "{document}");
+    let listed = fs::read_to_string(&agents).unwrap();
+    assert!(listed.starts_with("Top\n# Workspace triage\n"), "{listed}");
+    assert!(listed.contains("- `web/` is a clone"), "{listed}");
+    assert!(
+        listed.ends_with("so git does not see it.\nEnd\n"),
+        "{listed}"
+    );
+
+    let mine = listed.replacen("## Commands\n", "SECRET LINE\n\n## Commands\n", 1);
+    write_text(&agents, &mine);
+    let (exit, document) = setup.json(&["add", "-w", "triage", "--repo", "docs"]);
+    assert_eq!(exit, 0, "{document}");
+    assert_eq!(
+        document["data"]["warnings"],
+        format!(
+            "mxv did not find the text that it wrote in \"{}\", so it left that file as it is, and the file does not list the new checkout \"docs\"",
+            agents.display()
+        ),
+        "{document}"
+    );
+    assert!(!document.to_string().contains("SECRET LINE"), "{document}");
+    assert_eq!(fs::read_to_string(&agents).unwrap(), mine);
+}
+
+/// Returns the permission bits of the file at `path`.
+fn bits(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+/// Runs `mxv` with `args` under the umask 022, and checks that it succeeds.
+/// `input` is its standard input.
+fn under_umask_022(setup: &Setup, args: &[&str], input: &str) {
+    let mut words = vec!["-c", "umask 022; exec \"$0\" \"$@\""];
+    words.push(env!("CARGO_BIN_EXE_mxv"));
+    words.extend(args);
+    let root = setup.root();
+    let output = Command::new("/bin/sh")
+        .args(&words)
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", PATH)
+        .envs(GIT_ENV.iter().copied())
+        .env("HOME", root.join("home"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("MXV_ROOT", root.join("workspaces"))
+        .stdin(input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+}
+
+/// Writes `text` to `path`, and gives the file the permission bits `mode`.
+fn write_with(path: &Path, text: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    write_text(path, text);
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn a_copied_manifest_keeps_the_permission_bits_of_its_file_and_stays_open_to_its_owner() {
+    let text = "disposable = [\"cache/\"]\n";
+    for (given, kept) in [
+        (0o600, 0o600),
+        (0o640, 0o640),
+        (0o664, 0o664),
+        (0o444, 0o644),
+        (0o4755, 0o755),
+    ] {
+        let setup = Setup::new();
+        let file = setup.root().join("next.toml");
+        write_with(&file, text, given);
+        let named = ["--manifest", "next.toml"];
+        let new = ["new", "solo", "--repo", "api"];
+        under_umask_022(&setup, &[&new[..], &named].concat(), "");
+        let copied = |name: &str| bits(&setup.workspace(name).join("mxv.toml"));
+        assert_eq!(copied("solo"), kept, "new, {given:o}");
+        let several = ["new", "several", "--repo", "api,web"];
+        under_umask_022(&setup, &[&several[..], &named].concat(), "");
+        assert_eq!(copied("several"), kept, "new with two, {given:o}");
+        under_umask_022(&setup, &["new", "triage", "--repo", "api"], "");
+        let add = ["add", "-w", "triage", "--repo", "web"];
+        under_umask_022(&setup, &[&add[..], &named].concat(), "");
+        assert_eq!(copied("triage"), kept, "add, {given:o}");
+
+        let templates = setup.root().join("config/mxv/templates");
+        fs::create_dir_all(&templates).unwrap();
+        let origin = setup.root().join("api.git");
+        let template = format!("{text}[template]\norigins = [\"{}\"]\n", origin.display());
+        write_with(&templates.join("api.toml"), &template, given);
+        under_umask_022(&setup, &["new", "templated", "--repo", "api"], "");
+        assert_eq!(copied("templated"), kept, "template, {given:o}");
+        assert_eq!(bits(&file), given);
+    }
+}
+
+#[test]
+fn a_manifest_from_standard_input_gets_the_bits_of_the_umask() {
+    let setup = Setup::new();
+    let args = ["new", "solo", "--repo", "api", "--manifest", "/dev/stdin"];
+    under_umask_022(&setup, &args, "disposable = [\"cache/\"]\n");
+    let manifest = setup.workspace("solo").join("mxv.toml");
+    assert_eq!(bits(&manifest), 0o644);
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        "disposable = [\"cache/\"]\n"
+    );
+}

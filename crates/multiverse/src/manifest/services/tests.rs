@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::manifest::{Joined, Manifest, ManifestError, ManifestProblem};
-use crate::service::{Backend, Extension, Placeholder, ServiceKind};
+use crate::service::{Backend, Collation, Extension, Placeholder, ServiceKind};
 use crate::testing::merged;
 
 fn parse(text: &str) -> Result<Manifest, ManifestError> {
@@ -635,6 +635,138 @@ fn a_process_without_needs_may_set_its_own_aws_variables() {
     parse("[processes.w]\nargv = [\"w\"]\nenv = { AWS_REGION = \"eu-west-1\" }\n").unwrap();
 }
 
+/// The kinds whose services give a process no `AWS_` variable.
+const WITHOUT_AWS: [&str; 4] = ["postgres", "mysql", "redis", "smtp"];
+
+/// The kinds whose services give a process the `AWS_` variables.
+const WITH_AWS: [&str; 5] = ["dynamodb", "s3", "sqs", "kms", "ses"];
+
+/// Returns a manifest with one service of each of `kinds`, named `my-` and
+/// its kind, and the process or task `w` that needs them all and sets, or lists
+/// as a secret, `variable`. The variable is on the last line.
+fn needing(kinds: &[&str], task: bool, variable: &str) -> String {
+    let services: String = kinds
+        .iter()
+        .map(|kind| format!("[service.my-{kind}]\nkind = \"{kind}\"\n"))
+        .collect();
+    let needs: Vec<String> = kinds.iter().map(|kind| format!("my-{kind}")).collect();
+    let own = if task {
+        format!("secrets = [\"{variable}\"]")
+    } else {
+        format!("env = {{ {variable} = \"eu-west-2\" }}")
+    };
+    let table = if task { "tasks" } else { "processes" };
+    format!("{services}[{table}.w]\nargv = [\"w\"]\nneeds = {needs:?}\n{own}\n")
+}
+
+#[test]
+fn the_kinds_that_give_aws_variables_and_those_that_give_none_are_every_kind() {
+    let mut named: Vec<&str> = WITHOUT_AWS.iter().chain(&WITH_AWS).copied().collect();
+    let mut all: Vec<&str> = ServiceKind::ALL.iter().map(|kind| kind.as_str()).collect();
+    named.sort_unstable();
+    all.sort_unstable();
+    assert_eq!(named, all);
+}
+
+#[test]
+fn a_process_or_task_that_needs_no_aws_kind_may_set_aws_region() {
+    let alone = WITHOUT_AWS.iter().map(|kind| vec![*kind]);
+    for kinds in alone.chain([vec!["postgres", "redis"], WITHOUT_AWS.to_vec()]) {
+        let process = parse(&needing(&kinds, false, "AWS_REGION")).unwrap();
+        assert!(
+            process.processes["w"].env.contains_key("AWS_REGION"),
+            "{kinds:?}"
+        );
+        let task = parse(&needing(&kinds, true, "AWS_REGION")).unwrap();
+        let (_, task) = task.tasks.iter().next().unwrap();
+        assert_eq!(task.secrets, ["AWS_REGION"], "{kinds:?}");
+    }
+}
+
+#[test]
+fn a_process_or_task_that_needs_an_aws_kind_may_not_set_aws_region() {
+    for kind in WITH_AWS {
+        for kinds in [vec![kind], vec!["postgres", kind], vec![kind, "postgres"]] {
+            for (task, start) in [
+                (false, "the process `w` sets `AWS_REGION`"),
+                (true, "the task `w` lists the secret `AWS_REGION`"),
+            ] {
+                let text = needing(&kinds, task, "AWS_REGION");
+                let (line, message) = invalid(&text);
+                assert_eq!(line, Some(text.lines().count()), "{kinds:?}");
+                let noun = if task { "task" } else { "process" };
+                assert_eq!(
+                    message,
+                    format!(
+                        "{start}, and mxv sets the region itself for the AWS services that the {noun} needs"
+                    ),
+                    "{kinds:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_other_aws_variable_is_refused_beside_any_need() {
+    for variable in [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_PROFILE",
+        "AWS_DEFAULT_PROFILE",
+        "AWS_CONFIG_FILE",
+        "AWS_SHARED_CREDENTIALS_FILE",
+        "AWS_ENDPOINT_URL",
+        "AWS_ENDPOINT_URL_S3",
+        "AWS_DEFAULT_REGION",
+        "AWS_REGION_NAME",
+        "AWS_",
+    ] {
+        for (task, noun, sets, may) in [
+            (false, "process", "sets", "set"),
+            (true, "task", "lists the secret", "list"),
+        ] {
+            let start = format!("the {noun} `w` {sets} `{variable}`, and ");
+            for kind in WITHOUT_AWS {
+                let (_, message) = invalid(&needing(&[kind], task, variable));
+                assert_eq!(
+                    message,
+                    format!(
+                        "{start}`AWS_REGION` is the only AWS_ variable that a {noun} may {may} when it needs only databases, a cache or mail"
+                    ),
+                    "{kind}"
+                );
+            }
+            for kinds in [vec!["s3"], vec!["postgres", "s3"]] {
+                let (_, message) = invalid(&needing(&kinds, task, variable));
+                assert_eq!(
+                    message,
+                    format!(
+                        "{start}a {noun} that needs a service receives only the AWS_ variables that mxv sets"
+                    ),
+                    "{kinds:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_kind_of_a_joined_service_decides_whether_a_process_may_set_aws_region() {
+    for (kind, accepted) in [("postgres", true), ("s3", false)] {
+        let mut joined = Joined::default();
+        joined.add(&parse(&format!("[service.other]\nkind = \"{kind}\"\n")).unwrap());
+        for own in [
+            "[processes.w]\nargv = [\"w\"]\nneeds = [\"other\"]\nenv = { AWS_REGION = \"eu-west-2\" }\n",
+            "[tasks.w]\nargv = [\"w\"]\nneeds = [\"other\"]\nsecrets = [\"AWS_REGION\"]\n",
+        ] {
+            let result = Manifest::parse_joining(own, Path::new("/ws/mxv.toml"), &joined);
+            assert_eq!(result.is_ok(), accepted, "{kind}: {result:?}");
+        }
+    }
+}
+
 #[test]
 fn a_process_that_sets_a_variable_that_a_needed_service_binds_fails_with_its_line() {
     let (line, message) = invalid(
@@ -889,5 +1021,91 @@ fn the_schema_and_serde_name_each_extension_of_the_list_and_no_other() {
     }
     for other in ["\"Vector\"", "\"plpython3u\"", "0", "null"] {
         assert!(serde_json::from_str::<Extension>(other).is_err(), "{other}");
+    }
+}
+
+#[test]
+fn collation_on_a_postgres_service_parses_and_is_none_when_missing() {
+    let manifest = parse(&extended("")).unwrap();
+    assert_eq!(manifest.services["db"].collation, None);
+    let manifest = parse(&extended("collation = \"en_US.UTF-8\"\n")).unwrap();
+    assert_eq!(manifest.services["db"].collation, Some(Collation::EnUsUtf8));
+}
+
+#[test]
+fn collation_on_another_kind_is_refused_with_its_line() {
+    for kind in ServiceKind::ALL {
+        if kind == ServiceKind::Postgres {
+            continue;
+        }
+        for name in ["en_US.UTF-8", "de_DE.UTF-8"] {
+            let (line, message) = invalid(&format!(
+                "[service.cache]\nkind = \"{kind}\"\ncollation = \"{name}\"\n"
+            ));
+            assert_eq!(line, Some(3), "{kind}");
+            assert_eq!(
+                message,
+                format!(
+                    "the service `cache` of kind {kind} declares `collation`, and only a postgres service declares `collation`"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn a_collation_off_the_list_is_refused_and_the_message_names_the_list() {
+    for (name, shown) in [
+        // The message leaves out a value that could be a pasted secret.
+        ("de_DE.UTF-8", "(not quoted)"),
+        ("en_US.utf8", "(not quoted)"),
+        ("en-US-u-ka-shifted", "(not quoted)"),
+        ("en_US.UTF-8 ", "(not quoted)"),
+        ("", "(not quoted)"),
+        ("x'; DROP DATABASE db; --", "(not quoted)"),
+        ("c", "`c`"),
+    ] {
+        let (line, message) = invalid(&extended(&format!("collation = \"{name}\"\n")));
+        assert_eq!(line, Some(3), "{name}");
+        assert_eq!(
+            message,
+            format!(
+                "the postgres service `db` names the collation {shown}, and mxv knows only `en_US.UTF-8`; without the key, the database sorts text by its bytes"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_collation_that_is_no_text_is_refused() {
+    // A date is a table to serde, and a name may not come from one.
+    for value in [
+        "true",
+        "1",
+        "1979-05-27",
+        "[\"en_US.UTF-8\"]",
+        "{ name = \"en_US.UTF-8\" }",
+    ] {
+        invalid(&extended(&format!("collation = {value}\n")));
+    }
+}
+
+#[test]
+fn the_schema_and_serde_name_each_collation_of_the_list_and_no_other() {
+    let schema = <crate::ManifestFile as schemars::JsonSchema>::json_schema(
+        &mut schemars::SchemaGenerator::default(),
+    )
+    .to_value();
+    let listed = schema
+        .pointer("/properties/service/additionalProperties/properties/collation/enum")
+        .unwrap();
+    let names = Collation::ALL.map(Collation::as_str);
+    assert_eq!(*listed, serde_json::json!(names));
+    for name in names {
+        let collation = Collation::parse(name).unwrap();
+        assert_eq!(serde_json::to_value(collation).unwrap(), name);
+    }
+    for other in ["\"en_US.utf8\"", "\"EnUsUtf8\"", "0", "null"] {
+        assert!(serde_json::from_str::<Collation>(other).is_err(), "{other}");
     }
 }

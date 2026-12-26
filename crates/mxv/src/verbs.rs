@@ -5,9 +5,10 @@
 use crumbkit::{Batch, Document, Listing, Prose};
 use multiverse::{Git, Host, Repo, RepoSource, Store, WorkspaceName, Workspaces};
 
-use crate::cli::CdArgs;
+use crate::cli::{CdArgs, StartArg};
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
+use crate::failures::start::{Given, StartFailure};
 use crate::processes;
 use crate::rows::{NewRow, RemovalResult, ShowRow, WorkspaceRow};
 
@@ -22,7 +23,7 @@ mod stopped;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use add::add;
+pub(crate) use add::{add, add_with_warnings};
 pub(crate) use list::{list, show};
 pub(crate) use new::new;
 pub use password_note::password_note;
@@ -117,6 +118,22 @@ fn repo_of(path: Option<&std::path::Path>, folder: Option<&str>) -> Result<Repo,
                 reason,
             }),
         None => Ok(repo),
+    }
+}
+
+/// Returns `repo`, the one at the place `index` of the command line, on the
+/// branch that `start` names, when the caller gave one. `given` returns what
+/// the caller gave, which the refusal of a branch's name repeats.
+fn starting(
+    repo: Repo,
+    start: Option<&StartArg>,
+    index: usize,
+    given: impl Fn() -> Given,
+) -> Result<Repo, StartFailure> {
+    match start.map(StartArg::read) {
+        None => Ok(repo),
+        Some(Ok(start)) => Ok(repo.starting_on(start)),
+        Some(Err((branch, rule))) => Err(StartFailure::invalid(index, branch, rule, given())),
     }
 }
 

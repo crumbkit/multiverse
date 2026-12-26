@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::path::Path;
 
-use super::{Joined, MOST_MANIFEST_BYTES, Manifest, ManifestError, ManifestProblem};
+use super::{Joined, MOST_MANIFEST_BYTES, Manifest, ManifestCopy, ManifestError, ManifestProblem};
 use crate::host::ManifestNames;
 use crate::name::{quoted, quoted_path};
 use crate::store;
@@ -72,10 +72,10 @@ impl Manifest {
         joined: &Joined,
         names: &ManifestNames,
     ) -> Result<Option<Self>, ManifestError> {
-        let Some(text) = Self::read_unparsed(path)? else {
+        let Some(copy) = Self::read_unparsed(path)? else {
             return Ok(None);
         };
-        Self::parse_at_as(&text, path, checkout, joined, names).map(Some)
+        Self::parse_at_as(copy.text(), path, checkout, joined, names).map(Some)
     }
 
     /// Parses the manifest `text` as [`Manifest::parse_joining`] does, as
@@ -108,22 +108,22 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// Returns the text of the manifest at `path`, after checking that it
-    /// parses, as [`Manifest::read_text`] does, for a file that the person
-    /// named, which must exist.
+    /// Returns the text and the permission bits of the manifest at `path`,
+    /// after checking that it parses, as [`Manifest::read_text`] does, for a
+    /// file that the person named, which must exist.
     ///
     /// # Errors
     ///
     /// Returns the errors of [`Manifest::read_text`], and a
     /// [`ManifestProblem::Unreadable`] when no file is at `path`.
-    pub fn read_named(path: &Path) -> Result<String, ManifestError> {
-        let text = Self::read_named_unchecked(path)?;
-        Self::parse(&text, path)?;
-        Ok(text)
+    pub fn read_named(path: &Path) -> Result<ManifestCopy, ManifestError> {
+        let copy = Self::read_named_unchecked(path)?;
+        Self::parse(copy.text(), path)?;
+        Ok(copy)
     }
 
-    /// Returns the text of the manifest at `path`, a file that the person
-    /// named, without parsing it. It is for the workspace manifest of a
+    /// Returns the text and the permission bits of the manifest at `path`, a
+    /// file that the person named, without parsing it. It is for the workspace manifest of a
     /// workspace with several checkouts, which refers to the names of
     /// checkouts that exist only once they are cloned, so the caller
     /// checks it with [`Workspace::merged_manifest_with`] after cloning.
@@ -135,7 +135,7 @@ impl Manifest {
     /// Returns a [`ManifestError`] when the file cannot be read or is
     /// larger than [`MOST_MANIFEST_BYTES`], and a
     /// [`ManifestProblem::Unreadable`] when no file is at `path`.
-    pub fn read_named_unchecked(path: &Path) -> Result<String, ManifestError> {
+    pub fn read_named_unchecked(path: &Path) -> Result<ManifestCopy, ManifestError> {
         Self::read_unparsed(path)?.ok_or_else(|| ManifestError {
             path: path.to_path_buf(),
             line: None,
@@ -145,15 +145,14 @@ impl Manifest {
         })
     }
 
-    /// Returns the text of the manifest at `path`, or `None` when no file
-    /// is at `path`. `mxv new` copies a file it reads this way, through
-    /// [`Manifest::read_text`], into a new workspace.
+    /// Returns the text of the manifest at `path`, with the permission bits
+    /// of the file that it opened, or `None` when no file is at `path`.
     ///
     /// # Errors
     ///
     /// Returns a [`ManifestError`] when the file cannot be read or is
     /// larger than [`MOST_MANIFEST_BYTES`].
-    fn read_unparsed(path: &Path) -> Result<Option<String>, ManifestError> {
+    fn read_unparsed(path: &Path) -> Result<Option<ManifestCopy>, ManifestError> {
         let path = path.to_path_buf();
         let unreadable = |error: io::Error| ManifestError {
             path: path.clone(),
@@ -183,6 +182,7 @@ impl Manifest {
             },
             Err(error) => return Err(unreadable(error)),
         };
+        let metadata = file.metadata().map_err(unreadable)?;
         let mut text = String::new();
         file.take(MOST_MANIFEST_BYTES + 1)
             .read_to_string(&mut text)
@@ -196,7 +196,7 @@ impl Manifest {
                 },
             });
         }
-        Ok(Some(text))
+        Ok(Some(ManifestCopy::read_from(text, &metadata)))
     }
 
     /// Returns the text of the manifest at `path`, or `None` when no file
@@ -208,11 +208,11 @@ impl Manifest {
     /// Returns a [`ManifestError`] when the file cannot be read, is larger
     /// than [`MOST_MANIFEST_BYTES`], or fails as [`Manifest::parse`] does.
     pub fn read_text(path: &Path) -> Result<Option<String>, ManifestError> {
-        let Some(text) = Self::read_unparsed(path)? else {
+        let Some(copy) = Self::read_unparsed(path)? else {
             return Ok(None);
         };
-        Self::parse(&text, path)?;
-        Ok(Some(text))
+        Self::parse(copy.text(), path)?;
+        Ok(Some(copy.text().to_owned()))
     }
 
     /// Checks that each process's `cwd` and each task's `dir` that exists

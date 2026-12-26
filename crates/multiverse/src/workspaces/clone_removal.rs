@@ -113,7 +113,7 @@ impl<B: Backend> Workspaces<B> {
             // An `add` that stopped partway can leave a clone that git
             // cannot read yet, so the plan judges it as the resumed `add`
             // would, and fetches nothing.
-            match self.leftover(workspace, checkout)? {
+            match self.leftover(workspace, checkout, None)? {
                 Leftover::Debris => {
                     planned.directory = Fate::Removed;
                     return Ok(Ok(planned));

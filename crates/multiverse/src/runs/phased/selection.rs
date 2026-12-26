@@ -43,7 +43,11 @@ pub(super) fn blocked(
     order: &[AppName],
     withheld: &[SecretFailure],
 ) -> BTreeMap<AppName, AppName> {
-    let lacks = |unit: &AppName| withheld.iter().any(|failure| failure.unit == unit.as_str());
+    let lacks = |unit: &AppName| {
+        withheld
+            .iter()
+            .any(|failure| failure.consumer.is_unit(unit.as_str()))
+    };
     let mut blocked: BTreeMap<AppName, AppName> = BTreeMap::new();
     for name in order {
         // A unit that lacks a secret of its own fails as itself.
@@ -81,7 +85,11 @@ pub(super) fn startable(
         .iter()
         .filter(|unit| names.is_empty() || names.iter().any(|name| name == unit.as_str()))
         .filter(|unit| !blocked.contains_key(*unit))
-        .filter(|unit| !withheld.iter().any(|failure| failure.unit == unit.as_str()))
+        .filter(|unit| {
+            !withheld
+                .iter()
+                .any(|failure| failure.consumer.is_unit(unit.as_str()))
+        })
         .map(ToString::to_string)
         .collect();
     // An empty list of names would select every unit.

@@ -1,6 +1,7 @@
 //! Checks what only a postgres service declares: the name that its database
-//! and owner role take, whether that role may create databases, and the
-//! extensions that mxv creates.
+//! and owner role take, whether that role may create databases, the
+//! extensions that mxv creates, and the order in which the database sorts
+//! text.
 
 use std::collections::BTreeSet;
 
@@ -9,7 +10,7 @@ use toml::Spanned;
 use crate::manifest::{Errors, ManifestError};
 use crate::name::quoted;
 use crate::service::native::postgres;
-use crate::service::{Extension, ServiceKind};
+use crate::service::{Collation, Extension, ServiceKind};
 
 /// Checks that the postgres service `name` can name its database and,
 /// after its prefix, its owner role.
@@ -107,4 +108,40 @@ pub(super) fn check_extensions(
         }
     }
     Ok(extensions)
+}
+
+/// Checks the `collation` of the service `service` of `kind`, which only a
+/// postgres service declares, and returns it, or `None` when the key is
+/// missing. It is the name of one of [`Collation::ALL`].
+pub(super) fn check_collation(
+    errors: &Errors<'_>,
+    service: &str,
+    kind: ServiceKind,
+    raw: Option<&Spanned<String>>,
+) -> Result<Option<Collation>, ManifestError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if kind != ServiceKind::Postgres {
+        return Err(errors.invalid(
+            &raw.span(),
+            format!(
+                "the service {service_q} of kind {kind} declares `collation`, and only a postgres service declares `collation`",
+                service_q = quoted(service)
+            ),
+        ));
+    }
+    let collation = Collation::parse(raw.get_ref()).ok_or_else(|| {
+        let known = Collation::ALL.map(|collation| format!("`{}`", collation.as_str()));
+        errors.invalid(
+            &raw.span(),
+            format!(
+                "the postgres service {service_q} names the collation {}, and mxv knows only {}; without the key, the database sorts text by its bytes",
+                quoted(raw.get_ref()),
+                known.join(", "),
+                service_q = quoted(service)
+            ),
+        )
+    })?;
+    Ok(Some(collation))
 }

@@ -383,7 +383,7 @@ fn an_ungranted_reference_never_reaches_a_store_and_fails_the_unit_as_not_grante
         panic!("the client secret has no grant");
     };
 
-    assert_eq!(failure.unit, "dispatcher");
+    assert!(failure.consumer.is_unit("dispatcher"));
     assert_eq!(failure.variable, "CLIENT_SECRET");
     assert_eq!(failure.problem, SecretProblem::NotGranted);
     assert_eq!(
@@ -647,6 +647,7 @@ bind = { one-password = "op://acme-staging/old/credential", cache = false }
         variable: "CLIENT_SECRET".parse().unwrap(),
         reference: "op://acme-staging/new/credential".parse().unwrap(),
         file: "/work/triage/mxv.toml".into(),
+        bound: true,
     }];
     let rewritten = super::with_chosen("dispatcher", spec, &chosen).unwrap();
     let variable = rewritten
@@ -684,6 +685,7 @@ fn with_chosen_api_token(
         variable: "API_TOKEN".parse().unwrap(),
         reference: reference.parse().unwrap(),
         file: file.into(),
+        bound: true,
     }];
     super::with_chosen("web", spec, &chosen)
 }

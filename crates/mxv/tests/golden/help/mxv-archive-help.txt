@@ -1,8 +1,8 @@
 Archive a workspace, so restore can rebuild it at the same commits.
 
-When no workspace has the name and its archive has finished, the workspace is already archived, so mxv changes nothing and the result's state is unchanged.
+Archive is how to finish with a workspace. It stops the units and services, deletes the build output, and keeps the commits, the uncommitted work and the ignored files. With --yes it also deletes browser-test output, which is each ignored directory named test-results, playwright-report or blob-report, and keeps every other path that only a repository's own mxv.toml declares disposable. Without --yes, the question names the paths that only mxv.toml declares, a yes deletes them, and other test output is kept.
 
-Archive holds the workspace's lock while it plans, and holds no lock while its question is open, so `mxv up` and the other commands of the workspace run meanwhile. After the question, it takes the lock, plans again, and goes on only with what the question named. When a unit runs that the question did not name, or docker holds a volume that it did not name, mxv stops and deletes nothing and fails with mxv::archive::changed. An archive that an earlier run retired and did not finish is finished by running `mxv archive -w NAME` again, and an archive that finished has nothing to do, so a second archive of a name reports unchanged. With --delete-volumes, every question names the docker volumes that the archive deletes, and the finish of a retired archive asks too.
+Run it again to finish an archive that stopped partway. An archive that finished reports unchanged. When the workspace changes while the question is open, mxv changes nothing and fails with mxv::archive::changed. With --delete-volumes, every question names the docker volumes that the archive deletes.
 
 Usage: mxv archive [OPTIONS]
 

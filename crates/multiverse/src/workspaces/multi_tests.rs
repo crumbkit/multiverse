@@ -22,16 +22,16 @@ use crate::workspaces::{
 
 /// Two fixture repositories, `api` and `web`, and workspaces of clones
 /// whose root, store and mirrors live in a temporary directory.
-struct Setup {
-    api: Fixture,
-    web: Fixture,
-    root: PathBuf,
+pub(super) struct Setup {
+    pub(super) api: Fixture,
+    pub(super) web: Fixture,
+    pub(super) root: PathBuf,
     state: PathBuf,
     _dir: TempDir,
-    workspaces: Workspaces<Git>,
+    pub(super) workspaces: Workspaces<Git>,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let workspaces =
@@ -46,11 +46,11 @@ fn setup() -> Setup {
     }
 }
 
-fn name(text: &str) -> WorkspaceName {
+pub(super) fn name(text: &str) -> WorkspaceName {
     text.parse().unwrap()
 }
 
-fn created(setup: &Setup, text: &str, repos: &[Repo]) -> Workspace {
+pub(super) fn created(setup: &Setup, text: &str, repos: &[Repo]) -> Workspace {
     let outcome = setup
         .workspaces
         .create_repos(&setup.root, &name(text), repos, Mode::Change, None)
@@ -354,7 +354,7 @@ fn add_installs_the_given_workspace_manifest_with_paths_relative_to_the_workspac
             &name("triage"),
             &Repo::new(&setup.web.clone),
             Mode::Change,
-            Some(next),
+            Some(&next.into()),
         )
         .unwrap();
     let AddOutcome::Added(workspace) = outcome else {
@@ -388,7 +388,7 @@ fn add_refuses_a_given_workspace_manifest_that_the_merged_manifest_rejects_and_c
             &name("triage"),
             &Repo::new(&setup.web.clone),
             Mode::Change,
-            Some(next),
+            Some(&next.into()),
         )
         .unwrap();
     assert!(
@@ -412,6 +412,7 @@ fn a_checkout_folder_named_deadband_workspace_is_refused() {
         .add(
             &name("triage"),
             &Repo {
+                start: None,
                 source: crate::workspaces::RepoSource::Path(setup.web.clone.clone()),
                 folder: Some(".deadband-workspace".to_owned()),
             },
@@ -501,7 +502,7 @@ fn new_checks_a_workspace_manifest_against_the_clones_and_deletes_the_workspace_
             &name("triage"),
             &both(&setup),
             Mode::Change,
-            Some(text),
+            Some(&text.into()),
         )
         .unwrap();
     assert!(
@@ -576,7 +577,7 @@ fn a_resumed_add_that_fails_restores_the_earlier_record_and_deletes_the_partial_
             &name("triage"),
             &Repo::new(&setup.web.clone),
             Mode::Change,
-            Some(BROKEN),
+            Some(&BROKEN.into()),
         )
         .unwrap();
     assert!(
@@ -602,7 +603,7 @@ fn a_resumed_add_that_fails_keeps_a_finished_clone_that_holds_work_and_says_so()
             &name("triage"),
             &Repo::new(&setup.web.clone),
             Mode::Change,
-            Some(BROKEN),
+            Some(&BROKEN.into()),
         )
         .unwrap();
     assert!(
@@ -629,7 +630,7 @@ fn a_resumed_add_that_fails_deletes_a_finished_clone_without_work_and_restores_t
             &name("triage"),
             &Repo::new(&setup.web.clone),
             Mode::Change,
-            Some(BROKEN),
+            Some(&BROKEN.into()),
         )
         .unwrap();
     assert!(

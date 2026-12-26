@@ -514,6 +514,23 @@ fn a_checkout_folder_that_gives_its_names_the_mxv_prefix_fails_as_invalid() {
     );
 }
 
+#[test]
+fn a_checkout_folder_cannot_give_a_unit_the_name_of_a_task_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["mxv", "MXV", "mxv-task"] {
+        let workspace = several(&dir.path().join(folder), &[folder, "web"]);
+        write(
+            workspace.path.join(folder).join("mxv.toml"),
+            "[processes.task-report]\nargv = [\"api\"]\n",
+        );
+        let error = workspace.manifest().unwrap_err();
+        assert!(
+            matches!(&error.problem, ManifestProblem::Invalid { message } if message.contains("which mxv keeps")),
+            "{error}"
+        );
+    }
+}
+
 const TASK: &str = "[tasks.check]\nargv = [\"true\"]\n";
 
 fn two_checkouts(dir: &Path) -> Workspace {

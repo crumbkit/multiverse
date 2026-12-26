@@ -10,9 +10,13 @@ use super::start::Fetch;
 use super::undo::MadeSoFar;
 use crate::backend::Backend;
 use crate::error::Error;
-use crate::manifest::ManifestError;
+use crate::manifest::{ManifestCopy, ManifestError};
 use crate::record::{Workspace, WorkspaceState};
+use crate::repo_url::GitRemote;
 use crate::store;
+
+/// What an `AGENTS.md` names as the origin of a checkout that has none.
+const NO_ORIGIN: &str = "(none)";
 
 /// How [`Workspaces::make`] ended without an error.
 #[derive(Debug, PartialEq, Eq)]
@@ -44,7 +48,7 @@ impl<B: Backend> Workspaces<B> {
         root: &Path,
         workspace: &mut Workspace,
         urls: &[Fetch],
-        manifest: Option<&str>,
+        manifest: Option<&ManifestCopy>,
         made: &mut MadeSoFar,
     ) -> Result<Result<(), ManifestError>, Error> {
         make_root(root, workspace, made)?;
@@ -52,8 +56,8 @@ impl<B: Backend> Workspaces<B> {
             self.make_clone(checkout, url, &mut made.clones)?;
         }
         if workspace.has_several_checkouts()
-            && let Some(text) = manifest
-            && let Err(refused) = workspace.merged_manifest_with(text)
+            && let Some(copy) = manifest
+            && let Err(refused) = workspace.merged_manifest_with(copy.text())
         {
             return Ok(Err(refused));
         }
@@ -89,20 +93,51 @@ impl<B: Backend> Workspaces<B> {
     }
 
     /// Returns the text of the `AGENTS.md` that mxv writes for `workspace`,
-    /// from each checkout's origin as it is now. A checkout without an
-    /// origin, or one that is gone, is named as having none.
-    pub(crate) fn generated_agents(&self, workspace: &Workspace) -> Result<String, Error> {
-        let origins: Vec<String> = workspace
+    /// from each checkout's origin as it is now.
+    pub(super) fn generated_agents(&self, workspace: &Workspace) -> Result<String, Error> {
+        Ok(self
+            .host
+            .agents_text(workspace, &self.shown_origins(workspace)?))
+    }
+
+    /// Returns every text that this release or an earlier one writes as the
+    /// `AGENTS.md` of `workspace`, from each checkout's origin as it is now,
+    /// so an archive takes a file that an earlier release wrote for mxv's.
+    pub(crate) fn written_agents(&self, workspace: &Workspace) -> Result<Vec<String>, Error> {
+        Ok(self
+            .host
+            .written_agents_texts(workspace, &self.shown_origins(workspace)?))
+    }
+
+    /// Returns the texts of [`Workspaces::written_agents`] for `stopped`, the
+    /// record that an `add` that stopped left. `origin` stands for the origin
+    /// of its last checkout, the unfinished one, when that clone names none.
+    pub(super) fn written_agents_from(
+        &self,
+        stopped: &Workspace,
+        origin: &GitRemote,
+    ) -> Result<Vec<String>, Error> {
+        let mut origins = self.shown_origins(stopped)?;
+        if let Some(last) = origins.last_mut().filter(|last| *last == NO_ORIGIN) {
+            *last = origin.url().to_string();
+        }
+        Ok(self.host.written_agents_texts(stopped, &origins))
+    }
+
+    /// Returns the origin of each checkout of `workspace` as its `AGENTS.md`
+    /// names it. A checkout without an origin, or one that is gone, is named
+    /// as having none.
+    fn shown_origins(&self, workspace: &Workspace) -> Result<Vec<String>, Error> {
+        workspace
             .checkouts
             .iter()
             .map(|checkout| match self.backend.origin_url(&checkout.path) {
                 Ok(url) => Ok(url.url().to_string()),
-                Err(Error::NoOrigin { .. }) => Ok("(none)".to_owned()),
+                Err(Error::NoOrigin { .. }) => Ok(NO_ORIGIN.to_owned()),
                 Err(Error::OriginRefused { .. }) => Ok("(not shown)".to_owned()),
                 Err(error) => Err(error),
             })
-            .collect::<Result<_, _>>()?;
-        Ok(self.host.agents_text(workspace, &origins))
+            .collect()
     }
 
     /// Makes the directory, the checkouts and the `AGENTS.md` of
@@ -114,7 +149,7 @@ impl<B: Backend> Workspaces<B> {
         &self,
         root: &Path,
         workspace: &mut Workspace,
-        manifest: Option<&str>,
+        manifest: Option<&ManifestCopy>,
         made: &mut MadeSoFar,
     ) -> Result<Making, Error> {
         make_root(root, workspace, made)?;

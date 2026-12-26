@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Args};
 use crumbkit::{DryRun, Page, Yes};
 
-use super::repos::Repos;
+use super::repos::{Repos, StartArg};
 use crate::units::parse_age;
 
 /// The arguments of `mxv ports reset`.
@@ -24,10 +24,10 @@ pub(crate) struct PortsResetArgs {
 /// The arguments of `mxv new`.
 #[derive(Debug, Args)]
 pub(crate) struct NewArgs {
-    /// The workspace's name, which also names its directory and its branch
+    /// The workspace's name, which also names its directory and each new branch
     pub(crate) name: String,
 
-    /// The repositories to check out, each with the folder that an --as gives it.
+    /// The repositories to check out, each with the folder that an --as gives it and the branch that a --branch or --pr names.
     #[command(flatten)]
     pub(crate) repos: Repos,
 
@@ -42,7 +42,7 @@ pub(crate) struct NewArgs {
     #[arg(
         long,
         value_name = "FILE",
-        long_help = "Copy FILE into the new workspace as its workspace manifest, <ROOT>/<NAME>/mxv.toml, in place of a template"
+        long_help = "Copy FILE into the new workspace as its workspace manifest, <ROOT>/<NAME>/mxv.toml, in place of a template. The copy keeps FILE's permission bits, and you can always read and write it"
     )]
     pub(crate) manifest: Option<PathBuf>,
 
@@ -88,21 +88,42 @@ pub(crate) struct AddArgs {
     #[arg(long = "as", value_name = "FOLDER")]
     pub(crate) folder: Option<String>,
 
+    /// Start on this branch of the origin of --repo, instead of on a new branch
+    #[arg(long, value_name = "BRANCH", conflicts_with = "pr")]
+    pub(crate) branch: Option<String>,
+
+    /// Start on the branch of the origin at the head of this pull request of --repo
+    ///
+    /// A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it.
+    #[arg(long, value_name = "NUMBER")]
+    pub(crate) pr: Option<std::num::NonZeroU64>,
+
     /// Clone none of the repository's ignored directories, such as node_modules/, into the new checkout
     #[arg(long)]
     pub(crate) no_clone: bool,
 
     /// Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
+    ///
+    /// The copy keeps FILE's permission bits, and you can always read and write it.
     #[arg(long, value_name = "FILE")]
     pub(crate) manifest: Option<PathBuf>,
 
     /// Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added
-    #[arg(long, conflicts_with_all = ["repo", "folder"])]
+    #[arg(long, conflicts_with_all = ["repo", "folder", "branch", "pr"])]
     pub(crate) needed: bool,
 
     /// Print the workspace that the command would make, and change nothing.
     #[command(flatten)]
     pub(crate) dry_run: DryRun,
+}
+
+impl AddArgs {
+    /// Returns the branch to start on, which `--branch` or `--pr` names. clap
+    /// never gives both.
+    pub(crate) fn start(&self) -> Option<StartArg> {
+        let branch = self.branch.clone().map(StartArg::Branch);
+        branch.or_else(|| self.pr.map(StartArg::PullRequest))
+    }
 }
 
 /// The arguments of `mxv cd`.

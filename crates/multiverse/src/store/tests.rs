@@ -1289,3 +1289,21 @@ fn an_entry_of_a_checkout_is_named_relative_to_it_and_only_its_own_git_directory
     assert_eq!(named("sub/.git").as_deref(), Some("sub/.git"));
     assert_eq!(named(".github").as_deref(), Some(".github"));
 }
+
+#[test]
+fn a_file_with_given_bits_never_has_more_of_them_while_it_is_written() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    for mode in [0o600, 0o640, 0o666] {
+        let path = dir.path().join(format!("{mode:o}.toml"));
+        let bits = |metadata: fs::Metadata| metadata.permissions().mode() & 0o7777;
+        crate::store::write_file_with(&path, mode, |file| {
+            assert_eq!(bits(file.metadata().unwrap()) & !mode, 0);
+            Ok(())
+        })
+        .unwrap();
+        crate::store::replace_file_as(&path, b"whole\n", mode).unwrap();
+        assert_eq!(bits(fs::metadata(&path).unwrap()), mode);
+        assert_eq!(fs::read(&path).unwrap(), b"whole\n");
+    }
+}

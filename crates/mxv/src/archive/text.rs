@@ -124,13 +124,7 @@ impl DisposableRow {
         }
         let named: Vec<String> = rows
             .iter()
-            .map(|row| {
-                format!(
-                    "{} ({})",
-                    in_quotes(&format!("{}/{}", row.folder, row.path)),
-                    Size(row.bytes)
-                )
-            })
+            .map(|row| format!("{} ({})", in_quotes(&row.named()), Size(row.bytes)))
             .collect();
         let noun = if rows.len() == 1 {
             "directory"
@@ -232,6 +226,9 @@ impl fmt::Display for ArchiveResult {
         )?;
         let restore = calls::ticked(&calls::restore(&self.name));
         writeln!(formatter, "{restore} brings it back.")?;
+        if let Some(with_yes) = &self.with_yes {
+            write!(formatter, "{with_yes}")?;
+        }
         if let Some(dir) = self.cd.as_deref().map(in_quotes) {
             write!(
                 formatter,

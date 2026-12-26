@@ -1,27 +1,36 @@
 //! Adds a checkout to a workspace, or resumes an `add` that stopped.
 
-use std::fs;
-
 use super::leftover::Leftover;
+use super::listing::{Listed, Listing};
 use super::remove::delete_clone;
-use super::repo::{Found, folder_name, folder_taken, prefix_usable};
+use super::repo::{Found, Placed, folder_name, folder_taken, prefix_usable};
 use super::start::Fetch;
 use super::{AddOutcome, Entry, Mode, Repo, Workspaces};
 use crate::backend::Backend;
 use crate::error::Error;
 use crate::lookup::{checkout_prefix, prefixed};
-use crate::manifest::{Manifest, ManifestError};
+use crate::manifest::{Manifest, ManifestCopy, ManifestError};
 use crate::name::WorkspaceName;
 use crate::record::{Workspace, WorkspaceKind, WorkspaceState};
-use crate::store;
+use crate::store::Kept;
+
+/// What the new checkout is made from: what an earlier run left in its folder,
+/// where its clone comes from, and the workspace manifest to write.
+type Made<'a> = (Leftover, &'a Fetch, Option<&'a ManifestCopy>);
 
 impl<B: Backend> Workspaces<B> {
     /// Adds a checkout of `repo` to the workspace `name`, as a clone of the
-    /// mirror of its origin on the branch `name`, in the folder
-    /// `<workspace>/<folder>`, and writes `AGENTS.md` and the record again.
+    /// mirror of its origin on the branch `name`, or on the branch of the
+    /// origin that [`Repo::start`] names, in the folder
+    /// `<workspace>/<folder>`, and writes the record again. In `AGENTS.md` it
+    /// replaces the text that mxv wrote and keeps every other byte. It returns
+    /// [`AddOutcome::AddedUnlisted`] when it does not find that text once, and
+    /// leaves the file as it is.
     ///
-    /// `manifest`, when it is given, is the text of the workspace manifest
-    /// that the workspace reads once it has the new checkout, with its
+    /// It returns [`AddOutcome::StartRefused`] for a branch that it cannot
+    /// start on, before it writes the record.
+    ///
+    /// `manifest`, when it is given, is the workspace manifest that the workspace reads once it has the new checkout, with its
     /// paths relative to the workspace's directory. A workspace that has
     /// one checkout and a workspace manifest needs it, because that
     /// manifest's paths are relative to the checkout, and `add` returns
@@ -40,11 +49,11 @@ impl<B: Backend> Workspaces<B> {
     /// it clones, so a run that stops partway leaves a record that names
     /// the unfinished checkout. The same `add` resumes it: it clones
     /// afresh in place of a partial clone, keeps a clone that reached the
-    /// workspace's branch, and returns [`AddOutcome::ResumeBlocked`] for a
+    /// checkout's branch, and returns [`AddOutcome::ResumeBlocked`] for a
     /// directory that holds work. Any other `add` returns
     /// [`AddOutcome::Incomplete`]. A failure deletes the new clone and
-    /// writes the record, `AGENTS.md` and the workspace manifest as they
-    /// were. The caller makes sure that none of the workspace's processes
+    /// puts back the record, and the bytes and the permission bits of
+    /// `AGENTS.md` and of the workspace manifest. The caller makes sure that none of the workspace's processes
     /// run, because the names of its units change.
     ///
     /// # Errors
@@ -55,7 +64,7 @@ impl<B: Backend> Workspaces<B> {
         name: &WorkspaceName,
         repo: &Repo,
         mode: Mode,
-        manifest: Option<&str>,
+        manifest: Option<&ManifestCopy>,
     ) -> Result<AddOutcome, Error> {
         let Some(mut workspace) = self.store.read(name)? else {
             return Ok(AddOutcome::NotFound);
@@ -82,7 +91,7 @@ impl<B: Backend> Workspaces<B> {
         let unfinished = workspace
             .unfinished_checkout()
             .map(|checkout| (checkout.name.clone(), checkout.source.clone()));
-        let resumed = match unfinished {
+        let stopped = match unfinished {
             Some((unfinished, source)) => {
                 if unfinished != folder || source != repository.source() {
                     return Ok(AddOutcome::Incomplete {
@@ -91,10 +100,11 @@ impl<B: Backend> Workspaces<B> {
                         workspace,
                     });
                 }
+                let stopped = workspace.clone();
                 workspace.leave_out_unfinished(&folder);
-                true
+                Some(stopped)
             }
-            None => false,
+            None => None,
         };
         let taken = folder_taken(
             &folder,
@@ -103,7 +113,8 @@ impl<B: Backend> Workspaces<B> {
                 .iter()
                 .map(|checkout| checkout.name.as_str())
                 .chain([self.host.manifest_file()]),
-        ) || (!resumed && Entry::at(&workspace.path.join(&folder))? != Entry::Absent);
+        ) || (stopped.is_none()
+            && Entry::at(&workspace.path.join(&folder))? != Entry::Absent);
         if taken {
             return Ok(AddOutcome::FolderTaken {
                 workspace,
@@ -111,7 +122,8 @@ impl<B: Backend> Workspaces<B> {
                 repository: repository.shown(),
             });
         }
-        if let Found::Repository(repository) = &repository
+        if repo.start.is_none()
+            && let Found::Repository(repository) = &repository
             && self
                 .backend
                 .branch_tip(&repository.root, name.as_str())?
@@ -144,18 +156,20 @@ impl<B: Backend> Workspaces<B> {
             });
         }
         let before = workspace.clone();
-        let (checkout, fetch) = self.planned_clone(
-            name,
-            &workspace.path.clone(),
-            &repository,
-            &folder,
-            mirrors,
-            mode,
-        )?;
-        let leftover = if resumed {
+        let placed = Placed {
+            found: repository,
+            folder,
+            start: repo.start.clone(),
+        };
+        let planned = self.planned_clone((name, &workspace.path), (0, &placed), mirrors, mode)?;
+        let (checkout, fetch) = match planned {
+            Ok(planned) => planned,
+            Err(refused) => return Ok(AddOutcome::StartRefused(refused)),
+        };
+        let leftover = if stopped.is_some() {
             let mut with = workspace.clone();
             with.checkouts.push(checkout.clone());
-            self.leftover(&with, &checkout)?
+            self.leftover(&with, &checkout, Some(fetch.tracks))?
         } else {
             Leftover::Absent
         };
@@ -172,12 +186,38 @@ impl<B: Backend> Workspaces<B> {
         if mode == Mode::DryRun {
             return Ok(AddOutcome::Planned(workspace));
         }
-        self.store.update(&mut workspace)?;
+        let made = (leftover, &fetch, manifest);
+        self.change(workspace, before, stopped.as_ref(), made)
+    }
+
+    /// Makes the `add` that [`Workspaces::add`] planned: it writes the record
+    /// `workspace`, whose last checkout is the new one, finishes that checkout
+    /// as `made` says, and undoes both when a step fails. `before` is the
+    /// record without the new checkout, and `stopped` the record that the
+    /// stopped `add` left, when this one resumes it.
+    fn change(
+        &self,
+        mut workspace: Workspace,
+        before: Workspace,
+        stopped: Option<&Workspace>,
+        made: Made<'_>,
+    ) -> Result<AddOutcome, Error> {
+        let (leftover, fetch, _) = &made;
         let finished = matches!(leftover, Leftover::Finished(_));
-        let made = self.finish_add(&mut workspace, &before, leftover, &fetch, manifest);
+        let mut listing = self.listing(&before, stopped, &fetch.url)?;
+        if stopped.is_some() {
+            let next = self.written_agents_from(&workspace, &fetch.url)?;
+            if let Some(next) = next.first() {
+                listing.take_back_stopped(next)?;
+            }
+        }
+        self.store.update(&mut workspace)?;
+        let made = (self.checkpoint)("recorded")
+            .and_then(|()| self.finish_add(&mut workspace, &before, made, &mut listing));
         match made {
-            Ok(Ok(())) => Ok(AddOutcome::Added(workspace)),
-            Ok(Err(refused)) => match self.undo_add(&workspace, before, finished) {
+            Ok(Ok(Listed::Yes)) => Ok(AddOutcome::Added(workspace)),
+            Ok(Ok(Listed::No)) => Ok(AddOutcome::AddedUnlisted(workspace)),
+            Ok(Err(refused)) => match self.undo_add(&workspace, before, finished, &listing) {
                 None => Ok(AddOutcome::ManifestRefused(refused)),
                 Some(work) => {
                     let path = workspace
@@ -195,7 +235,7 @@ impl<B: Backend> Workspaces<B> {
                 }
             },
             Err(error) => {
-                self.undo_add(&workspace, before, finished);
+                self.undo_add(&workspace, before, finished, &listing);
                 Err(error)
             }
         }
@@ -203,19 +243,19 @@ impl<B: Backend> Workspaces<B> {
 
     /// Makes the new checkout of `workspace`, its last, from `leftover`,
     /// checks the merged manifest with `manifest`, and writes the workspace
-    /// manifest, `AGENTS.md` and the record. `before` is the record without
-    /// the new checkout. It returns the merged manifest's error when the
-    /// merged manifest fails, having written nothing.
+    /// manifest, `AGENTS.md` through `listing`, and the record. `before` is
+    /// the record without the new checkout. It returns whether `AGENTS.md`
+    /// lists the checkout, or the merged manifest's error when the merged
+    /// manifest fails, having written nothing.
     fn finish_add(
         &self,
         workspace: &mut Workspace,
         before: &Workspace,
-        leftover: Leftover,
-        fetch: &Fetch,
-        manifest: Option<&str>,
-    ) -> Result<Result<(), ManifestError>, Error> {
+        (leftover, fetch, manifest): Made<'_>,
+        listing: &mut Listing,
+    ) -> Result<Result<Listed, ManifestError>, Error> {
         let Some(checkout) = workspace.checkouts.last_mut() else {
-            return Ok(Ok(()));
+            return Ok(Ok(Listed::Yes));
         };
         match leftover {
             Leftover::Finished(commit) => checkout.commit = Some(commit),
@@ -226,7 +266,7 @@ impl<B: Backend> Workspaces<B> {
             Leftover::Absent | Leftover::Kept(_) => self.make_clone(checkout, fetch, &mut 0)?,
         }
         let merged = match manifest {
-            Some(text) => workspace.merged_manifest_with(text).map(Some),
+            Some(copy) => workspace.merged_manifest_with(copy.text()).map(Some),
             None => workspace.manifest(),
         };
         let merged = match merged {
@@ -234,40 +274,46 @@ impl<B: Backend> Workspaces<B> {
             Err(refused) => return Ok(Err(refused)),
         };
         workspace.ports = ports_after_add(before, merged.as_ref());
-        self.write_agents(workspace)?;
+        let listed = listing.list(&self.generated_agents(workspace)?)?;
+        (self.checkpoint)("agents")?;
         // A workspace made before mxv wrote markers gains one here. The
         // undo of a failed `add` keeps it, because the workspace stays.
         crate::marker::ensure(&workspace.path)?;
         let path = workspace.manifest_file();
-        let previous = manifest.map(|_| store::read(&path).ok());
-        if let Some(text) = manifest {
-            store::replace_file(&path, text.as_bytes())?;
-        }
-        if let Err(error) = self.store.update(workspace) {
-            match previous {
-                Some(Some(bytes)) => {
-                    let _ = store::replace_file(&path, &bytes);
-                }
-                Some(None) => {
-                    let _ = fs::remove_file(&path);
-                }
-                None => {}
+        let previous = match manifest {
+            Some(copy) => {
+                let previous = Kept::followed(&path)?;
+                copy.write(&path)?;
+                Some(previous)
+            }
+            None => None,
+        };
+        let recorded = (self.checkpoint)("manifest").and_then(|()| self.store.update(workspace));
+        if let Err(error) = recorded {
+            if let Some(previous) = previous {
+                let _ = previous.put_back(&path);
             }
             return Err(error);
         }
-        Ok(Ok(()))
+        Ok(Ok(listed))
     }
 
     /// Undoes an `add` that failed after it wrote the record with the new
-    /// checkout of `workspace`: it writes `AGENTS.md` as `before` had it,
+    /// checkout of `workspace`: it puts `AGENTS.md` back with `listing`,
     /// deletes the new clone, and writes the record as `before`, so no
     /// unfinished checkout is left behind. A clone that an earlier run
     /// finished is kept when it holds work, as [`Workspaces::work_in`]
     /// finds it, and so is the record that names it unfinished; the
     /// returned sentence says what the clone holds. A clone that cannot be
     /// deleted also keeps the record that names it.
-    fn undo_add(&self, workspace: &Workspace, before: Workspace, finished: bool) -> Option<String> {
-        let _ = self.write_agents(&before);
+    fn undo_add(
+        &self,
+        workspace: &Workspace,
+        before: Workspace,
+        finished: bool,
+        listing: &Listing,
+    ) -> Option<String> {
+        let _ = listing.undo();
         let checkout = workspace.checkouts.last()?;
         if finished && let Some(work) = self.work_in(workspace, checkout, true) {
             return Some(work);

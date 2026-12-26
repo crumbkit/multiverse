@@ -56,6 +56,7 @@ impl UnrunnableKind {
             | Self::ProvidedUnknown(_)
             | Self::ProvidedUnassigned(_)
             | Self::StarmapInvalid { .. }
+            | Self::TaskSecret { .. }
             | Self::Check(_) => false,
         }
     }

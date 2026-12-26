@@ -31,6 +31,7 @@ use super::{
 use crate::disk::service_data::{ServiceData, ServiceSecret};
 use crate::host_binary::{self, BinaryRefusal, BinaryVersion, FoundBinary, HostServer};
 use crate::manifest::Manifest;
+use crate::runs::ProcessNote;
 use crate::service::native::{redis, smtp};
 use crate::service::{Backend, Extension, HOST, REDIS_APP, SMTP_APP, ServiceKind};
 
@@ -86,6 +87,9 @@ pub(crate) struct Native {
     /// The extensions that the services name and [`Self::postgres`] lacks,
     /// each with the control file that does not exist.
     pub(crate) missing_extensions: BTreeMap<Extension, PathBuf>,
+    /// The extensions that the services name and [`Self::postgres`] has in a
+    /// version with a known fault, each with that version.
+    pub(crate) outdated_extensions: BTreeMap<Extension, BinaryVersion>,
     /// The workspace's service data, or `None` without a workspace.
     pub(crate) data: Option<ServiceData>,
     /// The workspace's secret, or `None` before its first `up`.
@@ -124,9 +128,9 @@ impl Native {
             .filter(|_| needs_secret)
             .and_then(|data| data.secret().ok().flatten());
         let postgres = look(Backend::Postgres);
-        let missing_extensions = match &postgres {
-            Some(Ok(found)) => extensions::missing(manifest, found, &env, cwd),
-            Some(Err(_)) | None => BTreeMap::new(),
+        let looked = match &postgres {
+            Some(Ok(found)) => extensions::look(manifest, found, &env, cwd),
+            Some(Err(_)) | None => extensions::Looked::default(),
         };
         Self {
             postgres,
@@ -136,9 +140,18 @@ impl Native {
                 .contains(&Backend::Rustack)
                 .then(|| aws::lookup(&caller.path_dirs(), &env, cwd)),
             mysql: look(Backend::Mysql),
-            missing_extensions,
+            missing_extensions: looked.missing,
+            outdated_extensions: looked.outdated,
             data,
             secret,
+        }
+    }
+
+    /// Returns a warning for each of [`Self::outdated_extensions`].
+    pub(super) fn extension_notes(&self) -> Vec<ProcessNote> {
+        match &self.postgres {
+            Some(Ok(found)) => extensions::notes(&self.outdated_extensions, found),
+            Some(Err(_)) | None => Vec::new(),
         }
     }
 }

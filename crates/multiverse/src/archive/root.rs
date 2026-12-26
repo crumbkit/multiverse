@@ -93,13 +93,14 @@ impl Scanned {
 }
 
 /// Reports whether `name`, an entry of the workspace's directory, belongs
-/// to mxv or to a checkout of `workspace`. `generated` is the text that mxv
-/// writes as `AGENTS.md`, so a file that differs from it is the person's.
+/// to mxv or to a checkout of `workspace`. `generated` holds each text
+/// that a release of mxv writes as `AGENTS.md`, so a file that differs from
+/// all of them is the person's.
 fn is_own(
     workspace: &Workspace,
     name: &str,
     path: &Path,
-    generated: &str,
+    generated: &[String],
     host: Owner<'_>,
 ) -> bool {
     let Owner { host, hooked } = host;
@@ -112,7 +113,8 @@ fn is_own(
         // Opening a FIFO blocks until something writes to it, so only a
         // regular file is read.
         return is_regular(path)
-            && store::read(path).is_ok_and(|text| text == generated.as_bytes());
+            && store::read(path)
+                .is_ok_and(|text| generated.iter().any(|own| text == own.as_bytes()));
     }
     // `mxv restore` writes the marker again. One that holds bytes, a
     // directory or a link of its name is the person's, and is copied.
@@ -159,11 +161,11 @@ impl<'a> Owner<'a> {
 }
 
 /// Returns the extra entries of the directory of `workspace`, where mxv
-/// writes `generated` as `AGENTS.md`. A workspace whose checkout is the
+/// writes one of `generated` as `AGENTS.md`. A workspace whose checkout is the
 /// directory itself, as in an old record, has none.
 pub(super) fn scan(
     workspace: &Workspace,
-    generated: &str,
+    generated: &[String],
     host: Owner<'_>,
 ) -> Result<Scanned, Error> {
     let mut scanned = Scanned::default();
@@ -194,7 +196,7 @@ fn readable(path: &Path) -> bool {
 /// directory is `prefix`, to `scanned`.
 fn walk(
     workspace: &Workspace,
-    generated: &str,
+    generated: &[String],
     host: Owner<'_>,
     dir: &Path,
     prefix: &str,
@@ -295,7 +297,7 @@ pub(super) fn copy_in(
     archives: &Archives,
     archive: &mut Archive,
     workspace: &Workspace,
-    generated: &str,
+    generated: &[String],
     host: Owner<'_>,
 ) -> Result<(), Error> {
     let dir = archives.dir_of(&archive.name);

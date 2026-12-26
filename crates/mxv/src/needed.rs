@@ -9,18 +9,16 @@
 //! fetches the mirrors that it reads, which changes no workspace, and adds
 //! nothing.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::process::ExitCode;
 
-use crumbkit::{Batch, Code, Document, Failure, Field, Recovery, Row, Run, Then};
+use crumbkit::{Batch, Code, Document, Failure, Field, Recovery, Run, Then};
+use multiverse::needs;
 use multiverse::needs::follow::{
-    self, Clash, Consumer, Fetch, Fetched, Holder, Known, NeededState, Walk, checkout_of,
-    walk_needs,
+    self, Clash, Consumer, Fetch, Fetched, Holder, Known, Walk, checkout_of, walk_needs,
 };
-use multiverse::needs::{self, Provider};
 use multiverse::{Git, MANIFEST_FILE, Manifest, RepoOrigin, Workspace, Workspaces, in_quotes};
-use schemars::JsonSchema;
-use serde::Serialize;
 
 use crate::cli::AddArgs;
 use crate::command::line;
@@ -31,8 +29,11 @@ use crate::failures::{CHECKOUT_NAME_TAKEN, GIT, MxvFailure};
 use crate::run_failures::RunFailure;
 use crate::{processes, verbs};
 
+mod row;
 #[cfg(test)]
 mod tests;
+
+use row::{NeededRow, batch};
 
 /// The code of a provider that mxv could not fetch.
 pub const NEEDS_UNREACHABLE: Code = Code::from_spelling("mxv::needs::unreachable");
@@ -253,46 +254,55 @@ fn needed(
             .map(|origin| no_manifest_line(&key_of(origin)))
             .collect::<Vec<_>>(),
     );
-    if !output.is_dry_run() {
-        add_each(output, environment, &workspace, args, &mut walk)?;
-    }
-    Ok(batch(&walk, &given))
+    let warned = if output.is_dry_run() {
+        BTreeMap::new()
+    } else {
+        add_each(output, environment, &workspace, args, &mut walk)?
+    };
+    Ok(batch(&walk, warned, &given))
 }
 
 /// Adds each provider of `walk` to `workspace` with `mxv add`, in the
 /// order the walk found them, and marks each one added. It stops at the
 /// first add that fails and returns its failure, so the providers added
 /// before it stay, and a rerun adds the rest.
+///
+/// It returns the warnings of each add under the provider's folder, and
+/// leaves out one that an earlier add of the run gave. It also prints each on
+/// standard error right after its add, because a later add that fails leaves
+/// no rows to hold them.
 fn add_each(
     output: &Run,
     environment: &Environment,
     workspace: &Workspace,
     args: &AddArgs,
     walk: &mut Walk,
-) -> Result<(), crumbkit::Error> {
+) -> Result<BTreeMap<String, Vec<String>>, crumbkit::Error> {
     let adds = walk.adds.clone();
+    let mut warned: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (index, (origin, folder)) in adds.iter().enumerate() {
         let add = AddArgs {
             workspace: Some(workspace.name.to_string()),
             repo: Some(origin.to_string().into()),
             folder: None,
+            branch: None,
+            pr: None,
             no_clone: args.no_clone,
             // A workspace of one checkout needs its manifest when it gains
             // its second, so only the first add takes it.
-            manifest: if index == 0 {
-                args.manifest.clone()
-            } else {
-                None
-            },
+            manifest: args.manifest.clone().filter(|_| index == 0),
             dry_run: args.dry_run,
             // `verbs::add` reads the flag only for the next step of a
             // refusal, which repeats the caller's `--needed`.
             needed: true,
         };
-        verbs::add(output, environment, &add)?;
+        let (_, mut warnings) = verbs::add_with_warnings(output, environment, &add)?;
+        warnings.retain(|warning| !warned.values().flatten().any(|earlier| earlier == warning));
+        crate::warn(&warnings);
+        warned.insert(folder.clone(), warnings);
         walk.added(folder);
     }
-    Ok(())
+    Ok(warned)
 }
 
 /// Returns each checkout of `workspace` with its needs, each with whether a
@@ -334,101 +344,4 @@ fn no_manifest_line(key: &str) -> String {
 /// the origin as the manifest gives it when it has no key.
 fn key_of(origin: &RepoOrigin) -> String {
     origin.origin_key().unwrap_or_else(|| origin.to_string())
-}
-
-/// Returns the rows of `walk`, with a failure after them for each provider
-/// that mxv could not fetch. `given` is what the caller gave.
-fn batch(walk: &Walk, given: &Given) -> Batch<NeededRow, crumbkit::Error> {
-    let unreachable: Vec<&follow::Needed> = walk
-        .rows
-        .iter()
-        .filter(|row| row.state == NeededState::Unreachable)
-        .collect();
-    let keys: Vec<String> = walk
-        .rows
-        .iter()
-        .chain(unreachable.iter().copied())
-        .map(|row| format!("{}/{}", row.consumer, row.need.name))
-        .collect();
-    let mut batch = Batch::new(&["add"], "needed", &keys);
-    for row in &walk.rows {
-        batch.push(Ok(NeededRow::of(row)));
-    }
-    for row in unreachable {
-        let origin = match &row.need.provider {
-            Provider::Repo(origin) => key_of(origin),
-            Provider::Contract(contract) => contract.clone(),
-            other => format!("{other:?}"),
-        };
-        batch.push(Err(Unreachable {
-            origin,
-            consumer: row.consumer.clone(),
-            need: row.need.name.clone(),
-            reason: row.reason.clone().unwrap_or_default(),
-            given: given.clone(),
-        }
-        .into()));
-    }
-    batch
-}
-
-/// One need that the walk visited, as `mxv add --needed` prints it.
-#[derive(Debug, Serialize, JsonSchema)]
-pub(crate) struct NeededRow {
-    /// The folder of the checkout that declares the need, or that a
-    /// provider gets when the walk adds it.
-    consumer: String,
-    /// The need's table name.
-    need: String,
-    /// The origin key of the repository that provides the need, such as
-    /// `github.com/acme/auth`, or the contract that names its provider.
-    provider: String,
-    /// `present` when a checkout of the workspace provides it, `added`,
-    /// `would add` on a dry run, `optional` when no variable requires it
-    /// in local mode, `deployed` when a `[deployed.*]` table meets it,
-    /// `contract` when a contract names its provider, or `unreachable`
-    /// when mxv could not fetch its provider.
-    state: &'static str,
-    /// The contract that names the provider, or null when a repository
-    /// does.
-    contract: Option<String>,
-    /// The file that declares the need, relative to the workspace.
-    file: String,
-    /// The line, counted from 1, of the need's table name.
-    line: usize,
-    /// The folder of the checkout that provides the need, or the folder
-    /// of its `[deployed.*]` table, or null.
-    folder: Option<String>,
-    /// Why mxv could not fetch the provider, or null.
-    reason: Option<String>,
-}
-
-impl NeededRow {
-    /// Returns the row of `needed`.
-    fn of(needed: &follow::Needed) -> Self {
-        let (provider, contract) = match &needed.need.provider {
-            Provider::Repo(origin) => (key_of(origin), None),
-            Provider::Contract(contract) => (contract.clone(), Some(contract.clone())),
-            other => (format!("{other:?}"), None),
-        };
-        Self {
-            consumer: needed.consumer.clone(),
-            need: needed.need.name.clone(),
-            provider,
-            state: needed.state.as_str(),
-            contract,
-            file: format!("{}/{MANIFEST_FILE}", needed.consumer),
-            line: needed.need.line,
-            folder: needed.folder.clone(),
-            reason: needed.reason.clone(),
-        }
-    }
-}
-
-impl Row for NeededRow {
-    const COLUMNS: &'static [&'static str] = &["consumer", "need", "provider", "state"];
-    // An agent reads the file, line and folder of each need from the JSON.
-    const WHOLE: bool = true;
-    // A person copies the folder into the next command.
-    const UNCUT_COLUMNS: &'static [&'static str] = &["consumer"];
 }

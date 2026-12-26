@@ -1,7 +1,7 @@
 PATH            ABOUT
 mxv             Create, archive and restore task workspaces that span several git repositories
-mxv new         Create a workspace with its own clone of each repository, on a new branch from the freshly fetched origin
-mxv add         Add a clone of a repository to a workspace, on the workspace's branch
+mxv new         Create a workspace with its own clone of each repository, on a new branch or an existing one
+mxv add         Add a clone of a repository to a workspace, on the workspace's branch or an existing one
 mxv list        List the workspaces
 mxv show        Show workspaces by name, in the order given
 mxv cd          Print the directory of a workspace or of one of its checkouts
@@ -20,7 +20,7 @@ mxv run         Run a task of a workspace through deadband, or list its tasks
 mxv archive     Archive a workspace, so restore can rebuild it at the same commits
 mxv restore     Rebuild an archived workspace at its archived commits
 mxv repair      Repair the broken records of one name that `mxv list` names `mxv repair NAME` for, or with --orphans list what no record names
-mxv remove      Remove a workspace's clones with their branches, its directory and its record
+mxv remove      Throw a workspace away: remove its clones with their branches, its directory and its record
 mxv clean       Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones
 mxv sweep       Archive the workspaces whose change has merged, delete their build output and docker volumes, and report the disk space that this freed
 mxv reclaim     Stop idle workspaces to free memory, or delete their build output and archive them to free disk, until the need is met

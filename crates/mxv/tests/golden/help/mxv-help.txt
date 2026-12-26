@@ -3,8 +3,8 @@ Create, archive and restore task workspaces that span several git repositories
 Usage: mxv [OPTIONS] <COMMAND>
 
 Work in a workspace
-  new         Create a workspace with its own clone of each repository, on a new branch from the freshly fetched origin
-  add         Add a clone of a repository to a workspace, on the workspace's branch
+  new         Create a workspace with its own clone of each repository, on a new branch or an existing one
+  add         Add a clone of a repository to a workspace, on the workspace's branch or an existing one
   list        List the workspaces
   show        Show workspaces by name, in the order given
   cd          Print the directory of a workspace or of one of its checkouts
@@ -31,7 +31,7 @@ Put a workspace away
   archive     Archive a workspace, so restore can rebuild it at the same commits
   restore     Rebuild an archived workspace at its archived commits
   repair      Repair the broken records of one name that `mxv list` names `mxv repair NAME` for, or with --orphans list what no record names
-  remove      Remove a workspace's clones with their branches, its directory and its record
+  remove      Throw a workspace away: remove its clones with their branches, its directory and its record
 
 Free disk space
   clean       Free disk: finish stopped archives, clean idle workspaces, archive merged and idle ones

@@ -7,6 +7,143 @@ workspace may need to act on.
 
 ### Breaking
 
+- multiverse: `Workspaces::add`, `create_repos` and `create_with_manifest`,
+  `CreateOptions`, `Manifest::read_named` and `read_named_unchecked`, and
+  `Template`, whose field `text` is now `manifest`, hold a manifest to copy as
+  a `ManifestCopy`, which carries the permission bits of its file.
+  `ManifestCopy::from` takes text alone. `AddOutcome` gains `AddedUnlisted`.
+
+### Added
+
+- A postgres service in `mxv.toml` can name `collation = "en_US.UTF-8"`, and
+  `mxv up` then creates its database so that it sorts text as a server with
+  that locale does, instead of by its bytes. The order comes from ICU and is
+  very close to that of a Linux server, not identical.
+  - A database that exists keeps its data and its order, and each `mxv up`
+    warns and says how to get the new order.
+  - A PostgreSQL that was built without ICU fails `mxv up` before anything
+    changes.
+  - mxv 0.19.0 and earlier refuse the key with `mxv::manifest::unknown_key`.
+  - multiverse: `PostgresCollation`, `Service::collation` and
+    `PostgresSpec::collations` are new.
+- `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms` and `ses` services
+  when a `floci-aws` is on PATH, and Rustack as before when none is.
+  - mxv admits only the published 2.7.0 builds, by their SHA-256 digests.
+  - mxv starts Floci on 127.0.0.1 and the `mxv-aws` port, and turns on S3,
+    SQS, KMS, SES and Route 53.
+  - The README says how to install Floci and how a domain sends mail on it.
+  - multiverse: `HostServer::Floci`, `ServiceData::aws` and
+    `ServiceData::ensure_aws` are new.
+
+### Fixed
+
+- `mxv add` keeps what you wrote in the workspace's `AGENTS.md`, before and
+  after mxv's own text, and an `add` that fails puts the file back. Before,
+  both replaced the whole file. When `add` cannot find its own text there, it
+  leaves the file as it is, and `warnings` says that it does not list the new
+  checkout. The rows of `mxv add --needed` gain `warnings` for it, and for the
+  other warnings of an `add`, which that command left out before.
+- `mxv new --manifest`, `mxv add --manifest` and a template keep the permission
+  bits of the file that they copy, so a manifest that only you can read stays
+  so. Before, the copy got the bits of your umask, usually 0644. A failed
+  `add` puts back the earlier manifest with its bits.
+
+## [0.19.0] - 2026-12-26
+
+### Breaking
+
+- multiverse: `AskedSecret` and `SecretFailure` have the field `consumer`, a
+  `Consumer`, in place of `unit`, because a task can read a secret too.
+- multiverse: `Repo` gains the field `start`, `NewOutcome` and `AddOutcome`
+  gain `StartRefused`, and `Backend::origin_heads` replaces
+  `Backend::remote_default`.
+
+### Added
+
+- A task in `mxv.toml` can name secrets of its starmap file in `secrets`, and
+  `mxv run` gives them to it once a person approved them for that task.
+  `mxv grant` asks about tasks and units in one question. Builds and `mxv exec`
+  still receive no secret, and `mxv exec UNIT` now says which ones it leaves out.
+  - The key `starmap` of a task names its starmap file, whose default is
+    `<dir>/starmap.toml`.
+  - A row of `mxv grant --list --json` for a task has the fields `task` and
+    `checkout` in place of `unit`. A failure of its secret has `task`.
+  - `mxv grant` leaves out a task whose secrets it cannot work out, and still asks
+    about the rest of the workspace.
+  - `mxv definition` prints `secrets` and `starmap` of a task that has them. The
+    digest of any other definition stays the same.
+  - multiverse: `TaskSecrets`, `Runs::task_secret_granting`,
+    `Runs::read_task_secrets`, `TaskStart::with_secrets`, `Exec::left_out` and
+    `UnrunnableKind::TaskSecret` are new.
+- A process that needs only `postgres`, `mysql`, `redis` and `smtp` services
+  may set `AWS_REGION` in its `env`, and such a task may list it in `secrets`.
+  Before, `mxv::manifest::invalid` refused it. Beside a `dynamodb`, `s3`,
+  `sqs`, `kms` or `ses` service mxv still sets the region itself, and every
+  other `AWS_` variable stays refused beside `needs`. mxv 0.18.0 and earlier
+  refuse a manifest that sets it.
+- `mxv new` and `mxv add` start a clone on a branch that the origin already
+  has. `--branch BRANCH` names it, and `--pr NUMBER` finds the branch at the
+  head of a pull request. Each applies to the `--repo` right before it. The
+  clone tracks the branch, so `git push` updates it.
+  - The refusals are `mxv::branch::not_found`, `mxv::branch::is_default`,
+    `mxv::branch::invalid`, `mxv::branch::shared_name`, which a name that
+    differs from another branch only in letter case gives,
+    `mxv::pull_request::not_found`,
+    `mxv::pull_request::no_branch`, which a pull request from a fork gives, and
+    `mxv::pull_request::several_branches`. None leaves a workspace.
+  - The branch of a workspace can now differ from its name. The JSON results
+    have the same fields, and `branch` is the branch of the first checkout.
+  - `AGENTS.md` no longer says that a branch with another name than the
+    workspace started from the default branch.
+- multiverse: `Start`, `StartRefusal`, `StartRefused`, `BranchName`,
+  `BadBranchName`, `OriginHeads`, `Repo::starting_on` and `Backend::ignores`
+  are new.
+
+### Changed
+
+- `mxv archive -w NAME --yes` is now how to finish with a workspace, and no
+  longer refuses a path that only the repository's `mxv.toml` declares
+  disposable.
+  - It deletes browser-test output as it deletes build output: each ignored
+    directory named `test-results`, `playwright-report` or `blob-report`,
+    declared or not. The result names each one with its size, and restore does
+    not bring it back. Before, an undeclared one was kept and restored.
+  - It keeps every other such path in the archive, and restore writes it back.
+  - `mxv sweep`, the sweep of `mxv new`, and `mxv clean` do the same when they
+    archive, so they no longer skip such a workspace. The archives of `mxv
+    reclaim` keep browser-test output. The questions do not change.
+  - `mxv archive --dry-run --yes` shows what `--yes` does. A dry run without it
+    names what `--yes` would do otherwise, also in the new JSON field `with_yes`.
+  - The code `mxv::archive::manifest_disposable` is gone.
+    `mxv::archive::record_too_large` names the directory with the most files, in
+    the new field `largest`.
+  - The skill, the README, the help and the `AGENTS.md` of a workspace teach
+    `mxv archive` as the way to finish.
+- multiverse: `ArchiveOptions` gains `test_output` and `declared`, whose
+  defaults keep its behaviour, and `ArchiveRefusal::RecordTooLarge` gains
+  `largest`. `TestOutput`, `DeclaredPaths`, `TEST_OUTPUT` and
+  `DisposableSet::test_output` are new.
+- `mxv archive` takes an `AGENTS.md` that an earlier mxv wrote for one that mxv
+  wrote, and `mxv restore` writes the file again. Before, `mxv archive` kept such
+  a file as one that you edited, and `mxv restore` put it back as it was.
+
+### Fixed
+
+- `mxv up` starts a unit whose starmap file has a `[groups.<name>]` table that
+  names a variable whose value a `[secrets.<NAME>]` source gives. Before, it
+  refused the manifest with `mxv::manifest::unrunnable`.
+- `mxv new` and `mxv add` no longer copy an ignored directory through a
+  symbolic link of the new checkout, or into a checkout that does not ignore
+  it, or that would let git commit a file of it. `clone_warning` names each
+  directory that they leave out, and the others are still copied.
+- On a file system that ignores letter case, `mxv new` no longer fails once the
+  origin gains a branch whose name differs from a fetched one only in case. When
+  git cannot fetch such names, `mxv::mirror::fetch_failed` says why.
+
+## [0.18.0] - 2026-12-25
+
+### Breaking
+
 - A background process that an unsandboxed command of `mxv exec` or a
   task of `mxv run` starts no longer outlives the command when mxv's
   standard input, output and error are not terminals and mxv has no
@@ -130,15 +267,16 @@ workspace may need to act on.
   process starts. `vector` is the only name that mxv takes.
   - When the PostgreSQL on PATH lacks pgvector, `up` fails with the new code
     `mxv::service::extension_missing` before anything starts.
+  - While the installed pgvector is older than 0.8.7, which fixes
+    CVE-2026-103484, each `mxv up` that covers the service warns on the row
+    of `mxv-postgres`, and `mxv run` warns when it starts the server.
+    Neither refuses.
   - mxv 0.17.0 and earlier refuse a manifest with the key, with
     `mxv::manifest::unknown_key`.
   - The library has `PostgresExtension`, `Service::extensions`,
-    `PostgresSpec::extensions` and `UnrunnableKind::ExtensionMissing`.
-- `mxv-aws` runs Floci 2.7.0 for the `s3`, `sqs`, `kms` and `ses`
-  services when a `floci-aws` is on PATH, and Rustack as before when none
-  is. mxv admits only the published 2.7.0 builds, by their SHA-256 digests,
-  and turns off every other Floci service but Route 53; the README says how
-  to install one and how a domain sends mail on Floci.
+    `PostgresSpec::extensions`, `UnrunnableKind::ExtensionMissing`,
+    `ProcessNote::ExtensionOutdated` and
+    `PreparedTask::outdated_extensions`.
 
 ### Changed
 

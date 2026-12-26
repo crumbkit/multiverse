@@ -8,7 +8,8 @@
 //! locks. `store/records.rs` and `store/read_records.rs` keep one JSON
 //! record for each workspace, named after the workspace, in one directory,
 //! and `store/replace.rs` writes a whole file in one step, such as a
-//! record or a workspace's `AGENTS.md`.
+//! record or a workspace's `AGENTS.md`. `store/kept.rs` holds what was at a
+//! path before such a write, so a command that fails can put it back.
 //!
 //! The advisory locks keep two mxv commands from starting
 //! or stopping one workspace's app, or allocating ports, at the same time.
@@ -26,7 +27,7 @@
 //! streamed write and no permission bits other than 0600 and the umask's.
 
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -36,6 +37,7 @@ use crate::clock;
 use crate::error::Error;
 
 mod digest;
+mod kept;
 mod listing;
 mod read_records;
 mod records;
@@ -44,10 +46,13 @@ mod replace;
 mod tests;
 
 pub(crate) use digest::{FileStamp, file_digest, file_stamp, hex_digest, stamped_file_digest};
+pub(crate) use kept::Kept;
 pub(crate) use listing::{entries_if_present, relative_entry};
 pub use read_records::{MOST_RECORD_BYTES, Records};
 pub use records::{Created, Store};
-pub(crate) use replace::{copy_file, replace_file, temp_of, write_file_with, write_from};
+pub(crate) use replace::{
+    copy_file, replace_file, replace_file_as, temp_of, write_file_with, write_from,
+};
 
 /// Reads the whole file at `path`, as [`fs::read`] does.
 ///
@@ -106,6 +111,22 @@ pub(crate) fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
 )]
 pub(crate) fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
+}
+
+/// Returns the bytes of the regular file at `path`, which something other than
+/// mxv owns, or `None` when it cannot be read, is no regular file or holds more
+/// than `most` bytes. The open waits for no writer, so a FIFO at `path` does
+/// not hold mxv up.
+pub(crate) fn read_regular(path: &Path, most: u64) -> Option<Vec<u8>> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = File::from(rustix::fs::open(path, flags, Mode::empty()).ok()?);
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let read = file.take(most + 1).read_to_end(&mut bytes).ok()?;
+    (u64::try_from(read).ok()? <= most).then_some(bytes)
 }
 
 /// Syncs the directory `dir`, so a rename or a removal in it survives a

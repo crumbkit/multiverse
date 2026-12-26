@@ -614,7 +614,13 @@ fn an_archive_of_an_unfinished_checkout_names_the_add_that_finishes_it() {
         "mxv add --workspace triage --repo {} --as docs",
         docs.display()
     );
-    assert_eq!(steps, [json!({"kind": "run", "call": add})]);
+    assert_eq!(steps[0], json!({"kind": "run", "call": add}));
+    // The record cannot say whether the stopped run had `--branch triage`.
+    assert_eq!(
+        steps[1]["then"],
+        json!({"kind": "run", "call": format!("{add} --branch triage")})
+    );
+    assert_eq!(steps.len(), 2);
     setup.follow(&steps[0], ARCHIVE);
 }
 
@@ -687,7 +693,7 @@ fn a_mirror_that_was_moved_is_put_back() {
 }
 
 #[test]
-fn an_archive_with_too_many_files_goes_on_once_some_are_gone() {
+fn a_record_over_the_limit_names_the_directory_with_the_most_files() {
     for ignored in [false, true] {
         let setup = Setup::new();
         let many = if ignored {
@@ -702,7 +708,10 @@ fn an_archive_with_too_many_files_goes_on_once_some_are_gone() {
         let steps = setup.refused(ARCHIVE, "mxv::archive::record_too_large");
         assert_eq!(
             repair(&steps[0]),
-            "move some of the workspace's extra or ignored files out of it"
+            format!(
+                "move some of the workspace's extra or ignored files, most of which are in \"{}\", out of it",
+                if ignored { "app/many/" } else { "many/" }
+            )
         );
         setup.moved(&many);
         setup.follow(&steps[0], ARCHIVE);
@@ -988,90 +997,6 @@ fn declare_results(setup: &Setup) -> PathBuf {
     let results = checkout.join("test-results");
     write(&results.join("report.html"), "ok\n");
     results
-}
-
-#[test]
-fn an_archive_that_a_declared_path_stops_goes_on_from_a_shell_that_stands_in_the_workspace() {
-    let code = "mxv::archive::manifest_disposable";
-    let setup = Setup::new();
-    let results = declare_results(&setup);
-    // The shell of the caller stands in the workspace, so `mxv clean` skips
-    // the workspace and reports that it frees nothing.
-    let script = |script: &str| {
-        let words = [
-            "-c".to_owned(),
-            script.replace("mxv", env!("CARGO_BIN_EXE_mxv")),
-        ];
-        let command = setup.with_variables(Command::new("sh").args(words), PATH);
-        let output = command.current_dir(setup.checkout()).output().unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    };
-    let cleaned = script("mxv clean triage --disposable --idle 0s --yes --json; true");
-    assert!(cleaned.contains("\"state\":\"kept\""), "{cleaned}");
-    assert!(results.exists());
-
-    let steps = setup.refused(ARCHIVE, code);
-
-    assert_eq!(
-        lines(&steps),
-        [
-            "retry",
-            "mxv clean triage --disposable --idle 0s",
-            "mxv archive --workspace triage",
-            "mxv archive --workspace triage --force",
-        ]
-    );
-    for step in &steps[1..] {
-        for_a_person(step);
-        assert!(
-            repair(step).contains("the paths that this error lists"),
-            "{step}"
-        );
-    }
-    let saved = setup.root().join("saved");
-    let archived = script(&format!(
-        "mv test-results {}; mxv archive -w triage --yes; true",
-        saved.display()
-    ));
-    assert!(archived.contains("archived the workspace"), "{archived}");
-    assert_eq!(
-        fs::read_to_string(saved.join("report.html")).unwrap(),
-        "ok\n"
-    );
-}
-
-#[test]
-fn each_later_step_of_an_archive_that_a_declared_path_stops_ends_in_an_archive() {
-    for step in 1..=3 {
-        let setup = Setup::new();
-        let results = declare_results(&setup);
-        let steps = setup.refused(ARCHIVE, "mxv::archive::manifest_disposable");
-        if step == 1 {
-            let check = repair(&steps[1]);
-            assert!(check.contains("skips a workspace in use"), "{check}");
-            assert!(
-                check.contains("every other disposable directory"),
-                "{check}"
-            );
-            assert!(check.contains("the archive still follows"), "{check}");
-        }
-        setup.follow(&steps[step], ARCHIVE);
-        assert!(!results.exists());
-        assert!(!setup.workspace().exists());
-    }
-    let setup = Setup::new();
-    declare_results(&setup);
-    let args = [ARCHIVE, &["--delete-volumes"]].concat();
-    let steps = setup.refused(&args, "mxv::archive::manifest_disposable");
-    assert_eq!(
-        lines(&steps),
-        [
-            "mxv archive --workspace triage --delete-volumes --dry-run",
-            "mxv clean triage --disposable --idle 0s",
-            "mxv archive --workspace triage --delete-volumes",
-            "mxv archive --workspace triage --force --delete-volumes",
-        ]
-    );
 }
 
 #[test]

@@ -6,8 +6,10 @@
 use std::path::PathBuf;
 
 use crate::needs::{Check, CheckFailure};
-use crate::phase_plan::secrets::{KeychainItem, SecretFailure, SecretProblem, SecretSource};
-use crate::{ManifestError, ManifestProblem, RenamedVolume};
+use crate::phase_plan::secrets::{
+    Consumer, KeychainItem, SecretFailure, SecretProblem, SecretSource, TaskConsumer,
+};
+use crate::{ManifestError, ManifestProblem, RenamedVolume, TaskName};
 
 impl ManifestError {
     /// Returns the error of `problem` on the line `line` of the manifest at
@@ -24,18 +26,18 @@ impl ManifestError {
 }
 
 impl SecretFailure {
-    /// Returns the failure of `variable` of `unit`, whose value comes from
+    /// Returns the failure of `variable` of `consumer`, whose value comes from
     /// `source`, with no file, table or Keychain item.
     #[doc(hidden)]
     #[must_use]
     pub const fn new(
-        unit: String,
+        consumer: Consumer,
         variable: String,
         source: SecretSource,
         problem: SecretProblem,
     ) -> Self {
         Self {
-            unit,
+            consumer,
             variable,
             source,
             file: PathBuf::new(),
@@ -44,6 +46,16 @@ impl SecretFailure {
             keychain: None,
             missing: Vec::new(),
         }
+    }
+}
+
+impl TaskConsumer {
+    /// Returns the task `name` of a workspace with one checkout, in the folder
+    /// `checkout`, or `None` when `name` is no task's name.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn named(name: &str, checkout: Option<String>) -> Option<Self> {
+        Self::new(TaskName::new(name).ok()?, checkout, false, false).ok()
     }
 }
 

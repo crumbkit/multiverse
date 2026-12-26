@@ -34,10 +34,10 @@ pub(crate) use status::{CheckoutStateRow, StatusSummary};
 /// One workspace, as `list` prints it.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct WorkspaceRow {
-    /// The workspace's name, which is also the name of its directory and of
-    /// its checkouts' branch.
+    /// The workspace's name, which is also the name of its directory.
     name: String,
-    /// The branch that the workspace's checkouts were created on.
+    /// The branch of the workspace's first checkout; `checkouts` gives the
+    /// branch of each.
     branch: String,
     /// The workspace's directory, which `mxv cd` prints.
     path: String,

@@ -87,6 +87,42 @@ pub(crate) fn advance_origin(fixture: &Fixture) -> String {
     git(&other, &["rev-parse", "HEAD"]).trim().to_owned()
 }
 
+/// Adds a commit to the branch `branch` in the bare repository of `fixture`,
+/// through a second clone, and returns the commit. A branch that the bare
+/// repository lacks starts from its `main`.
+pub(crate) fn push_branch(fixture: &Fixture, branch: &str) -> String {
+    let root = fixture.dir.path().canonicalize().unwrap();
+    let other = root.join("other");
+    if !other.exists() {
+        git(&root, &["clone", "--quiet", "origin.git", "other"]);
+    }
+    git(&other, &["fetch", "--quiet", "--prune", "origin"]);
+    let held = git(
+        &other,
+        &["for-each-ref", &format!("refs/remotes/origin/{branch}")],
+    );
+    let from = if held.is_empty() { "main" } else { branch };
+    let start = format!("refs/remotes/origin/{from}");
+    git(&other, &["checkout", "--quiet", "--detach", &start]);
+    let message = format!("Work on {branch}");
+    git(
+        &other,
+        &["commit", "--quiet", "--allow-empty", "-m", &message],
+    );
+    let target = format!("HEAD:refs/heads/{branch}");
+    git(&other, &["push", "--quiet", "origin", &target]);
+    let commit = git(&other, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(&other, &["checkout", "--quiet", "main"]);
+    commit
+}
+
+/// Makes `commit` the head of the pull request `number` of the bare
+/// repository of `fixture`, as GitHub names it.
+pub(crate) fn open_pull_request(fixture: &Fixture, number: u64, commit: &str) {
+    let reference = format!("refs/pull/{number}/head");
+    git(&fixture.origin, &["update-ref", &reference, commit]);
+}
+
 /// Writes `text` to the file at `path`, as a person editing a checkout or a
 /// record by hand would.
 pub(crate) fn write(path: impl AsRef<Path>, text: impl AsRef<[u8]>) {

@@ -554,10 +554,10 @@ fn the_questions_print_an_escape_sequence_in_a_repository_folder_and_a_skip_reas
     let place = Place::new();
     place.workspace_at("shop", "web", "web\u{1b}[8m", UNSANDBOXED);
     let mut listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    listed.skipped.push(Skipped {
-        workspace: "mail".to_owned(),
-        reason: "its manifest says \u{1b}[2J".to_owned(),
-    });
+    listed.skipped.push(Skipped::whole(
+        "mail".to_owned(),
+        "its manifest says \u{1b}[2J".to_owned(),
+    ));
 
     let one = question(Screen::TESTED, &listed.repositories[0]);
     let batch = batch_question(Screen::TESTED, &listed);
@@ -622,10 +622,10 @@ fn the_questions_print_a_plain_repository_folder_and_skip_reason_unchanged() {
     let place = Place::new();
     place.workspace("shop", "web", UNSANDBOXED);
     let mut listed = waiting(&place.runs(), &place.store(), &Selected::All, true).unwrap();
-    listed.skipped.push(Skipped {
-        workspace: "mail".to_owned(),
-        reason: "its manifest says \"no\"".to_owned(),
-    });
+    listed.skipped.push(Skipped::whole(
+        "mail".to_owned(),
+        "its manifest says \"no\"".to_owned(),
+    ));
 
     let one = question(Screen::TESTED, &listed.repositories[0]);
     let batch = batch_question(Screen::TESTED, &listed);

@@ -56,20 +56,21 @@ use crumbkit::Code;
 use crumbkit::codes::CONFIRM_NEEDS_YES;
 use mxv::{
     ARCHIVE_CHANGED, ARCHIVE_CHECKOUT_UNUSABLE, ARCHIVE_CODES, ARCHIVE_IN_USE,
-    ARCHIVE_MANIFEST_DISPOSABLE, ARCHIVE_MIRROR_MISSING, ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND,
-    ARCHIVE_ORIGIN_REFUSED, ARCHIVE_PINS_GONE, ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED,
-    ARCHIVE_SOURCE_CHANGED, ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE,
-    ARCHIVE_WORKSPACE_REMOVED, BRANCH_EXISTS, BUILD_FAILED, BUILD_TIMED_OUT, BUILD_UNSTARTABLE,
-    CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME, CHECKOUT_LOCKED, CHECKOUT_NAME_TAKEN,
-    CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED, CHECKOUT_STASHES, CHECKOUT_UNOWNED,
-    CHECKOUT_UNPUSHED_COMMITS, CHECKOUT_UNREACHABLE_COMMITS, CODES, CONFIG_INVALID,
-    CONFIG_NO_LIMIT, CONFIG_UNREADABLE, Cli, DEFINITION_CODES, DEFINITION_INCOMPLETE,
-    DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT, DEFINITION_UNKNOWN_UNIT, DIRECTORY_TAKEN,
-    DOCKER_ADDRESS_POOLS_EXHAUSTED, DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT,
-    DOCKER_NOT_FOUND, DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT,
-    EXEC_CODES, EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, FILE_UNWRITABLE, GIT_FAILED,
-    GIT_NOT_FOUND, GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_INVALID,
-    MANIFEST_NAME_CLASH, MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND,
+    ARCHIVE_MIRROR_MISSING, ARCHIVE_NAME_TAKEN, ARCHIVE_NOT_FOUND, ARCHIVE_ORIGIN_REFUSED,
+    ARCHIVE_PINS_GONE, ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_RENAME_UNFINISHED, ARCHIVE_SOURCE_CHANGED,
+    ARCHIVE_UNFINISHED, ARCHIVE_UNKEEPABLE, ARCHIVE_VOLUMES_IN_USE, ARCHIVE_WORKSPACE_REMOVED,
+    BRANCH_EXISTS, BRANCH_INVALID, BRANCH_IS_DEFAULT, BRANCH_NOT_FOUND, BRANCH_SHARED_NAME,
+    BUILD_FAILED, BUILD_TIMED_OUT, BUILD_UNSTARTABLE, CHECKOUT_INCOMPLETE, CHECKOUT_INVALID_NAME,
+    CHECKOUT_LOCKED, CHECKOUT_NAME_TAKEN, CHECKOUT_NOT_FOUND, CHECKOUT_RESUME_BLOCKED,
+    CHECKOUT_STASHES, CHECKOUT_UNOWNED, CHECKOUT_UNPUSHED_COMMITS, CHECKOUT_UNREACHABLE_COMMITS,
+    CODES, CONFIG_INVALID, CONFIG_NO_LIMIT, CONFIG_UNREADABLE, Cli, DEFINITION_CODES,
+    DEFINITION_INCOMPLETE, DEFINITION_NO_ORIGIN, DEFINITION_NOT_A_CHECKOUT,
+    DEFINITION_UNKNOWN_UNIT, DIRECTORY_TAKEN, DOCKER_ADDRESS_POOLS_EXHAUSTED,
+    DOCKER_COMPOSE_MISSING, DOCKER_FAILED, DOCKER_FOREIGN_OBJECT, DOCKER_NOT_FOUND,
+    DOCKER_UNAVAILABLE, ENVIRONMENT_NO_DIRECTORY, ENVIRONMENT_RELATIVE_ROOT, EXEC_CODES,
+    EXEC_SANDBOXED_TERMINAL, EXEC_UNSTARTABLE, FILE_UNWRITABLE, GIT_FAILED, GIT_NOT_FOUND,
+    GIT_TIMED_OUT, GRANTS_BUSY, KEYCHAIN_REFUSED, MANIFEST_INVALID, MANIFEST_NAME_CLASH,
+    MANIFEST_NEEDED, MANIFEST_NEWER, MANIFEST_NO_CHECKOUT, MANIFEST_NOT_FOUND,
     MANIFEST_PROVIDED_UNKNOWN, MANIFEST_RESERVED, MANIFEST_STARMAP_FILE, MANIFEST_STARMAP_INVALID,
     MANIFEST_UNIT_NAME, MANIFEST_UNKNOWN_KEY, MANIFEST_UNREADABLE, MANIFEST_UNRUNNABLE,
     MANIFEST_UNTRUSTED, MIRROR_FETCH_FAILED, MIRROR_LOCKED, MYSQL_DATA_UNREADABLE,
@@ -83,8 +84,9 @@ use mxv::{
     PROXY_CHECK_FAILED, PROXY_CODES, PROXY_FORWARD_FAILED, PROXY_FORWARD_HELPER_MISSING,
     PROXY_FORWARD_NEEDS_PERSON, PROXY_FORWARD_UNSUPPORTED, PROXY_LOAD_FAILED, PROXY_PORT_DENIED,
     PROXY_PORT_HELD, PROXY_SOCKET_PATH_TOO_LONG, PROXY_START_FAILED, PROXY_TRUST_FAILED,
-    PROXY_TRUST_NEEDS_PERSON, RECORD_CORRUPT, RECORD_MISMATCHED, RECORD_NEWER, RECORD_UNREADABLE,
-    REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN,
+    PROXY_TRUST_NEEDS_PERSON, PULL_REQUEST_NO_BRANCH, PULL_REQUEST_NOT_FOUND,
+    PULL_REQUEST_SEVERAL_BRANCHES, RECORD_CORRUPT, RECORD_MISMATCHED, RECORD_NEWER,
+    RECORD_UNREADABLE, REMOVE_IN_USE, REPAIR_CHANGED, REPAIR_NAMES_TAKEN, REPOSITORY_EMPTY_ORIGIN,
     REPOSITORY_NO_DEFAULT_BRANCH, REPOSITORY_NO_ORIGIN, REPOSITORY_NOT_FOUND,
     REPOSITORY_ORIGIN_REFUSED, RESTORE_BRANCH_MOVED, RESTORE_CHANGED, RESTORE_COMMIT_MISSING,
     RESTORE_HOST_HOOK_MISSING, RESTORE_IGNORED_DAMAGED, RESTORE_IGNORED_TAKEN,
@@ -236,6 +238,18 @@ const ALLOW: &[Allow] = &[
         "proxy check",
         "The command exits with 1 while anything is missing, and the fixture's machine has no Caddy; tests/proxy.rs checks its rows and its exit code.",
     ),
+    Allow::option(
+        Rule::RepeatsAndCommas,
+        "new",
+        "--branch",
+        "Each --branch belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.",
+    ),
+    Allow::option(
+        Rule::RepeatsAndCommas,
+        "new",
+        "--pr",
+        "Each --pr belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.",
+    ),
     Allow::untwinned(
         NEWER_RECORD,
         "The record that a newer mxv wrote causes the failure, and every word of the command line that names it reads the same record.",
@@ -305,17 +319,17 @@ const PATH_BUDGETS: PathBudgets<'_> =
 
 /// The budgets of the `-h` pages: crumbkit's defaults, and larger ones for
 /// `new`, whose page says where its notes print, for `add`, whose page
-/// also names `--needed`, and for `proxy`, which lists seven commands.
+/// also names `--needed`, both with `--branch` and `--pr`, and for `proxy`, which lists seven commands.
 const PAGE_BUDGETS: Budgets = Budgets::new().nodes(&[
     Budget::new(
         "new",
-        1_270,
-        "The page says that each note prints on standard error, beside seven options and two examples.",
+        1_500,
+        "The page says that each note prints on standard error, beside nine options and two examples.",
     ),
     Budget::new(
         "add",
-        1_410,
-        "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
+        1_650,
+        "The page names --needed in the sentence that the owner approved, beside --branch, --pr, --repo and --manifest, which take long sentences of their own.",
     ),
     Budget::new(
         "proxy",
@@ -352,6 +366,33 @@ const NEW_BAD_NAME: Failing<'static> = Failing::new(
 const NEW_TAKEN_BRANCH: Failing<'static> = Failing::new(
     BRANCH_EXISTS,
     &["new", "taken", "--repo", "app", "--dry-run"],
+);
+
+/// `new` on a branch whose name mxv does not take.
+const NEW_INVALID_BRANCH: Failing<'static> = Failing::new(
+    BRANCH_INVALID,
+    &[
+        "new",
+        "triage",
+        "--repo",
+        "app",
+        "--branch=a:b",
+        "--dry-run",
+    ],
+)
+.values(&[("BRANCH", "login")]);
+
+/// `new` on the default branch of the origin.
+const NEW_DEFAULT_BRANCH: Failing<'static> = Failing::new(
+    BRANCH_IS_DEFAULT,
+    &[
+        "new",
+        "triage",
+        "--repo",
+        "app",
+        "--branch=main",
+        "--dry-run",
+    ],
 );
 
 /// `new` of a path that does not exist.
@@ -508,6 +549,8 @@ const STARTS: &[Failing<'static>] = &[
     NEW_TAKEN_NAME,
     NEW_BAD_NAME,
     NEW_TAKEN_BRANCH,
+    NEW_INVALID_BRANCH,
+    NEW_DEFAULT_BRANCH,
     NEW_MISSING_REPOSITORY,
     NEW_NO_ORIGIN,
     NEW_CREDENTIAL_URL,
@@ -562,7 +605,16 @@ const REMOVE_UNFINISHED: Code<'static> = Code::from_spelling("mxv::remove::unfin
 /// Why the start probes cannot provoke `mxv::origin::no_default_branch`.
 const ORIGIN_STATE: &str = "Only an origin without a default branch provokes it, and an example can name a local origin only by a file:// URL with the absolute path of its fresh directory, which changes on every run; tests/workspaces.rs provokes it with such a URL.";
 
+/// Why the start probes cannot provoke the other refusals of a `--branch`
+/// or `--pr`.
+const START_STATE: &str = "The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.";
+
 const UNPROVOKED: &[Unprovoked<'static>] = &[
+    Unprovoked::new(BRANCH_NOT_FOUND, START_STATE),
+    Unprovoked::new(BRANCH_SHARED_NAME, START_STATE),
+    Unprovoked::new(PULL_REQUEST_NOT_FOUND, START_STATE),
+    Unprovoked::new(PULL_REQUEST_NO_BRANCH, START_STATE),
+    Unprovoked::new(PULL_REQUEST_SEVERAL_BRANCHES, START_STATE),
     Unprovoked::new(ORIGIN_NO_DEFAULT_BRANCH, ORIGIN_STATE),
     Unprovoked::new(PROXY_PORT_HELD, PROXY_STATE),
     Unprovoked::new(PROXY_PORT_DENIED, PROXY_STATE),
@@ -595,7 +647,6 @@ const UNPROVOKED: &[Unprovoked<'static>] = &[
     Unprovoked::new(RESTORE_CHANGED, RESTORE_RACE),
     Unprovoked::new(REPAIR_NAMES_TAKEN, REPAIR_NAMES),
     Unprovoked::new(RESTORE_STOPPED_HOLDS_OTHER_FILES, STOPPED_RESTORE),
-    Unprovoked::new(ARCHIVE_MANIFEST_DISPOSABLE, ARCHIVE_STATE),
     Unprovoked::new(ARCHIVE_RECORD_TOO_LARGE, ARCHIVE_STATE),
     Unprovoked::new(ARCHIVE_VOLUMES_IN_USE, ARCHIVE_STATE),
     Unprovoked::new(RESTORE_NAME_TAKEN, ARCHIVE_STATE),
@@ -1114,6 +1165,8 @@ const PAIRS: &[Twin<'static>] = &[
     Twin::new(NEW_TAKEN_NAME, NEW_TRIAGE),
     Twin::new(NEW_BAD_NAME, NEW_TRIAGE),
     Twin::new(NEW_TAKEN_BRANCH, NEW_TRIAGE),
+    Twin::new(NEW_INVALID_BRANCH, NEW_TRIAGE),
+    Twin::new(NEW_DEFAULT_BRANCH, NEW_TRIAGE),
     Twin::new(NEW_MISSING_REPOSITORY, NEW_TRIAGE),
     Twin::new(NEW_NO_ORIGIN, NEW_TRIAGE),
     Twin::new(NEW_CREDENTIAL_URL, NEW_TRIAGE),

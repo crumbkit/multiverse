@@ -11,7 +11,7 @@
 #
 # This file leaves out three groups on purpose:
 #
-# - The variables of `PASSED_THROUGH` in crates/multiverse/src/phase_plan.rs,
+# - The variables of `PASSED_THROUGH` in crates/multiverse/src/phase_plan/caller.rs,
 #   such as `LANG` and `SSH_AUTH_SOCK`, and every `DOCKER_*` variable. mxv
 #   copies them from its own environment to the host processes and docker
 #   commands that phase starts, and it never uses their values itself.

@@ -92,7 +92,8 @@
 //!
 //! `dir` defaults to the top of the checkout, and no shell reads `argv`. A
 //! task takes one place from the machine's job limiter unless `gate` is
-//! `false`.
+//! `false`. `secrets` names secret variables of the task's starmap file, which
+//! `starmap` names, and which `mxv run` gives it once a person approved them.
 //!
 //! `[service.<name>]` tables declare local AWS services, which a process
 //! lists in `needs`, as [`crate::service`] describes. A process, container
@@ -114,8 +115,10 @@ use crate::disposable::PathGlob;
 use crate::needs::{Declared, Holder};
 use crate::service::{Backend, Service};
 
+mod check_task;
 mod command;
 mod container;
+mod copy;
 pub(crate) mod deployed;
 mod env_value;
 mod error;
@@ -144,6 +147,7 @@ mod unit;
 
 use command::CommandKey;
 pub use command::{BadCommand, Command};
+pub use copy::ManifestCopy;
 pub use env_value::EnvValue;
 use error::Errors;
 pub use error::{ManifestError, ManifestProblem};
@@ -272,6 +276,11 @@ pub struct Task {
     pub needs: Vec<String>,
     /// Whether it takes a place from the machine's job limiter.
     pub gate: bool,
+    /// The variables whose secrets it receives once a person approved them.
+    pub secrets: Vec<String>,
+    /// The starmap file that declares them, relative to the checkout, or `None`
+    /// for `<dir>/starmap.toml`.
+    pub starmap: Option<PathBuf>,
 }
 
 impl Manifest {

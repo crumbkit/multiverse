@@ -38,8 +38,8 @@ const FLOCI_HEALTH: &str = "/_floci/health";
 /// over 512 KiB, which `mxv-aws` receives from the caller when it is set.
 const TMPDIR: &str = "TMPDIR";
 
-/// Every service that Floci 2.7.0 turns on and off with its own setting,
-/// as the `floci.services` table of its `src/main/resources/application.yml`
+/// The services of Floci 2.7.0 that have an `enabled` setting, as the
+/// `floci.services` table of its `src/main/resources/application.yml`
 /// at tag 2.7.0 names them. Floci reads each one's setting from the
 /// variable `FLOCI_SERVICES_<NAME>_ENABLED`, its name in capitals with `_`
 /// for `-`.
@@ -185,13 +185,13 @@ const FLOCI_SERVICES: &[&str] = &[
     "dms",
 ];
 
-/// The services of [`FLOCI_SERVICES`] that `mxv-aws` leaves on: the four it
-/// serves, and Route 53, where a program puts the DKIM records that verify
+/// The services of [`FLOCI_SERVICES`] that mxv turns on: the four that
+/// `mxv-aws` serves, and Route 53, where a program puts the DKIM records that verify
 /// a domain for SES.
 const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "route53"];
 
 /// The file in Floci's directory that `DOCKER_HOST` names, which nothing
-/// creates, so Floci never reaches a Docker daemon.
+/// creates.
 const NO_DOCKER: &str = "docker.sock";
 
 /// Returns the host app `mxv-aws`, which runs the server that the plan
@@ -266,16 +266,12 @@ fn rustack_vars(inputs: &Inputs<'_>, port: u16) -> Vec<(String, Redacted)> {
     vars
 }
 
-/// Returns the variables of Floci on `port`. Floci listens on 127.0.0.1
-/// and `port`, and names that address in the URLs it returns, such as a
-/// queue's URL. Every Floci service but S3, SQS, KMS, SES and Route 53 is
-/// off. Floci checks no request's signature, and some of its services open
-/// a listener on every interface when a client asks, such as an ELBv2
-/// load balancer's listener (Floci's `ElbV2DataPlane.java` at 2.7.0) or
-/// EC2's metadata server, which always uses port 9169, where a second
-/// workspace's Floci would clash with it. Its DNS listener on the Docker
-/// bridge and its TLS listener are off too. `DOCKER_HOST` names a socket
-/// that does not exist, so Floci starts no container.
+/// Returns the variables that mxv sets for Floci on `port`. They start
+/// Floci on 127.0.0.1 and `port`, name that address as the base of the URLs
+/// it returns, such as a queue's URL, and turn on S3, SQS, KMS, SES and
+/// Route 53: each other service of [`FLOCI_SERVICES`] gets the setting
+/// `false`, and so do Floci's DNS bridge listener and its TLS listener.
+/// `DOCKER_HOST` names a socket that does not exist.
 ///
 /// Floci writes its state under `FLOCI_STORAGE_PERSISTENT_PATH` (its
 /// docs, `docs/configuration/storage.md` and

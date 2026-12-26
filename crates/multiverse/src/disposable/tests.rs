@@ -1,4 +1,5 @@
-use super::{BadGlob, DisposableSet, DisposableSource, PathGlob};
+use super::{BadGlob, DisposableSet, DisposableSource, PathGlob, TEST_OUTPUT};
+use crate::workspaces::DISPOSABLE;
 
 fn glob(text: &str) -> PathGlob {
     PathGlob::parse(text).unwrap()
@@ -217,4 +218,27 @@ fn a_path_that_only_the_manifest_declares_comes_from_the_manifest() {
         Some(DisposableSource::BuiltIn)
     );
     assert_eq!(set.source(".env"), None);
+}
+
+#[test]
+fn the_built_in_disposable_names_do_not_hold_the_test_output_names() {
+    let (built_in, output) = (DisposableSet::built_in(), DisposableSet::test_output());
+    for name in TEST_OUTPUT {
+        assert!(!DISPOSABLE.contains(name), "{name}");
+        for path in [format!("{name}/"), format!("web/{name}/")] {
+            assert_eq!(built_in.source(&path), None, "{path}");
+            assert_eq!(
+                output.source(&path),
+                Some(DisposableSource::BuiltIn),
+                "{path}"
+            );
+        }
+        // A file or a link of the name has no `/` after it.
+        assert_eq!(output.source(name), None, "{name}");
+        assert_eq!(output.source(&format!("{name}/trace.zip")), None);
+        assert_eq!(output.source(&format!("my-{name}/")), None);
+    }
+    for name in DISPOSABLE {
+        assert_eq!(output.source(&format!("{name}/")), None, "{name}");
+    }
 }

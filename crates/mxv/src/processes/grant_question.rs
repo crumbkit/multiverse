@@ -3,6 +3,7 @@
 //! lock.
 
 use crumbkit::Run;
+use multiverse::phase::WorkspaceId;
 use multiverse::{GrantRepository, Granting, Manifest};
 
 use super::Context;
@@ -38,6 +39,22 @@ pub(super) fn ask_first(
     )
 }
 
+/// Returns the stable id of the workspace of `context`. A record that holds none
+/// gets one, saved under the workspace's lock, which this releases.
+///
+/// # Errors
+///
+/// Returns [`MxvFailure::NotFound`] when the record is gone once this holds the
+/// lock, and the other failures of taking the lock and saving the id.
+pub(crate) fn saved_id(context: &Context) -> Result<WorkspaceId, MxvFailure> {
+    if let Some(id) = &context.workspace.id {
+        return Ok(id.clone());
+    }
+    let name = &context.workspace.name;
+    let lock = context.runs.lock(name)?;
+    Ok(context.runs.stable_id(&lock, &context.store, name)?)
+}
+
 /// Asks a person one question, by passing it to `answer`: to grant the
 /// permissions that the units `units` returns for the workspace's manifest
 /// ask for beyond the grant of the workspace's repository, and to let mxv
@@ -70,17 +87,7 @@ pub(super) fn ask_person(
     let Ok(manifest) = required_manifest(context) else {
         return Ok(());
     };
-    let id = match &context.workspace.id {
-        Some(id) => id.clone(),
-        None => {
-            let name = &context.workspace.name;
-            let lock = context.runs.lock(name).map_err(MxvFailure::from)?;
-            context
-                .runs
-                .stable_id(&lock, &context.store, name)
-                .map_err(MxvFailure::from)?
-        }
-    };
+    let id = saved_id(context)?;
     let names = units(&manifest);
     let (runs, workspace) = (&context.runs, &context.workspace);
     let permissions = match runs

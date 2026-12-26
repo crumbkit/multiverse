@@ -1,4 +1,4 @@
-mxv has 33 opt-outs from the conventions and sets 4 budgets.
+mxv has 35 opt-outs from the conventions and sets 4 budgets.
 
 examples/run: mxv up
   Reason: The example starts or reads the processes of a live checkout with an mxv.toml, and the fixture's workspace names a checkout under /home/agent, which a test cannot create; tests/processes.rs runs the verb.
@@ -126,6 +126,14 @@ examples/run: mxv proxy check
   Cost: The examples are not run, so help can show an example that fails.
   Cost: The command's output weight counts 0 bytes, so its path weight is too low.
 
+filters/repeats-and-commas: mxv new --branch
+  Reason: Each --branch belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.
+  Cost: An agent that writes the form the option does not accept gets a refusal or a wrong value.
+
+filters/repeats-and-commas: mxv new --pr
+  Reason: Each --pr belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.
+  Cost: An agent that writes the form the option does not accept gets a refusal or a wrong value.
+
 twins/no-twin: mxv show reading-list
   Reason: The record that a newer mxv wrote causes the failure, and every word of the command line that names it reads the same record.
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
@@ -151,14 +159,14 @@ twins/no-twin: mxv new triage --repo app --dry-run
   Cost: No test shows which word of the command line causes the failure, so a test of the refusal can pass while the command fails for another reason.
 
 help-budget/command: mxv new
-  Budget: 1270 bytes, where the default is 1200 bytes.
-  Reason: The page says that each note prints on standard error, beside seven options and two examples.
-  Cost: Each read of the page can cost 70 bytes more than the default, about 18 tokens.
+  Budget: 1500 bytes, where the default is 1200 bytes.
+  Reason: The page says that each note prints on standard error, beside nine options and two examples.
+  Cost: Each read of the page can cost 300 bytes more than the default, about 75 tokens.
 
 help-budget/command: mxv add
-  Budget: 1410 bytes, where the default is 1200 bytes.
-  Reason: The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.
-  Cost: Each read of the page can cost 210 bytes more than the default, about 53 tokens.
+  Budget: 1650 bytes, where the default is 1200 bytes.
+  Reason: The page names --needed in the sentence that the owner approved, beside --branch, --pr, --repo and --manifest, which take long sentences of their own.
+  Cost: Each read of the page can cost 450 bytes more than the default, about 113 tokens.
 
 help-budget/command: mxv proxy
   Budget: 860 bytes, where the default is 800 bytes.

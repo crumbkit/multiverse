@@ -739,7 +739,7 @@ fn created_with_manifest(setup: &Setup, text: &str, manifest: &str) -> Workspace
             &name(text),
             &setup.fixture.clone,
             Mode::Change,
-            Some(manifest),
+            Some(&manifest.into()),
         )
         .unwrap();
     let NewOutcome::Created(workspace) = outcome else {
@@ -771,7 +771,7 @@ fn a_failed_creation_deletes_the_manifest_it_wrote_with_the_rest() {
             &name("reading-list"),
             &setup.fixture.clone,
             Mode::Change,
-            Some("ports = [\"web\"]\n"),
+            Some(&"ports = [\"web\"]\n".into()),
         )
         .unwrap_err();
     assert!(
@@ -1063,6 +1063,7 @@ fn created_from_origin(setup: &Setup, text: &str, mode: Mode) -> Workspace {
         | NewOutcome::PathTaken(_)
         | NewOutcome::BadFolder { .. }
         | NewOutcome::ManifestRefused(_)
+        | NewOutcome::StartRefused(_)
         | NewOutcome::BranchTaken { .. }
         | NewOutcome::FolderTaken { .. }) => panic!("{other:?}"),
     }

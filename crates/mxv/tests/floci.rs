@@ -120,8 +120,8 @@ fn outward_address() -> Option<IpAddr> {
     (!address.is_loopback() && !address.is_unspecified()).then_some(address)
 }
 
-/// The header that routes a request to `service` in Floci, which reads the
-/// service from the credential scope and checks no signature.
+/// Returns the `Authorization` header of a request to `service`, in the
+/// form that the AWS SDKs send, with a placeholder for the signature.
 fn signed_for(service: &str) -> String {
     format!(
         "Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/{service}/aws4_request, SignedHeaders=host, Signature=0"

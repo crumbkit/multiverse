@@ -24,6 +24,7 @@ from local clones that each have a remote named `origin`:
 ```sh
 mxv new reading-list --repo ~/src/app   # fetch origin, branch reading-list from origin/main
 mxv add -w reading-list --repo ~/src/web # add a second repository on the same branch
+mxv new fix-login --repo ~/src/app --branch login # work on a branch that origin already has
 mxv cd reading-list && cd "$(mxv cd reading-list)" # resume the workspace
 mxv list                                # list the workspaces
 mxv show reading-list                   # print its record
@@ -33,7 +34,7 @@ mxv logs -w reading-list web --follow   # print a process's log and follow it
 mxv down -w reading-list                # stop the processes
 mxv clean --all --dry-run               # list what the spring clean would finish, delete and archive
 mxv reclaim --need memory=2GiB --dry-run # list the idle workspaces whose stop frees 2 GiB of memory
-mxv remove reading-list                 # remove its clones, branches and record
+mxv archive -w reading-list --yes       # finish: stop its processes and put it away
 ```
 
 Workspaces live in `~/.local/share/mxv/workspaces` by default. `MXV_ROOT`,

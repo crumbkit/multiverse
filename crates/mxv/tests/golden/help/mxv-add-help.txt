@@ -1,6 +1,6 @@
-Add a clone of a repository to a workspace, on the workspace's branch.
+Add a clone of a repository to a workspace, on the workspace's branch or an existing one.
 
-The clone lives in <ROOT>/<NAME>/<FOLDER>, where the folder is the repository's name or the one that --as gives, and is made as `mxv new` makes each clone, so --repo may also name an origin, such as github.com/acme/dispatcher or a git URL. The workspace's AGENTS.md and record name it afterwards. A workspace with two or more checkouts merges each checkout's mxv.toml with the workspace manifest and puts the checkout's folder in front of each name that the checkout's mxv.toml declares, so adding a second repository renames the first repository's units and ports, such as `server` to `app-server`. The command therefore refuses while the workspace's units run, and moves the host ports that the workspace holds to the new names.
+The clone lives in <ROOT>/<NAME>/<FOLDER>, where the folder is the repository's name or the one that --as gives, and is made as `mxv new` makes each clone, so --repo may also name an origin, such as github.com/acme/dispatcher or a git URL. The workspace's record names it afterwards, and so does its AGENTS.md, in which mxv replaces only the text that it wrote and keeps yours. When mxv does not find its own text there exactly once, it leaves the file as it is and warns. A workspace with two or more checkouts merges each checkout's mxv.toml with the workspace manifest and puts the checkout's folder in front of each name that the checkout's mxv.toml declares, so adding a second repository renames the first repository's units and ports, such as `server` to `app-server`. The command therefore refuses while the workspace's units run, and moves the host ports that the workspace holds to the new names.
 
 Usage: mxv add [OPTIONS]
 
@@ -14,11 +14,21 @@ Options:
       --as <FOLDER>
           The checkout's folder, which defaults to the repository's name
 
+      --branch <BRANCH>
+          Start on this branch of the origin of --repo, instead of on a new branch
+
+      --pr <NUMBER>
+          Start on the branch of the origin at the head of this pull request of --repo
+          
+          A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it.
+
       --no-clone
           Clone none of the repository's ignored directories, such as node_modules/, into the new checkout
 
       --manifest <FILE>
           Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
+          
+          The copy keeps FILE's permission bits, and you can always read and write it.
 
       --needed
           Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added
@@ -49,8 +59,8 @@ Examples:
           Print the checkout that adding the repository web to the workspace triage would make
 
 Columns:
-  name           The workspace's name, which is also the name of its directory and of its checkouts' branch.
-  branch         The branch that the workspace's checkouts were created on.
+  name           The workspace's name, which is also the name of its directory.
+  branch         The branch of the workspace's first checkout; `checkouts` gives the branch of each.
   path           The workspace's directory, which `mxv cd` prints. It comes from the workspace's record, so it stays where the workspace was created when the root changes later.
   root           The workspace root that the run used, in which `new` creates a workspace's directory.
   root_source    Where the root came from: `env` for `MXV_ROOT`, `config` for the config file's `root`, or `default` for `$XDG_DATA_HOME/mxv/workspaces`.
@@ -59,7 +69,7 @@ Columns:
   clone_warning  Why `new` cloned fewer directories than the globs name, such as a file system that cannot clone, or null. `new` never copies the directories in full.
   manifest       Which manifest the workspace's commands read: `workspace` for the workspace manifest above the checkout, `repository` for the checkout's own `mxv.toml`, `merged` for the files of a workspace with several checkouts, or `none` for a bare workspace.
   manifest_from  The file that `new` copied into the workspace manifest: the `--manifest` file, or the template whose `[template]` table lists the repository's origin, or null when it copied none.
-  warnings       The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, or null.
+  warnings       The sentences, joined with `; `, for each template that `new` skipped because it cannot use it, and for each table of the copied manifest that mxv ignores although its name is close to one of mxv's own, and the one of `add` when it left `AGENTS.md` as it is, so that the file does not list the new checkout, or null.
 
 Columns that --long adds:
   id             The workspace's stable id: 32 lowercase hex digits that mxv mints when it creates the workspace and never changes. Null for a record that an mxv before stable ids wrote and no mxv has written since, and in a dry run of `new`, which mints no id.

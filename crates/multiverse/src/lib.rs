@@ -22,6 +22,7 @@
 mod archive;
 mod backend;
 mod braces;
+mod branch_name;
 pub mod canonical;
 mod clock;
 mod clone;
@@ -64,23 +65,26 @@ mod workspaces;
 pub use crate::archive::{
     ARCHIVE_MAX_FILE, ARCHIVE_VERSION, Archive, ArchiveHook, ArchiveId, ArchiveOptions,
     ArchiveOutcome, ArchivePlan, ArchivePlanned, ArchiveRecords, ArchiveRefusal, ArchiveState,
-    ArchivedCheckout, ArchivedOrigin, ArchivedRemoval, Archives, FileStatus, HOST_ARCHIVE_VERSION,
-    HookError, HostFile, IgnoredEntry, IgnoredKind, IgnoredSource, KEPT_NAMESPACE, Kept, KeptStash,
-    KeptWip, LostPin, MOST_HOST_FILE_BYTES, MOST_HOST_FILES, MirrorLoss, NO_HOST_ARCHIVE_VERSION,
-    OLDER_ARCHIVE_VERSION, OtherFiles, PortChange, PutBack, RestoreMark, RestoreOptions,
-    RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal, Restored, RootEntry, RootKind,
-    StoppedBranch, StoppedRestore, Uncommitted, Unkeepable, Unkept, UnkeptKind, Unrestored,
-    UnusableReason, WIP_MESSAGE, path_is_free,
+    ArchivedCheckout, ArchivedOrigin, ArchivedRemoval, Archives, DeclaredPaths, FileStatus,
+    HOST_ARCHIVE_VERSION, HookError, HostFile, IgnoredEntry, IgnoredKind, IgnoredSource,
+    KEPT_NAMESPACE, Kept, KeptStash, KeptWip, LostPin, MOST_HOST_FILE_BYTES, MOST_HOST_FILES,
+    MirrorLoss, NO_HOST_ARCHIVE_VERSION, OLDER_ARCHIVE_VERSION, OtherFiles, PortChange, PutBack,
+    RestoreMark, RestoreOptions, RestoreOutcome, RestorePlan, RestorePlanned, RestoreRefusal,
+    Restored, RootEntry, RootKind, StoppedBranch, StoppedRestore, TestOutput, Uncommitted,
+    Unkeepable, Unkept, UnkeptKind, Unrestored, UnusableReason, WIP_MESSAGE, path_is_free,
 };
 pub use crate::backend::{
     Backend, Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames,
-    Operation, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
+    Operation, OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits,
+    WipTrees,
 };
+pub use crate::branch_name::{BadBranchName, BranchName, MOST_BRANCH_BYTES};
 pub use crate::clone::{Cloned, UNSUPPORTED};
 pub use crate::disk::service_data::{ServiceData, ServiceSecret};
 pub use crate::disk::{Cleaned, DiskUsage, DisposablePath, FailedPath, KeptPath};
 pub use crate::disposable::{
     BadGlob, CLONE_NEVER, DEFAULT_CLONE_ON_NEW, DisposableSet, DisposableSource, PathGlob,
+    TEST_OUTPUT,
 };
 pub use crate::error::{Error, SshRefusal};
 pub use crate::file_schema::file_schema;
@@ -96,10 +100,10 @@ pub use crate::manifest::deployed::{ConsumerValue, Deployed, DeployedUrl};
 pub use crate::manifest::{
     AWS_PROFILE, AwsField, BadCommand, Command, Container, DEFAULT_READY_TIMEOUT, ENV, EnvValue,
     FormerDatabases, GITHUB_LOGIN, HostSource, IgnoredTable, Joined, LogPattern, MANIFEST_FILE,
-    MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestError,
-    ManifestFile, ManifestProblem, OtherUnit, Permissions, Process, Published, Ready, ReadyCheck,
-    Secret, Selected, SharedDatabase, StarmapFound, Task, TaskName, Unit, UnknownUnit,
-    ignored_tables,
+    MANIFEST_VERSION, MOST_MANIFEST_BYTES, MOST_READY_SECONDS, Manifest, ManifestCopy,
+    ManifestError, ManifestFile, ManifestProblem, OtherUnit, Permissions, Process, Published,
+    Ready, ReadyCheck, Secret, Selected, SharedDatabase, StarmapFound, Task, TaskName, Unit,
+    UnknownUnit, ignored_tables,
 };
 pub use crate::marker::{MARKER_FILE, Marker, ensure as ensure_marker};
 pub use crate::merged::{
@@ -111,9 +115,9 @@ pub use crate::name::{
     BadName, MOST_NAME_BYTES, Quoted, QuotedPath, WorkspaceName, is_quotable, quoted, quoted_path,
 };
 pub use crate::phase_plan::secrets::{
-    AskedSecret, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT, SecretFailure,
-    SecretProblem, SecretSource, SourceFailure, UNLOCK_WAIT, forget_keychain, keychain_service,
-    spoken,
+    AskedSecret, Consumer, KEYCHAIN, KeychainItem, KeychainPlace, ONE_PASSWORD, SECRET_WAIT,
+    SecretFailure, SecretProblem, SecretSource, SourceFailure, TaskConsumer, TaskSecrets,
+    UNLOCK_WAIT, forget_keychain, keychain_service, spoken,
 };
 pub use crate::phase_plan::{
     BindTarget, CallerEnvironment, MAIN, MissingRepo, NeedTarget, PASSED_THROUGH, PHASE_SETS,
@@ -161,10 +165,10 @@ pub use crate::service::native::postgres::{
 };
 pub use crate::service::{
     ACCOUNT, AWS_PREFIX, AttributeType, Backend as ServiceBackend, COMMON_VARIABLES,
-    Extension as PostgresExtension, Family as ServiceFamily, HOST, Index, KeyAttribute,
-    MOST_VISIBILITY_SECONDS, MYSQL_APP, POSTGRES_APP, PROVISION_APP, Placeholder, Queue, REDIS_APP,
-    REGION, RESERVED_PREFIX, SERVICES_APP, SERVICES_READY, SMTP_APP, Service, ServiceKind,
-    ServiceValue, Table, Urls as ServiceUrls,
+    Collation as PostgresCollation, Extension as PostgresExtension, Family as ServiceFamily, HOST,
+    Index, KeyAttribute, MOST_VISIBILITY_SECONDS, MYSQL_APP, POSTGRES_APP, PROVISION_APP,
+    Placeholder, Queue, REDIS_APP, REGION, RESERVED_PREFIX, SERVICES_APP, SERVICES_READY, SMTP_APP,
+    Service, ServiceKind, ServiceValue, Table, Urls as ServiceUrls,
 };
 pub use crate::store::{Created, LOCK_WAIT, MOST_RECORD_BYTES, Records, Store};
 pub use crate::template::{
@@ -172,8 +176,8 @@ pub use crate::template::{
 };
 pub use crate::workspaces::{
     AddOutcome, Allow, BranchFate, CheckoutRemoval, CreateOptions, DISPOSABLE, Fate, MIRROR_WAIT,
-    Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Repo, RepoSource,
-    Workspaces, folder_name,
+    Mode, NewOutcome, Removal, RemovalKind, RemovalOutcome, RemovalPlan, Repo, RepoSource, Start,
+    StartRefusal, StartRefused, Workspaces, folder_name,
 };
 pub use phase;
 #[cfg(test)]

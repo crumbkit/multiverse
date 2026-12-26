@@ -4,7 +4,7 @@ use phase::{Selection, Target};
 
 use super::{apps, selection, startable};
 use crate::manifest::Manifest;
-use crate::phase_plan::secrets::{SecretFailure, SecretProblem, SecretSource};
+use crate::phase_plan::secrets::{Consumer, SecretFailure, SecretProblem, SecretSource};
 
 fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
@@ -42,7 +42,7 @@ fn starts(named: &[&str]) -> Vec<String> {
     let manifest = Manifest::parse(MANIFEST, Path::new("mxv.toml")).unwrap();
     let source = SecretSource::Generated;
     let lacks = SecretFailure::new(
-        "api".to_owned(),
+        Consumer::Unit("api".to_owned()),
         "TOKEN".to_owned(),
         source,
         SecretProblem::NotGranted,

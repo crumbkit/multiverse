@@ -6,6 +6,7 @@ use multiverse::{
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use super::options::WithYes;
 use crate::calls;
 use crate::rows::LifecycleState;
 
@@ -153,7 +154,7 @@ impl IgnoredRow {
 
 /// One disposable directory that an archive deletes, because a build makes
 /// it again.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub(crate) struct DisposableRow {
     /// The checkout's folder.
     pub(super) folder: String,
@@ -165,6 +166,12 @@ pub(crate) struct DisposableRow {
 }
 
 impl DisposableRow {
+    /// Returns the directory relative to the workspace's directory, such as
+    /// `app/target/`.
+    pub(super) fn named(&self) -> String {
+        format!("{}/{}", self.folder, self.path)
+    }
+
     /// Returns the rows of `paths`.
     pub(super) fn of(paths: &[DisposablePath]) -> Vec<Self> {
         paths
@@ -225,6 +232,9 @@ pub(crate) struct ArchiveResult {
     /// The directory to change to, when the current directory was inside
     /// the workspace, or null.
     pub(super) cd: Option<String>,
+    /// What an archive with `--yes` would do otherwise, on a dry run without
+    /// it, or null when nothing differs.
+    pub(super) with_yes: Option<WithYes>,
     /// Whether the result reports a dry run, which changed nothing.
     #[serde(skip)]
     pub(super) planned: bool,
@@ -315,6 +325,7 @@ pub(super) fn result_of(
         warnings: done.warnings,
         restore: calls::line(&calls::restore(archive.name.as_str())),
         cd: done.cd,
+        with_yes: None,
         planned,
         marked: archive.restoring.is_some(),
     }
@@ -382,6 +393,7 @@ pub(super) fn dry_result(
         warnings: plan.warnings.clone(),
         restore: calls::line(&calls::restore(workspace.name.as_str())),
         cd,
+        with_yes: None,
         planned: true,
         marked: false,
     }

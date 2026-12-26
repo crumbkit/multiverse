@@ -13,7 +13,7 @@ use super::super::tests::{
 use crate::host_binary::{BinaryRefusalCode, BinaryVersion, FoundBinary, HostServer};
 use crate::phase_plan::{Built, PHASE_SETS};
 
-/// Every service that Floci 2.7.0 can turn on and off, as the
+/// The services of Floci 2.7.0 that have an `enabled` setting, as the
 /// `floci.services` table of its `src/main/resources/application.yml` at
 /// tag 2.7.0 names them, each with its own `enabled` key, in that file's
 /// order. Its `duck` entry has no `enabled` key: it names the container
@@ -160,8 +160,8 @@ const FLOCI_2_7_0_SERVICES: &[&str] = &[
     "dms",
 ];
 
-/// The services that `mxv-aws` leaves on when it runs Floci: the four it
-/// serves, and Route 53, where a program puts a domain's DKIM records.
+/// The services that mxv turns on when it runs Floci: the four that
+/// `mxv-aws` serves, and Route 53, where a program puts a domain's DKIM records.
 const FLOCI_SERVED: &[&str] = &["s3", "sqs", "kms", "ses", "route53"];
 
 /// Returns what a plan of [`OBJECTS`] needs of `host` when the plan found
@@ -182,8 +182,7 @@ fn with_floci(host: &Host) -> Native {
 }
 
 #[test]
-fn mxv_aws_runs_a_pinned_floci_on_its_port_with_ec2_off_docker_unreachable_and_its_state_in_the_service_data()
- {
+fn mxv_aws_runs_a_pinned_floci_on_its_port_with_mxvs_variables_and_its_state_in_the_service_data() {
     let host = Host::new();
     let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
     let main = main_of(&built, "mxv-aws");
@@ -347,7 +346,7 @@ fn no_native_service_on_floci_or_rustack_resolves_a_variable_that_phase_sets_its
 }
 
 #[test]
-fn mxv_aws_turns_off_every_floci_service_but_the_four_it_serves_and_route_53() {
+fn floci_receives_a_false_enabled_variable_for_each_service_but_the_four_kinds_and_route_53() {
     let host = Host::new();
     let built = plan_of(OBJECTS, with_floci(&host)).unwrap();
     let vars = resolved(&built, "mxv-aws");

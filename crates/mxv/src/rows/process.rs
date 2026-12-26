@@ -59,9 +59,11 @@ pub(crate) struct ProcessRow {
     /// line when `up` rewrote them, an info line when `up` restarted a
     /// running host process because its part of the plan changed, a
     /// warning for each secret variable that could not be read and that
-    /// the unit started without, and a warning on a unit that did not
-    /// start because a unit it depends on lacks a secret. Every other
-    /// command prints none.
+    /// the unit started without, a warning on a unit that did not
+    /// start because a unit it depends on lacks a secret, and a warning
+    /// of `up` on `mxv-postgres` while an extension that a service names
+    /// is installed in a version with a known fault. Every other command
+    /// prints none.
     pub(super) notes: Vec<NoteRow>,
 }
 

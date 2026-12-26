@@ -17,11 +17,12 @@ use crate::store;
 pub(super) enum Leftover {
     /// Nothing is at the path, so the run clones afresh.
     Absent,
-    /// A clone that stopped before it reached the workspace's branch, and
+    /// A clone that stopped before it reached the checkout's branch, and
     /// that holds no commit or stash of its own, or a directory that holds
     /// nothing but `.git`. The run deletes it and clones afresh.
     Debris,
-    /// A clone of its own on the workspace's branch, at this commit. Only
+    /// A clone of its own on the checkout's branch, at this commit, that
+    /// tracks the origin's branch exactly when the run starts on one. Only
     /// the record's commit and `AGENTS.md` were left, so the run keeps it.
     Finished(String),
     /// Something that mxv does not delete, with the reason.
@@ -89,11 +90,22 @@ impl<B: Backend> Workspaces<B> {
         (toplevel == path.canonicalize().ok()?).then_some(head)
     }
 
+    /// Reports whether the branch of the clone of `checkout` has an upstream.
+    /// A clone whose configuration git cannot read has none.
+    fn tracks_origin(&self, checkout: &Checkout) -> bool {
+        self.backend
+            .upstream(&checkout.path, &checkout.branch)
+            .is_ok_and(|upstream| upstream.is_some())
+    }
+
     /// Returns what the directory of `checkout`, an unfinished checkout of
     /// `workspace` that `add` resumes, holds. A directory that holds
     /// nothing but `.git`, and in which git finds no clone of its own, is
-    /// debris. A clone on the workspace's branch is finished. A clone of
-    /// its own that is not on the workspace's branch is debris only when
+    /// debris. A clone on the checkout's branch is finished when it tracks
+    /// that branch of the origin exactly when `tracks` says that the `add`
+    /// starts on an existing branch, because the workspace's name can be the
+    /// name of such a branch too. A removal starts nothing and gives `None`.
+    /// Any other clone of its own is debris only when
     /// it holds no work, as [`Workspaces::work_in`] finds it; a clone that
     /// holds nothing but `.git` never checked out a file, so only its
     /// stashes and commits count. Resuming therefore never deletes work
@@ -103,6 +115,7 @@ impl<B: Backend> Workspaces<B> {
         &self,
         workspace: &Workspace,
         checkout: &Checkout,
+        tracks: Option<bool>,
     ) -> Result<Leftover, Error> {
         let path = &checkout.path;
         match Entry::at(path)? {
@@ -132,6 +145,7 @@ impl<B: Backend> Workspaces<B> {
         };
         if head.branch.as_deref() == Some(checkout.branch.as_str())
             && let Some(commit) = head.commit
+            && tracks.is_none_or(|tracks| self.tracks_origin(checkout) == tracks)
         {
             return Ok(Leftover::Finished(commit));
         }

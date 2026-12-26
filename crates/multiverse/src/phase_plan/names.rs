@@ -1,6 +1,7 @@
 //! The names that phase takes for a unit and its ports.
 
-use super::{AppName, PortName, Unrunnable, UnrunnableKind, in_quotes};
+use super::{AppName, PortName, Unrunnable, UnrunnableKind};
+use crate::printable::in_quotes;
 
 /// Returns the app name of the unit `name`.
 ///
@@ -28,4 +29,9 @@ pub(super) fn port_name(unit: &str, port: &str) -> Result<PortName, Unrunnable> 
             in_quotes(port)
         ),
     })
+}
+
+/// Returns the names `units` as text, which the dependency plan holds.
+pub(super) fn texts(units: &[AppName]) -> Vec<String> {
+    units.iter().map(ToString::to_string).collect()
 }

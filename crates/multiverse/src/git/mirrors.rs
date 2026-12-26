@@ -1,63 +1,23 @@
 //! The git commands for the bare mirrors that clones borrow objects from:
 //! reading the origin that a mirror copies, making and fetching a mirror,
-//! cloning from it, and copying its references into a clone.
+//! and cloning from it.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::contact::contact;
+use super::archive::DURABLE;
+use super::contact::{Failed, contact};
+use super::heads::origin_names;
+use super::shared_names::{delete_each, gone_beside_another, listed};
 use super::{
     CHECKOUT_DEADLINE, LOCAL_DEADLINE, MIRROR_ORIGIN_KEY, concealed, mirror_record, run,
     run_in_mirror, run_ok, trimmed,
 };
+use crate::backend::RefHolder;
 use crate::error::Error;
-use crate::host::Host;
 use crate::repo_url::{GitRemote, RepoUrl};
-use crate::store;
-
-/// Returns the mirror that `checkout` shares objects with, read from its
-/// alternates file, or `None` when it shares none.
-fn shared_mirror(checkout: &Path) -> Option<PathBuf> {
-    let objects = checkout.join(".git").join("objects");
-    let alternates = store::read_to_string(objects.join("info").join("alternates")).ok()?;
-    alternates
-        .lines()
-        .map(|line| objects.join(line))
-        .find_map(|path| path.parent().map(Path::to_path_buf))
-}
-
-/// Copies the heads and tags that the mirror of `checkout` holds into the
-/// checkout's origin namespace of `host`, such as `refs/mxv/origin/`, so
-/// that the count of unpushed commits treats them as pushed. The mirror holds origin's heads and tags as of
-/// its last fetch, and the copy contacts no remote. Copies of refs that the
-/// mirror no longer holds are removed.
-pub(super) fn copy_mirror_refs(checkout: &Path, host: &Host) -> Result<(), Error> {
-    let Some(mirror) = shared_mirror(checkout) else {
-        return Ok(());
-    };
-    let origin = host.origin_namespace();
-    let heads = format!("+refs/heads/*:{origin}heads/*");
-    let tags = format!("+refs/tags/*:{origin}tags/*");
-    run_ok(
-        checkout,
-        [
-            OsStr::new("fetch"),
-            OsStr::new("--quiet"),
-            OsStr::new("--no-tags"),
-            OsStr::new("--prune"),
-            OsStr::new("--no-auto-gc"),
-            OsStr::new("--no-write-fetch-head"),
-            OsStr::new("--no-recurse-submodules"),
-            mirror.as_os_str(),
-            OsStr::new(&heads),
-            OsStr::new(&tags),
-        ],
-        "fetch from mirror",
-        LOCAL_DEADLINE,
-    )
-    .map(drop)
-}
 
 pub(super) fn origin_url(repository: &Path) -> Result<GitRemote, Error> {
     let origin = run(
@@ -103,8 +63,20 @@ pub(super) fn prepare_mirror(mirror: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error> {
-    mirror_record::forget_refused_address(mirror, url)?;
+/// Brings every branch and tag of the origin at `url` into `mirror` and
+/// removes those that the origin no longer has.
+fn fetch_all(mirror: &Path, url: &GitRemote) -> Result<Result<(), Failed>, Error> {
+    // A file system that ignores case keeps the references `Fix` and `fix`
+    // in one file, so a fetch that brings `fix` would silently move `Fix` to
+    // its commit. Once `Fix` stands in the one file of packed references, the
+    // two names stay apart. A fetch that writes both at once fails.
+    run_in_mirror(
+        mirror,
+        ["-c", DURABLE, "pack-refs", "--all"],
+        "pack-refs",
+        LOCAL_DEADLINE,
+    )?
+    .ok("pack-refs", mirror)?;
     contact(
         run_in_mirror,
         mirror,
@@ -121,8 +93,46 @@ pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Res
             "+refs/tags/*:refs/tags/*",
         ],
         "fetch mirror",
-    )?
-    .map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
+    )
+    .map(|fetched| fetched.map(drop))
+}
+
+/// Deletes from `mirror` the branches and tags that the origin at `url` no
+/// longer has and whose names differ only in letter case from another one of
+/// the mirror, which one fetch cannot remove on a file system that ignores
+/// case. It reports whether there was one and it deleted all of them.
+///
+/// It asks the origin only when the mirror holds two such names, and deletes
+/// nothing when it cannot learn every name of the origin.
+fn delete_gone_names(mirror: &Path, url: &GitRemote) -> bool {
+    let kinds = ["refs/heads/".to_owned(), "refs/tags/".to_owned()];
+    let Ok(held) = listed(mirror, &["--git-dir=."], &kinds) else {
+        return false;
+    };
+    let mut spellings = HashSet::new();
+    if held
+        .iter()
+        .all(|held| spellings.insert(held.name.to_lowercase()))
+    {
+        return false;
+    }
+    let Some(kept) = origin_names(url) else {
+        return false;
+    };
+    let gone = gone_beside_another(&held, &kept);
+    !gone.is_empty() && delete_each(RefHolder::Mirror(mirror), &gone).is_ok()
+}
+
+pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error> {
+    mirror_record::forget_refused_address(mirror, url)?;
+    if let Err(failed) = fetch_all(mirror, url)? {
+        let failed = if failed.can_be_about_names() && delete_gone_names(mirror, url) {
+            fetch_all(mirror, url)?
+        } else {
+            Err(failed)
+        };
+        failed.map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
+    }
     mirror_record::mark_fetched(mirror)?;
     let head = format!("refs/heads/{default}");
     run_in_mirror(
@@ -143,23 +153,6 @@ pub(super) fn fetch_mirror(mirror: &Path, url: &GitRemote, default: &str) -> Res
     )?
     .ok("config", mirror)
     .map(drop)
-}
-
-pub(super) fn remote_default(mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error> {
-    // The origin is read before the mirror may exist, and `ls-remote`
-    // needs no repository, so it runs in the root directory.
-    let listed = contact(
-        run,
-        Path::new("/"),
-        ["ls-remote", "--symref", "--", url.for_git(), "HEAD"],
-        "ls-remote",
-    )?
-    .map_err(|failed| mirror_record::fetch_failure(&failed, url, mirror))?;
-    Ok(listed.lines().find_map(|line| {
-        let (reference, name) = line.strip_prefix("ref: ")?.split_once('\t')?;
-        let branch = reference.strip_prefix("refs/heads/")?;
-        (name == "HEAD" && !branch.is_empty()).then(|| branch.to_owned())
-    }))
 }
 
 pub(super) fn mirror_default(mirror: &Path) -> Result<Option<String>, Error> {

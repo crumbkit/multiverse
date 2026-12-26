@@ -35,11 +35,13 @@ impl ArchiveArgs {
     /// partway, without a question of its own, because the question of
     /// `mxv clean` or its `--yes` covered it. The docker volumes stay for
     /// the restore, as `mxv archive` keeps them by default, and the archive
-    /// stops no unit: it refuses when one runs.
-    pub(crate) fn idle(name: &str) -> Self {
+    /// stops no unit: it refuses when one runs. The archive of a `reclaim`,
+    /// whose run no person confirms, also keeps browser-test output.
+    pub(crate) fn idle(name: &str, reclaim: bool) -> Self {
         Self {
             delete_volumes: false,
             keeps_units: true,
+            keeps_test_output: reclaim,
             ..Self::unattended(name)
         }
     }

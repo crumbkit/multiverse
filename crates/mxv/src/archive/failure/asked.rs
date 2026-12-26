@@ -5,12 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crumbkit::Yes;
-use multiverse::{
-    ArchivePlanned, ArchiveRefusal, Checkout, UnusableReason, WorkspaceName, in_quotes,
-};
+use multiverse::{ArchiveRefusal, Checkout, UnusableReason, WorkspaceName, in_quotes};
 
-use super::super::ArchiveArgs;
 use super::{ArchiveFailure, Repair};
 use crate::command::git_in;
 use crate::environment::Environment;
@@ -65,37 +61,6 @@ impl<'a> Asked<'a> {
     /// Returns the name that the command is about.
     pub(crate) const fn name(&self) -> &'a WorkspaceName {
         self.name
-    }
-
-    /// Returns `planned`, the plan of the archive that `args` describe, or
-    /// the error of the refusal that the archive makes before it asks
-    /// anything: the plan's own refusal, or, without `--force`, a path that
-    /// only a repository's own `mxv.toml` declares disposable when `--yes`
-    /// answers the question or nothing asks it. `mxv archive` and the plan
-    /// of the archive pass of `mxv clean` both call it, so the dry run of
-    /// `mxv clean` refuses what its real run refuses.
-    pub(crate) fn admitted(
-        &self,
-        planned: ArchivePlanned,
-        args: &ArchiveArgs,
-    ) -> Result<ArchivePlanned, crumbkit::Error> {
-        let answered = args.yes != Yes::default() || args.unattended;
-        match planned {
-            ArchivePlanned::Refused(refusal) => Err(self.refused(refusal)),
-            ArchivePlanned::Ready(plan)
-                if !args.force && answered && !plan.removal.manifest.is_empty() =>
-            {
-                Err(ArchiveFailure::ManifestDisposable {
-                    name: self.name.to_string(),
-                    paths: plan.removal.manifest.clone(),
-                    given: self.given,
-                }
-                .into())
-            }
-            planned @ (ArchivePlanned::Ready(_)
-            | ArchivePlanned::Finish(_)
-            | ArchivePlanned::Unchanged(_)) => Ok(planned),
-        }
     }
 
     /// Returns the error of `refusal`: the failure of a workspace that
@@ -157,10 +122,15 @@ impl<'a> Asked<'a> {
                 differences,
                 given,
             },
-            ArchiveRefusal::RecordTooLarge { bytes, most } => ArchiveFailure::RecordTooLarge {
+            ArchiveRefusal::RecordTooLarge {
+                bytes,
+                most,
+                largest,
+            } => ArchiveFailure::RecordTooLarge {
                 name,
                 bytes,
                 most,
+                largest,
                 given,
             },
             ArchiveRefusal::NotFound | ArchiveRefusal::Creating => {

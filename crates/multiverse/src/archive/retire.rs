@@ -173,7 +173,7 @@ impl<B: Backend> Workspaces<B> {
             archives.write(&mut archive)?;
         }
         (self.checkpoint)("ignored")?;
-        let generated = self.generated_agents(&plan.removal.workspace)?;
+        let generated = self.written_agents(&plan.removal.workspace)?;
         let hooked = archives.hook().is_some();
         root::copy_in(
             archives,

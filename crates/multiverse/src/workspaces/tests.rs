@@ -232,7 +232,10 @@ fn a_new_workspace_writes_its_agents_file_outside_the_checkout_and_its_record() 
     let setup = setup();
     let workspace = created(&setup, "reading-list");
     let agents = fs::read_to_string(workspace.path.join("AGENTS.md")).unwrap();
-    assert!(agents.contains("mxv remove reading-list"), "{agents}");
+    assert!(
+        agents.contains("mxv archive -w reading-list --yes"),
+        "{agents}"
+    );
     assert!(agents.contains("on the branch `reading-list`"), "{agents}");
     assert!(agents.contains("`deadband run --label"), "{agents}");
     assert!(git(&workspace.checkouts[0].path, &["status", "--porcelain"]).is_empty());
@@ -883,6 +886,9 @@ impl Backend for Scripted {
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
         Git.tracks(checkout, path)
     }
+    fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error> {
+        Git.ignores(checkout, paths)
+    }
     fn remove_checkout(
         &self,
         repository: &Path,
@@ -922,12 +928,13 @@ impl Backend for Scripted {
     ) -> Result<(), Error> {
         Git.fetch_mirror(mirror, url, default)
     }
-    fn remote_default(
+    fn origin_heads(
         &self,
         mirror: &Path,
         url: &crate::GitRemote,
-    ) -> Result<Option<String>, Error> {
-        Git.remote_default(mirror, url)
+        pull_request: Option<std::num::NonZeroU64>,
+    ) -> Result<crate::OriginHeads, Error> {
+        Git.origin_heads(mirror, url, pull_request)
     }
     fn mirror_origin(&self, mirror: &Path) -> Result<Option<String>, Error> {
         Git.mirror_origin(mirror)

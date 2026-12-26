@@ -16,7 +16,7 @@ mod state;
 
 pub use state::{
     Changes, Concealed, Head, Hidden, INITIALIZING, LargeFile, Listed, LocalNames, Operation,
-    Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
+    OriginHeads, Paused, RefHolder, Repository, StashEntry, SubmoduleWork, WipCommits, WipTrees,
 };
 
 /// The operations that a workspace needs from a version-control system.
@@ -63,11 +63,10 @@ pub trait Backend {
     /// Returns the failure of the lookup.
     fn branch_tip(&self, repository: &Path, branch: &str) -> Result<Option<String>, Error>;
 
-    /// Creates the local branch `branch` at the commit that `base` names,
-    /// in one step that fails when the branch already exists, so a branch
-    /// that another process created is never taken over. Returns the commit
-    /// when it created the branch, and `None` when the branch already
-    /// existed.
+    /// Creates the local branch `branch` at the commit that `base` names, in
+    /// one step that fails when the branch already exists, so a branch that
+    /// another process created is never taken over. Returns the commit when it
+    /// created the branch, and `None` when the branch already existed.
     ///
     /// # Errors
     ///
@@ -131,6 +130,14 @@ pub trait Backend {
     ///
     /// Returns the failure of the listing.
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error>;
+
+    /// Reports whether the ignore rules that apply in `checkout` cover each of
+    /// `paths`, relative to it. A file among them need not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the check.
+    fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error>;
 
     /// Removes the checkout at `checkout` from the repository and deletes
     /// its directory. With `force`, it also deletes uncommitted and
@@ -196,14 +203,13 @@ pub trait Backend {
     /// made, and the failure of the init or the config.
     fn prepare_mirror(&self, mirror: &Path) -> Result<(), Error>;
 
-    /// Fetches every branch and tag of the origin `url` into the bare
-    /// `mirror`, deletes the mirror's branches that the origin no longer
-    /// has, and points the mirror's `HEAD` at its branch `default`. The
-    /// fetch uses the person's own git config, so a credential helper
-    /// answers as it does for any other fetch. It records the [`RepoUrl`](crate::RepoUrl)
-    /// of `url` in the mirror's config as `mxv.origin`, with the user name
-    /// of an SSH URL and never a password, which [`Backend::mirror_origin`]
-    /// reads.
+    /// Fetches every branch and tag of the origin `url` into the bare `mirror`,
+    /// deletes the mirror's branches that the origin no longer has, and points
+    /// the mirror's `HEAD` at its branch `default`. The fetch uses the person's
+    /// own git config, so a credential helper answers as it does for any other
+    /// fetch. It records the [`RepoUrl`](crate::RepoUrl) of `url` in the
+    /// mirror's config as `mxv.origin`, with the user name of an SSH URL and
+    /// never a password, which [`Backend::mirror_origin`] reads.
     ///
     /// # Errors
     ///
@@ -212,25 +218,24 @@ pub trait Backend {
     /// and the failure of setting `HEAD`.
     fn fetch_mirror(&self, mirror: &Path, url: &GitRemote, default: &str) -> Result<(), Error>;
 
-    /// Returns the branch that the `HEAD` of the origin at `url` names, such
-    /// as `main`, as `git ls-remote --symref` reads it, or `None` when the
-    /// origin's `HEAD` names no branch, as for an origin without commits.
-    /// It reads the origin under the same environment and deadline as a
-    /// fetch, so neither git nor ssh asks a question. `mirror` is the
-    /// mirror that a failure names.
+    /// Lists the branches of the origin at `url`, its default branch, and the
+    /// commit at the head of its pull request `pull_request`, if given. It
+    /// fetches no commit, and a failure names `mirror`.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::SshRefused`] when ssh refuses to connect to an SSH
-    /// origin, and [`Error::MirrorFetchFailed`] when the read fails
-    /// otherwise.
-    fn remote_default(&self, mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error>;
+    /// Returns the errors of [`Backend::fetch_mirror`].
+    fn origin_heads(
+        &self,
+        mirror: &Path,
+        url: &GitRemote,
+        pull_request: Option<std::num::NonZeroU64>,
+    ) -> Result<OriginHeads, Error>;
 
     /// Returns the URL that the bare `mirror` last fetched from, as
     /// [`Backend::fetch_mirror`] records it in the mirror's config: an SSH
     /// URL keeps its user name and loses only a password, and every other URL
-    /// loses both. Returns `None` for a mirror that does not exist or records
-    /// no URL, as a mirror that an older mxv fetched does not.
+    /// loses both. Returns `None` for a mirror that is not there or has no URL.
     ///
     /// # Errors
     ///
@@ -249,10 +254,9 @@ pub trait Backend {
     /// Clones the bare `mirror` into `checkout` with `--shared` and without
     /// git's templates, so the clone borrows the mirror's objects and starts
     /// with no hooks, and checks out no files yet. It then sets the clone's
-    /// `origin` to `url` as [`GitRemote::url`] prints it, without sign-in
-    /// details other than an SSH user name, so a push or a fetch in the
-    /// clone goes to the origin itself and the clone's config holds no
-    /// password and no token.
+    /// `origin` to `url` as [`GitRemote::url`] prints it, so a push or a fetch in
+    /// the clone goes to the origin itself, and the clone's config holds no
+    /// sign-in details other than an SSH user name.
     ///
     /// # Errors
     ///
@@ -342,22 +346,20 @@ pub trait Backend {
         prefix: &str,
     ) -> Result<Vec<(String, String)>, Error>;
 
-    /// Returns each stash entry of the checkout at `checkout`, newest
-    /// first.
+    /// Returns each stash entry of the checkout at `checkout`, newest first.
     ///
     /// # Errors
     ///
     /// Returns the failure of the listing.
     fn stash_entries(&self, checkout: &Path) -> Result<Vec<StashEntry>, Error>;
 
-    /// Returns the commits of the checkout at `checkout` that `origin` does
-    /// not hold and that neither `HEAD` nor any of `kept` reaches, each one
-    /// that no other of them reaches. For a clone they come from its
-    /// branches, tags, notes and other references, and from the commits
-    /// that only the reflog of a detached `HEAD` holds. With `shared`, the
-    /// checkout is a worktree, whose branches, tags and other references
-    /// stay in its repository, and they come only from the reflog of its
-    /// detached `HEAD`.
+    /// Returns the commits of the checkout at `checkout` that `origin` does not
+    /// hold and that neither `HEAD` nor any of `kept` reaches, each one that no
+    /// other of them reaches. For a clone they come from its branches, tags,
+    /// notes and other references, and from the commits that only the reflog of
+    /// a detached `HEAD` holds. With `shared`, the checkout is a worktree,
+    /// whose branches, tags and other references stay in its repository, and
+    /// they come only from the reflog of its detached `HEAD`.
     ///
     /// # Errors
     ///
@@ -468,15 +470,13 @@ pub trait Backend {
     /// Returns the failure of the deletion.
     fn delete_ref(&self, holder: RefHolder<'_>, reference: &str) -> Result<(), Error>;
 
-    /// Returns the commit that `revision` names in the repository that
-    /// `holder` names, or `None` when git exits with a failure, which it
-    /// does when `revision` names no commit there and when the directory
-    /// is not a repository.
+    /// Returns the commit that `revision` names in the repository that `holder`
+    /// names, or `None` when git exits with a failure, as it does when there is
+    /// no such commit or no repository.
     ///
     /// # Errors
     ///
-    /// Returns the failure to run git, such as a missing program or a
-    /// missed deadline.
+    /// Returns the failure to run git, such as a missed deadline.
     fn resolve_commit(
         &self,
         holder: RefHolder<'_>,

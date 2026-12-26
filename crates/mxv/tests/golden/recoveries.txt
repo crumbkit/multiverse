@@ -17,6 +17,16 @@ mxv new taken --repo app --dry-run
   hint
   after a repair, retry
 
+mxv new triage --repo app --branch=a:b --dry-run
+  fails with mxv::branch::invalid
+  after a repair, run mxv new triage --repo app --branch <BRANCH> --dry-run as mxv new triage --repo app --branch login --dry-run
+    exits 0
+
+mxv new triage --repo app --branch=main --dry-run
+  fails with mxv::branch::is_default
+  run mxv new triage --repo app --dry-run
+    exits 0
+
 mxv new triage --repo missing --dry-run
   fails with mxv::repository::not_found
   hint
@@ -189,6 +199,11 @@ mxv run --json -w both check
     exits 0
 
 codes that no start provokes:
+  mxv::branch::not_found: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
+  mxv::branch::shared_name: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
+  mxv::pull_request::not_found: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
+  mxv::pull_request::no_branch: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
+  mxv::pull_request::several_branches: The refusal names the origin by the absolute path of the fixture's fresh directory, which changes on every run, or needs an origin with a pull request; tests/starts.rs provokes the code and checks its steps.
   mxv::origin::no_default_branch: Only an origin without a default branch provokes it, and an example can name a local origin only by a file:// URL with the absolute path of its fresh directory, which changes on every run; tests/workspaces.rs provokes it with such a URL.
   mxv::proxy::port_held: Each needs a Caddy program, a held address or a terminal that a fixed fixture cannot hold; tests/proxy.rs provokes them with a missing program, a held address and a refused terminal.
   mxv::proxy::port_denied: Each needs a Caddy program, a held address or a terminal that a fixed fixture cannot hold; tests/proxy.rs provokes them with a missing program, a held address and a refused terminal.
@@ -221,7 +236,6 @@ codes that no start provokes:
   mxv::restore::changed: Only a second command that changes the records of the name between the question of `mxv restore` and the restore, or between its question about the archive that an earlier restore left and the deletion, provokes it, and no test runs two commands at that moment; the unit tests of mxv's failures check its message and its recovery.
   mxv::repair::names_taken: Only an older archive beside a newer workspace whose 99 dated names are all taken provokes it, and the fixture holds no such archive; multiverse's health tests check the names that the repair tries.
   mxv::restore::stopped_holds_other_files: Only a restore that a kill stopped after it made the workspace's directory, beside a file that the person put there afterwards, provokes it, and the start probes kill no restore; the killed-restore tests of multiverse's archive module provoke it, and the unit tests of mxv's failures check its message and its hint.
-  mxv::archive::manifest_disposable: Only a real workspace or archive in that state provokes it, and the fixture's records name checkouts under /home/agent, which a test cannot create; tests/archive.rs provokes the code, or, for a refusal that needs a change partway through a run, the tests of multiverse's archive module provoke the refusal.
   mxv::archive::record_too_large: Only a real workspace or archive in that state provokes it, and the fixture's records name checkouts under /home/agent, which a test cannot create; tests/archive.rs provokes the code, or, for a refusal that needs a change partway through a run, the tests of multiverse's archive module provoke the refusal.
   mxv::archive::volumes_in_use: Only a real workspace or archive in that state provokes it, and the fixture's records name checkouts under /home/agent, which a test cannot create; tests/archive.rs provokes the code, or, for a refusal that needs a change partway through a run, the tests of multiverse's archive module provoke the refusal.
   mxv::restore::name_taken: Only a real workspace or archive in that state provokes it, and the fixture's records name checkouts under /home/agent, which a test cannot create; tests/archive.rs provokes the code, or, for a refusal that needs a change partway through a run, the tests of multiverse's archive module provoke the refusal.
