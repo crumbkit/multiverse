@@ -5,6 +5,14 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Changed
+
+- `mxv up`, `mxv restart` and `mxv exec` refuse a sandboxed process when a
+  symbolic link below its checkout leads one of its `write` paths to another
+  place. The failure names both paths. Remove the link, or name the real path
+  in `write`, which needs a person's yes. `$STATE` and a checkout that itself
+  lies behind a link work as before.
+
 ### Fixed
 
 - The recovery of `mxv::ssh::authentication_failed`, and the reason that a

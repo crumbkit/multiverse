@@ -798,6 +798,62 @@ fn a_manifest_that_widens_a_running_unit_is_refused_without_a_terminal_and_chang
 
 #[cfg(target_os = "macos")]
 #[test]
+fn up_restart_and_exec_refuse_a_write_path_that_a_symbolic_link_leads_to_another_folder() {
+    let sandboxed = Sandboxed::new(
+        r#"[processes.writer]
+argv = ["/bin/sh", "-c", "echo ready; exec sleep 60"]
+ready = { log = "^ready$" }
+permissions = { write = ["out"] }
+"#,
+    );
+    let (exit, first) = sandboxed.json(&["up", "-w", "triage"]);
+    assert_eq!(exit, 0, "{first}");
+    let pid = Sandboxed::row(&first, "writer")["pid"].clone();
+    let checkout = sandboxed.checkout();
+    std::fs::create_dir(checkout.join("notes")).unwrap();
+    std::fs::remove_dir(checkout.join("out")).unwrap();
+    std::os::unix::fs::symlink("notes", checkout.join("out")).unwrap();
+    let refusal = format!(
+        "the sandbox cannot let the app write \"out\", because a symbolic link leads it to \"{}\"; remove the link, or name the real path in `write`",
+        checkout.join("notes").display()
+    );
+
+    let exec = sandboxed
+        .command(&[
+            "exec",
+            "-w",
+            "triage",
+            "writer",
+            "--",
+            "/usr/bin/touch",
+            "out/ran",
+        ])
+        .output()
+        .unwrap();
+    let restart = sandboxed
+        .command(&["restart", "-w", "triage"])
+        .output()
+        .unwrap();
+    let (_, status) = sandboxed.json(&["status", "-w", "triage"]);
+    let (down, stopped) = sandboxed.json(&["down", "-w", "triage"]);
+    let up = sandboxed.command(&["up", "-w", "triage"]).output().unwrap();
+
+    for (verb, output) in [("exec", &exec), ("restart", &restart), ("up", &up)] {
+        assert_eq!(output.status.code(), Some(1), "{verb}: {output:?}");
+        let printed = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
+        assert!(
+            String::from_utf8_lossy(&printed).contains(&refusal),
+            "{verb}: {output:?}"
+        );
+    }
+    // The refused restart left the running process alone.
+    assert_eq!(Sandboxed::row(&status, "writer")["pid"], pid, "{status}");
+    assert_eq!(down, 0, "{stopped}");
+    assert!(!checkout.join("notes/ran").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn a_sandboxed_process_can_neither_read_nor_write_the_grant_file() {
     let sandboxed = Sandboxed::new("");
     let grants = sandboxed.root().join("state/mxv/phase/grants");

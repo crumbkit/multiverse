@@ -34,7 +34,9 @@
 //! app's checkout. It also refuses a spec whose write paths reach a path
 //! the app may only read: the launcher program and its directory, the
 //! `PATH` directories, the toolchain directories and the checkout's
-//! `.git`. On macOS the profile also denies those paths explicitly.
+//! `.git`, or whose write paths a symbolic link below the checkout leads to
+//! another place than their own names say. On macOS the profile also denies
+//! the protected and read-only paths explicitly.
 //!
 //! The network is loopback only until phase runs its allowlist proxy: the
 //! app may listen on the ports its permissions name and connect to the
@@ -64,6 +66,7 @@ mod build;
 mod capabilities;
 mod error;
 mod launch;
+mod linked;
 mod platform;
 mod program;
 mod protected;
