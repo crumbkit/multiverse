@@ -1255,6 +1255,26 @@ fn adding_an_extension_changes_the_plan_part_of_mxv_provision_and_not_of_mxv_pos
     }
 }
 
+#[test]
+fn naming_a_collation_changes_the_plan_part_of_mxv_provision_and_not_of_mxv_postgres() {
+    let host = Host::new();
+    host.postgres("18.6");
+    host.data().ensure_secret().unwrap();
+    let named = APP.replace(
+        "kind = \"postgres\"\n",
+        "kind = \"postgres\"\ncollation = \"en_US.UTF-8\"\n",
+    );
+    let before = host.planned(APP).unwrap();
+    let after = host.planned(&named).unwrap();
+    let again = host.planned(&named).unwrap();
+    let provision = |built| main_of(built, "mxv-provision").clone();
+    assert_ne!(provision(&before), provision(&after));
+    assert_eq!(provision(&after), provision(&again));
+    for name in ["mxv-postgres", "web"] {
+        assert_eq!(main_of(&before, name), main_of(&after, name), "{name}");
+    }
+}
+
 /// A manifest that every mxv since the mysql kind takes, with a process
 /// for the native kinds, one for an AWS kind and one for both.
 const NEEDS: &str = r#"

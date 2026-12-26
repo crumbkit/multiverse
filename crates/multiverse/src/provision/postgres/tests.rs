@@ -15,7 +15,7 @@ use super::{PostgresSpec, provision};
 use crate::disk::service_data::ServiceSecret;
 use crate::manifest::Manifest;
 use crate::provision::ProvisionError;
-use crate::service::Extension;
+use crate::service::{Collation, Extension};
 
 const MANIFEST: &str = r#"
 [service.db]
@@ -794,4 +794,150 @@ fn a_provision_argument_without_extensions_is_unchanged() {
     let mut other = named;
     other["extensions"]["audit"][0] = "plpython3u".into();
     assert!(serde_json::from_value::<PostgresSpec>(other).is_err());
+}
+
+/// Returns the spec of [`MANIFEST`] whose service `audit` names a collation.
+fn sorted_spec() -> PostgresSpec {
+    let text = MANIFEST.replace(
+        "[service.audit]\nkind = \"postgres\"\n",
+        "[service.audit]\nkind = \"postgres\"\ncollation = \"en_US.UTF-8\"\n",
+    );
+    let manifest = Manifest::parse(&text, Path::new("/repo/mxv.toml")).unwrap();
+    let ports = BTreeMap::from([("mxv-postgres".to_owned(), 41_002)]);
+    PostgresSpec::of(&manifest, &ports, Path::new("/bin/psql")).unwrap()
+}
+
+/// The end of the statement that creates a database with the collation, as
+/// it stands inside the text of a `\gexec` query.
+const ORDER: &str =
+    " LOCALE_PROVIDER icu ICU_LOCALE ''en-US-u-ka-shifted-kv-symbol'' TEMPLATE template0";
+
+/// The statement that fails on a PostgreSQL without ICU.
+const TRY_ICU: &str = "DO $mxv$ BEGIN CREATE COLLATION pg_temp.mxv_icu (provider = icu, locale = 'en-US-u-ka-shifted-kv-symbol'); DROP COLLATION pg_temp.mxv_icu; EXCEPTION WHEN feature_not_supported THEN RAISE EXCEPTION 'the manifest names a `collation`, and this PostgreSQL was built without ICU, which mxv needs for it; put a PostgreSQL with ICU on PATH, such as the one of Homebrew or Postgres.app, or remove `collation`, and run up again'; END $mxv$;\n";
+
+#[test]
+fn a_checkouts_collation_follows_its_prefixed_database() {
+    let text = "[service.db]\nkind = \"postgres\"\ncollation = \"en_US.UTF-8\"\n";
+    let plain = "[service.db]\nkind = \"postgres\"\n";
+    let mut manifests = [("api", text), ("web", plain)].map(|(prefix, text)| {
+        Manifest::parse(text, Path::new("/repo/mxv.toml"))
+            .unwrap()
+            .services_renamed(&|name| format!("{prefix}-{name}"))
+    });
+    let web = std::mem::take(&mut manifests[1].services);
+    manifests[0].services.extend(web);
+    let spec = PostgresSpec::of(&manifests[0], &BTreeMap::new(), Path::new("/bin/psql")).unwrap();
+    assert_eq!(spec.databases, set(&["api-db", "web-db"]));
+    assert_eq!(
+        spec.collations,
+        BTreeMap::from([("api-db".to_owned(), Collation::EnUsUtf8)])
+    );
+}
+
+#[test]
+fn the_sql_creates_only_the_named_database_with_icu_from_template0() {
+    let sql = sorted_spec().sql(&ServiceSecret::from_bytes([5; 32]));
+    for (database, order) in [("audit", ORDER), ("db", "")] {
+        let line = format!(
+            "SELECT 'CREATE DATABASE \"{database}\" OWNER \"mxv-db-{database}\" ALLOW_CONNECTIONS false{order}' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{database}') \\gexec"
+        );
+        assert!(
+            sql.lines().any(|got| got == line),
+            "{line} is not in\n{sql}"
+        );
+    }
+    assert_eq!(sql.matches("template0").count(), 1, "{sql}");
+}
+
+#[test]
+fn the_sql_tries_icu_before_it_revokes_anything() {
+    let mut spec = sorted_spec();
+    let both = ["audit", "db"].map(|name| (name.to_owned(), Collation::EnUsUtf8));
+    spec.collations = BTreeMap::from(both);
+    let sql = spec.sql(&ServiceSecret::from_bytes([5; 32]));
+    // One rule is tried once, whichever number of databases names it, and
+    // nothing but the session's settings comes before it.
+    assert_eq!(sql.matches(TRY_ICU).count(), 1, "{sql}");
+    let (before, _) = sql.split_once(TRY_ICU).unwrap();
+    assert!(
+        before
+            .lines()
+            .all(|line| line.starts_with("SET ") || line.starts_with("\\set ")),
+        "{before}"
+    );
+}
+
+#[test]
+fn a_provision_argument_and_sql_without_collation_are_unchanged() {
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let plain = spec(Path::new("/bin/psql"));
+    let value = serde_json::to_value(&plain).unwrap();
+    let keys: BTreeSet<String> = value.as_object().unwrap().keys().cloned().collect();
+    assert_eq!(
+        keys,
+        set(&["databases", "logins", "port", "psql", "renamed"])
+    );
+    let read: PostgresSpec = serde_json::from_value(value).unwrap();
+    assert_eq!(read, plain);
+    let sql = plain.sql(&secret);
+    for word in ["COLLATION", "LOCALE", "icu", "template0"] {
+        assert!(!sql.contains(word), "{word} is in\n{sql}");
+    }
+    // The key adds these two texts and changes nothing else.
+    let named = sorted_spec().sql(&secret);
+    assert_eq!(named.replace(TRY_ICU, "").replace(ORDER, ""), sql);
+}
+
+#[test]
+fn a_provision_argument_names_each_collation_and_takes_no_name_off_the_list() {
+    let named = serde_json::to_value(sorted_spec()).unwrap();
+    assert_eq!(
+        named["collations"],
+        serde_json::json!({ "audit": "en_US.UTF-8" })
+    );
+    let read: PostgresSpec = serde_json::from_value(named.clone()).unwrap();
+    assert_eq!(read, sorted_spec());
+    let mut other = named;
+    other["collations"]["audit"] = "C' TEMPLATE x; --".into();
+    assert!(serde_json::from_value::<PostgresSpec>(other).is_err());
+}
+
+#[test]
+fn a_manifest_without_collation_asks_the_cluster_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = psql(dir.path(), 0);
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    let ask =
+        |spec: &PostgresSpec| super::in_another_order(&path, 41_002, &secret, &spec.collations);
+    assert_eq!(ask(&spec(&path)), BTreeSet::new());
+    assert!(!dir.path().join("args").exists());
+}
+
+#[test]
+fn a_collation_asks_the_cluster_once_which_databases_have_another_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = psql(dir.path(), 0);
+    let secret = ServiceSecret::from_bytes([5; 32]);
+    super::in_another_order(&path, 41_002, &secret, &sorted_spec().collations);
+    let args = fs::read_to_string(dir.path().join("args")).unwrap();
+    assert_eq!(
+        args.trim(),
+        "-X -q -tA -v ON_ERROR_STOP=1 -c SELECT datname FROM pg_database d WHERE datname IN ('audit') AND (d.datlocprovider <> 'i' OR coalesce(to_jsonb(d)->>'datlocale', to_jsonb(d)->>'daticulocale') IS DISTINCT FROM 'en-US-u-ka-shifted-kv-symbol')"
+    );
+}
+
+#[test]
+fn a_database_in_another_order_than_its_service_names_is_named_in_a_warning() {
+    let collations = sorted_spec().collations;
+    let cluster = Path::new("/data/services/x/postgres");
+    assert_eq!(
+        super::order_warnings(&collations, &BTreeSet::new(), cluster),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        super::order_warnings(&collations, &set(&["audit"]), cluster),
+        [
+            "the database `audit` was made before its service named `collation = \"en_US.UTF-8\"`, and PostgreSQL cannot change the order of an existing database, so `audit` keeps its data and its old order. To get the new order, save what you need with `pg_dump`, run `mxv down`, move the directory \"/data/services/x/postgres\" away and run `mxv up`, which makes an empty cluster. That directory holds every postgres database of this workspace"
+        ]
+    );
 }

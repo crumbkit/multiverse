@@ -349,8 +349,10 @@ multiverse/src/manifest/services/needs.rs | words | 7 | kind
 multiverse/src/manifest/services/needs.rs | words | 1 | may
 multiverse/src/manifest/services/needs.rs | words | 1 | reason
 multiverse/src/manifest/services/needs.rs | words | 3 | sets
+multiverse/src/manifest/services/postgres.rs | words | 1 | collation.as_str()
 multiverse/src/manifest/services/postgres.rs | words | 1 | extension.as_str()
-multiverse/src/manifest/services/postgres.rs | words | 2 | kind
+multiverse/src/manifest/services/postgres.rs | words | 3 | kind
+multiverse/src/manifest/services/postgres.rs | words | 1 | known.join(", ")
 multiverse/src/manifest/services/postgres.rs | words | 1 | listed.join(", ")
 multiverse/src/manifest/services/postgres.rs | number | 1 | postgres::most_service_bytes()
 multiverse/src/manifest/services/resources.rs | words | 1 | rule
@@ -600,6 +602,7 @@ multiverse/src/provision/mysql/kept.rs | name | 2 | user
 multiverse/src/provision/mysql/run.rs | value | 1 | failed
 multiverse/src/provision/mysql/run.rs | value | 1 | id
 multiverse/src/provision/mysql/run.rs | value | 1 | named.join(", ")
+multiverse/src/provision/postgres.rs | value | 1 | collation::order(self.collations.get(database).copied())
 multiverse/src/provision/postgres.rs | value | 1 | createdb
 multiverse/src/provision/postgres.rs | value | 1 | exists
 multiverse/src/provision/postgres.rs | value | 4 | identifier(&owner)
@@ -612,6 +615,10 @@ multiverse/src/provision/postgres.rs | value | 9 | name
 multiverse/src/provision/postgres.rs | value | 2 | owner
 multiverse/src/provision/postgres.rs | value | 1 | password
 multiverse/src/provision/postgres.rs | value | 1 | statements.join(", ")
+multiverse/src/provision/postgres/collation.rs | words | 1 | collation.as_str()
+multiverse/src/provision/postgres/collation.rs | value | 1 | listed.join(", ")
+multiverse/src/provision/postgres/collation.rs | value | 3 | literal(collation.icu_locale())
+multiverse/src/provision/postgres/collation.rs | name | 2 | name
 multiverse/src/provision/postgres/extensions.rs | value | 1 | identifier(name.as_str())
 multiverse/src/provision/postgres/extensions.rs | value | 1 | literal(database)
 multiverse/src/provision/postgres/rename.rs | value | 1 | database

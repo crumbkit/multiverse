@@ -38,7 +38,7 @@ use crate::process::{self, Ran};
 use crate::service::HOST;
 use crate::service::native::postgres::{SUPERUSER, group, identifier, literal};
 
-/// How long the query of which former databases exist may take.
+/// How long a query of the cluster's databases for a warning may take.
 const QUERY_WAIT: Duration = Duration::from_secs(10);
 
 /// Appends the statement that renames each former database of `renamed`,
@@ -123,6 +123,20 @@ pub(crate) fn existing_databases(
         "SELECT datname FROM pg_database WHERE datname IN ({})",
         listed.join(", ")
     );
+    listed_databases(psql, port, secret, &query, names)
+}
+
+/// Returns the databases of `names` that `query` lists, one on each line,
+/// when the host's `psql` at `psql` asks the cluster on `port` as the
+/// superuser, whose password derives from `secret`. A query that fails or
+/// takes longer than [`QUERY_WAIT`] returns none.
+pub(super) fn listed_databases(
+    psql: &Path,
+    port: u16,
+    secret: &ServiceSecret,
+    query: &str,
+    names: &BTreeSet<String>,
+) -> BTreeSet<String> {
     let words: Vec<String> = [
         psql.display().to_string().as_str(),
         "-X",
@@ -131,7 +145,7 @@ pub(crate) fn existing_databases(
         "-v",
         "ON_ERROR_STOP=1",
         "-c",
-        &query,
+        query,
     ]
     .map(str::to_owned)
     .to_vec();

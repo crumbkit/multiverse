@@ -58,6 +58,7 @@ owner = "999:999"
 kind = "postgres"
 createdb = true
 extensions = ["vector"]
+collation = "en_US.UTF-8"
 env = { DATABASE_URL = "{url}" }
 
 [service.store]
