@@ -93,14 +93,15 @@ impl fmt::Display for Why {
 
 /// What the archive pass plans: the workspaces it archives, by their
 /// index among the measured entries, and the reason of each workspace it
-/// would archive but keeps, such as a pinned one.
+/// would archive but keeps, such as a pinned one, or could not check.
 #[derive(Default)]
 pub(in crate::clean) struct Plan {
     /// Each workspace that the pass archives, with why, the merged ones
     /// first.
     pub(in crate::clean) chosen: Vec<(usize, Why)>,
     /// The reason of each workspace that the pass keeps although it is
-    /// idle for longer than `archive_idle`.
+    /// merged or idle for longer than `archive_idle`, or whose merged check
+    /// failed.
     pub(in crate::clean) kept: BTreeMap<usize, String>,
 }
 
@@ -125,6 +126,17 @@ impl Plan {
             Some(error) => {
                 self.kept.insert(index, refuses(&why, candidate, &error));
                 false
+            }
+        }
+    }
+
+    /// Keeps each workspace of `unchecked` with the reason why its merged
+    /// check failed, unless the pass archives it for being idle or its
+    /// archive refused, which says more.
+    fn keep_unchecked(&mut self, unchecked: Vec<(usize, String)>) {
+        for (index, reason) in unchecked {
+            if self.why(index).is_none() {
+                self.kept.entry(index).or_insert(reason);
             }
         }
     }
@@ -166,8 +178,11 @@ pub(in crate::clean) const fn after(setting: Option<ArchiveIdle>) -> Option<Dura
 }
 
 /// Returns why the archive of the workspace of `candidate` for `why`
-/// refuses, from the dry-run plan with the options of its real run, or
-/// `None` when the archive would go ahead.
+/// refuses, from the dry-run plan with the options of its real run and the
+/// check for a process outside phase, or `None` when the archive would go
+/// ahead. As in the archive, the shell that started this command does not
+/// count, and a workspace whose units run is not checked, because the archive
+/// checks it once it has stopped them.
 fn refusal(
     environment: &Environment,
     workspaces: &Workspaces<Git>,
@@ -176,22 +191,24 @@ fn refusal(
 ) -> Option<String> {
     let name = &candidate.workspace.name;
     let args = why.args(name.as_str());
+    let given = Given::archive(&args, true);
     let planned = (|| -> Result<ArchivePlanned, crumbkit::Error> {
         let records = archive::archives(environment)?;
         let options = archive::options(environment, name, &args)?;
-        Ok(workspaces
+        let planned = workspaces
             .plan_archive(&records, name, options, Mode::DryRun)
-            .map_err(MxvFailure::from)?)
+            .map_err(MxvFailure::from)?;
+        if matches!(planned, ArchivePlanned::Ready(_)) && candidate.running.is_empty() {
+            archive::refuse_outsider(&candidate.workspace, given)?;
+        }
+        Ok(planned)
     })();
     match planned {
-        Ok(ArchivePlanned::Refused(refusal)) => {
-            let given = Given::archive(&args, true);
-            Some(
-                Asked::new(environment, name, given)
-                    .refused(refusal)
-                    .to_string(),
-            )
-        }
+        Ok(ArchivePlanned::Refused(refusal)) => Some(
+            Asked::new(environment, name, given)
+                .refused(refusal)
+                .to_string(),
+        ),
         Ok(_) => None,
         Err(error) => Some(error.to_string()),
     }
@@ -201,12 +218,33 @@ fn refusal(
 /// archive for `why` but keeps, because its archive refuses with `error`.
 pub(super) fn refuses(why: &Why, candidate: &Candidate, error: &str) -> String {
     format!(
-        "{}, but the archive refuses: {error}; {} says what an archive of it does, or what stops it",
+        "{}, but the archive refuses: {}. {} says what an archive of it does, or what stops it",
         why.short(),
+        one_line(error),
         calls::ticked(&calls::dry_run(calls::archive(
             candidate.workspace.name.as_str()
         )))
     )
+}
+
+/// Returns the lines of the refusal `error` as one line without a full stop
+/// at its end. The items of its list follow each other after a semicolon, and
+/// a line that is no item starts a sentence.
+fn one_line(error: &str) -> String {
+    let mut line = String::new();
+    for part in error.lines() {
+        let (text, joint) = match part.strip_prefix("- ") {
+            Some(item) => (item, "; "),
+            None => (part, ". "),
+        };
+        if line.ends_with(':') {
+            line.push(' ');
+        } else if !line.is_empty() {
+            line.push_str(joint);
+        }
+        line.push_str(text.strip_suffix('.').unwrap_or(text));
+    }
+    line
 }
 
 /// Returns the names of the branches that the checkouts of `candidate`
@@ -244,6 +282,7 @@ pub(in crate::clean) fn plan(
     let github = (ask.archiving == Archiving::MergedAndIdle)
         .then(|| GitHub::on_path(environment.caller().path_dirs()));
     let mut idle: Vec<(usize, &Candidate, Why)> = Vec::new();
+    let mut unchecked: Vec<(usize, String)> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let Ok(candidate) = entry else {
             continue;
@@ -277,17 +316,17 @@ pub(in crate::clean) fn plan(
             }
             continue;
         }
-        if let Some(github) = &github
-            && sweep::verdict(workspaces, github, &candidate.workspace) == Verdict::Merged
-        {
-            plan.choose(
-                environment,
-                workspaces,
-                index,
-                candidate,
-                Why::Merged(bases(candidate)),
-            );
-            continue;
+        let verdict = github
+            .as_ref()
+            .map(|github| sweep::verdict(workspaces, github, &candidate.workspace));
+        match verdict {
+            Some(Verdict::Merged) => {
+                let why = Why::Merged(bases(candidate));
+                plan.choose(environment, workspaces, index, candidate, why);
+                continue;
+            }
+            Some(Verdict::Unchecked(reason)) => unchecked.push((index, reason)),
+            Some(Verdict::Kept(_)) | None => {}
         }
         if let (Some(after), Some(age)) = (idle_after, age) {
             idle.push((
@@ -305,6 +344,7 @@ pub(in crate::clean) fn plan(
         for (index, candidate, why) in idle {
             plan.choose(environment, workspaces, index, candidate, why);
         }
+        plan.keep_unchecked(unchecked);
         return plan;
     };
     idle.sort_by_key(|(_, candidate, _)| candidate.modified);

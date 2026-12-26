@@ -1015,6 +1015,7 @@ mxv/src/clean/archiving.rs | number | 1 | Size(self.cleaned)
 mxv/src/clean/archiving.rs | number | 1 | Size(total)
 mxv/src/clean/archiving.rs | name | 1 | candidate.workspace.name
 mxv/src/clean/archiving.rs | words | 1 | failure
+mxv/src/clean/archiving.rs | words | 1 | fallback
 mxv/src/clean/archiving.rs | words | 1 | first.join(", ")
 mxv/src/clean/archiving.rs | words | 1 | frees
 mxv/src/clean/archiving.rs | words | 1 | last
@@ -1027,8 +1028,10 @@ mxv/src/clean/archiving.rs | words | 1 | why
 mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*after)
 mxv/src/clean/archiving/plan.rs | number | 1 | Age::compact(*age)
 mxv/src/clean/archiving/plan.rs | words | 1 | bases
-mxv/src/clean/archiving/plan.rs | system | 1 | error
+mxv/src/clean/archiving/plan.rs | words | 1 | joint
+mxv/src/clean/archiving/plan.rs | system | 1 | one_line(error)
 mxv/src/clean/archiving/plan.rs | words | 2 | self.short()
+mxv/src/clean/archiving/plan.rs | system | 1 | text.strip_suffix('.').unwrap_or(text)
 mxv/src/clean/archiving/plan.rs | words | 1 | why.short()
 mxv/src/clean/candidate.rs | number | 1 | Age::compact(elapsed)
 mxv/src/clean/candidate.rs | number | 1 | Age::compact(idle)

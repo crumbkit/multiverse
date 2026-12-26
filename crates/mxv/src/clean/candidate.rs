@@ -49,9 +49,9 @@ impl Candidate {
     /// Keeps each path that only the repository's own `mxv.toml` makes
     /// disposable, because `--yes` without `--disposable`, or
     /// `reclaim --need disk` without `--disposable`, gave no person a
-    /// chance to confirm it. The reason of each kept path names the command
-    /// with which a person deletes it, as `holder`, the command that kept it,
-    /// says.
+    /// chance to confirm it, or because the question did not name it. The
+    /// reason of each kept path names the command with which a person deletes
+    /// it, as `holder`, the command that kept it, says.
     pub(super) fn hold_manifest_paths(&mut self, holder: Holder) {
         let (held, paths): (Vec<DisposablePath>, Vec<DisposablePath>) = self
             .paths

@@ -4130,9 +4130,11 @@ named workspaces, and `mxv clean --over-limit` runs only the disposable
 pass. The run plans every pass and asks one question before it changes
 anything, and `--yes` answers it; archiving is reversible with
 `mxv restore NAME`, so `--yes` allows it. A dry run prints every pass's rows,
-`would_finish`, `would_clean` and `would_archive`, and changes nothing. The
-rows come in the order of the passes, and the kept workspaces last. This
-dry run leaves out the columns `disposable`, `modified` and `warnings`:
+`would_finish`, `would_clean` and `would_archive`, and deletes and archives
+nothing. Its merged check still runs `git fetch` of origin, which updates each
+checkout's remote-tracking branches. The rows come in the order of the passes,
+and the kept workspaces last. This dry run leaves out the columns
+`disposable`, `modified` and `warnings`:
 
 ```
 $ mxv clean --all --dry-run
@@ -4174,16 +4176,17 @@ workspace changes none of its times, because mxv runs `git status` with
 `--no-optional-locks`, which keeps git from rewriting the index.
 
 `clean` prints a row for each workspace it considered: `cleaned` with the
-bytes it freed in `freed`, `archived` with the bytes that its directory
-took, or `kept` with the reason in `reason`, such as a running process or a
-recent change. Each archive that the repair pass finished has a row of its
-own, `finished`. A dry run prints `would_clean` and
-deletes nothing. `skipped` lists each matched path that the run kept, such
-as a directory that holds a `.git` entry, and `reason` names them too. A
-workspace whose every disposable path was kept has the state `kept`, and its
-`reason` names the kept paths and why. The note after the rows gives the
-total freed. `clean` asks before it deletes, and `--yes` answers for a
-script. With `--yes`, `clean` keeps each path that only the repository's
+bytes it freed in `freed`, `archived` with the bytes that its directory took,
+or `kept` with the reason in `reason`, such as a running process or a recent
+change. Each archive that the repair pass finished has a row of its own,
+`finished`. A dry run prints `would_clean`, and deletes and archives nothing.
+Its merged check still runs `git fetch` of origin, which updates each
+checkout's remote-tracking branches. `skipped` lists each matched path that
+the run kept, such as a directory that holds a `.git` entry, and `reason`
+names them too. A workspace whose every disposable path was kept has the state
+`kept`, and its `reason` names the kept paths and why. The note after the rows
+gives the total freed. `clean` asks before it deletes, and `--yes` answers for
+a script. With `--yes`, `clean` keeps each path that only the repository's
 `mxv.toml` declares disposable, because no person confirmed it, and
 `--disposable` deletes those paths too. `--over-limit --yes` keeps them in the
 same way, so they do not count toward the bytes that the run frees.

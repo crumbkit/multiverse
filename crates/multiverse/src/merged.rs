@@ -185,6 +185,10 @@ pub enum Verdict {
     Merged,
     /// The workspace stays, for the reason in a sentence.
     Kept(String),
+    /// The workspace stays, because a step of the check failed, such as the
+    /// fetch of origin or `gh`, which the sentence says. [`Unchecked`] holds
+    /// the causes that `gh` gives.
+    Unchecked(String),
 }
 
 impl<B: Backend> Workspaces<B> {
@@ -230,7 +234,7 @@ impl<B: Backend> Workspaces<B> {
                 continue;
             }
             if let Err(error) = self.backend.fetch(&checkout.path) {
-                return Ok(Verdict::Kept(format!(
+                return Ok(Verdict::Unchecked(format!(
                     "mxv could not fetch origin in {folder}: {error}",
                     folder = in_quotes(&folder)
                 )));
@@ -263,7 +267,7 @@ impl<B: Backend> Workspaces<B> {
                         )));
                     }
                     PullRequestAnswer::Unknown(cause) => {
-                        return Ok(Verdict::Kept(format!(
+                        return Ok(Verdict::Unchecked(format!(
                             "mxv could not check whether the branch {branch} of {folder} merged, so it keeps the workspace: {cause}",
                             branch = in_quotes(&branch),
                             folder = in_quotes(&folder)

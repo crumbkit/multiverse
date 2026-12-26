@@ -290,12 +290,11 @@ pub(crate) fn run(
 ) -> Result<Cleaned, crumbkit::Error> {
     let planned = output.is_dry_run();
     let passes = passes::plan(environment, plan)?;
-    if !planned && let Some(yes) = plan.ask {
-        let picked = passes.picked_candidates();
-        let archived = passes.archived_candidates();
-        if let Some(text) = whole_question(&passes.repairs, &picked, &archived) {
-            crate::question::confirm(output, yes, &text)?;
-        }
+    if !planned
+        && let Some(yes) = plan.ask
+        && let Some(text) = whole_question(&passes)
+    {
+        crate::question::confirm(output, yes, &text)?;
     }
     let (mut ordered, derived) = repair::run(
         output,
@@ -355,24 +354,22 @@ fn rank(result: &Result<CleanRow, crumbkit::Error>) -> u8 {
 
 /// Returns the one question that `mxv clean` asks before it changes
 /// anything: what the repair pass finishes and deletes, the question about
-/// the disposable directories of `picked`, and the workspaces that the
-/// archive pass archives, and last what a yes does, or `None` when the run
-/// changes nothing.
-fn whole_question(
-    repairs: &repair::Repairs,
-    picked: &[&Candidate],
-    archived: &[(&Candidate, &archiving::Why)],
-) -> Option<String> {
-    let mut lines = repairs.question_lines();
+/// the disposable directories that the disposable pass deletes, and the
+/// workspaces that the archive pass archives, and last what a yes does, or
+/// `None` when the run changes nothing.
+fn whole_question(passes: &passes::Passes) -> Option<String> {
+    let picked = passes.picked_candidates();
+    let archived = passes.archived_candidates();
+    let mut lines = passes.repairs.question_lines();
     if !picked.is_empty() {
-        lines.push(question(picked));
+        lines.push(question(&picked));
     }
     if !archived.is_empty() {
-        lines.push(archiving::question(archived));
+        lines.push(archiving::question(&archived, passes.falls_back()));
     }
     if lines.is_empty() {
         return None;
     }
-    lines.push(ending::last_line(repairs, picked, archived));
+    lines.push(ending::last_line(&passes.repairs, &picked, &archived));
     Some(lines.join("\n"))
 }
