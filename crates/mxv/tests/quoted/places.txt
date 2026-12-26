@@ -1050,12 +1050,12 @@ mxv/src/command.rs | number | 3 | line
 mxv/src/command.rs | name | 1 | placeholder
 mxv/src/command.rs | words | 1 | what
 mxv/src/config.rs | name | 1 | address
-mxv/src/config.rs | number | 2 | first
-mxv/src/config.rs | words | 7 | key
-mxv/src/config.rs | words | 2 | last
 mxv/src/config.rs | words | 2 | name
-mxv/src/config.rs | words | 2 | reason
 mxv/src/config.rs | words | 1 | settings().join(", ")
+mxv/src/config/values.rs | number | 2 | first
+mxv/src/config/values.rs | words | 7 | key
+mxv/src/config/values.rs | words | 2 | last
+mxv/src/config/values.rs | words | 2 | reason
 mxv/src/definition.rs | value | 1 | repo
 mxv/src/definition/build.rs | name | 1 | key.name
 mxv/src/definition/build.rs | words | 1 | kind
