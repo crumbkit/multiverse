@@ -4457,8 +4457,11 @@ leaves a proxy in your own repository's `.git/config` in place. When mxv
 can read neither the clone's config nor yours, or git fails to read a proxy
 variable or to match origin's URL, the fetch does not run, and mxv says
 that it could not read git's settings. An
-`SSH_ASKPASS` program of your own does not run for mxv's git commands, so
-load a key that has a passphrase into ssh-agent with `ssh-add` before you
-run `mxv new`. An ssh older than OpenSSH 8.4 ignores
+`SSH_ASKPASS` program of your own does not run for mxv's git commands, and
+mxv cannot answer a question about a passphrase or a question of an ssh
+agent. Unlock the agent that ssh uses before you run `mxv new`, and answer
+its prompt when it shows one. The `identityagent` line of `ssh -G <host>`
+names that agent; without such a line, ssh uses the agent that
+`SSH_AUTH_SOCK` names. An ssh older than OpenSSH 8.4 ignores
 `SSH_ASKPASS_REQUIRE` and may still wait, until the fetch deadline of 120
 seconds ends git with `mxv::git::timed_out`.

@@ -178,7 +178,7 @@ impl Cause {
             Self::Address => format!("git could not read the address of {origin}"),
             Self::Certificate => format!("git could not make a secure connection to {origin}"),
             Self::SignIn => format!(
-                "{origin} refused the sign-in details, or git does not have the sign-in details it needs; set them up in git's credential helper for an http or https origin, or load a key that {origin} accepts with `ssh-add` for an ssh origin"
+                "{origin} refused the sign-in details, or git does not have the sign-in details it needs; for an http or https origin, set them up in git's credential helper; for an ssh origin, run `ssh -G <HOST>` with the host of {origin} to see which agent ssh uses, check that this agent is unlocked and holds a key that {origin} accepts, and approve the agent's prompt if it shows one"
             ),
             Self::NoRepository => format!(
                 "{origin} has no repository at this address that git may read; check the origin's address, and that your account on {origin} may read the repository"

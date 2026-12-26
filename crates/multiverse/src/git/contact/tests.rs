@@ -60,7 +60,7 @@ fn a_failed_fetch_names_the_host_and_the_cause_in_words_of_mxv() {
         ),
         (
             "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled",
-            "example.invalid refused the sign-in details, or git does not have the sign-in details it needs; set them up in git's credential helper for an http or https origin, or load a key that example.invalid accepts with `ssh-add` for an ssh origin",
+            "example.invalid refused the sign-in details, or git does not have the sign-in details it needs; for an http or https origin, set them up in git's credential helper; for an ssh origin, run `ssh -G <HOST>` with the host of example.invalid to see which agent ssh uses, check that this agent is unlocked and holds a key that example.invalid accepts, and approve the agent's prompt if it shows one",
         ),
         (
             "remote: Repository not found.\nfatal: repository 'https://example.invalid/a/' not found",
