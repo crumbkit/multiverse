@@ -100,6 +100,7 @@ multiverse/src/archive/root/write_back.rs | words | 1 | host.host.manifest_file(
 multiverse/src/archive/unusable.rs | words | 1 | entries.iter().map(in_quotes).collect::<Vec<_>>().join(", ")
 multiverse/src/braces.rs | value | 1 | before
 multiverse/src/braces.rs | value | 1 | rest
+multiverse/src/branch_name.rs | name | 1 | &self.0
 multiverse/src/canonical.rs | number | 1 | &signed.to_string()
 multiverse/src/canonical.rs | number | 1 | &unsigned.to_string()
 multiverse/src/canonical.rs | value | 1 | hex_digest(&Sha256::digest(bytes))
@@ -107,6 +108,7 @@ multiverse/src/canonical.rs | value | 1 | match self { Self::Fraction => { "the 
 multiverse/src/clone.rs | item | 1 | checkout.name
 multiverse/src/clone.rs | system | 1 | error
 multiverse/src/clone.rs | item | 1 | path
+multiverse/src/clone.rs | words | 1 | why.reason()
 multiverse/src/disk/service_data.rs | value | 1 | secret.hex().expose_secret()
 multiverse/src/disk/tree.rs | words | 1 | body
 multiverse/src/disk/tree.rs | system | 4 | error
@@ -204,14 +206,19 @@ multiverse/src/git/concealed/index.rs | value | 1 | entry.path
 multiverse/src/git/concealed/index.rs | value | 1 | key
 multiverse/src/git/contact.rs | name | 1 | host
 multiverse/src/git/contact.rs | words | 3 | named
-multiverse/src/git/contact.rs | name | 14 | origin
+multiverse/src/git/contact.rs | name | 15 | origin
 multiverse/src/git/contact.rs | name | 1 | port
 multiverse/src/git/contact.rs | number | 1 | signal
 multiverse/src/git/detached.rs | value | 1 | oldest.saturating_sub(COPY_MARGIN).max(0)
+multiverse/src/git/heads.rs | number | 1 | most
+multiverse/src/git/heads.rs | number | 1 | number
 multiverse/src/git/mirror_file.rs | value | 1 | branch
 multiverse/src/git/mirror_file.rs | value | 1 | path
 multiverse/src/git/mirrors.rs | value | 1 | default
-multiverse/src/git/mirrors.rs | name | 2 | origin
+multiverse/src/git/origin_copies.rs | value | 2 | copy.name
+multiverse/src/git/origin_copies.rs | value | 3 | name
+multiverse/src/git/origin_copies.rs | name | 3 | object
+multiverse/src/git/origin_copies.rs | value | 4 | origin
 multiverse/src/git/settings/config.rs | name | 1 | host
 multiverse/src/git/settings/config.rs | value | 2 | index
 multiverse/src/git/settings/config.rs | name | 1 | name
@@ -233,6 +240,7 @@ multiverse/src/host.rs | value | 1 | checkout.name
 multiverse/src/host.rs | name | 2 | name
 multiverse/src/host.rs | name | 10 | self.name
 multiverse/src/host.rs | name | 1 | workspace.name
+multiverse/src/host.rs | words | 1 | branch(workspace, checkout)
 multiverse/src/host/name.rs | name | 1 | &self.0
 multiverse/src/host/name.rs | words | 1 | self.field
 multiverse/src/host/name.rs | words | 1 | self.reason
@@ -697,6 +705,7 @@ multiverse/src/record/agents.rs | words | 1 | made
 multiverse/src/record/agents.rs | name | 11 | name
 multiverse/src/record/agents.rs | words | 1 | refuses
 multiverse/src/record/agents.rs | words | 1 | work
+multiverse/src/record/agents.rs | words | 1 | branch(workspace, checkout)
 multiverse/src/record/host_data.rs | name | 1 | &self.0
 multiverse/src/record/host_data.rs | words | 1 | text:?
 multiverse/src/record/state.rs | name | 1 | archive
@@ -805,10 +814,11 @@ multiverse/src/unit_variables.rs | value | 1 | output
 multiverse/src/unit_variables.rs | name | 1 | port
 multiverse/src/workspaces/add.rs | words | 1 | refused
 multiverse/src/workspaces/add.rs | words | 1 | work
-multiverse/src/workspaces/clone.rs | value | 1 | checkout.branch
+multiverse/src/workspaces/clone.rs | value | 3 | checkout.branch
 multiverse/src/workspaces/clone_removal.rs | item | 1 | checkout.name
 multiverse/src/workspaces/clone_removal.rs | words | 1 | reason
 multiverse/src/workspaces/disposable_set.rs | system | 4 | error
+multiverse/src/workspaces/existing.rs | value | 1 | default
 multiverse/src/workspaces/plan_removal.rs | item | 1 | checkout.name
 multiverse/src/workspaces/plan_removal.rs | item | 1 | item
 multiverse/src/workspaces/remove.rs | name | 2 | name
@@ -1020,6 +1030,9 @@ mxv/src/clean/row.rs | number | 2 | limit
 mxv/src/clean/row.rs | number | 1 | self.disposable
 mxv/src/clean/row.rs | number | 1 | self.freed
 mxv/src/clean/row.rs | words | 1 | texts.join("; ")
+mxv/src/cli/repos.rs | words | 1 | first.shown()
+mxv/src/cli/repos.rs | number | 1 | number
+mxv/src/cli/repos.rs | words | 2 | start.shown()
 mxv/src/command.rs | number | 3 | line
 mxv/src/command.rs | name | 1 | placeholder
 mxv/src/command.rs | words | 1 | what
@@ -1109,12 +1122,21 @@ mxv/src/failures/removal.rs | words | 1 | check
 mxv/src/failures/removal.rs | words | 1 | goes.iter() .map(|part| format!("{part}, and ")) .collect::<String>()
 mxv/src/failures/removal.rs | words | 1 | part
 mxv/src/failures/removal.rs | words | 1 | self.goes()
+mxv/src/failures/start.rs | number | 1 | more
+mxv/src/failures/start.rs | name | 1 | name
+mxv/src/failures/start.rs | number | 3 | number
+mxv/src/failures/start.rs | words | 6 | origin
+mxv/src/failures/start.rs | name | 1 | owner
+mxv/src/failures/start.rs | words | 1 | rule
+mxv/src/failures/start/given.rs | value | 1 | board
+mxv/src/failures/start/given.rs | value | 1 | mount.path
 mxv/src/failures/steps.rs | words | 1 | git_in( repository, &[&"branch", &"-m", &branch.as_str()], "<BRANCH>", "branch -m" )
 mxv/src/failures/steps.rs | words | 1 | last
 mxv/src/failures/steps.rs | number | 1 | line
 mxv/src/failures/steps.rs | words | 1 | move_away(path)
 mxv/src/failures/steps.rs | words | 1 | names.join(", ")
 mxv/src/failures/steps.rs | words | 2 | settings()
+mxv/src/failures/steps.rs | name | 1 | name
 mxv/src/failures/texts.rs | number | 1 | age
 mxv/src/failures/texts.rs | number | 1 | commits
 mxv/src/failures/texts.rs | words | 1 | if commits == 1 { "commit" } else { "commits" }

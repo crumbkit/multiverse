@@ -886,6 +886,9 @@ impl Backend for Scripted {
     fn tracks(&self, checkout: &Path, path: &str) -> Result<bool, Error> {
         Git.tracks(checkout, path)
     }
+    fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error> {
+        Git.ignores(checkout, paths)
+    }
     fn remove_checkout(
         &self,
         repository: &Path,
@@ -925,12 +928,13 @@ impl Backend for Scripted {
     ) -> Result<(), Error> {
         Git.fetch_mirror(mirror, url, default)
     }
-    fn remote_default(
+    fn origin_heads(
         &self,
         mirror: &Path,
         url: &crate::GitRemote,
-    ) -> Result<Option<String>, Error> {
-        Git.remote_default(mirror, url)
+        pull_request: Option<std::num::NonZeroU64>,
+    ) -> Result<crate::OriginHeads, Error> {
+        Git.origin_heads(mirror, url, pull_request)
     }
     fn mirror_origin(&self, mirror: &Path) -> Result<Option<String>, Error> {
         Git.mirror_origin(mirror)

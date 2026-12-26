@@ -3,12 +3,13 @@
 //! describes how a command runs, and starts each one but the pipe of
 //! [`detached`].
 
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::backend::{
-    Backend, Changes, Concealed, Head, LargeFile, Listed, LocalNames, RefHolder, Repository,
-    StashEntry, WipCommits, WipTrees,
+    Backend, Changes, Concealed, Head, LargeFile, Listed, LocalNames, OriginHeads, RefHolder,
+    Repository, StashEntry, WipCommits, WipTrees,
 };
 use crate::error::Error;
 use crate::host::Host;
@@ -20,12 +21,15 @@ mod checkouts;
 mod concealed;
 mod contact;
 mod detached;
+mod heads;
 mod mirror_file;
 mod mirror_record;
 mod mirrors;
 mod modules;
+mod origin_copies;
 mod run;
 mod settings;
+mod shared_names;
 mod ssh;
 mod stderr;
 #[cfg(test)]
@@ -34,7 +38,7 @@ mod unpushed;
 
 use modules::module_dirs;
 use run::{
-    Finished, lines, run, run_in_holder, run_in_mirror, run_keeping, run_ok, run_with,
+    Finished, lines, run, run_fed, run_in_holder, run_in_mirror, run_keeping, run_ok, run_with,
     run_with_input, trimmed,
 };
 pub(crate) use stderr::explanation;
@@ -55,8 +59,9 @@ pub const LOCAL_DEADLINE: Duration = Duration::from_secs(30);
 /// The most bytes of each output stream that a command keeps.
 pub const MOST_OUTPUT_BYTES: u64 = 1024 * 1024;
 
-/// The most bytes of output that a listing of every path of a checkout
-/// keeps, because a listing that stops early would hide work.
+/// The most bytes of output that a listing of every path of a checkout, or
+/// of every branch of an origin, keeps, because a listing that stops early
+/// would hide work or a branch.
 const MOST_LISTING_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The program that this backend runs.
@@ -125,6 +130,10 @@ impl Backend for Git {
         checkouts::tracks(checkout, path)
     }
 
+    fn ignores(&self, checkout: &Path, paths: &[PathBuf]) -> Result<bool, Error> {
+        checkouts::ignores(checkout, paths)
+    }
+
     fn remove_checkout(
         &self,
         repository: &Path,
@@ -167,8 +176,13 @@ impl Backend for Git {
         mirror_record::recorded(mirror)
     }
 
-    fn remote_default(&self, mirror: &Path, url: &GitRemote) -> Result<Option<String>, Error> {
-        mirrors::remote_default(mirror, url)
+    fn origin_heads(
+        &self,
+        mirror: &Path,
+        url: &GitRemote,
+        pull_request: Option<NonZeroU64>,
+    ) -> Result<OriginHeads, Error> {
+        heads::origin_heads(mirror, url, pull_request)
     }
 
     fn mirror_default(&self, mirror: &Path) -> Result<Option<String>, Error> {

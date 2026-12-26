@@ -557,8 +557,8 @@ fn a_record_over_the_limit_from_the_workspaces_own_directory_names_the_directory
 }
 
 /// Returns `text`, the `AGENTS.md` that this release writes for `triage`, as
-/// releases up to 0.17.0 wrote it: `mxv remove` was its only way to finish.
-fn with_remove_alone(text: &str, kind: Kind) -> String {
+/// releases up to 0.18.0 wrote it: `mxv remove` was its only way to finish.
+pub(super) fn with_remove_alone(text: &str, kind: Kind) -> String {
     let start = text.find("- `mxv archive -w triage --yes`").unwrap();
     let end = text.find("- Run a build or test suite").unwrap();
     let refuses = match kind {
@@ -579,8 +579,8 @@ fn with_remove_alone(text: &str, kind: Kind) -> String {
 #[test]
 fn an_agents_file_that_named_remove_alone_is_mxvs_own() {
     for kind in [Kind::Worktree, Kind::Clone] {
-        // The releases also wrote another `mxv cd` command, which a build
-        // after 0.17.0 had already replaced.
+        // Releases up to 0.17.0 also wrote another `mxv cd` command, which
+        // 0.18.0 replaced.
         for first_cd in [false, true] {
             let setup = setup(kind);
             setup.create();

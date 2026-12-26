@@ -234,3 +234,31 @@ pub struct Listed {
 /// The lock reason that `git worktree add` gives a checkout while it makes
 /// it.
 pub const INITIALIZING: &str = "initializing";
+
+/// The branches of an origin, as one listing of its references gave them.
+/// The names are the origin's own text, which other people wrote, so a name
+/// reaches git, a printed command or a file only as a
+/// [`BranchName`](crate::BranchName).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OriginHeads {
+    /// The branch that the origin's `HEAD` names, or `None` when it names
+    /// no branch.
+    pub default: Option<String>,
+    /// Each branch's name, without `refs/heads/`, and the id of its commit.
+    pub branches: Vec<(String, String)>,
+    /// The id of the commit at the head of the pull request that the caller
+    /// asked about, or `None` when the origin listed no such pull request.
+    pub pull_request: Option<String>,
+}
+
+impl OriginHeads {
+    /// Returns the name of each branch at the commit `id`, in the order of
+    /// the listing.
+    pub fn at<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+        self.branches
+            .iter()
+            .filter(move |(_, at)| at == id)
+            .map(|(name, _)| name.as_str())
+    }
+}

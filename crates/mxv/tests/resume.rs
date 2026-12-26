@@ -146,7 +146,19 @@ impl Setup {
         let (exit, document) = self.json(&["up", "-w", "triage"]);
         assert_eq!(exit, 1, "{document}");
         assert_eq!(document["code"], "mxv::checkout::incomplete", "{document}");
-        assert!(document.get("alternatives").is_none(), "{document}");
+        if document["recovery"].to_string().contains("--branch") {
+            assert!(document.get("alternatives").is_none(), "{document}");
+        } else {
+            // The record cannot say whether the first run had `--branch triage`.
+            let other = &document["alternatives"][0];
+            let text = other["repair"].as_str().unwrap();
+            assert!(
+                text.starts_with("check that the first run had `--branch triage`"),
+                "{text}"
+            );
+            let line = other["then"]["call"].as_str().unwrap();
+            assert!(line.contains(" --branch triage"), "{line}");
+        }
         let other = [
             "add",
             "-w",
@@ -498,4 +510,52 @@ fn two_unfinished_checkouts_are_resumed_one_after_the_other() {
     assert_eq!(setup.step(), run(&auth));
     setup.resumes(&auth, &[]);
     setup.holds(&["inbox", "docs", "auth"]);
+}
+
+/// Pushes a commit to the branch `branch` of the origin `auth`, and returns
+/// the commit.
+fn pushed(setup: &Setup, branch: &str) -> String {
+    let work = setup.root().join("auth-seed");
+    git(&work, &["checkout", "--quiet", "--detach"]);
+    git(&work, &["commit", "--quiet", "--allow-empty", "-m", "Work"]);
+    let origin = setup.root().join("origins/auth.git").display().to_string();
+    let target = format!("HEAD:refs/heads/{branch}");
+    git(&work, &["push", "--quiet", &origin, &target]);
+    git(&work, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+/// Checks that the checkout `auth` is on `branch` at `commit` and tracks it.
+fn tracks(setup: &Setup, branch: &str, commit: &str) {
+    let checkout = setup.root().join("workspaces/triage/auth");
+    assert_eq!(git(&checkout, &["branch", "--show-current"]).trim(), branch);
+    assert_eq!(git(&checkout, &["rev-parse", "HEAD"]).trim(), commit);
+    let key = format!("branch.{branch}.merge");
+    assert_eq!(
+        git(&checkout, &["config", &key]).trim(),
+        format!("refs/heads/{branch}")
+    );
+}
+
+#[test]
+fn a_stopped_add_on_a_branch_of_the_origin_is_resumed_on_that_branch() {
+    let setup = Setup::new();
+    let commit = pushed(&setup, "login");
+    setup.created(INBOX);
+    setup.stopped(&["--repo", "github.com/acme/auth", "--branch", "login"]);
+    let line = format!("mxv add --workspace triage --repo {AUTH} --as auth --branch login");
+    assert_eq!(setup.step(), run(&line));
+    setup.resumes(&line, &[]);
+    tracks(&setup, "login", &commit);
+}
+
+#[test]
+fn a_stopped_add_on_a_branch_with_the_workspaces_name_is_resumed_with_the_other_step() {
+    let setup = Setup::new();
+    let commit = pushed(&setup, "triage");
+    setup.created(INBOX);
+    setup.stopped(&["--repo", "github.com/acme/auth", "--branch", "triage"]);
+    let line = format!("mxv add --workspace triage --repo {AUTH} --as auth");
+    assert_eq!(setup.step(), run(&line));
+    setup.resumes(&format!("{line} --branch triage"), &[]);
+    tracks(&setup, "triage", &commit);
 }

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use crate::manifest::ManifestError;
 use crate::record::Workspace;
+use crate::workspaces::StartRefusal;
 
 /// The outcome of [`Workspaces::create`].
 ///
@@ -38,6 +39,9 @@ pub enum NewOutcome {
     /// would read with the given workspace manifest fails, checked against
     /// the new clones, so the run deleted the workspace.
     ManifestRefused(ManifestError),
+    /// A checkout cannot start on the branch that the caller named, and the
+    /// run made nothing.
+    StartRefused(StartRefusal),
     /// The repository already has a local branch with the workspace's name.
     BranchTaken {
         /// The repository's top-level directory.
@@ -84,6 +88,9 @@ pub enum AddOutcome {
         /// The repository whose checkout would take it.
         repository: PathBuf,
     },
+    /// A checkout cannot start on the branch that the caller named, and the
+    /// run made nothing.
+    StartRefused(StartRefusal),
     /// The repository already has a local branch with the workspace's name.
     BranchTaken {
         /// The repository's top-level directory.

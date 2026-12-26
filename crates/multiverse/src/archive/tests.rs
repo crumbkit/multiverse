@@ -30,6 +30,7 @@ mod edges;
 mod host;
 mod killed;
 mod retiring;
+mod started;
 mod test_output;
 
 type Hook = Box<dyn FnMut(&str) -> Result<(), Error>>;

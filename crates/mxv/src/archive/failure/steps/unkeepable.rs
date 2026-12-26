@@ -8,7 +8,7 @@ use multiverse::in_quotes;
 use super::super::{Given, Repair};
 use super::{after, again, archive};
 use crate::failures::add::path_value;
-use crate::failures::steps::{Steps, resume_step};
+use crate::failures::steps::{Steps, resume_steps};
 
 /// Returns the step that makes the mirror of `repo` again.
 pub(super) fn new_mirror(repo: Option<&Path>) -> Recovery {
@@ -59,7 +59,7 @@ pub(super) fn unkeepable(name: &str, manifest: &[String], given: Given) -> Steps
 pub(super) fn unusable(name: &str, folder: &str, repairs: &[Repair], given: Given) -> Steps {
     match repairs.first() {
         Some(Repair::Hand(text)) => again(text, given, &archive(name)),
-        Some(Repair::Resume(resume)) => resume_step(name, folder, resume).into(),
+        Some(Repair::Resume(resume)) => resume_steps(name, folder, resume),
         None => again(
             format!("repair the checkout {} with git", in_quotes(folder)),
             given,

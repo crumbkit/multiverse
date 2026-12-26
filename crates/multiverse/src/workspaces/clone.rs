@@ -19,6 +19,9 @@ use crate::store;
 pub(crate) enum CloneStart<'a> {
     /// On the checkout's branch, created at this revision.
     Branch(&'a str),
+    /// On the checkout's branch, which the origin has too, created at the
+    /// clone's copy of the origin's branch and tracking it.
+    Tracking,
     /// On a detached `HEAD` at this commit.
     Detached(&'a str),
     /// On the checkout's branch at this commit. The branch may be the one
@@ -42,7 +45,11 @@ impl<B: Backend> Workspaces<B> {
         self.make_clone_at(
             checkout,
             &fetch.url,
-            CloneStart::Branch(&base),
+            if fetch.tracks {
+                CloneStart::Tracking
+            } else {
+                CloneStart::Branch(&base)
+            },
             !fetch.done,
             clones,
         )
@@ -78,8 +85,10 @@ impl<B: Backend> Workspaces<B> {
             self.backend.clone_mirror(&mirror, &checkout.path, url)?;
         }
         self.copy_excludes(checkout)?;
+        let tracked = format!("refs/remotes/origin/{}", checkout.branch);
         let revision = match start {
             CloneStart::Branch(revision) => revision,
+            CloneStart::Tracking => tracked.as_str(),
             CloneStart::Detached(commit) => {
                 checkout.commit = Some(self.backend.detach_head(&checkout.path, commit)?);
                 return Ok(());
@@ -118,6 +127,13 @@ impl<B: Backend> Workspaces<B> {
                     in_quotes(&checkout.branch)
                 ),
             });
+        }
+        // The upstream is set before the switch, so a clone that a stopped
+        // run left on the branch tracks it.
+        if matches!(start, CloneStart::Tracking) {
+            let merge = format!("refs/heads/{}", checkout.branch);
+            self.backend
+                .set_upstream(&checkout.path, &checkout.branch, "origin", &merge)?;
         }
         let commit = self
             .backend

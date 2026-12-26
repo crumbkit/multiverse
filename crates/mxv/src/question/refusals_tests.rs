@@ -27,6 +27,8 @@ use crate::command::testing::given;
 use crate::definition::DefinitionFailure;
 use crate::exec::ExecFailure;
 use crate::failures::MxvFailure;
+use crate::failures::start::StartFailure;
+use crate::failures::start::tests::{given_new, named};
 use crate::grants::Asked;
 use crate::needed::{SharedFolder, Unreachable};
 use crate::needs::NeedsFailure;
@@ -134,6 +136,7 @@ pub(super) fn refusals() -> (Vec<Box<dyn Failure>>, Vec<&'static str>) {
             Unreachable { origin, consumer, need, reason = told(), given = given(&["--needed"]) }
             SharedFolder { folder, first, second, given = given(&["--needed"]) } ApprovalsBusy { path, workspace: WorkspaceName }
             Unfinished { error = MxvFailure::NotFound { name: checked::<WorkspaceName>() }, granted = vec![unusual()], left = vec![unusual()], first = Partly { permissions: true, granted: vec![(told(), true)], left: vec![(told(), false)] } }
+            StartFailure { index = 0, origin = none(), reason = named(UNUSUAL), given = given_new(&["--repo", UNUSUAL]) }
             SharedTask { workspace: WorkspaceName, task, words = vec![unusual()], checkouts = vec![unusual()] }
         }
         MxvFailure {

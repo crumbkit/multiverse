@@ -1,6 +1,6 @@
 //! The text of a workspace's `AGENTS.md` as mxv writes it.
 
-use super::{Workspace, WorkspaceKind};
+use super::{Checkout, Workspace, WorkspaceKind};
 use crate::printable::in_code;
 
 /// The name of the file in a workspace's directory that tells an agent how
@@ -14,6 +14,43 @@ pub const AGENTS_FILE: &str = "AGENTS.md";
 /// user name or password.
 #[must_use]
 pub fn agents_text(workspace: &Workspace, origins: &[String]) -> String {
+    text(workspace, origins, branch_clause)
+}
+
+/// Returns the words that name the branch of `checkout`, a checkout of
+/// `workspace`, and the remote branch that is its base. A branch with the
+/// workspace's name is one that mxv started from the base. Any other branch
+/// is one that the origin had, or that the person switched to before an
+/// archive, so its words name no start.
+pub(crate) fn branch_clause(workspace: &Workspace, checkout: &Checkout) -> String {
+    if checkout.branch == workspace.name.as_str() {
+        started_from(checkout)
+    } else {
+        format!(
+            "on the branch {}. Its base is {}.",
+            in_code(&checkout.branch),
+            in_code(&checkout.base)
+        )
+    }
+}
+
+/// Returns the words that say that the branch of `checkout` started from its
+/// base.
+pub(crate) fn started_from(checkout: &Checkout) -> String {
+    format!(
+        "on the branch {}, which started from {}.",
+        in_code(&checkout.branch),
+        in_code(&checkout.base)
+    )
+}
+
+/// Returns the text of [`agents_text`], with the words about each checkout's
+/// branch from `branch`.
+fn text(
+    workspace: &Workspace,
+    origins: &[String],
+    branch: impl Fn(&Workspace, &Checkout) -> String,
+) -> String {
     let name = workspace.name.as_str();
     let several = workspace.checkouts.len() > 1;
     let work = if several {
@@ -43,10 +80,9 @@ pub fn agents_text(workspace: &Workspace, origins: &[String]) -> String {
             ),
         };
         text.push_str(&format!(
-            "- {} is {made} on the branch {}, which started from {}.\n",
+            "- {} is {made} {}\n",
             in_code(&format!("{}/", checkout.name)),
-            in_code(&checkout.branch),
-            in_code(&checkout.base),
+            branch(workspace, checkout),
         ));
         text.push_str(&format!(
             "  Its path is {}",
@@ -87,11 +123,12 @@ pub fn agents_text(workspace: &Workspace, origins: &[String]) -> String {
 
 /// Returns each other text that a released mxv wrote as the `AGENTS.md` of
 /// `workspace`, whose checkouts' origins are `origins`. mxv 0.18.0 and
-/// earlier named `mxv remove` alone as the way to finish, and mxv 0.17.0 and
-/// earlier also wrote another `mxv cd` command.
+/// earlier named one start for every branch, and `mxv remove` alone as the way
+/// to finish. mxv 0.17.0 and earlier also wrote another `mxv cd` command.
 pub(crate) fn earlier_agents_texts(workspace: &Workspace, origins: &[String]) -> Vec<String> {
     let name = workspace.name.as_str();
-    let last = agents_text(workspace, origins).replace(&finish(name), &remove_alone(workspace));
+    let last = text(workspace, origins, |_, checkout| started_from(checkout))
+        .replace(&finish(name), &remove_alone(workspace));
     let entered = format!("- `mxv cd {name} && ");
     let first = last.replace(&entered, "- `");
     vec![last, first]

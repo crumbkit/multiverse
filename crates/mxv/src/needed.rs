@@ -276,14 +276,12 @@ fn add_each(
             workspace: Some(workspace.name.to_string()),
             repo: Some(origin.to_string().into()),
             folder: None,
+            branch: None,
+            pr: None,
             no_clone: args.no_clone,
             // A workspace of one checkout needs its manifest when it gains
             // its second, so only the first add takes it.
-            manifest: if index == 0 {
-                args.manifest.clone()
-            } else {
-                None
-            },
+            manifest: args.manifest.clone().filter(|_| index == 0),
             dry_run: args.dry_run,
             // `verbs::add` reads the flag only for the next step of a
             // refusal, which repeats the caller's `--needed`.

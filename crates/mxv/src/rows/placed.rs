@@ -17,10 +17,10 @@ use crate::environment::{Root, RootSource};
 /// `show` print it.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct PlacedRow {
-    /// The workspace's name, which is also the name of its directory and of
-    /// its checkouts' branch.
+    /// The workspace's name, which is also the name of its directory.
     name: String,
-    /// The branch that the workspace's checkouts were created on.
+    /// The branch of the workspace's first checkout; `checkouts` gives the
+    /// branch of each.
     branch: String,
     /// The workspace's directory, which `mxv cd` prints. It comes from the
     /// workspace's record, so it stays where the workspace was created when

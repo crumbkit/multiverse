@@ -263,6 +263,24 @@
       "budget": null
     },
     {
+      "rule": "filters/repeats-and-commas",
+      "applies_to": "mxv new --branch",
+      "reason": "Each --branch belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.",
+      "costs": [
+        "An agent that writes the form the option does not accept gets a refusal or a wrong value."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "filters/repeats-and-commas",
+      "applies_to": "mxv new --pr",
+      "reason": "Each --pr belongs to the --repo right before it, which takes one, so a list of them has no meaning; repeats work, one after each --repo.",
+      "costs": [
+        "An agent that writes the form the option does not accept gets a refusal or a wrong value."
+      ],
+      "budget": null
+    },
+    {
       "rule": "twins/no-twin",
       "applies_to": "mxv show reading-list",
       "reason": "The record that a newer mxv wrote causes the failure, and every word of the command line that names it reads the same record.",
@@ -319,29 +337,29 @@
     {
       "rule": "help-budget/command",
       "applies_to": "mxv new",
-      "reason": "The page says that each note prints on standard error, beside seven options and two examples.",
+      "reason": "The page says that each note prints on standard error, beside nine options and two examples.",
       "costs": [
-        "Each read of the page can cost 70 bytes more than the default, about 18 tokens."
+        "Each read of the page can cost 300 bytes more than the default, about 75 tokens."
       ],
       "budget": {
-        "bytes": 1270,
+        "bytes": 1500,
         "default": 1200,
-        "extra_bytes": 70,
-        "extra_tokens": 18
+        "extra_bytes": 300,
+        "extra_tokens": 75
       }
     },
     {
       "rule": "help-budget/command",
       "applies_to": "mxv add",
-      "reason": "The page names --needed in the sentence that the owner approved, beside --repo and --manifest, which take long sentences of their own.",
+      "reason": "The page names --needed in the sentence that the owner approved, beside --branch, --pr, --repo and --manifest, which take long sentences of their own.",
       "costs": [
-        "Each read of the page can cost 210 bytes more than the default, about 53 tokens."
+        "Each read of the page can cost 450 bytes more than the default, about 113 tokens."
       ],
       "budget": {
-        "bytes": 1410,
+        "bytes": 1650,
         "default": 1200,
-        "extra_bytes": 210,
-        "extra_tokens": 53
+        "extra_bytes": 450,
+        "extra_tokens": 113
       }
     },
     {

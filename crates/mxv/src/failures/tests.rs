@@ -671,6 +671,7 @@ fn a_checkout_that_needs_its_repository_and_a_manifest_asks_for_both_before_one_
         folder: "web".to_owned(),
         repository: "/r/web".into(),
         resume: Box::new(super::add::Resume {
+            branch: None,
             repo: Some("/r/web".into()),
             gone: Some("/r/web".into()),
             manifest: Some(("/w/triage/mxv.toml".into(), "api".to_owned())),

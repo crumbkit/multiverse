@@ -25,8 +25,11 @@ use crate::printable::{in_quotes, path_in_quotes};
 use crate::record::{Checkout, Workspace};
 use crate::workspaces::{Entry, Mode, Workspaces};
 
+mod place;
 #[cfg(test)]
 mod tests;
+
+use place::{Place, place};
 
 /// The words of a warning that the file system cannot clone, which a
 /// caller can look for.
@@ -39,8 +42,9 @@ pub struct Cloned {
     /// Each directory that was cloned, with the checkout's name in front,
     /// such as `app: web/node_modules/`.
     pub paths: Vec<String>,
-    /// Why the cloning stopped before every directory was cloned, or
-    /// `None` when nothing stopped it.
+    /// Why mxv left a directory out, such as one with a file that the checkout
+    /// does not ignore, and why the cloning stopped before every
+    /// directory was cloned, or `None` when neither happened.
     pub warning: Option<String>,
 }
 
@@ -97,8 +101,13 @@ impl<B: Backend> Workspaces<B> {
     /// receives none. A directory is cloned only when `git status` in the
     /// repository reports it as a whole ignored directory, it is not a symbolic link,
     /// its name is not `target`, nothing is at its place in the checkout,
-    /// and its parent directory exists there. The first clone that fails
-    /// stops the cloning with a warning, and its partial copy is deleted.
+    /// and its parent directory exists there. It must also stay inside the
+    /// checkout and out of its commits. So a directory is left out, with a
+    /// warning, when a part of its path in the checkout is a symbolic link or
+    /// a file, and when git would offer a file of it to a commit there. The
+    /// others are still cloned. A dry run has no checkout to ask. The first
+    /// clone that fails stops the cloning with a warning, and its partial copy
+    /// is deleted.
     ///
     /// # Errors
     ///
@@ -131,6 +140,7 @@ impl<B: Backend> Workspaces<B> {
         mode: Mode,
     ) -> Result<Cloned, Error> {
         let mut cloned = Cloned::default();
+        let mut warnings: Vec<String> = Vec::new();
         for (checkout, globs) in each {
             // A clone made from an origin has no working tree to clone
             // ignored directories from.
@@ -159,20 +169,30 @@ impl<B: Backend> Workspaces<B> {
                     cloned.paths.push(named);
                     continue;
                 }
-                let parent_present = to.parent().is_some_and(Path::is_dir);
-                if !parent_present || Entry::at(&to)? != Entry::Absent {
-                    continue;
+                match place(&self.backend, &from, &checkout.path, Path::new(body)) {
+                    Place::Free => {}
+                    Place::Taken => continue,
+                    Place::LeftOut(why) => {
+                        warnings.push(format!(
+                            "mxv did not clone {}, because {}",
+                            in_quotes(&named),
+                            why.reason()
+                        ));
+                        continue;
+                    }
                 }
                 if let Err(error) = clone_directory(&from, &to) {
                     if Entry::at(&to)? != Entry::Absent {
                         let _ = fs::remove_dir_all(&to);
                     }
-                    cloned.warning = Some(warning(&checkout.path, &path, &error));
+                    warnings.push(warning(&checkout.path, &path, &error));
+                    cloned.warning = Some(warnings.join("; "));
                     return Ok(cloned);
                 }
                 cloned.paths.push(named);
             }
         }
+        cloned.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
         Ok(cloned)
     }
 }

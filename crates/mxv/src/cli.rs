@@ -25,6 +25,7 @@ pub(crate) use self::args::{
     PreflightArgs, ProcessesArgs, RemoveArgs, RunArgs, ShowArgs, StatusArgs, SweepArgs,
 };
 use self::help::HELP;
+pub(crate) use self::repos::{RepoArg, StartArg};
 pub(crate) use self::usage::{FiguresCommand, RunsCommand, SelfCommand};
 
 /// Create, archive and restore task workspaces that span several git
@@ -51,9 +52,9 @@ pub const TOOL: Tool = Tool::new().help(HELP);
 /// The commands of `mxv`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Verb {
-    /// Create a workspace with its own clone of each repository, on a new branch from the freshly fetched origin.
+    /// Create a workspace with its own clone of each repository, on a new branch or an existing one.
     ///
-    /// Each --repo adds one clone, in the folder <ROOT>/<NAME>/<FOLDER>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. Every clone is on the branch NAME. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG_DATA_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
+    /// Each --repo adds one clone, in the folder <ROOT>/<NAME>/<FOLDER>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. A clone is on the new branch NAME, unless a --branch or --pr right after its --repo names an existing branch. Then the clone is on that branch and tracks it, so `git push` updates it. --pr asks the origin which branch is at the head of the pull request. It refuses a pull request from a fork, because a person's grant covers only the origin, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. With either flag, a dry run asks the origin for its branches and fetches nothing. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG_DATA_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
     ///
     /// Unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them. It asks no question first. A dry run names each of these workspaces and archives none.
     ///
@@ -63,7 +64,7 @@ pub(crate) enum Verb {
     ///
     /// New holds the workspace's lock from before it writes the record until it has copied the ignored directories, so `mxv remove` of the same name fails with mxv::workspace::busy meanwhile. A name that a workspace already holds fails with mxv::workspace::exists at once, without waiting for the lock, or with mxv::workspace::creating when an earlier mxv new left that workspace unfinished. A dry run takes no lock.
     New(NewArgs),
-    /// Add a clone of a repository to a workspace, on the workspace's branch.
+    /// Add a clone of a repository to a workspace, on the workspace's branch or an existing one.
     ///
     /// The clone lives in <ROOT>/<NAME>/<FOLDER>, where the folder is the repository's name or the one that --as gives, and is made as `mxv new` makes each clone, so --repo may also name an origin, such as github.com/acme/dispatcher or a git URL. The workspace's AGENTS.md and record name it afterwards. A workspace with two or more checkouts merges each checkout's mxv.toml with the workspace manifest and puts the checkout's folder in front of each name that the checkout's mxv.toml declares, so adding a second repository renames the first repository's units and ports, such as `server` to `app-server`. The command therefore refuses while the workspace's units run, and moves the host ports that the workspace holds to the new names.
     Add(AddArgs),

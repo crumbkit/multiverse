@@ -22,6 +22,7 @@ mod clone_removal;
 mod clone_tests;
 mod create;
 mod disposable_set;
+mod existing;
 #[cfg(test)]
 mod host_tests;
 mod leftover;
@@ -39,12 +40,15 @@ mod resume;
 mod source;
 mod start;
 #[cfg(test)]
+mod start_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 mod undo;
 
 pub(crate) use clone::CloneStart;
 pub use create::CreateOptions;
 pub use disposable_set::DISPOSABLE;
+pub use existing::{Start, StartRefusal, StartRefused};
 pub use outcome::{AddOutcome, NewOutcome};
 pub use removal::{
     Allow, BranchFate, CheckoutRemoval, Fate, Removal, RemovalKind, RemovalOutcome, RemovalPlan,

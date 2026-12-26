@@ -1063,6 +1063,7 @@ fn created_from_origin(setup: &Setup, text: &str, mode: Mode) -> Workspace {
         | NewOutcome::PathTaken(_)
         | NewOutcome::BadFolder { .. }
         | NewOutcome::ManifestRefused(_)
+        | NewOutcome::StartRefused(_)
         | NewOutcome::BranchTaken { .. }
         | NewOutcome::FolderTaken { .. }) => panic!("{other:?}"),
     }

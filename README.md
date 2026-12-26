@@ -24,6 +24,7 @@ from local clones that each have a remote named `origin`:
 ```sh
 mxv new reading-list --repo ~/src/app   # fetch origin, branch reading-list from origin/main
 mxv add -w reading-list --repo ~/src/web # add a second repository on the same branch
+mxv new fix-login --repo ~/src/app --branch login # work on a branch that origin already has
 mxv cd reading-list && cd "$(mxv cd reading-list)" # resume the workspace
 mxv list                                # list the workspaces
 mxv show reading-list                   # print its record

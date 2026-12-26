@@ -1,13 +1,15 @@
-Create a workspace with its own clone of each repository, on a new branch from the freshly fetched origin
+Create a workspace with its own clone of each repository, on a new branch or an existing one
 
 Usage: mxv new [OPTIONS] --repo <PATH|ORIGIN> <NAME>
 
 Arguments:
-  <NAME>  The workspace's name, which also names its directory and its branch
+  <NAME>  The workspace's name, which also names its directory and each new branch
 
 Options:
       --repo <PATH|ORIGIN>   A git repository, a directory in it, or an origin URL; repeat it or use commas
       --as <FOLDER>          The folder of the --repo before it, which defaults to the repository's name
+      --branch <BRANCH>      Start on this branch of the origin of the --repo before it, instead of on a new branch
+      --pr <NUMBER>          Start on the branch of the origin at the head of this pull request of the --repo before it
       --no-clone             Clone no ignored directory, such as node_modules/
       --manifest <FILE>      Copy FILE in as the workspace manifest
       --board-mount <MOUNT>  Update board mount BOARD:PATH when swept

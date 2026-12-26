@@ -9,6 +9,9 @@ workspace may need to act on.
 
 - multiverse: `AskedSecret` and `SecretFailure` have the field `consumer`, a
   `Consumer`, in place of `unit`, because a task can read a secret too.
+- multiverse: `Repo` gains the field `start`, `NewOutcome` and `AddOutcome`
+  gain `StartRefused`, and `Backend::origin_heads` replaces
+  `Backend::remote_default`.
 
 ### Added
 
@@ -33,6 +36,23 @@ workspace may need to act on.
   `sqs`, `kms` or `ses` service mxv still sets the region itself, and every
   other `AWS_` variable stays refused beside `needs`. mxv 0.18.0 and earlier
   refuse a manifest that sets it.
+- `mxv new` and `mxv add` start a clone on a branch that the origin already
+  has. `--branch BRANCH` names it, and `--pr NUMBER` finds the branch at the
+  head of a pull request. Each applies to the `--repo` right before it. The
+  clone tracks the branch, so `git push` updates it.
+  - The refusals are `mxv::branch::not_found`, `mxv::branch::is_default`,
+    `mxv::branch::invalid`, `mxv::branch::shared_name`, which a name that
+    differs from another branch only in letter case gives,
+    `mxv::pull_request::not_found`,
+    `mxv::pull_request::no_branch`, which a pull request from a fork gives, and
+    `mxv::pull_request::several_branches`. None leaves a workspace.
+  - The branch of a workspace can now differ from its name. The JSON results
+    have the same fields, and `branch` is the branch of the first checkout.
+  - `AGENTS.md` no longer says that a branch with another name than the
+    workspace started from the default branch.
+- multiverse: `Start`, `StartRefusal`, `StartRefused`, `BranchName`,
+  `BadBranchName`, `OriginHeads`, `Repo::starting_on` and `Backend::ignores`
+  are new.
 
 ### Changed
 
@@ -67,6 +87,13 @@ workspace may need to act on.
 - `mxv up` starts a unit whose starmap file has a `[groups.<name>]` table that
   names a variable whose value a `[secrets.<NAME>]` source gives. Before, it
   refused the manifest with `mxv::manifest::unrunnable`.
+- `mxv new` and `mxv add` no longer copy an ignored directory through a
+  symbolic link of the new checkout, or into a checkout that does not ignore
+  it, or that would let git commit a file of it. `clone_warning` names each
+  directory that they leave out, and the others are still copied.
+- On a file system that ignores letter case, `mxv new` no longer fails once the
+  origin gains a branch whose name differs from a fetched one only in case. When
+  git cannot fetch such names, `mxv::mirror::fetch_failed` says why.
 
 ## [0.18.0] - 2026-12-25
 

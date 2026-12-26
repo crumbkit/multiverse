@@ -175,7 +175,7 @@ pub(super) fn steps(failure: &MxvFailure) -> Steps {
             folder,
             resume,
             ..
-        } => resume_step(name, folder, resume).into(),
+        } => resume_steps(name, folder, resume),
         MxvFailure::ExistingFolderInvalid { .. } => {
             let new = Call::new(&["new"]).arg("name").arg("repo").arg("as");
             Recovery::Run(new.flag("no_sweep")).into()
@@ -276,26 +276,40 @@ fn repair_changed(name: &str) -> Steps {
     ))
 }
 
-/// Returns the step that resumes the unfinished checkout in the folder
+/// Returns the steps that resume the unfinished checkout in the folder
 /// `folder` of the workspace `name`: the `mxv add` of `resume`, after what
-/// that call needs.
-pub(crate) fn resume_step(name: &str, folder: &str, resume: &Resume) -> Recovery {
-    let mut repairs = Vec::new();
-    if let Some(repository) = &resume.gone {
-        repairs.push(format!(
-            "put the repository {} back, because mxv resumes the checkout only from there",
-            seen(repository)
-        ));
+/// that call needs. A record whose branch has the workspace's name does not
+/// say whether the stopped `mxv add` named that branch of the origin, so the
+/// other step names it.
+pub(crate) fn resume_steps(name: &str, folder: &str, resume: &Resume) -> Steps {
+    let step = |branch: Option<&str>, first: Option<String>| {
+        let mut repairs: Vec<String> = first.into_iter().collect();
+        if let Some(repository) = &resume.gone {
+            repairs.push(format!(
+                "put the repository {} back, because mxv resumes the checkout only from there",
+                seen(repository)
+            ));
+        }
+        if let Some((manifest, other)) = &resume.manifest {
+            repairs.push(next_manifest(manifest, other));
+        }
+        let call = resume.call(name, folder, branch);
+        if repairs.is_empty() {
+            Recovery::Run(call)
+        } else {
+            Recovery::after(repairs.join("; "), Then::Run(call))
+        }
+    };
+    let steps = Steps::from(step(resume.branch.as_deref(), None));
+    if resume.branch.is_some() {
+        return steps;
     }
-    if let Some((manifest, other)) = &resume.manifest {
-        repairs.push(next_manifest(manifest, other));
-    }
-    let call = resume.call(name, folder);
-    if repairs.is_empty() {
-        Recovery::Run(call)
-    } else {
-        Recovery::after(repairs.join("; "), Then::Run(call))
-    }
+    steps.or(step(
+        Some(name),
+        Some(format!(
+            "check that the first run had `--branch {name}`, or a `--pr` of that branch"
+        )),
+    ))
 }
 
 /// Returns how to write the workspace manifest that replaces `manifest`

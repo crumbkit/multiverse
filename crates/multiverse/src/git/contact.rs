@@ -27,6 +27,7 @@ mod tests;
 enum Cause {
     DiskFull,
     Locked,
+    SharedNames,
     UnknownHost,
     TimedOut,
     Unreachable,
@@ -42,9 +43,13 @@ enum Cause {
 /// The words, in lower case, by which [`Cause::of`] knows each cause. The
 /// first row that the text holds decides. Each is more than one word, so a
 /// word of a host or a path does not name a cause.
-const CAUSES: [(Cause, &[&str]); 11] = [
+const CAUSES: [(Cause, &[&str]); 12] = [
     (Cause::DiskFull, &["no space left on device"]),
     (Cause::Locked, &[".lock': file exists"]),
+    (
+        Cause::SharedNames,
+        &["references that only differ in casing"],
+    ),
     (
         Cause::UnknownHost,
         &[
@@ -151,6 +156,7 @@ impl Cause {
                 Self::Unreachable => return format!("git could not connect to {named}"),
                 Self::DiskFull
                 | Self::Locked
+                | Self::SharedNames
                 | Self::Address
                 | Self::Certificate
                 | Self::SignIn
@@ -163,6 +169,9 @@ impl Cause {
         match self {
             Self::DiskFull => "the disk is full".to_owned(),
             Self::Locked => "git found a lock file held by another git command or left behind; when `pgrep -l git` lists no other git command, remove the file ending in .lock below the directory that the error names".to_owned(),
+            Self::SharedNames => format!(
+                "{origin} has branches or tags whose names differ only in letter case, and the file system of the mirror ignores case, so git cannot store both; rename or delete one of them at the origin"
+            ),
             Self::UnknownHost => format!("git could not find {origin} by its name"),
             Self::TimedOut => format!("{origin} did not answer before git or ssh timed out"),
             Self::Unreachable => format!("git could not connect to {origin}"),
@@ -250,6 +259,16 @@ impl Failed {
             proxied: proxied(&finished.stderr),
             proxy: None,
         }
+    }
+
+    /// Reports whether git reached the origin, as far as its words tell, and
+    /// can have failed on the names of the references. git says that a lock
+    /// file exists when two names need one, so such a failure and a lock file
+    /// that is left over read the same.
+    pub(super) const fn can_be_about_names(&self) -> bool {
+        self.signal.is_none()
+            && self.refusal.is_none()
+            && matches!(self.cause, Cause::Locked | Cause::Unknown)
     }
 
     /// Returns the failure, with `proxy` as the proxy that git's settings

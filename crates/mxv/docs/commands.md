@@ -8,8 +8,8 @@ Create, archive and restore task workspaces that span several git repositories
 
 ### Commands
 
-- [`mxv new`](#mxv-new): Create a workspace with its own clone of each repository, on a new branch from the freshly fetched origin
-- [`mxv add`](#mxv-add): Add a clone of a repository to a workspace, on the workspace's branch
+- [`mxv new`](#mxv-new): Create a workspace with its own clone of each repository, on a new branch or an existing one
+- [`mxv add`](#mxv-add): Add a clone of a repository to a workspace, on the workspace's branch or an existing one
 - [`mxv list`](#mxv-list): List the workspaces
 - [`mxv show`](#mxv-show): Show workspaces by name, in the order given
 - [`mxv cd`](#mxv-cd): Print the directory of a workspace or of one of its checkouts
@@ -52,9 +52,9 @@ Create, archive and restore task workspaces that span several git repositories
 
 ## `mxv new`
 
-Create a workspace with its own clone of each repository, on a new branch from the freshly fetched origin.
+Create a workspace with its own clone of each repository, on a new branch or an existing one.
 
-Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. Every clone is on the branch NAME. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG\_DATA\_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
+Each --repo adds one clone, in the folder \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that an --as right after that --repo gives. Two folders with the same name, compared without case, are refused. A clone is on the new branch NAME, unless a --branch or --pr right after its --repo names an existing branch. Then the clone is on that branch and tracks it, so `git push` updates it. --pr asks the origin which branch is at the head of the pull request. It refuses a pull request from a fork, because a person's grant covers only the origin, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. With either flag, a dry run asks the origin for its branches and fetches nothing. The clone has a .git of its own, with no hooks, and its origin is the repository's origin, so nothing in it can change the repository or another workspace. It borrows the objects of a bare mirror of the origin in $XDG\_DATA\_HOME/mxv/mirrors, which mxv fetches first and never deletes. The clone's config sets maintenance.auto to false, so git starts no background maintenance in it that would make `mxv remove` see the workspace in use. The repository itself is only read, and its .git/info/exclude is copied into the clone.
 
 Unless it has --no-sweep, the command first archives each merged workspace, which keeps its commits and uncommitted work and deletes its directory, its build output and its docker volumes with the data in them. It asks no question first. A dry run names each of these workspaces and archives none.
 
@@ -66,9 +66,11 @@ New holds the workspace's lock from before it writes the record until it has cop
 
 ### Arguments
 
-- `<NAME>`: The workspace's name, which also names its directory and its branch. Required.
+- `<NAME>`: The workspace's name, which also names its directory and each new branch. Required.
 - `--repo <PATH|ORIGIN>`: A git repository, a directory in it, or an origin URL; repeat it or use commas. Required. Takes more than one value.
 - `--as <FOLDER>`: The folder of the --repo before it, which defaults to the repository's name. Takes more than one value.
+- `--branch <BRANCH>`: Start on this branch of the origin of the --repo before it, instead of on a new branch. Takes more than one value.
+- `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of the --repo before it. A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it. Takes more than one value.
 - `--no-clone`: Clone none of the repositories' ignored directories, such as node\_modules/, into the new checkouts
 - `--manifest <FILE>`: Copy FILE into the new workspace as its workspace manifest, \<ROOT\>/\<NAME\>/mxv.toml, in place of a template
 - `--board-mount <MOUNT>`: Update board mount BOARD:PATH when swept. Takes more than one value.
@@ -91,8 +93,8 @@ mxv new triage --repo app --repo web --dry-run
 
 ### Columns
 
-- `name`: The workspace's name, which is also the name of its directory and of its checkouts' branch.
-- `branch`: The branch that the workspace's checkouts were created on.
+- `name`: The workspace's name, which is also the name of its directory.
+- `branch`: The branch of the workspace's first checkout; `checkouts` gives the branch of each.
 - `path`: The workspace's directory, which `mxv cd` prints. It comes from the workspace's record, so it stays where the workspace was created when the root changes later.
 - `root`: The workspace root that the run used, in which `new` creates a workspace's directory.
 - `root_source`: Where the root came from: `env` for `MXV_ROOT`, `config` for the config file's `root`, or `default` for `$XDG_DATA_HOME/mxv/workspaces`.
@@ -116,7 +118,7 @@ Children: none. mxv prints each note on its own line on standard error.
 
 ## `mxv add`
 
-Add a clone of a repository to a workspace, on the workspace's branch.
+Add a clone of a repository to a workspace, on the workspace's branch or an existing one.
 
 The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the repository's name or the one that --as gives, and is made as `mxv new` makes each clone, so --repo may also name an origin, such as github.com/acme/dispatcher or a git URL. The workspace's AGENTS.md and record name it afterwards. A workspace with two or more checkouts merges each checkout's mxv.toml with the workspace manifest and puts the checkout's folder in front of each name that the checkout's mxv.toml declares, so adding a second repository renames the first repository's units and ports, such as `server` to `app-server`. The command therefore refuses while the workspace's units run, and moves the host ports that the workspace holds to the new names.
 
@@ -125,6 +127,10 @@ The clone lives in \<ROOT\>/\<NAME\>/\<FOLDER\>, where the folder is the reposit
 - `-w`, `--workspace <WORKSPACE>`: The workspace, which defaults to the one that holds the current directory
 - `--repo <PATH|ORIGIN>`: The git repository to check out, any directory inside it, or an origin URL
 - `--as <FOLDER>`: The checkout's folder, which defaults to the repository's name
+- `--branch <BRANCH>`: Start on this branch of the origin of --repo, instead of on a new branch
+- `--pr <NUMBER>`: Start on the branch of the origin at the head of this pull request of --repo
+
+  A pull request from a fork is refused, unless its head is the tip of a branch of the origin. Then mxv starts on that branch, and a push updates it.
 - `--no-clone`: Clone none of the repository's ignored directories, such as node\_modules/, into the new checkout
 - `--manifest <FILE>`: Copy FILE into the workspace as its workspace manifest once it has the new checkout, with paths relative to the workspace's directory; a workspace of one checkout with a workspace manifest needs it
 - `--needed`: Add each repository that a required need of the workspace's checkouts names and the workspace lacks, and follow the needs of each one added
@@ -140,8 +146,8 @@ mxv add -w triage --repo web --dry-run
 
 ### Columns
 
-- `name`: The workspace's name, which is also the name of its directory and of its checkouts' branch.
-- `branch`: The branch that the workspace's checkouts were created on.
+- `name`: The workspace's name, which is also the name of its directory.
+- `branch`: The branch of the workspace's first checkout; `checkouts` gives the branch of each.
 - `path`: The workspace's directory, which `mxv cd` prints. It comes from the workspace's record, so it stays where the workspace was created when the root changes later.
 - `root`: The workspace root that the run used, in which `new` creates a workspace's directory.
 - `root_source`: Where the root came from: `env` for `MXV_ROOT`, `config` for the config file's `root`, or `default` for `$XDG_DATA_HOME/mxv/workspaces`.
@@ -184,8 +190,8 @@ mxv list
 
 ### Columns
 
-- `name`: The workspace's name, which is also the name of its directory and of its checkouts' branch.
-- `branch`: The branch that the workspace's checkouts were created on.
+- `name`: The workspace's name, which is also the name of its directory.
+- `branch`: The branch of the workspace's first checkout; `checkouts` gives the branch of each.
 - `path`: The workspace's directory, which `mxv cd` prints.
 - `size`: The bytes that the workspace's directory takes on disk, with each file that has several hard links counted once and no symbolic link followed, or null when `--sizes` was not given.
 - `disposable`: The bytes that the workspace's disposable directories take on disk, such as `target/` and `node_modules/`, which `mxv clean` deletes, or null when `--sizes` was not given.
@@ -225,8 +231,8 @@ mxv show reading-list
 
 ### Columns
 
-- `name`: The workspace's name, which is also the name of its directory and of its checkouts' branch.
-- `branch`: The branch that the workspace's checkouts were created on.
+- `name`: The workspace's name, which is also the name of its directory.
+- `branch`: The branch of the workspace's first checkout; `checkouts` gives the branch of each.
 - `path`: The workspace's directory, which `mxv cd` prints. It comes from the workspace's record, so it stays where the workspace was created when the root changes later.
 - `root`: The workspace root that the run used, in which `new` creates a workspace's directory.
 - `root_source`: Where the root came from: `env` for `MXV_ROOT`, `config` for the config file's `root`, or `default` for `$XDG_DATA_HOME/mxv/workspaces`.

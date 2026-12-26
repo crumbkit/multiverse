@@ -1,5 +1,6 @@
 //! The name of a workspace, which is also the name of its directory and of
-//! the branch that each of its checkouts is on.
+//! each new branch that its checkouts are on. A checkout that starts on a
+//! branch of its origin has that branch's [`BranchName`](crate::BranchName).
 //!
 //! A name holds 1 to [`MOST_NAME_BYTES`] lowercase ASCII letters, digits,
 //! `-`, `_` and `.`. It starts with a letter or a digit, holds no `..`, and

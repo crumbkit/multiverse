@@ -96,7 +96,7 @@ fn other_files(path: &Path, found: &OtherFiles) -> Recovery {
 /// Returns `git ls-remote` with `options`, the origin and `last`, which
 /// shows whether git can read `origin`, and then `repair`. An origin that
 /// is not plain leaves only `repair`.
-fn ls_remote(origin: &str, options: &[&str], last: &[&str], repair: Recovery) -> Steps {
+pub(super) fn ls_remote(origin: &str, options: &[&str], last: &[&str], repair: Recovery) -> Steps {
     if command_word(origin).is_none() {
         return repair.into();
     }

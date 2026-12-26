@@ -5,11 +5,12 @@ use multiverse::{AddOutcome, Cloned, Manifest, Mode};
 
 use super::ignored::clone_into;
 use super::password_note::password_notes;
-use super::{parse_name, repo_of, store, workspaces};
+use super::{parse_name, repo_of, starting, store, workspaces};
 use crate::cli::AddArgs;
 use crate::environment::Environment;
 use crate::failures::MxvFailure;
 use crate::failures::add::{Given, unfinished};
+use crate::failures::start::{Given as StartGiven, StartFailure};
 use crate::processes;
 use crate::rows::NewRow;
 use crate::run_failures::RunFailure;
@@ -51,7 +52,10 @@ pub(crate) fn add(
     if mode == Mode::Change {
         processes::touch_named(environment, &name);
     }
+    let given = Given::new(args, name.as_str(), output.is_dry_run());
+    let started = || StartGiven::Add(Box::new(given.clone()));
     let repo = repo_of(args.repo.as_deref(), args.folder.as_deref())?;
+    let repo = starting(repo, args.start().as_ref(), 0, started)?;
     let manifest = match &args.manifest {
         Some(file) => {
             let from = match environment.current_dir() {
@@ -88,7 +92,7 @@ pub(crate) fn add(
         return Err(RunFailure::VolumeRenamed {
             workspace: name.to_string(),
             volumes,
-            given: Box::new(Given::new(args, name.as_str(), output.is_dry_run())),
+            given: Box::new(given),
         }
         .into());
     }
@@ -118,6 +122,9 @@ pub(crate) fn add(
         AddOutcome::FolderTaken {
             folder, repository, ..
         } => return Err(MxvFailure::FolderTaken { repository, folder }.into()),
+        AddOutcome::StartRefused(refusal) => {
+            return Err(StartFailure::new(refusal, started()).into());
+        }
         AddOutcome::BranchTaken { repository, branch } => {
             return Err(MxvFailure::BranchExists { repository, branch }.into());
         }
@@ -127,7 +134,6 @@ pub(crate) fn add(
         AddOutcome::ManifestNeeded {
             manifest, folder, ..
         } => {
-            let given = Given::new(args, name.as_str(), output.is_dry_run());
             return Err(given.needs_manifest(manifest, folder).into());
         }
         AddOutcome::ManifestRefused(error) => {
