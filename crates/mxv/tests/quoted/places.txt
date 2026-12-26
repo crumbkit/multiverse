@@ -985,14 +985,15 @@ mxv/src/archive/text/restored.rs | words | 1 | submodule
 mxv/src/archive/text/restored.rs | words | 2 | warning
 mxv/src/archive/text/restored.rs | words | 1 | what.join("; ")
 mxv/src/caller.rs | words | 1 | allows
-mxv/src/caller.rs | value | 1 | archived
-mxv/src/caller.rs | words | 1 | aside
-mxv/src/caller.rs | value | 1 | bytes
 mxv/src/caller.rs | words | 1 | check(goes)
-mxv/src/caller.rs | words | 1 | declared
-mxv/src/caller.rs | words | 2 | disposable_goes(args.disposable)
 mxv/src/caller.rs | words | 2 | goes
-mxv/src/caller.rs | words | 2 | volumes
+mxv/src/caller/consequences.rs | words | 1 | aside
+mxv/src/caller/consequences.rs | words | 1 | declared
+mxv/src/caller/consequences.rs | words | 1 | volumes
+mxv/src/caller/verbs.rs | value | 1 | archived
+mxv/src/caller/verbs.rs | value | 1 | bytes
+mxv/src/caller/verbs.rs | words | 2 | disposable_goes(args.disposable)
+mxv/src/caller/verbs.rs | words | 1 | volumes
 mxv/src/calls.rs | words | 1 | goes
 mxv/src/calls.rs | value | 1 | path.join(" ")
 mxv/src/calls.rs | value | 1 | words.first().map_or("", String::as_str)
