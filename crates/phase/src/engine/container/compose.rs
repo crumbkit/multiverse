@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::DockerCause;
 use crate::cancel::Cancel;
 use crate::engine::container::ContainerError as Error;
 use crate::engine::container::command::{
@@ -145,6 +146,20 @@ pub(crate) enum Up {
     },
 }
 
+/// How a `docker compose up` ended.
+#[derive(Debug)]
+pub(crate) struct Ran {
+    /// What the command did.
+    pub(crate) up: Result<Up, Error>,
+    /// Whether Docker creates no container for the command any more, so one
+    /// that it does not list does not appear later. It holds when the
+    /// command ended by itself and Docker answered it. It does not hold for
+    /// a command that a cancel, a deadline or a signal ended, for one that
+    /// lost its connection, and for a name conflict, which Docker also
+    /// reports while it still creates a container of that name.
+    pub(crate) settled: bool,
+}
+
 /// What `docker compose up` does with a service of phase's app project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AppStep {
@@ -183,17 +198,11 @@ pub(crate) struct AppUp<'a> {
 /// `USER` and removes its text from Compose's standard error before it
 /// classifies or quotes any of it, as [`without_image_user`] says.
 ///
-/// # Errors
-///
-/// Returns [`Error::Foreign`] when a container with the name of the
-/// service lacks the scope's labels, [`Error::NoAddressPool`], the
-/// errors of `docker version`, and [`Error::Failed`] when docker
-/// cannot start the container.
-pub(crate) fn app_up(
-    up: &AppUp<'_>,
-    env: impl ChildEnv,
-    until: (Duration, &Cancel),
-) -> Result<Up, Error> {
+/// The result is [`Error::Foreign`] when a container with the name of the
+/// service lacks the scope's labels, [`Error::NoAddressPool`], one of the
+/// errors of `docker version`, or [`Error::Failed`] when docker cannot
+/// start the container.
+pub(crate) fn app_up(up: &AppUp<'_>, env: impl ChildEnv, until: (Duration, &Cancel)) -> Ran {
     let project = up.scope.project();
     let step_args: [&OsStr; 2] = match up.step {
         AppStep::Create => ["--no-start".as_ref(), "--no-recreate".as_ref()],
@@ -219,14 +228,25 @@ pub(crate) fn app_up(
         up.service.as_ref(),
     ];
     let (deadline, cancel) = until;
-    let mut finished = run_input(
+    let ran = run_input(
         args,
         env,
         up.file.to_string().into_bytes(),
         "compose up",
         deadline,
         cancel,
-    )?;
+    );
+    let mut finished = match ran {
+        Ok(finished) => finished,
+        // Without a docker program, nothing asked Docker for a container.
+        Err(error) => {
+            return Ran {
+                settled: matches!(error, Error::Missing { .. }),
+                up: Err(error),
+            };
+        }
+    };
+    let ended = !cancel.is_cancelled() && ended_by_itself(&finished);
     if !finished.status.success()
         && let Some(image) = up.runs_as_image_of
     {
@@ -234,7 +254,47 @@ pub(crate) fn app_up(
         finished.stderr =
             without_image_user(&finished.stderr, config.as_ref().map(ImageConfig::user));
     }
-    up_result(up.scope, up.service, &finished)
+    let result = up_result(up.scope, up.service, &finished);
+    let answered = match &result {
+        Ok(_) | Err(Error::NoAddressPool { .. } | Error::Foreign { .. }) => true,
+        Err(error) => error.cause() == DockerCause::Refused,
+    };
+    Ran {
+        up: result,
+        settled: ended && answered,
+    }
+}
+
+/// What a `docker compose up` prints, in lower case, when it ended before
+/// Docker answered its last request, or when Docker may still be creating a
+/// container of the name.
+const UNSETTLED: [&str; 7] = [
+    "conflict",
+    "canceled",
+    "cancelled",
+    "interrupt",
+    "eof",
+    "connection",
+    "timeout",
+];
+
+/// The status of a command that ended because of a Ctrl-C.
+const INTERRUPTED: i32 = 130;
+
+/// Reports whether `finished` ended with a status of its own, and not
+/// because a signal or a lost connection ended it, as its status and
+/// [`UNSETTLED`] tell. A command that says anything of the kind does not
+/// count.
+fn ended_by_itself(finished: &Finished) -> bool {
+    if finished.status.success() {
+        return true;
+    }
+    let said = finished.stderr.to_lowercase();
+    finished
+        .status
+        .code()
+        .is_some_and(|code| code != INTERRUPTED)
+        && !UNSETTLED.iter().any(|sign| said.contains(sign))
 }
 
 /// Returns what the `docker compose up` of `service` in `scope` that
@@ -266,5 +326,50 @@ fn up_result(scope: &Scope, service: &ServiceName, finished: &Finished) -> Resul
             )
             .with_docker_line(compose_docker_line(&finished.stderr)))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    use super::{Finished, ended_by_itself};
+
+    /// Returns a `docker compose up` that ended with the wait status
+    /// `status` and printed `stderr`.
+    fn finished(status: i32, stderr: &str) -> Finished {
+        Finished {
+            status: std::process::ExitStatus::from_raw(status),
+            stdout: String::new(),
+            stderr: stderr.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_compose_up_that_docker_or_compose_refused_ended_by_itself() {
+        for stderr in [
+            "Error response from daemon: invalid mount config for type \"bind\"",
+            "Error response from daemon: Bind for 127.0.0.1:80 failed: port is already allocated",
+            "services.db additional properties 'x' not allowed",
+        ] {
+            assert!(ended_by_itself(&finished(1 << 8, stderr)), "{stderr}");
+        }
+        assert!(ended_by_itself(&finished(0, "Container db Created")));
+    }
+
+    #[test]
+    fn a_compose_up_that_docker_may_go_on_with_did_not_end_by_itself() {
+        for stderr in [
+            "Error response from daemon: Conflict. The container name \"/db\" is already in use",
+            "context canceled",
+            "unexpected EOF",
+            "read unix docker.sock: connection reset by peer",
+        ] {
+            assert!(!ended_by_itself(&finished(1 << 8, stderr)), "{stderr}");
+        }
+        // A Ctrl-C at the terminal reaches docker too, which exits with 130,
+        // and a kill leaves no exit status.
+        assert!(!ended_by_itself(&finished(130 << 8, "")));
+        assert!(!ended_by_itself(&finished(9, "")));
     }
 }

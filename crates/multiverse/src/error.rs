@@ -21,6 +21,7 @@ mod ssh;
 mod tests;
 mod texts;
 
+pub use phase::STOP_CREATING;
 pub use ssh::SshRefusal;
 
 /// A technical failure of a workspace operation.

@@ -556,6 +556,15 @@ container, such as one that Docker was restarting, is removed at once. A Docker 
 stop `down` from stopping the others. It records each container that is
 gone and then reports the first failure.
 
+Docker lists a container only once it has created it, and it finishes a
+creation whose client has gone. An `up` that is interrupted meanwhile leaves
+an entry that is asked for and has no id. `down` looks for its container by
+name every 250 ms, for at most 5 seconds in one stop of an app, and removes it
+when it appears. Otherwise it keeps the entry and fails with
+`phase::stop::creating`. `sweep` looks once, keeps the entry in the same way,
+and then leaves the networks and volumes of the run too, because the container
+may use them.
+
 The labels are `mxv.workspace-id`, the workspace's stable id, which is 32
 lowercase hex digits that mxv mints when it creates the workspace and keeps
 in the workspace's record; `mxv.run-record`, the absolute path of the
@@ -1125,6 +1134,21 @@ sees a whole record. The lifecycle lock is crumbkit-durable's `PathLock`, an
 exclusive `flock` on `<state_dir>/runs/<workspace-id>.lock`. Each object in
 the record has a state: `planned`, `running`, `stopping` or `stopped`.
 
+A container's entry with a plan hash and no id is one that phase asked Docker
+for, or was about to: `up` writes the hash directly before the first
+`docker compose up` of the process. An entry with neither was never asked for,
+as during the pull of its image. When `docker compose up` ends by itself and
+Docker made no container, `up` takes the hash away again. It does not when
+Docker refuses the name, because Docker may be creating a container that an
+earlier `up` asked for. An asked entry with no id is open while it is
+`planned`, and for two minutes after a stop wrote it as `stopping`. The time is
+the modification time of the record as the operation found it, and a stop
+writes an entry that is already `stopping` and open again only when that time
+is in the future. After the two minutes, a container that Docker does not list
+counts as gone, so phase forgets a creation that takes longer. Docker offers
+no way to ask whether a creation goes on. An open entry never counts as
+running, so the next `up` starts its container.
+
 A host process's entry also records how the process last ended, as
 `ended`: its `exit`, which is `{"code": 3}` or `{"signal": 9}` and is left
 out when nobody could read it, and `requested`, which says whether a stop
@@ -1260,7 +1284,9 @@ phase cannot prove is its own, such as one it may not read or an entry
 with a group of 1, which `sweep` leaves until someone removes it, shows
 as `unknown` with its reason. A container shows as `unknown` when Docker
 does not answer or reports a state that phase does not know, such as
-`removing`, and never as stopped. A host process whose entry records
+`removing`, and never as stopped. A container that Docker does not list
+shows as `starting` while its entry is planned, and as `stopping` while a stop
+waits for Docker to finish creating it. A host process whose entry records
 that it ended by itself, and that its keeper did not restart, shows as
 `exited` with its code or signal. One that a stop request ended shows as
 `stopped`. A oneshot whose entry records its completion shows as

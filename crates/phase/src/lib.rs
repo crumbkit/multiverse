@@ -90,9 +90,10 @@ pub use crate::plan::{
 };
 pub use crate::printable::{each_in_quotes, in_quotes, printable};
 pub use crate::record::{
-    BadContainerId, BadDockerName, ContainerId, DockerCause, DockerContext, DockerError,
-    DockerFailure, DockerKind, DockerName, ForeignObject, Handle, MOST_DOCKER_MESSAGE_BYTES,
-    MOST_DOCKER_NAME_BYTES, ObjectKind, Role, SweepOutcome, Swept, SweptItem, SweptObject,
+    BadContainerId, BadDockerName, CREATION_WAIT, ContainerId, DockerCause, DockerContext,
+    DockerError, DockerFailure, DockerKind, DockerName, ForeignObject, Handle,
+    MOST_DOCKER_MESSAGE_BYTES, MOST_DOCKER_NAME_BYTES, ObjectKind, Role, SweepOutcome, Swept,
+    SweptItem, SweptObject,
 };
 pub use crate::report::{AppOutcome, AppReport, Note, Report, StartProblem, StartedBy};
 pub use crate::sandbox::{LANDLOCK_UNSANDBOXED, SEATBELT_PARTIAL, Sandboxing};

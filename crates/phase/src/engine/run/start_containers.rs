@@ -117,11 +117,18 @@ impl Op<'_, '_> {
             running: &left_running,
             owners: &owners,
         };
+        // The processes whose container Docker may still be creating for an
+        // earlier `up`. No answer to this `up` settles them.
+        let mut creating: BTreeSet<ProcessName> = BTreeSet::new();
         let journal = &mut self.journal;
         let mut before = |step: Before<'_>| match step {
             Before::Container(process) => {
-                journal.containers_launching(&app.name, std::slice::from_ref(process))
+                if journal.container_launching(&app.name, process)? {
+                    creating.insert(process.clone());
+                }
+                Ok(())
             }
+            Before::Create(process, hash) => journal.container_asked(&app.name, process, hash),
             Before::VolumeOwner(volume) => {
                 journal.started(&ObjectKey::Volume(volume.clone()), Started::Volume(None))
             }
@@ -144,6 +151,11 @@ impl Op<'_, '_> {
                 .started(&key, Started::Container(container.id, container.plan_hash))?;
             if let Some(ready) = container.ready {
                 self.journal.ready(&key, ready)?;
+            }
+        }
+        for process in &started.not_made {
+            if !creating.contains(process) {
+                self.journal.container_not_made(&app.name, process)?;
             }
         }
         for process in started.removed {

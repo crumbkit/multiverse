@@ -308,6 +308,24 @@ impl Docker for DockerCli {
             .map(|(id, _)| DockerId::printed(object.kind, &id)))
     }
 
+    fn name_taken(&self, object: &DockerObject<'_>) -> Result<bool, DockerError> {
+        let operation = inspect_operation(DockerKind::Container);
+        let name = object.name.as_str();
+        let finished = quick_with(
+            self.program(),
+            ["container", "inspect", "--format", "{{.Id}}", "--", name],
+            operation,
+        )
+        .map_err(|error| unavailable(&error))?;
+        if finished.missing() {
+            return Ok(false);
+        }
+        if finished.status.success() {
+            return Ok(true);
+        }
+        Err(DockerError::unavailable(message(&finished.stderr)).during_on_id(operation, None))
+    }
+
     fn container_seen(
         &self,
         object: &DockerObject<'_>,

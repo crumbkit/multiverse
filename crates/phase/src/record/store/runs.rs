@@ -18,7 +18,7 @@
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
@@ -51,6 +51,15 @@ pub(crate) struct RunStore {
 pub(crate) struct LifecycleLock {
     /// The held lock, which lasts while its file is open.
     _lock: PathLock,
+}
+
+/// A run record as [`RunStore::read_written`] found it on disk.
+#[derive(Clone, Debug)]
+pub(crate) struct Written {
+    /// The record.
+    pub(crate) record: RunRecord,
+    /// When the record's file was last written.
+    pub(crate) at: SystemTime,
 }
 
 /// The part of a record that the store reads first, so a record of a newer
@@ -88,6 +97,19 @@ impl RunStore {
     /// record, and [`PhaseError::RecordUnreadable`] when it cannot be read
     /// or is no run record of `workspace`.
     pub(crate) fn read(&self, workspace: &WorkspaceId) -> Result<Option<RunRecord>, PhaseError> {
+        Ok(self.read_written(workspace)?.map(|written| written.record))
+    }
+
+    /// Returns the record of `workspace` as [`RunStore::read`] does, with
+    /// the time at which the file that it read was last written.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`RunStore::read`].
+    pub(crate) fn read_written(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Option<Written>, PhaseError> {
         let path = self.path(workspace);
         let unreadable = |reason: String| PhaseError::RecordUnreadable {
             workspace: workspace.clone(),
@@ -99,6 +121,10 @@ impl RunStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(unreadable(error.to_string())),
         };
+        let at = file
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .map_err(|error| unreadable(error.to_string()))?;
         let mut bytes = Vec::new();
         file.take(MOST_RECORD_BYTES + 1)
             .read_to_end(&mut bytes)
@@ -139,7 +165,7 @@ impl RunStore {
                 in_quotes(&record.workspace)
             )));
         }
-        Ok(Some(record))
+        Ok(Some(Written { record, at }))
     }
 
     /// Writes `record` over the record of its workspace in one step, and

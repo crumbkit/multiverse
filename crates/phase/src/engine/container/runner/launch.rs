@@ -9,7 +9,8 @@
 //! order. For each process it resolves the process's environment, has the
 //! caller write the process's entry back to planned, removes a container
 //! that holds the process's name and carries the app's labels,
-//! checks that the process's published host ports are free, and runs
+//! checks that the process's published host ports are free, has the caller
+//! record that Docker may create the container, and runs
 //! `docker compose up` with the values of the process's variables on that
 //! child alone, each under its private reference. When the app wants an
 //! owner for a volume the process mounts, it creates the container with
@@ -36,7 +37,7 @@ use crate::clock::now;
 use crate::engine::container::ContainerError;
 use crate::engine::container::app::{self, reference};
 use crate::engine::container::command::{Referenced, check, check_compose};
-use crate::engine::container::compose::{AppStep, AppUp, Up, app_up};
+use crate::engine::container::compose::{AppStep, AppUp, Ran, Up, app_up};
 use crate::engine::container::names::{self, Scope, VolumeKey};
 use crate::engine::container::objects::{self, Inspected, ensure_image, inspect_named};
 use crate::engine::container::runner::clean_up::{discard_until, own_grace};
@@ -92,12 +93,7 @@ struct Launch<'a> {
 impl Launch<'_> {
     /// Runs `docker compose up` with `step` for the process, with the
     /// values of `env`, for at most `remaining`.
-    fn compose(
-        &self,
-        env: Referenced<'_>,
-        step: AppStep,
-        remaining: Duration,
-    ) -> Result<Up, ContainerError> {
+    fn compose(&self, env: Referenced<'_>, step: AppStep, remaining: Duration) -> Ran {
         let app = self.start.app;
         let runs_as_image_of = match &app.source {
             Source::Image { image } if app.container.user.is_none() => Some(image.as_str()),
@@ -133,15 +129,21 @@ impl Launch<'_> {
     }
 
     /// Returns whether the start goes on after the `docker compose up`
-    /// that ended as `up`. A taken port and a deadline end the start with
+    /// that ended as `ran`, when Docker then lists the container if
+    /// `listed`. A container that Docker made none of, and makes none of any
+    /// more, is reported in `started`. A taken port and a deadline end the start with
     /// their verdict recorded in `started`, and any other failure ends it
     /// as an error.
     fn settled(
         &self,
-        up: Result<Up, ContainerError>,
+        ran: Ran,
+        listed: bool,
         started: &mut ContainersStarted,
     ) -> Result<bool, Halt> {
-        match up {
+        if ran.settled && !listed {
+            started.not_made.push(self.name.clone());
+        }
+        match ran.up {
             Ok(Up::Started) => Ok(true),
             Ok(Up::PortAllocated {
                 port: number,
@@ -186,7 +188,7 @@ impl Launch<'_> {
         if let Some(inspected) = &inspected {
             self.report(inspected, started)?;
         }
-        if !self.settled(created, started)? {
+        if !self.settled(created, inspected.is_some(), started)? {
             return Ok(false);
         }
         if inspected.is_none() {
@@ -311,6 +313,12 @@ impl ComposeRunner {
                 plan_hash,
                 secret_files: owner.is_some(),
             };
+            // A cancel that came before this leaves Docker unasked, so the
+            // record says so.
+            if start.cancel.is_cancelled() {
+                return Err(Halt::Cancelled);
+            }
+            before(Before::Create(name, &launch.plan_hash))?;
             let volumes: BTreeSet<VolumeKey> = if wanted_owner.is_some() {
                 app::process_volume_keys(app, std::slice::from_ref(name))
             } else {
@@ -336,7 +344,7 @@ impl ComposeRunner {
             {
                 launch.report(inspected, started)?;
             }
-            if !launch.settled(up, started)? {
+            if !launch.settled(up, inspected.is_some(), started)? {
                 return Ok(());
             }
             let Some(inspected) = inspected else {
