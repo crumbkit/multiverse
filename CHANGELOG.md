@@ -5,6 +5,15 @@ workspace may need to act on.
 
 ## Unreleased
 
+### Fixed
+
+- The recovery of `mxv::ssh::authentication_failed`, and the reason that a
+  fetch gives for refused sign-in details, say to run `ssh -G` for the host to
+  see which agent ssh uses, to check that this agent is unlocked and holds a
+  key that the host accepts, and to approve its prompt. Before, both named
+  `ssh-add`, which uses the agent of `SSH_AUTH_SOCK` even when your ssh
+  configuration names another with `IdentityAgent`.
+
 ## [0.20.0] - 2026-12-26
 
 ### Breaking
@@ -93,12 +102,6 @@ workspace may need to act on.
 - `mxv up` no longer calls a container ready that exited while docker held the
   connection of its readiness check open. It fails with `mxv::process::exited`
   and the container's exit code.
-- The recovery of `mxv::ssh::authentication_failed`, and the reason that a
-  fetch gives for refused sign-in details, say to run `ssh -G` for the host to
-  see which agent ssh uses, to check that this agent is unlocked and holds a
-  key that the host accepts, and to approve its prompt. Before, both named
-  `ssh-add`, which uses the agent of `SSH_AUTH_SOCK` even when your ssh
-  configuration names another with `IdentityAgent`.
 
 ## [0.19.0] - 2026-12-26
 
